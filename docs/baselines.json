@@ -4821,6 +4821,7 @@
       "device": "NVIDIA H100 80GB HBM3 (sm_90a)",
       "validated_on": "NVIDIA H100 80GB HBM3 (sm_90a)",
       "precision": "bf16",
+      "revision": "61a313e",
       "measurement": "modal run tools/modal/app.py::card_job --name attention_hopper_bench --argv '[\"--json\",\"--iters\",\"50\",\"--rounds\",\"5\",\"--warmup\",\"10\"]'",
       "origin": "docs/attention.md Part 8 section 9.1",
       "rows": [

@@ -961,31 +961,34 @@ the shared round trip of Part 6, section 4.4 stays gone.
 A phase is reported and not promoted when it misses its gate, as in Part 7
 section 6.
 
-**The tile has landed, and the measurement does not promote it.**
+**The tile has landed, and the comparison promotes it.**
 `backends/cuda/kernels/attention_hopper.cu` holds the tile: two consumer
-warpgroups of 64 query rows, one producer warpgroup, a key ring and a value ring
-of two stages each filled by the copy engine, the transposition pass in the
+warpgroups of 64 query rows each, one producer warpgroup, a key ring and a value
+ring of two stages filled by the copy engine, the transposition pass in the
 producer, and the trimmed exponential. `attention_hopper.h` is what the dispatch
-asks, `//backends/cuda/kernels:attention_hopper_test` compares it with
-`seqref::AttentionForward` over both query layouts, the four masks, the tail
-block, and the grouped-query heads, and `attention_hopper_bench` states its rate
-over the forward rows of the family at the same shapes.
+asks. `//backends/cuda/kernels:attention_hopper_test` compares the tile with
+`seqref::AttentionForward`, over both query layouts, the four masks, the tail
+block, and the grouped-query heads. `attention_hopper_bench` states its rate over
+the forward rows of the family at the same shapes. The rate report answers the
+gate. It is positive on every production row.
 
-The rate report is the answer the gate asks for, and it is negative on the two
-windowed rows: the tile reads 59.7 TFLOP/s against the family's 50.5 on the
-dense `d8_s512` shape, which is 1.18 times, and 30.2 against 25.9 on the
-grouped-query shape, which is 1.17. It reads 26.9 against 31.8 on the
-quarter-context window, which is 0.84 times, and 65.4 against 75.2 at
-`b4_s2048_h8_win512`, which is 0.87. Both runs are at one protocol and one
-revision, and the entry `attention_hopper` of [baselines.json](baselines.json)
-states them with the commands that produced them.
+Both runs are at one protocol and one revision. The dense `d8_s512` row reads
+0.0215 ms against the family's 0.0426. The quarter-context window reads 0.0190
+against 0.0297, and its head-major twin reads 0.0186 against 0.0292. The
+grouped-query shape reads 0.0210 against 0.0416, and `b4_s2048_h8_win512` reads
+0.1138 against 0.2003. So the tile is ahead by 1.56 to 1.98 times. The entry
+`attention_hopper` of [baselines.json](baselines.json) holds every row of both
+runs, with the command that produced each one.
 
-So the tile is selected by `NANOCHAT_ATTENTION_LIB=hopper` and by nothing else.
-An unset variable leaves every call on the family, which is the rule
-`NANOCHAT_GEMM_LIB` follows for the GEMM arm. The reason the tile loses is the
-one section 9.1 states: at these shapes a block owns four to sixteen key tiles,
-so the producer's path is never amortized, and the probe's 395.6 TFLOP/s is the
-steady state of a block that owns thousands.
+`kPromoted` in the tile's source is what that comparison sets. A shipped run
+therefore takes the tile on a card of compute capability 9.0, and
+`NANOCHAT_ATTENTION_LIB=family` is how a run refuses it. The GEMM arm follows the
+same rule with `NANOCHAT_GEMM_LIB`. The tile answers for 9.0 alone, because its
+target compiles `sm_90a` and no other architecture, so a card of another
+generation keeps the family. The absolute gate of the phase, 200 TFLOP/s on the
+forward row, is unmet by both paths. Section 9.9 states why the absolute figure is
+the wrong question at this shape: a block of two key tiles states a floor and not
+a rate.
 
 **The H1 result.** `//dev/kernels:attention_wgmma_probe` measured these rows on
 the H100 leg, over a 128-key tile of 32 KiB against a resident query tile, with
@@ -1539,12 +1542,12 @@ consumers, and `setmaxnreg` is what lets the wider block launch at all.
 
 ### 7. Dispatch
 
-The new path takes a shape when the Part 7 predicate holds **and** the card
-reports a compute capability of 9.0 or more **and** the driver answers for a
-cluster of two. `attention.cu` selects it before the family, so a card that
-cannot launch a cluster keeps the family and no other path.
+Decisions H4 and H5 add a cluster of two to the predicate, so that one
+multicast copy fills the key and value stage of both blocks. No such path has
+landed: section 9.5 is its plan, and the dispatch must keep the single-CTA path
+because a cluster can refuse to form.
 
-The tile that has landed adds three conditions of its own.
+The path that has landed carries three conditions of its own.
 `FusedAttentionHopperCovers` is the family's shape rule with
 `head_dim == 128`, which is the tile's key width; `UseHopperAttention` adds the
 device answers, which are compute capability 9.0 and a shared window of 224 KiB;
