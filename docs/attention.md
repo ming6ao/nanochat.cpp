@@ -832,9 +832,12 @@ card.
 Decision H6 needs the forward output in the backward. `AttentionBackward`
 therefore takes `const ComputeType* out` after `dout`, in
 `include/nanochat/kernels.h`, which is a frozen header and an architect change.
-Four definition sites move with it: `backends/cuda/kernels/attention.cu`,
-`backends/cpu/kernels.cc`, the caller in `src/ops.cc`, which holds the forward
-output, and the two test helpers of the family and the numeric trace.
+Both definitions move with it, in `backends/cuda/kernels/attention.cu` and
+`backends/cpu/kernels.cc`. So do the caller in `src/ops.cc`, which holds the
+forward output, the device reference in
+`backends/cuda/kernels/testing/sequence_ref.h`, the stand-in that
+`tools/cuda_sim/emu/emu_kernels.h` interposes, and every test that calls the
+seam.
 
 A refusal of that change leaves the two-pass query kernel of Part 7 section 4.1,
 which costs two of the nine products a pair. The phase gate of section 6 states
