@@ -4946,6 +4946,237 @@
           "mfu": 0.109515
         }
       ]
-    }
+    },
+    "attention_rowdot_arm": {
+            "note": "The row-dot arm of the attention backward of docs/attention.md Part 7 section 4.1, from the attention_bwd and attention_bwd_rowdot rows of backends/cuda/kernels:attention_benchmark on an NVIDIA H100 80GB HBM3 at bf16, with `--twin` so that one run times both forms on one clock over one set of operands. `attention_bwd:` is the shipped two-pass form, which recomputes the score in a first pass over the key tiles to state the per-row dot product, and `attention_bwd_rowdot:` is the form that reads `dO . O` from the forward output in one element-wise pass; `NANOCHAT_ATTENTION_BWD=rowdot` selects it. A shape with no rowdot row is a shape the family does not cover, so the variable governs nothing there: the dimension sweep at 32 is the cuBLAS path and the two forms are one number. Over the four production shapes the backward falls 14.5 percent and attention time falls 12.9, and the backward's cost over the forward falls from 8.52 to 7.29. gflops is the necessary work over the time and mfu is that rate over the 989 TFLOP/s of backends/cuda/caps.json; work_ratio is the dense issued work over the necessary work. The arm is reported and not promoted: kRowDotPromoted is false, so a shipped step runs both passes, because the phase gate of section 6 reads 250 TFLOP/s and this row reads 43.3, and because the identity sums the same quantity in another order from a two-byte forward output, which owes //backends/cuda/kernels:sequence_oracle_gpu_test at 1e-4 and //tests:oracle_test at 1e-3 a run before it can be promoted. The device gate of the same build, //backends/cuda/kernels:attention_gpu_test, passed on every case of Part 7 section 7 with both forms, and the row-dot errors sit beside the two-pass ones: 0.0020 against 0.0015 on the query gradient of window-d128-fwd-bwd.",
+            "device": "NVIDIA H100 80GB HBM3",
+            "validated_on": "NVIDIA H100 80GB HBM3",
+            "precision": "bf16",
+            "revision": "096808e",
+            "measurement": "modal run tools/modal/app.py::card_job --name attention_bench --argv '[\"--json\",\"--iters\",\"50\",\"--rounds\",\"5\",\"--warmup\",\"10\",\"--twin\"]'",
+            "origin": "docs/attention.md Part 8 section 9.6",
+            "rows": [
+                {
+                    "name": "attention_bwd:d8_s512",
+                    "family": "attention",
+                    "phase": "backward",
+                    "precision": "bf16",
+                    "shape": "B=8 T=512 H=4 KV=4 D=128 wl=-1",
+                    "ms": 0.1718,
+                    "gflops": 25048.7,
+                    "work_ratio": 1.9961,
+                    "mfu": 0.0253273
+                },
+                {
+                    "name": "attention_bwd_rowdot:d8_s512",
+                    "family": "attention",
+                    "phase": "backward_rowdot",
+                    "precision": "bf16",
+                    "shape": "B=8 T=512 H=4 KV=4 D=128 wl=-1",
+                    "ms": 0.14485,
+                    "gflops": 29709.1,
+                    "work_ratio": 1.9961,
+                    "mfu": 0.0300395
+                },
+                {
+                    "name": "attention_bwd:d8_s512_win128",
+                    "family": "attention",
+                    "phase": "backward",
+                    "precision": "bf16",
+                    "shape": "B=8 T=512 H=4 KV=4 D=128 wl=128",
+                    "ms": 0.10582,
+                    "gflops": 17895.7,
+                    "work_ratio": 4.53599,
+                    "mfu": 0.0180948
+                },
+                {
+                    "name": "attention_bwd_rowdot:d8_s512_win128",
+                    "family": "attention",
+                    "phase": "backward_rowdot",
+                    "precision": "bf16",
+                    "shape": "B=8 T=512 H=4 KV=4 D=128 wl=128",
+                    "ms": 0.0946406,
+                    "gflops": 20009.7,
+                    "work_ratio": 4.53599,
+                    "mfu": 0.0202322
+                },
+                {
+                    "name": "attention_bwd:d8_s512_win128_cublas",
+                    "family": "attention",
+                    "phase": "backward",
+                    "precision": "bf16",
+                    "shape": "B=8 T=512 H=4 KV=4 D=128 wl=128",
+                    "ms": 0.10573,
+                    "gflops": 17911,
+                    "work_ratio": 4.53599,
+                    "mfu": 0.0181102
+                },
+                {
+                    "name": "attention_bwd_rowdot:d8_s512_win128_cublas",
+                    "family": "attention",
+                    "phase": "backward_rowdot",
+                    "precision": "bf16",
+                    "shape": "B=8 T=512 H=4 KV=4 D=128 wl=128",
+                    "ms": 0.094592,
+                    "gflops": 20020,
+                    "work_ratio": 4.53599,
+                    "mfu": 0.0202426
+                },
+                {
+                    "name": "attention_bwd:gqa_b2_t512_h8_kv2",
+                    "family": "attention",
+                    "phase": "backward",
+                    "precision": "bf16",
+                    "shape": "B=2 T=512 H=8 KV=2 D=128 wl=-1",
+                    "ms": 0.356726,
+                    "gflops": 6031.73,
+                    "work_ratio": 1.9961,
+                    "mfu": 0.00609882
+                },
+                {
+                    "name": "attention_bwd_rowdot:gqa_b2_t512_h8_kv2",
+                    "family": "attention",
+                    "phase": "backward_rowdot",
+                    "precision": "bf16",
+                    "shape": "B=2 T=512 H=8 KV=2 D=128 wl=-1",
+                    "ms": 0.327903,
+                    "gflops": 6561.93,
+                    "work_ratio": 1.9961,
+                    "mfu": 0.00663491
+                },
+                {
+                    "name": "attention_bwd:d8_s512_sssl",
+                    "family": "attention",
+                    "phase": "backward",
+                    "precision": "bf16",
+                    "shape": "B=8 T=512 H=4 KV=4 D=128 pattern=SSSL",
+                    "ms": 0.120553,
+                    "gflops": 20705.8,
+                    "work_ratio": 3.44129,
+                    "mfu": 0.0209361
+                },
+                {
+                    "name": "attention_bwd:b4_s2048_h8_win512",
+                    "family": "attention",
+                    "phase": "backward",
+                    "precision": "bf16",
+                    "shape": "B=4 T=2048 H=8 KV=8 D=128 wl=512",
+                    "ms": 0.842764,
+                    "gflops": 35743.7,
+                    "work_ratio": 4.56252,
+                    "mfu": 0.0361413
+                },
+                {
+                    "name": "attention_bwd_rowdot:b4_s2048_h8_win512",
+                    "family": "attention",
+                    "phase": "backward_rowdot",
+                    "precision": "bf16",
+                    "shape": "B=4 T=2048 H=8 KV=8 D=128 wl=512",
+                    "ms": 0.696035,
+                    "gflops": 43278.7,
+                    "work_ratio": 4.56252,
+                    "mfu": 0.0437601
+                },
+                {
+                    "name": "attention_bwd:b4_s2048_h8_win512_cublas",
+                    "family": "attention",
+                    "phase": "backward",
+                    "precision": "bf16",
+                    "shape": "B=4 T=2048 H=8 KV=8 D=128 wl=512",
+                    "ms": 0.836405,
+                    "gflops": 36015.4,
+                    "work_ratio": 4.56252,
+                    "mfu": 0.036416
+                },
+                {
+                    "name": "attention_bwd_rowdot:b4_s2048_h8_win512_cublas",
+                    "family": "attention",
+                    "phase": "backward_rowdot",
+                    "precision": "bf16",
+                    "shape": "B=4 T=2048 H=8 KV=8 D=128 wl=512",
+                    "ms": 0.689336,
+                    "gflops": 43699.3,
+                    "work_ratio": 4.56252,
+                    "mfu": 0.0441853
+                },
+                {
+                    "name": "attention_bwd:d8_s512_sssl_cublas",
+                    "family": "attention",
+                    "phase": "backward",
+                    "precision": "bf16",
+                    "shape": "B=8 T=512 H=4 KV=4 D=128 pattern=SSSL",
+                    "ms": 0.120351,
+                    "gflops": 20740.5,
+                    "work_ratio": 3.44129,
+                    "mfu": 0.0209712
+                },
+                {
+                    "name": "attention_bwd:dim_sweep_d32",
+                    "family": "attention",
+                    "phase": "backward",
+                    "precision": "bf16",
+                    "shape": "B=2 T=128 H=4 KV=4 D=32 wl=-1",
+                    "ms": 0.0441549,
+                    "gflops": 382.931,
+                    "work_ratio": 1.9845,
+                    "mfu": 0.00038719
+                },
+                {
+                    "name": "attention_bwd:dim_sweep_d64",
+                    "family": "attention",
+                    "phase": "backward",
+                    "precision": "bf16",
+                    "shape": "B=2 T=128 H=4 KV=4 D=64 wl=-1",
+                    "ms": 0.0429632,
+                    "gflops": 787.106,
+                    "work_ratio": 1.9845,
+                    "mfu": 0.00079586
+                },
+                {
+                    "name": "attention_bwd_rowdot:dim_sweep_d64",
+                    "family": "attention",
+                    "phase": "backward_rowdot",
+                    "precision": "bf16",
+                    "shape": "B=2 T=128 H=4 KV=4 D=64 wl=-1",
+                    "ms": 0.0384614,
+                    "gflops": 879.233,
+                    "work_ratio": 1.9845,
+                    "mfu": 0.000889012
+                },
+                {
+                    "name": "attention_bwd:dim_sweep_d128",
+                    "family": "attention",
+                    "phase": "backward",
+                    "precision": "bf16",
+                    "shape": "B=2 T=128 H=4 KV=4 D=128 wl=-1",
+                    "ms": 0.0599379,
+                    "gflops": 1128.39,
+                    "work_ratio": 1.9845,
+                    "mfu": 0.00114094
+                },
+                {
+                    "name": "attention_bwd_rowdot:dim_sweep_d128",
+                    "family": "attention",
+                    "phase": "backward_rowdot",
+                    "precision": "bf16",
+                    "shape": "B=2 T=128 H=4 KV=4 D=128 wl=-1",
+                    "ms": 0.0535334,
+                    "gflops": 1263.38,
+                    "work_ratio": 1.9845,
+                    "mfu": 0.00127743
+                },
+                {
+                    "name": "attention_bwd:dim_sweep_d256",
+                    "family": "attention",
+                    "phase": "backward",
+                    "precision": "bf16",
+                    "shape": "B=2 T=128 H=4 KV=4 D=256 wl=-1",
+                    "ms": 0.049399,
+                    "gflops": 2738.24,
+                    "work_ratio": 1.9845,
+                    "mfu": 0.00276869
+                }
+            ]
+        }
   }
 }
