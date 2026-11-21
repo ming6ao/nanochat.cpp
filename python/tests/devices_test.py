@@ -4,7 +4,8 @@ The command line used to carry its own tuple of device names beside the
 declarations, so adding a device meant editing three files and remembering two
 of them. These tests pin the rule that replaced it: the device set is read from
 `backends/*/caps.json`, a device that is not an accelerator contributes no name,
-and no module holds a second copy.
+no module holds a second copy, and every declared name reaches the profile flag
+of the `test` command.
 """
 
 import json
@@ -55,18 +56,18 @@ class DeclaredDeviceNamesTest(unittest.TestCase):
 
 
 class SimulationValidationTest(unittest.TestCase):
-    def test_an_undeclared_device_is_refused(self):
-        # The parse keeps the name; the refusal compares it with the declared
-        # set, so an undeclared card reaches a message and not a run.
-        _, device, _, _ = cli._simulate_args(
-            ["--device=b200", "--suite=profile"])
-        self.assertEqual(device, "b200")
-        self.assertNotIn(device, cli.declared_device_names())
+    """Every declared device must reach the profile flag of ``test``.
 
-    def test_a_declared_device_passes(self):
+    The refusal of a name the declarations do not carry is `build_test.py`'s:
+    it pins the message. What this file pins is the coupling, so a device added
+    to `backends/*/caps.json` cannot fail to reach the command line.
+    """
+
+    def test_every_declared_device_reaches_the_profile_flag(self):
         for name in cli.declared_device_names():
-            _, device, _, _ = cli._simulate_args([f"--device={name}"])
-            self.assertEqual(device, name)
+            argv = cli._test_argv([f"--profile={name}"])
+            self.assertIn(f"--test_env=NANOCHAT_SIM_PROFILE={name}", argv)
+            self.assertIn("--config=sim", argv)
 
 
 if __name__ == "__main__":
