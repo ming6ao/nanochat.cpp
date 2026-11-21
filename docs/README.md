@@ -44,7 +44,7 @@ New here? Start with [../README.md](../README.md) for the quickstart, then
 |---|---|
 | [performance.md](performance.md) | How to measure, and the debugging interface. Part 1: the profile-guided optimization loop. Part 2: the CPU backend record |
 | [performance-model.md](performance-model.md) | The analytic throughput model: the operation counters, the device rates, the roofline, and the prediction record |
-| [attention.md](attention.md) | The three attention paths, the window saving, the tensor-core decision, and the bf16 tile with its H100 measurement. Part 8 is the Hopper path, its section 6 holds the phases and gates, and its section 9 is the rate backlog, the measured dead ends, and the floor of a block |
+| [attention.md](attention.md) | The three attention paths, the window saving, the tensor-core decision, and the bf16 tile with its H100 measurement. Part 8 is the Hopper path, its section 6 holds the phases and gates, its section 9 is the rate backlog, the measured dead ends, and the floor of a block, and its section 10 is the plan of the backward tile |
 
 ## Hosts and tools
 
