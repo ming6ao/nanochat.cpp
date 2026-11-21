@@ -36,6 +36,7 @@
 #include <map>
 #include <string>
 
+#include "backends/cuda/kernels/attention_flash.h"
 #include "backends/cuda/kernels/testing/bench_utils.h"
 #include "backends/cuda/kernels/testing/gpu_test_utils.h"
 #include "nanochat/kernels.h"
@@ -75,6 +76,9 @@ long long VisiblePairs(const AttentionParams& p) {
 struct ShapeResult {
   double fwd_ms = 0.0;
   double bwd_ms = 0.0;
+  // The second form of the backward, when the run asked for it. Zero means the
+  // run did not measure it, or the shape does not take the family.
+  double bwd_twin_ms = 0.0;
   double fwd_gflop = 0.0;  // total necessary forward GFLOP
   double bwd_gflop = 0.0;  // total necessary backward GFLOP
   double issued_pairs = 0.0;
@@ -143,6 +147,21 @@ ShapeResult MeasureShape(Rng* rng, const BenchOptions& opt,
                                              dv.ptr);
       },
       opt);
+  // The row-dot form of the backward: one element-wise pass states the row dot
+  // from the forward output, so the query kernel takes one pass over its key
+  // tiles instead of two (docs/attention.md Part 7 section 4.1). The variable
+  // is read per call, so this process states both forms.
+  if (opt.twin_arm && nanochat::kernels::UseFusedAttentionFlash(p)) {
+    setenv("NANOCHAT_ATTENTION_BWD", "rowdot", 1);
+    r.bwd_twin_ms = timer.Time(
+        [&] {
+          nanochat::kernels::AttentionBackward(p, q.ptr, k.ptr, v.ptr,
+                                               stats.ptr, dout.ptr, out.ptr,
+                                               dq.ptr, dk.ptr, dv.ptr);
+        },
+        opt);
+    unsetenv("NANOCHAT_ATTENTION_BWD");
+  }
 
   r.necessary_pairs = static_cast<double>(p.batch) * heads *
                       static_cast<double>(VisiblePairs(p));
@@ -179,6 +198,12 @@ void BenchShape(BenchReport* report, Rng* rng, const BenchOptions& opt,
   std::snprintf(name, sizeof(name), "attention_bwd:%s", label);
   report->SetRowIdentity("attention", "backward");
   report->Add(name, shape, r.bwd_ms, r.bwd_gflop / (r.bwd_ms / 1e3), ratio);
+  if (r.bwd_twin_ms > 0.0) {
+    std::snprintf(name, sizeof(name), "attention_bwd_rowdot:%s", label);
+    report->SetRowIdentity("attention", "backward_rowdot");
+    report->Add(name, shape, r.bwd_twin_ms, r.bwd_gflop / (r.bwd_twin_ms / 1e3),
+                ratio);
+  }
 }
 
 // Average per-layer cost over a mixed window pattern such as the production
@@ -252,10 +277,12 @@ int main(int argc, char** argv) {
       opt.iters = std::atoi(argv[++i]);
     } else if (arg == "--rounds" && i + 1 < argc) {
       opt.rounds = std::atoi(argv[++i]);
+    } else if (arg == "--twin") {
+      opt.twin_arm = true;
     } else {
       std::fprintf(stderr,
                    "usage: attention_bench [--json] [--out PATH] "
-                   "[--warmup N] [--iters N] [--rounds N]\n");
+                   "[--warmup N] [--iters N] [--rounds N] [--twin]\n");
       return 2;
     }
   }

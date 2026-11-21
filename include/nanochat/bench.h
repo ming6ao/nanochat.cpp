@@ -56,6 +56,10 @@ struct BenchOptions {
   int rounds = 3;
   bool json = false;
   std::string out;  // optional path to also write the JSON report
+  // A benchmark that has a second form of the shipped default measures it too,
+  // so one run compares the two on one clock. `docs/attention.md` Part 8
+  // section 9.6 states the pair this serves.
+  bool twin_arm = false;
 };
 
 // The short name of `precision`, as a report spells it.

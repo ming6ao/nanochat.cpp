@@ -6,6 +6,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -196,6 +197,32 @@ void RunCase(const AttentionParams& p, const char* name,
                    (std::string(name) + " bwd dk").c_str());
   CheckVectorClose(FromStorage(dv.Download()), ref_dv, kFamilyTolerance,
                    (std::string(name) + " bwd dv").c_str());
+
+  // The row-dot form states the per-row dot product as `dO . O` from the
+  // forward output, so the query kernel takes one pass over its key tiles
+  // instead of two
+  // (`docs/attention.md` Part 7 section 4.1, Part 8 section 9.6). It sums the
+  // same quantity in another order, so it is compared with the reference at the
+  // tolerance of this build and not with the two-pass form.
+  setenv("NANOCHAT_ATTENTION_BWD", "rowdot", 1);
+  DevBuf<ComputeType> dq_dot(q_count);
+  DevBuf<ComputeType> dk_dot(kv_count);
+  DevBuf<ComputeType> dv_dot(kv_count);
+  nanochat::kernels::AttentionBackward(device_p, q.ptr, k.ptr, v.ptr, stats.ptr,
+                                       dout.ptr, out.ptr, dq_dot.ptr,
+                                       dk_dot.ptr, dv_dot.ptr);
+  nanochat::kernels::Synchronize();
+  unsetenv("NANOCHAT_ATTENTION_BWD");
+  const std::vector<float> dq_dot_device =
+      q_head_major ? PermuteQuery(FromStorage(dq_dot.Download()), p.batch,
+                                  p.seq, heads, dim, /*to_heads=*/false)
+                   : FromStorage(dq_dot.Download());
+  CheckVectorClose(dq_dot_device, ref_dq, kFamilyTolerance,
+                   (std::string(name) + " rowdot dq").c_str());
+  CheckVectorClose(FromStorage(dk_dot.Download()), ref_dk, kFamilyTolerance,
+                   (std::string(name) + " rowdot dk").c_str());
+  CheckVectorClose(FromStorage(dv_dot.Download()), ref_dv, kFamilyTolerance,
+                   (std::string(name) + " rowdot dv").c_str());
 
   if (!differentiate) return;
   // A bf16 build stores the loss output, so a central difference of 1e-2 over

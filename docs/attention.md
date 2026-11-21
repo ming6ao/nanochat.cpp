@@ -506,8 +506,12 @@ the row writes `row_dot` where the key and value kernel reads it.
 
 Two properties hold the cost of the second pass down. Pass 0 writes no
 gradient, so it needs no accumulator beyond `row_dot`. And the identity
-`row_dot = dO . O` would remove the pass completely, but the seam carries no
-forward output, so the pass stays until phase F3 (decision F8).
+`row_dot = dO . O` removes the pass completely. The seam carries the forward
+output, so one element-wise pass states the dot and the query kernel walks its
+key tiles once; `NANOCHAT_ATTENTION_BWD=rowdot` takes that form, and
+`attention_bench --twin` times both in one run. It reads 1.17 times the two-pass
+backward at `d8_s512` and 1.21 times at `b4_s2048_h8_win512`. Section 9.6 of
+Part 8 states why that is measured and not promoted.
 
 #### 4.2 The key and value kernel
 
@@ -720,7 +724,7 @@ Four differences against the reference remain, and each is a separate change.
 |---|---|---|
 | Warps and query rows | Four warps, 32 query rows each, at head width 128 | It needs two fragment sets per warp in all three kernels, and the reference measures 8 warps as 28 percent slower |
 | Key tile at head width 64 | 128 keys | It doubles the score registers, and the reference pairs it with four warps |
-| The row dot product | One element-wise kernel computes `sum(dO * O)` before the backward, so the query kernel runs one pass | The seam carries `out` now, so only the kernel and its preprocess pass are left, and they are the work of phase H5 of Part 8 |
+| The row dot product | One element-wise kernel computes `sum(dO * O)` before the backward, so the query kernel runs one pass | The pass and the one-pass kernel have landed behind `NANOCHAT_ATTENTION_BWD`, and the row reads 1.17 to 1.21 times the two-pass form; section 9.6 of Part 8 states the gate it misses |
 | The output epilogue | Staged in shared memory, written in 16-byte stores | Small; the epilogue is one write per row |
 
 The shared tile keeps two barriers per key tile, which is the reference's
@@ -1732,8 +1736,34 @@ expensive item of one training step.
 
 **State.** Phases H5 and H6 are the plan: the query gradient behind a preprocess
 kernel, and the key and value gradients with no atomics and no softmax backward
-launch. The seam change of section 4 has landed, so the first step is the
-preprocess kernel.
+launch. The seam change of section 4 has landed, and so has the first half of
+H5: `FlashAttentionRowDotKernel` states `row_dot` from the forward output in one
+pass over the query rows, and the family's query kernel then walks its key tiles
+once. `NANOCHAT_ATTENTION_BWD=rowdot` names that form and `attention_bench
+--twin` times it beside the shipped one in a single run.
+
+**What the first half reads.** One run of one binary on the H100 leg, at the
+tighter protocol of 50 iterations and 5 rounds:
+
+| Shape | Two passes, ms | Row dot, ms | Gain | Two passes, TFLOP/s | Row dot, TFLOP/s |
+|---|---:|---:|---:|---:|---:|
+| `d8_s512` | 0.1725 | 0.1473 | 1.171 | 25.0 | 29.2 |
+| `d8_s512_win128` | 0.1061 | 0.0945 | 1.122 | 17.9 | 20.0 |
+| `gqa_b2_t512_h8_kv2` | 0.3568 | 0.3281 | 1.087 | 6.0 | 6.6 |
+| `b4_s2048_h8_win512` | 0.8425 | 0.6955 | 1.211 | 35.8 | 43.3 |
+
+The device gate passes with both forms on every case of Part 7 section 7, and
+the row-dot errors sit beside the two-pass ones: 0.0020 against 0.0015 on the
+query gradient of `window-d128-fwd-bwd`, and 0.0074 on the value gradient of both.
+
+**Why it is measured and not promoted.** `kRowDotPromoted` stays false for two
+reasons. The phase gate reads 250 TFLOP/s and this row reads 43.3, so the gain of
+the pass does not reach the gate on its own: the warpgroup tile of section 9.1 is
+the rest of the phase, and the pass is the part of it that does not depend on the
+tile. And the identity sums the same quantity in another order, from a two-byte
+forward output, so promotion owes the two strict rows a run:
+`//backends/cuda/kernels:sequence_oracle_gpu_test` at 1e-4 and
+`//tests:oracle_test` at 1e-3, neither of which the switch reaches today.
 
 **Gain.** The largest absolute step-time item, once the forward of section 9.1
 lands.

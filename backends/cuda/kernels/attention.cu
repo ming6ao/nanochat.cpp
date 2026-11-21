@@ -1174,14 +1174,15 @@ void AttentionBackwardWindowed(const AttentionParams& params,
 }
 
 // The seam carries the forward output for the row dot of decision H6, which is
-// phase H5 of docs/attention.md Part 8. No path of this file reads it yet: each
-// one recovers `sum(dO * O)` from `dout`, the probabilities, and the saved
-// statistics inside its own pass.
+// phase H5 of docs/attention.md Part 8. The flash family reads it with the
+// preprocess pass of `attention_flash.cu`, and the other two paths recover
+// `sum(dO * O)` from `dout`, the probabilities, and the saved statistics inside
+// their own pass.
 void AttentionBackward(const AttentionParams& params, const ComputeType* q,
                        const ComputeType* k, const ComputeType* v,
                        const float* stats, const ComputeType* dout,
-                       const ComputeType* /*out*/, ComputeType* dq,
-                       ComputeType* dk, ComputeType* dv) {
+                       const ComputeType* out, ComputeType* dq, ComputeType* dk,
+                       ComputeType* dv) {
   if (params.batch <= 0 || params.seq <= 0 || params.num_heads <= 0 ||
       params.head_dim <= 0) {
     return;
@@ -1202,7 +1203,7 @@ void AttentionBackward(const AttentionParams& params, const ComputeType* q,
   // and it needs no score, probability, or transposed head buffer at all
   // (docs/attention.md Part 7).
   if (UseFusedAttentionFlash(params)) {
-    LaunchFlashAttentionBackward(params, q, k, v, stats, dout, dq, dk, dv);
+    LaunchFlashAttentionBackward(params, q, k, v, stats, dout, out, dq, dk, dv);
     return;
   }
   if (UseWindowedBackward(params)) {

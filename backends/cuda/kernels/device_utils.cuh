@@ -185,6 +185,17 @@ __device__ __forceinline__ float RowReduceDot(const ComputeType* x,
   return BlockReduceSum(dot);
 }
 
+// The slot of one query row in a buffer laid out `[batch, num_heads, stride]`.
+// The saved statistics of the forward use it at a stride of two per row, and
+// the row-dot buffer of the backward at a stride of one, so both backward
+// geometries address a row with one expression (`docs/attention.md` Part 8
+// section 10.5).
+__device__ __forceinline__ std::size_t AttentionStatsSlot(
+    const AttentionParams& params, int stats_stride, int b, int h, int tq) {
+  return (static_cast<std::size_t>(b) * params.num_heads + h) * stats_stride +
+         tq;
+}
+
 // 1 / sqrt(mean(square) + eps), the RMSNorm scale for one row.
 __device__ __forceinline__ float RsqrtScale(float sum_sq, int dim, float eps) {
   return rsqrtf(sum_sq / static_cast<float>(dim) + eps);

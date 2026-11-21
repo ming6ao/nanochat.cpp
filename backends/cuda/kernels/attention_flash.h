@@ -30,12 +30,15 @@ void LaunchFlashAttention(const AttentionParams& params, const ComputeType* q,
 
 // Launches the two backward kernels. They run in order on the same stream: the
 // query-gradient kernel writes the per-row dot product that the key and value
-// gradient kernel reads. The caller has already asked
+// gradient kernel reads. `out` is the forward output, which states that dot as
+// `dO . O` when the row-dot form is selected; a null `out` keeps the second
+// pass over the key tiles. The caller has already asked
 // `UseFusedAttentionFlash`.
 void LaunchFlashAttentionBackward(const AttentionParams& params,
                                   const ComputeType* q, const ComputeType* k,
                                   const ComputeType* v, const float* stats,
-                                  const ComputeType* dout, ComputeType* dq,
+                                  const ComputeType* dout,
+                                  const ComputeType* out, ComputeType* dq,
                                   ComputeType* dk, ComputeType* dv);
 
 }  // namespace kernels

@@ -34,7 +34,10 @@
 // The forward keeps no probability matrix, so both kernels recompute the score
 // from the saved statistics. The query kernel runs two passes over its key
 // tiles: the first accumulates the per-row dot product that the second needs.
-// `docs/attention.md` Part 7, section 4.4 states the issued-work arithmetic.
+// That dot is also `dO . O`, so one element-wise pass over the forward output
+// states it and the query kernel runs one pass; `NANOCHAT_ATTENTION_BWD` names
+// either form. `docs/attention.md` Part 7, section 4.4 states the issued-work
+// arithmetic.
 //
 // The arithmetic mirrors `backends/cuda/kernels/testing/sequence_ref.h`: the
 // row maximum over the visible keys, the causal plus sliding-window mask
@@ -53,6 +56,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
 
 #include <cuda_bf16.h>
 #include <cuda_pipeline.h>
@@ -62,6 +67,7 @@
 #include "backends/cuda/device.h"
 #include "backends/cuda/kernels/attention_dispatch.h"
 #include "backends/cuda/kernels/attention_flash.h"
+#include "backends/cuda/kernels/attention_row_dot.h"
 #include "backends/cuda/kernels/device_utils.cuh"
 #include "nanochat/kernels.h"
 
@@ -396,8 +402,7 @@ __device__ __forceinline__ bool TileFullyVisible(const AttentionParams& params,
 __device__ __forceinline__ std::size_t StatsBase(const AttentionParams& params,
                                                  int stats_stride, int b, int h,
                                                  int tq) {
-  return (static_cast<std::size_t>(b) * params.num_heads + h) * stats_stride +
-         tq;
+  return cuda_kernels::AttentionStatsSlot(params, stats_stride, b, h, tq);
 }
 
 // --- The forward tile ------------------------------------------------------
@@ -699,7 +704,8 @@ __global__ void __launch_bounds__(kFlashThreads, kFlashMinBlocks)
         const AttentionParams params, const ComputeType* __restrict__ q,
         const ComputeType* __restrict__ k, const ComputeType* __restrict__ v,
         const float* __restrict__ stats, const ComputeType* __restrict__ dout,
-        ComputeType* __restrict__ dq, float* __restrict__ row_dot_out) {
+        ComputeType* __restrict__ dq, float* __restrict__ row_dot_out,
+        const float* __restrict__ row_dot_in) {
 #if defined(__CUDA_ARCH__) && (__CUDA_ARCH__ >= 800)
   constexpr int kStride = FlashStride<kDim>();
   constexpr int kDimTiles = kDim / 8;
@@ -766,6 +772,16 @@ __global__ void __launch_bounds__(kFlashThreads, kFlashMinBlocks)
   }
 
   float row_dot[2] = {0.0f, 0.0f};
+  // The preprocess pass may have stated the row dot already, and then this
+  // kernel needs one pass over the key tiles and not two.
+  if (row_dot_in != nullptr) {
+#pragma unroll
+    for (int r = 0; r < 2; ++r) {
+      const int tq = tq0 + quad_row + r * 8;
+      if (tq >= seq) continue;
+      row_dot[r] = row_dot_in[StatsBase(params, stats_stride, b, h, tq)];
+    }
+  }
   float dqacc[kDimTiles][4];
 #pragma unroll
   for (int t = 0; t < kDimTiles; ++t) {
@@ -780,8 +796,9 @@ __global__ void __launch_bounds__(kFlashThreads, kFlashMinBlocks)
   __syncthreads();
 
   const int visible = last_tile - first_tile + 1;
+  const int first_pass = row_dot_in != nullptr ? 1 : 0;
 
-  for (int pass = 0; pass < 2; ++pass) {
+  for (int pass = first_pass; pass < 2; ++pass) {
     float dot_acc[2] = {0.0f, 0.0f};
 
     if (visible > 0) {
@@ -1243,20 +1260,6 @@ __global__ void __launch_bounds__(kFlashThreads, kFlashMinBlocks)
 #endif
 }
 
-// The per-row dot product of the backward, in the layout the two backward
-// kernels read. It is `batch * heads * seq` floats, held in one cached
-// allocation per device thread.
-float* CachedRowDot(std::size_t count) {
-  static thread_local float* buffer = nullptr;
-  static thread_local std::size_t capacity = 0;
-  if (count > capacity) {
-    if (buffer != nullptr) Free(buffer);
-    buffer = static_cast<float*>(Alloc(count * sizeof(float)));
-    capacity = count;
-  }
-  return buffer;
-}
-
 // Requests the opt-in shared-memory limit for both head widths once, then
 // launches the tile. `//tests:cuda_sim_test` fails a launch above 48 KiB
 // without the matching `cudaFuncSetAttribute`.
@@ -1291,13 +1294,34 @@ void ConfigureFlashSharedMemory() {
   (void)configured;
 }
 
-// The scratch the query-gradient kernel writes and the key and value gradient
-// kernel reads. The two kernels run back to back on one stream, so one buffer
-// serves both and no host read is needed.
-float* RowDotScratch(const AttentionParams& params) {
-  const std::size_t count =
-      static_cast<std::size_t>(params.batch) * params.num_heads * params.seq;
-  return CachedRowDot(count);
+//: Whether the query gradient takes the row dot from the preprocess pass. It
+//: reads 25.0 TFLOP/s with two passes at the production shape
+//: (`docs/baselines.json`, `attention_flash_exp`), and a measurement promotes
+//: the one-pass form and not a build (`docs/attention.md` Part 8 section 9.6).
+constexpr bool kRowDotPromoted = false;
+
+//: The two forms, spelled the way `NANOCHAT_GEMM_LIB` spells the GEMM's.
+//: `kAuto` is what a shipped run leaves unset, so a build never changes which
+//: form a step takes; the other two are what a measurement and a test name.
+//: The setting is read per call, so one process can compare the two forms.
+enum class RowDotChoice { kAuto = 0, kRowDot = 1, kTwoPass = 2 };
+
+RowDotChoice RowDotChoiceFromEnv() {
+  const char* setting = std::getenv("NANOCHAT_ATTENTION_BWD");
+  if (setting == nullptr) return RowDotChoice::kAuto;
+  if (std::strcmp(setting, "rowdot") == 0) return RowDotChoice::kRowDot;
+  if (std::strcmp(setting, "twopass") == 0) return RowDotChoice::kTwoPass;
+  return RowDotChoice::kAuto;
+}
+
+// Whether this call runs the preprocess pass and gives the query kernel one
+// pass over its key tiles. It needs the forward output, so a caller that passes
+// none keeps the two-pass form.
+bool UseRowDot(const ComputeType* out, RowDotChoice choice) {
+  if (out == nullptr) return false;
+  if (choice == RowDotChoice::kTwoPass) return false;
+  if (choice == RowDotChoice::kAuto && !kRowDotPromoted) return false;
+  return true;
 }
 
 }  // namespace
@@ -1340,12 +1364,23 @@ void LaunchFlashAttention(const AttentionParams& params, const ComputeType* q,
 void LaunchFlashAttentionBackward(const AttentionParams& params,
                                   const ComputeType* q, const ComputeType* k,
                                   const ComputeType* v, const float* stats,
-                                  const ComputeType* dout, ComputeType* dq,
+                                  const ComputeType* dout,
+                                  const ComputeType* out, ComputeType* dq,
                                   ComputeType* dk, ComputeType* dv) {
   ConfigureFlashSharedMemory();
-  float* row_dot = RowDotScratch(params);
+  float* row_dot = AttentionRowDotScratch(params);
   const int kv_len = params.kv_len > 0 ? params.kv_len : params.seq;
   const int kv_heads = cuda_kernels::KvHeadCountDev(params);
+
+  // One pass over the query rows states the row dot, and then the query kernel
+  // walks its key tiles once instead of twice. The same buffer serves the key
+  // and value gradient kernel, so the two forms differ in the query kernel
+  // alone.
+  const float* row_dot_in = nullptr;
+  if (UseRowDot(out, RowDotChoiceFromEnv())) {
+    LaunchAttentionRowDot(params, out, dout, row_dot);
+    row_dot_in = row_dot;
+  }
 
   const dim3 query_grid((params.seq + kFlashBr - 1) / kFlashBr,
                         params.num_heads, params.batch);
@@ -1356,7 +1391,7 @@ void LaunchFlashAttentionBackward(const AttentionParams& params,
   if (params.head_dim == 64) {
     cuda_backend::Launch(FlashAttentionQueryGradKernel<64>, query_grid, block,
                          FlashQueryGradSharedBytes<64>(), params, q, k, v,
-                         stats, dout, dq, row_dot);
+                         stats, dout, dq, row_dot, row_dot_in);
     cuda_backend::Launch(FlashAttentionKeyValueGradKernel<64>, key_grid, block,
                          FlashKeyValueGradSharedBytes<64>(), params, q, k, v,
                          stats, dout, row_dot, dk, dv);
@@ -1364,7 +1399,7 @@ void LaunchFlashAttentionBackward(const AttentionParams& params,
   }
   cuda_backend::Launch(FlashAttentionQueryGradKernel<128>, query_grid, block,
                        FlashQueryGradSharedBytes<128>(), params, q, k, v, stats,
-                       dout, dq, row_dot);
+                       dout, dq, row_dot, row_dot_in);
   cuda_backend::Launch(FlashAttentionKeyValueGradKernel<128>, key_grid, block,
                        FlashKeyValueGradSharedBytes<128>(), params, q, k, v,
                        stats, dout, row_dot, dk, dv);

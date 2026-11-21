@@ -25,7 +25,8 @@ void LaunchFlashAttention(const AttentionParams&, const ComputeType*,
 void LaunchFlashAttentionBackward(const AttentionParams&, const ComputeType*,
                                   const ComputeType*, const ComputeType*,
                                   const float*, const ComputeType*,
-                                  ComputeType*, ComputeType*, ComputeType*) {}
+                                  const ComputeType*, ComputeType*,
+                                  ComputeType*, ComputeType*) {}
 
 }  // namespace kernels
 }  // namespace nanochat

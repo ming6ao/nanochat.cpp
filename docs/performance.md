@@ -20,8 +20,9 @@ directly.
   sandbox limits, and the queue state. Use it before a measurement.
 - `tools/nanochat profile [opts]` builds and submits the attention benchmark
   under the `t3-bench` profile. The worker holds the GPU for the job. The
-  options are `--json`, `--out PATH`, `--warmup N`, `--iters N`, and
-  `--rounds N`.
+  options are `--json`, `--out PATH`, `--warmup N`, `--iters N`, `--rounds N`,
+  and `--twin`, which times the second form of an arm in the same run and
+  reports it as a row of its own.
 - `tools/nanochat bench -- <binary> ...` runs another benchmark under the
   `t3-bench` profile.
 
