@@ -477,15 +477,27 @@ A dated record of a real run, newest first. An entry states the command and what
 happened. This is a record and not a reference: it holds the measurements that
 no other file holds.
 
-### 2026-11-13 — why the CUTLASS probe never finished, and the fix
+### 2026-11-13 — the CUTLASS probe does not compile on this host, and the fix
 
-**Command.** `tools/nanochat build --jobs=1 //dev/cutlass:cutlass_probe`.
+**Command.** `tools/nanochat build --jobs=1 //dev/cutlass/...`, three times, then
+`tools/nanochat build --jobs=1 //dev/cutlass:cutlass_probe`.
 
-**Observed.** The build crawled and looked hung. One `cicc` process held 2.88
-GiB after 119 s and had used 23 s of processor time, so it ran at 20 percent of
-a processor. The scope read `memory.high` 3 GiB, `memory.max` 4 GiB, and
-`memory.swap.max` 0, and the kernel reported 92 percent of the time in full
-memory stall.
+**Observed.** The one source `dev/cutlass/cutlass_probe.cu` held thirteen
+Hopper mainloop instantiations. The first run went beside the rest of the tree.
+It spent 2,372 s in that action at 3.1 GiB, and the host sat at 78 percent
+memory pressure with 233 MiB free. The second ran alone. It spent 1,018 s of
+processor time in 3,100 s, took 282,000 major page faults, and read 1.5 TB back
+from disk by one compiler process. The third lowered both compiler passes and
+ptxas to `-O1`, and ran 1,743 s without leaving the front end. A profiled run of
+`//tests:sim_api` reached the bf16 GEMM candidate and held it for 829 s before
+it was stopped.
+
+A later run crawled and looked hung. One `cicc` process held 2.88 GiB after
+119 s, and it had used 23 s of processor time, so it ran at 20 percent of a
+processor. The scope read `memory.high` 3 GiB, `memory.max` 4 GiB, and
+`memory.swap.max` 0. The kernel reported 92 percent of the time in full memory
+stall. No run finished, and the guard is the memory of the host, not the flags:
+the same work at full processor time is minutes.
 
 **Cause.** Two sizes were wrong. One Hopper kernel body needs 3.0 GiB resident,
 the same at `-O0`, `-O1`, and `-O2`, so `-O1` never helped: the cost is template
@@ -506,22 +518,6 @@ processor each, so the probe's targets are `manual`: a `//...` wildcard skips th
 probe, and its label builds it on purpose. The report and the object are
 unchanged, and `cuobjdump -sass -arch sm_90a` still counts 12 kernels and the
 instruction mix of `dev/cutlass/README.md` section 2.
-
-### 2026-11-13 — the CUTLASS probe does not compile on this host
-
-**Command.** `tools/nanochat build --jobs=1 //dev/cutlass/...`, three times.
-
-**Observed.** The one source `dev/cutlass/cutlass_probe.cu` holds thirteen
-Hopper mainloop instantiations. The first attempt ran beside the rest of the
-tree and spent 2,372 s in that action at 3.1 GiB, while the host sat at 78
-percent memory pressure with 233 MiB free. The second ran alone: 1,018 s of
-processor time in 3,100 s, 282,000 major page faults, and 1.5 TB read back from
-disk by one compiler process. The third lowered both compiler passes and ptxas
-to `-O1` and ran 1,743 s without leaving the front end. A profiled run of
-`//tests:sim_api` reached the bf16 GEMM candidate and held it for 829 s before
-it was stopped. No attempt finished, and the guard is the memory of the host,
-not the flags: the same work at full processor time is minutes. The entry above
-states the cause and the fix.
 
 ### 2026-11-12 — a stalled build is not a slow build
 
