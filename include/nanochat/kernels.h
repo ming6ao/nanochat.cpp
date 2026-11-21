@@ -522,10 +522,14 @@ void AttentionForward(const AttentionParams& params, const ComputeType* q,
                       const ComputeType* k, const ComputeType* v,
                       ComputeType* out, float* stats);
 
+// `out` is what `AttentionForward` wrote for the same operands and `stats`. The
+// query gradient of docs/attention.md Part 8 reads it for its row dot,
+// `sum(dO * O)`, and the paths that recover that term another way ignore it.
 void AttentionBackward(const AttentionParams& params, const ComputeType* q,
                        const ComputeType* k, const ComputeType* v,
                        const float* stats, const ComputeType* dout,
-                       ComputeType* dq, ComputeType* dk, ComputeType* dv);
+                       const ComputeType* out, ComputeType* dq, ComputeType* dk,
+                       ComputeType* dv);
 
 // `b` is read by kScaleAdd and kGateMul and is the dense operand of kRowScale;
 // the codes that do not read it accept null, and `kRotatePair` reads its two

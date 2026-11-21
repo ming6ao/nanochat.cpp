@@ -131,10 +131,13 @@ void AttentionForward(const AttentionShape& shape, const ComputeType* q,
                       const ComputeType* k, const ComputeType* v,
                       ComputeType* out, float* stats);
 
+// `out` is the forward output for the same shape and statistics, which the
+// query gradient of docs/attention.md Part 8 reads for `sum(dO * O)`.
 void AttentionBackward(const AttentionShape& shape, const ComputeType* q,
                        const ComputeType* k, const ComputeType* v,
                        const float* stats, const ComputeType* dout,
-                       ComputeType* dq, ComputeType* dk, ComputeType* dv);
+                       const ComputeType* out, ComputeType* dq, ComputeType* dk,
+                       ComputeType* dv);
 
 // ---------------------------------------------------------------------------
 // ResFormer value residual, expressed as a composition (docs/model-and-device-

@@ -963,10 +963,13 @@ void AttentionForward(const AttentionParams& params, const ComputeType* q,
   }
 }
 
+// The seam carries the forward output for the row dot of decision H6. This
+// reference recovers that term from its own two passes, so it reads none of it.
 void AttentionBackward(const AttentionParams& params, const ComputeType* q,
                        const ComputeType* k, const ComputeType* v,
                        const float* stats, const ComputeType* dout,
-                       ComputeType* dq, ComputeType* dk, ComputeType* dv) {
+                       const ComputeType* /*out*/, ComputeType* dq,
+                       ComputeType* dk, ComputeType* dv) {
   ConfigureThreads();
   const int batch = params.batch;
   const int seq = params.seq;

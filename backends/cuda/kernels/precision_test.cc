@@ -377,7 +377,7 @@ void TestAttention() {
   DevBuf<ComputeType> ddv(kv_count);
   DevBuf<float> dstats_ref(ref_stats);
   AttentionBackward(p, dq.ptr, dk.ptr, dv.ptr, dstats_ref.ptr, ddout.ptr,
-                    ddq.ptr, ddk.ptr, ddv.ptr);
+                    dout.ptr, ddq.ptr, ddk.ptr, ddv.ptr);
   Synchronize();
 
   std::vector<float> ref_dq(q_count, 0.0f);

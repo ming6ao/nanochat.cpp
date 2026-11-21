@@ -122,7 +122,8 @@ inline void AttentionBackward(
     const AttentionParams& params, const std::vector<float>& q,
     const std::vector<float>& k, const std::vector<float>& v,
     const std::vector<float>& stats, const std::vector<float>& dout,
-    std::vector<float>* dq, std::vector<float>* dk, std::vector<float>* dv) {
+    const std::vector<float>& /*out*/, std::vector<float>* dq,
+    std::vector<float>* dk, std::vector<float>* dv) {
   const int batch = params.batch;
   const int seq = params.seq;
   const int heads = params.num_heads;

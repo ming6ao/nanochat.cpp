@@ -73,7 +73,8 @@ void EmuAttentionForward(const AttentionParams& params, const ComputeType* q,
 void EmuAttentionBackward(const AttentionParams& params, const ComputeType* q,
                           const ComputeType* k, const ComputeType* v,
                           const float* stats, const ComputeType* dout,
-                          ComputeType* dq, ComputeType* dk, ComputeType* dv);
+                          const ComputeType* out, ComputeType* dq,
+                          ComputeType* dk, ComputeType* dv);
 
 // The fused Muon path: the one phase-parameterised device function behind both
 // drivers, so the harness that compares it with the CPU reference can reach the

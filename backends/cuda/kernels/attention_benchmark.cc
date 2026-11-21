@@ -139,7 +139,8 @@ ShapeResult MeasureShape(Rng* rng, const BenchOptions& opt,
   r.bwd_ms = timer.Time(
       [&] {
         nanochat::kernels::AttentionBackward(p, q.ptr, k.ptr, v.ptr, stats.ptr,
-                                             dout.ptr, dq.ptr, dk.ptr, dv.ptr);
+                                             dout.ptr, out.ptr, dq.ptr, dk.ptr,
+                                             dv.ptr);
       },
       opt);
 

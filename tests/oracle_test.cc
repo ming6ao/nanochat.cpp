@@ -947,14 +947,15 @@ void CheckFusedAttentionParity() {
   nanochat::dev::DevBuf<ComputeType> dk(kv_count);
   nanochat::dev::DevBuf<ComputeType> dv(kv_count);
   nanochat::kernels::AttentionBackward(params, q.ptr, k.ptr, v.ptr, stats.ptr,
-                                       dout.ptr, dq.ptr, dk.ptr, dv.ptr);
+                                       dout.ptr, out.ptr, dq.ptr, dk.ptr,
+                                       dv.ptr);
   nanochat::kernels::Synchronize();
 
   std::vector<float> ref_dq;
   std::vector<float> ref_dk;
   std::vector<float> ref_dv;
   nanochat::dev::seqref::AttentionBackward(params, q0, k0, v0, ref_stats, w0,
-                                           &ref_dq, &ref_dk, &ref_dv);
+                                           ref_out, &ref_dq, &ref_dk, &ref_dv);
   CompareHostVectors(nanochat::dev::FromStorage(dq.Download()), ref_dq, 1e-4,
                      1e-3, "cuBLAS backward dq (head_dim 128 window 128)");
   CompareHostVectors(nanochat::dev::FromStorage(dk.Download()), ref_dk, 1e-4,

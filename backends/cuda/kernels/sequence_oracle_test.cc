@@ -216,8 +216,9 @@ void CheckAttention(const Fixture& fixture) {
                                       stats.ptr);
   nanochat::kernels::Synchronize();
   std::vector<float> ref_stats;
-  CheckVectorClose(FromStorage(out.Download()),
-                   AttentionForward(p, q0, k0, v0, &ref_stats), 1e-4,
+  const std::vector<float> ref_out =
+      AttentionForward(p, q0, k0, v0, &ref_stats);
+  CheckVectorClose(FromStorage(out.Download()), ref_out, 1e-4,
                    "oracle attention fwd");
   CheckVectorClose(stats.Download(), ref_stats, 1e-4, "oracle attention stats");
 
@@ -226,12 +227,14 @@ void CheckAttention(const Fixture& fixture) {
   DevBuf<ComputeType> dk(kv_count);
   DevBuf<ComputeType> dv(kv_count);
   nanochat::kernels::AttentionBackward(p, q.ptr, k.ptr, v.ptr, stats.ptr,
-                                       dout.ptr, dq.ptr, dk.ptr, dv.ptr);
+                                       dout.ptr, out.ptr, dq.ptr, dk.ptr,
+                                       dv.ptr);
   nanochat::kernels::Synchronize();
   std::vector<float> ref_dq;
   std::vector<float> ref_dk;
   std::vector<float> ref_dv;
-  AttentionBackward(p, q0, k0, v0, ref_stats, w, &ref_dq, &ref_dk, &ref_dv);
+  AttentionBackward(p, q0, k0, v0, ref_stats, w, ref_out, &ref_dq, &ref_dk,
+                    &ref_dv);
   CheckVectorClose(FromStorage(dq.Download()), ref_dq, 1e-4,
                    "oracle attention dq");
   CheckVectorClose(FromStorage(dk.Download()), ref_dk, 1e-4,

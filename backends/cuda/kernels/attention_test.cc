@@ -85,8 +85,8 @@ void RunHeadMajorCase(const AttentionParams& p, const char* name) {
   DevBuf<ComputeType> dk_rm(kv_count);
   DevBuf<ComputeType> dv_rm(kv_count);
   nanochat::kernels::AttentionBackward(p, q_rm.ptr, k_rm.ptr, v_rm.ptr,
-                                       stats_rm.ptr, dout_rm.ptr, dq_rm.ptr,
-                                       dk_rm.ptr, dv_rm.ptr);
+                                       stats_rm.ptr, dout_rm.ptr, out_rm.ptr,
+                                       dq_rm.ptr, dk_rm.ptr, dv_rm.ptr);
 
   DevBuf<ComputeType> q_hm(ToStorage(
       PermuteQuery(q0, p.batch, p.seq, heads, dim, /*to_heads=*/true)));
@@ -101,8 +101,8 @@ void RunHeadMajorCase(const AttentionParams& p, const char* name) {
   DevBuf<ComputeType> dk_hm(kv_count);
   DevBuf<ComputeType> dv_hm(kv_count);
   nanochat::kernels::AttentionBackward(heads_p, q_hm.ptr, k_hm.ptr, v_hm.ptr,
-                                       stats_hm.ptr, dout_hm.ptr, dq_hm.ptr,
-                                       dk_hm.ptr, dv_hm.ptr);
+                                       stats_hm.ptr, dout_hm.ptr, out_hm.ptr,
+                                       dq_hm.ptr, dk_hm.ptr, dv_hm.ptr);
   nanochat::kernels::Synchronize();
 
   const std::string base(name);
@@ -177,13 +177,15 @@ void RunCase(const AttentionParams& p, const char* name,
   DevBuf<ComputeType> dk(kv_count);
   DevBuf<ComputeType> dv(kv_count);
   nanochat::kernels::AttentionBackward(device_p, q.ptr, k.ptr, v.ptr, stats.ptr,
-                                       dout.ptr, dq.ptr, dk.ptr, dv.ptr);
+                                       dout.ptr, out.ptr, dq.ptr, dk.ptr,
+                                       dv.ptr);
   nanochat::kernels::Synchronize();
 
   std::vector<float> ref_dq;
   std::vector<float> ref_dk;
   std::vector<float> ref_dv;
-  AttentionBackward(p, q0, k0, v0, ref_stats, w, &ref_dq, &ref_dk, &ref_dv);
+  AttentionBackward(p, q0, k0, v0, ref_stats, w, ref_out, &ref_dq, &ref_dk,
+                    &ref_dv);
   const std::vector<float> dq_device =
       q_head_major ? PermuteQuery(FromStorage(dq.Download()), p.batch, p.seq,
                                   heads, dim, /*to_heads=*/false)

@@ -720,7 +720,7 @@ Four differences against the reference remain, and each is a separate change.
 |---|---|---|
 | Warps and query rows | Four warps, 32 query rows each, at head width 128 | It needs two fragment sets per warp in all three kernels, and the reference measures 8 warps as 28 percent slower |
 | Key tile at head width 64 | 128 keys | It doubles the score registers, and the reference pairs it with four warps |
-| The row dot product | One element-wise kernel computes `sum(dO * O)` before the backward, so the query kernel runs one pass | The kernel needs `out`, which `AttentionBackward` does not take; that is a frozen header |
+| The row dot product | One element-wise kernel computes `sum(dO * O)` before the backward, so the query kernel runs one pass | The seam carries `out` now, so only the kernel and its preprocess pass are left, and they are the work of phase H5 of Part 8 |
 | The output epilogue | Staged in shared memory, written in 16-byte stores | Small; the epilogue is one write per row |
 
 The shared tile keeps two barriers per key tile, which is the reference's
@@ -832,16 +832,20 @@ card.
 Decision H6 needs the forward output in the backward. `AttentionBackward`
 therefore takes `const ComputeType* out` after `dout`, in
 `include/nanochat/kernels.h`, which is a frozen header and an architect change.
-Both definitions move with it, in `backends/cuda/kernels/attention.cu` and
-`backends/cpu/kernels.cc`. So do the caller in `src/ops.cc`, which holds the
+That extension has landed, and no path reads it yet: each one recovers
+`sum(dO * O)` inside its own pass, and the preprocess kernel of phase H5 is what
+changes that.
+
+Both definitions moved with it, in `backends/cuda/kernels/attention.cu` and
+`backends/cpu/kernels.cc`. So did the caller in `src/ops.cc`, which holds the
 forward output, the device reference in
 `backends/cuda/kernels/testing/sequence_ref.h`, the stand-in that
 `tools/cuda_sim/emu/emu_kernels.h` interposes, and every test that calls the
 seam.
 
-A refusal of that change leaves the two-pass query kernel of Part 7 section 4.1,
-which costs two of the nine products a pair. The phase gate of section 6 states
-which one it measures.
+Acceptance is what lets phase H5 use one pass. The refusal would have left the
+two-pass query kernel of Part 7 section 4.1, which costs two of the nine products
+a pair, and the phase gate of section 6 states which one it measures.
 
 ### 5. The forward tile
 
@@ -1728,7 +1732,8 @@ expensive item of one training step.
 
 **State.** Phases H5 and H6 are the plan: the query gradient behind a preprocess
 kernel, and the key and value gradients with no atomics and no softmax backward
-launch.
+launch. The seam change of section 4 has landed, so the first step is the
+preprocess kernel.
 
 **Gain.** The largest absolute step-time item, once the forward of section 9.1
 lands.

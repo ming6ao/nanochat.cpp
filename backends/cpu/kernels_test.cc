@@ -375,8 +375,8 @@ void TestHeadMajorQueries() {
   std::vector<ComputeType> dk_row(kn);
   std::vector<ComputeType> dv_row(kn);
   kernels::AttentionBackward(row, qs.data(), ks.data(), vs.data(), stats.data(),
-                             douts.data(), dq_row.data(), dk_row.data(),
-                             dv_row.data());
+                             douts.data(), out_row.data(), dq_row.data(),
+                             dk_row.data(), dv_row.data());
 
   std::vector<ComputeType> qs_hm =
       ToStorage(QueryToHeads(q0, batch, seq, heads, dim));
@@ -388,8 +388,8 @@ void TestHeadMajorQueries() {
   std::vector<ComputeType> dk_hm(kn);
   std::vector<ComputeType> dv_hm(kn);
   kernels::AttentionBackward(heads_major, qs_hm.data(), ks.data(), vs.data(),
-                             stats_hm.data(), douts.data(), dq_hm.data(),
-                             dk_hm.data(), dv_hm.data());
+                             stats_hm.data(), douts.data(), out_hm.data(),
+                             dq_hm.data(), dk_hm.data(), dv_hm.data());
 
   Check(WorstDiff(out_hm, out_row) == 0.0f, "head-major attention out");
   float stats_worst = 0.0f;
@@ -514,7 +514,8 @@ void TestAttention() {
   std::vector<ComputeType> douts = ToStorage(w);
   std::vector<ComputeType> dq(qn), dk(kn), dv(kn);
   kernels::AttentionBackward(p, qs.data(), ks.data(), vs.data(), stats.data(),
-                             douts.data(), dq.data(), dk.data(), dv.data());
+                             douts.data(), out.data(), dq.data(), dk.data(),
+                             dv.data());
   std::vector<float> dqa = FromStorage(dq);
   std::vector<float> dka = FromStorage(dk);
   std::vector<float> dva = FromStorage(dv);
@@ -576,7 +577,8 @@ void TestAttentionWindow() {
   std::vector<ComputeType> douts = ToStorage(w);
   std::vector<ComputeType> dq(qn), dk(kn), dv(kn);
   kernels::AttentionBackward(p, qs.data(), ks.data(), vs.data(), stats.data(),
-                             douts.data(), dq.data(), dk.data(), dv.data());
+                             douts.data(), out.data(), dq.data(), dk.data(),
+                             dv.data());
   std::vector<float> dqa = FromStorage(dq);
   std::vector<float> dka = FromStorage(dk);
   std::vector<float> dva = FromStorage(dv);

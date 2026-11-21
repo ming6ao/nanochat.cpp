@@ -957,7 +957,8 @@ void AttentionForward(const AttentionShape& shape, const ComputeType* q,
 void AttentionBackward(const AttentionShape& shape, const ComputeType* q,
                        const ComputeType* k, const ComputeType* v,
                        const float* stats, const ComputeType* dout,
-                       ComputeType* dq, ComputeType* dk, ComputeType* dv) {
+                       const ComputeType* out, ComputeType* dq, ComputeType* dk,
+                       ComputeType* dv) {
   NANOCHAT_CHECK_KERNEL_PARAMS(
       "attention", shape.batch >= 0 && shape.seq >= 0 && shape.num_heads >= 0 &&
                        shape.num_kv_heads >= 0 && shape.head_dim >= 0 &&
@@ -974,10 +975,10 @@ void AttentionBackward(const AttentionShape& shape, const ComputeType* q,
       shape.num_kv_heads > 0 && shape.num_heads % shape.num_kv_heads == 0);
   NANOCHAT_CHECK_KERNEL_PARAMS(
       "attention", q != nullptr && k != nullptr && v != nullptr &&
-                       stats != nullptr && dout != nullptr && dq != nullptr &&
-                       dk != nullptr && dv != nullptr);
+                       stats != nullptr && dout != nullptr && out != nullptr &&
+                       dq != nullptr && dk != nullptr && dv != nullptr);
   const AttentionParams params = ToParams(shape);
-  kernels::AttentionBackward(params, q, k, v, stats, dout, dq, dk, dv);
+  kernels::AttentionBackward(params, q, k, v, stats, dout, out, dq, dk, dv);
 }
 
 // ---------------------------------------------------------------------------
@@ -1614,8 +1615,8 @@ void BlockBackward(const BlockShape& shape, const BlockWeights& weights,
   const bool q_heads = QueryIsHeadMajor(acts);
   attn.q_head_major = q_heads;
   AttentionBackward(attn, acts.q_final, acts.k_final, acts.v_final,
-                    acts.attn_stats, scratch.dy_attn, scratch.dq, scratch.dk,
-                    scratch.dv);
+                    acts.attn_stats, scratch.dy_attn, acts.attn_out, scratch.dq,
+                    scratch.dk, scratch.dv);
 
   // Value projection and the ResFormer gate.
   LinearWgrad(acts.h, scratch.dv, grads.c_v_grad, rows, hidden, kv_dim,
