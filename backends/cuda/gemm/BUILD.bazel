@@ -160,6 +160,10 @@ cc_library(
 # The staged window is static, so a launch asks for no shared-memory attribute
 # and no opt-in limit. That is also what keeps the emulation engine's `__shared__`
 # mapping able to run the kernel.
+# `gemm_shape.h` includes `wgmma_tile.h`, because the judge reads the warpgroup
+# tile's schedule. This target does not depend on `:dispatch`, which is the
+# other home of the shape header, so both headers are stated here and the fp32
+# leg compiles on its own.
 cuda_library(
     name = "gemm_fp32",
     srcs = select({
@@ -171,6 +175,7 @@ cuda_library(
         "gemm_fp32_launch.h",
         "gemm_fp32_plan.h",
         "gemm_shape.h",
+        "wgmma_tile.h",
     ],
     copts = nanochat_cuda_copts(),
     defines = precision_defines(),

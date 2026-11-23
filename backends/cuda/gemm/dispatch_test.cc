@@ -68,6 +68,7 @@ using nanochat::kernels::GemmTileShapeName;
 using nanochat::kernels::GemmTileShapeSchedule;
 using nanochat::kernels::IsCutlassCallable;
 using nanochat::kernels::IsTileCallable;
+using nanochat::kernels::IsWgmmaCallable;
 using nanochat::kernels::JudgeCutlass;
 using nanochat::kernels::JudgeScaledFp8;
 using nanochat::kernels::kCutlassMinOutputElements;
@@ -895,10 +896,38 @@ void CheckStoreRule() {
 
 }  // namespace
 
+// **No Linear row reaches cuBLAS in a shipped run.** `GemmImpl` asks the
+// warpgroup body first, and the shipped mode is `kAuto`, so a call the body's
+// judge accepts never reaches the library. The 15 Linear rows of the closed
+// list are the model's whole class, so this check states that none of them
+// falls through. It is the gate on the weight-gradient rows in particular: they
+// are the two the body served slowest, and a rule change that handed one of
+// them back to cuBLAS would pass every other check here.
+void CheckTheBodyServesEveryLinearRow() {
+  const char* kCase = "the body serves every Linear row";
+  // The judge reads the three pointers only for their sixteen-byte alignment,
+  // so one aligned block answers for all of them.
+  alignas(64) static char storage[64];
+  const void* a = storage;
+  const void* b = storage;
+  void* c = storage;
+  for (int i = 0; i < GemmTileShapeCount(); ++i) {
+    const std::string name = GemmTileShapeName(i);
+    // The Muon product is a batched call of its own family, so it is outside
+    // the body's class by construction and this check does not cover it.
+    if (name.rfind("linear:", 0) != 0) continue;
+    const ResolvedGemm gemm = GemmTileShapeGemm(i);
+    Expect(IsWgmmaCallable(gemm, a, b, c, /*device_ok=*/true),
+           "the body takes " + name + ", which is what keeps cuBLAS off it",
+           kCase);
+  }
+}
+
 int main() {
   CheckTableShape();
   CheckTableMatchesTheCallSites();
   CheckTableMatchesTheLinearCalls();
+  CheckTheBodyServesEveryLinearRow();
   CheckSelection();
   CheckMode();
   CheckModeFromEnv();

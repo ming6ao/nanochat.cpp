@@ -192,16 +192,26 @@ inline constexpr int kProducerRegisters = 32;
 // schedule is 25/132.
 //
 // The answer is the split: blocks of one tile take a range of the contraction
-// axis each, and one reduction pass sums their partial tiles. The count is the
-// smallest that fills the card, and it never exceeds what the axis holds.
+// axis each, and one reduction pass sums their partial tiles. The count keeps
+// the whole grid inside one wave, and it never exceeds what the axis holds.
 
 //: The blocks of one tile a call takes. `tiles` is the tile count, `resident`
 //: the blocks the card holds, and `slices` the contraction axis over the staged
 //: slice width, so one split holds at least one slice.
+//:
+//: **The count divides, and it does not round up.** A count that rounds up
+//: leaves `tiles * split - resident` blocks with no multiprocessor, and those
+//: blocks run after the first wave has drained, so the call pays two waves of a
+//: short k range instead of one wave of a long one. `linear:wgrad:kv` is 25
+//: tiles on 132 blocks: six splits give 150 blocks and a tail of eighteen,
+//: while five give 125 blocks in one wave with a fifth of the contraction axis
+//: apiece. `linear:wgrad:q+proj` is 50 tiles: three splits give 150 blocks and
+//: a tail of eighteen, and two give 100 blocks in one wave. The partial planes
+//: a split writes also fall with the count, so the traffic falls with it.
 constexpr int SplitFor(int tiles, int resident, int slices) {
   if (tiles <= 0 || resident <= 0 || slices <= 0) return 1;
   if (tiles >= resident) return 1;
-  int split = (resident + tiles - 1) / tiles;
+  int split = resident / tiles;
   if (split > kMaxSplit) split = kMaxSplit;
   if (split > slices) split = slices;
   return split < 2 ? 1 : split;
@@ -209,7 +219,15 @@ constexpr int SplitFor(int tiles, int resident, int slices) {
 
 static_assert(SplitFor(640, 132, 20) == 1,
               "a shape that fills the card is not split");
-static_assert(SplitFor(25, 132, 256) == 6, "twenty-five tiles split six ways");
+static_assert(SplitFor(25, 132, 256) == 5,
+              "twenty-five tiles split five ways, which is one wave of "
+              "a hundred and twenty-five blocks");
+static_assert(25 * SplitFor(25, 132, 256) <= 132,
+              "a split keeps its grid inside one wave");
+static_assert(SplitFor(50, 132, 256) == 2,
+              "fifty tiles split two ways, which is one wave of a hundred");
+static_assert(50 * SplitFor(50, 132, 256) <= 132,
+              "a split keeps its grid inside one wave");
 static_assert(SplitFor(1, 132, 2) == 2,
               "a single tile splits no deeper than its axis");
 static_assert(SplitFor(4, 132, 256) == 8, "a split stops at its own ceiling");
