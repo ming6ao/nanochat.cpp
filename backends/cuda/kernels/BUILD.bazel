@@ -476,6 +476,26 @@ cuda_library(
     alwayslink = True,
 )
 
+# The batched product of the Muon step (docs/kernels.md section 10.5). The step
+# is batched by construction and the GEMM seam computes one problem, so the
+# family states its own entry and the seam carries the model's single-problem
+# calls only.
+cuda_library(
+    name = "muon_gemm",
+    srcs = ["muon_gemm.cu"],
+    hdrs = ["muon_gemm.h"],
+    copts = nanochat_cuda_copts(),
+    defines = precision_defines(),
+    deps = [
+        # The batched products are the library's, which is what the seam's
+        # batched path was; the dependency is this family's now.
+        "@cuda//:cublas",
+        "//backends/cuda:device",
+        "//include/nanochat:nanochat",
+    ],
+    alwayslink = True,
+)
+
 # Muon: Nesterov momentum, MuonEq equilibration, Polar Express through batched
 # cuBLAS GEMMs, NorMuon, and the cautious update for the stacked matrix
 # parameters. The fused single-kernel variant this path selects by shape lives in
@@ -488,9 +508,9 @@ cuda_library(
     deps = [
         ":device_utils",
         ":muon_fused",
+        ":muon_gemm",
         ":muon_gemm_shape",
         "//backends/cuda:device",
-        "//backends/cuda:gemm",
         "//include/nanochat:nanochat",
     ],
     alwayslink = True,
@@ -848,6 +868,7 @@ cuda_binary(
     host_defines = precision_defines(),
     deps = [
         ":muon_fused",
+        ":muon_gemm",
         ":optimizer_kernels",
         "//backends/cuda/kernels/testing:bench_utils",
         "//backends/cuda/kernels/testing:optim_test_utils",

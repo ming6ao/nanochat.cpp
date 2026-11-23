@@ -1,0 +1,1009 @@
+// The hand warpgroup GEMM tile (docs/kernels.md section 10.5).
+//
+// This is the hand-written mainloop the tree states in one body: one schedule,
+// three instantiations, and no vendor header. It answers the mechanisms of
+// section 4 that the `mma.sync` tile did not have.
+//
+//   1. **The operand path.** `wgmma.mma_async.sync.aligned.m64n256k16` takes a
+//      sixty-four-bit shared descriptor for each operand, so no operand byte
+//      passes the register file.
+//   2. **The copy engine.** The Tensor Memory Accelerator stages each slice
+//      with one instruction a box, and stores the accumulator with one more.
+//   3. **The shared atom.** The staged tile is the hundred-and-twenty-eight
+//      byte swizzle, so the descriptor states a conflict-free read and no pad
+//      spends shared memory.
+//   4. **The pipeline.** Three stages of the window, each with its own handoff
+//      barrier, so the copy of one slice overlaps the products of another.
+//   5. **The producer warpgroup.** One warpgroup issues every copy and every
+//      store and no product, and two consumer warpgroups issue every product
+//      and no copy. `setmaxnreg` moves the register file between them.
+//   6. **The bulk store.** The accumulator leaves through the shared store
+//      buffer beside the window, one tiled store a panel, so a lane writes no
+//      scattered sixteen-bit element.
+//
+// **One body, three instantiations.** A form states which axis of each operand
+// is the contiguous one. The forward takes a k-contiguous pair, the input
+// gradient takes a k-contiguous first operand and an n-contiguous second, and
+// the weight gradient takes m-contiguous and n-contiguous operands and stores
+// fp32. The k loop, the pipeline, the epilogue, and the store are shared.
+//
+// **What this file does not do.** A cluster, a multicast copy, a stream-K tail,
+// and a batch axis are absent. A call that needs one is refused by the judge of
+// `gemm_shape.h` before a map is built, and the seam stops on the host instead
+// of issuing a wrong answer.
+//
+// The primitives are `backends/cuda/kernels/hopper_ops.cuh`, which is one
+// interface over three arms: the device instructions, the emulation that gives
+// them a host meaning, and an empty arm for a host pass. That is what makes an
+// off-device check of this kernel possible, which the vendor mainloop cannot
+// have.
+//
+// The whole file is one translation unit, so it compiles in seconds: no
+// template stack, and no vendor header.
+
+#include "backends/cuda/gemm/gemm_wgmma_launch.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+
+#include <cuda.h>
+#include <cuda_runtime.h>
+
+#include "backends/cuda/device.h"
+#include "backends/cuda/gemm/gemm_shape.h"
+#include "backends/cuda/gemm/wgmma_tile.h"
+#include "backends/cuda/kernels/hopper_ops.cuh"
+#include "nanochat/kernels.h"
+#include "nanochat/tensor.h"
+
+namespace nanochat {
+namespace kernels {
+namespace {
+
+namespace hop = ::nanochat::cuda_kernels::hopper;
+namespace wt = ::nanochat::kernels::wgmma_tile;
+
+using wt::kAtomK;
+using wt::kAtomM;
+using wt::kAtomN;
+using wt::kDefault;
+using wt::kDescriptorLeadingBytes;
+using wt::kDescriptorStrideBytes;
+using wt::kSwizzleBytes;
+using wt::kSwizzleColumns;
+using wt::kWarpgroupThreads;
+
+// --- The schedule -----------------------------------------------------------
+
+constexpr int kThreads = wt::Threads(kDefault);
+constexpr int kConsumers = wt::Warpgroups(kDefault);
+constexpr int kAccumulators = wt::kAccumulatorSlots;
+constexpr int kSlicesAtoms = kDefault.k_slice / kAtomK;
+constexpr int kStages = kDefault.stages;
+
+constexpr int kABytes = wt::ABytes(kDefault);
+constexpr int kBBytes = wt::BBytes(kDefault);
+constexpr int kStageBytes = wt::StageBytes(kDefault);
+constexpr int kWindowBytes = wt::WindowBytes(kDefault);
+constexpr int kTotalSharedBytes = wt::TotalSharedBytes(kDefault);
+constexpr int kStoreRegionBytes = wt::kStoreRegionBytes;
+
+//: The kernels one build states: the forward, the input gradient, and the
+//: weight gradient.
+constexpr int kInstantiations = 3;
+
+//: The boundary the copy engine writes on, and the boundary every staged atom
+//: is read from.
+constexpr int kWindowAlign = wt::kWindowAlign;
+
+//: One consumer warpgroup's half of A. It is the block's rows over the
+//: warpgroups, and it is the same count in both orientations: two swizzled rows
+//: of A per block row, or one mn-major block of sixty-four output rows.
+constexpr int kAPanelBytes = kABytes / kConsumers;
+
+//: One mn-major panel: sixty-four output values of the contraction axis, each a
+//: hundred and twenty-eight bytes, so one slice of sixty-four is one panel.
+constexpr int kMnPanelBytes = 64 * kSwizzleBytes;
+
+//: Eight contraction values of one mn-major panel, which is the group the
+//: descriptor's stride offset walks.
+constexpr int kMnGroupBytes = 8 * kSwizzleBytes;
+
+//: The step a descriptor takes from one k atom to the next. A k-major panel
+//: keeps the contraction axis contiguous, so an atom is thirty-two bytes of the
+//: staged row. An mn-major panel holds eight contraction values of a
+//: hundred-and-twenty-eight bytes, so an atom is two of those groups.
+constexpr int kAtomStepK = kAtomK * wt::kElementBytes;
+constexpr int kAtomStepMn = 2 * 8 * kSwizzleBytes;
+
+//: The elements of one output tile, which is the unit a split's partial holds
+//: and the unit the reduction pass sums.
+constexpr int kTileElements = kDefault.tile_m * kDefault.tile_n;
+
+//: The blocks one tile's reduction takes. A pass with one block a tile has the
+//: same problem the split answers: a grid of twenty-five blocks leaves the card
+//: idle. Four blocks a tile turn a hundred and twenty-eight rows into four
+//: ranges of thirty-two.
+constexpr int kReduceBlocks = 4;
+
+//: The consumer threads of one block, which is the width of the one barrier
+//: that orders the two consumer warpgroups.
+constexpr int kConsumerThreads = kConsumers * kWarpgroupThreads;
+
+//: The named barrier each consumer warpgroup states around its own store. The
+//: one after the k loop is `kStoreSyncBarrier`, which spans both of them.
+constexpr int kStoreBarrierBase = 1;
+constexpr int kStoreSyncBarrier = kStoreBarrierBase + kConsumers;
+
+//: The panels of one mn-major operand: the block's output values over
+//: sixty-four.
+constexpr int kAPanels = kDefault.tile_m / 64;
+constexpr int kBPanels = kDefault.tile_n / 64;
+
+static_assert(kDefault.k_slice == kSwizzleColumns,
+              "a staged row is exactly one swizzle span");
+static_assert(kSlicesAtoms * kAtomStepK == kSwizzleBytes,
+              "the atoms of a slice fill the swizzle span");
+static_assert(kSlicesAtoms * kAtomStepMn == kMnPanelBytes,
+              "the atoms of a slice fill one mn-major panel");
+static_assert(kAPanelBytes == kMnPanelBytes,
+              "one consumer's half of A is one mn-major panel");
+static_assert(kAPanels * kMnPanelBytes == kABytes,
+              "the mn-major panels fill the stage of A");
+static_assert(kBPanels * kMnPanelBytes == kBBytes,
+              "the mn-major panels fill the stage of B");
+
+// --- The three instantiations ----------------------------------------------
+
+//: Which axis of each operand is the contiguous one. The three forms are the
+//: model's three passes, and `kForm` is the judge's refusal of any other pair
+//: of transpose flags.
+enum class OperandForm {
+  //: `A` stored m by k and `B` stored n by k. The forward's pair.
+  kNt = 0,
+  //: `A` stored m by k and `B` stored k by n. The input gradient's pair.
+  kNn = 1,
+  //: `A` stored k by m and `B` stored k by n. The weight gradient's pair.
+  kTn = 2,
+};
+
+//: `kForm` as a report or a log line spells it.
+[[maybe_unused]] const char* FormName(OperandForm form) {
+  switch (form) {
+    case OperandForm::kNt:
+      return "nt";
+    case OperandForm::kNn:
+      return "nn";
+    case OperandForm::kTn:
+      return "tn";
+  }
+  return "none";
+}
+
+constexpr bool AMnMajor(OperandForm form) { return form == OperandForm::kTn; }
+constexpr bool BMnMajor(OperandForm form) { return form != OperandForm::kNt; }
+
+//: The form this call states, or false when the pair of transpose flags is not
+//: one of the three the build instantiates.
+bool FormOf(const ResolvedGemm& gemm, OperandForm* out) {
+  if (!gemm.transpose_a && gemm.transpose_b) {
+    *out = OperandForm::kNt;
+    return true;
+  }
+  if (!gemm.transpose_a && !gemm.transpose_b) {
+    *out = OperandForm::kNn;
+    return true;
+  }
+  if (gemm.transpose_a && !gemm.transpose_b) {
+    *out = OperandForm::kTn;
+    return true;
+  }
+  return false;
+}
+
+// --- The staged window ------------------------------------------------------
+
+//: The window's first byte, on the boundary the copy engine writes on and the
+//: 128-byte swizzle repeats on. The dynamic window is aligned to sixteen bytes
+//: and not to a kilobyte, so the shift is stated here and every operand and
+//: barrier is placed from it.
+__device__ __forceinline__ char* WindowBase(char* raw) {
+  const std::uintptr_t address = reinterpret_cast<std::uintptr_t>(raw);
+  const std::uintptr_t shift =
+      (static_cast<std::uintptr_t>(kWindowAlign) - (address % kWindowAlign)) %
+      static_cast<std::uintptr_t>(kWindowAlign);
+  return raw + shift;
+}
+
+//: The descriptor of one staged panel. A k-major panel states the swizzled
+//: layout with a sixteen-byte leading offset and a kilobyte stride. An mn-major
+//: panel states the same layout type with the two roles swapped: the leading
+//: offset walks the output axis, one sixty-four-value block at a time, and the
+//: stride walks the contraction axis, eight values at a time.
+__device__ __forceinline__ hop::MatrixDescriptor PanelDescriptor(
+    const char* base, bool mn_major) {
+  if (mn_major) {
+    // One mn-major block is sixty-four output values wide and sixty-four
+    // contraction values deep, so the leading offset walks the blocks and the
+    // stride walks the groups of eight contraction values.
+    return hop::MakeMatrixDescriptor(base, kMnPanelBytes, kMnGroupBytes,
+                                     hop::OperandLayout::kSwizzled128, 0,
+                                     hop::Major::kMN);
+  }
+  return hop::MakeMatrixDescriptor(base, kDescriptorLeadingBytes,
+                                   kDescriptorStrideBytes,
+                                   hop::OperandLayout::kSwizzled128);
+}
+
+// --- The store buffer -------------------------------------------------------
+
+//: The columns of one store panel: the hundred-and-twenty-eight bytes the
+//: swizzle spans, in elements of the output.
+template <typename COut>
+constexpr int StoreColumns() {
+  return kSwizzleBytes / static_cast<int>(sizeof(COut));
+}
+
+//: The panels of the block's output at this element width.
+template <typename COut>
+constexpr int StorePanels() {
+  return kAtomN / StoreColumns<COut>();
+}
+
+//: The rows one pass stages: one consumer warpgroup's region, over the panels.
+template <typename COut>
+constexpr int StoreRows() {
+  return kStoreRegionBytes / (StorePanels<COut>() * kSwizzleBytes);
+}
+
+//: The passes the epilogue takes. A bf16 tile leaves in one and an fp32 tile in
+//: two, because the whole of a consumer's tile at four bytes a value is twice
+//: its region.
+template <typename COut>
+constexpr int StorePasses() {
+  return kAtomM / StoreRows<COut>();
+}
+
+//: The byte offset of one element of the store buffer, in the swizzled panel
+//: form the store's map states. The swizzle permutes the sixteen-byte chunks of
+//: a row with the row's own index, which is the pattern the copy engine writes
+//: and the one the descriptor reads.
+template <typename COut>
+__device__ __forceinline__ int StoreOffset(int row, int column) {
+  constexpr int kColumns = StoreColumns<COut>();
+  constexpr int kChunkBytes = 16;
+  constexpr int kElementsPerChunk = kChunkBytes / sizeof(COut);
+  constexpr int kPanelBytes = StoreRows<COut>() * kSwizzleBytes;
+  const int panel = column / kColumns;
+  const int chunk = (column % kColumns) / kElementsPerChunk;
+  const int element = column % kElementsPerChunk;
+  return panel * kPanelBytes + (row / 8) * 8 * kSwizzleBytes +
+         (row % 8) * kSwizzleBytes + (chunk ^ (row % 8)) * kChunkBytes +
+         element * static_cast<int>(sizeof(COut));
+}
+
+static_assert(StoreRows<float>() == 32, "an fp32 pass stages thirty-two rows");
+static_assert(StoreRows<Bf16>() == 64, "a bf16 pass stages sixty-four rows");
+static_assert(StorePasses<float>() == 2, "an fp32 tile leaves in two passes");
+static_assert(StorePasses<Bf16>() == 1, "a bf16 tile leaves in one pass");
+static_assert(StorePanels<float>() == 8, "an fp32 panel is thirty-two columns");
+static_assert(StorePanels<Bf16>() == 4, "a bf16 panel is sixty-four columns");
+
+//: One pair of adjacent output columns, which is what one accumulator slot pair
+//: holds and what one store instruction of a lane writes.
+struct alignas(8) ColumnPair {
+  float low = 0.0f;
+  float high = 0.0f;
+};
+
+// --- The raster -------------------------------------------------------------
+
+//: The tile one block owns, in a grouped order.
+//:
+//: A row-major walk hands each block its own A panel and its own B panel, and
+//: the resident blocks then share nothing: the steady state is the memory
+//: system and not the tensor cores, which is what the card read
+//: (docs/kernels.md section 10.5). So the walk groups the grid into panels of
+//: `group_m` rows by `group_n` columns of tiles and walks the columns of groups
+//: first. A group is about one wave of blocks, so its panels are read from the
+//: second-level cache and not from memory, and a whole column of groups keeps
+//: its B panels resident.
+//:
+//: The grid is padded to whole groups on both axes, so the index arithmetic is
+//: one divide and no search. A padded block computes nothing and returns before
+//: it asks for a barrier, so the waste is a launch and not a tile.
+__device__ __forceinline__ void RasterTile(int index, int grid_m, int grid_n,
+                                           int group_m, int group_n,
+                                           int* m_tile, int* n_tile) {
+  (void)grid_n;
+  const int groups_m = (grid_m + group_m - 1) / group_m;
+  const int padded_m = groups_m * group_m;
+  // One group-column holds every group-row of one column of groups, so the walk
+  // visits a column of groups before it moves to the next column.
+  const int per_column = padded_m * group_n;
+  const int per_group = group_m * group_n;
+  const int group_column = index / per_column;
+  const int rest = index - group_column * per_column;
+  const int group_row = rest / per_group;
+  const int within = rest - group_row * per_group;
+  *m_tile = group_row * group_m + within % group_m;
+  *n_tile = group_column * group_n + within / group_m;
+}
+
+// --- The kernel -------------------------------------------------------------
+
+//: One block: `kDefault.tile_m` rows by `kDefault.tile_n` columns of C, over
+//: the whole contraction axis. The producer warpgroup stages every slice and
+//: the two consumer warpgroups issue every product; the epilogue stages the
+//: accumulator through the store buffer and leaves with one tiled store a
+//: panel.
+template <OperandForm kForm, typename COut, bool kPartial>
+__global__ void __launch_bounds__(kThreads, 1)
+    GemmWgmmaKernel(const __grid_constant__ CUtensorMap map_a,
+                    const __grid_constant__ CUtensorMap map_b,
+                    const __grid_constant__ CUtensorMap map_c,
+                    COut* __restrict__ c, int m, int n, int k, int grid_n,
+                    int group_m, int group_n, int slices_per_split, float alpha,
+                    float beta, int ldc) {
+  extern __shared__ char raw[];
+  char* window = WindowBase(raw);
+  char* stage_a = window;
+  char* stage_b = window + kStages * kABytes;
+  std::uint64_t* ready =
+      reinterpret_cast<std::uint64_t*>(window + kWindowBytes);
+  std::uint64_t* free = ready + kStages;
+  // The store buffer lies over the window's first stage and a half, which the
+  // epilogue runs after: the k loop is done, every copy has landed, and the
+  // accumulator holds the answer.
+  char* store = window;
+
+  constexpr bool kAMn = AMnMajor(kForm);
+  constexpr bool kBMn = BMnMajor(kForm);
+  //: The width the epilogue stores. A split writes fp32 partial planes whatever
+  //: the output's own width, because the reduction pass sums them in fp32, so
+  //: the store path follows the target and not the call's type.
+  using StoreType = std::conditional_t<kPartial, float, COut>;
+  //: The instruction's own statement of each orientation, which is its last two
+  //: immediates. CUTLASS passes `Major` there, and a body that states the
+  //: descriptor without it reads the wrong bytes.
+  constexpr hop::Major kAMajor = kAMn ? hop::Major::kMN : hop::Major::kK;
+  constexpr hop::Major kBMajor = kBMn ? hop::Major::kMN : hop::Major::kK;
+
+  const int thread = static_cast<int>(threadIdx.x);
+  const int warpgroup = thread / kWarpgroupThreads;
+  const int lane = thread % kWarpgroupThreads;
+
+  // The block's own tile, in the grouped order the launch states.
+  const int grid_m = (m + kDefault.tile_m - 1) / kDefault.tile_m;
+  int m_tile = 0;
+  int n_tile = 0;
+  RasterTile(static_cast<int>(blockIdx.x), grid_m, grid_n, group_m, group_n,
+             &m_tile, &n_tile);
+  if (m_tile >= grid_m || n_tile >= grid_n) return;
+  const int m0 = m_tile * kDefault.tile_m;
+  const int n0 = n_tile * kDefault.tile_n;
+  const int slices = (k + kDefault.k_slice - 1) / kDefault.k_slice;
+
+  // The block's range of the contraction axis. A split of one holds all of it,
+  // and a greater split holds one range of `slices_per_split` slices.
+  const int first_slice = static_cast<int>(blockIdx.y) * slices_per_split;
+  int end_slice = first_slice + slices_per_split;
+  if (end_slice > slices) end_slice = slices;
+  const int local_slices = end_slice - first_slice;
+  // The tile's own plane in the workspace, in the order the reduction pass
+  // reads it.
+  const int tile_index = n_tile * grid_m + m_tile;
+
+  // The handoff. One arrival completes a stage's transfer count, and one
+  // arrival from each consumer warpgroup completes the consumer side.
+  if (thread == 0) {
+    for (int stage = 0; stage < kStages; ++stage) {
+      hop::BarrierInit(&ready[stage], 1);
+      hop::BarrierInit(&free[stage], kConsumers);
+    }
+  }
+  __syncthreads();
+
+  // --- The producer ---------------------------------------------------------
+  //
+  // Every copy and nothing else. One lane issues the five boxes of a stage and
+  // the whole warpgroup gives back the registers it does not need, so the
+  // consumers hold the accumulator.
+  if (warpgroup == kConsumers) {
+    hop::RegistersGive<wt::kProducerRegisters>();
+    if (thread == kConsumers * kWarpgroupThreads) {
+      for (int local = 0; local < local_slices; ++local) {
+        const int stage = local % kStages;
+        const int phase = (local / kStages) & 1;
+        if (local >= kStages) {
+          hop::BarrierWait(&free[stage], phase ^ 1);
+        }
+        const int k0 = (first_slice + local) * kDefault.k_slice;
+        char* a = stage_a + stage * kABytes;
+        char* b = stage_b + stage * kBBytes;
+        hop::BarrierExpectTx(&ready[stage], kStageBytes);
+        if constexpr (kAMn) {
+          // The mn-major form stages the block's rows in panels of sixty-four,
+          // one box a panel, so the map's axes are the output axis and then the
+          // contraction axis.
+          for (int panel = 0; panel < kAPanels; ++panel) {
+            const int coordinates[2] = {m0 + panel * 64, k0};
+            hop::TmaLoad<2>(a + panel * kMnPanelBytes, map_a, coordinates,
+                            &ready[stage]);
+          }
+        } else {
+          // The k-major form stages the block's rows as one box: the whole tile
+          // is contiguous because the map's inner axis is the contraction axis.
+          const int coordinates[2] = {k0, m0};
+          hop::TmaLoad<2>(a, map_a, coordinates, &ready[stage]);
+        }
+        if constexpr (kBMn) {
+          for (int panel = 0; panel < kBPanels; ++panel) {
+            const int coordinates[2] = {n0 + panel * 64, k0};
+            hop::TmaLoad<2>(b + panel * kMnPanelBytes, map_b, coordinates,
+                            &ready[stage]);
+          }
+        } else {
+          const int coordinates[2] = {k0, n0};
+          hop::TmaLoad<2>(b, map_b, coordinates, &ready[stage]);
+        }
+      }
+    }
+    return;
+  }
+
+  // --- The consumers --------------------------------------------------------
+  const int consumer = warpgroup;
+  hop::RegistersTake<wt::kConsumerRegisters>();
+
+  float acc[kAccumulators];
+#pragma unroll
+  for (int i = 0; i < kAccumulators; ++i) acc[i] = 0.0f;
+
+  for (int local = 0; local < local_slices; ++local) {
+    const int stage = local % kStages;
+    hop::BarrierWait(&ready[stage], (local / kStages) & 1);
+
+    const char* a_panel = stage_a + stage * kABytes + consumer * kAPanelBytes;
+    const char* b_panel = stage_b + stage * kBBytes;
+#pragma unroll
+    for (int atom = 0; atom < kSlicesAtoms; ++atom) {
+      const char* a = a_panel + atom * (kAMn ? kAtomStepMn : kAtomStepK);
+      const char* b = b_panel + atom * (kBMn ? kAtomStepMn : kAtomStepK);
+      hop::ScoreAtom<kAtomN, kAMajor, kBMajor>(PanelDescriptor(a, kAMn),
+                                               PanelDescriptor(b, kBMn), acc,
+                                               local > 0 || atom > 0);
+    }
+    hop::Commit();
+    // One product group stays in flight, so the instruction of one slice
+    // overlaps the handoff of the one before it. A stage is free once its
+    // products are complete, and the producer refills it three slices later.
+    if (local > 0) {
+      hop::Wait<1>();
+      if (lane == 0) hop::BarrierArrive(&free[(local - 1) % kStages]);
+    }
+  }
+  hop::Wait<0>();
+  if (lane == 0 && local_slices > 0) {
+    hop::BarrierArrive(&free[(local_slices - 1) % kStages]);
+  }
+  // The epilogue writes over the window's first stages, so every consumer must
+  // be past its last product before the first store writes there. One barrier
+  // over the consumer warpgroups is what orders the two.
+  hop::NamedBarrier<kConsumerThreads>(kStoreSyncBarrier);
+
+  // --- The epilogue ---------------------------------------------------------
+  //
+  // A lane's accumulator states sixty-four slots of `m64n256`, and two slots
+  // that neighbour each other along n are four bytes at bf16 and eight at fp32,
+  // so a store taken straight from the lane map asks for a transaction a pair.
+  // The store buffer puts the run of columns back together in the swizzled
+  // panel form, and one copy engine store then moves a panel.
+  constexpr int kRows = StoreRows<StoreType>();
+  constexpr int kPanels = StorePanels<StoreType>();
+  constexpr int kPasses = StorePasses<StoreType>();
+  constexpr int kColumns = StoreColumns<StoreType>();
+  char* region = store + consumer * kStoreRegionBytes;
+  // A split stores its partial tile to the workspace, one plane for each split,
+  // and the reduction pass applies `alpha` and `beta` there. So the store's
+  // coordinates are the tile's own and its rows start at the tile's plane.
+  const int store_column_base = kPartial ? 0 : n0;
+  const int store_row_base = kPartial
+                                 ? (tile_index * static_cast<int>(gridDim.y) +
+                                    static_cast<int>(blockIdx.y)) *
+                                       kDefault.tile_m
+                                 : m0;
+  const int region_row = store_row_base + consumer * kAtomM;
+
+  //: The lane map is read with a compile-time slot index, because a register
+  //: array indexed by a loop variable leaves the register file (section 11.2
+  //: records the same defect in the vendor mainloop).
+#pragma unroll
+  for (int pass = 0; pass < kPasses; ++pass) {
+    const int pass_row = pass * kRows;
+#pragma unroll
+    for (int slot = 0; slot < kAccumulators; slot += 2) {
+      const int row = hop::SlotRow(lane, slot);
+      const int within = row - pass_row;
+      if (within < 0 || within >= kRows) continue;
+      const int column = hop::SlotColumn(lane, slot);
+      const float scale = kPartial ? 1.0f : alpha;
+      float low = scale * acc[slot];
+      float high = scale * acc[slot + 1];
+      if (!kPartial && beta != 0.0f) {
+        const int out_column = store_column_base + column;
+        const std::size_t index = static_cast<std::size_t>(region_row + row) *
+                                      static_cast<std::size_t>(ldc) +
+                                  static_cast<std::size_t>(out_column);
+        low += beta * static_cast<float>(c[index]);
+        if (out_column + 1 < n) {
+          high += beta * static_cast<float>(c[index + 1]);
+        }
+      }
+      char* target = region + StoreOffset<StoreType>(within, column);
+      if constexpr (sizeof(StoreType) == 2) {
+        const std::uint32_t packed =
+            static_cast<std::uint32_t>(FloatToBf16Bits(low)) |
+            (static_cast<std::uint32_t>(FloatToBf16Bits(high)) << 16);
+        *reinterpret_cast<std::uint32_t*>(target) = packed;
+      } else {
+        ColumnPair value;
+        value.low = low;
+        value.high = high;
+        *reinterpret_cast<ColumnPair*>(target) = value;
+      }
+    }
+
+    // The whole warpgroup staged this pass, so one lane issues its stores and
+    // waits for the read of the shared region before the next pass fills it.
+    hop::NamedBarrier<kWarpgroupThreads>(kStoreBarrierBase + consumer);
+    if (lane == 0) {
+      hop::FenceAsyncShared();
+      for (int panel = 0; panel < kPanels; ++panel) {
+        const int coordinates[2] = {store_column_base + panel * kColumns,
+                                    region_row + pass_row};
+        hop::TmaStore<2>(map_c, coordinates,
+                         region + panel * kRows * kSwizzleBytes);
+      }
+      hop::TmaStoreCommit();
+      hop::TmaStoreWait<0>();
+    }
+    hop::NamedBarrier<kWarpgroupThreads>(kStoreBarrierBase + consumer);
+  }
+}
+
+// --- The stop ---------------------------------------------------------------
+
+//: The one answer a shape outside the judge gets, modelled on
+//: `nanochat::RequireSandboxOrDie`: one line, and a stop.
+//:
+//: The body computes the product or nothing does. A fallback would move the
+//: cost to a library the tree no longer carries, and the seam returns void, so
+//: there is no status to return. The line states the shape, the condition that
+//: failed, and the correction, which is what a reader needs to add the shape.
+[[noreturn]] void StopOnWgmmaRefusal(const ResolvedGemm& gemm,
+                                     WgmmaRefusal refusal, bool fp32_c) {
+  std::fprintf(stderr,
+               "fatal: the warpgroup GEMM tile cannot take "
+               "m=%d n=%d k=%d batch=%d lda=%d ldb=%d ldc=%d%s%s%s: the "
+               "condition that failed is %s.\n"
+               "  it takes: a bf16 product at sm_90a, one of the three "
+               "operand forms, a batch of one, m a multiple of %d, k a "
+               "multiple of %d, and every stride and pointer on 16 bytes.\n"
+               "  see: docs/kernels.md section 10.5, and "
+               "backends/cuda/gemm/README.md for the form of each pass.\n",
+               gemm.m, gemm.n, gemm.k, gemm.batch_count, gemm.lda, gemm.ldb,
+               gemm.ldc, gemm.transpose_a ? " transpose_a" : "",
+               gemm.transpose_b ? " transpose_b" : "", fp32_c ? " fp32_c" : "",
+               WgmmaRefusalName(refusal), wgmma_tile::kDefault.tile_m,
+               wgmma_tile::kAtomK);
+  std::exit(1);
+}
+
+//: The map the driver refused, which is a fact of the call and not of the
+//: device: the judge has accepted the shape, so the encoder's refusal names a
+//: shape whose map this body does not state.
+[[noreturn]] void StopOnMapRefusal(const ResolvedGemm& gemm,
+                                   const char* which) {
+  std::fprintf(
+      stderr,
+      "fatal: the tensor-map encoder refused the %s map of "
+      "m=%d n=%d k=%d lda=%d ldb=%d ldc=%d%s%s%s.\n"
+      "  the judge accepted the shape, so this is a map the body does "
+      "not state; docs/kernels.md section 10.5 states the form of each "
+      "pass.\n",
+      which, gemm.m, gemm.n, gemm.k, gemm.lda, gemm.ldb, gemm.ldc,
+      gemm.transpose_a ? " transpose_a" : "",
+      gemm.transpose_b ? " transpose_b" : "", gemm.fp32_c ? " fp32_c" : "");
+  std::exit(1);
+}
+
+//: One served call returns, and one refused call stops.
+void RequireWgmma(const ResolvedGemm& gemm, const void* a, const void* b,
+                  const void* c, bool fp32_c, bool device_ok) {
+  const WgmmaRefusal refusal = JudgeWgmma(gemm, a, b, c, device_ok);
+  if (refusal == WgmmaRefusal::kNone) return;
+  StopOnWgmmaRefusal(gemm, refusal, fp32_c);
+}
+
+// --- The reduction pass -----------------------------------------------------
+//
+// One block for each output tile sums the partials a split wrote and applies
+// the scalars: `C = alpha * sum + beta * C`. The sum is in the order the splits
+// are numbered, so a split call is as repeatable as one block call, and the
+// pass reads `split` planes of one tile, which is coalesced.
+template <typename COut>
+__global__ void WgmmaReduceKernel(const float* __restrict__ partials,
+                                  COut* __restrict__ c, int grid_m, int split,
+                                  int m, int n, float alpha, float beta,
+                                  int ldc) {
+  const int tile = static_cast<int>(blockIdx.x);
+  const int m_tile = tile % grid_m;
+  const int n_tile = tile / grid_m;
+  const int m0 = m_tile * kDefault.tile_m;
+  const int n0 = n_tile * kDefault.tile_n;
+  const float* source =
+      partials + static_cast<std::size_t>(tile) * split * kTileElements;
+  constexpr int kRowsPerBlock = kDefault.tile_m / kReduceBlocks;
+  constexpr int kElementsPerBlock = kRowsPerBlock * kDefault.tile_n;
+  const int first = static_cast<int>(blockIdx.y) * kElementsPerBlock;
+  const int last = first + kElementsPerBlock;
+  for (int index = first + static_cast<int>(threadIdx.x); index < last;
+       index += static_cast<int>(blockDim.x)) {
+    float sum = 0.0f;
+    for (int part = 0; part < split; ++part) {
+      sum += source[static_cast<std::size_t>(part) * kTileElements + index];
+    }
+    const int row = index / kDefault.tile_n;
+    const int column = index - row * kDefault.tile_n;
+    const int out_row = m0 + row;
+    const int out_column = n0 + column;
+    if (out_row >= m || out_column >= n) continue;
+    const std::size_t slot =
+        static_cast<std::size_t>(out_row) * static_cast<std::size_t>(ldc) +
+        static_cast<std::size_t>(out_column);
+    float value = alpha * sum;
+    if (beta != 0.0f) value += beta * static_cast<float>(c[slot]);
+    c[slot] = static_cast<COut>(value);
+  }
+}
+
+// --- The host side ----------------------------------------------------------
+
+//: The one driver entry this file takes (docs/simulator.md section 9.5). The
+//: runtime is asked for the symbol, so this translation unit links no driver
+//: library.
+using EncodeTiledFunction =
+    CUresult (*)(CUtensorMap*, CUtensorMapDataType, cuuint32_t, void*,
+                 const cuuint64_t*, const cuuint64_t*, const cuuint32_t*,
+                 const cuuint32_t*, CUtensorMapInterleave, CUtensorMapSwizzle,
+                 CUtensorMapL2promotion, CUtensorMapFloatOOBfill);
+
+#if defined(NANOCHAT_HOPPER_EMU_ARM)
+
+//: The emulation states the encoder directly, because its runtime header holds
+//: the driver's own symbol and no entry-point lookup.
+CUresult Encode(CUtensorMap* map, CUtensorMapDataType type, void* base,
+                const cuuint64_t* dims, const cuuint64_t* strides,
+                const cuuint32_t* box) {
+  const cuuint32_t element[2] = {1, 1};
+  return cuTensorMapEncodeTiled(
+      map, type, 2, base, dims, strides, box, element,
+      CU_TENSOR_MAP_INTERLEAVE_NONE, CU_TENSOR_MAP_SWIZZLE_128B,
+      CU_TENSOR_MAP_L2_PROMOTION_NONE, CU_TENSOR_MAP_FLOAT_OOB_FILL_NONE);
+}
+
+#else
+
+EncodeTiledFunction EncodeTiled() {
+  static EncodeTiledFunction function = nullptr;
+  if (function == nullptr) {
+    void* pointer = nullptr;
+    const cudaError_t status = cudaGetDriverEntryPoint(
+        "cuTensorMapEncodeTiled", &pointer, cudaEnableDefault);
+    if (status != cudaSuccess || pointer == nullptr) {
+      std::fprintf(stderr, "fatal: no cuTensorMapEncodeTiled: %s\n",
+                   cudaGetErrorString(status));
+      std::exit(1);
+    }
+    function = reinterpret_cast<EncodeTiledFunction>(pointer);
+  }
+  return function;
+}
+
+CUresult Encode(CUtensorMap* map, CUtensorMapDataType type, void* base,
+                const cuuint64_t* dims, const cuuint64_t* strides,
+                const cuuint32_t* box) {
+  const cuuint32_t element[2] = {1, 1};
+  return EncodeTiled()(
+      map, type, 2, base, dims, strides, box, element,
+      CU_TENSOR_MAP_INTERLEAVE_NONE, CU_TENSOR_MAP_SWIZZLE_128B,
+      CU_TENSOR_MAP_L2_PROMOTION_NONE, CU_TENSOR_MAP_FLOAT_OOB_FILL_NONE);
+}
+
+#endif  // the encoder's two arms
+
+//: One k-major operand's map: the contraction axis is the inner one, the box
+//: spans the whole swizzle width, and the second box extent is the panel's
+//: rows.
+bool MakeKMap(CUtensorMap* map, const void* base, int k, int rows,
+              int stride_elements, int box_rows) {
+  const cuuint64_t dims[2] = {static_cast<cuuint64_t>(k),
+                              static_cast<cuuint64_t>(rows)};
+  const cuuint64_t strides[1] = {static_cast<cuuint64_t>(stride_elements) *
+                                 wt::kElementBytes};
+  const cuuint32_t box[2] = {static_cast<cuuint32_t>(kSwizzleColumns),
+                             static_cast<cuuint32_t>(box_rows)};
+  return Encode(map, CU_TENSOR_MAP_DATA_TYPE_BFLOAT16, const_cast<void*>(base),
+                dims, strides, box) == CUDA_SUCCESS;
+}
+
+//: One mn-major operand's map: the output axis is the inner one, so the inner
+//: box extent is one swizzle span of output values and the second is the
+//: contraction axis of one slice.
+bool MakeMnMap(CUtensorMap* map, const void* base, int rows, int k,
+               int stride_elements) {
+  const cuuint64_t dims[2] = {static_cast<cuuint64_t>(rows),
+                              static_cast<cuuint64_t>(k)};
+  const cuuint64_t strides[1] = {static_cast<cuuint64_t>(stride_elements) *
+                                 wt::kElementBytes};
+  const cuuint32_t box[2] = {64, static_cast<cuuint32_t>(kDefault.k_slice)};
+  return Encode(map, CU_TENSOR_MAP_DATA_TYPE_BFLOAT16, const_cast<void*>(base),
+                dims, strides, box) == CUDA_SUCCESS;
+}
+
+//: The partials' map: the same swizzled form as the output's, one plane a tile,
+//: so a split's epilogue writes its own plane with no change to its store path.
+bool MakePartialMap(CUtensorMap* map, const float* base, int planes, int tile_m,
+                    int tile_n) {
+  const cuuint64_t dims[2] = {
+      static_cast<cuuint64_t>(tile_n),
+      static_cast<cuuint64_t>(planes) * static_cast<cuuint64_t>(tile_m)};
+  const cuuint64_t strides[1] = {static_cast<cuuint64_t>(tile_n) *
+                                 sizeof(float)};
+  const cuuint32_t box[2] = {static_cast<cuuint32_t>(StoreColumns<float>()),
+                             static_cast<cuuint32_t>(StoreRows<float>())};
+  return Encode(map, CU_TENSOR_MAP_DATA_TYPE_FLOAT32,
+                const_cast<void*>(static_cast<const void*>(base)), dims,
+                strides, box) == CUDA_SUCCESS;
+}
+
+//: The output's map. A panel of the store buffer is one swizzle span wide, so
+//: the map states the same swizzled form the staging does, and every write past
+//: the last column or row is clamped by the map's own extent.
+template <typename COut>
+bool MakeCMap(CUtensorMap* map, COut* base, int n, int m, int ldc) {
+  const cuuint64_t dims[2] = {static_cast<cuuint64_t>(n),
+                              static_cast<cuuint64_t>(m)};
+  const cuuint64_t strides[1] = {static_cast<cuuint64_t>(ldc) * sizeof(COut)};
+  const cuuint32_t box[2] = {static_cast<cuuint32_t>(StoreColumns<COut>()),
+                             static_cast<cuuint32_t>(StoreRows<COut>())};
+  const CUtensorMapDataType type = sizeof(COut) == 2
+                                       ? CU_TENSOR_MAP_DATA_TYPE_BFLOAT16
+                                       : CU_TENSOR_MAP_DATA_TYPE_FLOAT32;
+  return Encode(map, type, const_cast<void*>(static_cast<const void*>(base)),
+                dims, strides, box) == CUDA_SUCCESS;
+}
+
+//: The opt-in shared-memory limit, asked once for each kernel.
+//:
+//: The limit is a fact of the kernel and not of the call, so the three
+//: instantiations are remembered by name and no launch repeats the call. The
+//: list is keyed on the kernel and not on its type, because the two bf16
+//: instantiations are one pointer type: a static keyed on the type would set
+//: the limit on whichever kernel ran first, and the other one's launch would
+//: fail with `invalid argument`.
+template <typename Kernel>
+bool Configured(Kernel kernel) {
+  static Kernel seen[kInstantiations] = {};
+  static int count = 0;
+  for (int i = 0; i < count; ++i) {
+    if (seen[i] == kernel) return true;
+  }
+  if (cudaFuncSetAttribute(reinterpret_cast<const void*>(kernel),
+                           cudaFuncAttributeMaxDynamicSharedMemorySize,
+                           kTotalSharedBytes + kWindowAlign) != cudaSuccess) {
+    return false;
+  }
+  if (count < kInstantiations) seen[count++] = kernel;
+  return true;
+}
+
+//: The partials a split writes, one process-wide buffer that grows as a shape
+//: asks for more. A call that allocates its own would pay a driver allocation
+//: for every launch, and the shapes that split are the small ones where that
+//: cost is the whole gain.
+float* PartialBuffer(std::size_t bytes) {
+  static float* buffer = nullptr;
+  static std::size_t holding = 0;
+  if (bytes <= holding) return buffer;
+  if (buffer != nullptr) Free(buffer);
+  buffer = static_cast<float*>(Alloc(bytes));
+  holding = buffer != nullptr ? bytes : 0;
+  return buffer;
+}
+
+//: The split this call takes: the rule's answer, or the count
+//: `NANOCHAT_WGMMA_SPLIT` names for a measurement or a test.
+int SplitCount(int tiles, int resident, int slices) {
+  const char* setting = std::getenv("NANOCHAT_WGMMA_SPLIT");
+  int split = wt::SplitFor(tiles, resident, slices);
+  if (setting != nullptr && setting[0] != '\0') {
+    const int named = std::atoi(setting);
+    if (named > 0) split = named;
+  }
+  if (split < 1) split = 1;
+  if (split > slices) split = slices;
+  return split;
+}
+
+//: The one refusal that keeps this body an answer and not a wrong one: a shape
+//: the kernel is not built for. The judge of `gemm_shape.h` states the eight
+//: conditions, and this file takes every one of them.
+//: The widest column count of one raster group, which is the panel count a
+//: wave can hold. It is a divisor of the grid's column count, so the padding is
+//: one axis and not two.
+constexpr int kRasterColumns = 16;
+
+//: The blocks one group aims for: the multiprocessors of the part, because one
+//: block holds one of them at this window.
+int ResidentBlocks() {
+  static const int count = [] {
+    const int multiprocessors = cuda_backend::MultiprocessorCount();
+    return multiprocessors > 0 ? multiprocessors : 1;
+  }();
+  return count;
+}
+
+int GroupColumns(int grid_n) {
+  const int limit = grid_n < kRasterColumns ? grid_n : kRasterColumns;
+  for (int columns = limit; columns > 1; --columns) {
+    if (grid_n % columns == 0) return columns;
+  }
+  return 1;
+}
+
+bool LaunchTyped(OperandForm form, const ResolvedGemm& gemm,
+                 const ComputeType* a, const ComputeType* b, void* c,
+                 bool fp32_c) {
+  CUtensorMap map_a{};
+  CUtensorMap map_b{};
+  CUtensorMap map_c{};
+  const bool made_a =
+      AMnMajor(form)
+          ? MakeMnMap(&map_a, a, gemm.m, gemm.k, gemm.lda)
+          : MakeKMap(&map_a, a, gemm.k, gemm.m, gemm.lda, kDefault.tile_m);
+  if (!made_a) StopOnMapRefusal(gemm, "first operand");
+  const bool made_b =
+      BMnMajor(form)
+          ? MakeMnMap(&map_b, b, gemm.n, gemm.k, gemm.ldb)
+          : MakeKMap(&map_b, b, gemm.k, gemm.n, gemm.ldb, kDefault.tile_n);
+  if (!made_b) StopOnMapRefusal(gemm, "second operand");
+  const bool made_c = fp32_c ? MakeCMap(&map_c, static_cast<float*>(c), gemm.n,
+                                        gemm.m, gemm.ldc)
+                             : MakeCMap(&map_c, static_cast<ComputeType*>(c),
+                                        gemm.n, gemm.m, gemm.ldc);
+  if (!made_c) StopOnMapRefusal(gemm, "output");
+
+  const int grid_m = (gemm.m + kDefault.tile_m - 1) / kDefault.tile_m;
+  const int grid_n = (gemm.n + kDefault.tile_n - 1) / kDefault.tile_n;
+  if (grid_m <= 0 || grid_n <= 0) return false;
+
+  // The raster's two counts. A group is about one wave of blocks, so its panels
+  // stay in the second-level cache. The column count is a divisor of the tile
+  // column count, so only the row count is padded.
+  const int group_n = GroupColumns(grid_n);
+  int group_m = ResidentBlocks() / group_n;
+  if (group_m < 1) group_m = 1;
+  if (group_m > grid_m) group_m = grid_m;
+  const int padded_m = (grid_m + group_m - 1) / group_m * group_m;
+  const int grid = padded_m * grid_n;
+
+  // The split over the contraction axis. A call whose tiles fill the card takes
+  // one block a tile and writes C. A call that leaves the card partly idle
+  // takes several blocks a tile, each over a range of the contraction axis, and
+  // writes a partial plane that the reduction pass sums.
+  const int slices = (gemm.k + kDefault.k_slice - 1) / kDefault.k_slice;
+  const int tiles = grid_m * grid_n;
+  int split = SplitCount(tiles, ResidentBlocks(), slices);
+  int slices_per_split = (slices + split - 1) / split;
+  split = slices_per_split > 0
+              ? (slices + slices_per_split - 1) / slices_per_split
+              : 1;
+  const bool partial = split > 1;
+  const std::size_t partial_elements =
+      static_cast<std::size_t>(tiles) * split * kTileElements;
+  float* partials = nullptr;
+  if (partial) {
+    partials = PartialBuffer(partial_elements * sizeof(float));
+    if (partials == nullptr) return false;
+    // The partials take the output's map shape, one plane a split, in fp32.
+    if (!MakePartialMap(&map_c, partials, tiles * split, kDefault.tile_m,
+                        kDefault.tile_n)) {
+      StopOnMapRefusal(gemm, "partial");
+    }
+  }
+
+  auto run = [&](auto direct_kernel, auto partial_kernel, auto reduce_kernel,
+                 auto* out) {
+    auto* kernel = partial ? partial_kernel : direct_kernel;
+    if (!Configured(kernel)) return false;
+    cuda_backend::Launch(kernel, dim3(grid, split), dim3(kThreads),
+                         kTotalSharedBytes + kWindowAlign, map_a, map_b, map_c,
+                         out, gemm.m, gemm.n, gemm.k, grid_n, group_m, group_n,
+                         slices_per_split, gemm.alpha, gemm.beta, gemm.ldc);
+    if (partial) {
+      // The reduction pass: one block a tile, over the planes the split wrote.
+      cuda_backend::Launch(reduce_kernel, dim3(tiles, kReduceBlocks), dim3(256),
+                           0, partials, out, grid_m, split, gemm.m, gemm.n,
+                           gemm.alpha, gemm.beta, gemm.ldc);
+    }
+    return true;
+  };
+
+  if (fp32_c) {
+    return run(GemmWgmmaKernel<OperandForm::kTn, float, false>,
+               GemmWgmmaKernel<OperandForm::kTn, float, true>,
+               WgmmaReduceKernel<float>, static_cast<float*>(c));
+  }
+  if (form == OperandForm::kNt) {
+    return run(GemmWgmmaKernel<OperandForm::kNt, ComputeType, false>,
+               GemmWgmmaKernel<OperandForm::kNt, ComputeType, true>,
+               WgmmaReduceKernel<ComputeType>, static_cast<ComputeType*>(c));
+  }
+  return run(GemmWgmmaKernel<OperandForm::kNn, ComputeType, false>,
+             GemmWgmmaKernel<OperandForm::kNn, ComputeType, true>,
+             WgmmaReduceKernel<ComputeType>, static_cast<ComputeType*>(c));
+}
+
+//: True when this process runs on the instruction's floor.
+//:
+//: **Read once.** `GetCaps` asks the driver for the device's properties, and
+//: that question costs milliseconds: a launcher that asks it on every call pays
+//: a fixed cost larger than most of the products it serves. The first card run
+//: of the sweep read 3.46 ms a call for that reason, which is why this is a
+//: static and not a call.
+bool DeviceCanRun() {
+  static const bool ready = [] {
+    const Caps caps = GetCaps();
+    return caps.is_device && caps.compute_major == 9 && caps.compute_minor == 0;
+  }();
+  return ready;
+}
+
+}  // namespace
+
+int GemmWgmmaSharedBytes() { return kTotalSharedBytes + kWindowAlign; }
+
+bool GemmWgmmaAvailable() {
+  if constexpr (!kComputeIsBf16) return false;
+  return DeviceCanRun();
+}
+
+bool LaunchGemmWgmma(const GemmParams& params, const ComputeType* a,
+                     const ComputeType* b, ComputeType* c) {
+  if constexpr (!kComputeIsBf16) return false;
+  const ResolvedGemm gemm = ResolveGemm(params, /*fp32_c=*/false);
+  // The judge runs before a map is built and before any launch, so a shape the
+  // body cannot take costs no GPU time. The refusal is the stop: no other path
+  // computes the product, and the seam has no status to return.
+  RequireWgmma(gemm, a, b, c, /*fp32_c=*/false, DeviceCanRun());
+  OperandForm form = OperandForm::kNt;
+  if (!FormOf(gemm, &form)) return false;
+  return LaunchTyped(form, gemm, a, b, c, /*fp32_c=*/false);
+}
+
+bool LaunchGemmWgmmaToFp32(const GemmParams& params, const ComputeType* a,
+                           const ComputeType* b, float* c) {
+  if constexpr (!kComputeIsBf16) return false;
+  const ResolvedGemm gemm = ResolveGemm(params, /*fp32_c=*/true);
+  RequireWgmma(gemm, a, b, c, /*fp32_c=*/true, DeviceCanRun());
+  OperandForm form = OperandForm::kNt;
+  if (!FormOf(gemm, &form)) return false;
+  return LaunchTyped(form, gemm, a, b, c, /*fp32_c=*/true);
+}
+
+}  // namespace kernels
+}  // namespace nanochat

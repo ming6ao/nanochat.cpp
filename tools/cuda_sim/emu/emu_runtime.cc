@@ -139,6 +139,19 @@ constexpr int kMultiprocessors = 1;
 constexpr int kActiveBlocksPerMultiprocessor = 1;
 
 }  // namespace emu
+
+// The two allocation entries (`nanochat/kernels.h`). An emulated tile that
+// splits a call over the contraction axis writes its partials to one buffer, so
+// the emulator supplies the pair a backend would. The memory is the host's and
+// the pointers are ordinary host addresses, which is what an emulated kernel
+// reads and writes.
+namespace kernels {
+
+void* Alloc(std::size_t bytes) { return std::malloc(bytes == 0 ? 1 : bytes); }
+
+void Free(void* pointer) { std::free(pointer); }
+
+}  // namespace kernels
 }  // namespace nanochat
 
 // ---------------------------------------------------------------------------

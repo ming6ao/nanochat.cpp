@@ -56,6 +56,34 @@ cuda_library(
     alwayslink = True,
 )
 
+# The warpgroup GEMM tile (docs/kernels.md Part 3 section 4). One translation
+# unit and no vendor header, so it compiles in seconds where one candidate of
+# the vendor mainloop needs minutes. The target states `sm_90a`, because the
+# warpgroup instruction is the whole point of the file: below that architecture
+# the header's empty arm compiles and the launcher refuses the call.
+cuda_library(
+    name = "gemm_wgmma",
+    srcs = select({
+        "//:bf16": ["gemm_wgmma.cu"],
+        "//:fp8": ["gemm_wgmma.cu"],
+        "//conditions:default": [],
+    }),
+    hdrs = [
+        "gemm_wgmma_launch.h",
+        "wgmma_tile.h",
+    ],
+    archs = ["sm_90a"],
+    copts = nanochat_cuda_copts(),
+    defines = precision_defines(),
+    deps = [
+        ":dispatch",
+        "//backends/cuda:device",
+        "//backends/cuda/kernels:hopper_ops",
+        "//include/nanochat:nanochat",
+    ],
+    alwayslink = True,
+)
+
 # The closed shape list and the verdict, and the one resolved form of a call
 # that the table, the launcher, and the kernel all share
 # (docs/tensor-core-gemm-plan.md section B.6). Host only, so its gate rides the
@@ -70,6 +98,7 @@ cc_library(
         "gemm_plan.h",
         "gemm_shape.h",
         "linear_shape.h",
+        "wgmma_tile.h",
     ],
     copts = nanochat_copts(),
     defines = precision_defines(),
@@ -402,6 +431,7 @@ cc_test(
     deps = [
         ":cutlass_candidates",
         ":gemm_bf16",
+        ":gemm_wgmma",
         "//backends/cuda:gemm",
         "//include/nanochat:nanochat",
     ],

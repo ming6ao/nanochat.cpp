@@ -89,6 +89,10 @@ struct alignas(64) CUtensorMap {
 
 constexpr int kCudaSimTensorMapRank = 5;
 
+//: The largest box one axis of a tiled copy may state, which is the driver's
+//: ceiling and not the tensor's extent.
+constexpr cuuint32_t kCudaSimTensorMapBoxMax = 256;
+
 //: The fields of one map, as this stub keeps them. The real driver keeps the
 //: same six facts in its own encoding.
 struct CudaSimTensorMapFields {
@@ -198,7 +202,11 @@ inline CUresult cuTensorMapEncodeTiled(
   for (cuuint32_t axis = 0; axis < rank; ++axis) {
     if (global_dimensions[axis] == 0) return CUDA_ERROR_INVALID_VALUE;
     if (box_dimensions[axis] == 0) return CUDA_ERROR_INVALID_VALUE;
-    if (box_dimensions[axis] > global_dimensions[axis]) {
+    // The driver's box rule is a ceiling of two hundred and fifty-six values an
+    // axis, and not the tensor's own extent: a box past the extent is the last
+    // tile of a shape the tile does not divide, and the engine fills the part
+    // past the tensor with zeros on a load and writes nothing on a store.
+    if (box_dimensions[axis] > kCudaSimTensorMapBoxMax) {
       return CUDA_ERROR_INVALID_VALUE;
     }
     if (element_strides[axis] != 1 && element_strides[axis] != 2 &&

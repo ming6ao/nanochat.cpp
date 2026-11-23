@@ -39,9 +39,11 @@
 
 //: The shared-memory matrix descriptor. The fields are the device's: the
 //: address in sixteen-byte units, the leading offset, the stride offset, the
-//: base offset, and the layout type.
+//: base offset, and the layout type. The orientation is stated beside the bits,
+//: because the device reads it from the two offsets and this arm must know it.
 struct MatrixDescriptor {
   std::uint64_t bits;
+  Major major = Major::kK;
 };
 
 namespace detail {
@@ -76,22 +78,41 @@ inline std::uint32_t Swizzle128(std::uint32_t address) {
 }
 
 //: The byte offset of one element of a staged tile, relative to the
-//: descriptor's address, before any swizzle. `row` is the first axis the
-//: instruction walks and `axis` the second, which is the head width for the
-//: score product and the key index for the value product.
-inline int LayoutOffset(OperandLayout layout, int row, int axis, int leading,
-                        int stride) {
+//: descriptor's address, before any swizzle. `mn` is the output axis (m for the
+//: query operand, n for the key operand) and `k` the contraction axis, which is
+//: the head width for the score product and the key index for the value
+//: product.
+//:
+//: **The orientation states which axis is contiguous.** A k-major panel keeps
+//: the contraction axis contiguous, so a staged row is `kSwizzle` bytes of it
+//: and eight rows are one strided group. An mn-major panel keeps the output
+//: axis contiguous, so a staged row is sixty-four output values and the eight
+//: rows of one block are eight values of the contraction axis.
+inline int LayoutOffset(OperandLayout layout, int mn, int k, int leading,
+                        int stride, Major major) {
+  if (major == Major::kMN) {
+    if (layout != OperandLayout::kSwizzled128) {
+      // The tree states one mn-major form, and this is its guard: a second one
+      // is a new layout the emulation would otherwise compute wrongly.
+      std::fprintf(stderr,
+                   "emu: an mn-major operand states the 128-byte swizzle only, "
+                   "and this one states layout %d\n",
+                   static_cast<int>(layout));
+      std::abort();
+    }
+    return (mn / 64) * leading + (k / 8) * stride + (k % 8) * 128 +
+           (mn % 64) * 2;
+  }
   if (layout == OperandLayout::kInterleaved) {
     // A core matrix is eight rows of eight elements, sixteen bytes a row. The
     // two halves of the sixteen-deep `k` axis are one leading offset apart and
     // the next eight rows follow at one stride offset.
-    return (row / 8) * stride + (axis / 8) * leading + (row % 8) * 16 +
-           (axis % 8) * 2;
+    return (mn / 8) * stride + (k / 8) * leading + (mn % 8) * 16 + (k % 8) * 2;
   }
   // The 128-byte swizzle: a row is a hundred and twenty-eight bytes, so a group
   // of eight rows is one kilobyte and the next group follows at one stride
   // offset. The caller advanced the descriptor to this atom's columns.
-  return (row / 8) * stride + (row % 8) * 128 + axis * 2;
+  return (mn / 8) * stride + (mn % 8) * 128 + k * 2;
 }
 
 //: A bf16 word as a float. The conversion is the top half of the float, which
@@ -107,11 +128,11 @@ inline float Bf16ToFloat(std::uint16_t bits) {
 //: the region the descriptor named. A read outside that region is the defect
 //: the probe found on a card, and it stops here with the figures a reader
 //: needs.
-inline float OperandElement(const MatrixDescriptor& descriptor, int row,
-                            int axis) {
+inline float OperandElement(const MatrixDescriptor& descriptor, int mn, int k) {
   const DecodedDescriptor decoded = DecodeDescriptor(descriptor);
   const std::uint32_t relative = static_cast<std::uint32_t>(
-      LayoutOffset(decoded.layout, row, axis, decoded.leading, decoded.stride));
+      LayoutOffset(decoded.layout, mn, k, decoded.leading, decoded.stride,
+                   descriptor.major));
   const std::uint32_t unswizzled =
       decoded.address + static_cast<std::uint32_t>(decoded.base) + relative;
   const std::uint32_t token = decoded.layout == OperandLayout::kSwizzled128
@@ -123,9 +144,10 @@ inline float OperandElement(const MatrixDescriptor& descriptor, int row,
     std::fprintf(
         stderr,
         "emu: a Hopper operand read past its staged region: descriptor "
-        "address %u, layout %d, row %d, axis %d, read at byte %u, region of "
-        "%zu bytes at %u\n",
-        decoded.address, static_cast<int>(decoded.layout), row, axis, token,
+        "address %u, layout %d, major %d, output axis %d, k %d, read at byte "
+        "%u, region of %zu bytes at %u\n",
+        decoded.address, static_cast<int>(decoded.layout),
+        static_cast<int>(descriptor.major), mn, k, token,
         region != nullptr ? region->bytes : 0u,
         region != nullptr ? region->token : 0u);
     std::abort();
@@ -173,14 +195,14 @@ inline QuadOperand GatherQuad(const std::uint32_t (&a)[4], int lane) {
 
 }  // namespace detail
 
-inline MatrixDescriptor MakeMatrixDescriptor(const void* start,
-                                             int leading_bytes,
-                                             int stride_bytes,
-                                             OperandLayout layout,
-                                             int base_offset = 0) {
-  return MatrixDescriptor{DescriptorBits(
-      static_cast<std::uint32_t>(__cvta_generic_to_shared(start)),
-      leading_bytes, stride_bytes, layout, base_offset)};
+inline MatrixDescriptor MakeMatrixDescriptor(
+    const void* start, int leading_bytes, int stride_bytes,
+    OperandLayout layout, int base_offset = 0, Major major = Major::kK) {
+  return MatrixDescriptor{
+      DescriptorBits(
+          static_cast<std::uint32_t>(__cvta_generic_to_shared(start)),
+          leading_bytes, stride_bytes, layout, base_offset),
+      major};
 }
 
 inline void DeclareSharedOperand(const void* base, std::size_t bytes) {
@@ -189,12 +211,20 @@ inline void DeclareSharedOperand(const void* base, std::size_t bytes) {
 
 // --- The products -----------------------------------------------------------
 
-template <int KeyWidth>
+//: The score product. The two orientation flags are the instruction's own last
+//: two immediates, and the hardware reads each operand by them; the descriptor
+//: states the two offsets the orientation implies. This arm therefore takes the
+//: orientation from the flags and not from the descriptor, so a body that
+//: states one without the other reads the wrong bytes here as well as on a
+//: card.
+template <int KeyWidth, Major kMajorA = Major::kK, Major kMajorB = Major::kK>
 inline void ScoreAtom(MatrixDescriptor query, MatrixDescriptor key, float* d,
                       bool accumulate) {
-  static_assert(KeyWidth == 128 || KeyWidth == 64,
-                "the instruction holds a hundred and twenty-eight keys or "
-                "sixty-four");
+  static_assert(KeyWidth == 256 || KeyWidth == 128 || KeyWidth == 64,
+                "the instruction holds two hundred and fifty-six keys, a "
+                "hundred and twenty-eight, or sixty-four");
+  query.major = kMajorA;
+  key.major = kMajorB;
   const int lane = static_cast<int>(threadIdx.x) % kWarpgroupThreads;
   const int slots = KeyWidth / 2;
 #pragma unroll 1
@@ -377,5 +407,68 @@ inline void TmaLoad(void* destination, const CUtensorMap& map,
     ::nanochat::emu::MbarrierCopiedBytes(barrier, static_cast<int>(bytes));
   }
 }
+
+// --- The bulk store ---------------------------------------------------------
+
+//: One tiled store from shared memory to the global tensor. The box is the
+//: map's own, so the shared source is the box in the map's axis order, and a
+//: write past the tensor's extent writes nothing.
+//:
+//: The emulation reads the shared source directly: the block's window is a host
+//: array here, so the address a device would convert is the address it reads.
+template <int Rank>
+inline void TmaStore(const CUtensorMap& map, const int* coordinates,
+                     const void* source) {
+  static_assert(Rank >= 2 && Rank <= 5, "a tiled copy is rank two to five");
+  const CudaSimTensorMapFields& fields = ::nanochat::emu::TensorMapFields(map);
+  if (static_cast<int>(fields.rank) != Rank) {
+    std::fprintf(stderr,
+                 "emu: a tiled store of rank %d read a map of rank %u\n", Rank,
+                 fields.rank);
+    std::abort();
+  }
+  const std::size_t element_bytes =
+      ::nanochat::emu::TensorMapElementBytes(fields.data_type);
+  std::size_t elements = 1;
+  for (int axis = 0; axis < Rank; ++axis) elements *= fields.box[axis];
+  int index[kCudaSimTensorMapRank] = {};
+  for (std::size_t i = 0; i < elements; ++i) {
+    std::size_t rest = i;
+    for (int axis = 0; axis < Rank; ++axis) {
+      index[axis] = static_cast<int>(rest % fields.box[axis]);
+      rest /= fields.box[axis];
+    }
+    // A write outside the tensor writes nothing, which is the engine's rule.
+    bool inside = true;
+    std::size_t target = 0;
+    for (int axis = Rank - 1; axis >= 0; --axis) {
+      const long long coordinate =
+          static_cast<long long>(coordinates[axis]) + index[axis];
+      if (coordinate < 0 ||
+          coordinate >= static_cast<long long>(fields.dimension[axis])) {
+        inside = false;
+        break;
+      }
+      if (axis == 0) {
+        target += static_cast<std::size_t>(coordinate) * element_bytes;
+      } else {
+        target += static_cast<std::size_t>(coordinate) * fields.stride[axis];
+      }
+    }
+    if (!inside) continue;
+    const char* from = static_cast<const char*>(source) +
+                       static_cast<std::ptrdiff_t>(
+                           detail::BoxOffset(fields, index, element_bytes));
+    std::memcpy(
+        const_cast<char*>(static_cast<const char*>(fields.base)) + target, from,
+        element_bytes);
+  }
+}
+
+// The store's group is complete at the point of issue, as every asynchronous
+// step of this arm is.
+inline void TmaStoreCommit() {}
+template <int Pending>
+inline void TmaStoreWait() {}
 
 #endif  // NANOCHAT_TOOLS_CUDA_SIM_EMU_HOPPER_OPS_HOST_H_

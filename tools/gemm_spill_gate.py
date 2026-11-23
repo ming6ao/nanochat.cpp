@@ -24,7 +24,9 @@ the candidate at that index.
 
 The fp8 arm of ``docs/kernels.md`` section 10.4 is one target and not a registry
 row, so it has no index. Its object directory names it, and the gate reads it
-the same way: the arm is one kernel body with the same defect to look for.
+the same way: the arm is one kernel body with the same defect to look for. The
+hand warpgroup tile of section 10.5 is the same shape of target: one body, three
+instantiations, and one object directory.
 
 Usage::
 
@@ -62,6 +64,11 @@ DEFAULT_REGISTRY = Path("backends/cuda/gemm/cutlass_candidates.h")
 #: The fp8 arm's target. It is one tile and one kernel body, and the build gives
 #: it one directory, so the gate names it from the path and not from an index.
 FP8_TARGET = "cutlass_fp8"
+
+#: The hand warpgroup tile's target (`docs/kernels.md` section 10.5). It is one
+#: body and one schedule, so it carries no index either: its three
+#: instantiations are one translation unit and the gate reads them together.
+WGMMA_TARGET = "gemm_wgmma"
 
 #: One disassembled instruction: the address comment, an optional predicate, and
 #: the mnemonic.
@@ -247,6 +254,7 @@ def discover(directory: Path) -> list[Path]:
     # The fp8 arm is a target of its own, so a bf16 build of the registry has no
     # object for it and only an fp8 build adds one.
     objects += sorted(directory.rglob(f"{FP8_TARGET}/*.o"))
+    objects += sorted(directory.rglob(f"{WGMMA_TARGET}/*.o"))
     if not objects:
         raise GateError(f"{directory} holds no candidate object")
     return objects
@@ -256,6 +264,8 @@ def target_label(path: Path, names: list[str]) -> str:
     """The report label of one object: a candidate's name, or the arm's."""
     if FP8_TARGET in path.parts:
         return "fp8 arm"
+    if WGMMA_TARGET in path.parts:
+        return "wgmma arm"
     index = candidate_index(path)
     return names[index] if index < len(names) else f"candidate {index}"
 

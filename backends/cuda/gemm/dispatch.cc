@@ -1,19 +1,20 @@
-// The closed shape list of the hand tensor-core GEMM, and the verdict
-// (docs/tensor-core-gemm-plan.md section B.6).
+// The benchmark manifest of the GEMM rows, and the verdict a measurement reads
+// (docs/kernels.md section 10.5).
 //
 // The Muon rows are derived from `muon_shape.h`, which `muon.cu` also uses, so
 // the list and the call sites cannot drift. The Linear rows come from
 // `linear_shape.h`, which fills the same `GemmParams` that `src/ops.cc` fills,
 // at the token count of one micro-batch of the throughput shape.
 //
-// Every row is inert. The sweep measured each shape against cuBLAS and no shape
-// reached the promotion gate, so no bit is on:
+// Every row is inert, and a shipped run does not read the list at all: the
+// warpgroup body's judge answers a shipped call. The sweep measured each shape
+// against cuBLAS and no shape reached the promotion gate, so no bit is on:
 // `backends/cuda/gemm/README.md` section 8 records why. A row also names the
 // schedule its measurement chose, so a promotion is one bit and not a second
 // sweep.
 //
-// Setting `NANOCHAT_GEMM_LIB` to "cutlass", "hand", or "cublas" overrides the
-// table for an A/B measurement and for nothing else.
+// Setting `NANOCHAT_GEMM_LIB` to "cutlass", "hand", "wgmma", or "cublas"
+// overrides the table for an A/B measurement and for nothing else.
 
 #include "backends/cuda/gemm/dispatch.h"
 
@@ -212,6 +213,8 @@ const char* GemmTileModeName(GemmTileMode mode) {
       return "hand";
     case GemmTileMode::kCublas:
       return "cublas";
+    case GemmTileMode::kWgmma:
+      return "wgmma";
     case GemmTileMode::kAuto:
     default:
       return "auto";
@@ -225,6 +228,7 @@ GemmTileMode GemmTileModeFromEnv() {
   if (name == "cutlass") return GemmTileMode::kCutlass;
   if (name == "hand") return GemmTileMode::kHand;
   if (name == "cublas") return GemmTileMode::kCublas;
+  if (name == "wgmma") return GemmTileMode::kWgmma;
   return GemmTileMode::kAuto;
 }
 
@@ -246,10 +250,13 @@ int GemmScheduleIndexFromEnv() {
 
 int GemmTileScheduleFor(const ResolvedGemm& gemm, GemmTileMode mode) {
   if (!IsTileCallable(gemm)) return -1;
-  // The tile serves neither the reference nor the Hopper mainloop: those are
-  // two other libraries, and a call they take is not this tile's.
-  if (mode == GemmTileMode::kCublas || mode == GemmTileMode::kCutlass)
+  // The tile serves neither the reference, the Hopper mainloop, nor the
+  // warpgroup body: those are three other arms, and a call they take is not
+  // this tile's.
+  if (mode == GemmTileMode::kCublas || mode == GemmTileMode::kCutlass ||
+      mode == GemmTileMode::kWgmma) {
     return -1;
+  }
   // The environment overrides the row's schedule, so a measurement can sweep
   // one shape over the whole list.
   const int forced = GemmScheduleIndexFromEnv();

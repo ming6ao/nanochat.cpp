@@ -1,23 +1,26 @@
 #ifndef NANOCHAT_BACKENDS_CUDA_GEMM_DISPATCH_H_
 #define NANOCHAT_BACKENDS_CUDA_GEMM_DISPATCH_H_
 
-// The closed shape list of the hand tensor-core GEMM, and the one verdict that
-// decides whether a call runs on it (docs/tensor-core-gemm-plan.md section
-// B.6).
+// The benchmark manifest of the GEMM rows, and the switches a measurement
+// names (docs/kernels.md section 10.5).
 //
-// The list holds one row per shape of the closed list: thirteen Muon rows and
-// fifteen Linear rows. Every row is inert, because the sweep measured each
-// shape against cuBLAS and no shape reached the promotion gate
-// (`backends/cuda/gemm/README.md` section 8). A shape takes the tile only after
-// a committed measurement turns its bit on, so no run can change behaviour
-// without that measurement. cuBLAS serves every other shape, and a shape the
-// tile does not hold exactly stays on cuBLAS.
+// **The list is not a routing table.** A shipped run asks the warpgroup body's
+// judge and never this list: a call of the body's class runs on the body, or it
+// stops at the host with its shape and its condition. What the list still does
+// is state the rows the benchmark measures, with the name each row reports and
+// the shape it keys, so a report and a shape cannot drift. Its `enabled` bits
+// belong to the `mma.sync` tile, which is the correctness reference and the
+// emulated leg and serves no shipped row.
+//
+// The held list is one row per shape of the closed sample: thirteen Muon rows
+// and fifteen Linear rows. Every row is inert.
 //
 // `GemmTileMode` is the measurement switch. A process reads it from
 // `NANOCHAT_GEMM_LIB`, and a gate passes it in directly.
 //
 // `NANOCHAT_GEMM_SCHEDULE` names one schedule of `gemm_plan.h` and overrides
-// the row's own, which is how a card run sweeps one shape over the sweep.
+// the row's own, which is how a card run sweeps one shape over the sweep. It
+// governs the hand tile's measurement and no shipped call.
 //
 // `NANOCHAT_GEMM_SWIZZLE` and `NANOCHAT_GEMM_RASTER` set the two launch
 // arguments of the CUTLASS persistent scheduler. The sweep that reads them
@@ -42,13 +45,16 @@ enum class GemmTileMode {
   kHand,
   // cuBLAS takes every call, for the other half of the same measurement.
   kCublas,
+  // The hand warpgroup tile of `docs/kernels.md` section 10.5 takes every call
+  // its judge accepts, for its own A/B measurement against cuBLAS.
+  kWgmma,
 };
 
 // `mode` as a report or a log line spells it.
 const char* GemmTileModeName(GemmTileMode mode);
 
-// The mode `NANOCHAT_GEMM_LIB` names: "cutlass", "hand", "cublas", or "auto"
-// for anything else, including an unset variable.
+// The mode `NANOCHAT_GEMM_LIB` names: "cutlass", "hand", "wgmma", "cublas", or
+// "auto" for anything else, including an unset variable.
 GemmTileMode GemmTileModeFromEnv();
 
 // The schedule this call takes, or -1 when cuBLAS serves it.

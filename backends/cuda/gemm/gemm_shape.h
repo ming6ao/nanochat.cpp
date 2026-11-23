@@ -13,6 +13,7 @@
 
 #include <cstdint>
 
+#include "backends/cuda/gemm/wgmma_tile.h"
 #include "nanochat/kernels.h"
 
 namespace nanochat {
@@ -257,6 +258,101 @@ inline CutlassRefusal JudgeScaledFp8(const ResolvedGemm& gemm, const void* a,
     return CutlassRefusal::kPointer;
   }
   return CutlassRefusal::kNone;
+}
+
+// --- The warpgroup tile's own rule (docs/kernels.md section 10.5) -----------
+//
+// The hand warpgroup tile is one schedule and three instantiations, and it is
+// the answer the seam gives: a call the body cannot take stops at the host
+// instead of falling back. So this rule is a judge and not a preference, and
+// its names are what the stop prints.
+//
+// Eight conditions, six names. A pair of transpose flags the build does not
+// instantiate and a store type that pairs with another form are one refusal,
+// because both are the same question: which of the three bodies is this call.
+
+// One requirement the warpgroup tile states, in the order the rule tests them.
+enum class WgmmaRefusal {
+  kNone = 0,
+  // A pair of transpose flags the build does not instantiate, or a store type
+  // that belongs to another form.
+  kForm,
+  // A batch above one: the body maps one problem and holds no slice base.
+  kBatch,
+  // `m` is not a whole number of the tile's rows, or `k` is not a whole number
+  // of the instruction's atom.
+  kTile,
+  // A leading dimension off the sixteen-byte boundary the copy engine states.
+  kStride,
+  // A pointer off the sixteen-byte boundary.
+  kPointer,
+  // A device below `sm_90a`, which is the instruction's floor.
+  kDevice,
+};
+
+// `refusal` as the stop prints it, and as the benchmark's column spells it.
+inline const char* WgmmaRefusalName(WgmmaRefusal refusal) {
+  switch (refusal) {
+    case WgmmaRefusal::kNone:
+      return "none";
+    case WgmmaRefusal::kForm:
+      return "form";
+    case WgmmaRefusal::kBatch:
+      return "batch";
+    case WgmmaRefusal::kTile:
+      return "tile";
+    case WgmmaRefusal::kStride:
+      return "stride";
+    case WgmmaRefusal::kPointer:
+      return "pointer";
+    case WgmmaRefusal::kDevice:
+      return "device";
+  }
+  return "none";
+}
+
+// True when this call states one of the three operand forms the build
+// instantiates, at the store type that form pairs with. The three are the
+// model's three passes:
+//
+//   nt, bf16 C  A stored m by k and B stored n by k. The forward.
+//   nn, bf16 C  A stored m by k and B stored k by n. The input gradient.
+//   tn, fp32 C  A stored k by m and B stored k by n. The weight gradient.
+inline bool WgmmaFormHolds(const ResolvedGemm& gemm) {
+  if (!gemm.transpose_a && gemm.transpose_b) return !gemm.fp32_c;
+  if (!gemm.transpose_a && !gemm.transpose_b) return !gemm.fp32_c;
+  if (gemm.transpose_a && !gemm.transpose_b) return gemm.fp32_c;
+  return false;
+}
+
+// The refusal that governs this call. `a`, `b`, and `c` are the call's own
+// pointers, and `device_ok` is the device answer the caller read, because the
+// judge is precision free and device free and this header holds no driver.
+inline WgmmaRefusal JudgeWgmma(const ResolvedGemm& gemm, const void* a,
+                               const void* b, const void* c, bool device_ok) {
+  if (!IsTileCallable(gemm)) return WgmmaRefusal::kTile;
+  if (!WgmmaFormHolds(gemm)) return WgmmaRefusal::kForm;
+  if (gemm.batch_count != 1) return WgmmaRefusal::kBatch;
+  if (gemm.m % wgmma_tile::kDefault.tile_m != 0 ||
+      gemm.k % wgmma_tile::kAtomK != 0) {
+    return WgmmaRefusal::kTile;
+  }
+  if (!CutlassAlignedBf16(gemm.lda) || !CutlassAlignedBf16(gemm.ldb) ||
+      !CutlassAlignedC(gemm.ldc, gemm.fp32_c)) {
+    return WgmmaRefusal::kStride;
+  }
+  if (!CutlassAlignedPointer(a) || !CutlassAlignedPointer(b) ||
+      !CutlassAlignedPointer(c)) {
+    return WgmmaRefusal::kPointer;
+  }
+  if (!device_ok) return WgmmaRefusal::kDevice;
+  return WgmmaRefusal::kNone;
+}
+
+// True when the warpgroup tile takes this call.
+inline bool IsWgmmaCallable(const ResolvedGemm& gemm, const void* a,
+                            const void* b, const void* c, bool device_ok) {
+  return JudgeWgmma(gemm, a, b, c, device_ok) == WgmmaRefusal::kNone;
 }
 
 // True when two calls need the same tile schedule. The scalars are excluded: a

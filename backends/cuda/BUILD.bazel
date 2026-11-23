@@ -134,6 +134,7 @@ cuda_library(
         # it to decide whether a shape takes a CUTLASS candidate.
         "//backends/cuda/gemm:dispatch",
         "//backends/cuda/gemm:gemm_bf16",
+        "//backends/cuda/gemm:gemm_wgmma",
         # The fp32 shared-memory tile (docs/kernels.md Part 3 section 6 phase 3).
         # An fp32 build selects the source; a bf16 or fp8 build selects none, so
         # the library is empty there and nothing references it.

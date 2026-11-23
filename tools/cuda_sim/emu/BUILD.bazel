@@ -264,6 +264,7 @@ cc_library(
     hdrs = [
         "//backends/cuda/gemm:gemm_fp32_launch.h",
         "//backends/cuda/gemm:gemm_fp32_plan.h",
+        "//backends/cuda/gemm:wgmma_tile.h",
     ],
     copts = nanochat_copts() + [
         "-I.",
@@ -278,6 +279,79 @@ cc_library(
         ":emu_runtime",
         "//include/nanochat:nanochat",
     ],
+)
+
+# The capability answer of the emulated part (docs/simulator.md section 9). A
+# Hopper kernel asks the backend whether the device can run its instruction, and
+# the emulation stands for one Hopper part, so the emulated unit links this
+# answer and `//backends/cpu`'s answer is not in the same binary.
+cc_library(
+    name = "emulated_caps",
+    srcs = ["emu_caps.cc"],
+    copts = nanochat_copts(),
+    local_defines = ["NANOCHAT_PRECISION=1"],
+    deps = ["//include/nanochat:nanochat"],
+)
+
+# The warpgroup GEMM tile (docs/kernels.md section 10.5). Its window is the
+# dynamic one, so the same executed-source rewrite the attention and value-gate
+# sources take turns the `extern __shared__` declaration into a pointer at the
+# block's buffer (docs/simulator.md Part 7, section 6.2).
+genrule(
+    name = "gemm_wgmma_emulated_source",
+    srcs = ["//backends/cuda/gemm:gemm_wgmma.cu"],
+    outs = ["gemm_wgmma_emu.cc"],
+    cmd = "sed -E 's/extern __shared__ +([A-Za-z_][A-Za-z0-9_]*) +([A-Za-z_][A-Za-z0-9_]*)\\[\\];/\\1* \\2 = static_cast<\\1*>(::nanochat::emu::DynamicShared());/' $< > $@",
+)
+
+# The emulated warpgroup tile, at bf16 by construction. `hopper_ops.h` is what
+# gives the warpgroup product, the tiled copy, and the handoff a host meaning,
+# so this library and the test beside it are a GEMM gate with no card.
+cc_library(
+    name = "emulated_gemm_wgmma",
+    srcs = [":gemm_wgmma_emulated_source"],
+    hdrs = [
+        "//backends/cuda/gemm:gemm_wgmma_launch.h",
+        "//backends/cuda/gemm:wgmma_tile.h",
+    ],
+    copts = nanochat_copts() + [
+        "-I.",
+        "-Itools/cuda_sim/emu",
+        "-include",
+        "tools/cuda_sim/emu/emu_prelude.h",
+        "-Wno-unknown-pragmas",
+    ],
+    local_defines = ["NANOCHAT_PRECISION=1"],
+    deps = [
+        ":cuda_headers",
+        ":emu_runtime",
+        "//backends/cuda/kernels:hopper_ops",
+        "//include/nanochat:nanochat",
+    ],
+)
+
+# The warpgroup tile against a host reference in double: one whole tile, a k
+# tail, the alpha and beta terms, a ragged edge on both axes, and a block count
+# above one.
+cc_test(
+    name = "gemm_wgmma_emu_test",
+    srcs = ["gemm_wgmma_emu_test.cc"],
+    copts = nanochat_copts() + [
+        "-I.",
+        "-Itools/cuda_sim/emu",
+    ],
+    local_defines = ["NANOCHAT_PRECISION=1"],
+    deps = [
+        ":cuda_headers",
+        ":emulated_caps",
+        ":emulated_gemm_wgmma",
+        "//include/nanochat:nanochat",
+    ],
+    size = "small",
+    # It states the tree's one launch form and takes the encoder from the
+    # emulation's own header, so it rides the default loop like the fp32 gate
+    # beside it.
+    tags = ["sim"],
 )
 
 # The fp32 tile against a host reference in double: the four operand layouts, a
@@ -312,6 +386,9 @@ cc_library(
     srcs = [":gemm_bf16_emulated_source"],
     hdrs = [
         "//backends/cuda/gemm:gemm_launch.h",
+        # `gemm_shape.h` states the warpgroup tile's own judgement beside the
+        # hand tile's, so its schedule header comes with it.
+        "//backends/cuda/gemm:wgmma_tile.h",
         "//backends/cuda/gemm:mma_bf16.cuh",
     ],
     copts = nanochat_copts() + [

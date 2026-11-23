@@ -131,12 +131,15 @@ using nanochat::kernels::GemmTileShapeName;
 using nanochat::kernels::GemmTileShapeSchedule;
 using nanochat::kernels::JudgeCutlass;
 using nanochat::kernels::JudgeScaledFp8;
+using nanochat::kernels::JudgeWgmma;
 using nanochat::kernels::Memcpy;
 using nanochat::kernels::Memset;
 using nanochat::kernels::QuantizeFp8;
 using nanochat::kernels::ResetGemmCutlassRefusalCount;
 using nanochat::kernels::ResolvedGemm;
 using nanochat::kernels::Synchronize;
+using nanochat::kernels::WgmmaRefusal;
+using nanochat::kernels::WgmmaRefusalName;
 
 using nanochat::BenchRow;
 using nanochat::dev::AddTiming;
@@ -713,7 +716,7 @@ void PrintMeasurement(const std::string& row, const std::string& arm,
 void Usage(const char* program) {
   std::fprintf(stderr,
                "usage: %s [--rows production|measurement|all] [--row NAME] "
-               "[--all|cublas|cutlass|hand|seam] [--arms LIST] "
+               "[--all|cublas|cutlass|hand|wgmma|seam] [--arms LIST] "
                "[--candidate NAME|all] "
                "[--schedule NAME|all] [--swizzle LIST] [--raster LIST] "
                "[--auto-iters] [--no-flush] [--no-check] [--self-test] "
@@ -751,6 +754,8 @@ int main(int argc, char** argv) {
       options.arms = "cublas";
     } else if (arg == "--cutlass") {
       options.arms = "cutlass";
+    } else if (arg == "--wgmma") {
+      options.arms = "wgmma";
     } else if (arg == "--seam") {
       // The shipped path: no override, so the seam reads the decision table.
       options.arms = "seam";
@@ -803,6 +808,10 @@ int main(int argc, char** argv) {
   const bool run_cublas = run_all || names_arm("cublas");
   const bool run_cutlass = run_all || names_arm("cutlass");
   const bool run_hand = run_all || names_arm("hand");
+  // The warpgroup body (docs/kernels.md section 10.5) is measured against
+  // cuBLAS as its baseline, and its own judge decides each row before any card
+  // time is spent on it.
+  const bool run_wgmma = run_all || names_arm("wgmma");
   // The seam arm is separate from `all`, because it measures the shipped path
   // and not a candidate: a report of the three measured arms is what the table
   // writer reads, and a seam report must not be mistaken for one.
@@ -830,6 +839,13 @@ int main(int argc, char** argv) {
                  caps.compute_major, caps.compute_minor);
   }
   const bool measure_candidates = run_cutlass && is_hopper;
+  if (run_wgmma && !is_hopper) {
+    std::fprintf(stderr,
+                 "gemm benchmark: the card is %d.%d, so the wgmma arm is not "
+                 "measured; it needs 9.0\n",
+                 caps.compute_major, caps.compute_minor);
+  }
+  const bool measure_wgmma = run_wgmma && is_hopper;
   if (run_cutlass && !caps.has_cublas) {
     std::fprintf(stderr,
                  "gemm benchmark: no cuBLAS, so the sweep has no reference\n");
@@ -1192,6 +1208,41 @@ int main(int argc, char** argv) {
       unsetenv("NANOCHAT_GEMM_RASTER");
     }
 
+    // The hand warpgroup tile (docs/kernels.md section 10.5). The judge states
+    // the eight conditions, so a row it refuses costs no card time: the row
+    // prints the refusal and the sweep continues. A row it serves is timed and
+    // checked against cuBLAS like every other arm, because a body this wide is
+    // new and a fast wrong answer must not be reported.
+    if (measure_wgmma) {
+      const WgmmaRefusal refusal = JudgeWgmma(row.gemm, buffers.a, buffers.b,
+                                              buffers.c, /*device_ok=*/true);
+      if (refusal != WgmmaRefusal::kNone) {
+        std::fprintf(stderr, "gemm benchmark: %-24s wgmma refuses it: %s\n",
+                     row.name.c_str(), WgmmaRefusalName(refusal));
+      } else {
+        unsetenv("NANOCHAT_GEMM_SCHEDULE");
+        unsetenv("NANOCHAT_GEMM_CANDIDATE");
+        reset_c();
+        const Timing timing = measure("wgmma");
+        if (!have_reference) take_reference();
+        const CheckOutcome check =
+            CheckOutput(row, buffers.c, buffers.ref, out_elements,
+                        options.check && have_reference);
+        if (check.ran && !check.matched) {
+          std::fprintf(stderr,
+                       "gemm benchmark: %-24s %-10s REJECTED by the check: "
+                       "relative error %.2e\n",
+                       row.name.c_str(), "wgmma", check.relative_error);
+          ++rejected;
+        } else {
+          const std::string label = std::string("gemm:") + row.name + ":wgmma";
+          AddTiming(&report, TimedRow(label, row.shape), timing, row.flops);
+          PrintMeasurement(row.name, "wgmma", timing, 0, check);
+          ++measured;
+        }
+      }
+    }
+
     if (run_hand) {
       // The bf16 sweep and the fp32 sweep are two lists, and each has its own
       // environment variable: a name of one list indexes the other wrongly
@@ -1332,11 +1383,14 @@ int main(int argc, char** argv) {
             }
           };
           if (!have_reference) take_reference();
+          // The tier is withdrawn (docs/kernels.md section 10.5), so a run that
+          // names no arm stops. This block is the measurement of the two arms
+          // it keeps, and it names each one.
           for (const char* selector : {"cublaslt", "cutlass"}) {
             if (std::string(selector) == "cutlass") {
               setenv("NANOCHAT_GEMM_FP8", "cutlass", 1);
             } else {
-              unsetenv("NANOCHAT_GEMM_FP8");
+              setenv("NANOCHAT_GEMM_FP8", "cublas", 1);
             }
             reset_c();
             const Timing timing = TimeWithFlush(

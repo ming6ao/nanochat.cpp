@@ -48,6 +48,7 @@
 #include "backends/cuda/gemm/gemm_fp32_launch.h"
 #include "backends/cuda/gemm/gemm_fp32_plan.h"
 #include "backends/cuda/gemm/gemm_launch.h"
+#include "backends/cuda/gemm/gemm_wgmma_launch.h"
 
 namespace nanochat {
 namespace kernels {
@@ -367,10 +368,10 @@ bool GemmBatched(const GemmParams& params, const ComputeType* a,
   return true;
 }
 
-// The hand tile, when the shape table selects it
-// (docs/tensor-core-gemm-plan.md section B.6). It answers false for every shape
-// the table does not hold, for every call the tile refuses, and for a store
-// type the tile does not serve, so cuBLAS keeps every one of those.
+// The hand `mma.sync` tile, which is the correctness reference and the
+// emulated leg and serves no shipped row (docs/kernels.md section 10.5). It
+// answers only when `NANOCHAT_GEMM_LIB=hand` names it, and false for every
+// shape the table does not hold, so no shipped call reaches it.
 //
 // The first line is the whole fp32 answer: a tile needs bf16 operands, so the
 // discarded branch leaves the table, the switch, and the launchers unnamed.
@@ -382,24 +383,66 @@ bool GemmBatched(const GemmParams& params, const ComputeType* a,
 //
 // The promotion is the seam's question and not the launcher's. A measurement
 // names one library with `NANOCHAT_GEMM_LIB=cutlass` and one candidate with
-// `NANOCHAT_GEMM_CANDIDATE`, and then the table does not stand in the way.
+// `NANOCHAT_GEMM_CANDIDATE`, and the registry then answers the shape.
 bool TryGemmCutlass(const GemmParams& params, const ComputeType* a,
                     const ComputeType* b, void* c, cudaDataType_t c_type) {
   if constexpr (!kComputeIsBf16) return false;
   const GemmTileMode mode = GemmTileModeFromEnv();
-  if (mode == GemmTileMode::kCublas || mode == GemmTileMode::kHand)
-    return false;
+  // A measurement names one arm. The shipped answer is the warpgroup body, so
+  // the candidate arm runs only when `cutlass` does, and the hand tile only
+  // when `hand` does.
+  if (mode != GemmTileMode::kCutlass) return false;
   const bool fp32_c = c_type == CUDA_R_32F;
   if (!fp32_c && c_type != kDataType) return false;
   const ResolvedGemm gemm = ResolveGemm(params, fp32_c);
   if (!IsCutlassCallable(gemm, a, b, c)) return false;
-  // A shipped run promotes one shape at a time, from a committed measurement. A
-  // measurement of its own names the library, so it runs the shape either way.
-  if (mode != GemmTileMode::kCutlass && CutlassCandidateFor(gemm) < 0) {
-    return false;
-  }
+  // The candidate registry answers which shape a candidate serves, and the
+  // run names the library, so the registry's own verdict is the arm's answer.
+  if (CutlassCandidateFor(gemm) < 0) return false;
   return fp32_c ? LaunchGemmCutlassToFp32(gemm, a, b, static_cast<float*>(c))
                 : LaunchGemmCutlass(gemm, a, b, static_cast<ComputeType*>(c));
+}
+
+// The hand warpgroup tile (docs/kernels.md section 10.5), before every other
+// path. It answers false when the build is not a bf16 one, when the device is
+// not `sm_90a`, when the mode names another arm, or when one of the judge's
+// eight conditions does not hold. A false is the caller's fallback while the
+// body is measured; the section's step 6 is what turns the same answer into the
+// host stop that leaves no fallback at all.
+bool TryGemmWgmma(const GemmParams& params, const ComputeType* a,
+                  const ComputeType* b, void* c, cudaDataType_t c_type) {
+  if constexpr (!kComputeIsBf16) return false;
+  const GemmTileMode mode = GemmTileModeFromEnv();
+  // A measurement names another arm, and the shipped answer is this one.
+  if (mode != GemmTileMode::kAuto && mode != GemmTileMode::kWgmma) return false;
+  const bool fp32_c = c_type == CUDA_R_32F;
+  if (!fp32_c && c_type != kDataType) return false;
+  const ResolvedGemm gemm = ResolveGemm(params, fp32_c);
+  // **Two answers, and the class decides which.** The body is one tile of 128
+  // rows by 256 columns over one contraction axis, so a call whose `m` is not a
+  // whole number of rows, whose `k` is not a whole number of atoms, or whose
+  // batch is above one is outside the class by construction: decoding issues
+  // one token a step, evaluation issues a batch of prompts, and the attention
+  // family issues its own products over the (batch, head) axis. Those keep the
+  // library, and that is a statement about the class and not a fallback.
+  //
+  // A call **inside** the class that the body still cannot take is the other
+  // answer: a form this build does not instantiate, a stride off the
+  // sixteen-byte boundary, or a device below `sm_90a`. Nothing else computes
+  // it, so it stops at the host with its shape and its condition. That is
+  // decision 4 of `docs/kernels.md` section 10.5, and it is what the named mode
+  // does for every refusal.
+  // The class is tested first, so a shape outside it keeps the library whatever
+  // else it is: a form this build lacks is not the class's question when the
+  // shape was never the class's to begin with.
+  const bool in_class = gemm.batch_count == 1 &&
+                        gemm.m % wgmma_tile::kDefault.tile_m == 0 &&
+                        gemm.k % wgmma_tile::kAtomK == 0;
+  if (!in_class) return false;
+  // A call of the class: the body, or the stop. The launcher judges it and
+  // stops on anything the body cannot take.
+  return fp32_c ? LaunchGemmWgmmaToFp32(params, a, b, static_cast<float*>(c))
+                : LaunchGemmWgmma(params, a, b, static_cast<ComputeType*>(c));
 }
 
 bool TryGemmTile(const GemmParams& params, const ComputeType* a,
@@ -408,7 +451,8 @@ bool TryGemmTile(const GemmParams& params, const ComputeType* a,
   const bool fp32_c = c_type == CUDA_R_32F;
   if (!fp32_c && c_type != kDataType) return false;
   const ResolvedGemm gemm = ResolveGemm(params, fp32_c);
-  const int schedule = GemmTileScheduleFor(gemm, GemmTileModeFromEnv());
+  if (GemmTileModeFromEnv() != GemmTileMode::kHand) return false;
+  const int schedule = GemmTileScheduleFor(gemm, GemmTileMode::kHand);
   if (schedule < 0) return false;
   return fp32_c ? LaunchGemmTileToFp32(params, a, b, static_cast<float*>(c),
                                        schedule)
@@ -433,7 +477,11 @@ bool TryGemmTileFp32(const GemmParams& params, const ComputeType* a,
   if constexpr (!kComputeIsBf16) {
     if (c_type != CUDA_R_32F) return false;
     const GemmTileMode mode = GemmTileModeFromEnv();
-    if (mode == GemmTileMode::kCublas || mode == GemmTileMode::kCutlass) {
+    // The fp32 tile is a measurement's arm and no shipped answer: the device
+    // floor of `docs/kernels.md` section 10.5 is `sm_90a`, which is a bf16
+    // part.
+    if (mode == GemmTileMode::kCublas || mode == GemmTileMode::kCutlass ||
+        mode == GemmTileMode::kWgmma) {
       return false;
     }
     if (mode == GemmTileMode::kAuto && !gemm_fp32::kPromoted) return false;
@@ -476,6 +524,7 @@ void GemmImpl(const GemmParams& params, const ComputeType* a,
   if (params.batch_count <= 0 || params.m <= 0 || params.n <= 0) return;
   if (params.k < 0) return;
 
+  if (TryGemmWgmma(params, a, b, c, c_type)) return;
   if (TryGemmCutlass(params, a, b, c, c_type)) return;
   if (TryGemmTile(params, a, b, c, c_type)) return;
   if (TryGemmTileFp32(params, a, b, c, c_type)) return;
@@ -565,6 +614,24 @@ void GemmScaledFp8(GemmMode mode, const ScaledGemmParams& params,
   const cudaDataType_t fp8_c_type =
       mode == GemmMode::kWgrad ? CUDA_R_32F : kDataType;
   if (TryGemmScaledFp8Cutlass(params, a, b, c, fp8_c_type)) return;
+  // **The fp8 tier is withdrawn** (docs/kernels.md section 10.5 and
+  // ../spec/versions.md). Its arm is parked, its arm's one winning row is a
+  // small shape, and no shipped call reaches here: `src/ops.cc` issues one only
+  // when `Fp8Eligible` and `NANOCHAT_GEMM_FP8` both hold. A run that names no
+  // mode stops instead of quietly asking cublasLt for a tier this revision does
+  // not ship, and the benchmark states its own choice of arm.
+  const char* fp8_mode = std::getenv("NANOCHAT_GEMM_FP8");
+  if (fp8_mode == nullptr || fp8_mode[0] == '\0') {
+    std::fprintf(stderr,
+                 "fatal: the scaled fp8 tier is withdrawn in this revision "
+                 "(m=%d n=%d k=%d batch=%d).\n"
+                 "  docs/kernels.md section 10.5 states the withdrawal, and "
+                 "spec/versions.md records it.\n"
+                 "  a measurement names its arm: NANOCHAT_GEMM_FP8=cublas or "
+                 "cutlass.\n",
+                 params.m, params.n, params.k, params.batch_count);
+    std::exit(1);
+  }
   // The column-major swap, the same trick as the dense path above: compute
   // C^T = op(ltA) * op(ltB) with ltA the stored B and ltB the stored A
   // (docs/precision.md Part 1, section 7). A row-major [r, c] operand is a

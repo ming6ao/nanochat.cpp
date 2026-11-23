@@ -254,7 +254,12 @@ void CheckScaledGemm(const std::string& name, int m, int n, int k,
   params.format_b = format_b;
   params.scale_a = a_scale;
   params.scale_b = b_scale;
+  // The scaled fp8 tier is withdrawn in this revision (docs/kernels.md section
+  // 10.5 and spec/versions.md), so a call that names no arm stops. This gate
+  // checks the quantizer and the path the tier keeps, and it names that path.
+  setenv("NANOCHAT_GEMM_FP8", "cublas", 1);
   kernels::GemmScaledFp8(GemmMode::kForward, params, a_bytes, b_bytes, output);
+  unsetenv("NANOCHAT_GEMM_FP8");
   kernels::Synchronize();
 
   std::vector<double> got(static_cast<std::size_t>(c_count));

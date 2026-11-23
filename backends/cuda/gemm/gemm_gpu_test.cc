@@ -31,6 +31,7 @@
 #include "backends/cuda/gemm/gemm_launch.h"
 #include "backends/cuda/gemm/gemm_plan.h"
 #include "backends/cuda/gemm/gemm_shape.h"
+#include "backends/cuda/gemm/gemm_wgmma_launch.h"
 #include "nanochat/kernels.h"
 #include "nanochat/sandbox.h"
 #include "nanochat/tensor.h"
@@ -47,12 +48,18 @@ using nanochat::kernels::Free;
 using nanochat::kernels::Gemm;
 using nanochat::kernels::GemmWgrad;
 using nanochat::kernels::IsCutlassCallable;
+using nanochat::kernels::IsWgmmaCallable;
+using nanochat::kernels::JudgeWgmma;
 using nanochat::kernels::LaunchGemmCutlass;
 using nanochat::kernels::LaunchGemmCutlassToFp32;
+using nanochat::kernels::LaunchGemmWgmma;
+using nanochat::kernels::LaunchGemmWgmmaToFp32;
 using nanochat::kernels::Memcpy;
 using nanochat::kernels::ResolvedGemm;
 using nanochat::kernels::ResolveGemm;
 using nanochat::kernels::Synchronize;
+using nanochat::kernels::WgmmaRefusal;
+using nanochat::kernels::WgmmaRefusalName;
 
 int g_failures = 0;
 
@@ -123,6 +130,26 @@ struct HopperRunner {
   }
 };
 
+// The hand warpgroup tile (docs/kernels.md section 10.5). One schedule and no
+// sweep: the tile states one, so one run covers it. Its judge is asked first,
+// because a case outside the eight conditions is not this runner's to serve.
+struct WgmmaRunner {
+  static int Count() { return 1; }
+  static const char* Name() { return "wgmma"; }
+  template <typename COut>
+  static bool Run(const GemmParams& params, const ComputeType* a,
+                  const ComputeType* b, COut* c, int index) {
+    (void)index;
+    const ResolvedGemm gemm = ResolveGemm(params, std::is_same_v<COut, float>);
+    if (!IsWgmmaCallable(gemm, a, b, c, /*device_ok=*/true)) return false;
+    if constexpr (std::is_same_v<COut, float>) {
+      return LaunchGemmWgmmaToFp32(params, a, b, static_cast<GradientType*>(c));
+    } else {
+      return LaunchGemmWgmma(params, a, b, c);
+    }
+  }
+};
+
 // Runs one case: cuBLAS into one buffer, the candidate into another, and every
 // element of the two compared.
 template <typename COut, class Runner>
@@ -172,14 +199,18 @@ void RunCase(const Case& c) {
   const ComputeType* a = static_cast<const ComputeType*>(dev_a);
   const ComputeType* b = static_cast<const ComputeType*>(dev_b);
 
-  // cuBLAS first, into `dev_ref`.
+  // cuBLAS first, into `dev_ref`. The reference names the library: the seam's
+  // shipped answer is the warpgroup body, and a gate that asked the seam for a
+  // reference would be asking the tile to check itself.
   Memcpy(dev_ref, host_init.data(), host_init.size() * sizeof(COut),
          CopyDir::kHostToDevice);
+  setenv("NANOCHAT_GEMM_LIB", "cublas", 1);
   if constexpr (std::is_same_v<COut, float>) {
     GemmWgrad(params, a, b, static_cast<GradientType*>(dev_ref));
   } else {
     Gemm(GemmMode::kForward, params, a, b, static_cast<ComputeType*>(dev_ref));
   }
+  unsetenv("NANOCHAT_GEMM_LIB");
   Synchronize();
 
   // `schedule` names one run of the sweep, or -1 for all of them. A runner with
@@ -338,6 +369,81 @@ int main() {
   };
   RunCases<float, HopperRunner>(kHopperWgrad,
                                 sizeof(kHopperWgrad) / sizeof(kHopperWgrad[0]));
+
+  // The hand warpgroup tile, over its three instantiations and both stores.
+  // The body is compiled for `sm_90a` only, so a card below it reports the skip
+  // instead of failing a case it cannot hold.
+  if (caps.compute_major == 9 && caps.compute_minor == 0) {
+    const Case kWgmma[] = {
+        // The forward: `A` m by k, `B` n by k, bf16 C.
+        {"wgmma forward 128x256x64", 128, 256, 64, 1, false, true, 1.0f, 0.0f,
+         false, -1},
+        {"wgmma forward beta 256x256x64", 256, 256, 64, 1, false, true, 0.5f,
+         0.25f, false, -1},
+        // A split of a grid wider than one tile in both directions, which is
+        // the shape the partial plane's index has to carry.
+        {"wgmma forward split tiles 256x512x384", 256, 512, 384, 1, false, true,
+         1.0f, 0.25f, false, -1},
+        // A ragged n, and a k tail: the k axis is a multiple of the atom and
+        // the column panel is partial.
+        {"wgmma forward ragged n 128x192x80", 128, 192, 80, 1, false, true,
+         1.0f, 0.0f, false, -1},
+        // The input gradient: `A` m by k, `B` k by n, bf16 C.
+        {"wgmma dgrad 128x256x128", 128, 256, 128, 1, false, false, 1.0f, 0.0f,
+         false, -1},
+    };
+    RunCases<ComputeType, WgmmaRunner>(kWgmma,
+                                       sizeof(kWgmma) / sizeof(kWgmma[0]));
+    // The weight gradient states its own store type, so it runs through the
+    // fp32 template: a case of this form at a bf16 store is one the judge
+    // refuses, which is the point of the pairing.
+    const Case kWgmmaWgrad[] = {
+        {"wgmma wgrad 128x256x128", 128, 256, 128, 1, true, false, 1.0f, 1.0f,
+         true, -1},
+        // The split over the contraction axis, at the depth the under-filled
+        // rows take: six blocks of one tile, and seven slices over six blocks,
+        // which leaves the last one short.
+        {"wgmma wgrad split 6 128x256x384", 128, 256, 384, 1, true, false, 1.0f,
+         1.0f, true, -1},
+        {"wgmma wgrad split ragged 128x256x448", 128, 256, 448, 1, true, false,
+         1.0f, 1.0f, true, -1},
+    };
+    RunCases<float, WgmmaRunner>(kWgmmaWgrad,
+                                 sizeof(kWgmmaWgrad) / sizeof(kWgmmaWgrad[0]));
+    // The judge's own refusals, on the host: a batch, a tile the body does not
+    // divide, and a form the build does not instantiate.
+    GemmParams refused;
+    refused.m = 128;
+    refused.n = 256;
+    refused.k = 64;
+    refused.batch_count = 2;
+    refused.transpose_b = true;
+    const ResolvedGemm batched = ResolveGemm(refused, false);
+    if (JudgeWgmma(batched, reinterpret_cast<const void*>(1),
+                   reinterpret_cast<const void*>(1),
+                   reinterpret_cast<const void*>(1),
+                   true) != WgmmaRefusal::kBatch) {
+      std::fprintf(stderr, "FAIL: the judge accepted a batch of two\n");
+      ++g_failures;
+    }
+    refused.batch_count = 1;
+    refused.k = 40;
+    const ResolvedGemm ragged = ResolveGemm(refused, false);
+    if (JudgeWgmma(ragged, reinterpret_cast<const void*>(1),
+                   reinterpret_cast<const void*>(1),
+                   reinterpret_cast<const void*>(1),
+                   true) != WgmmaRefusal::kTile) {
+      std::fprintf(stderr, "FAIL: the judge accepted a k of forty\n");
+      ++g_failures;
+    }
+    std::printf("gemm gpu test: wgmma arm ran (%s)\n",
+                WgmmaRefusalName(WgmmaRefusal::kNone));
+  } else {
+    std::printf(
+        "gemm gpu test: the card is %d.%d, so the wgmma arm is skipped; it "
+        "needs 9.0\n",
+        caps.compute_major, caps.compute_minor);
+  }
 
   if (g_failures != 0) {
     std::fprintf(stderr, "gemm gpu test: %d check(s) failed\n", g_failures);

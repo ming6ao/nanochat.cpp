@@ -49,6 +49,7 @@
 #include <vector>
 
 #include "backends/cuda/kernels/muon_fused.h"
+#include "backends/cuda/kernels/muon_gemm.h"
 #include "backends/cuda/kernels/testing/bench_utils.h"
 #include "backends/cuda/kernels/testing/gpu_test_utils.h"
 #include "nanochat/kernels.h"
@@ -181,7 +182,7 @@ void PolarIteration(const Group& group, ComputeType* x, ComputeType* prod,
       ga.stride_a = mat;
       ga.stride_b = mat;
       ga.stride_c = min_sq * min_sq;
-      nanochat::kernels::Gemm(GemmMode::kForward, ga, x, x, a);
+      nanochat::kernels::MuonBatchedGemm(ga, x, x, a);
 
       GemmParams ga2;
       ga2.m = group.cols;
@@ -191,7 +192,7 @@ void PolarIteration(const Group& group, ComputeType* x, ComputeType* prod,
       ga2.stride_a = min_sq * min_sq;
       ga2.stride_b = min_sq * min_sq;
       ga2.stride_c = min_sq * min_sq;
-      nanochat::kernels::Gemm(GemmMode::kForward, ga2, a, a, b);
+      nanochat::kernels::MuonBatchedGemm(ga2, a, a, b);
 
       GemmParams gp;
       gp.m = group.rows;
@@ -201,7 +202,7 @@ void PolarIteration(const Group& group, ComputeType* x, ComputeType* prod,
       gp.stride_a = mat;
       gp.stride_b = min_sq * min_sq;
       gp.stride_c = mat;
-      nanochat::kernels::Gemm(GemmMode::kForward, gp, x, b, prod);
+      nanochat::kernels::MuonBatchedGemm(gp, x, b, prod);
     } else {
       GemmParams ga;
       ga.m = group.rows;
@@ -212,7 +213,7 @@ void PolarIteration(const Group& group, ComputeType* x, ComputeType* prod,
       ga.stride_a = mat;
       ga.stride_b = mat;
       ga.stride_c = min_sq * min_sq;
-      nanochat::kernels::Gemm(GemmMode::kForward, ga, x, x, a);
+      nanochat::kernels::MuonBatchedGemm(ga, x, x, a);
 
       GemmParams ga2;
       ga2.m = group.rows;
@@ -222,7 +223,7 @@ void PolarIteration(const Group& group, ComputeType* x, ComputeType* prod,
       ga2.stride_a = min_sq * min_sq;
       ga2.stride_b = min_sq * min_sq;
       ga2.stride_c = min_sq * min_sq;
-      nanochat::kernels::Gemm(GemmMode::kForward, ga2, a, a, b);
+      nanochat::kernels::MuonBatchedGemm(ga2, a, a, b);
 
       GemmParams gp;
       gp.m = group.rows;
@@ -232,7 +233,7 @@ void PolarIteration(const Group& group, ComputeType* x, ComputeType* prod,
       gp.stride_a = min_sq * min_sq;
       gp.stride_b = mat;
       gp.stride_c = mat;
-      nanochat::kernels::Gemm(GemmMode::kForward, gp, b, x, prod);
+      nanochat::kernels::MuonBatchedGemm(gp, b, x, prod);
     }
   }
 }

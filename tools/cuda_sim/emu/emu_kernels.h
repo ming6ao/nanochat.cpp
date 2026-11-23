@@ -30,6 +30,15 @@ bool EmuLaunchGemmTileToFp32(
     const GemmParams& params, const ComputeType* a, const ComputeType* b,
     float* c, int schedule = nanochat::kernels::gemm_tile::kDefaultSchedule);
 
+// The warpgroup GEMM tile's launcher (docs/kernels.md Part 3 section 4). Its
+// operands are bf16 and its instruction is `sm_90a`, so the emulated unit
+// states bf16 for itself and the host arm of `hopper_ops.h` gives the
+// instruction a meaning.
+bool EmuLaunchGemmWgmma(const GemmParams& params, const ComputeType* a,
+                        const ComputeType* b, ComputeType* c);
+bool EmuLaunchGemmWgmmaToFp32(const GemmParams& params, const ComputeType* a,
+                              const ComputeType* b, float* c);
+
 // The fp32 shared-memory tile's launcher (docs/kernels.md Part 3 section 6
 // phase 3). It exists only in an fp32 build, where the seam's operand is a
 // float, so the signature states `float` and not `ComputeType`. The schedule

@@ -1053,3 +1053,98 @@ build, and each one stopped on an upstream fetch: the Modal builder answered
 200 from the development host. Nothing in this package reached a card yet, so
 the tile is `Correct off device, and the card tiers are pending`.
 
+
+## 20. The warpgroup tile
+
+`docs/kernels.md` section 10.5 is the plan and the record. This section states
+what the package holds, what the body takes, and what a card read.
+
+**The files.** `wgmma_tile.h` states the schedule and every count derived from
+it. `gemm_wgmma.cu` states the body: one k loop, one pipeline, one epilogue, and
+three instantiations. `gemm_wgmma_launch.h` states the two launchers. The
+primitives are `backends/cuda/kernels/hopper_ops.cuh`, which serves the device,
+the emulation, and a host pass from one interface. The translation unit compiles
+in 19 seconds, and it holds no vendor header.
+
+**One schedule.** A block owns 128 rows by 256 columns of C, over a k slice of
+64 and a pipeline of three stages. Two consumer warpgroups own 64 rows each and
+issue the whole 256 columns, and one producer warpgroup issues every copy. The
+window is 148,480 B and the store buffer beside it is 65,536 B, so a block asks
+for 214,016 B of the 232,448 B the part allows: one block holds a multiprocessor.
+
+**Three instantiations, and the pass each one serves.**
+
+| The form | `A` stored | `B` stored | C | The pass |
+|---|---|---|---|---|
+| `nt` | m by k | n by k | bf16 | The Linear forward |
+| `nn` | m by k | k by n | bf16 | The Linear input gradient |
+| `tn` | k by m | k by n | fp32 | The Linear weight gradient |
+
+The orientation is stated twice: the descriptor states the two offsets, and the
+instruction's last two immediates state the orientation. A body that states one
+without the other reads the wrong bytes and returns a wrong answer, which is what
+the first card run of the two mn-major forms did.
+
+**The eight conditions, and the six names.** `JudgeWgmma` in `gemm_shape.h`
+states them. The names are what the stop prints and what the benchmark's column
+spells.
+
+| The condition | The refusal |
+|---|---|
+| One of the three forms, at the store type that form pairs with | `form` |
+| A batch of exactly one | `batch` |
+| `m` a multiple of 128, and `k` a multiple of 16 | `tile` |
+| Every leading dimension on 16 bytes | `stride` |
+| Every pointer on 16 bytes | `pointer` |
+| A device at `sm_90a` | `device` |
+
+**A refused shape stops.** The seam returns void, so the failure is a stop and
+not a status. `StopOnWgmmaRefusal` prints the shape, the condition, and the
+correction, and it exits. It runs before a map is built and before a launch, so a
+refused shape costs no card time. The benchmark asks the same judge first, so a
+sweep reports the refusal and continues.
+
+**The gates, and what each one read.**
+
+```bash
+tools/nanochat build --config=hopper //backends/cuda/gemm:gemm_wgmma
+python3 tools/gemm_spill_gate.py        # the built object
+tools/nanochat test //tools/cuda_sim/emu:gemm_wgmma_emu_test
+modal run tools/modal/app.py::card_job --name gemm_check
+modal run tools/modal/app.py::card_job --name gemm_bench \
+  --argv '["--rows","production","--arms","cublas,wgmma","--rounds","9","--json"]'
+```
+
+The first three need no card. The spill gate reads three k loops with no `LDL`,
+no `STL`, and no stack frame. The emulated leg runs the real source against a
+host reference in double, over the three forms, both stores, a k tail, and a
+ragged column panel.
+
+**The card read.** The device gate passed every case on an H100 80GB HBM3. The
+sweep reads 0.279 to 0.986 of cuBLAS over the 15 served rows, at 0.136 to 0.803
+of the card peak, and the `gemm_wgmma` entry of `docs/baselines.json` holds the
+rows. Nothing is promoted: the arm runs only when `NANOCHAT_GEMM_LIB` names it.
+
+**What the seam does with the reading.** A shipped call answers by class. `m` a
+whole number of the tile's rows, `k` a whole number of atoms, and a batch of one
+is the body's class: such a call runs on the body, and one the body cannot take
+stops at the host with its shape and its condition. A call outside the class
+keeps the library, and that is decoding's one-token step, evaluation's batch of
+prompts, and the attention family's products over the (batch, head) axis. The
+Muon product reaches `MuonBatchedGemm` in its own family's file, so it is not
+one of the callers of either path.
+
+`NANOCHAT_GEMM_LIB` still names an arm for a measurement: `cublas` for the
+reference, `cutlass` for a vendor candidate, and `hand` for the `mma.sync` tile.
+A gate states its reference with `cublas`, because a gate that asked the seam
+for a reference would be asking the body to check itself.
+
+**Three mechanisms bought that reading.** `RasterTile` walks the grid in groups
+of about one wave, so the resident blocks share operand panels through the
+second-level cache. The pipeline is four stages deep, and the store buffer lies
+over the window because the epilogue runs after the k loop; the overlay costs one
+consumer barrier at the end of the loop. And `SplitFor` states the split over the
+contraction axis: a call whose tiles leave the card idle takes several blocks a
+tile, each over a range of the axis, and `WgmmaReduceKernel` sums the partial
+planes in fp32. `NANOCHAT_WGMMA_SPLIT` names the count for a measurement or a
+gate, and the rule states it otherwise.

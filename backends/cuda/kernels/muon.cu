@@ -7,8 +7,11 @@
 // (`MuonFusedSelected`):
 //
 //   * the multi-launch path below, one launch per operation, with the three
-//     Polar Express products going through `kernels::Gemm` so cuBLAS carries
-//     them. It is the path for a group whose arithmetic dominates;
+//     Polar Express products going through `MuonBatchedGemm`
+//     (`muon_gemm.h`) so cuBLAS carries them. It is the path for a group whose
+//     arithmetic dominates. The products are the family's own entry and not the
+//     GEMM seam's, because every Muon call is batched and the seam computes one
+//     problem (docs/kernels.md section 10.5);
 //   * the fused path in muon_fused.cu: one phase-parameterised device function,
 //     one launch per phase (or one cooperative launch for the whole group), and
 //     three epilogue folds that drop two buffers and two passes over the stack.
@@ -20,7 +23,7 @@
 //
 // The stacked parameters are [num_params, rows, cols]. The Polar Express
 // iterations run as strided-batched GEMMs over the whole stack through
-// kernels::Gemm, one cuBLAS call per GEMM and per group. Every whole-matrix
+// MuonBatchedGemm, one cuBLAS call per GEMM and per group. Every whole-matrix
 // statistic (the Frobenius norm, the equilibration divisor, the renormalisation
 // scale) is reduced by many blocks per matrix, and every per-row or per-column
 // statistic (the row equilibration, the NorMuon mean squares) by one block or
@@ -47,6 +50,7 @@
 #include "backends/cuda/device.h"
 #include "backends/cuda/kernels/device_utils.cuh"
 #include "backends/cuda/kernels/muon_fused.h"
+#include "backends/cuda/kernels/muon_gemm.h"
 #include "backends/cuda/kernels/muon_gemm_shape.h"
 #include "nanochat/kernels.h"
 
@@ -656,37 +660,35 @@ void MuonUpdate(const MuonParams& params, const float* stacked_grads,
     const float cc = kPolarCoeffs[it][2];
     if (tall) {
       // A = X^T X  (cols x cols).
-      Gemm(GemmMode::kForward, muon_shape::SquareGemm(rows, cols, num_params),
-           x, x, a);
+      MuonBatchedGemm(muon_shape::SquareGemm(rows, cols, num_params), x, x, a);
 
       // A2 = A A, then b = cb * a + cc * A2 with the product landing in `b`
       // itself: the combination is per index, so the destination is also its
       // second operand and the separate `a2` buffer is gone.
-      Gemm(GemmMode::kForward,
-           muon_shape::SquareSquareGemm(rows, cols, num_params), a, a, b);
+      MuonBatchedGemm(muon_shape::SquareSquareGemm(rows, cols, num_params), a,
+                      a, b);
 
       cuda_backend::Launch(MuonBKernel, dim3(min_grid), dim3(kThreads), 0,
                            min_total, cb, cc, a, b, b);
 
       // prod = X B  (rows x cols).
-      Gemm(GemmMode::kForward, muon_shape::ApplyGemm(rows, cols, num_params), x,
-           b, prod);
+      MuonBatchedGemm(muon_shape::ApplyGemm(rows, cols, num_params), x, b,
+                      prod);
     } else {
       // A = X X^T  (rows x rows).
-      Gemm(GemmMode::kForward, muon_shape::SquareGemm(rows, cols, num_params),
-           x, x, a);
+      MuonBatchedGemm(muon_shape::SquareGemm(rows, cols, num_params), x, x, a);
 
       // A2 = A A, then b = cb * a + cc * A2 with the product landing in `b`
       // itself (see the tall branch).
-      Gemm(GemmMode::kForward,
-           muon_shape::SquareSquareGemm(rows, cols, num_params), a, a, b);
+      MuonBatchedGemm(muon_shape::SquareSquareGemm(rows, cols, num_params), a,
+                      a, b);
 
       cuda_backend::Launch(MuonBKernel, dim3(min_grid), dim3(kThreads), 0,
                            min_total, cb, cc, a, b, b);
 
       // prod = B X  (rows x cols).
-      Gemm(GemmMode::kForward, muon_shape::ApplyGemm(rows, cols, num_params), b,
-           x, prod);
+      MuonBatchedGemm(muon_shape::ApplyGemm(rows, cols, num_params), b, x,
+                      prod);
     }
 
     if (VectorReady(total, {x, prod})) {

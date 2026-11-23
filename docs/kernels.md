@@ -920,6 +920,17 @@ mechanisms below are what its Hopper path does, and what the tile of
 Mechanism 1 is worth about half of the gap on its own. Mechanism 6 is why the
 weight gradient rows lose a further fifth of their rate today.
 
+**The column above is the `mma.sync` tile, and the warpgroup body holds the
+first six.** `backends/cuda/gemm/gemm_wgmma.cu` states one schedule at 128 by
+256 by 64 and one body, in the sense section 10.5 gives those words. Item 1 is
+the `m64n256k16` product over a descriptor pair. Item 2 is one tiled copy a box,
+five boxes a stage. Item 3 is the 128-byte swizzle on both operands, in either
+orientation. Item 4 is three stages of 48 KiB. Item 5 is one producer warpgroup
+and two consumer warpgroups, with `setmaxnreg` at the split. Item 6 is the
+swizzled store buffer beside the window, one bulk store a panel. Item 7 is
+absent, and section 10.5 says why. The card row of 10.5 is what turns these six
+into a rate.
+
 ### 5. Three mainloops, and no refusal
 
 A removal has no library to catch the calls that a fast kernel cannot serve. The
@@ -966,7 +977,7 @@ there; they are not the work that remains.
 | 0 | A `dev/kernels/` prototype: one WGMMA atom, one hand-built descriptor, one resident block, timed over the 1280 by 1280 by 1280 shape | 1 day | 85 percent of the per-SM tensor-core rate, which is 6.4 TFLOP/s from one block on the H100 | **Done**, 98.3 percent of the card peak |
 | 1 | The `mma.sync` mainloop: direct `mma.sync` with `ldmatrix`, four to six stages, dynamic shared memory, and the epilogue rewrite | 4 to 8 weeks | Every row correct, and 0.50 of the recorded cuBLAS rate | **Done and missed**, 0.27 to 0.36. Section 10 records it |
 | 2 | The Hopper mainloop: tile 128 by 256 by 64, cluster 2 by 1, one producer warp, two consumer warpgroups, TMA in and out | Was 2 to 4 months; became 1 week by borrowing | Within 1.05 of the cuBLAS rate on all six rows of section 2 | **Adapter done, gate open.** It needs the card |
-| 3 | The fp32 shared-memory tile for Turing and the fp32 build | 2 to 4 weeks | Within 1.05 of the recorded cuBLAS rate on the chain profiles | **Written, and gated off a card.** Section 6.2 records it |
+| 3 | The fp32 shared-memory tile for Turing and the fp32 build | 2 to 4 weeks | Within 1.05 of the recorded cuBLAS rate on the chain profiles | **Withdrawn with the T4.** Section 10.5 sets the device floor at `sm_90a` |
 | 4a | fp8 on the Hopper path | 1 to 2 weeks | The fp8 tolerance of [precision.md](precision.md), and no row above 1.05 | **Measured: one of five forward rows meets the gate (0.751 to 1.031 of cublasLt), and no promotion follows.** The tiny group needs no kernel of its own now: the hand tile serves it |
 | 4b | Stream-K for the ragged rows | Was 1 to 2 weeks; is a different project | No row above 1.05 | **Blocked by the vendor adapter.** Section 10.3 states the evidence |
 | 5 | Detach the library: cuBLAS moves out of `backends/cuda:gemm` and into the benchmark targets | 1 week | The dependency query of gate G4 is empty | Not started |
@@ -1069,7 +1080,12 @@ in section 10.1.
 
 ### 6.2 The fp32 tile for Turing, and what landed
 
-**State.** Written, and gated off a card. `backends/cuda/gemm/gemm_fp32.cu`
+**State.** Withdrawn with its device. Section 10.5 sets the device floor at
+`sm_90a`, so no supported device runs a four-byte operand, and the two card gates
+below close unscheduled. The account stays as the record of a design that a
+later fp32 device would read.
+
+`backends/cuda/gemm/gemm_fp32.cu`
 holds the third mainloop of section 5. The build selects it in an fp32 build and
 in no other, because its operands are four bytes. `gemm.cu` calls it through
 `if constexpr (!kComputeIsBf16)`, so no source holds an `#if`.
@@ -1353,6 +1369,7 @@ record to write when it lands.
 | 4a. fp8 on the Hopper path | **Measured on a card: one forward row of five meets the gate, and the two backward forms fault.** No promotion | `gemm_bench` under `--config=fp8` | The `gemm_fp8` entry of [baselines.json](baselines.json) |
 | 4b. Stream-K for the ragged rows | **Blocked by the adapter**, on the evidence of section 10.3 | `gemm_bench --row linear:wgrad:cls` | This section |
 | 5. Detach cuBLAS from the library | **Closed, and it does not follow yet.** The reason is in 10.2 | `bazel query 'somepath(//src:model, @cuda//:cublasLt)'` returns nothing | [build.md](build.md) |
+| 6. The hand warpgroup mainloop | **Plan revised: one schedule, three instantiations, six steps, and no library fallback.** The reason is the cost of a second kernel | `tools/nanochat build //backends/cuda/gemm:gemm_wgmma` | Section 10.5 |
 
 **Step 2d passed.** The adapter matched cuBLAS on the H100 80GB HBM3 at compute
 capability 9.0, over the six Hopper cases and the weight-gradient case. That run
@@ -1381,10 +1398,12 @@ callable rows and missed on six, and nine rows are promoted. The rows are the
 **What a resumed session should read first**, in this order.
 
 1. This section, for the state.
-2. Section 6.1, for the decisions already taken and the record of each.
-3. [backends/cuda/gemm/README.md](../backends/cuda/gemm/README.md) § 16, for what
+2. Section 10.5, for the one schedule, the three instantiations, and the host
+   stop that carry the rate work now.
+3. Section 6.1, for the decisions already taken and the record of each.
+4. [backends/cuda/gemm/README.md](../backends/cuda/gemm/README.md) § 16, for what
    the adapter does and what it refuses.
-4. [dev/cutlass/README.md](../dev/cutlass/README.md), for the probe's three
+5. [dev/cutlass/README.md](../dev/cutlass/README.md), for the probe's three
    answers and the two defects it found.
 
 **The one number that is not a measurement.** `kCutlassMinOutputElements` is
@@ -1660,6 +1679,470 @@ modal run tools/modal/app.py::card_job --name gemm_bench_fp8 \
 The build helper gained `fp8` in `SUPPORTED_PRECISIONS` for the same reason: the
 image passes the leg's precision through the one builder, so it states the
 `--define` and no Bazel config of its own.
+
+### 10.5 The hand warpgroup mainloop: the plan
+
+**Status.** Steps 1 to 5 have run, and the rate work took its three tries: the
+raster and the deeper pipeline, then the split over the contraction axis. The
+body is one schedule at 128 by 256 by 64, three instantiations over the three
+operand forms, a producer warpgroup, a bulk store, and a grouped raster over a
+four-stage pipeline. The device gate passed on an H100 80GB HBM3 over all three
+forms and both stores. The card row reads 0.279 to 0.986 of cuBLAS over the 15
+served rows, and two of them are inside the margin. Step 6 is held at the
+boundary the operator set: the judge and the host stop are in, the library path
+stays for the Muon product, and the removal waits for that product to have a home
+of its own. This revision replaces the eight steps and the refusal design of the
+first plan.
+
+Four things changed. The work is the big tensor shapes. A second kernel is a
+cost to avoid. The library is a baseline, so a shape the body cannot take stops
+at the host. And the Muon product is the benchmark's own question, which the
+model answers later.
+
+The subject is the `mma.sync` tile's replacement: the same hand-written kernel,
+moved onto the warpgroup instruction. The reason is the compile cost of the
+vendor route. One candidate translation unit of `cutlass_bf16.cu` holds 523,446
+preprocessed lines and compiles in 4:16 on the development host; the whole
+vendor arm takes 44 minutes there. The hand tile holds 38,279 lines and compiles
+in 19 seconds.
+
+**The four decisions of this revision.**
+
+1. **One schedule, and no registry.** The body states one tile and one pipeline
+   depth. It takes no cluster, so the launch form stays the tree's one launch.
+   No shape selects another schedule. The four vendor candidates and the routing
+   table leave the library, and they stay with the benchmark as the baseline.
+2. **One body, three instantiations.** The forward stores bf16 from a
+   transposed second operand, the input gradient stores bf16 from a plain one,
+   and the weight gradient stores fp32 from a transposed first operand. Each
+   instantiation serves five rows of the closed list, and the batch axis is not
+   one of them. Those 15 `linear` rows are the class.
+3. **The Muon product is the benchmark's family, and not a GEMM row.** The
+   benchmark states its own Muon shapes and its own candidate kernels. It names
+   the smallest square product whose rate is within the margin of the best rate
+   of the set, and the model then follows that answer.
+4. **A shape the body cannot take stops at the host.** The check runs before the
+   operand maps are built and before any launch, so a refused shape costs no GPU
+   time and no library call. It prints the shape, the condition, and the
+   correction, and it stops. The seam returns void, so the failure is a stop and
+   not a status. The stop is a local helper beside the judge, modelled on
+   `nanochat::RequireSandboxOrDie` in `include/nanochat/sandbox.h`, so the
+   package gains no logger edge.
+
+**What this revision replaces.** Four decisions of Part 3 no longer hold for
+this route.
+
+1. **Section 5 item 2 states that the resolver never refuses a call.** A refusal
+   is the design now, and it replaces the fallback. cuBLAS keeps no call.
+2. **Section 6's phase table carries the vendor tile, the fp8 arm, and
+   stream-K.** The vendor tile is the baseline column. The fp8 tier is refused
+   and withdrawn in [../spec/versions.md](../spec/versions.md), because its arm
+   is parked and the library leaves. The k-split, which stream-K also supplies,
+   is the backlog item of the rows that under-fill the card.
+3. **Section 6.2's fp32 tile for Turing is withdrawn with its device.** The
+   device floor is `sm_90a`, so the T4 leaves the supported list. The withdrawal
+   lands with step 6 in one change, so no intermediate tree claims a device it
+   cannot serve.
+4. **The closed shape list stops being a routing table.** It becomes the
+   benchmark manifest, the seam reads no table, and the Muon rows move into a
+   family that the benchmark states for itself.
+
+The `mma.sync` tile keeps its place as the correctness reference and the
+emulated leg, which section 12.4 already states. It serves no row of the class.
+
+**Why the rate is reachable.** Phase 0 measured the instruction at 98.3 percent
+of the card peak with no data movement, over the 1280 by 1280 by 1280 shape.
+cuBLAS holds 693 to 787 TFLOP/s on the rows above 4096, which is 70 to 80
+percent of the declared peak (section 11.8). The instruction is therefore not
+the ceiling. The copy, the shared layout, the pipeline depth, and the store hold
+the gap, and each one is a mechanism of section 4.
+
+**What the tree holds, after steps 1 to 4.**
+
+| Item | State |
+|---|---|
+| `backends/cuda/gemm/wgmma_tile.h` | The schedule: 128 by 256 tile, two consumer warpgroups and one producer, k slice 64, three stages, the store buffer beside the window, and the register budget of the two roles |
+| `backends/cuda/gemm/gemm_wgmma.cu` | The body: the tiled copy, the three-stage handoff, the `m64n256k16` product at three operand forms, the producer warpgroup, `setmaxnreg`, and the swizzled bulk store. One translation unit, 8.9 KB of object |
+| `backends/cuda/kernels/hopper_ops.cuh` | The atom at `m64n256k16`, `m64n128k16`, and `m64n64k16`, the tiled copy and its bulk store, the `mbarrier`, `setmaxnreg`, and the two orientations of a descriptor. The emulator links this header, so it serves two workstreams |
+| `//backends/cuda/gemm:gemm_wgmma` | Builds at bf16 and `sm_90a` in 19 seconds |
+| `tools/cuda_sim/emu:gemm_wgmma_emu_test` | The off-device gate, in the default loop: nine cases over the three forms, both stores, a k tail, a ragged column panel, and the alpha and beta terms |
+| Mechanisms 1 to 6 of section 4 | Present. The pipeline is three deep, and the seventh mechanism, the cluster, is out of this pass |
+| Mechanism 7 of section 4 | Absent: the cluster, the multicast copy, and the tail. The launch form states no cluster dimension, the emulation states that the multicast forms of the bulk copy are outside its first cut, and one block holds a multiprocessor at 214,016 B |
+
+**The schedule.** One tile, and every count below is derived from it. A
+schedule that asks for a window the part cannot hold fails a static assert in
+`wgmma_tile.h` and not a card run.
+
+| Count | Value | The reason |
+|---|---|---|
+| The tile of C | 128 by 256 | Two warpgroups. Each one owns 64 rows and the instruction's whole 256 columns |
+| The k slice | 64 | Four `k16` atoms, which is one 128-byte swizzle span of a staged row |
+| The depth | 3 stages | A stage is 48 KiB. A fourth stage and the store buffer do not both fit |
+| One stage of A, of B | 16 KiB, 32 KiB | 128 by 64 by 2 B, and 256 by 64 by 2 B |
+| The window | 148,480 B | Three stages, both barrier sets, aligned to 1,024 B, which is the span the 128-byte swizzle repeats on |
+| The store buffer | 65,536 B | The whole of C at bf16, or half of it at fp32 |
+| The shared total | 214,016 B | Inside the 232,448 B opt-in limit, and above half of it, so one block holds a multiprocessor |
+| Threads | 384 | One producer warpgroup and two consumer warpgroups, which is the granularity `setmaxnreg` needs |
+| The accumulator | 128 registers a thread | 64 by 256 over 128 threads, so the producer gives its share back |
+| Arithmetic intensity | 85 flop a staged byte | 4.19 MFLOP against 49,152 B |
+
+Three consequences follow, and each one is part of a step and not a preference.
+
+- **The fp32 store leaves in two halves.** A 128 by 256 fp32 exchange tile is
+  131,072 B, and it does not fit beside three stages. The store buffer is
+  65,536 B, one consumer warpgroup's whole tile at bf16 or half of it at fp32,
+  so the epilogue writes thirty-two rows to each region, bulk-stores them, and
+  repeats. The bf16 store needs no split.
+- **The window sits on a kilobyte, not on a hundred and twenty-eight bytes.**
+  The descriptor states a base offset of zero, so the copy engine's fill and the
+  instruction's read must agree about the swizzle frame. One kilobyte is that
+  frame, and the two numbers above are the cost of it.
+- **The wide tile replaces the narrow one.** The 128 by 128 schedule is deleted.
+  A second schedule is the cost this revision exists to avoid, and section 3
+  already states that tuning a narrow tile is not the work.
+
+**What the body takes.** Eight conditions. No row of the 15 linear rows fails
+one of them. The table therefore guards the shape the model adds next, and it
+lists no present exception.
+
+| Condition | Its reason |
+|---|---|
+| A bf16 product, with C at bf16 or fp32 | The two store paths |
+| One of the three operand forms the build instantiates | Each form states its own two maps and its own descriptor pair |
+| A batch of exactly one | The body maps one problem, so another slice would read the first slice's operands and write a wrong answer |
+| `M` is a multiple of 128 | The epilogue writes whole tiles, so no row is masked and no work is wasted |
+| `K` is a multiple of 16 | The instruction's k atom |
+| Any `N` | A partial N tile computes extra columns, and the bulk store clamps them |
+| Every pointer and every stride on 16 bytes | The copy engine's granularity |
+| A device at `sm_90a` | The instruction |
+
+**The three instantiations, and the rows each one serves.** One k loop, one
+pipeline, one epilogue, and one store path. A form states the two operand maps
+and the two descriptors; the rest of the body is shared.
+
+| The instantiation | Its rows |
+|---|---|
+| A stored M by K, B stored N by K, bf16 C | The five `linear:fwd` rows |
+| A stored M by K, B stored K by N, bf16 C | The five `linear:dgrad` rows |
+| A stored K by M, B stored K by N, fp32 C | The five `linear:wgrad` rows |
+
+The three hold the 15 linear rows of the closed list. Those rows cost 4.36 ms of
+the 9.80 ms that one call of the 28 rows costs on cuBLAS, which is 45 percent of
+a sample. That is the whole of the class.
+
+**The old refusals, and what each one becomes.** The first plan refused three
+classes. One was never about the arithmetic, and the other two were the wrong
+answer for a shape the model does not have to issue.
+
+| The old refusal | Rows | Why the old body refused it | What replaces it |
+|---|---:|---|---|
+| `layout` | 10 | The body staged both operands k-contiguous, and one descriptor pair states one orientation. A call in another orientation reads the wrong bytes, which is a wrong answer and not a slow one | An axis of the same body. The k loop, the pipeline, and the epilogue stay shared, so the cost is one instantiation, and the three instantiations are the model's three passes |
+| `batch` | 10 | The body mapped one problem, so the grid was two dimensions and the pointer arithmetic held no slice base | Nothing, because the class holds no batched row. The Muon product moves to the benchmark's own family, and a later architecture that keeps a batched GEMM asks for the axis then |
+| `tiles`, the tiny group | 3 | A 128 by 256 tile cannot fill a card with ten tiles, and 60 outputs is launch cost | The fused Muon kernel of Part 1, and the benchmark states which shape wins |
+| `tiles`, the weight gradients | 4 | The card holds 132 blocks, and 25 to 200 tiles is under two waves | It is served. The wave loss is a number in the report, and the k-split is its backlog item |
+
+**The Muon product has its own home, and it is not a row of this class.** A Muon
+polar product is a batched call of forty small matrices. The body maps one
+problem, so it cannot serve a batch, and the product therefore reaches
+`MuonBatchedGemm` in the Muon family's own file. That is one library call with
+the arithmetic the seam served before, so the step's rate and numerics are the
+ones they had, and the GEMM seam carries the model's single-problem calls only.
+The rest of this part states the class the benchmark measures: the 15 Linear rows.
+
+**The Muon product belongs to the benchmark.** A Muon call is not a row of the
+GEMM class, and the GEMM body states nothing for it. The benchmark describes the
+shapes, times the candidate kernels, and names the smallest shape that keeps the
+rate.
+
+| Item | The benchmark's answer |
+|---|---|
+| The rows | A square product `XᵀX` at a side of 512, 640, 1024, 1280, 2560, and 5120, at the batch the model uses, so the ladder spans a quarter of a tile to a full card |
+| The kernels | The one GEMM body, which is required, and the fused Muon kernel of Part 1, which is an optional arm |
+| The report | The rate of each row and its kernel, in the order of the side, so the smallest winner is the first row that meets the margin |
+| The choice | The smallest side whose rate is within 0.04 of the best rate of the set, held over two runs by the margin of section 11.4 item 5 |
+
+The margin is the point of the sweep. A small square holds few tiles, so a
+launch and a partial wave cost it more than a large one. The answer is the
+smallest side that pays those costs within 4 percent, and it is the shape a
+later architecture change cites.
+
+The 13 Muon rows of the closed list hold 5.44 ms of that 9.80 ms, which is 55
+percent of a step. No instantiation of this body touches that share. The
+launch-bound 5 by 12 group shows why the split matters. Three rows of the sample
+are 1.96 ms of it, and all three are launch cost.
+
+**The fp8 tier is withdrawn.** `GemmScaledFp8` tries the CUTLASS fp8 arm and then
+cublasLt, and the callers are three sites in `src/ops.cc` and one in
+`src/hw_gate.cc`. When the library leaves, the call has no arm, because the fp8
+arm is parked and its one winning row is a small shape. The tier is therefore
+refused on the host and withdrawn in [../spec/versions.md](../spec/versions.md).
+Unparking one fp8 forward instantiation stays possible, and it is two more
+kernels and a 92-second target, which is the cost this plan exists to avoid.
+
+**The device floor is `sm_90a`.** The body compiles for that architecture and the
+host check refuses every other device. The T4 leaves the supported list, which
+withdraws the fp32 tile of section 6.2 and its two card gates. That change lands
+with step 6 in one change, so no intermediate tree claims a device it cannot
+serve. A withdrawal is a version change, so it belongs to
+[../spec/versions.md](../spec/versions.md) and to the device declaration in
+`backends/cuda/caps.json`. An architecture above `sm_90a` needs its own target
+and its own matrix instruction, so each one is a separate bring-up and this plan
+covers none of them.
+
+**The one stop, and what an immediate stop means.** No row of the class stops
+today. The stop is the guard for the shape the model adds next, and it is the
+whole of the fallback design.
+
+1. The check is the host's: the extents, the batch, the strides, the pointers,
+   the store type, and the device. It reads no card state and it takes no lock.
+2. It prints one line. The line states the shape, the condition that failed, and
+   the call site.
+3. It stops the process. Nothing else computes the product, so a fallback would
+   only move the cost. The seam returns void, so there is no status to return.
+4. A benchmark row that meets the stop prints it and continues. The report states
+   the row as refused, so a sweep costs no kernel time.
+
+**What the card read, and what the second try bought.** The device gate found the
+one defect the emulation could not: the operand orientation is the instruction's
+own pair of immediates, and the two forms with an mn-major operand read the wrong
+bytes without it (risk 1). The first sweep then read 0.265 to 0.812 of cuBLAS
+over the 15 served rows, and two facts bounded that number.
+
+1. **The launcher asked the driver a question a call.** The first sweep read
+   0.014 to 0.43 and the fixed part was 3.46 ms a call, which is far more than
+   the products themselves. `kernels::GetCaps` reads the device's properties
+   from the driver, and the launcher asked it on every call. It is one static
+   now. The same rule is what `src/ops.cc` states about the same question.
+2. **The body re-read the operands of every block.** A block read a whole A
+   panel and a whole B panel for its own tile and shared neither with a
+   neighbour, so the steady state was the memory system and not the tensor core.
+   The marginal slice time was already at the compute bound, which said the
+   pipeline was not the limit: the operands were.
+
+**The second try, and what it read.** Two changes, and they landed together:
+
+1. **The launch walks the grid in groups.** A group is about one wave of blocks,
+   `group_m` rows by `group_n` columns of tiles, and the walk visits a column of
+   groups before the next column. The resident blocks then read their panels from
+   the second-level cache, and a column of groups keeps its B panels resident.
+   The grid is padded to whole groups, so a padded block returns before it asks
+   for a barrier and the waste is a launch and not a tile.
+2. **The pipeline is four stages deep.** The store buffer lay beside the window,
+   which is what a fourth stage could not pay for. It lies over the window's
+   first stage and a half now, because the epilogue runs after the k loop and
+   every copy has landed. The overlay costs one barrier: the two consumer
+   warpgroups must both be past their last product before either writes there,
+   and without it the first store of one warpgroup destroys the stage the other
+   is still reading.
+
+The same 15 rows then read 0.279 to 0.986 of cuBLAS. The sum over the rows moved
+from 0.605 to 0.792, and the rows with many tiles read 0.70 to 0.99 at 0.49 to
+0.80 of the card peak. Three rows were inside the 0.04 margin of section 11.4
+item 5 on that run: `linear:dgrad:cls` at 0.986, `linear:dgrad:fc` at 0.976, and
+`linear:fwd:cproj` at 0.973. The run that added the split read two of them, at
+0.977 and 0.981, because the classifier row moved inside the drift this sample
+carries. The row below 0.28 is `linear:wgrad:kv`, which holds
+25 tiles on a card of 132 blocks, and it is the under-filled shape below.
+
+**The split over the contraction axis, and what it bought.** A block owns one
+output tile and the whole contraction axis, so the grid is the tile count. That
+is right for a shape whose tiles fill the card and wrong for one whose tiles do
+not: `linear:wgrad:kv` is 25 tiles on a card of 132 blocks, so its ceiling is
+25/132 of the peak whatever the block does. Its per-block rate is 0.72 of the
+peak, against 0.80 on a row that fills the card, so occupancy and not the block
+was the whole of its 0.136.
+
+The split answers it. `SplitFor` states the count: a call whose tiles fill the
+card takes one; one that leaves the card idle takes the smallest count that
+fills it, never more than the axis holds. Each block then takes a range of the
+contraction axis and writes a partial plane in fp32, and one reduction pass sums
+the planes and applies `alpha` and `beta`. The pass is `kReduceBlocks` blocks a
+tile, because a pass with one block a tile has the same problem the split
+answers.
+
+Three details are the design and not the wiring. A partial is **fp32 whatever
+the output's width**, because the pass sums in fp32; the store width follows the
+target and is a template parameter, and a bf16 partial that summed in bf16 would
+round six times. The pass sums in the splits' own order, so a split call is as
+repeatable as one block. And the epilogue of a split block writes its own plane,
+so a store's column coordinate is the tile's and not the output's; a store that
+keeps the output's columns writes outside the plane for every tile past the
+first column, which is what the emulated gate caught.
+
+| Row | Tiles | Split | Before | After | Fraction |
+|---|---:|---:|---:|---:|---:|
+| `linear:wgrad:kv` | 25 | 6 | 0.2003 ms | 0.1339 ms | 0.279 to 0.420 |
+| `linear:wgrad:q+proj` | 50 | 3 | 0.2008 ms | 0.1745 ms | 0.477 to 0.547 |
+
+Both rows are still below parity, and the reason is not occupancy any more. Each
+of their tiles reads 12.6 MB of operands for 1.07 GFLOP, so the row is bound by
+operand traffic, and a group's panels are 63 MB against a 50 MB second-level
+cache: the group does not fit, so the reuse the raster buys elsewhere does not
+exist here. The sum over the 15 rows moved from 0.792 to 0.776, which is inside
+the drift of the classifier rows this sample is dominated by.
+
+**The rows that under-fill the card.** Four weight-gradient rows hold fewer
+tiles than two waves. They are served, and their number goes in the report.
+
+| Row | Tiles | Waves | Its time against the ideal |
+|---|---:|---:|---:|
+| `linear:wgrad:kv` | 25 | 0.19 | 5.3 times |
+| `linear:wgrad:q+proj` | 50 | 0.38 | 2.6 times |
+| `linear:wgrad:fc` | 200 | 1.5 | 1.3 times |
+| `linear:wgrad:cproj` | 200 | 1.5 | 1.3 times |
+
+A square output with `K = 16384` is the shape that causes it. The fix is a
+k-split in the same body: blocks take a slice range, and one reduction pass sums
+the partial tiles. It costs a workspace and a small second entry point, so it is
+a backlog item with a number and not a step.
+
+**The gates.**
+
+1. **Correctness.** Every served row matches the reference over all three forms
+   and both stores, off device and on the card.
+2. **Rate.** The report states each served row against cuBLAS as its baseline.
+   Parity is the target and not a route: a row below parity still runs on the
+   one body, and its number is a backlog item.
+3. **The Muon family.** The report names the smallest square product within the
+   margin of the best rate, and the model change that follows is a separate step
+   with its own measurement.
+4. **The library is gone.** `bazel query 'somepath(//src:model,
+   @cuda//:cublasLt)'` returns nothing, and one run of a shipped profile reaches
+   no stop and issues no fp8 call.
+5. **Cost.** One body, three instantiations, and no vendor header. A clean build
+   stays under two minutes on the development host.
+
+A step lands only when its own gate holds, and a step that misses writes the
+number it read and not a reason.
+
+**The steps, in order.** Each one is a session. Step 6 is staged across four
+owners, and the library removal is its last part, gated on the profile run of
+gate 4.
+
+| Step | Work | The command that decides it | What it read |
+|---|---|---|---|
+| 1. The wide schedule | Move `wgmma_tile.h` to 128 by 256 by 64 at three stages and 384 threads, add `m64n256k16` to `hopper_ops.cuh` with its host arm, and state the store buffer beside the window | `tools/nanochat build --config=hopper //backends/cuda/gemm:gemm_wgmma` | **Done.** Green in 19 seconds. The atom holds 154 registers on its own and the body holds 168 a thread |
+| 2. The producer and the store | One producer warpgroup that issues the copy, two consumer warpgroups behind named barriers, `setmaxnreg` at the split, and a bulk store of the accumulator | `tools/gemm_spill_gate.py <the built object>` | **Done.** Three k loops, no `LDL`, no `STL`, and no stack frame. The first draft spilled 512 bytes, because a register array indexed by a loop variable leaves the register file; a compile-time slot index cleared it |
+| 3. The two other forms | The `nn` map pair for the input gradient, and the `tn` pair with the fp32 store for the weight gradient, as one template axis | `tools/nanochat build --config=hopper //backends/cuda/gemm:gemm_wgmma` | **Done.** Three instantiations in one translation unit, 168 registers each, and no stack frame |
+| 4. The off-device gate | State the tree's one launch form, take the encoder from the emulation's own header, and drop the error query | `tools/nanochat test //tools/cuda_sim/emu:gemm_wgmma_emu_test` | **Done, and `manual` is off.** Nine cases pass: three forms, both stores, a k tail, a ragged column panel, two row tiles, and the alpha and beta terms. The encoder's box rule was relaxed to the driver's: a box may exceed the tensor's extent, which is what a partial last tile needs |
+| 5. The card gate | Gain a `wgmma` arm in `gemm_benchmark`, then time it against cuBLAS as a baseline over the 15 served rows | `modal run tools/modal/app.py::card_job --name gemm_check`, then `--name gemm_bench --argv '["--rows","production","--arms","cublas,wgmma","--rounds","9","--json"]'` | **Done, and nothing is promoted.** The device gate passed every case of the three forms and both stores. The row reads 0.265 to 0.812 of cuBLAS, at 0.127 to 0.590 of the card peak, and the `gemm_wgmma` entry of [baselines.json](baselines.json) holds all 15 rows. |
+| 6. The seam | One body or a host stop: the judge, the three instantiations, no table, no library edge, the fp8 tier withdrawn, and the device floor. The library removal is the last part | `tools/nanochat test //backends/cuda/gemm:gemm_gpu_test`, then `bazel query 'somepath(//src:model, @cuda//:cublasLt)'` | **Landed but for two rows.** A shipped call of the body's class runs on the body, and one the body cannot take stops at the host with its shape and its condition; the Muon product has its own batched entry; the fp8 tier is withdrawn; the shape list is the benchmark manifest and no shipped call reads it. The card gate passes over all three forms and both stores. What stays is the library path for the shapes outside the class and the T4's withdrawal, and the two rows below state them. |
+
+**What landed, and what two rows still owe.** The record states both, so the
+next session starts where this one stopped.
+
+1. **The Muon product has its own home.** `backends/cuda/kernels/muon_gemm.h` is
+   `MuonBatchedGemm`, one batched library call in the Muon family's own file, and
+   the six Polar Express products of `muon.cu` reach it instead of the seam. Its
+   arithmetic is unchanged, so its rate and its numerics are the ones they had,
+   and the `//backends/cuda:gemm` dependency left that library's build.
+2. **The attention family still issues batched products through the seam.**
+   `backends/cuda/kernels/attention.cu` states `BatchedGemm` and
+   `BatchedGemmStrided`, and both call `Gemm` with a batch over the (batch,
+   head) axis. So a batched call keeps the library path, and the seam's
+   "one body or a host stop" cannot yet be the answer for every bf16 call. The
+   two helpers are the same shape of entry `MuonBatchedGemm` is: one line each,
+   for that family's owner.
+3. **The seam answers by class.** `GemmImpl` tests the class first: `m` a whole
+   number of the tile's rows, `k` a whole number of atoms, and a batch of one.
+   A call outside it keeps the library, and that is a statement about the class
+   and not a fallback: decoding issues one token a step, evaluation issues a
+   batch of prompts, and both have always been the library's. A call inside it
+   runs on the body, or the launcher stops with its shape and its condition.
+4. **The fp8 tier is withdrawn.** `GemmScaledFp8` stops unless a run names an
+   arm, `M` and the two card jobs state theirs, and
+   [../spec/versions.md](../spec/versions.md) records the withdrawal. The
+   storage format and the quantizer stay: only the tier's route is gone.
+5. **The T4 and the fp32 tile still owe their withdrawal.** That change is a
+   version of its own: `backends/cuda/caps.json` and
+   [../spec/versions.md](../spec/versions.md) state it, and the T4 leg of
+   `tools/modal/app.py`, the two fp32 card jobs, the fp32 tile and its gates,
+   and the roofline rows of [performance-model.md](performance-model.md) move
+   with it in one change.
+6. **The library edge stays while the class has an outside.** `bazel query
+   'somepath(//src:model, @cuda//:cublasLt)'` still answers, through the calls
+   outside the class and the candidate arm. Removing it means serving the decode
+   and evaluation shapes too, which is a body of its own and not a condition.
+
+**What step 6 changes around the body.** The shape list is one function, and the
+function is the only answer the seam gives. A new shape is added by one
+condition and a rebuild.
+
+| File | Change | Owner |
+|---|---|---|
+| `backends/cuda/gemm/gemm_shape.h` | The judge states the eight conditions, with `kForm`, `kBatch`, `kTile`, `kStride`, `kPointer`, and `kDevice` as its refusal names | Kernel agent |
+| `backends/cuda/gemm/gemm_wgmma.cu` | The three instantiations and the host stop | Kernel agent |
+| `backends/cuda/gemm/dispatch.{h,cc}`, `cutlass_rules.h` | The routing table, `GemmRoute`, and `kCutlassMinOutputElements` go | Kernel agent |
+| `backends/cuda/gemm/README.md` | The arm, its eight conditions, and its refusal names | Kernel agent |
+| `backends/cuda/gemm/BUILD.bazel` | The vendor targets leave the library and stay with the benchmark | Kernel agent |
+| `tools/gemm_rules.py`, and its test | Retired with the table | Kernel agent |
+| `src/ops.cc` | The Muon product leaves the GEMM seam, and the three fp8 calls take the refusal. Every linear call is unchanged | Workflow |
+| `src/hw_gate.cc` | The fp8 probe takes the refusal | Harness |
+| `backends/cuda/caps.json`, [../spec/versions.md](../spec/versions.md) | The T4 leaves the device list, and the fp32 and fp8 tiers retire with their devices and arms | Runtime, architect |
+| `tools/modal/app.py` | The two fp32 card jobs retire with the device | Python surface |
+
+The Muon and fp8 rows are prerequisites and not conveniences. A profile that
+still issues either call through this seam stops on the host until its own kernel
+lands or the tier is withdrawn. That stop is the point: it costs no GPU time, and
+it names one shape.
+
+**What step 4 must change.** Three lines, and each one is a contract of the
+emulation and not a preference:
+
+1. The kernel states `cuda_backend::Launch`, which is the tree's one launch
+   form. `emu_prelude.h` replaces it, and the host compiler cannot parse
+   `<<<>>>`.
+2. The encoder splits once on `NANOCHAT_HOPPER_EMU_ARM`: the emulation holds
+   `cuTensorMapEncodeTiled` directly, and a device build reaches it through
+   `cudaGetDriverEntryPoint` so the unit links no driver library.
+3. The launcher states no error query, because the stubs hold no
+   `cudaGetLastError`. The device arm keeps its attribute call and its launch.
+
+**The risks, in the order they would hurt.**
+
+1. **The descriptor is the whole kernel.** The product reads both operands
+   through sixty-four bits of fields, and a wrong field is a wrong answer and not
+   a slow one. `dev/kernels/wgmma_bench.cu` found three defects on a card and
+   every one was addressing, so the emulated test must check the addressing
+   before a card run is worth the queue time. **The card found a fourth.** The
+   descriptor states two offsets and no orientation, and the orientation is the
+   instruction's own last two immediates: the pair the tree's first draft left
+   at `0, 0`. The k-major rows were right because zero is k-major, and the two
+   forms with an mn-major operand read the wrong bytes and returned a wrong
+   answer. The body now passes the orientation of each form, and the emulation
+   takes it from the same place, so the two cannot disagree again.
+2. **The judge is now the only answer, so a wrong condition stops a run.** A
+   condition that is too strict stops a valid call, and one that is too loose
+   gives a wrong answer. The judge is host-only, so the off-device leg of step 4
+   covers every form and both stores before a card is spent.
+3. **The register budget decides the width.** A block of 384 threads holds
+   65,536 registers over the multiprocessor, which is 170 for each thread. The
+   accumulator takes 128 of the consumer's 232, and `setmaxnreg` moves the rest
+   from the producer. A consumer that needs more than 232 loses the second
+   warpgroup, and the answer is the narrow tile this plan deleted. The spill gate
+   answers it with no card.
+4. **Three stages is fewer than the vendor arm's, and the wide N is where the
+   vendor lost.** The candidate held 0.804 of cuBLAS on the classifier row at
+   128 by 256. A body that reads below 1.00 there is the expected first reading.
+   The answer is a deeper pipeline, and a fourth stage needs a store buffer the
+   window cannot hold, so the store must split further before the depth rises.
+5. **The model waits for the Muon answer.** 55 percent of a sample is outside
+   this body, so a rate campaign on the 45 percent that remains cannot move the
+   whole step. The Muon rows are the ones to measure first for a step-time gain,
+   and this plan deliberately keeps them out of the GEMM class.
+6. **Two tries is the whole budget.** A body that misses its rate gate twice is
+   not a third schedule. The record states the two numbers it read, and the
+   question returns to the architect.
+7. **The compile cost returns with the arm, and only with the arm.** A build that
+   selects no candidate compiles the body alone, so the cost gate holds for a
+   clean tree and not for a vendor build.
+
+**The retirement rule.** This section is a plan and the repository does not keep
+plans. Each step's durable part moves into the section that owns it: the rate and
+the mechanism into section 4, the measurement into [baselines.json](baselines.json),
+the arm and its refusals into
+[backends/cuda/gemm/README.md](../backends/cuda/gemm/README.md). This section is
+deleted when step 6 lands.
 
 ### 11. The candidate registry
 
@@ -2245,7 +2728,9 @@ card.
 
 **Decision.** The tile earns its place as the off-device gate of the simulator.
 A rate campaign there costs more than it returns, because the best case is a rate
-that the promoted path already beats.
+that the promoted path already beats. The decision is about the `mma.sync` tile.
+The warpgroup tile of section 10.5 is a different body on a different
+instruction, and its rate work is the six steps there.
 
 #### 12.5 The launch-bound Muon group
 
