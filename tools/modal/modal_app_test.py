@@ -207,7 +207,8 @@ class AppTest(unittest.TestCase):
                           "attention_hopper_check",
                           "gemm_bench",
                           "gemm_bench_fp8", "gemm_check", "gemm_fp32_bench",
-                          "gemm_fp32_check", "mma_check", "wgmma_bench"])
+                          "gemm_fp32_check", "gemm_profile", "mma_check",
+                          "wgmma_bench"])
         self.assertEqual(module.CARD_JOBS["gemm_check"].job.__name__,
                          "check_gemm_h100")
         self.assertEqual(module.CARD_JOBS["gemm_bench"].job.__name__,
@@ -233,7 +234,7 @@ class AppTest(unittest.TestCase):
         self.assertNotIn("wgmma_probe", module.CARD_JOBS)
         self.assertNotIn("attention_wgmma", module.CARD_JOBS)
         for name in ("gemm_bench", "gemm_bench_fp8", "attention_bench",
-                     "wgmma_bench", "attention_hopper_bench"):
+                     "wgmma_bench", "attention_hopper_bench", "gemm_profile"):
             self.assertTrue(module.CARD_JOBS[name].takes_argv)
         for name in ("gemm_check", "gemm_fp32_check", "attention_check",
                      "mma_check", "attention_hopper_check"):
@@ -600,7 +601,7 @@ class ImageTest(unittest.TestCase):
         _module, sdk = _load_app(with_sdk=True)
         # 25: the WGMMA probe is one Function, because one binary carries both
         # its row sets and `--rows` selects between them.
-        self.assertEqual(len(sdk.function_calls), 27)
+        self.assertEqual(len(sdk.function_calls), 28)
         for keywords in sdk.function_calls:
             volumes = keywords.get("volumes") or {}
             self.assertIn(self.app.CACHE_ROOT, volumes, keywords["name"])
@@ -1053,6 +1054,7 @@ class PipelineTest(_RemoteFixture):
                                          "measure_stage_h100",
                                          "measure_stage_t4", "pipeline",
                                          "pipeline_h100",
+                                         "profile_gemm_h100",
                                          "profile_h100",
                                          "profile_stage_h100",
                                          "profile_stage_t4",
@@ -1756,7 +1758,7 @@ class WeightsTest(unittest.TestCase):
         mounted = {call["name"]: call["volumes"]
                    for call in self.sdk.function_calls if "volumes" in call}
         # 25, the count of Functions: the two WGMMA row sets share one job.
-        self.assertEqual(len(mounted), 27)
+        self.assertEqual(len(mounted), 28)
         for name, volumes in mounted.items():
             self.assertIn(self.app.CACHE_ROOT, volumes, name)
         with_runs = sorted(name for name, volumes in mounted.items()

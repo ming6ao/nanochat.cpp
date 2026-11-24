@@ -2186,10 +2186,16 @@ def nsys_export_argv(report, stem) -> list:
 
 
 def nsys_stats_argv(report, stem, reports) -> list:
-    """The ``nsys stats`` line that writes the CSV reports of one trace."""
-    return ["nsys", "stats", "--force-overwrite=true", "--format=csv",
-            f"--report={','.join(reports)}", f"--output={stem}",
-            str(report)]
+    """The ``nsys stats`` line that writes the CSV reports of one trace.
+
+    ``--force-export`` lets a second report read the same SQLite export the
+    first one wrote. Without it, a call that asks for two reports from one
+    trace writes the first and refuses the second, because the export is now
+    older than the report it came from.
+    """
+    return ["nsys", "stats", "--force-overwrite=true", "--force-export=true",
+            "--format=csv", f"--report={','.join(reports)}",
+            f"--output={stem}", str(report)]
 
 
 def _run_step(argv, env, log) -> int:
@@ -2235,6 +2241,75 @@ def _csv_rows(path, limit: int = 25) -> list:
                 return 0.0
         rows.sort(key=key, reverse=True)
     return rows[:limit]
+
+
+#: The reports a kernel-time question reads. The sum report totals each kernel,
+#: and the byte-rate report states the traffic of each one beside its launch
+#: shape. The copy report keeps the timed copies out of the kernel rows.
+NSYS_KERNEL_REPORTS = ("cuda_gpu_kern_sum", "cuda_gpu_kern_gb_sum",
+                       "cuda_gpu_mem_time_sum")
+
+
+def _profile_in_image(command: list, argv_json: str, stem: str,
+                      domains: str = NSYS_TRACE_DOMAINS,
+                      sample: str = NSYS_SAMPLE) -> str:
+    """Trace one in-image command and return the rows of its reports.
+
+    The trace stays in the container, because a kernel-time question needs the
+    sums and not the timeline: a benchmark's trace is hundreds of megabytes.
+    A split weight gradient runs two kernels a call, and the benchmark's row
+    states the sum of the two and not the share of each.
+    """
+    argv = [str(item) for item in json.loads(argv_json or "[]")]
+    full = [*command, *argv]
+    trace = Path("/tmp") / stem
+    trace.parent.mkdir(parents=True, exist_ok=True)
+    report = trace.with_suffix(".nsys-rep")
+    log_path = trace.with_suffix(".log")
+    env = worker_env(package_source())
+    runs = {}
+    with log_path.open("w", encoding="utf-8") as log:
+        runs["profile"] = _run_step(nsys_argv(trace, full, domains, sample),
+                                    env, log)
+        if report.is_file():
+            for name in NSYS_KERNEL_REPORTS:
+                runs[name] = _run_step(
+                    nsys_stats_argv(report, trace, (name,)), env, log)
+    answer = {
+        "command": full,
+        "status": int(runs.get("profile", 1)),
+        "report_bytes": report.stat().st_size if report.is_file() else 0,
+        "reports": {name: _csv_rows(trace.parent / f"{trace.name}_{name}.csv",
+                                    limit=40)
+                    for name in NSYS_KERNEL_REPORTS},
+        "log_tail": "\n".join(
+            log_path.read_text(encoding="utf-8").splitlines()[-30:]),
+    }
+    return json.dumps(answer, sort_keys=True)
+
+
+@_function(
+    image=profile_image_for(H100),
+    gpu=H100.gpu,
+    cpu=CPU_CORES,
+    timeout=1800,
+    max_containers=1,
+)
+def profile_gemm_h100(argv_json: str = "[]") -> str:
+    """Profile the hand GEMM benchmark with Nsight Systems on the H100 leg.
+
+    The binary is the one the gates read, so the sums belong to the body the seam
+    serves. ``--row`` selects one row of the benchmark's set:
+
+        modal run tools/modal/app.py::card_job --name gemm_profile \\
+            --argv '["--rows","production","--row","linear:wgrad:kv",
+            "--arms","wgmma","--rounds","3"]'
+
+    A split shape's reduction pass is the second kernel of the trace, so its
+    share of the call is a measurement and not an estimate.
+    """
+    return _profile_in_image(["tools/nanochat", "bench", "--", GEMM_BENCH_BIN],
+                             argv_json, "gemm_profile")
 
 
 @_function(
@@ -3088,6 +3163,9 @@ CARD_JOBS = {
                           takes_argv=True),
     "gemm_bench_fp8": CardJob(bench_gemm_fp8_h100, "the fp8 arm benchmark",
                               takes_argv=True),
+    "gemm_profile": CardJob(profile_gemm_h100,
+                            "the hand GEMM kernel-time profile",
+                            takes_argv=True),
     "gemm_fp32_check": CardJob(check_gemm_fp32_t4,
                                "the fp32 tile device gate"),
     "gemm_fp32_bench": CardJob(bench_gemm_fp32_t4, "the fp32 tile benchmark",
