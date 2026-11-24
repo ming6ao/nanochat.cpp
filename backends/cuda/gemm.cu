@@ -16,13 +16,11 @@
 // query. A shape whose plan cannot be built falls back to
 // `cublasGemmStridedBatchedEx`.
 //
-// A shape may also take one of two device paths: the hand warpgroup mainloop
+// A shape of the warpgroup body's class takes the hand warpgroup mainloop
 // (`gemm_wgmma.cu`, docs/kernels.md Part 3 section 4), which is the shipped
-// answer for every call of its class, and the Hopper mainloop that NVIDIA
-// CUTLASS supplies (`cutlass_bf16.cu`, docs/kernels.md Part 3 section 5), which
-// runs only when a measurement names it with `NANOCHAT_GEMM_LIB=cutlass`. Every
-// other shape keeps cuBLAS. The build selects each source and this file asks
-// `kComputeIsBf16`, so no preprocessor guard is needed.
+// answer for that class. Every other shape keeps cuBLAS. The build selects the
+// source and this file asks `kComputeIsBf16`, so no preprocessor guard is
+// needed.
 //
 // See docs/build.md and docs/kernels.md.
 
@@ -42,8 +40,6 @@
 #include <tuple>
 
 #include "backends/cuda/device.h"
-#include "backends/cuda/gemm/cutlass_launch.h"
-#include "backends/cuda/gemm/cutlass_rules.h"
 #include "backends/cuda/gemm/dispatch.h"
 #include "backends/cuda/gemm/gemm_wgmma_launch.h"
 
@@ -365,33 +361,6 @@ bool GemmBatched(const GemmParams& params, const ComputeType* a,
   return true;
 }
 
-// The Hopper mainloop, before every other path. It returns false when the
-// device cannot run the instruction, when `JudgeCutlass` refuses the shape,
-// when the decision table of `cutlass_rules.h` does not promote the shape, or
-// when the mode names another library. A false is not an error: the next path
-// takes the call, which is cuBLAS.
-//
-// The promotion is the seam's question and not the launcher's. A measurement
-// names one library with `NANOCHAT_GEMM_LIB=cutlass` and one candidate with
-// `NANOCHAT_GEMM_CANDIDATE`, and the registry then answers the shape.
-bool TryGemmCutlass(const GemmParams& params, const ComputeType* a,
-                    const ComputeType* b, void* c, cudaDataType_t c_type) {
-  if constexpr (!kComputeIsBf16) return false;
-  const GemmTileMode mode = GemmTileModeFromEnv();
-  // A measurement names one arm, and the shipped answer is the warpgroup body,
-  // so the candidate arm runs only when `cutlass` does.
-  if (mode != GemmTileMode::kCutlass) return false;
-  const bool fp32_c = c_type == CUDA_R_32F;
-  if (!fp32_c && c_type != kDataType) return false;
-  const ResolvedGemm gemm = ResolveGemm(params, fp32_c);
-  if (!IsCutlassCallable(gemm, a, b, c)) return false;
-  // The candidate registry answers which shape a candidate serves, and the
-  // run names the library, so the registry's own verdict is the arm's answer.
-  if (CutlassCandidateFor(gemm) < 0) return false;
-  return fp32_c ? LaunchGemmCutlassToFp32(gemm, a, b, static_cast<float*>(c))
-                : LaunchGemmCutlass(gemm, a, b, static_cast<ComputeType*>(c));
-}
-
 // The hand warpgroup tile (docs/kernels.md Part 3 section 4), before every
 // other path. It answers false when the build is not a bf16 one, when the
 // device is not `sm_90a`, when the mode names another arm, or when one of the
@@ -433,39 +402,12 @@ bool TryGemmWgmma(const GemmParams& params, const ComputeType* a,
                 : LaunchGemmWgmma(params, a, b, static_cast<ComputeType*>(c));
 }
 
-// --- The fp8 arm (docs/kernels.md Part 3 section 3)
-// -----------------------------
-//
-// The seam's scaled fp8 entry, before cublasLt. It answers false for every call
-// the arm does not take: a format other than E4M3, a reduced-precision
-// accumulation, a batch, a shape its own rule refuses, or a device that cannot
-// run the instruction. A false is not an error, and cublasLt keeps the call.
-//
-// **Nothing is promoted and a measurement names the arm.** `NANOCHAT_GEMM_FP8`
-// is unset in a training run, so a shipped step keeps cublasLt until a card
-// measurement promotes a shape. The campaign's first run is the measurement,
-// and its gate is the tolerance of `docs/precision.md` and a row at 1.05.
-bool TryGemmScaledFp8Cutlass(const ScaledGemmParams& params,
-                             const std::uint8_t* a, const std::uint8_t* b,
-                             void* c, cudaDataType_t c_type) {
-  if constexpr (!kFp8Build) return false;
-  const char* setting = std::getenv("NANOCHAT_GEMM_FP8");
-  if (setting == nullptr || setting[0] == '\0') return false;
-  if (std::string(setting) != "cutlass") return false;
-  const bool fp32_c = c_type == CUDA_R_32F;
-  return fp32_c ? LaunchScaledFp8CutlassToFp32(params, a, b,
-                                               static_cast<float*>(c))
-                : LaunchScaledFp8Cutlass(params, a, b,
-                                         static_cast<ComputeType*>(c));
-}
-
 void GemmImpl(const GemmParams& params, const ComputeType* a,
               const ComputeType* b, void* c, cudaDataType_t c_type) {
   if (params.batch_count <= 0 || params.m <= 0 || params.n <= 0) return;
   if (params.k < 0) return;
 
   if (TryGemmWgmma(params, a, b, c, c_type)) return;
-  if (TryGemmCutlass(params, a, b, c, c_type)) return;
 
   const bool ta = params.transpose_a;
   const bool tb = params.transpose_b;
@@ -546,12 +488,6 @@ void GemmScaledFp8(GemmMode mode, const ScaledGemmParams& params,
                  "one yet\n");
     std::exit(1);
   }
-  // The Hopper fp8 arm, before cublasLt and behind its own environment
-  // variable, so a shipped step keeps the library until a measurement promotes
-  // the arm (docs/kernels.md Part 3 section 3).
-  const cudaDataType_t fp8_c_type =
-      mode == GemmMode::kWgrad ? CUDA_R_32F : kDataType;
-  if (TryGemmScaledFp8Cutlass(params, a, b, c, fp8_c_type)) return;
   // **The fp8 tier is withdrawn** (docs/kernels.md Part 3 section 4 and
   // ../spec/versions.md). Its arm is parked, its arm's one winning row is a
   // small shape, and no shipped call reaches here: `src/ops.cc` issues one only
@@ -566,8 +502,7 @@ void GemmScaledFp8(GemmMode mode, const ScaledGemmParams& params,
         "(m=%d n=%d k=%d batch=%d).\n"
         "  docs/kernels.md Part 3 section 4 states the withdrawal, and "
         "spec/versions.md records it.\n"
-        "  a measurement names its arm: NANOCHAT_GEMM_FP8=cublas or "
-        "cutlass.\n",
+        "  a measurement names its arm: NANOCHAT_GEMM_FP8=cublas.\n",
         params.m, params.n, params.k, params.batch_count);
     std::exit(1);
   }

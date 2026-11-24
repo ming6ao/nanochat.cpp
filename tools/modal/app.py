@@ -267,7 +267,7 @@ MANIFEST_TOOL_FILES = ("tools/nanochat", "tools/sandbox/profiles.json")
 #: The external labels the fetch layer resolves. They are the two archives this
 #: tree downloads, and resolving them walks the whole module graph, so one
 #: command fills the output base with every repository the build needs.
-FETCH_TARGETS = ("@cutlass//:cutlass", "@zstd//:zstd")
+FETCH_TARGETS = ("@zstd//:zstd",)
 
 #: The directory of the container build that holds them, and the variables
 #: that name them. ``nanochat_cpp._build.stage_binary`` prefers the override, and
@@ -604,8 +604,7 @@ def probe_build_command(leg: Leg, target: str, root: str = REPO_ROOT) -> str:
     names no flag and the leg's own architecture is the resolved default. The
     command calls the tree's builder, so the flag line stays in
     ``nanochat_cpp._build``. ``docs/build.md`` records the per-target form, and
-    the CUTLASS candidates of ``backends/cuda/gemm/BUILD.bazel`` are the
-    precedent.
+    the warpgroup body of ``backends/cuda/gemm/BUILD.bazel`` is the precedent.
     """
     return (
         f"cd {root} && python3 -c \""
@@ -1356,9 +1355,9 @@ def bench_gemm_h100(argv_json: str = "[]") -> str:
     """Time every GEMM arm against cuBLAS on the H100 leg.
 
     The report holds one row per shape of the closed list, once per arm: the
-    warpgroup body, a CUTLASS candidate, cuBLAS, and the shipped seam, each
-    named through the ``NANOCHAT_GEMM_LIB`` switch, so a ratio of two columns is
-    the fraction a promotion gate reads (``docs/kernels.md`` section 11.4).
+    warpgroup body, cuBLAS, and the shipped seam, each named through the
+    ``NANOCHAT_GEMM_LIB`` switch, so a ratio of two columns is the fraction the
+    rate gate reads (``docs/kernels.md`` Part 3 section 6).
 
     ``argv_json`` is a JSON list of the benchmark's own arguments, such as
     ``["--arms", "cublas,wgmma", "--json"]``, so a caller picks the arms without
@@ -1366,31 +1365,6 @@ def bench_gemm_h100(argv_json: str = "[]") -> str:
     """
     return _run_in_image(["tools/nanochat", "bench", "--", GEMM_BENCH_BIN],
                          argv_json, ("gemm:",))
-
-
-@_function(
-    image=image_for(H100_FP8),
-    gpu=H100_FP8.gpu,
-    cpu=CPU_CORES,
-    timeout=1800,
-    max_containers=1,
-)
-def bench_gemm_fp8_h100(argv_json: str = "[]") -> str:
-    """Time the fp8 arm against cublasLt on the fp8 H100 leg.
-
-    The same sweep as :func:`bench_gemm_h100`, on the image that builds at fp8,
-    with the benchmark's ``--fp8`` arm added. That arm quantizes each row's own
-    operands and times the call twice: once on cublasLt, which ships, and once
-    on the Hopper mainloop of ``cutlass_fp8.cu``. The ratio of the two columns is
-    the fraction the fp8 gate of ``docs/kernels.md`` section 10.4 reads.
-
-    ``argv_json`` is a JSON list of the benchmark's own arguments, such as
-    ``["--rows", "production", "--json"]``, so the run states its rows without
-    a new deployment.
-    """
-    return _run_in_image(
-        ["tools/nanochat", "bench", "--", GEMM_BENCH_BIN, "--fp8"], argv_json,
-        ("gemm:",))
 
 
 def prototype_probe(target: str, binary: str, argv_json: str = "[]") -> str:
@@ -3080,8 +3054,6 @@ CARD_JOBS = {
     "gemm_check": CardJob(check_gemm_h100, "the GEMM device gate"),
     "gemm_bench": CardJob(bench_gemm_h100, "the GEMM benchmark",
                           takes_argv=True),
-    "gemm_bench_fp8": CardJob(bench_gemm_fp8_h100, "the fp8 arm benchmark",
-                              takes_argv=True),
     "gemm_profile": CardJob(profile_gemm_h100,
                             "the hand GEMM kernel-time profile",
                             takes_argv=True),

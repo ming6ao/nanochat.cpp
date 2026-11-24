@@ -34,8 +34,8 @@ bool HasKey(const std::string& text, const std::string& key) {
 
 void TestKeysAreOptional() {
   nanochat::BenchReport report;
-  report.Add("gemm:muon:1280x5120:prod:wide-n:cutlass", "M=1280 N=5120 K=1280",
-             0.5, 2000.0);
+  report.Add("gemm:muon:1280x5120:prod:wgmma", "M=1280 N=5120 K=1280", 0.5,
+             2000.0);
 
   const std::string text = report.Json();
   Check(!HasKey(text, "iterations"),
@@ -45,8 +45,8 @@ void TestKeysAreOptional() {
 
 void TestKeysAreWritten() {
   nanochat::BenchReport report;
-  report.Add("gemm:muon:1280x5120:prod:wide-n:cutlass", "M=1280 N=5120 K=1280",
-             0.5, 2000.0, /*work_ratio=*/0.0, /*iterations=*/7,
+  report.Add("gemm:muon:1280x5120:prod:wgmma", "M=1280 N=5120 K=1280", 0.5,
+             2000.0, /*work_ratio=*/0.0, /*iterations=*/7,
              /*occupancy=*/2);
 
   const std::string text = report.Json();

@@ -1,15 +1,14 @@
 #ifndef NANOCHAT_BACKENDS_CUDA_GEMM_BENCH_SHAPES_H_
 #define NANOCHAT_BACKENDS_CUDA_GEMM_BENCH_SHAPES_H_
 
-// The measurement rows of the GEMM candidate sweep, and the arithmetic every
-// one of them derives (docs/kernels.md Part 3 section 5.5).
+// The measurement rows of the GEMM sweep, and the arithmetic every one of them
+// derives (docs/kernels.md Part 3 section 6).
 //
 // Two row families share the one benchmark. The **production rows** are the 28
 // shapes of the closed list in `dispatch.cc`: they are the shapes the one model
-// issues, and only they may select a candidate for a production shape. These
-// **measurement rows** say how a kernel scales. They answer a question about a
-// kernel and not about a model, so a row here never selects a candidate; it
-// decides whether a candidate is fit to enter a sweep.
+// issues. These **measurement rows** say how a kernel scales. They answer a
+// question about a kernel and not about a model, so a row here never selects an
+// arm.
 //
 // Every row states extents, a batch, two transpose flags, and a store type, and
 // nothing else. The flop count, the operand bytes, the output elements, and the
@@ -87,8 +86,8 @@ std::size_t BenchShapeOutputElements(const BenchShape& shape);
 // from the largest row it will run, so this is the number that decides it.
 std::size_t BenchShapeBytes(const BenchShape& shape);
 
-// The tile count at the 128 by 256 tile of `dev/cutlass/README.md` section 3,
-// counted before the cluster multicast halves the operand traffic.
+// The tile count at the warpgroup body's 128 by 256 tile, rounded up on both
+// extents and multiplied by the batch.
 long long BenchShapeTileCount(const BenchShape& shape);
 
 // The count of the elements of the fill: both operands and the result.
@@ -131,7 +130,7 @@ int BenchIterationsFor(double flops, double peak_flops);
 
 // --- The check --------------------------------------------------------------
 
-// Two bf16 accumulators differ in the order of the sum, so a candidate's result
+// Two bf16 accumulators differ in the order of the sum, so an arm's result
 // cannot equal the reference bit for bit. The check therefore compares the
 // squared norms: the squared Frobenius norm of the difference over the squared
 // norm of the reference. A bf16 store rounds once at the end, which is 4e-3 of
@@ -139,7 +138,7 @@ int BenchIterationsFor(double flops, double peak_flops);
 // order and rejects any error a reader would call wrong.
 inline constexpr double kCandidateMaxRelativeError = 1e-2;
 
-// True when a candidate's result matches the reference within
+// True when an arm's result matches the reference within
 // `kCandidateMaxRelativeError`. A reference of zero norm matches only an exact
 // zero difference.
 bool CandidateMatches(double diff_sumsq, double ref_sumsq);

@@ -12,7 +12,7 @@ New here? Start with [../README.md](../README.md) for the quickstart, then
 | Document | Contents |
 |---|---|
 | [build.md](build.md) | What the build produces, the layers and the dependency invariants, the build configurations, the resource bounds, the third-party code, the backends and their precision, the Python distribution, the parity seam, what is not built yet, and the log of measured runs |
-| [kernels.md](kernels.md) | The backend seam: the kernel inventory, the tier column and the bring-up cost, the fusion boundary rule, the compute strategy, the API, `ScalarArg`, and the two kernel designs the tree does not implement. Part 3 is the GEMM: the mechanisms a Hopper mainloop needs, the vendor mainloop, the fp8 arm, the warpgroup body, the candidate registry with its promotion protocol, and the rate backlog |
+| [kernels.md](kernels.md) | The backend seam: the kernel inventory, the tier column and the bring-up cost, the fusion boundary rule, the compute strategy, the API, `ScalarArg`, and the two kernel designs the tree does not implement. Part 3 is the GEMM: the warpgroup body, the record of the vendor mainloop that left the tree, and the rate backlog |
 | [model.md](model.md) | The five graphs, the no-autograd policy, the model description and its block kinds, the workspace and recompute, the public API, and the Muon step with its cuBLAS seam |
 | [model-and-device-bringup.md](model-and-device-bringup.md) | The two axes: the directory contract, the kernel tiers, the model description, the planner, isolation, the conformance matrix, the checklists, and §18 the evolution rules |
 | [conformance-matrix.md](conformance-matrix.md) | The model/device/tier/graph matrix. **Generated** by `tools/gen_matrix.py`; do not edit a row |

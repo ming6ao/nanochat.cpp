@@ -1052,8 +1052,7 @@ different namespace, so the previous server is unreachable and Bazel replaces
 it. `tools/nanochat build` stops it first, so the replacement is not a race.
 
 That cost was measured on the full CPU suite on 2026-11-11. The suite is 121
-targets, and `dev/cutlass` is left out because it is a non-test probe that
-`bazel test //...` still builds.
+targets.
 
 | Run | Wall clock | Server |
 |---|---|---|
@@ -1088,7 +1087,7 @@ in the wrong namespace.
 
 The measured peak of the whole CPU suite is 3.22 GiB against the 4 GiB `build`
 profile, so the ceiling holds for the suite and not for a CUDA suite. A build
-with `--config=cuda` or a CUTLASS target needs a session with a larger profile,
+with `--config=cuda` needs a session with a larger profile,
 or a hand scope.
 
 Two things need the network, and each has one explicit path:
@@ -1269,9 +1268,9 @@ A tree whose output base holds no external repository needs one run with
   the server. A session that runs many small builds is still faster with
   `session start --net host`, which is what that mode is for.
 - The whole CPU suite peaks at 3.22 GiB. The `build` profile carries 4 GiB high
-  and 5 GiB max, which holds one 3.0 GiB device compile beside the Bazel server
-  and stays under the 6 GiB aggregate. Two such compiles do not fit at once, so a
-  CUTLASS target builds with `--jobs=1` (`dev/cutlass/README.md` section 7).
+  and 5 GiB max, which holds one device compile beside the Bazel server and
+  stays under the 6 GiB aggregate. Two such compiles do not fit at once, so a
+  `--config=cuda` build states `--jobs=2`.
 - The read-back proves placement, not enforcement. `verify` still reads the
   limits back from the cgroup.
 - The writable set does not stop a session from reading a file that stays

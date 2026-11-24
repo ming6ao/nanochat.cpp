@@ -1,10 +1,9 @@
-# backends/cuda/gemm/ -- the device GEMM paths
+# backends/cuda/gemm/ -- the device GEMM path
 # (docs/kernels.md Part 3).
 #
-# Three paths: the hand warpgroup mainloop, the vendor mainloop it borrows from
-# NVIDIA CUTLASS, and the fp8 arm of that mainloop. The seam entry point is not
-# here: `backends/cuda/gemm.cu` keeps `Gemm` and `GemmWgrad`, asks each path in
-# turn, and keeps cuBLAS as the fallback. A launcher answers false when it
+# One device path: the hand warpgroup mainloop. The seam entry point is not
+# here: `backends/cuda/gemm.cu` keeps `Gemm` and `GemmWgrad`, asks the warpgroup
+# body, and keeps cuBLAS as the fallback. A launcher answers false when it
 # cannot serve a call.
 
 load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
@@ -20,11 +19,11 @@ load(
 
 package(default_visibility = ["//visibility:public"])
 
-# The warpgroup GEMM tile (docs/kernels.md Part 3 section 1). One translation
-# unit and no vendor header, so it compiles in seconds where one candidate of
-# the vendor mainloop needs minutes. The target states `sm_90a`, because the
-# warpgroup instruction is the whole point of the file: below that architecture
-# the header's empty arm compiles and the launcher refuses the call.
+# The warpgroup GEMM tile (docs/kernels.md Part 3 section 4). One translation
+# unit and no vendor header, so it compiles in seconds. The target states
+# `sm_90a`, because the warpgroup instruction is the whole point of the file:
+# below that architecture the header's empty arm compiles and the launcher
+# refuses the call.
 cuda_library(
     name = "gemm_wgmma",
     srcs = select({
@@ -48,15 +47,13 @@ cuda_library(
     alwayslink = True,
 )
 
-# The closed row list and the verdict, and the one resolved form of a call that
-# the table, the launchers, and the kernels all share (docs/kernels.md section
-# 11). Host only, so its gate rides the default CPU loop.
+# The closed row list, and the one resolved form of a call that the table, the
+# launchers, and the kernel all share (docs/kernels.md Part 3 section 6). Host
+# only, so its gate rides the default CPU loop.
 cc_library(
     name = "dispatch",
     srcs = ["dispatch.cc"],
     hdrs = [
-        "cutlass_candidates.h",
-        "cutlass_rules.h",
         "dispatch.h",
         "gemm_shape.h",
         "linear_shape.h",
@@ -65,27 +62,13 @@ cc_library(
     copts = nanochat_copts(),
     defines = precision_defines(),
     deps = [
-        # The verdict reads a candidate's own statement of the store it serves,
-        # so the rules depend on the registry and not the other way round.
-        ":cutlass_candidates",
         "//backends/cuda/kernels:muon_gemm_shape",
         "//include/nanochat:nanochat",
     ],
 )
 
-# The candidate registry (docs/kernels.md Part 3 section 5.4). Host only: the table is
-# data, and no entry names a vendor type, so `candidate_registry_test` reads the
-# registry with no card and no CUTLASS header.
-cc_library(
-    name = "cutlass_candidates",
-    srcs = ["cutlass_candidates.cc"],
-    hdrs = ["cutlass_candidates.h"],
-    copts = nanochat_copts(),
-    defines = precision_defines(),
-)
-
-# The measurement rows of the sweep (docs/kernels.md Part 3 section 5.5). Host only:
-# a row states extents and every other quantity is derived, so
+# The measurement rows of the sweep (docs/kernels.md Part 3 section 6). Host
+# only: a row states extents and every other quantity is derived, so
 # `bench_shapes_test` checks the list and its arithmetic with no card.
 cc_library(
     name = "bench_shapes",
@@ -99,187 +82,19 @@ cc_library(
     ],
 )
 
-# The Hopper mainloop, borrowed from NVIDIA CUTLASS (docs/kernels.md Part 3
-# section 5). One candidate is eight kernels: four operand orientations times two
-# store types, and the registry of section 11.4 names four candidates.
-#
-# **This is the only target in the tree that names an architecture on itself.**
-# The warpgroup instruction is architecture conditional and needs `sm_90a`, so
-# the target states it and `rules_cuda` ignores the command line for it alone.
-# The default build of `//...` therefore stays at `sm_75`, which is what
-# `dev/cutlass/README.md` proved before this target existed.
-#
-# **The vendor options are these targets' own.** The CUTLASS headers emit
-# thousands of warnings and every build turns a warning into an error, so these
-# targets do not load `nanochat_cuda_copts`. `--expt-relaxed-constexpr`
-# lets the headers call a host `constexpr` from a device function without a
-# warning, which is what they do throughout.
-#
-# **`-DNDEBUG` is a measurement, not a habit.** Without it, every `assert` of
-# the vendored headers becomes a device call to `__assertfail`, which ptxas
-# cannot inline. Two defects follow: the calls sit inside the k loop, so the
-# accumulator leaves the register file (STACK 576, 2090 LDL, 1124 STL in
-# candidate 0), and ptxas serializes the `wgmma` instructions around them
-# (warning C7509). With `-DNDEBUG` the same translation unit reads STACK 0, no
-# local access, and no call at all. `docs/kernels.md` Part 3 section 5.9 records it.
-#
-# The source joins the build on the same selection as the warpgroup body: the
-# operands are bf16, so only a bf16 or fp8 build compiles it, and the fp32 build keeps
-# cuBLAS. An fp32 build also has no `sm_90a` target, so no H100 is required to
-# build the tree.
-
-#: The candidates the build compiles, as registry indices. One source file,
-#: `cutlass_candidate.cu`, holds every kernel body and reads its own row of
-#: `kGemmCandidates`, so this list is the build's whole statement of "how many
-#: candidates". The registry states the same number in
-#: `NANOCHAT_FOR_EACH_CANDIDATE`, and a mismatch fails the build: a missing
-#: index leaves a symbol undefined, and an extra one trips the `static_assert`
-#: in the source.
-#:
-#: **One translation unit for each candidate.** A candidate is eight
-#: instantiations and `dev/cutlass/README.md` measures one instantiation at 19 s
-#: and 1.2 GiB, so four candidates in one compiler process would exceed the
-#: development host's budget. One target for each index is what keeps the
-#: build's memory peak at one candidate.
-_CANDIDATE_INDICES = ["0", "1", "2", "3", "4"]
-
-[
-    cuda_library(
-        name = "cutlass_candidate_" + index,
-        srcs = select({
-            "//:bf16": ["cutlass_candidate.cu"],
-            "//:fp8": ["cutlass_candidate.cu"],
-            "//conditions:default": [],
-        }),
-        hdrs = [
-            "cutlass_candidates.h",
-            "cutlass_kernel.cuh",
-        ],
-        archs = ["sm_90a"],
-        copts = [
-            "-O2",
-            "-Xcompiler",
-            "-O2",
-            "--expt-relaxed-constexpr",
-            "-DNDEBUG",
-        ],
-        local_defines = ["NANOCHAT_CANDIDATE_INDEX=" + index],
-        defines = precision_defines(),
-        deps = [
-            ":cutlass_candidates",
-            ":dispatch",
-            "//backends/cuda:device",
-            "//include/nanochat:nanochat",
-            "@cutlass//:cutlass",
-        ],
-        alwayslink = True,
-    )
-    for index in _CANDIDATE_INDICES
-]
-
-# The dispatcher: the call table, the choice of candidate, the device test, and
-# the two seam entries. It names no numbered entry, because the table is built
-# from the registry's own index list and `cutlass_launch.h` declares the entries
-# from it.
-cuda_library(
-    name = "cutlass_bf16",
-    srcs = select({
-        "//:bf16": ["cutlass_bf16.cu"],
-        "//:fp8": ["cutlass_bf16.cu"],
-        "//conditions:default": [],
-    }),
-    hdrs = [
-        "cutlass_candidates.h",
-        "cutlass_launch.h",
-        "gemm_shape.h",
-    ],
-    archs = ["sm_90a"],
-    copts = [
-        "-O2",
-        "-Xcompiler",
-        "-O2",
-        "--expt-relaxed-constexpr",
-        "-DNDEBUG",
-    ],
-    defines = precision_defines(),
-    deps = [
-        ":cutlass_candidate_" + index
-        for index in _CANDIDATE_INDICES
-    ] + [
-        ":cutlass_candidates",
-        ":dispatch",
-        "//backends/cuda:device",
-        "//include/nanochat:nanochat",
-        "@cutlass//:cutlass",
-    ],
-    alwayslink = True,
-)
-
-# The fp8 arm of the same mainloop (docs/kernels.md Part 3 section 3): E4M3
-# operands, an fp32 accumulator, and a dequantization formed on the device. It
-# is one tile and not a registry row, so it is one target and eight
-# instantiations. Only an fp8 build compiles it, and only an fp8 build of
-# `gemm.cu` calls it, through `if constexpr (kFp8Build)`.
-cuda_library(
-    name = "cutlass_fp8",
-    srcs = select({
-        "//:fp8": ["cutlass_fp8.cu"],
-        "//conditions:default": [],
-    }),
-    hdrs = [
-        "cutlass_candidates.h",
-        "cutlass_kernel.cuh",
-        "cutlass_launch.h",
-        "gemm_shape.h",
-    ],
-    archs = ["sm_90a"],
-    copts = [
-        "-O2",
-        "-Xcompiler",
-        "-O2",
-        "--expt-relaxed-constexpr",
-        "-DNDEBUG",
-    ],
-    defines = precision_defines(),
-    deps = [
-        ":cutlass_candidates",
-        # `cutlass_kernel.cuh` reads the scheduler choice from `dispatch.h`, so
-        # this target depends on the rules as every candidate does. Without the
-        # edge the header resolves in a bf16 build and fails in an fp8 one,
-        # which is a difference only a second precision shows.
-        ":dispatch",
-        "//backends/cuda:device",
-        "//include/nanochat:nanochat",
-        "@cutlass//:cutlass",
-    ],
-    alwayslink = True,
-)
-
 # The row list's gate: the list matches the shapes `muon.cu` issues and the
 # Linear calls `src/ops.cc` issues, and it re-checks the seam's default rules
-# and the two judges that have no other gate off a card.
+# and the warpgroup judge, which has no other gate off a card.
 cc_test(
     name = "dispatch_test",
     srcs = ["dispatch_test.cc"],
     copts = nanochat_copts(),
     defines = precision_defines(),
     deps = [
-        ":cutlass_candidates",
         ":dispatch",
         "//backends/cuda/kernels:muon_gemm_shape",
         "//include/nanochat:nanochat",
-    ],    size = "small",
-)
-
-# The registry's gate: four candidates, each at a tile and a stage count the
-# probe measured, each fitting the Hopper window, and one override that selects
-# exactly the candidate it names.
-cc_test(
-    name = "candidate_registry_test",
-    srcs = ["candidate_registry_test.cc"],
-    copts = nanochat_copts(),
-    defines = precision_defines(),
-    deps = [":cutlass_candidates"],
+    ],
     size = "small",
 )
 
@@ -294,10 +109,10 @@ cc_test(
     size = "small",
 )
 
-# The device gate of both mainloops: cuBLAS is the reference, because both
-# sides accumulate bf16 products in fp32 and only the order differs. It drives
-# the launchers and not the seam, because a named arm is what the seam answers
-# in a measurement. Needs a card and a bf16 build. An fp32 build compiles the
+# The device gate of the mainloop: cuBLAS is the reference, because both sides
+# accumulate bf16 products in fp32 and only the order differs. It drives the
+# launchers and not the seam, because a named arm is what the seam answers in a
+# measurement. Needs a card and a bf16 build. An fp32 build compiles the
 # stand-in `main` instead, so the label stays in every test list.
 cc_test(
     name = "gemm_gpu_test",
@@ -309,7 +124,6 @@ cc_test(
     copts = nanochat_copts(),
     defines = precision_defines(),
     deps = [
-        ":cutlass_candidates",
         ":gemm_wgmma",
         "//backends/cuda:gemm",
         "//include/nanochat:nanochat",
@@ -341,27 +155,20 @@ cuda_binary(
     host_defines = precision_defines(),
     deps = [
         ":bench_shapes",
-        ":cutlass_bf16",
-        ":cutlass_candidates",
         ":dispatch",
         "//backends/cuda:gemm",
-        # The fp8 arms quantize the row's own operands, so the benchmark calls
-        # the seam's `QuantizeFp8` and links the kernel that defines it
-        # (docs/kernels.md Part 3 section 3).
-        "//backends/cuda/kernels:fp8",
         "//backends/cuda/kernels/testing:bench_utils",
         "//include/nanochat:nanochat",
     ],
 )
 
-# Aggregation point consumed by `//:all_tests`. The emulated checks of the
-# warpgroup body and the Hopper mechanisms are in //tools/cuda_sim/emu, because
-# the host compiler builds them at bf16 by construction.
+# Aggregation point consumed by `//:all_tests`. The emulated check of the
+# warpgroup body is in //tools/cuda_sim/emu, because the host compiler builds it
+# at bf16 by construction.
 test_suite(
     name = "all",
     tests = [
         ":bench_shapes_test",
-        ":candidate_registry_test",
         ":dispatch_test",
         ":gemm_gpu_test",
     ],

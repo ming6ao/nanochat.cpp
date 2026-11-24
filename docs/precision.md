@@ -263,7 +263,7 @@ Three points matter.
 
 Use one scale per tensor. This is the tensorwise mode, and it is the reference
 default and the only recipe the reference implements. A rowwise scale needs a
-CUTLASS kernel and is later work.
+kernel of its own and is later work.
 
 The GEMM receives the scale as a pointer, so the tensor core applies it during
 the multiply and the host pays for no second pass. Round to nearest with ties to
@@ -527,7 +527,7 @@ The first six checks need no GPU.
 
 ### 11. Non-goals
 
-- A rowwise scale, which needs a CUTLASS kernel.
+- A rowwise scale, which needs a kernel of its own.
 - A delayed amax history with a decay.
 - fp8 evaluation and generation.
 - fp8 for the embeddings, the row kernels, the optimizer, or the gradient

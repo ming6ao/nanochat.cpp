@@ -1,10 +1,8 @@
-// The sweep of the GEMM arms (docs/kernels.md Part 3, sections 11.4 to 11.7).
+// The sweep of the GEMM arms (docs/kernels.md Part 3 section 6).
 //
-// One binary measures four arms over two row families:
+// One binary measures three arms over two row families:
 //
 //   * cuBLAS, the reference and the last fallback.
-//   * The Hopper mainloop of `cutlass_bf16.cu`, one candidate at a time from
-//     the registry of `cutlass_candidates.h`.
 //   * The hand warpgroup body of `gemm_wgmma.cu`.
 //   * The shipped seam, which is the path a training step takes.
 //
@@ -12,33 +10,32 @@
 // training step takes and not only the kernel. `NANOCHAT_GEMM_LIB` names the
 // arm, as it does for the shipped path.
 //
-// **The protocol** is the one of section 11.4, and each step answers a defect
-// of the measurement before it:
+// **The protocol**, and each step answers a defect of the measurement before
+// it:
 //
 //   1. The operands are filled on the device, so a two GiB row costs no host
 //      copy and no host memory.
 //   2. One workspace serves every row, sized from the largest row that runs.
 //   3. A row that needs more than the card's budget is reported as skipped,
-//   with
-//      its byte count and the reason.
+//      with its byte count and the reason.
 //   4. The second-level cache is flushed before every timed call, so no row
 //      reads what the previous iteration left warm. The classifier operands are
 //      63 MB and the cache of an H100 is 50 MB.
 //   5. Every arm reports the minimum and the median of the rounds.
-//   6. Every candidate is checked against cuBLAS before its timing is reported.
-//      A candidate that is fast and wrong must not win.
+//   6. Every measured arm is checked against cuBLAS before its timing is
+//      reported. An arm that is fast and wrong must not be reported.
 //
 // **The rows.** `--rows production` measures the closed list of `dispatch.cc`,
-// which is the shapes the one model issues: only these may select a candidate
-// for a production shape. `--rows measurement` measures the families of section
-// 11.5, which say how a kernel scales. `--rows all` runs both.
+// which is the shapes the one model issues. `--rows measurement` measures the
+// families of `bench_shapes.h`, which say how a kernel scales. `--rows all`
+// runs both.
 //
 // **The report.** One row for each measurement, named `gemm:<row>:<arm>`, and a
 // `:median` companion row. The primary row states the minimum, so a row
-// compares with the committed entry of `docs/baselines.json`. The companion
-// row states
-// the median, which is the statistic a decision reads. A measured arm that the
-// check rejects states no row at all, and the reason is on standard error.
+// compares with the committed entry of `docs/baselines.json`. The companion row
+// states the median, which is the statistic a decision reads. A measured arm
+// that the check rejects states no row at all, and the reason is on standard
+// error.
 //
 // **The check.** A small row compares every element on the host. A big row
 // reduces the squared norm of the difference and of the reference on the
@@ -48,7 +45,7 @@
 //
 // **`--self-test`** proves the check itself: an identical copy must match and a
 // perturbed copy must be rejected. That is the gate which states a deliberately
-// wrong candidate is rejected by name, and it needs no wrong kernel.
+// wrong arm is rejected by name, and it needs no wrong kernel.
 //
 // A run needs a bf16 build, because the operands are bf16. The build compiles
 // this source only then; an fp32 build runs the stand-in `main`.
@@ -68,8 +65,6 @@
 #include <cuda_runtime.h>
 
 #include "backends/cuda/gemm/bench_shapes.h"
-#include "backends/cuda/gemm/cutlass_candidates.h"
-#include "backends/cuda/gemm/cutlass_launch.h"
 #include "backends/cuda/gemm/dispatch.h"
 #include "backends/cuda/gemm/gemm_shape.h"
 #include "backends/cuda/kernels/testing/bench_protocol.h"
@@ -84,13 +79,9 @@ using nanochat::BenchOptions;
 using nanochat::BenchReport;
 using nanochat::ComputeType;
 using nanochat::CopyDir;
-using nanochat::Fp8Format;
 using nanochat::GemmMode;
 using nanochat::GemmParams;
 using nanochat::GradientType;
-using nanochat::QuantizeFp8Params;
-
-using nanochat::ScaledGemmParams;
 using nanochat::kernels::Alloc;
 using nanochat::kernels::BenchDeviceBudget;
 using nanochat::kernels::BenchIterationsFor;
@@ -104,33 +95,13 @@ using nanochat::kernels::BenchShapeOperandBBytes;
 using nanochat::kernels::BenchSizeSkipReason;
 using nanochat::kernels::CandidateMatches;
 using nanochat::kernels::CandidateRelativeError;
-using nanochat::kernels::CutlassGrid;
-using nanochat::kernels::CutlassRasterOrder;
-using nanochat::kernels::CutlassRasterOrderFromName;
-using nanochat::kernels::CutlassRasterOrderName;
-using nanochat::kernels::CutlassRefusal;
-using nanochat::kernels::CutlassRefusalName;
-using nanochat::kernels::Fp8ScaledFormSupported;
 using nanochat::kernels::Free;
 using nanochat::kernels::Gemm;
-using nanochat::kernels::GemmCandidateAt;
-using nanochat::kernels::GemmCandidateCount;
-using nanochat::kernels::GemmCandidateIndexFromName;
-using nanochat::kernels::GemmCandidateSpec;
-using nanochat::kernels::GemmCutlassCandidateGrid;
-using nanochat::kernels::GemmCutlassCandidateOccupancy;
-using nanochat::kernels::GemmCutlassRefusalCount;
 using nanochat::kernels::GemmRowCount;
 using nanochat::kernels::GemmRowGemm;
 using nanochat::kernels::GemmRowName;
-using nanochat::kernels::GemmScaledFp8;
-using nanochat::kernels::JudgeCutlass;
-using nanochat::kernels::JudgeScaledFp8;
 using nanochat::kernels::JudgeWgmma;
 using nanochat::kernels::Memcpy;
-using nanochat::kernels::Memset;
-using nanochat::kernels::QuantizeFp8;
-using nanochat::kernels::ResetGemmCutlassRefusalCount;
 using nanochat::kernels::ResolvedGemm;
 using nanochat::kernels::Synchronize;
 using nanochat::kernels::WgmmaRefusal;
@@ -148,11 +119,10 @@ using nanochat::dev::Timing;
 using nanochat::dev::UseDevicePeak;
 using nanochat::dev::WindowTimer;
 
-// The sweep is a bf16 measurement on a bf16 or fp8 build: the operands are the
-// seam's two-byte bf16, and the row arithmetic of `bench_shapes.h` states that
-// width. An fp32 build measures the fp32 tile of `docs/kernels.md` Part 3
-// section 6 phase 3 instead, whose operands are four bytes, so the width is the
-// one thing the two builds state differently.
+// The sweep is a bf16 measurement: the operands are the seam's two-byte bf16,
+// and the row arithmetic of `bench_shapes.h` states that width. An fp32 build
+// doubles both operands, so the width is the one thing the two builds state
+// differently.
 static_assert(sizeof(ComputeType) == 2 || sizeof(ComputeType) == 4,
               "the GEMM sweep measures a two-byte or a four-byte operand");
 static_assert(sizeof(GradientType) == 4, "the fp32 store is four bytes");
@@ -178,44 +148,16 @@ struct Options {
   std::string row;
   // "production", "measurement", or "all".
   std::string rows = "production";
-  // "all", "cublas", "cutlass", or "wgmma".
+  // "all", "cublas", "wgmma", or "seam".
   std::string arms = "all";
-  // Empty runs every candidate of the registry; a name runs one.
-  std::string candidate;
   // Takes the iteration count of a measurement row from its work.
   bool auto_iters = false;
   // Flushes the second-level cache before every timed call.
   bool flush = true;
   // Checks every measured arm against the reference.
   bool check = true;
-  // Times the fp8 arms beside cublasLt on quantized operands (docs/kernels.md
-  // section 10.4). It needs an fp8 build and a Hopper device.
-  bool fp8 = false;
-  // The two lists of the scheduler sweep, comma separated and
-  // empty for the vendor default. One entry of each makes one cell.
-  std::string swizzle;
-  std::string raster;
   // Proves the check itself and exits.
   bool self_test = false;
-};
-
-// One cell of the scheduler sweep: the two
-// launch arguments of the CUTLASS persistent scheduler.
-struct SchedulerCell {
-  int max_swizzle_size = 1;
-  nanochat::kernels::CutlassRasterOrder raster =
-      nanochat::kernels::CutlassRasterOrder::kHeuristic;
-
-  // The cell as a row suffix spells it. A single-cell run states the empty
-  // string, so its report names are the ones the table writer reads.
-  std::string Suffix() const {
-    if (default_cell) return std::string();
-    return "@sw" + std::to_string(max_swizzle_size) + "-" +
-           nanochat::kernels::CutlassRasterOrderName(raster);
-  }
-
-  // True for the pair the shipped path states, which needs no suffix.
-  bool default_cell = true;
 };
 
 // One row of either family, in the one form the harness needs.
@@ -231,8 +173,8 @@ struct SweepRow {
   std::size_t out_bytes = 0;
   // The elements by which the operand pointers leave the sixteen-byte boundary.
   int pointer_offset = 0;
-  // True for a row of the closed list, which is the only family that may select
-  // a candidate for a production shape.
+  // True for a row of the closed list, which takes a fixed iteration count
+  // unless the run states otherwise.
   bool production = false;
 };
 
@@ -246,47 +188,8 @@ std::size_t OutputElementBytes(bool fp32_c) {
 inline constexpr std::size_t kOperandScale =
     sizeof(ComputeType) / nanochat::kernels::kBenchOperandElementBytes;
 
-// The candidate arm exists only in a bf16 or fp8 build, because the CUTLASS
-// mainloop's operands are bf16. An fp32 build measures the fp32 tile instead,
-// so the occupancy a candidate would state is zero there and the function is a
-// template: a discarded `if constexpr` branch of a non-template still names its
-// symbol, and that symbol is not defined in this build.
-template <typename Element = ComputeType>
-int CandidateOccupancy(int candidate) {
-  if constexpr (sizeof(Element) == 2) {
-    return GemmCutlassCandidateOccupancy(candidate);
-  }
-  return 0;
-}
-
-// The grid a candidate launches, and the block count of the call. Both come
-// from the vendor's scheduler, so the sweep reads how the card is used instead
-// of inferring it from a timing. It follows the same build rule as the
-// occupancy above: only a bf16 or fp8 build defines the query.
-template <typename Element = ComputeType>
-CutlassGrid CandidateGrid(int candidate, const ResolvedGemm& gemm) {
-  if constexpr (sizeof(Element) == 2) {
-    return GemmCutlassCandidateGrid(candidate, gemm);
-  }
-  return CutlassGrid{};
-}
-
-// The refusal count of a timed window, on the same build rule.
-template <typename Element = ComputeType>
-int Refusals() {
-  if constexpr (sizeof(Element) == 2) return GemmCutlassRefusalCount();
-  return 0;
-}
-
-template <typename Element = ComputeType>
-void ResetRefusals() {
-  if constexpr (sizeof(Element) == 2) ResetGemmCutlassRefusalCount();
-}
-
-// --- The scheduler sweep -----------------------------------------------------
-
 // One comma-separated list of a run, split and stripped. An empty string is no
-// list, which leaves that dimension at the vendor default.
+// list.
 std::vector<std::string> SplitList(const std::string& text) {
   std::vector<std::string> items;
   std::string current;
@@ -300,61 +203,6 @@ std::vector<std::string> SplitList(const std::string& text) {
   }
   if (!current.empty()) items.push_back(current);
   return items;
-}
-
-// The cells one run measures. An empty pair of lists is the one shipped cell,
-// and it carries no suffix, so a run that names no list writes the report names
-// the decision table is written from.
-std::vector<SchedulerCell> SchedulerCells(const Options& options) {
-  const std::vector<std::string> swizzles = SplitList(options.swizzle);
-  const std::vector<std::string> rasters = SplitList(options.raster);
-  std::vector<SchedulerCell> cells;
-  if (swizzles.empty() && rasters.empty()) {
-    cells.push_back(SchedulerCell{});
-    return cells;
-  }
-  const std::vector<std::string> sizes =
-      swizzles.empty() ? std::vector<std::string>{"1"} : swizzles;
-  const std::vector<std::string> orders =
-      rasters.empty() ? std::vector<std::string>{"heuristic"} : rasters;
-  for (const std::string& size : sizes) {
-    for (const std::string& order : orders) {
-      SchedulerCell cell;
-      cell.max_swizzle_size = std::atoi(size.c_str());
-      if (cell.max_swizzle_size < 1) cell.max_swizzle_size = 1;
-      cell.raster = CutlassRasterOrderFromName(order.c_str());
-      cell.default_cell = cell.max_swizzle_size == 1 &&
-                          cell.raster == CutlassRasterOrder::kHeuristic;
-      cells.push_back(cell);
-    }
-  }
-  return cells;
-}
-
-// States one cell to the launch, which reads the two variables on each call.
-void ApplyCell(const SchedulerCell& cell) {
-  const std::string size = std::to_string(cell.max_swizzle_size);
-  setenv("NANOCHAT_GEMM_SWIZZLE", size.c_str(), 1);
-  setenv("NANOCHAT_GEMM_RASTER", CutlassRasterOrderName(cell.raster), 1);
-}
-
-// The wave count of a grid: the blocks the call holds over the blocks it
-// launches, rounded up.
-int WavesOf(const CutlassGrid& grid) {
-  if (grid.grid_blocks <= 0) return 0;
-  return (grid.problem_blocks + grid.grid_blocks - 1) / grid.grid_blocks;
-}
-
-// The grid text a sweep appends to a row's shape, because a card job returns
-// the report and only the tail of the console. A single-cell run states
-// nothing, so a decision report keeps the shape it always had.
-std::string GridText(const CutlassGrid& grid) {
-  if (grid.grid_blocks <= 0) return std::string();
-  std::string text = " grid " + std::to_string(grid.grid_blocks) + "/" +
-                     std::to_string(grid.problem_blocks);
-  const int waves = WavesOf(grid);
-  if (waves > 1) text += " waves " + std::to_string(waves);
-  return text;
 }
 
 // The count of the elements of C, at the leading dimension of the call.
@@ -665,36 +513,22 @@ CheckOutcome CheckOutput(const SweepRow& row, const void* got, const void* want,
 // states the two rows of one measurement from it, so the sweep names its family
 // and its phase here as well as on the report. `BenchReport::Add` inherits the
 // precision alone, and not the family.
-BenchRow TimedRow(const std::string& name, const std::string& shape,
-                  int occupancy = 0) {
+BenchRow TimedRow(const std::string& name, const std::string& shape) {
   BenchRow row;
   row.name = name;
   row.shape = shape;
   row.family = "gemm";
   row.phase = "forward";
-  row.occupancy = occupancy;
   return row;
 }
 
 void PrintMeasurement(const std::string& row, const std::string& arm,
-                      const Timing& timing, int occupancy,
-                      const CheckOutcome& check,
-                      const CutlassGrid& grid = CutlassGrid()) {
+                      const Timing& timing, const CheckOutcome& check) {
   std::fprintf(stderr,
                "gemm benchmark: %-24s %-10s min %9.4f ms  median %9.4f ms  "
                "iters %4d",
                row.c_str(), arm.c_str(), timing.min_ms, timing.median_ms,
                timing.iters);
-  if (occupancy > 0) std::fprintf(stderr, "  occ %d", occupancy);
-  if (grid.grid_blocks > 0) {
-    // The two numbers the vendor's scheduler answers: the blocks it launches
-    // and the blocks the call holds. A call with more work than launch runs
-    // more than one wave, and a launch below the multiprocessor count leaves
-    // the card idle.
-    std::fprintf(stderr, "  grid %d/%d", grid.grid_blocks, grid.problem_blocks);
-    const int waves = WavesOf(grid);
-    if (waves > 1) std::fprintf(stderr, "  waves %d", waves);
-  }
   if (check.ran) {
     std::fprintf(stderr, "  rel err %.2e %s", check.relative_error,
                  check.matched ? "yes" : "NO");
@@ -705,11 +539,9 @@ void PrintMeasurement(const std::string& row, const std::string& arm,
 void Usage(const char* program) {
   std::fprintf(stderr,
                "usage: %s [--rows production|measurement|all] [--row NAME] "
-               "[--all|cublas|cutlass|wgmma|seam] [--arms LIST] "
-               "[--candidate NAME|all] "
-               "[--swizzle LIST] [--raster LIST] "
+               "[--all|cublas|wgmma|seam] [--arms LIST] "
                "[--auto-iters] [--no-flush] [--no-check] [--self-test] "
-               "[--fp8] [--iters N] [--rounds N] [--warmup N] [--json] "
+               "[--iters N] [--rounds N] [--warmup N] [--json] "
                "[--out PATH]\n",
                program);
 }
@@ -734,28 +566,20 @@ int main(int argc, char** argv) {
     } else if (arg == "--rows" && i + 1 < argc) {
       options.rows = argv[++i];
     } else if (arg == "--arms" && i + 1 < argc) {
-      // A list, so a sweep can measure cuBLAS beside the candidates. The
+      // A list, so a sweep can measure cuBLAS beside the warpgroup body. The
       // single-arm flags below still state one.
       options.arms = argv[++i];
     } else if (arg == "--cublas") {
       options.arms = "cublas";
-    } else if (arg == "--cutlass") {
-      options.arms = "cutlass";
     } else if (arg == "--wgmma") {
       options.arms = "wgmma";
     } else if (arg == "--seam") {
-      // The shipped path: no override, so the seam reads the decision table.
+      // The shipped path: no override, so the seam answers on its own.
       options.arms = "seam";
     } else if (arg == "--all" || arg == "--both") {
       // `--both` is the older spelling of the two-side measurement, and it
       // still means every arm.
       options.arms = "all";
-    } else if (arg == "--candidate" && i + 1 < argc) {
-      options.candidate = argv[++i];
-    } else if (arg == "--swizzle" && i + 1 < argc) {
-      options.swizzle = argv[++i];
-    } else if (arg == "--raster" && i + 1 < argc) {
-      options.raster = argv[++i];
     } else if (arg == "--auto-iters") {
       options.auto_iters = true;
     } else if (arg == "--no-flush") {
@@ -764,8 +588,6 @@ int main(int argc, char** argv) {
       options.check = false;
     } else if (arg == "--self-test") {
       options.self_test = true;
-    } else if (arg == "--fp8") {
-      options.fp8 = true;
     } else if (arg == "--iters") {
       next_int(&options.bench.iters);
     } else if (arg == "--rounds") {
@@ -782,7 +604,7 @@ int main(int argc, char** argv) {
     }
   }
 
-  // The arms of the run, by membership, so `--arms cublas,cutlass` measures a
+  // The arms of the run, by membership, so `--arms cublas,wgmma` measures a
   // ratio of those two and `--all` measures every arm.
   const std::vector<std::string> arm_names = SplitList(options.arms);
   const auto names_arm = [&arm_names](const char* name) {
@@ -791,19 +613,16 @@ int main(int argc, char** argv) {
   };
   const bool run_all = names_arm("all");
   const bool run_cublas = run_all || names_arm("cublas");
-  const bool run_cutlass = run_all || names_arm("cutlass");
   // The warpgroup body (docs/kernels.md Part 3 section 4) is measured against
   // cuBLAS as its baseline, and its own judge decides each row before any card
   // time is spent on it.
   const bool run_wgmma = run_all || names_arm("wgmma");
   // The seam arm is separate from `all`, because it measures the shipped path
-  // and not a candidate: a report of the three measured arms is what the table
-  // writer reads, and a seam report must not be mistaken for one.
-  // The seam arm is the shipped path, so it is measured alone by default. It
-  // combines with cuBLAS on request, because a fraction needs a denominator
-  // from the same session: the two classifier rows moved 7 and 12 percent
-  // between two runs of one binary, and a fraction across sessions cannot
-  // separate that drift from a difference the change made.
+  // and not one kernel: a seam report must not be mistaken for an arm's.
+  // The seam arm combines with cuBLAS on request, because a fraction needs a
+  // denominator from the same session: the two classifier rows moved 7 and 12
+  // percent between two runs of one binary, and a fraction across sessions
+  // cannot separate that drift from a difference the change made.
   const bool run_seam = names_arm("seam");
 
   const nanochat::Caps caps = nanochat::kernels::GetCaps();
@@ -811,18 +630,10 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "gemm benchmark: no device\n");
     return 1;
   }
-  // The candidate arm needs a compute capability 9.0 part, because the cubin is
+  // The warpgroup arm needs a compute capability 9.0 part, because the cubin is
   // `sm_90a`. A measurement on another card states that instead of timing the
-  // fallback under the candidate's name: the seam refuses a call it cannot run,
-  // and the arm would report cuBLAS time.
+  // fallback under the arm's name.
   const bool is_hopper = caps.compute_major == 9 && caps.compute_minor == 0;
-  if (run_cutlass && !is_hopper) {
-    std::fprintf(stderr,
-                 "gemm benchmark: the card is %d.%d, so the candidate arm is "
-                 "not measured; it needs 9.0\n",
-                 caps.compute_major, caps.compute_minor);
-  }
-  const bool measure_candidates = run_cutlass && is_hopper;
   if (run_wgmma && !is_hopper) {
     std::fprintf(stderr,
                  "gemm benchmark: the card is %d.%d, so the wgmma arm is not "
@@ -830,7 +641,7 @@ int main(int argc, char** argv) {
                  caps.compute_major, caps.compute_minor);
   }
   const bool measure_wgmma = run_wgmma && is_hopper;
-  if (run_cutlass && !caps.has_cublas) {
+  if ((run_wgmma || run_seam) && !caps.has_cublas) {
     std::fprintf(stderr,
                  "gemm benchmark: no cuBLAS, so the sweep has no reference\n");
     return 1;
@@ -863,36 +674,6 @@ int main(int argc, char** argv) {
     rows = std::move(selected);
   }
 
-  // The candidates the sweep measures.
-  std::vector<int> candidates;
-  if (measure_candidates) {
-    if (options.candidate.empty() || options.candidate == "all") {
-      for (int index = 0; index < GemmCandidateCount(); ++index) {
-        candidates.push_back(index);
-      }
-    } else {
-      const int index = GemmCandidateIndexFromName(options.candidate.c_str());
-      if (index < 0) {
-        std::fprintf(stderr, "gemm benchmark: no candidate named %s\n",
-                     options.candidate.c_str());
-        return 2;
-      }
-      candidates.push_back(index);
-    }
-  }
-
-  // The scheduler cells of the run: one, unless a caller names a list. A run
-  // with more than one cell is the scheduler sweep, and its report rows
-  // carry the cell, so the table writer does not read them.
-  const std::vector<SchedulerCell> cells = SchedulerCells(options);
-  if (cells.size() > 1) {
-    std::fprintf(stderr,
-                 "gemm benchmark: %zu scheduler cells; each report row carries "
-                 "its cell, so this report is a diagnostic and not a decision "
-                 "input\n",
-                 cells.size());
-  }
-
   // The budget, and the rows it drops.
   std::size_t free_bytes = 0;
   std::size_t total_bytes = 0;
@@ -913,11 +694,9 @@ int main(int argc, char** argv) {
   report.SetExtraInt("shape_rows", static_cast<long long>(rows.size()));
   report.SetExtraText("mode", options.arms.c_str());
   // The report's own `rows` key holds the measurements, so the family of the
-  // rows is a separate field. `tools/gemm_rules.py` reads it and refuses a
-  // report of another family.
+  // rows is a separate field, and a reader of a report knows which family it
+  // measured.
   report.SetExtraText("row_family", options.rows.c_str());
-  report.SetExtraInt("candidates", static_cast<long long>(candidates.size()));
-  report.SetExtraInt("scheduler_cells", static_cast<long long>(cells.size()));
   report.SetExtraInt("device_budget_bytes", static_cast<long long>(budget));
   report.SetExtraInt("checked", options.check ? 1 : 0);
 
@@ -949,9 +728,6 @@ int main(int argc, char** argv) {
   int measured = 0;
   int skipped = 0;
   int rejected = 0;
-  // Arms that refused a call inside the timing window. Their row is dropped,
-  // because the time is the fallback's and not theirs.
-  int refused = 0;
 
   // The self test proves the check, and no arm runs when it fails.
   if (options.self_test) {
@@ -978,7 +754,7 @@ int main(int argc, char** argv) {
         break;
       }
       // Every element five percent low: the check must name the row and refuse
-      // it. That is the candidate the sweep would otherwise call a winner.
+      // it. That is the arm the sweep would otherwise call a winner.
       if (row.gemm.fp32_c) {
         ScaleKernel<float><<<kFillBlocks, kFillThreads>>>(
             static_cast<float*>(buffers.c), static_cast<long long>(count),
@@ -1057,8 +833,8 @@ int main(int argc, char** argv) {
 
     // One call of the arm the environment names. The seam reads the variable,
     // so an arm is one `setenv` and nothing else. The `seam` arm clears it
-    // instead, which leaves the seam with the decision table: that is the arm a
-    // training step runs, and it is what promotion is judged on.
+    // instead, which leaves the seam with its own answer: that is the arm a
+    // training step runs.
     auto call_arm = [&](const char* arm) {
       if (std::string(arm) == "seam") {
         unsetenv("NANOCHAT_GEMM_LIB");
@@ -1099,101 +875,32 @@ int main(int argc, char** argv) {
     // cuBLAS is the reference. A run that does not measure it still calls it
     // once, so every arm has something correct to be compared with.
     if (run_cublas) {
-      unsetenv("NANOCHAT_GEMM_CANDIDATE");
       reset_c();
       const Timing timing = measure("cublas");
       take_reference();
       const std::string name = "gemm:" + row.name + ":cublas";
       AddTiming(&report, TimedRow(name, row.shape), timing, row.flops);
-      PrintMeasurement(row.name, "cublas", timing, 0, CheckOutcome());
+      PrintMeasurement(row.name, "cublas", timing, CheckOutcome());
       ++measured;
     } else {
       // The reference must be produced the way a measured arm produces its
       // result, or a row that accumulates is compared across a different number
       // of calls. A weight-gradient row states `beta = 1`, so eleven calls
       // leave eleven products in C and one call leaves one: the first
-      // single-arm run of section 11.8 read exactly ten times the reference for
-      // that reason. The arm is measured here and its timing is dropped,
+      // single-arm run of the old sweep read exactly ten times the reference
+      // for that reason. The arm is measured here and its timing is dropped,
       // because a run that does not measure cuBLAS still needs a reference of
       // the same shape.
-      unsetenv("NANOCHAT_GEMM_CANDIDATE");
       reset_c();
       (void)measure("cublas");
       take_reference();
     }
 
-    if (measure_candidates) {
-      for (int candidate : candidates) {
-        const GemmCandidateSpec& spec = GemmCandidateAt(candidate);
-        const CutlassRefusal refusal =
-            JudgeCutlass(row.gemm, buffers.a, buffers.b, buffers.c);
-        if (refusal != CutlassRefusal::kNone) {
-          std::fprintf(stderr, "gemm benchmark: %-24s %-10s refuses it: %s\n",
-                       row.name.c_str(), spec.name,
-                       CutlassRefusalName(refusal));
-          continue;
-        }
-        // The refusal follows the shape and not the scheduler, so it is tested
-        // once for every cell below.
-        for (const SchedulerCell& cell : cells) {
-          ApplyCell(cell);
-          setenv("NANOCHAT_GEMM_CANDIDATE", spec.name, 1);
-          reset_c();
-          ResetRefusals();
-          const Timing timing = measure("cutlass");
-          // An arm that refused a call inside the window did not run: the seam
-          // handed the call to cuBLAS, so the time is another arm's. The row is
-          // dropped instead of reported.
-          if (const int refusals = Refusals(); refusals > 0) {
-            std::fprintf(stderr,
-                         "gemm benchmark: %-24s %-10s refused %d call(s) at "
-                         "run time, so the timing is not this arm's\n",
-                         (row.name + cell.Suffix()).c_str(), spec.name,
-                         refusals);
-            ++refused;
-            continue;
-          }
-          const CheckOutcome check =
-              CheckOutput(row, buffers.c, buffers.ref, out_elements,
-                          options.check && have_reference);
-          if (check.ran && !check.matched) {
-            std::fprintf(stderr,
-                         "gemm benchmark: %-24s %-10s REJECTED by the check: "
-                         "relative error %.2e\n",
-                         row.name.c_str(), spec.name, check.relative_error);
-            ++rejected;
-            continue;
-          }
-          const int occupancy = CandidateOccupancy(candidate);
-          const CutlassGrid grid = CandidateGrid(candidate, row.gemm);
-          // The cell's suffix is part of the row name, so a sweep report holds
-          // one row for each cell. A single-cell run states no suffix, so its
-          // names stay the ones the table writer reads.
-          const std::string variant = row.name + cell.Suffix();
-          const std::string label =
-              "gemm:" + variant + ":" + spec.name + ":cutlass";
-          // A sweep states the grid on the row it measured, because a card job
-          // returns the report and only the tail of the console. A run of one
-          // cell states the shape it always did, so a decision report is
-          // unchanged and the table writer still reads it.
-          const std::string shape =
-              cells.size() > 1 ? row.shape + GridText(grid) : row.shape;
-          AddTiming(&report, TimedRow(label, shape, occupancy), timing,
-                    row.flops);
-          PrintMeasurement(variant, spec.name, timing, occupancy, check, grid);
-          ++measured;
-        }
-      }
-      unsetenv("NANOCHAT_GEMM_CANDIDATE");
-      unsetenv("NANOCHAT_GEMM_SWIZZLE");
-      unsetenv("NANOCHAT_GEMM_RASTER");
-    }
-
     // The hand warpgroup tile (docs/kernels.md Part 3 section 4). The judge
     // states the eight conditions, so a row it refuses costs no card time: the
     // row prints the refusal and the sweep continues. A row it serves is timed
-    // and checked against cuBLAS like every other arm, because a body this wide
-    // is new and a fast wrong answer must not be reported.
+    // and checked against cuBLAS, because a fast wrong answer must not be
+    // reported.
     if (measure_wgmma) {
       const WgmmaRefusal refusal = JudgeWgmma(row.gemm, buffers.a, buffers.b,
                                               buffers.c, /*device_ok=*/true);
@@ -1201,7 +908,6 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "gemm benchmark: %-24s wgmma refuses it: %s\n",
                      row.name.c_str(), WgmmaRefusalName(refusal));
       } else {
-        unsetenv("NANOCHAT_GEMM_CANDIDATE");
         reset_c();
         const Timing timing = measure("wgmma");
         if (!have_reference) take_reference();
@@ -1217,7 +923,7 @@ int main(int argc, char** argv) {
         } else {
           const std::string label = std::string("gemm:") + row.name + ":wgmma";
           AddTiming(&report, TimedRow(label, row.shape), timing, row.flops);
-          PrintMeasurement(row.name, "wgmma", timing, 0, check);
+          PrintMeasurement(row.name, "wgmma", timing, check);
           ++measured;
         }
       }
@@ -1226,10 +932,7 @@ int main(int argc, char** argv) {
     // The shipped seam over one row: the warpgroup body for a call of its
     // class and cuBLAS for every other call. The check compares it with the
     // reference like any other arm, so the shipped answer is gated on a card.
-    // A candidate stands in for the body only on a promoted row, which the
-    // candidate arm above measures.
     if (run_seam) {
-      unsetenv("NANOCHAT_GEMM_CANDIDATE");
       reset_c();
       const Timing timing = measure("seam");
       if (!have_reference) take_reference();
@@ -1244,111 +947,10 @@ int main(int argc, char** argv) {
         ++rejected;
       } else {
         const std::string label = std::string("gemm:") + row.name + ":seam";
-        // No occupancy: the seam is the warpgroup body on some rows and cuBLAS
-        // on the rest, so one residency number would name neither arm.
         AddTiming(&report, TimedRow(label, row.shape), timing, row.flops);
-        PrintMeasurement(row.name, "seam", timing, 0, check);
+        PrintMeasurement(row.name, "seam", timing, check);
         ++measured;
       }
-    }
-
-    // The fp8 arms (docs/kernels.md Part 3 section 3). The seam states one
-    // dequantization value for each operand, so this arm quantizes the row's
-    // own operands and times the same call twice: on cublasLt, which is the
-    // shipped path, and on the Hopper candidate.
-    //
-    // The printed error is information and not a gate. The correctness gate of
-    // the fp8 tier is `//tests:fp8_gemm_test` with the precision fixtures, and
-    // this binary answers a rate. Nothing is promoted either, because
-    // `NANOCHAT_GEMM_FP8` is unset in a training run.
-    if (options.fp8 && is_hopper) {
-      auto* a8 = static_cast<std::uint8_t*>(Alloc(a_elements));
-      auto* b8 = static_cast<std::uint8_t*>(Alloc(b_elements));
-      auto* a_scale = static_cast<float*>(Alloc(sizeof(float)));
-      auto* b_scale = static_cast<float*>(Alloc(sizeof(float)));
-      if (a8 != nullptr && b8 != nullptr && a_scale != nullptr &&
-          b_scale != nullptr) {
-        // The card proved one form, so a row outside it is reported and not
-        // called. Three facts bound it: `GemmScaledFp8` exits on a batch, the
-        // library answers status 15 for every form but the K-major pair, and
-        // the arm faulted on the card at the first backward row
-        // (docs/kernels.md Part 3 section 3). A fatal here would lose the sweep
-        // instead of one row.
-        const bool kMajorPair = !params.transpose_a && params.transpose_b;
-        const CutlassRefusal fp8_refusal =
-            params.batch_count == 1 && kMajorPair
-                ? JudgeScaledFp8(row.gemm, a8, b8, buffers.c)
-                : CutlassRefusal::kExtent;
-        if (fp8_refusal != CutlassRefusal::kNone) {
-          std::fprintf(stderr, "gemm benchmark: %-24s fp8 arms skipped: %s\n",
-                       row.name.c_str(), CutlassRefusalName(fp8_refusal));
-        } else {
-          // The forward's pair, E4M3 for both operands (docs/precision.md
-          // section 7).
-          QuantizeFp8Params quant_a;
-          quant_a.count = static_cast<int>(a_elements);
-          quant_a.format = Fp8Format::kE4M3;
-          QuantizeFp8(quant_a, a, a8, a_scale);
-          QuantizeFp8Params quant_b;
-          quant_b.count = static_cast<int>(b_elements);
-          QuantizeFp8(quant_b, b, b8, b_scale);
-
-          ScaledGemmParams scaled;
-          scaled.m = params.m;
-          scaled.n = params.n;
-          scaled.k = params.k;
-          scaled.batch_count = 1;
-          scaled.alpha = params.alpha;
-          scaled.beta = params.beta;
-          scaled.transpose_a = params.transpose_a;
-          scaled.transpose_b = params.transpose_b;
-          scaled.format_a = Fp8Format::kE4M3;
-          scaled.format_b = Fp8Format::kE4M3;
-          scaled.scale_a = a_scale;
-          scaled.scale_b = b_scale;
-
-          auto call_scaled = [&] {
-            if (row.gemm.fp32_c) {
-              GemmScaledFp8(GemmMode::kWgrad, scaled, a8, b8,
-                            static_cast<GradientType*>(buffers.c));
-            } else {
-              GemmScaledFp8(GemmMode::kForward, scaled, a8, b8,
-                            static_cast<ComputeType*>(buffers.c));
-            }
-          };
-          if (!have_reference) take_reference();
-          // The tier is withdrawn (docs/kernels.md Part 3 section 4), so a run
-          // that names no arm stops. This block is the measurement of the two
-          // arms it keeps, and it names each one.
-          for (const char* selector : {"cublaslt", "cutlass"}) {
-            if (std::string(selector) == "cutlass") {
-              setenv("NANOCHAT_GEMM_FP8", "cutlass", 1);
-            } else {
-              setenv("NANOCHAT_GEMM_FP8", "cublas", 1);
-            }
-            reset_c();
-            const Timing timing = TimeWithFlush(
-                &timer, [&] { call_scaled(); }, iters,
-                std::max(1, options.bench.rounds),
-                std::max(0, options.bench.warmup),
-                options.flush ? &flusher : nullptr, flush_ms);
-            const CheckOutcome check =
-                CheckOutput(row, buffers.c, buffers.ref, out_elements,
-                            options.check && have_reference);
-            const std::string label =
-                std::string("gemm:") + row.name + ":fp8:" + selector;
-            AddTiming(&report, TimedRow(label, row.shape), timing, row.flops);
-            PrintMeasurement(row.name, (std::string("fp8:") + selector).c_str(),
-                             timing, 0, check);
-            ++measured;
-          }
-          unsetenv("NANOCHAT_GEMM_FP8");
-        }
-      }
-      Free(a8);
-      Free(b8);
-      Free(a_scale);
-      Free(b_scale);
     }
     Synchronize();
   }
@@ -1367,11 +969,8 @@ int main(int argc, char** argv) {
   if (rejected > 0) {
     report.SetExtraInt("rejected_arms", static_cast<long long>(rejected));
   }
-  if (refused > 0) {
-    report.SetExtraInt("refused_arms", static_cast<long long>(refused));
-  }
   // The rate gate compares each arm's fraction with the cuBLAS row of the same
   // shape, and the fractions are on standard error beside the timings.
   report.Print(options.bench);
-  return (rejected > 0 || refused > 0) ? 1 : 0;
+  return rejected > 0 ? 1 : 0;
 }

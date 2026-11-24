@@ -9,7 +9,7 @@
 // A shipped run does not read the list at all: the warpgroup body's judge
 // answers a shipped call. The list is the row set the benchmark reports.
 //
-// Setting `NANOCHAT_GEMM_LIB` to "cutlass", "wgmma", or "cublas" overrides the
+// Setting `NANOCHAT_GEMM_LIB` to "wgmma" or "cublas" overrides the
 // shipped answer for an A/B measurement and for nothing else.
 
 #include "backends/cuda/gemm/dispatch.h"
@@ -19,8 +19,6 @@
 #include <utility>
 #include <vector>
 
-#include "backends/cuda/gemm/cutlass_candidates.h"
-#include "backends/cuda/gemm/cutlass_rules.h"
 #include "backends/cuda/gemm/linear_shape.h"
 #include "backends/cuda/kernels/muon_gemm_shape.h"
 #include "nanochat/config.h"
@@ -131,52 +129,8 @@ std::vector<Row>& Rows() {
 
 }  // namespace
 
-// --- The decision table -----------------------------------------------------
-//
-// The table itself is data, written into `cutlass_rules.h` by
-// `tools/gemm_rules.py --write` from a `gemm_bench --json` report. These two
-// functions are the lookup, and they are host-only, so `dispatch_test` reads a
-// decision without a card.
-
-const GemmRuleRow* GemmRuleFor(const ResolvedGemm& gemm) {
-  // A row was measured at the tight leading dimensions, so a padded call holds
-  // no row. It falls through to the warpgroup body and then to cuBLAS instead
-  // of taking a measurement it does not match.
-  const int tight_lda = gemm.transpose_a ? gemm.m : gemm.k;
-  const int tight_ldb = gemm.transpose_b ? gemm.k : gemm.n;
-  if (gemm.lda != tight_lda || gemm.ldb != tight_ldb || gemm.ldc != gemm.n) {
-    return nullptr;
-  }
-  for (const GemmRuleRow& row : kGemmRules) {
-    if (row.m == gemm.m && row.n == gemm.n && row.k == gemm.k &&
-        row.batch_count == gemm.batch_count &&
-        row.transpose_a == gemm.transpose_a &&
-        row.transpose_b == gemm.transpose_b && row.fp32_c == gemm.fp32_c) {
-      return &row;
-    }
-  }
-  return nullptr;
-}
-
-bool CutlassCandidateServesStore(int candidate, bool fp32_c) {
-  if (candidate < 0 || candidate >= GemmCandidateCount()) return false;
-  return !fp32_c || GemmCandidateAt(candidate).serves_fp32_store;
-}
-
-int CutlassCandidateFor(const ResolvedGemm& gemm) {
-  const GemmRuleRow* row = GemmRuleFor(gemm);
-  if (row == nullptr || row->route != GemmRoute::kCandidate) return -1;
-  // A candidate states whether it serves the fp32 store. One that does not is
-  // refused here and not inside the launch, so no call can reach a kernel that
-  // would fall back and report another arm's time.
-  if (!CutlassCandidateServesStore(row->candidate, gemm.fp32_c)) return -1;
-  return row->candidate;
-}
-
 const char* GemmTileModeName(GemmTileMode mode) {
   switch (mode) {
-    case GemmTileMode::kCutlass:
-      return "cutlass";
     case GemmTileMode::kCublas:
       return "cublas";
     case GemmTileMode::kWgmma:
@@ -191,7 +145,6 @@ GemmTileMode GemmTileModeFromEnv() {
   const char* value = std::getenv("NANOCHAT_GEMM_LIB");
   if (value == nullptr) return GemmTileMode::kAuto;
   const std::string name(value);
-  if (name == "cutlass") return GemmTileMode::kCutlass;
   if (name == "cublas") return GemmTileMode::kCublas;
   if (name == "wgmma") return GemmTileMode::kWgmma;
   return GemmTileMode::kAuto;
@@ -208,68 +161,6 @@ const ResolvedGemm& GemmRowGemm(int index) {
   static const ResolvedGemm kEmpty;
   if (index < 0 || index >= GemmRowCount()) return kEmpty;
   return Rows()[static_cast<std::size_t>(index)].gemm;
-}
-
-// --- The Hopper scheduler's two launch arguments -----------------------------
-
-const char* CutlassRasterOrderName(CutlassRasterOrder order) {
-  switch (order) {
-    case CutlassRasterOrder::kAlongM:
-      return "along-m";
-    case CutlassRasterOrder::kAlongN:
-      return "along-n";
-    case CutlassRasterOrder::kHeuristic:
-    default:
-      return "heuristic";
-  }
-}
-
-CutlassRasterOrder CutlassRasterOrderFromName(const char* name) {
-  if (name == nullptr) return CutlassRasterOrder::kHeuristic;
-  const std::string value(name);
-  if (value == "along-m") return CutlassRasterOrder::kAlongM;
-  if (value == "along-n") return CutlassRasterOrder::kAlongN;
-  return CutlassRasterOrder::kHeuristic;
-}
-
-bool CutlassSchedulerFromEnv(CutlassScheduler* out) {
-  if (out == nullptr) return false;
-  bool stated = false;
-  const char* swizzle = std::getenv("NANOCHAT_GEMM_SWIZZLE");
-  if (swizzle != nullptr && swizzle[0] != '\0') {
-    const int value = std::atoi(swizzle);
-    // A group of one is the vendor default, and a group below one is no group.
-    // Both leave the field alone, so a stray value cannot change a decision.
-    if (value >= 1) {
-      out->max_swizzle_size = value;
-      stated = true;
-    }
-  }
-  const char* raster = std::getenv("NANOCHAT_GEMM_RASTER");
-  if (raster != nullptr && raster[0] != '\0') {
-    out->raster = CutlassRasterOrderFromName(raster);
-    stated = true;
-  }
-  return stated;
-}
-
-bool CutlassGroupIsFree(const CutlassTiles& tiles) {
-  return tiles.m >= kCutlassGroupMinTiles && tiles.n >= kCutlassGroupMinTiles &&
-         tiles.m % kCutlassGroupMultiple == 0 &&
-         tiles.n % kCutlassGroupMultiple == 0;
-}
-
-CutlassScheduler CutlassSchedulerFor(const CutlassTiles& tiles) {
-  // The sweep wins, because a card run measures one cell at a time.
-  CutlassScheduler choice;
-  if (CutlassSchedulerFromEnv(&choice)) return choice;
-  // A call whose tile counts are already a whole number of groups keeps a group
-  // of eight, so the resident blocks share a run of panels at no cost in
-  // padding. Every other call takes the vendor default. The raster stays the
-  // vendor's: one run read the three orders within 3.5 percent of each other on
-  // the only row that takes a group.
-  if (CutlassGroupIsFree(tiles)) choice.max_swizzle_size = 8;
-  return choice;
 }
 
 }  // namespace kernels

@@ -117,7 +117,8 @@ cc_library(
     alwayslink = True,
 )
 
-# The GEMM entry point: cuBLAS for fp32, and cublasLt for the scaled fp8 path
+# The GEMM entry point: the warpgroup body for a call of its class, cuBLAS for
+# every other call, and cublasLt for the scaled fp8 path
 # (docs/precision.md Part 1, section 5.2).
 cuda_library(
     name = "gemm",
@@ -126,12 +127,6 @@ cuda_library(
     defines = precision_defines(),
     deps = [
         ":device",
-        "//backends/cuda/gemm:cutlass_bf16",
-        # The fp8 arm of the same mainloop. An fp32 or bf16 build selects no
-        # source, so the library is empty there and nothing references it.
-        "//backends/cuda/gemm:cutlass_fp8",
-        # The decision table of `cutlass_rules.h` and its lookup: the seam reads
-        # it to decide whether a shape takes a CUTLASS candidate.
         "//backends/cuda/gemm:dispatch",
         "//backends/cuda/gemm:gemm_wgmma",
         "//include/nanochat:nanochat",

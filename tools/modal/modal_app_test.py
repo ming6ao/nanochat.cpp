@@ -206,14 +206,11 @@ class AppTest(unittest.TestCase):
                           "attention_hopper_bench",
                           "attention_hopper_check",
                           "gemm_bench",
-                          "gemm_bench_fp8", "gemm_check", "gemm_profile",
-                          "wgmma_bench"])
+                          "gemm_check", "gemm_profile", "wgmma_bench"])
         self.assertEqual(module.CARD_JOBS["gemm_check"].job.__name__,
                          "check_gemm_h100")
         self.assertEqual(module.CARD_JOBS["gemm_bench"].job.__name__,
                          "bench_gemm_h100")
-        self.assertEqual(module.CARD_JOBS["gemm_bench_fp8"].job.__name__,
-                         "bench_gemm_fp8_h100")
         self.assertEqual(module.CARD_JOBS["attention_check"].job.__name__,
                          "check_attention_h100")
         self.assertEqual(module.CARD_JOBS["attention_bench"].job.__name__,
@@ -230,24 +227,20 @@ class AppTest(unittest.TestCase):
         # probe's own `--rows`, so a gate reads its own rows from one run.
         self.assertNotIn("wgmma_probe", module.CARD_JOBS)
         self.assertNotIn("attention_wgmma", module.CARD_JOBS)
-        for name in ("gemm_bench", "gemm_bench_fp8", "attention_bench",
+        for name in ("gemm_bench", "attention_bench",
                      "wgmma_bench", "attention_hopper_bench", "gemm_profile"):
             self.assertTrue(module.CARD_JOBS[name].takes_argv)
         for name in ("gemm_check", "attention_check",
                      "attention_hopper_check"):
             self.assertFalse(module.CARD_JOBS[name].takes_argv)
 
-    def test_the_fp8_benchmark_runs_on_the_fp8_image(self) -> None:
+    def test_the_gemm_benchmark_runs_on_the_bf16_image(self) -> None:
         # The report's `host.precision` is a fact of the library that ran, so the
-        # fp8 arm cannot share the bf16 image (section 7). The arm is also a flag
-        # of the binary, so the job adds it ahead of the caller's arguments.
+        # one GEMM job runs on the bf16 image.
         module, sdk = _load_app(with_sdk=True)
         calls = {call["name"]: call for call in sdk.function_calls}
-        self.assertIs(calls["bench_gemm_fp8_h100"]["image"],
-                      module.image_for(module.H100_FP8))
         self.assertIs(calls["bench_gemm_h100"]["image"],
                       module.image_for(module.H100))
-        self.assertIn('GEMM_BENCH_BIN, "--fp8"', _source())
 
     def test_the_card_job_lists_its_names_and_refuses_an_unknown_one(self) -> None:
         module, _sdk = _load_app(with_sdk=True)
@@ -523,7 +516,7 @@ class ImageTest(unittest.TestCase):
         # prototype build carries no arch flag: a flag here would be a second
         # place to keep right, and `build_config_test` proves the target form.
         cases = [(self.app.image_fetch_command(self.app.H100),
-                  ["--nobuild", "@cutlass//:cutlass"], ["--jobs=auto"]),
+                  ["--nobuild", "@zstd//:zstd"], ["--jobs=auto"]),
                  (self.app.probe_build_command(
                      self.app.H100, self.app.WGMMA_BENCH_TARGET),
                   [],
@@ -554,7 +547,7 @@ class ImageTest(unittest.TestCase):
         self.assertEqual(list(self.app.MANIFEST_TOOL_FILES), [
             "tools/nanochat", "tools/sandbox/profiles.json"])
         self.assertEqual(list(self.app.FETCH_TARGETS),
-                         ["@cutlass//:cutlass", "@zstd//:zstd"])
+                         ["@zstd//:zstd"])
         for name in (*self.app.MANIFEST_FILES, *self.app.MANIFEST_DIRS,
                      *self.app.MANIFEST_TOOL_FILES):
             self.assertTrue((self.app.REPO / name).exists(), name)
@@ -584,9 +577,9 @@ class ImageTest(unittest.TestCase):
         # One wrapper, so no function can forget the Volume: a container that
         # skipped the mount would compile into its own disk and keep nothing.
         _module, sdk = _load_app(with_sdk=True)
-        # 25: the WGMMA probe is one Function, because one binary carries both
+        # 24: the WGMMA probe is one Function, because one binary carries both
         # its row sets and `--rows` selects between them.
-        self.assertEqual(len(sdk.function_calls), 25)
+        self.assertEqual(len(sdk.function_calls), 24)
         for keywords in sdk.function_calls:
             volumes = keywords.get("volumes") or {}
             self.assertIn(self.app.CACHE_ROOT, volumes, keywords["name"])
@@ -1025,7 +1018,6 @@ class PipelineTest(_RemoteFixture):
         names = [keywords["name"] for keywords in self.sdk.function_calls]
         self.assertEqual(sorted(names), ["bench_attention_h100",
                                          "bench_attention_hopper_h100",
-                                         "bench_gemm_fp8_h100",
                                          "bench_gemm_h100",
                                          "bench_h100",
                                          "bench_wgmma_h100",
@@ -1740,8 +1732,8 @@ class WeightsTest(unittest.TestCase):
         # and `train` adds the stage cache.
         mounted = {call["name"]: call["volumes"]
                    for call in self.sdk.function_calls if "volumes" in call}
-        # 25, the count of Functions: the two WGMMA row sets share one job.
-        self.assertEqual(len(mounted), 25)
+        # 24, the count of Functions: the two WGMMA row sets share one job.
+        self.assertEqual(len(mounted), 24)
         for name, volumes in mounted.items():
             self.assertIn(self.app.CACHE_ROOT, volumes, name)
         with_runs = sorted(name for name, volumes in mounted.items()

@@ -1073,11 +1073,6 @@ def _kernel_name(name: str) -> str:
         parts = ["cuBLAS", layout.group(1) if layout else "",
                  tile.group(1) if tile else ""]
         return " ".join(part for part in parts if part)
-    if "cutlass" in text:
-        shape = re.search(r"(\d+x\d+_\d+x\d+|\d+x\d+_\d+)_([a-z]{2})_align\d",
-                          text)
-        if shape:
-            return f"cutlass {shape.group(1)} {shape.group(2)}"
     head = text.split("(")[0]
     head = head.replace("nanochat::kernels::", "").replace("<unnamed>::", "")
     return head if len(head) <= 48 else head[:45] + "..."

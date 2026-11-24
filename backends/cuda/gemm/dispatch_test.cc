@@ -20,8 +20,6 @@
 #include <string>
 #include <vector>
 
-#include "backends/cuda/gemm/cutlass_candidates.h"
-#include "backends/cuda/gemm/cutlass_rules.h"
 #include "backends/cuda/gemm/dispatch.h"
 #include "backends/cuda/gemm/gemm_shape.h"
 #include "backends/cuda/gemm/linear_shape.h"
@@ -30,43 +28,15 @@
 
 namespace {
 
-using nanochat::Fp8Format;
 using nanochat::GemmParams;
-using nanochat::kernels::CutlassCandidateFor;
-using nanochat::kernels::CutlassCandidateServesStore;
-using nanochat::kernels::CutlassGroupIsFree;
-using nanochat::kernels::CutlassRasterOrder;
-using nanochat::kernels::CutlassRasterOrderFromName;
-using nanochat::kernels::CutlassRasterOrderName;
-using nanochat::kernels::CutlassRefusal;
-using nanochat::kernels::CutlassRefusalName;
-using nanochat::kernels::CutlassScheduler;
-using nanochat::kernels::CutlassSchedulerFor;
-using nanochat::kernels::CutlassSchedulerFromEnv;
-using nanochat::kernels::CutlassTiles;
-using nanochat::kernels::Fp8ScaledFormSupported;
-using nanochat::kernels::GemmCandidateAt;
-using nanochat::kernels::GemmCandidateCount;
-using nanochat::kernels::GemmCandidateIndexFromName;
-using nanochat::kernels::GemmRoute;
 using nanochat::kernels::GemmRowCount;
 using nanochat::kernels::GemmRowGemm;
 using nanochat::kernels::GemmRowName;
-using nanochat::kernels::GemmRuleFor;
-using nanochat::kernels::GemmRuleRow;
 using nanochat::kernels::GemmTileMode;
 using nanochat::kernels::GemmTileModeFromEnv;
 using nanochat::kernels::GemmTileModeName;
 using nanochat::kernels::IsCallableGemm;
-using nanochat::kernels::IsCutlassCallable;
 using nanochat::kernels::IsWgmmaCallable;
-using nanochat::kernels::JudgeCutlass;
-using nanochat::kernels::JudgeScaledFp8;
-using nanochat::kernels::kCutlassMinOutputElements;
-using nanochat::kernels::kFp8BackwardTile;
-using nanochat::kernels::kFp8Tile;
-using nanochat::kernels::kGemmRuleCount;
-using nanochat::kernels::kGemmRules;
 using nanochat::kernels::ResolvedGemm;
 using nanochat::kernels::ResolveGemm;
 using nanochat::kernels::SameShape;
@@ -118,63 +88,6 @@ constexpr int kLinearRows = 16 * 1024;
 // and the `1280x5120` square is the `5120x1280` square. The Linear side holds
 // three calls of six layers, and the query projection shares its shape with the
 // attention output projection in all three. Thirteen rows and fifteen rows.
-// The decision table of `cutlass_rules.h` (docs/kernels.md Part 3 section 5.4
-// item 5).
-//
-// The table is written by `tools/gemm_rules.py` from a card run, so this gate
-// states the two things a written row must satisfy. A row must key a shape of
-// the closed list, because a row no call can match is a decision that never
-// applies. And a row must agree with itself: a promoted row names a candidate
-// of the registry, and every other route names none.
-//
-// The shipped table holds no row, so both checks are vacuous until a card run
-// writes one. The gate is here for that run.
-void CheckRuleTable() {
-  const char* kCase = "rule table";
-  for (int index = 0; index < kGemmRuleCount; ++index) {
-    const GemmRuleRow& rule = kGemmRules[index];
-    bool found = false;
-    for (int row = 0; row < GemmRowCount() && !found; ++row) {
-      const ResolvedGemm& gemm = GemmRowGemm(row);
-      found = rule.m == gemm.m && rule.n == gemm.n && rule.k == gemm.k &&
-              rule.batch_count == gemm.batch_count &&
-              rule.transpose_a == gemm.transpose_a &&
-              rule.transpose_b == gemm.transpose_b &&
-              rule.fp32_c == gemm.fp32_c;
-    }
-    Expect(found,
-           "rule " + std::to_string(index) + " keys a shape of the closed list",
-           kCase);
-    const bool promoted = rule.route == GemmRoute::kCandidate;
-    Expect(promoted == (rule.candidate >= 0),
-           "rule " + std::to_string(index) +
-               " names a candidate exactly when it promotes one",
-           kCase);
-    Expect(rule.candidate < GemmCandidateCount(),
-           "rule " + std::to_string(index) +
-               " names a candidate the registry holds",
-           kCase);
-    // The lookup answers the row the table states, and the seam's question is
-    // the same answer.
-    for (int row = 0; row < GemmRowCount(); ++row) {
-      const ResolvedGemm& gemm = GemmRowGemm(row);
-      if (rule.m != gemm.m || rule.n != gemm.n || rule.k != gemm.k ||
-          rule.batch_count != gemm.batch_count ||
-          rule.transpose_a != gemm.transpose_a ||
-          rule.transpose_b != gemm.transpose_b || rule.fp32_c != gemm.fp32_c) {
-        continue;
-      }
-      Expect(GemmRuleFor(gemm) == &rule,
-             "rule " + std::to_string(index) + " is the rule of its shape",
-             kCase);
-      Expect(CutlassCandidateFor(gemm) == rule.candidate,
-             "rule " + std::to_string(index) +
-                 " answers the seam's candidate question",
-             kCase);
-    }
-  }
-}
-
 void CheckTableShape() {
   const char* kCase = "table shape";
   Expect(GemmRowCount() == 28, "the closed list holds twenty-eight rows",
@@ -311,8 +224,6 @@ void CheckModeNames() {
          "the auto mode names itself", kCase);
   Expect(std::string(GemmTileModeName(GemmTileMode::kCublas)) == "cublas",
          "the cublas mode names itself", kCase);
-  Expect(std::string(GemmTileModeName(GemmTileMode::kCutlass)) == "cutlass",
-         "the cutlass mode names itself", kCase);
   Expect(std::string(GemmTileModeName(GemmTileMode::kWgmma)) == "wgmma",
          "the wgmma mode names itself", kCase);
 }
@@ -323,9 +234,6 @@ void CheckModeFromEnv() {
   Expect(GemmTileModeFromEnv() == GemmTileMode::kAuto, "unset is auto", kCase);
   setenv("NANOCHAT_GEMM_LIB", "cublas", 1);
   Expect(GemmTileModeFromEnv() == GemmTileMode::kCublas, "cublas is cublas",
-         kCase);
-  setenv("NANOCHAT_GEMM_LIB", "cutlass", 1);
-  Expect(GemmTileModeFromEnv() == GemmTileMode::kCutlass, "cutlass is cutlass",
          kCase);
   setenv("NANOCHAT_GEMM_LIB", "wgmma", 1);
   Expect(GemmTileModeFromEnv() == GemmTileMode::kWgmma, "wgmma is wgmma",
@@ -339,235 +247,6 @@ void CheckModeFromEnv() {
   unsetenv("NANOCHAT_GEMM_LIB");
 }
 
-// The Hopper mainloop's own rule. It is precision free and device free, so this
-// is the only gate it has off a card: `cutlass_bf16.cu` has no emulated leg.
-void CheckCutlassVerdict() {
-  const char* kCase = "cutlass verdict";
-  // Four aligned, distinct host addresses, so the pointer test is a test.
-  alignas(64) static char storage[256];
-  const void* a = storage;
-  const void* b = storage + 64;
-  void* c = storage + 128;
-
-  // A shape the sweep measured, resolved by the same rule `GemmImpl` applies.
-  GemmParams params;
-  params.m = 1280;
-  params.n = 5120;
-  params.k = 1280;
-  params.batch_count = 20;
-  params.transpose_a = false;
-  params.transpose_b = true;
-  const ResolvedGemm model = ResolveGemm(params, false);
-  Expect(JudgeCutlass(model, a, b, c) == CutlassRefusal::kNone,
-         "a model shape that meets every rule is taken", kCase);
-  Expect(IsCutlassCallable(model, a, b, c), "the same shape is callable",
-         kCase);
-
-  // Extent first: an empty product is refused before anything else is tested.
-  ResolvedGemm empty = model;
-  empty.k = 0;
-  Expect(JudgeCutlass(empty, a, b, c) == CutlassRefusal::kExtent,
-         "an empty extent is refused for its extent", kCase);
-
-  // Then size: the 5 by 12 group is 60 outputs, under one 64 by 64 tile.
-  GemmParams tiny;
-  tiny.m = 5;
-  tiny.n = 12;
-  tiny.k = 12;
-  tiny.batch_count = 10;
-  const ResolvedGemm small = ResolveGemm(tiny, false);
-  Expect(JudgeCutlass(small, a, b, c) == CutlassRefusal::kSize,
-         "the 5 by 12 group keeps cuBLAS", kCase);
-  Expect(static_cast<std::int64_t>(5) * 12 < kCutlassMinOutputElements,
-         "the group really is under the crossover", kCase);
-
-  // Then the stride. A bf16 row needs eight elements of the sixteen bytes, and
-  // an fp32 row needs four.
-  ResolvedGemm odd = model;
-  odd.lda = 1179;
-  Expect(JudgeCutlass(odd, a, b, c) == CutlassRefusal::kStride,
-         "an operand stride off the boundary is refused", kCase);
-  // 1284 elements is a whole number of fp32 sixteen-byte rows and not a whole
-  // number of bf16 ones, so it separates the two store alignments.
-  odd = model;
-  odd.ldc = 1284;
-  odd.stride_c = static_cast<std::int64_t>(1280) * 1284;
-  Expect(JudgeCutlass(odd, a, b, c) == CutlassRefusal::kStride,
-         "a bf16 store row off the boundary is refused", kCase);
-  ResolvedGemm fp32_odd = ResolveGemm(params, true);
-  fp32_odd.ldc = 1284;
-  fp32_odd.stride_c = static_cast<std::int64_t>(1280) * 1284;
-  Expect(JudgeCutlass(fp32_odd, a, b, c) == CutlassRefusal::kNone,
-         "four fp32 elements share the boundary where eight bf16 do", kCase);
-  odd = model;
-  odd.ldc = 1282;
-  odd.stride_c = static_cast<std::int64_t>(1280) * 1282;
-  Expect(JudgeCutlass(odd, a, b, c) == CutlassRefusal::kStride,
-         "a store row off both boundaries is refused", kCase);
-
-  // Then the pointer, which is a different refusal from the stride so a report
-  // can name it.
-  const void* misaligned = storage + 2;
-  Expect(JudgeCutlass(model, misaligned, b, c) == CutlassRefusal::kPointer,
-         "a pointer off the boundary is refused for its pointer", kCase);
-  Expect(JudgeCutlass(model, nullptr, b, c) == CutlassRefusal::kPointer,
-         "a missing operand is refused for its pointer", kCase);
-
-  // Batch strides only matter past one batch.
-  ResolvedGemm batched = model;
-  batched.stride_b = 3;
-  Expect(JudgeCutlass(batched, a, b, c) == CutlassRefusal::kStride,
-         "a batch stride off the boundary is refused", kCase);
-  batched.batch_count = 1;
-  Expect(JudgeCutlass(batched, a, b, c) == CutlassRefusal::kNone,
-         "a batch stride is not tested at one batch", kCase);
-
-  Expect(std::string(CutlassRefusalName(CutlassRefusal::kNone)) == "none",
-         "the taken verdict names itself", kCase);
-  Expect(std::string(CutlassRefusalName(CutlassRefusal::kPointer)) == "pointer",
-         "the pointer verdict names itself", kCase);
-}
-
-// The fp8 arm's own rule (docs/kernels.md Part 3 section 3). `cutlass_fp8.cu`
-// includes the vendor headers, so only an fp8 build compiles it and only a card
-// runs it; this verdict is the whole of the arm that a host can check.
-void CheckScaledFp8Verdict() {
-  const char* kCase = "fp8 verdict";
-  alignas(64) static char storage[256];
-  const void* a = storage;
-  const void* b = storage + 64;
-  void* c = storage + 128;
-
-  // A shape the sweep measured, held to one batch because the fp8 seam states
-  // no batch. The operands are K-major, which is the only pair the SM90 fp8
-  // GMMA has; `CallSupported` states that rule and this test states the rest.
-  GemmParams params;
-  params.m = 1280;
-  params.n = 5120;
-  params.k = 1280;
-  params.batch_count = 1;
-  params.transpose_a = false;
-  params.transpose_b = true;
-  const ResolvedGemm gemm = ResolveGemm(params, false);
-  Expect(JudgeScaledFp8(gemm, a, b, c) == CutlassRefusal::kNone,
-         "a dense aligned fp8 call is taken", kCase);
-
-  // The refusal order is the bf16 one, so a single table explains both arms.
-  ResolvedGemm empty = gemm;
-  empty.k = 0;
-  Expect(JudgeScaledFp8(empty, a, b, c) == CutlassRefusal::kExtent,
-         "an empty fp8 extent is refused for its extent", kCase);
-
-  GemmParams tiny;
-  tiny.m = 5;
-  tiny.n = 12;
-  tiny.k = 12;
-  const ResolvedGemm small = ResolveGemm(tiny, false);
-  Expect(JudgeScaledFp8(small, a, b, c) == CutlassRefusal::kSize,
-         "the 5 by 12 group stays off the fp8 arm", kCase);
-
-  // One fp8 element is one byte, so a row shares the sixteen-byte boundary
-  // every sixteen elements and not every eight. 1272 is a whole number of bf16
-  // rows and is not a whole number of fp8 ones, so it separates the two rules.
-  ResolvedGemm odd = gemm;
-  odd.lda = 1272;
-  Expect(JudgeCutlass(odd, a, b, c) == CutlassRefusal::kNone,
-         "1272 bf16 elements share the boundary", kCase);
-  Expect(JudgeScaledFp8(odd, a, b, c) == CutlassRefusal::kStride,
-         "1272 fp8 elements do not share it", kCase);
-
-  // The store keeps the call's own element, so the C alignment is the bf16
-  // rule on one call and the fp32 rule on a weight gradient.
-  odd = gemm;
-  odd.ldc = 1284;
-  odd.stride_c = static_cast<std::int64_t>(1280) * 1284;
-  Expect(JudgeScaledFp8(odd, a, b, c) == CutlassRefusal::kStride,
-         "a bf16 fp8 store row off the boundary is refused", kCase);
-  const ResolvedGemm fp32_gemm = ResolveGemm(params, true);
-  Expect(JudgeScaledFp8(fp32_gemm, a, b, c) == CutlassRefusal::kNone,
-         "four fp32 elements share the store boundary", kCase);
-
-  // A batch is an extent refusal here and not a stride one, because the fp8
-  // seam carries no batch stride at all.
-  ResolvedGemm batched = gemm;
-  batched.batch_count = 2;
-  Expect(JudgeScaledFp8(batched, a, b, c) == CutlassRefusal::kExtent,
-         "a batch is refused by the fp8 arm", kCase);
-
-  Expect(JudgeScaledFp8(gemm, storage + 2, b, c) == CutlassRefusal::kPointer,
-         "a pointer off the boundary is refused for its pointer", kCase);
-  Expect(JudgeScaledFp8(gemm, nullptr, b, c) == CutlassRefusal::kPointer,
-         "a missing fp8 operand is refused for its pointer", kCase);
-
-  // The tile is the probe's `balanced` row, at half the N of the bf16 `wide-n`
-  // row, because the fp8 accumulation path keeps two fp32 accumulators. The
-  // fp8 operand halves the staged bytes: 64 * (128 + 128) * 5 stages is
-  // 81920 B of the 227 KiB window.
-  Expect(kFp8Tile.tile_m == 128 && kFp8Tile.tile_n == 128 &&
-             kFp8Tile.tile_k == 64 && kFp8Tile.cluster_m == 2 &&
-             kFp8Tile.cluster_n == 1 && kFp8Tile.stages == 5,
-         "the fp8 tile is the one the probe measured", kCase);
-  Expect(kFp8Tile.tile_m >= 128,
-         "a tile narrower than 128 in M has no cooperative schedule", kCase);
-  const long long one_stage =
-      static_cast<long long>(kFp8Tile.tile_m + kFp8Tile.tile_n) *
-      kFp8Tile.tile_k;
-  const long long staged = one_stage * kFp8Tile.stages;
-  Expect(staged == 81920, "the fp8 pipeline stages 81920 B", kCase);
-  Expect(staged < 227LL * 1024,
-         "the fp8 pipeline leaves the epilogue its share", kCase);
-
-  // The three forms the seam issues, and the fourth that it does not. The pair
-  // names the form and the orientation follows, so a call that states one but
-  // not the other is refused and cublasLt keeps it. `CallSupported` states less
-  // than this table: the arm routes the K-major pair only, because the card
-  // faulted on its first backward row (docs/kernels.md Part 3 section 3).
-  Expect(
-      Fp8ScaledFormSupported(Fp8Format::kE4M3, Fp8Format::kE4M3, false, true),
-      "the forward form is one the seam states", kCase);
-  Expect(
-      Fp8ScaledFormSupported(Fp8Format::kE5M2, Fp8Format::kE4M3, false, false),
-      "the dgrad form is one the seam states", kCase);
-  Expect(
-      Fp8ScaledFormSupported(Fp8Format::kE5M2, Fp8Format::kE4M3, true, false),
-      "the wgrad form is one the seam states", kCase);
-  Expect(
-      !Fp8ScaledFormSupported(Fp8Format::kE4M3, Fp8Format::kE4M3, false, false),
-      "the pair without its orientation is refused", kCase);
-  Expect(
-      !Fp8ScaledFormSupported(Fp8Format::kE5M2, Fp8Format::kE4M3, false, true),
-      "a backward pair at the forward orientation is refused", kCase);
-  Expect(
-      !Fp8ScaledFormSupported(Fp8Format::kE5M2, Fp8Format::kE4M3, true, true),
-      "a form the seam never issues is refused", kCase);
-  Expect(
-      !Fp8ScaledFormSupported(Fp8Format::kE4M3, Fp8Format::kE5M2, false, true),
-      "the output gradient is the first operand", kCase);
-  Expect(
-      !Fp8ScaledFormSupported(Fp8Format::kE5M2, Fp8Format::kE5M2, false, false),
-      "a pair the seam never quantizes to is refused", kCase);
-
-  // The backward's tile is the probe's `deep-k` row, because the transposing
-  // collective the two backward forms need refuses a k slice of 64: it wants
-  // more than two multiply instructions, and 128 gives four. The fp8 operand
-  // halves the staged bytes: 128 * (128 + 128) * 2 stages is 65536 B.
-  Expect(kFp8BackwardTile.tile_m == 128 && kFp8BackwardTile.tile_n == 128 &&
-             kFp8BackwardTile.tile_k == 128 &&
-             kFp8BackwardTile.cluster_m == kFp8Tile.cluster_m &&
-             kFp8BackwardTile.cluster_n == kFp8Tile.cluster_n &&
-             kFp8BackwardTile.stages == 2,
-         "the fp8 backward tile is the probe's deep-k row", kCase);
-  Expect(kFp8BackwardTile.tile_k > 2 * 32,
-         "the backward slice holds more than two multiply instructions", kCase);
-  const long long backward_staged =
-      static_cast<long long>(kFp8BackwardTile.tile_m +
-                             kFp8BackwardTile.tile_n) *
-      kFp8BackwardTile.tile_k * kFp8BackwardTile.stages;
-  Expect(backward_staged == 65536, "the backward pipeline stages 65536 B",
-         kCase);
-}
-
-// The seam's default rules, which `ResolveGemm` and `GemmImpl` must share.
 void CheckResolve() {
   const char* kCase = "resolve";
   struct Case {
@@ -633,116 +312,6 @@ void CheckResolve() {
          kCase);
 }
 
-// The two launch arguments of the CUTLASS persistent scheduler, and the sweep
-// that reads them. The vendor default must be the shipped answer, or an unset
-// environment would change a shipped call.
-void CheckSchedulerChoice() {
-  const char* kCase = "the scheduler choice";
-  unsetenv("NANOCHAT_GEMM_SWIZZLE");
-  unsetenv("NANOCHAT_GEMM_RASTER");
-
-  Expect(CutlassRasterOrderName(CutlassRasterOrder::kHeuristic) ==
-             std::string("heuristic"),
-         "the heuristic order reads heuristic", kCase);
-  Expect(CutlassRasterOrderName(CutlassRasterOrder::kAlongM) ==
-             std::string("along-m"),
-         "the M order reads along-m", kCase);
-  Expect(CutlassRasterOrderName(CutlassRasterOrder::kAlongN) ==
-             std::string("along-n"),
-         "the N order reads along-n", kCase);
-  for (const auto order :
-       {CutlassRasterOrder::kHeuristic, CutlassRasterOrder::kAlongM,
-        CutlassRasterOrder::kAlongN}) {
-    Expect(CutlassRasterOrderFromName(CutlassRasterOrderName(order)) == order,
-           "an order name round trips", kCase);
-  }
-  Expect(CutlassRasterOrderFromName("no such order") ==
-             CutlassRasterOrder::kHeuristic,
-         "an unknown order is the heuristic", kCase);
-  Expect(CutlassRasterOrderFromName(nullptr) == CutlassRasterOrder::kHeuristic,
-         "a missing order is the heuristic", kCase);
-
-  // A shape whose tile counts are not a whole number of groups takes the vendor
-  // default, because a group would spend blocks that compute nothing.
-  CutlassTiles tiles;
-  tiles.m = 5;
-  tiles.n = 10;
-  CutlassScheduler choice = CutlassSchedulerFor(tiles);
-  Expect(choice.max_swizzle_size == 1 &&
-             choice.raster == CutlassRasterOrder::kHeuristic,
-         "tile counts that round take the vendor default", kCase);
-  Expect(!CutlassGroupIsFree(tiles), "5 by 10 tiles are not a group", kCase);
-  // The classifier's counts are 128 by 128, which is a whole number of groups.
-  // The sweep read 1.36 of that row's default cell there.
-  tiles.m = 128;
-  tiles.n = 128;
-  Expect(CutlassGroupIsFree(tiles), "128 by 128 tiles are a group", kCase);
-  choice = CutlassSchedulerFor(tiles);
-  Expect(choice.max_swizzle_size == 8 &&
-             choice.raster == CutlassRasterOrder::kHeuristic,
-         "a free group takes eight tiles and leaves the raster alone", kCase);
-  // One count off the multiple is enough to lose the group.
-  tiles.n = 120;
-  Expect(!CutlassGroupIsFree(tiles), "120 tiles are not a group", kCase);
-  // The vendor's own rule refuses a group below six tiles, so the rule does not
-  // ask for one.
-  tiles.m = 16;
-  tiles.n = 16;
-  Expect(CutlassGroupIsFree(tiles), "16 by 16 tiles are six or more", kCase);
-  tiles.m = 4;
-  Expect(!CutlassGroupIsFree(tiles), "four tiles take no group", kCase);
-  CutlassScheduler unused;
-  Expect(!CutlassSchedulerFromEnv(&unused), "unset states no value", kCase);
-  Expect(!CutlassSchedulerFromEnv(nullptr), "a missing output answers false",
-         kCase);
-
-  // A stated variable reaches the launch through the shape rule, which is how
-  // a card run sweeps one cell.
-  setenv("NANOCHAT_GEMM_SWIZZLE", "8", 1);
-  setenv("NANOCHAT_GEMM_RASTER", "along-n", 1);
-  choice = CutlassSchedulerFor(tiles);
-  Expect(choice.max_swizzle_size == 8 &&
-             choice.raster == CutlassRasterOrder::kAlongN,
-         "both variables reach the launch, and the sweep wins", kCase);
-
-  // A group below one is no group, so a stray value cannot change a decision.
-  setenv("NANOCHAT_GEMM_SWIZZLE", "0", 1);
-  choice = CutlassSchedulerFor(tiles);
-  Expect(choice.max_swizzle_size == 1, "a group of zero is no group", kCase);
-  setenv("NANOCHAT_GEMM_SWIZZLE", "", 1);
-  choice = CutlassSchedulerFor(tiles);
-  Expect(choice.max_swizzle_size == 1, "an empty value states nothing", kCase);
-
-  unsetenv("NANOCHAT_GEMM_SWIZZLE");
-  unsetenv("NANOCHAT_GEMM_RASTER");
-}
-
-// A candidate states the store it serves, and the verdict refuses a candidate
-// that does not. `narrow-n` answered `kErrorInternal` on every fp32 store on
-// the card, so the seam must not choose it for a weight gradient.
-void CheckStoreRule() {
-  const char* kCase = "the store rule";
-  const int narrow = GemmCandidateIndexFromName("narrow-n");
-  Expect(narrow >= 0, "the registry holds narrow-n", kCase);
-  Expect(!CutlassCandidateServesStore(narrow, /*fp32_c=*/true),
-         "narrow-n serves no fp32 store", kCase);
-  Expect(CutlassCandidateServesStore(narrow, /*fp32_c=*/false),
-         "narrow-n serves a bf16 store", kCase);
-  for (int index = 0; index < GemmCandidateCount(); ++index) {
-    if (index == narrow) continue;
-    Expect(CutlassCandidateServesStore(index, true),
-           std::string("candidate ") + GemmCandidateAt(index).name +
-               " serves the fp32 store",
-           kCase);
-  }
-  Expect(!CutlassCandidateServesStore(-1, false),
-         "an index outside the registry serves nothing", kCase);
-  Expect(!CutlassCandidateServesStore(GemmCandidateCount(), false),
-         "an index past the registry serves nothing", kCase);
-}
-
-}  // namespace
-
 // **No Linear row reaches cuBLAS in a shipped run.** `GemmImpl` asks the
 // warpgroup body first, and the shipped mode is `kAuto`, so a call the body's
 // judge accepts never reaches the library. The 15 Linear rows of the closed
@@ -770,6 +339,8 @@ void CheckTheBodyServesEveryLinearRow() {
   }
 }
 
+}  // namespace
+
 int main() {
   CheckTableShape();
   CheckTableMatchesTheCallSites();
@@ -777,11 +348,6 @@ int main() {
   CheckTheBodyServesEveryLinearRow();
   CheckModeNames();
   CheckModeFromEnv();
-  CheckCutlassVerdict();
-  CheckScaledFp8Verdict();
-  CheckRuleTable();
-  CheckSchedulerChoice();
-  CheckStoreRule();
   CheckResolve();
 
   if (g_failures != 0) {

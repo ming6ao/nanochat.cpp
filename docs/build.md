@@ -183,8 +183,8 @@ architecture and the precision of that device, compiles the device code for it,
 and then runs a suite under the profile the device names.
 `//backends/cuda:device_compile` carries the compile: it links the whole device
 backend, so every kernel is built for the declared card even on a host with no
-card. A bf16 device build reaches the hand GEMM's CUTLASS candidate, the
-heaviest object in the tree, so `--no-compile` runs the suites without it.
+card. A bf16 device build reaches the hand GEMM's warpgroup body, which compiles
+in about twenty seconds, so `--no-compile` no longer saves a long action.
 
 ## Resource bounds
 
@@ -240,38 +240,23 @@ shipped binary.
 |---|---|---|
 | the CUDA runtime and cuBLAS | linked library | none at build time, and the vendor runtime at run time |
 | the host compression library | linked library, host tools only | one link edge in the native parquet reader |
-| CUTLASS | headers only | no library and no symbol |
 
 The CPU build links the math library and the host thread runtime. Neither
 backend links cuDNN or a vendor collective: the native ring needs no vendor
 library.
 
-### CUTLASS is a build-time dependency
+### The vendor tree is not a dependency
 
-CUTLASS supplies the Hopper mainloop of the hand GEMM. It is headers and
-nothing else, so the build links no library and no shipped binary holds one
-CUTLASS symbol.
+This tree fetches one archive, the ZSTD source the native parquet reader
+compresses with. It also fetched the NVIDIA CUTLASS headers for the Hopper GEMM
+mainloop, and that arm left the tree in this revision (`docs/kernels.md` Part 3
+section 6): the fetch, the `MODULE.bazel` repository rule, and the `@cutlass`
+dependency are gone. A build therefore compiles no vendor header, and the
+heaviest device object is the hand warpgroup body at nineteen seconds.
 
-| Property | Value |
-|---|---|
-| Pin | commit `b2f249acd20392beeb16f5e5a31f4f1a4e38b3bd`, tag `v4.8.0-23`, `version.h` 4.8.1 |
-| Checksum | the SHA-256 of the archive, checked on every fetch |
-| Licence | BSD-3-Clause, copied into the fetched repository as `LICENSE.txt` |
-| Contents | `include/` only |
-| Override | `NANOCHAT_CUTLASS_PATH`, for a host with no network |
-
-The rule fetches the tree as an external repository and does not track it. That
-is a build decision with three effects. The lint pass never reads the vendor
-headers, and those headers break several of its rules on purpose. The format
-gate never reads them. A diff never holds them.
-
-The vendor headers also emit many warnings, and the compile gate builds with
-warnings as errors. A target that compiles against CUTLASS therefore states its
-own options and does not use the project CUDA options.
-
-A Hopper target names its own architecture. The rule that compiles a CUDA
+A Hopper target still names its own architecture. The rule that compiles a CUDA
 target takes an architecture list, and that value replaces the command-line
-default for that target alone. The mainloop needs the Hopper tensor-core
+default for that target alone. The warpgroup body needs the Hopper tensor-core
 architecture spelling, so its target states it and the tree's default build
 stays at the oldest supported architecture. No tracked configuration line
 changes, and no command line gains a flag.
@@ -478,6 +463,11 @@ happened. This is a record and not a reference: it holds the measurements that
 no other file holds.
 
 ### 2026-11-13 — the CUTLASS probe does not compile on this host, and the fix
+
+**Retired.** The probe and the vendor mainloop left the tree on 2026-11-23, so
+the commands below name targets that no longer exist. The record stays because
+the lesson is about one compiler process per body, and it is the reason the
+memory guard of `docs/sandbox.md` holds the values it holds.
 
 **Command.** `tools/nanochat build --jobs=1 //dev/cutlass/...`, three times, then
 `tools/nanochat build --jobs=1 //dev/cutlass:cutlass_probe`.

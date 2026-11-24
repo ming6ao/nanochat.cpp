@@ -1,14 +1,12 @@
-// The device gate of the two device mainloops.
+// The device gate of the warpgroup mainloop.
 //
 // `gemm_wgmma_emu_test` checks the warpgroup body against a host reference off
-// device. This one checks both mainloops against cuBLAS on a card, over the
-// same contract: the four operand layouts, a ragged shape with a k tail, a
-// batch above one, and the alpha and beta terms.
+// device. This one checks it against cuBLAS on a card, over the same contract:
+// the four operand layouts, a ragged shape with a k tail, a batch above one,
+// and the alpha and beta terms.
 //
-// Two runners run the same comparison. The warpgroup body of `gemm_wgmma.cu`
-// takes its class, and the Hopper mainloop of `cutlass_bf16.cu` takes its own
-// table, at shapes its alignment rule accepts. The runner is a template
-// parameter, so the two cannot drift apart in how they are measured.
+// The runner is a template parameter, so the bf16 and fp32 stores cannot drift
+// apart in how they are measured.
 //
 // cuBLAS is the reference and not a host loop, because both sides accumulate
 // bf16 products in fp32. The only difference is the accumulation order, so the
@@ -17,9 +15,8 @@
 // Each launcher is called directly and the cuBLAS reference is named through
 // `NANOCHAT_GEMM_LIB`, so a measurement never compares an arm with itself.
 //
-// A run needs a bf16 build, because both mainloops take bf16 operands. The
-// build compiles this source only then; an fp32 build runs the stand-in
-// `main`.
+// A run needs a bf16 build, because the mainloop takes bf16 operands. The build
+// compiles this source only then; an fp32 build runs the stand-in `main`.
 
 #include <cmath>
 #include <cstddef>
@@ -27,7 +24,6 @@
 #include <type_traits>
 #include <vector>
 
-#include "backends/cuda/gemm/cutlass_launch.h"
 #include "backends/cuda/gemm/gemm_shape.h"
 #include "backends/cuda/gemm/gemm_wgmma_launch.h"
 #include "nanochat/kernels.h"
@@ -45,11 +41,8 @@ using nanochat::kernels::Alloc;
 using nanochat::kernels::Free;
 using nanochat::kernels::Gemm;
 using nanochat::kernels::GemmWgrad;
-using nanochat::kernels::IsCutlassCallable;
 using nanochat::kernels::IsWgmmaCallable;
 using nanochat::kernels::JudgeWgmma;
-using nanochat::kernels::LaunchGemmCutlass;
-using nanochat::kernels::LaunchGemmCutlassToFp32;
 using nanochat::kernels::LaunchGemmWgmma;
 using nanochat::kernels::LaunchGemmWgmmaToFp32;
 using nanochat::kernels::Memcpy;
@@ -92,26 +85,6 @@ struct Case {
 // How one mainloop runs. `Count` says how many runs make, and `Run` makes one.
 // A runner that refuses a case returns false, which fails the test: a case in
 // these tables is a case the runner claims to serve.
-// The Hopper mainloop. It has no schedule to sweep, because its tile and its
-// stage count are compile-time facts of `cutlass_bf16.cu`, so one run covers
-// it. The case field `schedule` is ignored here and the run follows the sweep
-// above.
-struct HopperRunner {
-  static int Count() { return 1; }
-  static const char* Name() { return "cutlass"; }
-  template <typename COut>
-  static bool Run(const GemmParams& params, const ComputeType* a,
-                  const ComputeType* b, COut* c, int index) {
-    (void)index;
-    const ResolvedGemm gemm = ResolveGemm(params, std::is_same_v<COut, float>);
-    if (!IsCutlassCallable(gemm, a, b, c)) return false;
-    if constexpr (std::is_same_v<COut, float>) {
-      return LaunchGemmCutlassToFp32(gemm, a, b, static_cast<GradientType*>(c));
-    } else {
-      return LaunchGemmCutlass(gemm, a, b, c);
-    }
-  }
-};
 
 // The hand warpgroup tile (docs/kernels.md Part 3 section 4). One schedule and
 // no sweep: the body states one, so one run covers it. Its judge is asked
@@ -278,37 +251,6 @@ int main() {
   }
   std::printf("gemm gpu test: device %s, compute capability %d.%d\n",
               caps.device_name, caps.compute_major, caps.compute_minor);
-
-  // The Hopper mainloop over the same contract, at shapes its own rule accepts:
-  // every operand axis a multiple of eight, so every stride shares the
-  // sixteen-byte boundary the instruction reads through, and an output large
-  // enough to clear the crossover.
-  const Case kHopper[] = {
-      {"hopper plain 256x256x64", 256, 256, 64, 1, false, false, 1.0f, 0.0f,
-       false, -1},
-      {"hopper transpose B 256x192x64", 256, 192, 64, 1, false, true, 0.5f,
-       0.25f, false, -1},
-      {"hopper transpose A 192x256x64", 192, 256, 64, 1, true, false, 1.0f,
-       0.0f, false, -1},
-      {"hopper both 128x256x64", 128, 256, 64, 1, true, true, 1.0f, 0.5f, false,
-       -1},
-      {"hopper batch 256x128x64 of 3", 256, 128, 64, 3, false, false, 1.0f,
-       0.0f, false, -1},
-      // Past one tile on both extents and past one k slice, with a k tail.
-      {"hopper multi 300x400x200", 300, 400, 200, 1, false, true, 1.0f, 0.25f,
-       false, -1},
-  };
-  RunCases<ComputeType, HopperRunner>(kHopper,
-                                      sizeof(kHopper) / sizeof(kHopper[0]));
-
-  const Case kHopperWgrad[] = {
-      {"hopper wgrad 256x256x64", 256, 256, 64, 1, false, true, 1.0f, 0.0f,
-       true, -1},
-      {"hopper wgrad batch 192x256x64 of 2", 192, 256, 64, 2, true, false, 1.0f,
-       0.5f, true, -1},
-  };
-  RunCases<float, HopperRunner>(kHopperWgrad,
-                                sizeof(kHopperWgrad) / sizeof(kHopperWgrad[0]));
 
   // The hand warpgroup tile, over its three instantiations and both stores.
   // The body is compiled for `sm_90a` only, so a card below it reports the skip

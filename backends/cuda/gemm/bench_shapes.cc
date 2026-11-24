@@ -1,19 +1,18 @@
-// The measurement rows of the GEMM candidate sweep (docs/kernels.md section
-// 11.5).
+// The measurement rows of the GEMM sweep (docs/kernels.md Part 3 section 6).
 //
 // The 29 rows answer a question about a kernel and not about a model. The five
 // families measure the things a production sample cannot: the launch floor, the
 // work scaling, the aspect ratios, the batch, the ragged extents, and the four
 // operand forms. `align:offset` is the general path, whose pointer leaves the
-// sixteen-byte boundary that the CUTLASS candidates need.
+// sixteen-byte boundary the warpgroup body's copy engine needs.
 //
-// Only the closed list of `dispatch.cc` feeds the decision table of
-// `cutlass_rules.h`. These rows decide whether a candidate is fit to enter a
-// sweep, and they are the record a later tuning session reads.
+// Only the closed list of `dispatch.cc` describes a production shape. These
+// rows characterise the arms and never select one, and they are the record a
+// later tuning session reads.
 //
 // Every derived quantity is computed here from the row's own fields, so the
-// host test `bench_shapes_test.cc` checks the list against section 11.5's
-// arithmetic without a card.
+// host test `bench_shapes_test.cc` checks the list against the arithmetic
+// without a card.
 
 #include "backends/cuda/gemm/bench_shapes.h"
 

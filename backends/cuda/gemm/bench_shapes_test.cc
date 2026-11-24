@@ -221,7 +221,7 @@ void CheckDerived() {
   Check(BenchShapeTileCount(BenchShapeAt(15)) == 4 * 2 * 8,
         "the batch multiplies the tile count");
 
-  // The two rows whose form must break a rule of the CUTLASS candidates.
+  // The two rows whose form must break a rule of the warpgroup judge.
   const nanochat::kernels::ResolvedGemm ragged_lda = BenchShapeGemm(22);
   Check(ragged_lda.lda == ragged_lda.k + 1,
         "ragged:lda takes a leading dimension one element past the tight one");
@@ -290,13 +290,13 @@ void CheckPredicate() {
   Check(!CandidateMatches(0.04, 4.0), "a one percent error fails the check");
   Check(!CandidateMatches(4.0 * 0.04, 4.0),
         "a two percent error fails the check");
-  // A deliberately wrong candidate: the whole result scaled by 25 percent.
+  // A deliberately wrong result: the whole result scaled by 25 percent.
   const double want = 16.0;
   const double diff = want * 0.25 * 0.25;
   Check(!CandidateMatches(diff, want),
         "a result scaled by a quarter is rejected");
   Check(std::fabs(CandidateRelativeError(diff, want) - 0.25) < 1e-12,
-        "the reported error of the rejected candidate is the scale it moved");
+        "the reported error of the rejected result is the scale it moved");
   // A reference of zero norm admits only an exact result.
   Check(CandidateMatches(0.0, 0.0), "an exact zero passes a zero reference");
   Check(!CandidateMatches(1e-9, 0.0),
