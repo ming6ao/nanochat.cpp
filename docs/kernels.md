@@ -20,7 +20,7 @@ No frozen header changes, and the seam gains no entry point: `Gemm`,
 `GemmWgrad`, and `GemmScaledFp8` hold every signature these paths need.
 
 The warpgroup body is a measurement switch and not a build: `NANOCHAT_GEMM_LIB`
-names one arm for an A/B run, and an unset variable leaves the shipped answer.
+names the library arm for an A/B run, and an unset variable leaves the body.
 
 ### 4. The hand warpgroup mainloop
 

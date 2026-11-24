@@ -371,8 +371,8 @@ bool TryGemmWgmma(const GemmParams& params, const ComputeType* a,
                   const ComputeType* b, void* c, cudaDataType_t c_type) {
   if constexpr (!kComputeIsBf16) return false;
   const GemmTileMode mode = GemmTileModeFromEnv();
-  // A measurement names another arm, and the shipped answer is this one.
-  if (mode != GemmTileMode::kAuto && mode != GemmTileMode::kWgmma) return false;
+  // "cublas" names the other arm, and every other value is this one.
+  if (mode == GemmTileMode::kCublas) return false;
   const bool fp32_c = c_type == CUDA_R_32F;
   if (!fp32_c && c_type != kDataType) return false;
   const ResolvedGemm gemm = ResolveGemm(params, fp32_c);

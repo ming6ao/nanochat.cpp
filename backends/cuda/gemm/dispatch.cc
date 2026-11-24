@@ -9,8 +9,9 @@
 // A shipped run does not read the list at all: the warpgroup body's judge
 // answers a shipped call. The list is the row set the benchmark reports.
 //
-// Setting `NANOCHAT_GEMM_LIB` to "wgmma" or "cublas" overrides the
-// shipped answer for an A/B measurement and for nothing else.
+// Setting `NANOCHAT_GEMM_LIB` to "cublas" overrides the shipped answer for an
+// A/B measurement and for nothing else. An unset variable and "wgmma" are one
+// run.
 
 #include "backends/cuda/gemm/dispatch.h"
 
@@ -134,20 +135,17 @@ const char* GemmTileModeName(GemmTileMode mode) {
     case GemmTileMode::kCublas:
       return "cublas";
     case GemmTileMode::kWgmma:
-      return "wgmma";
-    case GemmTileMode::kAuto:
     default:
-      return "auto";
+      return "wgmma";
   }
 }
 
 GemmTileMode GemmTileModeFromEnv() {
   const char* value = std::getenv("NANOCHAT_GEMM_LIB");
-  if (value == nullptr) return GemmTileMode::kAuto;
+  if (value == nullptr) return GemmTileMode::kWgmma;
   const std::string name(value);
   if (name == "cublas") return GemmTileMode::kCublas;
-  if (name == "wgmma") return GemmTileMode::kWgmma;
-  return GemmTileMode::kAuto;
+  return GemmTileMode::kWgmma;
 }
 
 int GemmRowCount() { return static_cast<int>(Rows().size()); }

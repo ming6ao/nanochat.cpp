@@ -16,7 +16,7 @@
 //
 // `GemmTileMode` is the measurement switch. A process reads it from
 // `NANOCHAT_GEMM_LIB`, and a gate passes it in directly. The two arms are the
-// warpgroup body and cuBLAS.
+// warpgroup body and cuBLAS, and the body is the arm a shipped call takes.
 
 #include <string>
 
@@ -26,21 +26,20 @@ namespace nanochat {
 namespace kernels {
 
 enum class GemmTileMode {
-  // The shipped answer: the warpgroup body takes every call of its class, and
-  // cuBLAS takes every other call.
-  kAuto,
+  // The shipped answer: the hand warpgroup tile of `docs/kernels.md` Part 3
+  // section 4 takes every call its judge accepts, and cuBLAS takes every other
+  // call. This is also the arm the A/B measurement names, so an unset variable
+  // and `NANOCHAT_GEMM_LIB=wgmma` are one run.
+  kWgmma,
   // cuBLAS takes every call, for the other half of the same measurement.
   kCublas,
-  // The hand warpgroup tile of `docs/kernels.md` Part 3 section 4 takes every
-  // call its judge accepts, for its own A/B measurement against cuBLAS.
-  kWgmma,
 };
 
 // `mode` as a report or a log line spells it.
 const char* GemmTileModeName(GemmTileMode mode);
 
-// The mode `NANOCHAT_GEMM_LIB` names: "wgmma", "cublas", or "auto" for anything
-// else, including an unset variable.
+// The mode `NANOCHAT_GEMM_LIB` names. It reads "cublas" for the library arm,
+// and it gives the body for every other value, including an unset variable.
 GemmTileMode GemmTileModeFromEnv();
 
 // The rows of the closed list, in table order. One row per shape, each with the

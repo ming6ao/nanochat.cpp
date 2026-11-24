@@ -220,8 +220,6 @@ void CheckTableMatchesTheLinearCalls() {
 // The arm switch names itself, and one name per arm is the whole table.
 void CheckModeNames() {
   const char* kCase = "mode names";
-  Expect(std::string(GemmTileModeName(GemmTileMode::kAuto)) == "auto",
-         "the auto mode names itself", kCase);
   Expect(std::string(GemmTileModeName(GemmTileMode::kCublas)) == "cublas",
          "the cublas mode names itself", kCase);
   Expect(std::string(GemmTileModeName(GemmTileMode::kWgmma)) == "wgmma",
@@ -231,7 +229,8 @@ void CheckModeNames() {
 void CheckModeFromEnv() {
   const char* kCase = "mode from the environment";
   unsetenv("NANOCHAT_GEMM_LIB");
-  Expect(GemmTileModeFromEnv() == GemmTileMode::kAuto, "unset is auto", kCase);
+  Expect(GemmTileModeFromEnv() == GemmTileMode::kWgmma, "unset is wgmma",
+         kCase);
   setenv("NANOCHAT_GEMM_LIB", "cublas", 1);
   Expect(GemmTileModeFromEnv() == GemmTileMode::kCublas, "cublas is cublas",
          kCase);
@@ -239,11 +238,11 @@ void CheckModeFromEnv() {
   Expect(GemmTileModeFromEnv() == GemmTileMode::kWgmma, "wgmma is wgmma",
          kCase);
   setenv("NANOCHAT_GEMM_LIB", "hand", 1);
-  Expect(GemmTileModeFromEnv() == GemmTileMode::kAuto,
-         "a name the switch no longer holds is auto", kCase);
+  Expect(GemmTileModeFromEnv() == GemmTileMode::kWgmma,
+         "a name the switch no longer holds is the shipped arm", kCase);
   setenv("NANOCHAT_GEMM_LIB", "something else", 1);
-  Expect(GemmTileModeFromEnv() == GemmTileMode::kAuto,
-         "an unknown value is auto", kCase);
+  Expect(GemmTileModeFromEnv() == GemmTileMode::kWgmma,
+         "an unknown value is the shipped arm", kCase);
   unsetenv("NANOCHAT_GEMM_LIB");
 }
 
@@ -313,7 +312,7 @@ void CheckResolve() {
 }
 
 // **No Linear row reaches cuBLAS in a shipped run.** `GemmImpl` asks the
-// warpgroup body first, and the shipped mode is `kAuto`, so a call the body's
+// warpgroup body first, and the shipped mode is `kWgmma`, so a call the body's
 // judge accepts never reaches the library. The 15 Linear rows of the closed
 // list are the model's whole class, so this check states that none of them
 // falls through. It is the gate on the weight-gradient rows in particular: they

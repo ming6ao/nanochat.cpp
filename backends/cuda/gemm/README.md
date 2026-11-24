@@ -125,7 +125,8 @@ ragged column panel.
 **The card read.** The device gate passed every case on an H100 80GB HBM3. The
 sweep reads 0.279 to 0.986 of cuBLAS over the 15 served rows, at 0.136 to 0.803
 of the card peak, and the `gemm_wgmma` entry of `docs/baselines.json` holds the
-rows. Nothing is promoted: the arm runs only when `NANOCHAT_GEMM_LIB` names it.
+rows. The body is the shipped answer and not a promoted candidate: a shipped
+call of its class runs on it.
 
 **What the seam does with the reading.** A shipped call answers by class. `m` a
 whole number of the tile's rows, `k` a whole number of atoms, and a batch of one
@@ -137,9 +138,9 @@ Muon product reaches `MuonBatchedGemm` in its own family's file, so it is not
 one of the callers of either path.
 
 `NANOCHAT_GEMM_LIB` still names an arm for a measurement: `cublas` for the
-reference and `wgmma` for the body. A gate states its reference with `cublas`,
-because a gate that asked the seam for a reference would be asking the body to
-check itself.
+reference. An unset variable and `wgmma` are one run, because the body is the
+shipped answer. A gate states its reference with `cublas`, because a gate that
+asked the seam for a reference would be asking the body to check itself.
 
 **Four mechanisms bought that reading.** `RasterTile` walks the grid in groups
 of about one wave, so the resident blocks share operand panels through the
