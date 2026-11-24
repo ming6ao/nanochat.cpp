@@ -229,8 +229,14 @@ int DriveTheRealBackend(const std::string& profile_name) {
       scaled.format_b = nanochat::Fp8Format::kE4M3;
       scaled.scale_a = scale_x;
       scaled.scale_b = scale_w;
+      // The scaled fp8 tier is withdrawn, so a call that names no arm stops on
+      // the host (docs/kernels.md Part 3 section 4, and spec/versions.md). The
+      // arm is named here, as `src/hw_gate.cc` names it, so the call reaches
+      // cublasLt and the mock records that interposition.
+      setenv("NANOCHAT_GEMM_FP8", "cublas", 1);
       nanochat::kernels::GemmScaledFp8(nanochat::GemmMode::kForward, scaled, qx,
                                        qw, y);
+      unsetenv("NANOCHAT_GEMM_FP8");
       nanochat::kernels::Synchronize();
     }
     nanochat::kernels::Free(qx);
