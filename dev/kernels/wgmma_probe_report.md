@@ -222,7 +222,7 @@ Every command runs through the tree's entry point.
 ```bash
 # The emulator, on the CPU of this host. No card and no queue.
 tools/nanochat test //tools/cuda_sim/emu:gemm_wgmma_emu_test
-tools/nanochat simulate --device h100 --suite gemm --precision bf16
+tools/nanochat test --profile h100 --suite gemm --config=bf16
 tools/nanochat test //backends/cuda/gemm:all
 
 # The card, through the Modal H100 leg (tools/modal/app.py). `all` states both

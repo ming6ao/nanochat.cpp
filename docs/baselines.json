@@ -723,7 +723,7 @@
       },
       "promoted_measurement": {
         "protocol": "docs/performance.md Part 2, section 9",
-        "command": "tools/nanochat run train -- bazel-bin/src/train_main --train-parquet <train-parquet> --tokenizer <tokenizer.nctoken> --layers 4 --heads 4 --kv-heads 4 --hidden 512 --seq 512 --vocab <vocab> --window-pattern L --batch 2 --grad-accum 1 --num-iterations 10 --warmup-steps 1 --eval-every -1 --save-every -1 --checkpoint <checkpoint-dir>/model.ckpt --log <checkpoint-dir>/train.log",
+        "command": "tools/nanochat run train -- bazel-bin/src/nanochat_cli train --train-parquet <train-parquet> --tokenizer <tokenizer.nctoken> --layers 4 --heads 4 --kv-heads 4 --hidden 512 --seq 512 --vocab <vocab> --window-pattern L --batch 2 --grad-accum 1 --num-iterations 10 --warmup-steps 1 --eval-every -1 --save-every -1 --checkpoint <checkpoint-dir>/model.ckpt --log <checkpoint-dir>/train.log",
         "rule": "one warmup run, then the best mean tokens/s over steps 2 to 10 of three measured runs",
         "threads": 8,
         "warmup_runs": 1,
@@ -851,12 +851,12 @@
       "origin": "docs/baselines.json"
     },
     "gemm_bf16": {
-      "note": "The hand-written bf16 tensor-core GEMM of docs/kernels.md Part 3 and backends/cuda/gemm/README.md, over the closed shape list: the five Muon Polar Express groups of the twenty-layer profile and the Linear forward, dgrad, and wgrad shapes of the `big` profile at one micro-batch of sixteen sequences of 1024 tokens. Every row is one run of one binary: the shipped kernels::Gemm and GemmWgrad with NANOCHAT_GEMM_LIB at `cublas` and then at `hand`, the latter on the schedule the row owns, which is the schedule the four-schedule sweep chose for it. fraction_of_cublas is the cuBLAS time over the hand time, which is the quantity gate G4 asks to be at least 0.70; hand_mfu is the tile's rate over the card's bf16 peak. No row takes the hand path: every bit of the shape table is off, and cuBLAS serves every shape. The sweep itself, which measures each row on all five schedules, is section 6 of backends/cuda/gemm/README.md.",
+      "note": "**The hand tile is a retired arm.** It left the tree on 2026-11-23, so no build reproduces the hand column and the cuBLAS column is the citable number; this record states what the tile did while it was in the tree. The hand-written bf16 tensor-core GEMM of docs/kernels.md Part 3, over the closed shape list: the five Muon Polar Express groups of the twenty-layer profile and the Linear forward, dgrad, and wgrad shapes of the `big` profile at one micro-batch of sixteen sequences of 1024 tokens. Every row is one run of one binary: the shipped kernels::Gemm and GemmWgrad with NANOCHAT_GEMM_LIB at `cublas` and then at `hand`, the latter on the schedule the row owns, which is the schedule the four-schedule sweep chose for it. fraction_of_cublas is the cuBLAS time over the hand time, which is the quantity gate G4 asks to be at least 0.70; hand_mfu is the tile's rate over the card's bf16 peak. No row takes the hand path: every bit of the shape table is off, and cuBLAS serves every shape. The sweep itself, which measures each row on all five schedules, is section 6 of backends/cuda/gemm/README.md.",
       "device": "NVIDIA H100 80GB HBM3 (sm_90)",
       "validated_on": "NVIDIA H100 80GB HBM3 (sm_90)",
       "precision": "bf16",
       "measurement": "modal run tools/modal/app.py::card_job --name gemm_bench --argv '[\"--json\"]'",
-      "origin": "docs/kernels.md Part 3 section 5, backends/cuda/gemm/README.md section 3",
+      "origin": "the removed hand bf16 tile; docs/kernels.md Part 3",
       "rows": [
         {
           "name": "muon:5x12:A",
@@ -1142,7 +1142,7 @@
       ]
     },
     "gemm_bf16_phase1": {
-      "note": "The hand-written bf16 tensor-core GEMM of docs/kernels.md Part 3 after phase 1 step 1, over six rows of the closed shape list. The tile now drives the ldmatrix and mma.sync.aligned.m16n8k16 pair of backends/cuda/gemm/mma_bf16.cuh instead of the vendor wmma pair, which is mechanism 1 of section 4 of that part. Everything else is unchanged: the two-stage staged window, the warp tile, the shared epilogue scratch, and the shape table, whose every row is still inert. One run of one binary on an H100 80GB HBM3 at bf16, with NANOCHAT_GEMM_LIB at `cublas` and then at `hand`, the latter on the schedule the row owns. fraction_of_cublas is the cuBLAS time over the hand time and hand_mfu is the tile's rate over the card's declared bf16 peak. The wmma-era record of the same six rows is the gemm_bf16 entry, which this one supersedes for the shipped tile; the architect retires that entry at the next full sweep. The comparison against the wmma run is section 11 of backends/cuda/gemm/README.md.",
+      "note": "**The hand tile is a retired arm.** It left the tree on 2026-11-23, so no build reproduces the hand column and the cuBLAS column is the citable number; this record states what the tile did while it was in the tree. The hand-written bf16 tensor-core GEMM of docs/kernels.md Part 3 after phase 1 step 1, over six rows of the closed shape list. The tile now drives the ldmatrix and mma.sync.aligned.m16n8k16 pair of the hand tile's operand header instead of the vendor wmma pair, which is mechanism 1 of section 4 of that part. Everything else is unchanged: the two-stage staged window, the warp tile, the shared epilogue scratch, and the shape table, whose every row is still inert. One run of one binary on an H100 80GB HBM3 at bf16, with NANOCHAT_GEMM_LIB at `cublas` and then at `hand`, the latter on the schedule the row owns. fraction_of_cublas is the cuBLAS time over the hand time and hand_mfu is the tile's rate over the card's declared bf16 peak. The wmma-era record of the same six rows is the gemm_bf16 entry, which this one supersedes for the hand tile. Both entries are retired, and the comparison against the wmma run was section 11 of backends/cuda/gemm/README.md, which left with the tile.",
       "device": "NVIDIA H100 80GB HBM3 (sm_90)",
       "validated_on": "NVIDIA H100 80GB HBM3 (sm_90)",
       "precision": "bf16",

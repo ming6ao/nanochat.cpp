@@ -321,9 +321,9 @@ cc_library(
 # copy, and `setmaxnreg` are architecture conditional, and `rules_cuda` lets one
 # target name `archs` for itself, so the value below replaces the command line
 # for this target alone: no `.bazelrc` line moves and the default build stays at
-# the tree's own architecture. The CUTLASS candidates of
-# `backends/cuda/gemm/BUILD.bazel` are the precedent, and the tripwire in the
-# source refuses a device build that names another architecture.
+# the tree's own architecture. The warpgroup GEMM of `backends/cuda/gemm` is the
+# precedent, and the tripwire in the source refuses a device build that names
+# another architecture.
 #
 # The emulation engine maps the tiled copy and the warpgroup product for
 # addressing and not for a rate, so this tile has no off-device leg, its test
@@ -391,11 +391,11 @@ cuda_test(
         # routes to this kernel and not to the family.
         #
         # `:attention` reaches `//backends/cuda:gemm`, so this gate's build graph
-        # holds the CUTLASS candidates. That is the price of testing the
-        # dispatch and not only the kernel, and it makes the build heavy: on the
-        # eight-gigabyte workstation the CUTLASS compile at `sm_90a` is what the
-        # kernel out-of-memory killer takes first. The container has the memory,
-        # so the leg builds it in about ninety seconds.
+        # holds the warpgroup GEMM body at `sm_90a`. That is the price of testing
+        # the dispatch and not only the kernel, and it makes the build heavy: on
+        # the eight-gigabyte workstation the device compile is what the kernel
+        # out-of-memory killer takes first. The container has the memory, so the
+        # leg builds it in about ninety seconds.
         ":attention",
         ":attention_hopper",
         "//backends/cuda:device",

@@ -998,7 +998,7 @@ forward row, is unmet by both paths. Section 9.9 states why the absolute figure 
 the wrong question at this shape: a block of two key tiles states a floor and not
 a rate.
 
-**The H1 result.** `//dev/kernels:attention_wgmma_probe` measured these rows on
+**The H1 result.** `//dev/kernels:wgmma_bench --rows h1` measured these rows on
 the H100 leg, over a 128-key tile of 32 KiB against a resident query tile, with
 a four-stage window and the release of section 5. The staged rows name the copy
 path, because the two paths do not agree.

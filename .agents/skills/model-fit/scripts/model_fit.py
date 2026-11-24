@@ -654,7 +654,7 @@ def recommend(hw: Hardware, topo: Topology, precision: str = "fp32",
 
 
 def shape_flags(spec: ModelSpec) -> tuple[str, ...]:
-    """The ``train_main`` model flags for ``spec``.
+    """The ``train`` subcommand's model flags for ``spec``.
 
     Pass the ``track3`` preset first, so the value embeddings stay off and the
     optimizer and schedule come from the preset. These flags then override the

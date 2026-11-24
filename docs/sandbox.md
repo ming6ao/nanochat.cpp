@@ -451,35 +451,29 @@ _Absorbed from the former `gpu-queue-plan.md`. Its section numbers are
 unchanged, so a reference to a section of that document resolves to the same
 number here._
 
-The queue replaces the GPU lock in `tools/gpu.sh`.
-
-Stages Q1 to Q5 are in the tree. `python/nanochat_cpp/gpu_queue.py` holds the
+The queue is the device broker. `python/nanochat_cpp/gpu_queue.py` holds the
 store, the worker, and the client. `tools/nanochat gpuq` is the client
-interface. `tools/gpu.sh` is gone. Stage Q6 stays optional, and the systemd
-unit in section 8 is not shipped: the on-demand detached worker is the path
-that works on WSL2 and on a Kaggle Notebook.
+interface. The systemd unit in section 8 is not shipped: the on-demand detached
+worker is the path that works on WSL2 and on a Kaggle Notebook.
 
-This plan removes the GPU lock. It adds one process that owns the GPU and a
-queue for the jobs. An agent submits a job to the queue and reads the exit code
-and the logs. One worker runs the jobs in order.
+One process owns the GPU and a queue for the jobs. An agent submits a job to
+the queue and reads the exit code and the logs. One worker runs the jobs in
+order.
 
-### 1. Why the lock goes away
+### 1. Why one worker owns the device
 
-`tools/gpu.sh` takes an exclusive `flock` on
-`/tmp/nanochat-gpu-<devices>.lock`. The broker shell holds the lock for the run.
-A second job blocks on the lock with no status output.
+The queue replaced an advisory file lock on the device. The four defects of
+that lock are the reason for the design.
 
-The lock has four problems.
-
-1. The lock is advisory. A process that does not call the entry point ignores
+1. A lock is advisory. A process that does not call the entry point ignores
    it.
-2. An agent cannot see the order or the wait time. The only trace is
-   `/tmp/nanochat-gpu.log`.
+2. An agent cannot see the order or the wait time. A lock file records
+   neither.
 3. A short smoke test waits behind a long training run with no explanation.
-4. The lock file says nothing about the job. A crash leaves no record.
+4. A lock file says nothing about the job. A crash leaves no record.
 
 The queue fixes all four. The worker is the only runner, so it serializes by
-construction. No shared lock file is necessary.
+construction. No shared lock file exists.
 
 ### 2. Design summary
 
@@ -494,8 +488,8 @@ construction. No shared lock file is necessary.
   device.
 - The order is first-in, first-out. One job runs at a time.
 
-The lock disappears. The `nvidia-smi` gate stays as a pre-flight check. The
-gate is a check, not a lock, so it does not return.
+The `nvidia-smi` gate is a pre-flight check and not a lock, so it does not
+return.
 
 ### 3. Queue store
 

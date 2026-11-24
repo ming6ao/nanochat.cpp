@@ -11,7 +11,7 @@
 //
 // It holds no vendor header and no CUDA event. The device-event timer stays in
 // `backends/cuda/kernels/testing/bench_utils.h`, which includes this header and
-// adds `EventTimer`; the host-only `src/eval_bench.cc` includes this header and
+// adds `EventTimer`; the host-only `src/eval_bench_command.cc` includes it and
 // times with a steady clock. A host-only target therefore reports the same
 // document without linking the CUDA runtime.
 //

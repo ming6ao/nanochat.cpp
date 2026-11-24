@@ -250,9 +250,9 @@ library.
 This tree fetches one archive, the ZSTD source the native parquet reader
 compresses with. It also fetched the NVIDIA CUTLASS headers for the Hopper GEMM
 mainloop, and that arm left the tree in this revision (`docs/kernels.md` Part 3
-section 6): the fetch, the `MODULE.bazel` repository rule, and the `@cutlass`
-dependency are gone. A build therefore compiles no vendor header, and the
-heaviest device object is the hand warpgroup body at nineteen seconds.
+states the removal): the fetch, the `MODULE.bazel` repository rule, and the
+`@cutlass` dependency are gone. A build therefore compiles no vendor header, and
+the heaviest device object is the hand warpgroup body at nineteen seconds.
 
 A Hopper target still names its own architecture. The rule that compiles a CUDA
 target takes an architecture list, and that value replaces the command-line

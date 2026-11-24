@@ -621,7 +621,7 @@ The rules that keep the graph safe in this repository:
 | Stage | Launch | Scored metric | Correctness gate |
 |---|---|---|---|
 | `base` | `pipeline.stage_base`, `base_steps=50` | `step_ms`, `tokens/s`, MFU | loss trace and `grad_norm` within tolerance, `//tests:oracle_cuda_test` |
-| `sft` | `sft.run(num_iterations=50)` | `step_ms`, `tokens/s`, MFU | loss trace, `//src:sft_test` |
+| `sft` | `sft.run(num_iterations=50)` | `step_ms`, `tokens/s`, MFU | loss trace, `//tests:sft_parity_test` |
 | `rl` | `rl.run(steps=50)` | `rollout_ms`, `optim_ms`, `tokens/s`; MFU of the optimizer phase, named as such | mean reward and loss, `//tests:oracle_cuda_test` |
 | `eval` | `pipeline.stage_eval`, in process | `samples/s` and `tokens/s`. No MFU, because no training | `bpb_base` and `bpb_rl` within tolerance |
 
@@ -1078,7 +1078,7 @@ One writer per file. Coordinate before a change to a shared file. See
 
 Run these tests after every phase:
 
-- `tools/nanochat test //backends/cpu:cpu_kernels_test`
+- `tools/nanochat test //backends/cpu:kernels_test`
 - `tools/nanochat test //tests:oracle_test`
 - `tools/nanochat test //tests:train_parity_test`
 

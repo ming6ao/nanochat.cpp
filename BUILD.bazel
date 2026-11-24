@@ -53,9 +53,9 @@ config_setting(
 # packages add their label here. Kept in sync with `bazel test //...`.
 #
 # Evaluation additions ride the existing package suites rather than adding new
-# labels here: the sequence scorer lands as `//src:score_main` with its T0 unit
-# test `//src:eval_test`, the batched generator extends `//src:generate_main` and
-# `//src:generate_test`, and the parity fixtures land as
+# labels here: the sequence scorer is the `score` subcommand with its T0 unit
+# test `//src:eval_test`, the batched generator is the `generate` subcommand
+# with `//src:generate_test`, and the parity fixtures are
 # `//tests:score_parity_test` and `//tests:generate_parity_test`. All of those
 # are wired into `//src:all` and `//tests:all` by their owning packages, so they
 # are aggregated here without the root graph referencing a target that does not

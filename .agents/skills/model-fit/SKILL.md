@@ -82,7 +82,7 @@ best = model_fit.recommend(hw, topo, "fp32")
 flags = model_fit.shape_flags(model_fit.BEST_FIT_T4)
 ```
 
-`shape_flags` returns the `train_main` model flags for a spec. Pass the
+`shape_flags` returns the `train` subcommand's model flags for a spec. Pass the
 `track3` preset first, so the value embeddings stay off. The launch plan owns
 `--batch` and `--grad-accum`.
 

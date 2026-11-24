@@ -36,7 +36,7 @@ in an agent session slice. See ``docs/sandbox.md`` Part 2.
 
 The module imports only the Python standard library.
 
-    tools/nanochat run t0-cpu -- ./bazel-bin/train/train_main --config d8
+    tools/nanochat run t0-cpu -- ./bazel-bin/src/nanochat_cli train --preset track3
     python/nanochat_cpp/sandbox.py --profile=t0-cpu -- ./bench
 """
 

@@ -1,7 +1,7 @@
 """Two-card data-parallel launch for the Kaggle notebook.
 
 One :class:`DistributedPlan` holds the run. :func:`command_for` builds the
-``train_main`` argument list for one rank. :func:`launch` calls
+``nanochat_cli train`` argument list for one rank. :func:`launch` calls
 ``tools/nanochat dist``, which starts one process per card under one queue
 job, waits, and returns one :class:`RankResult` per rank.
 
@@ -69,7 +69,7 @@ class DistributedPlan:
     ``batch`` is the number of sequences in one micro-batch. One rank consumes
     ``batch * grad_accum`` sequences per step. The global batch is
     ``batch * grad_accum * world_size * seq_len`` tokens. ``flags`` carries
-    extra ``train_main`` flags and comes last, so it can override a preset
+    extra ``train`` flags and comes last, so it can override a preset
     field.
     """
 

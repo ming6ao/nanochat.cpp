@@ -353,8 +353,8 @@ Implementation: `include/nanochat/data.h`; `src/optim_state.h`; `src/optim.cc`;
   moments persist. The target is a persistent worker. The worker holds the
   model and the optimizer. It exchanges rollout and advantage messages with the
   bridge over pipes.
-- For correctness, the same step logic exists as a file-driven `rl_step` binary.
-  That binary consumes a fixture. It is the RL analog of the training-parity
+- For correctness, the same step logic exists as the file-driven `rl_step`
+  subcommand. It consumes a fixture. It is the RL analog of the training-parity
   harness, and it is the gate for the objective.
 - Every run goes through `tools/nanochat`, so the GPU queue and the resource
   sandbox apply ([sandbox.md](sandbox.md)).
@@ -509,7 +509,7 @@ protocol with the Python bridge. One step has seven parts.
    `BackwardWeighted`, then `Optimizer::Step`.
 7. The worker returns the loss and the gradient norm.
 
-A `rl_step` binary shares the step logic. It reads a fixture. It is the
+The `rl_step` subcommand shares the step logic. It reads a fixture. It is the
 correctness gate. The project trusts the worker only after
 `//tests:rl_parity_test` passes at tier T2.
 

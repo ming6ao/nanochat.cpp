@@ -148,8 +148,8 @@ struct CheckpointSaveOptions {
   // one leaves the defaults, which are the values the base training loop uses,
   // so the block is written either way and an older reader counts it as
   // trailing words (rule 1 of `nanochat/checkpoint_metadata.h`).
-  // `src/sft_main.cc` fills it from the settings the run resolved, so a second
-  // SFT run can warm-start from this file and inherit exactly them.
+  // `src/sft_command.cc` fills it from the settings the run resolved, so a
+  // second SFT run can warm-start from this file and inherit exactly them.
   Recipe recipe;
 };
 

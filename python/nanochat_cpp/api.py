@@ -818,7 +818,7 @@ def preset_optimizer_config(name: str) -> _core.OptimizerConfig:
     """The optimizer and scheduler fields of a named preset.
 
     The C library owns the values, so ``track3`` here equals
-    ``train_main --preset track3``. See docs/distributed.md section
+    ``nanochat_cli train --preset track3``. See docs/distributed.md section
     20.4.
     """
     library = _lib.load()

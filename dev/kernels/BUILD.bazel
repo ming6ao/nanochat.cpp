@@ -278,8 +278,8 @@ cuda_binary(
 # conditional, and `rules_cuda` lets one target name `archs` for itself, so the
 # value below replaces the command line for this target alone: no `.bazelrc`
 # line moves and the default build stays at the tree's own architecture
-# (docs/build.md, and the CUTLASS candidates of backends/cuda/gemm/BUILD.bazel
-# are the precedent). The tripwire in the source refuses a build that names any
+# (docs/build.md, and the warpgroup GEMM of backends/cuda/gemm is the precedent).
+# The tripwire in the source refuses a build that names any
 # other architecture, so no build command carries an arch flag.
 #
 # The emulation engine maps neither WGMMA nor a tensor copy, so there is no

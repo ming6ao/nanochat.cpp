@@ -114,8 +114,8 @@ if _command == 'oracle':
 
         Run it from anywhere; it locates the repository root from ``__file__``::
 
-            python3 tools/dump_training_fixtures.py oracle
-            python3 tools/dump_training_fixtures.py oracle --seed 1234 --steps 3 --out tests/data/debug_state.bin
+            python3 tools/dump_fixtures.py oracle
+            python3 tools/dump_fixtures.py oracle --seed 1234 --steps 3 --out tests/data/debug_state.bin
 
         The script forces the CPU and disables ``torch.compile`` so the output is
         deterministic and never touches the local GPU.
@@ -356,7 +356,7 @@ if _command == 'train':
         Generate a multi-step *training-parity* fixture,
         ``models/<name>/fixtures/train_parity.bin``.
 
-        This is the scaled-up cousin of ``tools/dump_training_fixtures.py oracle``. Where the oracle
+        This is the scaled-up cousin of ``tools/dump_fixtures.py oracle``. Where the oracle
         fixture records one forward/backward and a couple of optimizer steps, this
         fixture records a fixed *training trajectory* of ``N`` steps: the initial
         parameters, the exact token/target batch used at every step, and, after every
@@ -377,17 +377,17 @@ if _command == 'train':
         weights; pass ``--final-params`` to also record the final parameter tensors.
 
         Output is the same little-endian ``NANOORC1`` container the oracle fixture uses
-        (see ``tools/dump_training_fixtures.py oracle``), so the C++ side reuses
+        (see ``tools/dump_fixtures.py oracle``), so the C++ side reuses
         ``tests/oracle_fixture.h``.
 
         The fixture is generated on the CPU and deterministically, like the oracle.
         Run it from anywhere::
 
-            python3 tools/dump_training_fixtures.py train --out /tmp/train_parity.bin
+            python3 tools/dump_fixtures.py train --out /tmp/train_parity.bin
 
         For the production comparison against the measured ``d8_s512`` profile::
 
-            python3 tools/dump_training_fixtures.py train         --out /tmp/train_parity_d8_s512.bin         --layers 8 --heads 4 --kv-heads 4 --embd 512 --vocab 32768         --pad-to 32768 --seq 512 --batch 8 --steps 50 --window L         --adam-eps 1e-4 --final-params
+            python3 tools/dump_fixtures.py train         --out /tmp/train_parity_d8_s512.bin         --layers 8 --heads 4 --kv-heads 4 --embd 512 --vocab 32768         --pad-to 32768 --seq 512 --batch 8 --steps 50 --window L         --adam-eps 1e-4 --final-params
 
     """)
     from fixture_format import FixtureWriter
@@ -753,7 +753,7 @@ if _command == 'rl':
         Generate the reinforcement-learning parity fixture,
         ``models/<name>/fixtures/rl_parity.bin``.
 
-        This is the RL cousin of ``tools/dump_training_fixtures.py train``. It records the inputs
+        This is the RL cousin of ``tools/dump_fixtures.py train``. It records the inputs
         of one short RL run so the file-driven ``rl_step`` binary and
         ``//tests:rl_parity_test`` can replay it:
 
@@ -779,12 +779,12 @@ if _command == 'rl':
         requirement for this fixture.
 
         The container is the same little-endian ``NANOORC1`` format the oracle and
-        training fixtures use (see ``tools/dump_training_fixtures.py oracle``), so the C++ side reads it
+        training fixtures use (see ``tools/dump_fixtures.py oracle``), so the C++ side reads it
         with ``tests/oracle_fixture.h``.
 
         Run it from anywhere::
 
-            python3 tools/dump_training_fixtures.py rl --out tests/data/rl_parity.bin
+            python3 tools/dump_fixtures.py rl --out tests/data/rl_parity.bin
 
     """)
     from fixture_format import FixtureWriter
@@ -1116,8 +1116,8 @@ if _command == 'generate':
     __doc__ = textwrap.dedent("""\
         Generate the *generation-parity* fixture, ``models/<name>/fixtures/generate_parity.bin``.
 
-        This is the inference analogue of ``tools/dump_training_fixtures.py oracle`` (one forward/backward)
-        and ``tools/dump_training_fixtures.py train`` (a training trajectory). It records a fixed
+        This is the inference analogue of ``tools/dump_fixtures.py oracle`` (one forward/backward)
+        and ``tools/dump_fixtures.py train`` (a training trajectory). It records a fixed
         greedy-decoding trace from nanochat's PyTorch ``GPT``:
 
         * the architecture and generation hyperparameters,
@@ -1142,13 +1142,13 @@ if _command == 'generate':
         single-row loop ``GenerateBatch`` is built to reproduce.
 
         Output is the same little-endian ``NANOORC1`` container as the oracle and
-        training fixtures (see ``tools/dump_training_fixtures.py oracle``), so the C++ side reuses
+        training fixtures (see ``tools/dump_fixtures.py oracle``), so the C++ side reuses
         ``tests/oracle_fixture.h``.
 
         The fixture is generated on the CPU and deterministically. Run it from
         anywhere::
 
-            python3 tools/dump_model_fixtures.py generate --out tests/data/generate_parity.bin
+            python3 tools/dump_fixtures.py generate --out tests/data/generate_parity.bin
 
     """)
     from fixture_format import FixtureWriter
@@ -1371,7 +1371,7 @@ if _command == 'eval':
     __doc__ = textwrap.dedent("""\
         Generate the *score-parity* fixture, ``models/<name>/fixtures/core_eval.bin``.
 
-        This is the evaluation analogue of ``tools/dump_model_fixtures.py generate``. It
+        This is the evaluation analogue of ``tools/dump_fixtures.py generate``. It
         records a tiny, fully synthetic CORE-shaped scoring problem and the PyTorch
         reference result, so ``tests/score_parity_test.cc`` can drive ``score_main``
         without the network and without the real ``eval_bundle.zip``.
@@ -1403,7 +1403,7 @@ if _command == 'eval':
 
         Output is little-endian and deterministic, and the generation is CPU-only:
 
-            python3 tools/dump_model_fixtures.py eval --out tests/data/core_eval.bin
+            python3 tools/dump_fixtures.py eval --out tests/data/core_eval.bin
 
     """)
     from fixture_format import FixtureWriter
@@ -1820,7 +1820,7 @@ if _command == 'plan':
 
         The generation is CPU-only:
 
-            /path/to/reference/.venv/bin/python tools/dump_model_fixtures.py plan         --out tests/data/plan_fixture.bin
+            /path/to/reference/.venv/bin/python tools/dump_fixtures.py plan         --out tests/data/plan_fixture.bin
 
     """)
     import argparse
@@ -2084,8 +2084,8 @@ if _command == 'tokenizer':
 
         Run it from the repository root::
 
-            python3 tools/dump_data_fixtures.py tokenizer
-            python3 tools/dump_data_fixtures.py tokenizer --vocab-size 512 --out /tmp/f.bin
+            python3 tools/dump_fixtures.py tokenizer
+            python3 tools/dump_fixtures.py tokenizer --vocab-size 512 --out /tmp/f.bin
 
         The script needs ``rustbpe``, ``tiktoken``, and ``regex``. It never imports
         ``torch`` and never touches the GPU.
@@ -2527,14 +2527,14 @@ if _command == 'loader':
         torch.
 
             # 1. Dump the fixed document corpus for the trainer.
-            python tools/dump_data_fixtures.py loader --dump-docs /tmp/loader_docs.txt
+            python tools/dump_fixtures.py loader --dump-docs /tmp/loader_docs.txt
 
             # 2. Build the NCTOKEN1 artifact with the native trainer.
             tools/nanochat run t0-cpu -- <tok_train_main> --text /tmp/loader_docs.txt \
                 --vocab-size 512 --out tests/data/loader_tokenizer.nctoken
 
             # 3. Write the fixture with the reference venv.
-            /home/egrader/repos/nanochat/.venv/bin/python tools/dump_data_fixtures.py loader \
+            /home/egrader/repos/nanochat/.venv/bin/python tools/dump_fixtures.py loader \
                 --tokenizer tests/data/loader_tokenizer.nctoken \
                 --out tests/data/loader_parity.bin
 
@@ -2689,7 +2689,7 @@ if _command == 'chat':
 
         The generation needs the reference package and ``tiktoken`` only:
 
-            /path/to/reference/.venv/bin/python tools/dump_data_fixtures.py chat         --out tests/data/chat_fixture.bin
+            /path/to/reference/.venv/bin/python tools/dump_fixtures.py chat         --out tests/data/chat_fixture.bin
 
     """)
     import argparse
@@ -2834,7 +2834,7 @@ if _command == 'api':
         Run the generator from the repository root::
 
             tools/nanochat build //src:nanochat_cli
-            python3 tools/dump_runtime_fixtures.py api --out tests/data/api_fixture.bin
+            python3 tools/dump_fixtures.py api --out tests/data/api_fixture.bin
 
         Read the file with ``nanochat_cpp.eval_fixture.read`` and index the records by
         name. Do not call ``records_to_fixture``: the ``api/`` records are not the

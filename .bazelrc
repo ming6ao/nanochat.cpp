@@ -38,8 +38,8 @@ build --@rules_cuda//cuda:archs=sm_75
 build --define=precision=fp32
 build:bf16 --define=precision=bf16
 # The fp8 tier computes in bf16 and quantizes the eligible matmuls
-# (docs/fp8-training.md section 3.3). Put it after a device config so the
-# later `--define` wins: `--config=hopper --config=fp8`.
+# (docs/precision.md Part 1, sections 3 and 6). Put it after a device config so
+# the later `--define` wins: `--config=hopper --config=fp8`.
 build:fp8 --define=precision=fp8
 
 # --- Backend ----------------------------------------------------------------
@@ -72,11 +72,11 @@ build --define=collective=native
 #       --test_env=NANOCHAT_SIM_PROFILE=h100
 #
 # The profile is a run-time name, not a config: the device declaration in
-# backends/*/caps.json holds the row, and `tools/nanochat simulate` passes the
-# variable. `sim` applies to the reference backend alone, because the override
-# lives in `backends/cpu/`: a CUDA build links the card, so the define reaches
-# no target and the flag changes nothing. Device code runs under the emulator
-# (tools/cuda_sim) instead.
+# backends/*/caps.json holds the row, and `tools/nanochat test --profile` passes
+# the variable. `sim` applies to the reference backend alone, because the
+# override lives in `backends/cpu/`: a CUDA build links the card, so the define
+# reaches no target and the flag changes nothing. Device code runs under the
+# emulator (tools/cuda_sim) instead.
 build:sim --define=simulator=1
 
 # --- Host targets -----------------------------------------------------------
@@ -133,9 +133,10 @@ test --test_env=NANOCHAT_GPU_DEVICES
 # See docs/host-portability.md.
 test --test_env=LD_LIBRARY_PATH
 # The simulator profile name reaches the test process (docs/simulator.md
-# section 10). `tools/nanochat simulate` sets it per invocation through
-# `--test_env=NANOCHAT_SIM_PROFILE=<name>`; forwarding it here means a manual
-# `tools/nanochat test --config=sim <target>` picks up the caller's profile.
+# section 10). `tools/nanochat test --profile <name>` sets it per invocation
+# through `--test_env=NANOCHAT_SIM_PROFILE=<name>`; forwarding it here means a
+# manual `tools/nanochat test --config=sim <target>` picks up the caller's
+# profile.
 test --test_env=NANOCHAT_SIM_PROFILE
 
 # --- Host-local overrides ---------------------------------------------------

@@ -564,9 +564,9 @@ const char* nanochat_checkpoint_metadata_config_json(
     const nanochat_checkpoint_metadata* meta);
 
 // Fills `out` with a named preset of the optimizer and scheduler
-// hyperparameters, so a client gets the same values as the `train_main`
-// `--preset` flag without copying them. `name` is `track3` today. A null
-// `out`, a null `name`, or an unknown name is an error. See
+// hyperparameters, so a client gets the same values as the `train`
+// subcommand's `--preset` flag without copying them. `name` is `track3`
+// today. A null `out`, a null `name`, or an unknown name is an error. See
 // docs/distributed.md Part 3, section 20.4.
 nanochat_status nanochat_optim_config_preset(const char* name,
                                              nanochat_optim_config* out);

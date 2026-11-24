@@ -39,9 +39,7 @@ NANOCHAT_COPTS = [
 #
 # The deprecation warning for the legacy cuBLAS enums that `gemm.cu` still names
 # is the one exception: the interposer reports those enums directly, so the
-# warning carries no information here. A target that compiles against the
-# CUTLASS headers states its own `copts` instead of using this list, because
-# those headers emit thousands of warnings of their own.
+# warning carries no information here.
 #
 # `20012` is the redundancy notice of a `__host__ __device__` annotation on a
 # function that is defaulted on its first declaration. `include/nanochat/tensor.h`

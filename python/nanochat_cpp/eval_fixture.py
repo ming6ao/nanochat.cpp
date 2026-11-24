@@ -1,8 +1,9 @@
 """Evaluation fixture wire format for ``ScoreBatch`` (docs/eval.md section 3.2).
 
 This module is the single source of truth for the byte layout of the
-evaluation fixtures that the Python bridge writes, that the C++ ``score_main``
-binary reads and writes, and that the committed parity dumper mirrors. Every
+evaluation fixtures that the Python bridge writes, that the C++
+``nanochat_cli score`` subcommand reads and writes, and that the committed parity
+dumper mirrors. Every
 import here is stdlib-only, so the bridge self-test can round-trip a fixture
 without importing torch, numpy, or the reference package.
 

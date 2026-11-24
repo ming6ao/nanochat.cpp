@@ -132,8 +132,9 @@ measurement or a gate, and the rule states it otherwise.
 Sixteen blocks a tile and one sixteen-byte request a lane read the pass at 3.27
 and 2.60 TB/s on the two rows that split. Four blocks a tile and a scalar a lane
 read it at 593 GB/s, which held 41 percent of `linear:wgrad:kv`. The trace and
-the two changes are in [../../docs/kernels.md](../../docs/kernels.md) Part 3
-section 6.2, and `gemm_profile` is the card job that measured them.
+the two changes are in
+[../../../docs/kernels.md](../../../docs/kernels.md) Part 3 section 6.2, and
+`gemm_profile` is the card job that measured them.
 ## 3. The gates
 
 | Gate | Command |

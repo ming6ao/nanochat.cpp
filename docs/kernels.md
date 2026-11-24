@@ -419,28 +419,28 @@ next session starts where this one stopped.
    outside the class. Removing it means serving the decode and evaluation shapes
    too, which is a body of its own and not a condition.
 
-**What step 6 changes around the body.** The shape list is one function, and the
+**What step 6 changed around the body.** The shape list is one function, and the
 function is the only answer the seam gives. A new shape is added by one
 condition and a rebuild.
 
+The judge, the three instantiations, the host stop, the `src/ops.cc` calls, and
+the fp8 refusal landed. The vendor arm landed with them: `dispatch.{h,cc}` lost
+its routing table and its switch, `backends/cuda/gemm/BUILD.bazel` lost the
+vendor targets, `third_party/cutlass.bzl` and the `@cutlass` repository left
+`MODULE.bazel`, and `tools/gemm_rules.py` and `tools/gemm_spill_gate.py` retired
+with the registry.
+
+Two rows still owe their change.
+
 | File | Change | Owner |
 |---|---|---|
-| `backends/cuda/gemm/gemm_shape.h` | The judge states the eight conditions, with `kForm`, `kBatch`, `kTile`, `kStride`, `kPointer`, and `kDevice` as its refusal names | Kernel agent |
-| `backends/cuda/gemm/gemm_wgmma.cu` | The three instantiations and the host stop | Kernel agent |
-| `backends/cuda/gemm/dispatch.{h,cc}` | The routing table and the vendor arm's switch go | Kernel agent |
-| `backends/cuda/gemm/README.md` | The arm, its eight conditions, and its refusal names | Kernel agent |
-| `backends/cuda/gemm/BUILD.bazel` | The vendor targets and the `@cutlass` dependency go | Kernel agent |
-| `third_party/cutlass.bzl`, `MODULE.bazel` | The fetch and its `use_repo` go | Architect |
-| `tools/gemm_rules.py` and `tools/gemm_spill_gate.py`, and their tests | Retired with the registry | Kernel agent |
-| `src/ops.cc` | The Muon product leaves the GEMM seam, and the three fp8 calls take the refusal. Every linear call is unchanged | Workflow |
-| `src/hw_gate.cc` | The fp8 probe takes the refusal | Harness |
 | `backends/cuda/caps.json`, [../spec/versions.md](../spec/versions.md) | The T4 leaves the device list, and the fp32 and fp8 tiers retire with their devices and arms | Runtime, architect |
 | `tools/modal/app.py` | The two fp32 card jobs retire with the device | Python surface |
 
-The Muon and fp8 rows are prerequisites and not conveniences. A profile that
-still issues either call through this seam stops on the host until its own kernel
-lands or the tier is withdrawn. That stop is the point: it costs no GPU time, and
-it names one shape.
+The Muon product and the fp8 refusal were prerequisites and not conveniences. A
+profile that still issues either call through this seam stops on the host until
+its own kernel lands or the tier is withdrawn. That stop is the point: it costs
+no GPU time, and it names one shape.
 
 **What step 4 must change.** Three lines, and each one is a contract of the
 emulation and not a preference:

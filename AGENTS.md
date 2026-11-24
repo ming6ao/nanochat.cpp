@@ -38,7 +38,7 @@ happen through the integrator.
 | **Kernel agents** (one per family) | `backends/cuda/kernels/<family>.cu` + `<family>_test.cc` + `<family>_benchmark.cc` in the same directory | frozen `kernels.h` |
 | **Kernel agents** (shared) | `backends/cuda/kernels/testing/**` (host test scaffolding), `dev/kernels/**` (unpromoted prototypes) | — |
 | **Kernel agents** (the hand GEMM) | `backends/cuda/gemm/**` and `backends/cuda/gemm.cu` | frozen `kernels.h`, frozen `tensor.h` |
-| **Collective** | `backends/cuda/collective/**`, `dev/collective/**` | frozen `kernels.h`, `src/rendezvous.h` |
+| **Collective** | `backends/cuda/collective/**` | frozen `kernels.h`, `src/rendezvous.h` |
 | **Workflow** | `src/ops.cc`, `src/model.cc`, `src/generate.cc` (the rollout seed mix), and the private headers those units own: `src/model_factory.{h,cc}`, `src/inference_view.h`, `src/kernel_params_check.h`, `src/fp8_policy.h` | `kernels.h`, CPU backend |
 | **Optimizer** | `src/optim.cc` | `kernels.h` |
 | **Harness** | `src/cli.{h,cc}`, `src/command.h`, `src/commands.cc`, `src/nanochat_cli.cc`, `src/*_command.cc`, `src/plan_main.cc`, `src/train.cc`, `src/data.cc`, `src/eval.cc`, `src/performance_model.cc`, `src/device_profile.cc`, `include/nanochat/{data,scheduler,logger,mfu}.h` | Model API |
@@ -46,7 +46,7 @@ happen through the integrator.
 | **Data pipeline** | `src/tokenizer/**`, `src/parquet/**`, `include/nanochat/{tokenizer,bpe_trainer}.h` | frozen `data.h` |
 | **Notebooks** | `notebooks/**`, `tools/kaggle/**` | `docs/host-portability.md` |
 | **Examples** | `examples/**`, one package per directory: `examples/hello_world/**` (inference) and `examples/checkpoint_roundtrip/**` (the container) | public `include/nanochat/**` and `//src:model`; no vendor header, no `backends/` include (`docs/examples.md`) |
-| **Simulator** | `tools/cuda_sim/**` (the API interposer, the emulation engine, the collective mock, `cuda_sim.map`, `check_symbols.py`) | `docs/simulator.md`, frozen `tensor.h` |
+| **Simulator** | `tools/cuda_sim/**` (the API interposer, the emulation engine, `cuda_sim.map`, `check_symbols.py`) | `docs/simulator.md`, frozen `tensor.h` |
 | **Build** | `MODULE.bazel`, `.bazelrc`, `BUILD.bazel` (setup only) | Architect |
 
 The one-job chain of [docs/post-training.md](docs/post-training.md) adds no

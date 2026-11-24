@@ -468,8 +468,8 @@ __device__ __forceinline__ bool TileFullyVisible(const AttentionParams& params,
 //
 // The four maps are the two panels of the key tensor and the two of the value
 // tensor, each a rank-four map over `(head width, key, kv head, batch)` in the
-// swizzled form. They are built per call, as the CUTLASS arm of the GEMM builds
-// its own, so a pointer that moves between layers needs no cache.
+// swizzled form. They are built per call, as the warpgroup GEMM builds its own,
+// so a pointer that moves between layers needs no cache.
 __global__ __launch_bounds__(kThreads, 1) void HopperForwardKernel(
     const AttentionParams params, const CudaBf16* __restrict__ q,
     const __grid_constant__ CUtensorMap key_low,

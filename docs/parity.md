@@ -35,7 +35,7 @@ Status values:
 | E4 | `equivalent` | evaluation | CORE and chat scoring use the C++ forward with reference task logic |
 | E5 | `out-of-scope` | evaluation | no distributed evaluation |
 | P1 | `open` | post-training | calculator tool absent in the MVP; the model samples its own python blocks |
-| P2 | `open` | post-training | file-driven `rl_step` makes the rollouts lag one optimizer step |
+| P2 | `open` | post-training | the file-driven `rl_step` subcommand makes the rollouts lag one optimizer step |
 | P3 | `equivalent` | post-training | SFT starts from a converted reference base checkpoint |
 | P4 | `closed` | post-training | SFT data: the render ids, the mask, the mixture order, and the packed rows match the reference |
 | P5 | `equivalent` | post-training | SFT arithmetic: the loss, gradient, and optimizer trajectory match on the CPU backend, in the floating-point-order sense |
@@ -229,10 +229,10 @@ blocks, and sends the forced tokens back.
 
 **Status:** `open`. The reference `scripts/chat_rl.py` generates a rollout with
 the current weights, computes the reward, and steps the optimizer in one
-process. The nanochat.cpp correctness gate is a file-driven `rl_step` binary
-that consumes a fixture. The binary reads a recorded rollout and a recorded
-advantage, so the rollout lags the optimizer by one step. The persistent worker
-removes the lag.
+process. The nanochat.cpp correctness gate is the file-driven `rl_step`
+subcommand, which consumes a fixture. The run reads a recorded rollout and a
+recorded advantage, so the rollout lags the optimizer by one step. The
+persistent worker removes the lag.
 
 **Impact:** the RL trajectory can differ from the reference. The policy that
 produced the rollout is one step behind the policy that takes the update.

@@ -17,10 +17,10 @@ anchors name the file and the line.
 |---|---|---|---|---|
 | Contract headers | `include/nanochat/{tensor,kernels,config,model,model_spec,plan,capi}.h` | 2,289 | 31 seam symbols, 1 model factory, 68 C functions | Architect |
 | CPU backend | `backends/cpu/kernels.cc` | 1,839 | 31 seam symbols + 2 mesh symbols | Runtime |
-| CUDA backend | `backends/cuda/{device,gemm,row_reduce,span_reduce,nccl_sync}.cu`, `kernels/*.cu` (11 families), `collective/` | — | the same 30 + 2, plus 1 grad-sync factory | Kernel agents |
+| CUDA backend | `backends/cuda/{device,gemm,row_reduce,span_reduce}.cu`, `kernels/*.cu`, `collective/` | — | the same 30 + 2, plus 1 grad-sync factory | Kernel agents |
 | Capability data | `backends/{cpu,cuda}/caps.json`, `src/device_profile.cc`, `src/capability_names.*`, `backends/*/caps_names.*` | — | `FindDeviceProfile`, `CapsFromProfile`, `DeclaredFeatureMask` | Runtime |
 | Engine | `src/model.cc` 1,381, `src/ops.cc` 1,568, `src/generate.cc` 666, `src/optim.cc` 839, `src/model_impl.h`, `src/workspace.h` | 4,454 | 2 `Model::Create`, 12 virtuals, 7 free functions, 23 `ops::` functions | Workflow, Optimizer |
-| Harness | `src/train.cc` 1,248, `src/data.cc`, `src/eval.cc`, `src/cli.h` 129, 10 `*_main.cc` | — | `TrainLoop`, `Checkpointer`, `EvaluatePackedRows`, 139 flag branches | Harness |
+| Harness | `src/train.cc` 1,248, `src/data.cc`, `src/eval.cc`, `src/cli.h` 129, `src/nanochat_cli.cc`, `src/commands.cc`, 9 `*_command.cc` | — | `TrainLoop`, `Checkpointer`, `EvaluatePackedRows`, 139 flag branches | Harness |
 | C ABI | `include/nanochat/capi.h` 633, `bindings/nanochat_capi.cc` 1,647 | 2,280 | 68 functions, 25 struct typedefs, 3 enum typedefs | Python surface |
 | Python surface | `python/nanochat_cpp/` (28 submodules), `python/tests/` | — | 45 exported names, 2 doors (in-process and process) | Python surface |
 | Data and model definition | `include/nanochat/{data,dataloader,tokenizer,scheduler,mesh}.h`, `src/tokenizer/`, `src/parquet/`, `src/model_spec.cc`, `models/*/spec.json`, `spec/*.md` | — | 2 `DocumentSource` virtuals, 8 `Tokenizer` virtuals, 6 spec functions | Data pipeline, Contract |
@@ -85,8 +85,8 @@ A device backend implements 34 symbols: the 31 seam functions,
 `EnumerateDevices` and `SelectDevice` from `mesh.h`, and `CreateGradientSync`
 from `distributed.h`. The CPU backend implements 33, because it takes
 `CreateGradientSync` from `src/distributed.cc:141`. CUDA overrides that factory
-in `backends/cuda/nccl_sync.cu:144`. There is no partial backend. A missing
-symbol fails the link.
+in `backends/cuda/collective/native_sync.cu:270`. There is no partial backend. A
+missing symbol fails the link.
 
 The dispatch path is direct. `src/ops.cc` calls `kernels::RmsNormForward`. That
 symbol resolves to `backends/cuda/kernels/rms_norm.cu:123`. The host wrapper
@@ -161,7 +161,7 @@ exists ten times. `MakeParquetFactory` is byte-identical in three files.
 Defaults and parse strictness differ between binaries for the same flag.
 
 The training step appears three times: `Model::TrainStep`, `TrainLoop::Run`,
-and the hand-written loop in `src/sft_main.cc`.
+and the hand-written loop in `src/sft_command.cc`.
 
 ### 2.6 Python surface and C ABI
 
@@ -253,7 +253,7 @@ Each finding states what is not simple, and the evidence for it.
 | F8 | The capability vocabulary exists three times, six more closed lists are hand-written in one test, and the backend list is hardcoded. | 3 name tables; `backends/cpu/caps_test.cc:59-123`; `src/device_profile.cc:53` |
 | F9 | One bit carries three names, and the header spelling describes a folding the seam does not perform. | `spec/capability_bits.md:80,210`, `tensor.h:266`, `src/capability_names.h:86` |
 | F10 | Flag parsing is duplicated across 10 binaries, and defaults disagree. | 139 flag branches, 10 loops, 10 `Usage()` copies |
-| F11 | The training step is written three times. | `model.cc:1312`, `train.cc:1049`, `sft_main.cc:520-540` |
+| F11 | The training step is written three times. | `model.cc:1312`, `train.cc:1049`, `sft_command.cc:520-540` |
 | F12 | `model.cc` is the factory, the spec validator, and the plan entry point. | `model.cc:546-608`; two `Create` overloads |
 | F13 | Inference depends on training internals. | `generate.cc:9, 429-443`; dead `dataloader.h` include at line 21 |
 | F14 | The performance model lives in three places. | `mfu.h` declares, `train.cc:158-360` implements, `performance_model.cc:359` calls |
@@ -401,7 +401,8 @@ Generate `Usage()` from the table, and parse with one loop. The target is one
 declaration per flag branch, one usage text per binary, and one strictness rule.
 
 Do it in two stages. R6a builds the table, the parser, and the generated usage
-for `train_main` and `eval_main`, the two largest flag sets. R6b migrates the
+for the `train` and `eval` subcommands, the two largest flag sets. R6b migrates
+the
 other eight binaries. Ten conversions in one diff is not reviewable.
 
 Add the guard first. Before any migration, one test must pin each binary's

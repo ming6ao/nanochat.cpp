@@ -4,7 +4,7 @@
 // Reads `tests/data/sft_step_fixture.bin` (the reference trajectory) and stages
 // the initial parameters and the initial optimizer moments from
 // `tests/data/sft_base_fixture.ckpt`, then drives the C++ path exactly as
-// `src/sft_main.cc` does: `ForwardLoss`, `BackwardWeighted` with the
+// `src/sft_command.cc` does: `ForwardLoss`, `BackwardWeighted` with the
 // accumulation scale, the progress learning-rate multiplier of design decision
 // D1, and `Optimizer::Step` for the eight recorded steps. After every step it
 // compares, against the reference:

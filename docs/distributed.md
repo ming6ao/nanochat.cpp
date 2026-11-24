@@ -436,13 +436,13 @@ The per-step parameter equality of a two-rank run and a one-rank run needs the
 data split of section 7. Until then, the T2 gate is the validation loss on the
 fixed validation set.
 
-## 13. Kaggle notebook
+## 13. The two-card Kaggle session
 
-The two-card notebook is `notebooks/nanochat-cpp-on-2x-t4.ipynb`. It uses the
-single-client multi-device runtime, so one process owns both cards
+**The two-card notebook is retired.** A session repeats its steps by hand. They
+use the single-client multi-device runtime, so one process owns both cards
 (Part 3). The multi-process plan is section 10.
 
-The notebook runs these steps:
+The steps are:
 
 1. Build the Turing shared library, `--config=cuda --@rules_cuda//cuda:archs=sm_75`.
    The library already holds the mesh runtime.
@@ -648,7 +648,7 @@ control loop for every step. This is the one exception to the data-only rule.
 
 The design follows [post-training.md](post-training.md) section 8:
 
-- A file-driven `rl_step` binary consumes rollouts and advantages from a
+- The `rl_step` subcommand consumes rollouts and advantages from a
   fixture. It is the correctness gate for the objective, and it uses
   `nanochat_rl_step`.
 - A persistent worker holds the model and the optimizer. It exchanges rollout
@@ -881,8 +881,9 @@ class Transport {
 ```
 
 The schedule uses only this interface. A memory transport backs the central
-processing unit test. The memory transport can reuse the POSIX shared-memory
-rendezvous from `tools/cuda_sim/collective/`.
+processing unit test, and it is
+`backends/cuda/collective/memory_transport.cc`: one mailbox for each pair of
+ranks and each slot, with no GPU and no broker.
 
 #### 3.1 Token lifetime and slot ownership
 
@@ -1178,7 +1179,6 @@ The simulator agent owns the trace convention. The oracle agent owns the test.
 | T0 CPU | `//src:distributed_test` | The host reference, unchanged |
 | T0 CPU | `//src:train_parallel_test` | The mean scale and the resume, unchanged |
 | T1 GPU | `//backends/cuda/collective:nvlink_test` | A two-rank NVLink sum against the host reference |
-| T1 GPU | `//backends/cuda/collective:rdma_test` | A two-rank RDMA sum against the host reference |
 | T2 GPU | An 8-rank loss curve against 1 rank | The full training parity |
 
 The schedule test is the primary new gate. It carries the algorithm. The
@@ -1645,9 +1645,8 @@ Section 18 pins these properties.
 | Tier | Test | Gate |
 |---|---|---|
 | T0 CPU | `//src:mesh_test` | Device enumeration and mesh construction |
-| T0 CPU | `//src:runtime_test` | Two CPU devices equal one CPU device |
+| T0 CPU | `//src:mesh_runtime_test` | Two CPU devices equal one CPU device |
 | T0 CPU | `//src:mesh_train_test` | The driver record, the summary, the resume, the interrupt save, and the data-cursor resume |
-| T0 CPU | `//backends/host/collective:inproc_sync_test` | The in-process sum matches the host reference |
 | T0 CPU | `//python:mesh_test` | The mesh, the placement, and the rejection of a bad placement |
 | T0 CPU | `//python:runtime_test` | The mesh runtime client over the C application binary interface |
 | T0 CPU | `//python:mesh_train_test` | The driver client writes the same records as the C++ driver |

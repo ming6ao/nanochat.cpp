@@ -9,14 +9,14 @@ its measurement counts.
 | Stage | The gate |
 |---|---|
 | `base` | the loss trace and `grad_norm` of the steady window agree with the before run; `//tests:oracle_cuda_test` passes |
-| `sft` | the loss trace agrees; `//src:sft_test` passes |
+| `sft` | the loss trace agrees; `//tests:sft_parity_test` passes |
 | `rl` | the mean reward and the loss agree; `//tests:oracle_cuda_test` passes |
 | `eval` | `bpb_base` and `bpb_rl` agree |
 
 Add the T0 tier of the family the patch touched: `tools/nanochat test` for a
 workstream, or the single target beside the kernel. When a patch touches a
 kernel family, the backend seam, or the device profile, add
-`tools/nanochat simulate --device h100`.
+`tools/nanochat test --profile h100`.
 
 ## The tolerance comes before the patch
 

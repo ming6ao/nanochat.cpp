@@ -8,7 +8,7 @@
 | T1 GPU correctness | tiny shapes (`B=2, T=8`), single kernel | < 100 ms | serialized via broker |
 | T2 GPU parity | full oracle, loss curve, small training | seconds–minutes | serialized, exclusive |
 | T3 GPU benchmark/profile | throughput, Nsight | minutes+ | scheduled, exclusive, native Linux |
-| S0 simulator | device profiles, the reference engine, the emulated kernels, the API interposer, the collective mock | ms-s | CPU only, `t0-cpu`, no broker |
+| S0 simulator | device profiles, the reference engine, the emulated kernels, the API interposer | ms-s | CPU only, `t0-cpu`, no broker |
 
 Rule: **the inner development loop is T0.** GPU tiers are gates, not iteration
 tools. If you are waiting on the GPU to test logic, that logic should have been
@@ -23,7 +23,7 @@ Tier axis of the matrix in [conformance-matrix.md](conformance-matrix.md):
 | Tier | Proves | Needs silicon |
 |---|---|---|
 | `T0 CPU` | The reference semantics of every graph, on the CPU backend | no |
-| `S0 simulator` | A device profile's behaviour, through the reference engine, the emulated kernels, the API interposer, and the collective mock | no |
+| `S0 simulator` | A device profile's behaviour, through the reference engine, the emulated kernels, and the API interposer | no |
 | `T1 GPU correctness` | One tiny shape per primitive (`B=2, T=8`) on the card | yes |
 | `T2 GPU parity` | The full oracle, the loss curve, and a small training run, against the committed goldens | yes |
 
@@ -96,9 +96,10 @@ the committed fp32 fixtures. The numeric trace covers fp32 only
 bf16 capability of its profile through `Caps::supports_bf16`
 ([precision.md](precision.md) section 6).
 
-The collective mock rendezvouses through POSIX shared memory and bounds its
-wait (`NANOCHAT_SIM_TIMEOUT_MS`), so a rank that never issues the all-reduce is
+The native collective's host transport bounds its wait with a deadline and
+returns `kTimeout`. A rank that never issues the all-reduce is therefore
 reported as a timeout instead of hanging the suite.
+`//backends/cuda/collective:schedule_test` covers that case.
 
 The native collective (`backends/cuda/collective/`, on every CUDA build) adds
 two CPU-only tests to the default T0 loop, and one T1
@@ -847,7 +848,7 @@ design.
    is not a contract, but a discrete result is.
 
 The status table in [post-training.md](post-training.md) marks the SFT renderer,
-the SFT packer, the SFT loop, the `rl_step` binary, and the RL fixture as
+the SFT packer, the SFT loop, the `rl_step` subcommand, and the RL fixture as
 **Done**. This trace gives kernel-level coverage of the discrete results only.
 The SFT arithmetic evidence is `//tests:sft_step_parity_test`, not this test.
 
