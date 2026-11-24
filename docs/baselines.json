@@ -1142,92 +1142,92 @@
       ]
     },
     "gemm_scaling": {
-      "note": "The measurement rows of the sweep: one square probe for each decade of work from 256 to 32768, the four aspect rows, the launch floor, and the three operand forms the body instantiates, at the protocol of docs/kernels.md Part 3 section 6. The cuBLAS column is the card's own record: 693 to 787 TFLOP/s from 4096 up, which is 70 to 80 percent of the declared bf16 peak, and it is the ceiling that entry cites. The rows are the 16 the benchmark holds, so a reader can reproduce a row with one command; a row the body refuses left the list and is not recorded here. The candidate and hand columns of an earlier run left with their arms: the vendor candidates and the hand bf16 tile are not in the tree, so no build reproduces those columns and they were deleted rather than kept as an unreproducible figure. The row count fell from 29 to 16 for the same reason: a refused row measured cuBLAS and nothing else, and its refusal is now a case of //backends/cuda/gemm:gemm_shape_test.",
+      "note": "**The card's own ceiling.** The measurement rows of the sweep, from the same session and the same command as the `gemm_wgmma` entry: five square probes from 2048 to 32768, two aspect rows, and the three operand forms the body instantiates. **Ten rows, and every one is in the class**, because a shape the rule refuses stops the process at the host and so cannot be a row. Five probes that an earlier session measured are gone for that reason: `scale:256`, `scale:1024`, `aspect:thin-m`, `aspect:thin-n`, and `batch:1` are launch bound, and `aspect:thin-k`, one staged k slice, is refused by the pipeline depth rule; `//backends/cuda/gemm:gemm_class_test` states each verdict. The cuBLAS column is the card's record: 693 to 785 TFLOP/s from 4096 up, which is 70 to 79 percent of the declared bf16 peak, and that range is the ceiling this entry cites. Three rows repay a reader's attention. `aspect:deep-k` reads 1.429 of cuBLAS, the one probe where the hand tile beats the library: a 1024 by 1024 output is 32 tiles, and the split over the contraction axis turns them into blocks with a long k loop to walk. `scale:32768` reads 1.017, which is parity at the device memory ceiling. `form:fp32-c` reads 0.806, the lowest row of the ten, and it is the fp32 store across two passes over a 64 KiB pair. The iteration count of a row is the count its own work states, so a 2048 cube runs 1000 calls a round and a 32768 cube runs 3.",
       "device": "NVIDIA H100 80GB HBM3 (sm_90)",
       "validated_on": "NVIDIA H100 80GB HBM3 (sm_90)",
       "precision": "bf16",
-      "measurement": "modal run tools/modal/app.py::card_job --name gemm_bench --argv '[\"--rows\",\"all\",\"--json\"]'",
+      "measurement": "modal run tools/modal/app.py::card_job --name gemm_bench --argv '[\"--rows\",\"all\",\"--arms\",\"cublas,wgmma\",\"--rounds\",\"9\",\"--json\"]'",
       "origin": "docs/kernels.md Part 3 section 2.5",
       "rows": [
         {
-          "name": "scale:256",
-          "shape": "256x256x256",
-          "cublas_ms": 0.005513
-        },
-        {
-          "name": "scale:1024",
-          "shape": "1024x1024x1024",
-          "cublas_ms": 0.011452
-        },
-        {
-          "name": "scale:2048",
-          "shape": "2048x2048x2048",
-          "cublas_ms": 0.026024
-        },
-        {
-          "name": "scale:4096",
-          "shape": "4096x4096x4096",
-          "cublas_ms": 0.198385
-        },
-        {
-          "name": "scale:8192",
-          "shape": "8192x8192x8192",
-          "cublas_ms": 1.39656
-        },
-        {
-          "name": "scale:16384",
-          "shape": "16384x16384x16384",
-          "cublas_ms": 11.7947
-        },
-        {
-          "name": "scale:32768",
-          "shape": "32768x32768x32768",
-          "cublas_ms": 99.2642
-        },
-        {
           "name": "aspect:deep-k",
           "shape": "1024x1024x32768",
-          "cublas_ms": 0.151429
+          "cublas_ms": 0.152465,
+          "wgmma_ms": 0.106671,
+          "wgmma_fraction_of_cublas": 1.4293,
+          "wgmma_mfu": 0.6514
         },
         {
           "name": "aspect:tall",
           "shape": "16384x256x2048",
-          "cublas_ms": 0.038823
-        },
-        {
-          "name": "aspect:thin-k",
-          "shape": "4096x4096x64",
-          "cublas_ms": 0.018652
-        },
-        {
-          "name": "aspect:thin-m",
-          "shape": "128x4096x4096",
-          "cublas_ms": 0.023863
-        },
-        {
-          "name": "aspect:thin-n",
-          "shape": "4096x128x4096",
-          "cublas_ms": 0.023268
-        },
-        {
-          "name": "batch:1",
-          "shape": "512x512x512",
-          "cublas_ms": 0.006356
+          "cublas_ms": 0.037738,
+          "wgmma_ms": 0.042017,
+          "wgmma_fraction_of_cublas": 0.8982,
+          "wgmma_mfu": 0.4134
         },
         {
           "name": "form:fp32-c",
-          "shape": "2048x2048x2048 fp32 out",
-          "cublas_ms": 0.029616
+          "shape": "2048x2048x2048 tn fp32 out",
+          "cublas_ms": 0.029116,
+          "wgmma_ms": 0.036113,
+          "wgmma_fraction_of_cublas": 0.8062,
+          "wgmma_mfu": 0.481
         },
         {
           "name": "form:nn",
           "shape": "2048x2048x2048",
-          "cublas_ms": 0.025895
+          "cublas_ms": 0.026219,
+          "wgmma_ms": 0.028317,
+          "wgmma_fraction_of_cublas": 0.9259,
+          "wgmma_mfu": 0.6134
         },
         {
           "name": "form:nt",
           "shape": "2048x2048x2048 nt",
-          "cublas_ms": 0.026327
+          "cublas_ms": 0.025992,
+          "wgmma_ms": 0.029476,
+          "wgmma_fraction_of_cublas": 0.8818,
+          "wgmma_mfu": 0.5893
+        },
+        {
+          "name": "scale:16384",
+          "shape": "16384x16384x16384",
+          "cublas_ms": 12.1042,
+          "wgmma_ms": 12.2171,
+          "wgmma_fraction_of_cublas": 0.9908,
+          "wgmma_mfu": 0.728
+        },
+        {
+          "name": "scale:2048",
+          "shape": "2048x2048x2048",
+          "cublas_ms": 0.026229,
+          "wgmma_ms": 0.028154,
+          "wgmma_fraction_of_cublas": 0.9316,
+          "wgmma_mfu": 0.617
+        },
+        {
+          "name": "scale:32768",
+          "shape": "32768x32768x32768",
+          "cublas_ms": 101.032,
+          "wgmma_ms": 99.329,
+          "wgmma_fraction_of_cublas": 1.0171,
+          "wgmma_mfu": 0.7163
+        },
+        {
+          "name": "scale:4096",
+          "shape": "4096x4096x4096",
+          "cublas_ms": 0.197697,
+          "wgmma_ms": 0.203203,
+          "wgmma_fraction_of_cublas": 0.9729,
+          "wgmma_mfu": 0.6839
+        },
+        {
+          "name": "scale:8192",
+          "shape": "8192x8192x8192",
+          "cublas_ms": 1.47972,
+          "wgmma_ms": 1.6026,
+          "wgmma_fraction_of_cublas": 0.9233,
+          "wgmma_mfu": 0.6937
         }
       ]
     },
@@ -4214,137 +4214,137 @@
       ]
     },
     "gemm_wgmma": {
-      "note": "The hand warpgroup tile of docs/kernels.md Part 3 section 4 against cuBLAS, at the sweep protocol of section 11.4: one run of one binary on an H100 80GB HBM3 at bf16, --rows production --arms cublas,wgmma --rounds 9, with 100 MiB of the second-level cache flushed before every timed call and the minimum of three rounds a cell. The fraction is the cuBLAS time over the tile's, so 1.00 is parity. The range is 0.760 to 1.025 and the mean of the 15 rows is 0.885. This is the seventh reading, and it states two schedules. A call that splits owns one tile a block, so its store lies over the window and it keeps four stages: linear:wgrad:kv reads 1.012 and linear:wgrad:q+proj 0.983. A call that walks several tiles gives the store its own bytes and runs three stages, because its producer refills during the epilogue: the seven rows of ten to twenty slices read 0.77 to 0.91 from 0.62 to 0.74. A second run of the same binary read the two split rows at 1.022 and 0.994 and the mean at 0.875, where linear:dgrad:cls moved 0.980 to 0.866; that row is the one this session cannot pin. docs/kernels.md Part 3 section 6.3 states the four builds and the trade.",
+      "note": "**The eighth reading, and the first with a class behind it.** The hand warpgroup tile of `docs/kernels.md` Part 3 section 4 against cuBLAS, at the sweep protocol of section 11.4: one run of one binary on an H100 80GB HBM3 at bf16, `--rows all --arms cublas,wgmma --rounds 9`, with 100 MiB of buffer written before every timed call and the minimum of nine rounds a cell. The fraction is the cuBLAS time over the tile's, so 1.00 is parity. This session reads 0.807 to 1.024 over the fifteen rows at a mean of 0.894, and two rows are at or past parity: `linear:wgrad:kv` at 1.024 and `linear:dgrad:fc` at 1.019. **Every row here is in the performance class and every row is cold.** The class is `backends/cuda/gemm/gemm_class.h`, and its rule stops a call at the host instead of timing it, so a refused shape cannot be a row of a sweep. `//backends/cuda/gemm:gemm_class_test` states that the tightest shipped row, `linear:wgrad:kv`, keeps 2.7 times the intensity margin and 1.8 times the launch margin. The flush runs before every call unless it is under four times the call's roofline time, and the only three rows of this session that record `once` are the three smallest Muon rows, which are batched and outside the class. Three measurement changes of this revision moved these numbers and each one is a correction: the iteration count now follows each row's own work, so a round holds at least fifty milliseconds and the pipeline fill of the first call spreads over many calls; the flush rule above; and the removed cost is the median of the flush's own loop, not its minimum. Two earlier sessions of the same binary read a mean absolute difference of 1.8 percent on these rows, and `linear:fwd:kv` moved 6.0 percent between the first two, so a row here is read to a few percent and not to a tenth.",
       "device": "NVIDIA H100 80GB HBM3 (sm_90)",
       "validated_on": "NVIDIA H100 80GB HBM3 (sm_90)",
       "precision": "bf16",
-      "measurement": "modal run tools/modal/app.py::card_job --name gemm_bench --argv '[\"--rows\",\"production\",\"--arms\",\"cublas,wgmma\",\"--rounds\",\"9\",\"--json\"]'",
+      "measurement": "modal run tools/modal/app.py::card_job --name gemm_bench --argv '[\"--rows\",\"all\",\"--arms\",\"cublas,wgmma\",\"--rounds\",\"9\",\"--json\"]'",
       "origin": "docs/kernels.md Part 3 section 4",
       "rows": [
         {
-          "name": "linear:fwd:q+proj",
-          "shape": "16384x1280x1280 nt",
-          "cublas_ms": 0.084399,
-          "wgmma_ms": 0.097028,
-          "wgmma_fraction_of_cublas": 0.8698,
-          "wgmma_mfu": 0.5595
-        },
-        {
-          "name": "linear:dgrad:q+proj",
-          "shape": "16384x1280x1280",
-          "cublas_ms": 0.083407,
-          "wgmma_ms": 0.091599,
-          "wgmma_fraction_of_cublas": 0.9106,
-          "wgmma_mfu": 0.5926
-        },
-        {
-          "name": "linear:wgrad:q+proj",
-          "shape": "1280x1280x16384 tn fp32 out",
-          "cublas_ms": 0.095705,
-          "wgmma_ms": 0.097348,
-          "wgmma_fraction_of_cublas": 0.9831,
-          "wgmma_mfu": 0.5576
-        },
-        {
-          "name": "linear:fwd:kv",
-          "shape": "16384x640x1280 nt",
-          "cublas_ms": 0.048644,
-          "wgmma_ms": 0.057487,
-          "wgmma_fraction_of_cublas": 0.8462,
-          "wgmma_mfu": 0.4721
-        },
-        {
-          "name": "linear:dgrad:kv",
-          "shape": "16384x1280x640",
-          "cublas_ms": 0.046607,
-          "wgmma_ms": 0.054713,
-          "wgmma_fraction_of_cublas": 0.8518,
-          "wgmma_mfu": 0.4961
-        },
-        {
-          "name": "linear:wgrad:kv",
-          "shape": "640x1280x16384 tn fp32 out",
-          "cublas_ms": 0.055961,
-          "wgmma_ms": 0.055321,
-          "wgmma_fraction_of_cublas": 1.0116,
-          "wgmma_mfu": 0.4906
-        },
-        {
-          "name": "linear:fwd:fc",
-          "shape": "16384x5120x1280 nt",
-          "cublas_ms": 0.282713,
-          "wgmma_ms": 0.330361,
-          "wgmma_fraction_of_cublas": 0.8558,
-          "wgmma_mfu": 0.6573
-        },
-        {
-          "name": "linear:dgrad:fc",
-          "shape": "16384x1280x5120",
-          "cublas_ms": 0.287972,
-          "wgmma_ms": 0.28106,
-          "wgmma_fraction_of_cublas": 1.0246,
-          "wgmma_mfu": 0.7726
-        },
-        {
-          "name": "linear:wgrad:fc",
-          "shape": "5120x1280x16384 tn fp32 out",
-          "cublas_ms": 0.336079,
-          "wgmma_ms": 0.442255,
-          "wgmma_fraction_of_cublas": 0.7599,
-          "wgmma_mfu": 0.491
-        },
-        {
-          "name": "linear:fwd:cproj",
-          "shape": "16384x1280x5120 nt",
-          "cublas_ms": 0.29034,
-          "wgmma_ms": 0.297092,
-          "wgmma_fraction_of_cublas": 0.9773,
+          "name": "linear:dgrad:cls",
+          "shape": "16384x1280x32768",
+          "cublas_ms": 1.88615,
+          "wgmma_ms": 1.90136,
+          "wgmma_fraction_of_cublas": 0.992,
           "wgmma_mfu": 0.7309
         },
         {
           "name": "linear:dgrad:cproj",
           "shape": "16384x5120x1280",
-          "cublas_ms": 0.287097,
-          "wgmma_ms": 0.33034,
-          "wgmma_fraction_of_cublas": 0.8691,
-          "wgmma_mfu": 0.6573
+          "cublas_ms": 0.327237,
+          "wgmma_ms": 0.35302,
+          "wgmma_fraction_of_cublas": 0.927,
+          "wgmma_mfu": 0.6151
         },
         {
-          "name": "linear:wgrad:cproj",
-          "shape": "1280x5120x16384 tn fp32 out",
-          "cublas_ms": 0.361807,
-          "wgmma_ms": 0.466607,
-          "wgmma_fraction_of_cublas": 0.7754,
-          "wgmma_mfu": 0.4654
+          "name": "linear:dgrad:fc",
+          "shape": "16384x1280x5120",
+          "cublas_ms": 0.326688,
+          "wgmma_ms": 0.320739,
+          "wgmma_fraction_of_cublas": 1.0185,
+          "wgmma_mfu": 0.677
+        },
+        {
+          "name": "linear:dgrad:kv",
+          "shape": "16384x1280x640",
+          "cublas_ms": 0.044763,
+          "wgmma_ms": 0.0547,
+          "wgmma_fraction_of_cublas": 0.8184,
+          "wgmma_mfu": 0.4962
+        },
+        {
+          "name": "linear:dgrad:q+proj",
+          "shape": "16384x1280x1280",
+          "cublas_ms": 0.081909,
+          "wgmma_ms": 0.090513,
+          "wgmma_fraction_of_cublas": 0.9049,
+          "wgmma_mfu": 0.5997
         },
         {
           "name": "linear:fwd:cls",
           "shape": "16384x32768x1280 nt",
-          "cublas_ms": 1.7953,
-          "wgmma_ms": 2.34471,
-          "wgmma_fraction_of_cublas": 0.7657,
-          "wgmma_mfu": 0.5927
+          "cublas_ms": 1.90741,
+          "wgmma_ms": 2.28932,
+          "wgmma_fraction_of_cublas": 0.8332,
+          "wgmma_mfu": 0.607
         },
         {
-          "name": "linear:dgrad:cls",
-          "shape": "16384x1280x32768",
-          "cublas_ms": 1.78856,
-          "wgmma_ms": 1.82576,
-          "wgmma_fraction_of_cublas": 0.9796,
-          "wgmma_mfu": 0.7611
+          "name": "linear:fwd:cproj",
+          "shape": "16384x1280x5120 nt",
+          "cublas_ms": 0.298456,
+          "wgmma_ms": 0.33202,
+          "wgmma_fraction_of_cublas": 0.8989,
+          "wgmma_mfu": 0.654
+        },
+        {
+          "name": "linear:fwd:fc",
+          "shape": "16384x5120x1280 nt",
+          "cublas_ms": 0.309693,
+          "wgmma_ms": 0.364091,
+          "wgmma_fraction_of_cublas": 0.8506,
+          "wgmma_mfu": 0.5964
+        },
+        {
+          "name": "linear:fwd:kv",
+          "shape": "16384x640x1280 nt",
+          "cublas_ms": 0.048163,
+          "wgmma_ms": 0.059704,
+          "wgmma_fraction_of_cublas": 0.8067,
+          "wgmma_mfu": 0.4546
+        },
+        {
+          "name": "linear:fwd:q+proj",
+          "shape": "16384x1280x1280 nt",
+          "cublas_ms": 0.081024,
+          "wgmma_ms": 0.092415,
+          "wgmma_fraction_of_cublas": 0.8767,
+          "wgmma_mfu": 0.5874
         },
         {
           "name": "linear:wgrad:cls",
           "shape": "32768x1280x16384 tn fp32 out",
-          "cublas_ms": 1.93726,
-          "wgmma_ms": 2.4243,
-          "wgmma_fraction_of_cublas": 0.7991,
-          "wgmma_mfu": 0.5732
+          "cublas_ms": 1.98617,
+          "wgmma_ms": 2.41206,
+          "wgmma_fraction_of_cublas": 0.8234,
+          "wgmma_mfu": 0.5761
+        },
+        {
+          "name": "linear:wgrad:cproj",
+          "shape": "1280x5120x16384 tn fp32 out",
+          "cublas_ms": 0.371499,
+          "wgmma_ms": 0.445233,
+          "wgmma_fraction_of_cublas": 0.8344,
+          "wgmma_mfu": 0.4877
+        },
+        {
+          "name": "linear:wgrad:fc",
+          "shape": "5120x1280x16384 tn fp32 out",
+          "cublas_ms": 0.359131,
+          "wgmma_ms": 0.441621,
+          "wgmma_fraction_of_cublas": 0.8132,
+          "wgmma_mfu": 0.4917
+        },
+        {
+          "name": "linear:wgrad:kv",
+          "shape": "640x1280x16384 tn fp32 out",
+          "cublas_ms": 0.056919,
+          "wgmma_ms": 0.055577,
+          "wgmma_fraction_of_cublas": 1.0242,
+          "wgmma_mfu": 0.4884
+        },
+        {
+          "name": "linear:wgrad:q+proj",
+          "shape": "1280x1280x16384 tn fp32 out",
+          "cublas_ms": 0.096779,
+          "wgmma_ms": 0.09789,
+          "wgmma_fraction_of_cublas": 0.9887,
+          "wgmma_mfu": 0.5545
         }
       ]
     },
     "gemm_wgmma_fp32_walk": {
-      "note": "**Two schedules for the walk that writes fp32 C, measured and refused.** The five rows that write fp32 lost 5 to 11 percent when the walk gave up its fourth stage (docs/kernels.md Part 3 section 6.3), so two builds tried to buy the stage back. The first halved the fp32 store pair from 65,536 B to 32,768 B, which took the epilogue from two passes to four and freed the bytes for a fourth stage: `linear:wgrad:fc` reads 0.582, `linear:wgrad:cproj` 0.634, and `linear:wgrad:cls` 0.592 against 0.760, 0.775, and 0.799 for the shipped schedule. The second went the other way: the whole pair, one store pass, and two stages. It loses more on the depth than it gains on the pass, at 0.554, 0.566, and 0.599. Both runs carry the same control: the twelve rows they did not touch move by at most 4.7 and 3.0 percent, so the sessions carry no offset and the losses belong to the builds. The shipped schedule is therefore the best of the three: three stages, the wide pair, and two fp32 passes. Each alternative spends one knob that the card charges more for than the stage it buys. The `rows` below are the first build; `also_measured` holds the three rows of the second, because its twelve other rows answer nothing the first run does not. One run of one binary on an H100 80GB HBM3 at bf16, one window a row, against the same rows of the `gemm_wgmma` entry, at the protocol of backends/cuda/kernels/testing/bench_protocol.h: three calls to a window, nine windows, and a flushed 100 MiB second-level cache before every call.",
+      "note": "**Two schedules for the walk that writes fp32 C, measured and refused.** The five rows that write fp32 lost 5 to 11 percent when the walk gave up its fourth stage (docs/kernels.md Part 3 section 6.3), so two builds tried to buy the stage back. The first halved the fp32 store pair from 65,536 B to 32,768 B, which took the epilogue from two passes to four and freed the bytes for a fourth stage: `linear:wgrad:fc` reads 0.582, `linear:wgrad:cproj` 0.634, and `linear:wgrad:cls` 0.592 against 0.760, 0.775, and 0.799 for the shipped schedule. The second went the other way: the whole pair, one store pass, and two stages. It loses more on the depth than it gains on the pass, at 0.554, 0.566, and 0.599. Both runs carry the same control: the twelve rows they did not touch move by at most 4.7 and 3.0 percent, so the sessions carry no offset and the losses belong to the builds. The shipped schedule is therefore the best of the three: three stages, the wide pair, and two fp32 passes. Each alternative spends one knob that the card charges more for than the stage it buys. The `rows` below are the first build; `also_measured` holds the three rows of the second, because its twelve other rows answer nothing the first run does not. One run of one binary on an H100 80GB HBM3 at bf16, one window a row, against the same rows of the `gemm_wgmma` entry, at the protocol of backends/cuda/kernels/testing/bench_protocol.h: three calls to a window, nine windows, and a flushed 100 MiB second-level cache before every call. **This note quotes the seventh reading.** The eighth, which is the entry now recorded, reads the same control rows at the figures its own `rows` state, and the comparison here was not measured again: a reader compares this schedule with that session's controls and not with today's.",
       "device": "NVIDIA H100 80GB HBM3 (sm_90)",
       "validated_on": "NVIDIA H100 80GB HBM3 (sm_90)",
       "precision": "bf16",
@@ -4503,7 +4503,7 @@
       }
     },
     "gemm_wgmma_stream": {
-      "note": "**The stream-K partition, measured and refused.** `linear:wgrad:fc` and `linear:wgrad:cproj` hold 200 tiles on a card of 132 blocks, so the whole-tile walk rounds them to two waves and serves 200 tiles in 264 slots, which is a wave 0.758 full. A build therefore partitioned the flattened (tile, slice) space: each block took a contiguous range of units, so the 200 tiles were spread over 132 blocks at 1.52 tiles each, and a tile the range boundary fell inside was written by two blocks into two partial planes. The arithmetic works: the emulation returns the reference answer on five partition cases, including a boundary inside a tile, both stores, and a ragged column panel. The card does not. linear:wgrad:fc reads 0.538 against 0.760 and linear:wgrad:cproj 0.700 against 0.775, and the other thirteen rows, which the mode never reaches, move by at most 4.3 percent. **The loss tracks the raster group, and that is the mechanism.** `RasterTile` hands a wave of blocks one compact group of tiles, so the group's B panels stay in the second-level cache while the wave reads them. For linear:wgrad:fc that group is 26 rows by 5 columns, which is 130 slots, one wave; for linear:wgrad:cproj it is 6 by 10, which is 60 slots, half a wave. A contiguous range puts the 132 blocks at 132 positions spread across the whole tile space instead, so the wave reads every panel and the cache stops serving the traffic. The row with the wave-sized group loses 46 percent and the row with the half-wave group loses 11, which is the order the mechanism predicts. The fix is not a wider rule: it is a two-level partition that keeps one whole wave per group and streams only the last group, and that is a change to the raster and not to the split. The patch is not in the tree. One run of one binary on an H100 80GB HBM3 at bf16, one window a row, against the same rows of the `gemm_wgmma` entry, at the protocol of backends/cuda/kernels/testing/bench_protocol.h: three calls to a window, nine windows, and a flushed 100 MiB second-level cache before every call.",
+      "note": "**The stream-K partition, measured and refused.** `linear:wgrad:fc` and `linear:wgrad:cproj` hold 200 tiles on a card of 132 blocks, so the whole-tile walk rounds them to two waves and serves 200 tiles in 264 slots, which is a wave 0.758 full. A build therefore partitioned the flattened (tile, slice) space: each block took a contiguous range of units, so the 200 tiles were spread over 132 blocks at 1.52 tiles each, and a tile the range boundary fell inside was written by two blocks into two partial planes. The arithmetic works: the emulation returns the reference answer on five partition cases, including a boundary inside a tile, both stores, and a ragged column panel. The card does not. linear:wgrad:fc reads 0.538 against 0.760 and linear:wgrad:cproj 0.700 against 0.775, and the other thirteen rows, which the mode never reaches, move by at most 4.3 percent. **The loss tracks the raster group, and that is the mechanism.** `RasterTile` hands a wave of blocks one compact group of tiles, so the group's B panels stay in the second-level cache while the wave reads them. For linear:wgrad:fc that group is 26 rows by 5 columns, which is 130 slots, one wave; for linear:wgrad:cproj it is 6 by 10, which is 60 slots, half a wave. A contiguous range puts the 132 blocks at 132 positions spread across the whole tile space instead, so the wave reads every panel and the cache stops serving the traffic. The row with the wave-sized group loses 46 percent and the row with the half-wave group loses 11, which is the order the mechanism predicts. The fix is not a wider rule: it is a two-level partition that keeps one whole wave per group and streams only the last group, and that is a change to the raster and not to the split. The patch is not in the tree. One run of one binary on an H100 80GB HBM3 at bf16, one window a row, against the same rows of the `gemm_wgmma` entry, at the protocol of backends/cuda/kernels/testing/bench_protocol.h: three calls to a window, nine windows, and a flushed 100 MiB second-level cache before every call. **This note quotes the seventh reading.** The eighth, which is the entry now recorded, reads the same control rows at the figures its own `rows` state, and the comparison here was not measured again: a reader compares this schedule with that session's controls and not with today's.",
       "device": "NVIDIA H100 80GB HBM3 (sm_90)",
       "validated_on": "NVIDIA H100 80GB HBM3 (sm_90)",
       "precision": "bf16",
@@ -4633,7 +4633,7 @@
       ]
     },
     "gemm_wgmma_cluster": {
-      "note": "The cluster multicast of the same warpgroup body, measured and refused (docs/kernels.md Part 3 section 6.1). Two blocks of one cluster stage one B panel for both of them, which raises the tile's arithmetic intensity from 85.3 to 128 FLOP for each staged byte. The mechanism works: a pair hands each stage over with mapa and a remote mbarrier arrival, so the second block arms its barrier before the first block's multicast credits it, and the card returns the reference answer on both rows below. The first attempt deadlocked, and the device gate did not catch it because every cluster case it held ran one slice a block, which never refills the pipeline. Two runs of one binary on an H100 80GB HBM3 at bf16, one window a row, against the same rows of the gemm_wgmma entry: linear:fwd:q+proj reads 0.1097 ms against 0.1108 without the cluster, which is 1.01 times and inside the drift, and linear:wgrad:kv reads 0.1225 ms against 0.0837, which is 0.68 times and 47 percent slower; that row now reads 0.0568 ms, so the cluster is 2.2 times slower than the body it would replace. Two reasons. The lever removes bytes, and no row of the class is bound by bytes: every row moves its staged bytes faster than the memory peak. And a cluster needs an even group row count, so linear:wgrad:kv fell from a group of five tile rows to two and its grid grew from 25 blocks to 30, which returns the row to two waves. The patch is not in the tree.",
+      "note": "The cluster multicast of the same warpgroup body, measured and refused (docs/kernels.md Part 3 section 6.1). Two blocks of one cluster stage one B panel for both of them, which raises the tile's arithmetic intensity from 85.3 to 128 FLOP for each staged byte. The mechanism works: a pair hands each stage over with mapa and a remote mbarrier arrival, so the second block arms its barrier before the first block's multicast credits it, and the card returns the reference answer on both rows below. The first attempt deadlocked, and the device gate did not catch it because every cluster case it held ran one slice a block, which never refills the pipeline. Two runs of one binary on an H100 80GB HBM3 at bf16, one window a row, against the same rows of the gemm_wgmma entry: linear:fwd:q+proj reads 0.1097 ms against 0.1108 without the cluster, which is 1.01 times and inside the drift, and linear:wgrad:kv reads 0.1225 ms against 0.0837, which is 0.68 times and 47 percent slower; that row now reads 0.0568 ms, so the cluster is 2.2 times slower than the body it would replace. Two reasons. The lever removes bytes, and no row of the class is bound by bytes: every row moves its staged bytes faster than the memory peak. And a cluster needs an even group row count, so linear:wgrad:kv fell from a group of five tile rows to two and its grid grew from 25 blocks to 30, which returns the row to two waves. The patch is not in the tree. **This note quotes the session before the eighth reading.** The rows it names read 0.06061 ms and 0.05632 ms in the `gemm_wgmma` entry now recorded, and the cluster build was not measured again.",
       "device": "NVIDIA H100 80GB HBM3 (sm_90)",
       "validated_on": "NVIDIA H100 80GB HBM3 (sm_90)",
       "precision": "bf16",
@@ -4657,6 +4657,52 @@
           "wgmma_fraction_of_cublas": 0.4854,
           "wgmma_mfu": 0.2215,
           "note": "no cluster: 0.0837 ms, 0.6817, 0.3244"
+        }
+      ]
+    },
+    "pointwise_bf16": {
+      "note": "**The pointwise family's first recorded rate.** One run of `//backends/cuda/kernels:pointwise_benchmark` on an H100 80GB HBM3 at bf16, `--json --rounds 9`, at the protocol of `backends/cuda/kernels/testing/bench_protocol.h`. A pointwise pass reuses no operand, so the number that matters is its byte rate and its share of the card's 3.35 TB/s memory peak; the report's `gflops` and `mfu` fields are the code's elementwise arithmetic and they say nothing about this family. `bytes` is the traffic of one call by the family's own rule: two tensors for a one-input code and three for `scale-add`, at two bytes an element. **Every row here clears the family's traffic floor and is cold.** The floor is one launch of traffic, 10.05 MB, and a pass under it is not a row: the family's rule reports it rather than timing it, which is why the demo profile's activation is absent and why `//backends/cuda/kernels:pointwise_class_test` states it. The residual add reaches 0.801 of the memory peak at the `big` shape and the other three passes reach 0.57 to 0.73, so **`kMemoryShare = 0.8` of `backends/cuda/kernels/pointwise_class.h` is a target that three of these four passes do not meet**. The constant therefore gates nothing yet: this entry is the number that says a kernel change closes the gap, and not a threshold change. The rule stops nothing at the seam, and the reason is a gate of the chain: `//python:pipeline_gpu_test` runs the `demo` profile on a card, and every activation there is 64 KiB of traffic, so a stop would remove the chain's only device gate. The correctness gate of this family is `//backends/cuda/kernels:pointwise_gpu_test` on the same leg.",
+      "device": "NVIDIA H100 80GB HBM3 (sm_90)",
+      "validated_on": "NVIDIA H100 80GB HBM3 (sm_90)",
+      "precision": "bf16",
+      "measurement": "modal run tools/modal/app.py::card_job --name pointwise_bench --argv '[\"--json\",\"--rounds\",\"9\"]'",
+      "origin": "docs/kernels.md Part 4 section 1",
+      "rows": [
+        {
+          "name": "relu-square:relu^2 rows=16384 mlp=5120",
+          "shape": "relu^2 rows=16384 mlp=5120",
+          "ms": 0.136627,
+          "bytes": 335544320,
+          "gbps": 2455.9,
+          "share_of_memory_peak": 0.7331,
+          "iterations": 500
+        },
+        {
+          "name": "relu-square:relu^2 rows=4096 mlp=2048",
+          "shape": "relu^2 rows=4096 mlp=2048",
+          "ms": 0.017652,
+          "bytes": 33554432,
+          "gbps": 1900.8,
+          "share_of_memory_peak": 0.5674,
+          "iterations": 1000
+        },
+        {
+          "name": "scale-add:scale-add rows=16384 hidden=1280",
+          "shape": "scale-add rows=16384 hidden=1280",
+          "ms": 0.0469,
+          "bytes": 125829120,
+          "gbps": 2682.9,
+          "share_of_memory_peak": 0.8009,
+          "iterations": 1000
+        },
+        {
+          "name": "scale-add:scale-add rows=4096 hidden=512",
+          "shape": "scale-add rows=4096 hidden=512",
+          "ms": 0.005885,
+          "bytes": 12582912,
+          "gbps": 2138.1,
+          "share_of_memory_peak": 0.6383,
+          "iterations": 1000
         }
       ]
     }

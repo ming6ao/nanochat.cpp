@@ -24,6 +24,42 @@ names the library arm for an A/B run, and an unset variable leaves the body.
 
 ### 4. The hand warpgroup mainloop
 
+**The performance class, and why a call stops.** The seam answers one path for a
+call of its class and cuBLAS for every other call. It also answers a third
+question before it dispatches: is this call worth the card at all. The rule is
+`backends/cuda/gemm/gemm_class.h`, and it holds three conditions.
+
+1. **The pipeline depth.** A contraction axis shallower than two staged slices
+   has no steady loop to overlap the fill with. That is a property of the
+   schedule and not of a card, so it holds everywhere.
+2. **The launch bound.** The call's whole arithmetic at the declared peak must
+   cost at least five launches. Below that the dispatch is the measurement.
+3. **The store exposure.** The call's roofline bound, which is
+   `min(peak, intensity * bandwidth)`, must reach half the declared peak. A call
+   under it moves three bytes for every two it reuses.
+
+A call the rule refuses **stops at the host and ends the process** with the rule,
+the shape, both numbers, the device rate, and the one change that clears it: rows
+to a stated count, `k` to a stated depth, or a statement that no `k` clears the
+rule at that width. There is no fallback and no switch.
+
+**Two rules stop on a measured shape only.** The depth rule is structural, so it
+stops any call of the body's class. The two rate rules compare against
+`docs/baselines.json`, and that file holds a measured fraction of cuBLAS for the
+closed list and for nothing else. So a rate refusal stops a closed-list shape,
+which the `gemm_wgmma` entry covers. Any other call keeps the body and its
+verdict is reported by `CheckConfigGemmClass` before a run states a larger batch.
+
+**The two constants are calibrated, and the calibration is in the gate.** With
+`kIntensityShare = 0.5` and `kLaunchMultiple = 5` the tightest shipped row,
+`linear:wgrad:kv`, keeps 2.7 times the intensity margin and 1.8 times the launch
+margin. A rule tightened past those numbers would end a training run at its first
+step, so `//backends/cuda/gemm:gemm_class_test` states both. The same gate states
+the shapes the rule refuses, and `bench_shapes_test` states that no row of the
+measurement sweep is one of them: a refused shape cannot be a row, because it
+would stop the sweep instead of failing a check.
+
+
 **Status.** Steps 1 to 5 have run, and the rate work took six tries: the raster
 and the deeper pipeline, the split over the contraction axis, the reduction pass
 that split pays for, and a walk over the tiles. The body is 128 by 256 by 64,
@@ -33,9 +69,10 @@ three stages with the store beside the window. A split call runs four with the
 store over it. Two other schedules for the walk were measured and refused, and
 section 6.3 states them. The device gate passed on an
 H100 80GB HBM3 over all three forms and both stores. The card row is the
-`gemm_wgmma` entry of [baselines.json](baselines.json): 0.760 to 1.025 of cuBLAS
-over the 15 served rows at a mean of 0.885, with `linear:wgrad:kv` and
-`linear:wgrad:q+proj` at parity. Section 6.2 states the last
+`gemm_wgmma` entry of [baselines.json](baselines.json): 0.807 to 1.024 of cuBLAS
+over the 15 served rows at a mean of 0.894, with `linear:wgrad:kv` and
+`linear:dgrad:fc` at or past parity, and every row in the performance class of
+the section above. Section 6.2 states the last
 change, which held 41 and 25 percent of the two rows that split. Step 6 is held
 at the boundary the operator set: the judge and the host stop are in, the library
 path stays for the Muon product, and the removal waits for that product to have a
@@ -95,7 +132,7 @@ engine maps the mechanisms it calls. It serves every row of the class.
 
 **Why the rate is reachable.** Phase 0 measured the instruction at 98.3 percent
 of the card peak with no data movement, over the 1280 by 1280 by 1280 shape.
-cuBLAS holds 693 to 787 TFLOP/s on the rows above 4096, which is 70 to 80
+cuBLAS holds 693 to 785 TFLOP/s on the rows above 4096, which is 70 to 79
 percent of the declared peak (section 5.8). The instruction is therefore not
 the ceiling. The copy, the shared layout, the pipeline depth, and the store hold
 the gap, and each one is a mechanism of section 4.
@@ -505,8 +542,8 @@ deleted when step 6 lands.
 
 **State.** One device arm is left, and the warpgroup body is the shipped answer
 for every call of its class. Nine production rows read 0.9518 to 1.1757 of the
-library on the retired candidate arm. cuBLAS itself holds 693 to 787 TFLOP/s from
-4096 up, which is 70 to 80 percent of the declared peak (entry `gemm_scaling` of
+library on the retired candidate arm. cuBLAS itself holds 693 to 785 TFLOP/s from
+4096 up, which is 70 to 79 percent of the declared peak (entry `gemm_scaling` of
 [baselines.json](baselines.json)).
 
 So the bf16 multiply is within 5 to 25 percent of the library, and the library is
@@ -801,6 +838,46 @@ neither adds a family. Each section states what shipped, what the gate is, and
 what is left.
 
 ### 1. Vectorized row kernels
+
+**The pointwise family's own class.** A row or elementwise pass reuses no
+operand, so its arithmetic intensity is one or two FLOP for each byte by
+construction: `relu^2` over the `big` MLP reads 0.5 against a GEMM's 961. Judged
+by the GEMM's bound, every pass in the tree would be refused, and a rule that
+fails a well-formed memory-bound pass measures the wrong resource. So the family
+states its own rule, `backends/cuda/kernels/pointwise_class.h`.
+
+A pass is read against the memory rate and it breaks on the dispatch. The seam
+states one contiguous run and no strides, so a pass cannot lose the vector unit
+to a layout; it can only be too small. The rule is therefore one condition: a
+pass must move at least one launch of traffic, which is 10.05 MB on the H100. The
+second number, `kMemoryShare = 0.8`, is the share of the memory peak a pass that
+clears the floor should reach. It is a target and not a gate: the recorded entry
+`pointwise_bf16` reads 0.57 to 0.80 over the four production passes, so three of
+them are under it and a kernel change closes that gap, not a threshold change.
+
+**This rule stops a step, and it does not stop a kernel.** The rule lives above
+the seam (`include/nanochat/pointwise_class.h`), and `src/ops.cc` applies it at
+every pointwise call the graph issues: a pass under the floor ends the process
+with `fatal: unsupported pointwise pass`, the code, both numbers, and the count
+that would clear it. It is applied on a device only, because the reference
+backend declares no rate and states no budget.
+
+The rule cannot live in the kernel seam, and the reason is the family's own gate:
+`//backends/cuda/kernels:pointwise_gpu_test` calls the kernel with a few thousand
+elements and compares every one against a host reference, so a stop there would
+refuse the test that proves the kernel this rule is calibrated against.
+
+**The consequence is a shape floor on a run, and it is large.** The binding pass
+of a step is the narrowest one, which is `rows * hidden` for the norm and the
+residual add: that pass moves `4 * rows * hidden` bytes at bf16. So a run on a
+card needs `rows * hidden` of at least 2.51 million. The `big` profile clears it
+at 16,384 rows of hidden 1280. The `demo`, `standard`, and `h100` profiles do
+not: `h100` at batch 16 is 2.10 million, which is 16 percent short, and batch
+20 at a 256-token sequence is the smallest count that clears it. A run at one of
+those three profiles now stops at its first elementwise pass. `//backends/cuda/kernels:pointwise_benchmark` states the rate
+of the passes that clear the floor, and
+`//backends/cuda/kernels:pointwise_class_test` states the rule.
+
 
 **State.** Shipped for five families and refused for the sixth. The helper is
 header-only in `backends/cuda/kernels/device_utils.cuh`, so it inlines and never

@@ -23,6 +23,7 @@ record of what it measured is in `docs/kernels.md` Part 3 section 6.
 | `wgmma_tile.h` | The body's schedule, and every count derived from it |
 | `bench_shapes.{h,cc}` | The measurement rows, and every quantity each row derives |
 | `gemm_shape_test.cc` | The judge's gate: the six refusal names, on the host |
+| `gemm_class.{h,cc}` | The performance class: the call the seam refuses, and its host gate |
 | `gemm_benchmark.cc` | The sweep over two row families and three arms |
 | `dispatch.{h,cc}`, `gemm_shape.h`, `linear_shape.h` | The resolved call, the closed row list, and the judge |
 | `gemm_gpu_test.cc` | The device gate of the body |
@@ -171,6 +172,7 @@ the two changes are in
 | The row list, the accept side of the judge, the arm switch, the seam's defaults | `tools/nanochat test //backends/cuda/gemm:dispatch_test` |
 | The six refusal names of the judge | `tools/nanochat test //backends/cuda/gemm:gemm_shape_test` |
 | The measurement rows | `tools/nanochat test //backends/cuda/gemm:bench_shapes_test` |
+| The performance class: the refused shapes, the margin of every shipped row, and that no measurement row is refused | `tools/nanochat test //backends/cuda/gemm:gemm_class_test` |
 | Device: the body against cuBLAS on every contract case | `tools/nanochat test --gpu --config=hopper --config=bf16 //backends/cuda/gemm:gemm_gpu_test` |
 | Rate: the three arms over the closed list | `tools/nanochat bench -- bazel-bin/backends/cuda/gemm/gemm_benchmark` |
 | The spill: no accumulator leaves the register file | `cuobjdump -sass` of the built object |
