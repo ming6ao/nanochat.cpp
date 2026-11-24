@@ -622,14 +622,12 @@ attention forward (the cuBLAS path and the fused windowed path) against the CPU
 reference. It also asserts that the dynamic shared path ran.
 
 The `mma` scalar loop for fp8 stays open: that instruction needs hardware
-([attention.md](attention.md) Part 6, section 6, and
-[tensor-core-gemm-plan.md](tensor-core-gemm-plan.md) decision D3). `mma.h` itself
-is mapped, and `//tools/cuda_sim/emu:gemm_emu_test` is the leg that uses it: it
-runs the hand bf16 GEMM of `backends/cuda/gemm/` through the block runtime over
-the four operand layouts, a ragged shape with a k tail, a batch, both stores, and
-every schedule of the sweep. It sits in its own target because the tile is bf16
-by construction and this test is fp32, and `tools/nanochat test --suite gemm`
-runs it.
+([attention.md](attention.md) Part 6, section 6). `mma.h` itself is mapped, and
+`//tools/cuda_sim/emu:gemm_wgmma_emu_test` is the leg that uses it: it runs the
+bf16 warpgroup body of `backends/cuda/gemm/` through the block runtime over the
+three operand forms, both stores, a k tail, and a ragged column panel. It sits in
+its own target because the body is bf16 by construction and this test is fp32,
+and `tools/nanochat test --suite sim_gemm` runs it.
 
 Gate: the emulated cast, the value gate, and the attention forward match the
 CPU reference. All three hold today.

@@ -636,7 +636,7 @@ section 9.1, and the legs themselves are rows of this table:
 | `h100-fp8` | `H100` | `sm_90` | `fp8` | fp8, `sm_90` | `bench_gemm_fp8_h100` | none |
 
 The third row is an image and not a leg of the chain. The fp8 arm of
-[kernels.md](kernels.md) section 10.4 is compiled only at fp8, and a report's
+[kernels.md](kernels.md) Part 3 section 3 is compiled only at fp8, and a report's
 `host.precision` is a fact of the library that ran, so its benchmark needs an
 image of its own. It is in `LEGS` because a lookup by name must reach it, and it
 is out of `LEG_ORDER`, so a run of the chain never picks it up. No run id is

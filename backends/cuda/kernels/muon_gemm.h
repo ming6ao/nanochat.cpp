@@ -2,7 +2,7 @@
 #define NANOCHAT_BACKENDS_CUDA_KERNELS_MUON_GEMM_H_
 
 // The batched product the Muon step issues, in the family's own file
-// (docs/kernels.md section 10.5, and section The Muon step of
+// (docs/kernels.md Part 3 section 4, and section The Muon step of
 // docs/model.md).
 //
 // **Why it is here and not in the seam.** A Muon group is forty small matrices

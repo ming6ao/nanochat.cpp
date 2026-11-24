@@ -1,7 +1,8 @@
 #ifndef NANOCHAT_BACKENDS_CUDA_GEMM_CUTLASS_RULES_H_
 #define NANOCHAT_BACKENDS_CUDA_GEMM_CUTLASS_RULES_H_
 
-// The decision table of the GEMM arms (docs/kernels.md section 11.4 item 5).
+// The decision table of the GEMM arms (docs/kernels.md Part 3 section 5.4 item
+// 5).
 //
 // **The order is candidate, then hand tile, then cuBLAS.** A row of the closed
 // list of `dispatch.cc` names the arm the sweep chose for that shape, or states

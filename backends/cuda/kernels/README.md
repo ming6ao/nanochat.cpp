@@ -168,7 +168,8 @@ above a group's element count is the whole promotion.
   [simulator.md](../../docs/simulator.md) section 9.4 holds one whole micro-tile
   in every fiber, so a kernel that reads one element of a fragment depends on the
   vendor layout and the emulator would agree with it by accident. That rule is
-  what lets `//tools/cuda_sim/emu:gemm_emu_test` gate the hand GEMM off device.
+  what lets `//tools/cuda_sim/emu:gemm_wgmma_emu_test` gate the warpgroup body
+  off device.
 - **A packed loop moves bytes and never a reduction.** `device_utils.cuh` holds
   `ComputeVector` and `VectorReady`. A family that packs its element-wise traffic
   into 16-byte vectors keeps its scalar reduction helper. A packed call is then

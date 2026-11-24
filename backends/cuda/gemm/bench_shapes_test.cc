@@ -1,4 +1,5 @@
-// The host gate of the measurement rows (docs/kernels.md section 11.7 step 1).
+// The host gate of the measurement rows (docs/kernels.md Part 3 section 5.7
+// step 1).
 //
 // The rows state extents and nothing else, and every other quantity is derived.
 // This test checks the derivation against section 11.5's own arithmetic, so a

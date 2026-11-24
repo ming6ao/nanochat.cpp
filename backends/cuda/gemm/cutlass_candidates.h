@@ -1,7 +1,8 @@
 #ifndef NANOCHAT_BACKENDS_CUDA_GEMM_CUTLASS_CANDIDATES_H_
 #define NANOCHAT_BACKENDS_CUDA_GEMM_CUTLASS_CANDIDATES_H_
 
-// The candidate registry of the Hopper GEMM (docs/kernels.md section 11.4).
+// The candidate registry of the Hopper GEMM (docs/kernels.md Part 3
+// section 5.4).
 //
 // One candidate is one kernel body: a tile, a cluster, a stage count, a kernel
 // schedule, and an epilogue schedule. The table below names four, and one
@@ -33,7 +34,7 @@
 //     k is 1280 and whose cooperative pipeline therefore runs a short loop.
 //
 // The last two are the sweep's answer to the rows where the candidate arm is
-// slower than cuBLAS (`backends/cuda/gemm/README.md` section 17). They are
+// slower than cuBLAS (`backends/cuda/gemm/README.md` section 3). They are
 // registry rows, so a measurement decides whether they ship.
 //
 // **`deep-k`, the 128 by 128 by 128 tile at two stages, left the registry.**
@@ -127,8 +128,8 @@ inline constexpr int kGemmCandidateCount =
   ENTRY(3)                                 \
   ENTRY(4)
 
-// The fp8 arm's tiles (docs/kernels.md section 10.4): the forward form's row
-// and the deeper slice the two backward forms need.
+// The fp8 arm's tiles (docs/kernels.md Part 3 section 3): the forward form's
+// row and the deeper slice the two backward forms need.
 //
 // It is one row and not a registry entry. An fp8 axis over the four bf16 rows
 // would be sixty-four instantiations, and `dev/cutlass/README.md` measures one

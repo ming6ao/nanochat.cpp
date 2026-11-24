@@ -1,7 +1,7 @@
 #ifndef NANOCHAT_BACKENDS_CUDA_GEMM_GEMM_WGMMA_LAUNCH_H_
 #define NANOCHAT_BACKENDS_CUDA_GEMM_GEMM_WGMMA_LAUNCH_H_
 
-// The launcher of the warpgroup GEMM tile (docs/kernels.md Part 3 section 4,
+// The launcher of the warpgroup GEMM tile (docs/kernels.md Part 3 section 1,
 // mechanisms 1, 2, 3, and 4).
 //
 // Backend-internal: `backends/cuda/gemm.cu` keeps the seam entry and calls one

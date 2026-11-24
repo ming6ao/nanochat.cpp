@@ -1,10 +1,9 @@
-// The gate of the hand GEMM's shape table and its verdict
-// (docs/tensor-core-gemm-plan.md section B.6).
+// The gate of the GEMM row list and of the seam's verdict
+// (docs/kernels.md Part 3 section 5).
 //
-// The table is the closed shape list, and every row starts inert, so the checks
-// are: the list matches the shapes `muon.cu` issues, a row selects only its own
-// key, and a bit turned on is the only way a shape changes hands. Every row is
-// inert in the shipped table, so a row is turned on here and turned off again.
+// The table is the closed shape list the benchmark reports, so the checks are:
+// the list matches the shapes `muon.cu` issues, and every Linear call of the
+// throughput shape is one row.
 //
 // It also re-checks the seam's default rules, because `ResolveGemm` and
 // `GemmImpl` must agree and only one of the two runs on a card, and it checks
@@ -24,7 +23,6 @@
 #include "backends/cuda/gemm/cutlass_candidates.h"
 #include "backends/cuda/gemm/cutlass_rules.h"
 #include "backends/cuda/gemm/dispatch.h"
-#include "backends/cuda/gemm/gemm_plan.h"
 #include "backends/cuda/gemm/gemm_shape.h"
 #include "backends/cuda/gemm/linear_shape.h"
 #include "backends/cuda/kernels/muon_gemm_shape.h"
@@ -51,23 +49,16 @@ using nanochat::kernels::GemmCandidateAt;
 using nanochat::kernels::GemmCandidateCount;
 using nanochat::kernels::GemmCandidateIndexFromName;
 using nanochat::kernels::GemmRoute;
+using nanochat::kernels::GemmRowCount;
+using nanochat::kernels::GemmRowGemm;
+using nanochat::kernels::GemmRowName;
 using nanochat::kernels::GemmRuleFor;
 using nanochat::kernels::GemmRuleRow;
-using nanochat::kernels::GemmScheduleCount;
-using nanochat::kernels::GemmScheduleIndexFromEnv;
-using nanochat::kernels::GemmScheduleName;
 using nanochat::kernels::GemmTileMode;
 using nanochat::kernels::GemmTileModeFromEnv;
 using nanochat::kernels::GemmTileModeName;
-using nanochat::kernels::GemmTileScheduleFor;
-using nanochat::kernels::GemmTileSelected;
-using nanochat::kernels::GemmTileShapeCount;
-using nanochat::kernels::GemmTileShapeEnabled;
-using nanochat::kernels::GemmTileShapeGemm;
-using nanochat::kernels::GemmTileShapeName;
-using nanochat::kernels::GemmTileShapeSchedule;
+using nanochat::kernels::IsCallableGemm;
 using nanochat::kernels::IsCutlassCallable;
-using nanochat::kernels::IsTileCallable;
 using nanochat::kernels::IsWgmmaCallable;
 using nanochat::kernels::JudgeCutlass;
 using nanochat::kernels::JudgeScaledFp8;
@@ -79,7 +70,6 @@ using nanochat::kernels::kGemmRules;
 using nanochat::kernels::ResolvedGemm;
 using nanochat::kernels::ResolveGemm;
 using nanochat::kernels::SameShape;
-using nanochat::kernels::SetGemmTileShapeEnabled;
 
 int g_failures = 0;
 
@@ -128,8 +118,8 @@ constexpr int kLinearRows = 16 * 1024;
 // and the `1280x5120` square is the `5120x1280` square. The Linear side holds
 // three calls of six layers, and the query projection shares its shape with the
 // attention output projection in all three. Thirteen rows and fifteen rows.
-// The decision table of `cutlass_rules.h` (docs/kernels.md section 11.4 item
-// 5).
+// The decision table of `cutlass_rules.h` (docs/kernels.md Part 3 section 5.4
+// item 5).
 //
 // The table is written by `tools/gemm_rules.py` from a card run, so this gate
 // states the two things a written row must satisfy. A row must key a shape of
@@ -144,8 +134,8 @@ void CheckRuleTable() {
   for (int index = 0; index < kGemmRuleCount; ++index) {
     const GemmRuleRow& rule = kGemmRules[index];
     bool found = false;
-    for (int row = 0; row < GemmTileShapeCount() && !found; ++row) {
-      const ResolvedGemm& gemm = GemmTileShapeGemm(row);
+    for (int row = 0; row < GemmRowCount() && !found; ++row) {
+      const ResolvedGemm& gemm = GemmRowGemm(row);
       found = rule.m == gemm.m && rule.n == gemm.n && rule.k == gemm.k &&
               rule.batch_count == gemm.batch_count &&
               rule.transpose_a == gemm.transpose_a &&
@@ -166,8 +156,8 @@ void CheckRuleTable() {
            kCase);
     // The lookup answers the row the table states, and the seam's question is
     // the same answer.
-    for (int row = 0; row < GemmTileShapeCount(); ++row) {
-      const ResolvedGemm& gemm = GemmTileShapeGemm(row);
+    for (int row = 0; row < GemmRowCount(); ++row) {
+      const ResolvedGemm& gemm = GemmRowGemm(row);
       if (rule.m != gemm.m || rule.n != gemm.n || rule.k != gemm.k ||
           rule.batch_count != gemm.batch_count ||
           rule.transpose_a != gemm.transpose_a ||
@@ -187,24 +177,22 @@ void CheckRuleTable() {
 
 void CheckTableShape() {
   const char* kCase = "table shape";
-  Expect(GemmTileShapeCount() == 28, "the closed list holds twenty-eight rows",
+  Expect(GemmRowCount() == 28, "the closed list holds twenty-eight rows",
          kCase);
   bool shared = false;
-  for (int i = 0; i < GemmTileShapeCount(); ++i) {
-    if (std::string(GemmTileShapeName(i)).find('+') != std::string::npos) {
+  for (int i = 0; i < GemmRowCount(); ++i) {
+    if (std::string(GemmRowName(i)).find('+') != std::string::npos) {
       shared = true;
     }
   }
   Expect(shared, "a shared shape names both of its products", kCase);
 
   std::set<std::string> names;
-  for (int i = 0; i < GemmTileShapeCount(); ++i) {
-    const std::string name = GemmTileShapeName(i);
+  for (int i = 0; i < GemmRowCount(); ++i) {
+    const std::string name = GemmRowName(i);
     Expect(!name.empty(), "every row has a name", kCase);
     Expect(names.insert(name).second, "every name is unique: " + name, kCase);
-    Expect(!GemmTileShapeEnabled(i), "the shipped row is inert: " + name,
-           kCase);
-    Expect(IsTileCallable(GemmTileShapeGemm(i)),
+    Expect(IsCallableGemm(GemmRowGemm(i)),
            "every row is a callable shape: " + name, kCase);
   }
 }
@@ -225,8 +213,8 @@ void CheckTableMatchesTheCallSites() {
     for (const GemmParams& params : issued) {
       const ResolvedGemm gemm = ResolveGemm(params, /*fp32_c=*/false);
       int matches = 0;
-      for (int i = 0; i < GemmTileShapeCount(); ++i) {
-        if (SameShape(GemmTileShapeGemm(i), gemm)) ++matches;
+      for (int i = 0; i < GemmRowCount(); ++i) {
+        if (SameShape(GemmRowGemm(i), gemm)) ++matches;
       }
       const std::string label = std::to_string(group.rows) + "x" +
                                 std::to_string(group.cols) + " batch " +
@@ -274,10 +262,10 @@ void CheckTableMatchesTheLinearCalls() {
       const ResolvedGemm gemm = ResolveGemm(want.params, want.fp32_c);
       int matches = 0;
       std::string name;
-      for (int i = 0; i < GemmTileShapeCount(); ++i) {
-        if (SameShape(GemmTileShapeGemm(i), gemm)) {
+      for (int i = 0; i < GemmRowCount(); ++i) {
+        if (SameShape(GemmRowGemm(i), gemm)) {
           ++matches;
-          name = GemmTileShapeName(i);
+          name = GemmRowName(i);
         }
       }
       const std::string label = std::string(want.call) + " " + layer.name;
@@ -316,131 +304,35 @@ void CheckTableMatchesTheLinearCalls() {
   }
 }
 
-// A row selects its own key, and only after a measurement turns it on.
-void CheckSelection() {
-  const char* kCase = "selection";
-  const int row = 3;
-  const ResolvedGemm key = GemmTileShapeGemm(row);
-
-  Expect(!GemmTileSelected(key, GemmTileMode::kAuto),
-         "an inert row selects nothing", kCase);
-
-  SetGemmTileShapeEnabled(row, true);
-  Expect(GemmTileSelected(key, GemmTileMode::kAuto),
-         "an enabled row selects its own key", kCase);
-  Expect(GemmTileShapeEnabled(row), "the row reports its own bit", kCase);
-
-  // A near miss on any part of the key is a different shape.
-  ResolvedGemm shifted = key;
-  shifted.ldb += 1;
-  Expect(!GemmTileSelected(shifted, GemmTileMode::kAuto),
-         "a different leading dimension does not match", kCase);
-  shifted = key;
-  shifted.batch_count += 1;
-  Expect(!GemmTileSelected(shifted, GemmTileMode::kAuto),
-         "a different batch count does not match", kCase);
-  shifted = key;
-  shifted.fp32_c = !key.fp32_c;
-  Expect(!GemmTileSelected(shifted, GemmTileMode::kAuto),
-         "a different store type does not match", kCase);
-
-  SetGemmTileShapeEnabled(row, false);
-  Expect(!GemmTileSelected(key, GemmTileMode::kAuto),
-         "the row goes back to inert", kCase);
-}
-
-// The measurement switch overrides the table, and the switch never selects a
-// call the tile refuses.
-void CheckMode() {
-  const char* kCase = "mode";
-  const ResolvedGemm key = GemmTileShapeGemm(0);
-  Expect(!GemmTileSelected(key, GemmTileMode::kCublas),
-         "the cublas mode selects nothing", kCase);
-  Expect(GemmTileSelected(key, GemmTileMode::kHand),
-         "the hand mode selects a callable shape", kCase);
-  Expect(!GemmTileSelected(key, GemmTileMode::kCutlass),
-         "the cutlass mode is not the tile's", kCase);
-
-  ResolvedGemm empty = key;
-  empty.k = 0;
-  Expect(!GemmTileSelected(empty, GemmTileMode::kHand),
-         "the hand mode still refuses an empty extent", kCase);
-  empty = key;
-  empty.batch_count = 0;
-  Expect(!GemmTileSelected(empty, GemmTileMode::kHand),
-         "the hand mode refuses an empty batch", kCase);
-
+// The arm switch names itself, and one name per arm is the whole table.
+void CheckModeNames() {
+  const char* kCase = "mode names";
   Expect(std::string(GemmTileModeName(GemmTileMode::kAuto)) == "auto",
          "the auto mode names itself", kCase);
-  Expect(std::string(GemmTileModeName(GemmTileMode::kHand)) == "hand",
-         "the hand mode names itself", kCase);
   Expect(std::string(GemmTileModeName(GemmTileMode::kCublas)) == "cublas",
          "the cublas mode names itself", kCase);
   Expect(std::string(GemmTileModeName(GemmTileMode::kCutlass)) == "cutlass",
          "the cutlass mode names itself", kCase);
-}
-
-// The sweep is a closed list of its own, and every row names one of it.
-void CheckSchedules() {
-  const char* kCase = "schedules";
-  Expect(GemmScheduleCount() >= 2, "the sweep holds more than one schedule",
-         kCase);
-
-  std::set<std::string> names;
-  for (int i = 0; i < GemmScheduleCount(); ++i) {
-    const std::string name = GemmScheduleName(i);
-    Expect(!name.empty(), "every schedule has a name", kCase);
-    Expect(names.insert(name).second, "every schedule name is unique: " + name,
-           kCase);
-  }
-  Expect(std::string(GemmScheduleName(-1)).empty() &&
-             std::string(GemmScheduleName(GemmScheduleCount())).empty(),
-         "an index outside the sweep names nothing", kCase);
-
-  for (int i = 0; i < GemmTileShapeCount(); ++i) {
-    const int schedule = GemmTileShapeSchedule(i);
-    Expect(schedule >= 0 && schedule < GemmScheduleCount(),
-           "every row names a schedule in the sweep: " +
-               std::string(GemmTileShapeName(i)),
-           kCase);
-  }
-}
-
-void CheckScheduleFromEnv() {
-  const char* kCase = "schedule from the environment";
-  unsetenv("NANOCHAT_GEMM_SCHEDULE");
-  Expect(GemmScheduleIndexFromEnv() == -1, "unset names no schedule", kCase);
-  setenv("NANOCHAT_GEMM_SCHEDULE", GemmScheduleName(1), 1);
-  Expect(GemmScheduleIndexFromEnv() == 1, "a name selects its index", kCase);
-  setenv("NANOCHAT_GEMM_SCHEDULE", "no such schedule", 1);
-  Expect(GemmScheduleIndexFromEnv() == -1, "an unknown name names nothing",
-         kCase);
-
-  // The override reaches the verdict, which is how a card run sweeps a row.
-  const int row = 2;
-  SetGemmTileShapeEnabled(row, true);
-  setenv("NANOCHAT_GEMM_SCHEDULE", GemmScheduleName(2), 1);
-  Expect(GemmTileScheduleFor(GemmTileShapeGemm(row), GemmTileMode::kAuto) == 2,
-         "the environment overrides the row's schedule", kCase);
-  unsetenv("NANOCHAT_GEMM_SCHEDULE");
-  Expect(GemmTileScheduleFor(GemmTileShapeGemm(row), GemmTileMode::kAuto) ==
-             GemmTileShapeSchedule(row),
-         "without the variable the row owns its schedule", kCase);
-  SetGemmTileShapeEnabled(row, false);
+  Expect(std::string(GemmTileModeName(GemmTileMode::kWgmma)) == "wgmma",
+         "the wgmma mode names itself", kCase);
 }
 
 void CheckModeFromEnv() {
   const char* kCase = "mode from the environment";
   unsetenv("NANOCHAT_GEMM_LIB");
   Expect(GemmTileModeFromEnv() == GemmTileMode::kAuto, "unset is auto", kCase);
-  setenv("NANOCHAT_GEMM_LIB", "hand", 1);
-  Expect(GemmTileModeFromEnv() == GemmTileMode::kHand, "hand is hand", kCase);
   setenv("NANOCHAT_GEMM_LIB", "cublas", 1);
   Expect(GemmTileModeFromEnv() == GemmTileMode::kCublas, "cublas is cublas",
          kCase);
   setenv("NANOCHAT_GEMM_LIB", "cutlass", 1);
   Expect(GemmTileModeFromEnv() == GemmTileMode::kCutlass, "cutlass is cutlass",
          kCase);
+  setenv("NANOCHAT_GEMM_LIB", "wgmma", 1);
+  Expect(GemmTileModeFromEnv() == GemmTileMode::kWgmma, "wgmma is wgmma",
+         kCase);
+  setenv("NANOCHAT_GEMM_LIB", "hand", 1);
+  Expect(GemmTileModeFromEnv() == GemmTileMode::kAuto,
+         "a name the switch no longer holds is auto", kCase);
   setenv("NANOCHAT_GEMM_LIB", "something else", 1);
   Expect(GemmTileModeFromEnv() == GemmTileMode::kAuto,
          "an unknown value is auto", kCase);
@@ -485,7 +377,7 @@ void CheckCutlassVerdict() {
   tiny.batch_count = 10;
   const ResolvedGemm small = ResolveGemm(tiny, false);
   Expect(JudgeCutlass(small, a, b, c) == CutlassRefusal::kSize,
-         "the 5 by 12 group stays on the hand tile", kCase);
+         "the 5 by 12 group keeps cuBLAS", kCase);
   Expect(static_cast<std::int64_t>(5) * 12 < kCutlassMinOutputElements,
          "the group really is under the crossover", kCase);
 
@@ -536,7 +428,7 @@ void CheckCutlassVerdict() {
          "the pointer verdict names itself", kCase);
 }
 
-// The fp8 arm's own rule (docs/kernels.md section 10.4). `cutlass_fp8.cu`
+// The fp8 arm's own rule (docs/kernels.md Part 3 section 3). `cutlass_fp8.cu`
 // includes the vendor headers, so only an fp8 build compiles it and only a card
 // runs it; this verdict is the whole of the arm that a host can check.
 void CheckScaledFp8Verdict() {
@@ -629,7 +521,7 @@ void CheckScaledFp8Verdict() {
   // names the form and the orientation follows, so a call that states one but
   // not the other is refused and cublasLt keeps it. `CallSupported` states less
   // than this table: the arm routes the K-major pair only, because the card
-  // faulted on its first backward row (docs/kernels.md section 10.4).
+  // faulted on its first backward row (docs/kernels.md Part 3 section 3).
   Expect(
       Fp8ScaledFormSupported(Fp8Format::kE4M3, Fp8Format::kE4M3, false, true),
       "the forward form is one the seam states", kCase);
@@ -712,7 +604,7 @@ void CheckResolve() {
     Expect(gemm.stride_c == static_cast<std::int64_t>(c.m) * gemm.ldc,
            "stride_c is the output row count times its leading dimension",
            kCase);
-    Expect(IsTileCallable(gemm), "a dense call is callable", kCase);
+    Expect(IsCallableGemm(gemm), "a dense call is callable", kCase);
   }
 
   // An explicit value wins over the default.
@@ -739,51 +631,6 @@ void CheckResolve() {
   scaled.beta = 0.25f;
   Expect(SameShape(gemm, scaled), "the scalars are not part of the shape",
          kCase);
-}
-
-// The order a block walks the tile grid in is a bijection, whatever the grid
-// and whatever the group size. A duplicate loses a tile, and a gap leaves one
-// at the value C had. A tile the map puts outside the grid leaves a gap, so the
-// one count covers both defects.
-template <typename PlanT>
-void CheckOrder(const char* what) {
-  const char* kCase = "tile order";
-  const int kGrids[][2] = {{1, 1},  {2, 3},  {3, 2},  {8, 1}, {9, 4},
-                           {11, 7}, {16, 3}, {17, 5}, {1, 9}, {5, 1}};
-  for (const auto& grid : kGrids) {
-    const int grid_m = grid[0];
-    const int grid_n = grid[1];
-    const int tiles = grid_m * grid_n;
-    std::vector<int> seen(static_cast<std::size_t>(tiles), 0);
-    for (int index = 0; index < tiles; ++index) {
-      int m_tile = 0;
-      int n_tile = 0;
-      nanochat::kernels::gemm_tile::TileOf<PlanT>(index, grid_m, grid_n,
-                                                  &m_tile, &n_tile);
-      if (m_tile >= 0 && m_tile < grid_m && n_tile >= 0 && n_tile < grid_n) {
-        ++seen[static_cast<std::size_t>(m_tile * grid_n + n_tile)];
-      }
-    }
-    const bool once = std::all_of(seen.begin(), seen.end(),
-                                  [](int count) { return count == 1; });
-    Expect(once,
-           std::string(what) + " covers a " + std::to_string(grid_m) + " by " +
-               std::to_string(grid_n) + " grid once",
-           kCase);
-  }
-}
-
-// The seven schedules of the sweep, each with its own order.
-void CheckOrders() {
-  CheckOrder<nanochat::kernels::gemm_tile::PlanSmall>("the small schedule");
-  CheckOrder<nanochat::kernels::gemm_tile::PlanBase>("the base schedule");
-  CheckOrder<nanochat::kernels::gemm_tile::PlanWide>("the wide schedule");
-  CheckOrder<nanochat::kernels::gemm_tile::PlanKDeep>("the square schedule");
-  CheckOrder<nanochat::kernels::gemm_tile::PlanKDeepSwizzle>(
-      "the swizzled schedule");
-  CheckOrder<nanochat::kernels::gemm_tile::PlanKDeeper>(
-      "the deeper swizzled schedule");
-  CheckOrder<nanochat::kernels::gemm_tile::PlanTall>("the tall schedule");
 }
 
 // The two launch arguments of the CUTLASS persistent scheduler, and the sweep
@@ -911,12 +758,12 @@ void CheckTheBodyServesEveryLinearRow() {
   const void* a = storage;
   const void* b = storage;
   void* c = storage;
-  for (int i = 0; i < GemmTileShapeCount(); ++i) {
-    const std::string name = GemmTileShapeName(i);
+  for (int i = 0; i < GemmRowCount(); ++i) {
+    const std::string name = GemmRowName(i);
     // The Muon product is a batched call of its own family, so it is outside
     // the body's class by construction and this check does not cover it.
     if (name.rfind("linear:", 0) != 0) continue;
-    const ResolvedGemm gemm = GemmTileShapeGemm(i);
+    const ResolvedGemm gemm = GemmRowGemm(i);
     Expect(IsWgmmaCallable(gemm, a, b, c, /*device_ok=*/true),
            "the body takes " + name + ", which is what keeps cuBLAS off it",
            kCase);
@@ -928,23 +775,19 @@ int main() {
   CheckTableMatchesTheCallSites();
   CheckTableMatchesTheLinearCalls();
   CheckTheBodyServesEveryLinearRow();
-  CheckSelection();
-  CheckMode();
+  CheckModeNames();
   CheckModeFromEnv();
   CheckCutlassVerdict();
   CheckScaledFp8Verdict();
   CheckRuleTable();
-  CheckSchedules();
-  CheckScheduleFromEnv();
   CheckSchedulerChoice();
   CheckStoreRule();
-  CheckOrders();
   CheckResolve();
 
   if (g_failures != 0) {
     std::fprintf(stderr, "dispatch: %d check(s) failed\n", g_failures);
     return 1;
   }
-  std::printf("dispatch: ok, %d rows\n", GemmTileShapeCount());
+  std::printf("dispatch: ok, %d rows\n", GemmRowCount());
   return 0;
 }

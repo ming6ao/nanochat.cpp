@@ -856,7 +856,7 @@
       "validated_on": "NVIDIA H100 80GB HBM3 (sm_90)",
       "precision": "bf16",
       "measurement": "modal run tools/modal/app.py::card_job --name gemm_bench --argv '[\"--json\"]'",
-      "origin": "docs/tensor-core-gemm-plan.md sections B.4 and B.5, backends/cuda/gemm/README.md section 6",
+      "origin": "docs/kernels.md Part 3 section 5, backends/cuda/gemm/README.md section 3",
       "rows": [
         {
           "name": "muon:5x12:A",
@@ -1147,7 +1147,7 @@
       "validated_on": "NVIDIA H100 80GB HBM3 (sm_90)",
       "precision": "bf16",
       "measurement": "modal run tools/modal/app.py::card_job --name gemm_bench --argv '[\"--schedule\",\"all\",\"--json\"]'",
-      "origin": "docs/kernels.md Part 3 phase 1, backends/cuda/gemm/README.md section 11",
+      "origin": "the removed hand bf16 tile; docs/kernels.md Part 3",
       "rows": [
         {
           "name": "muon:1280x1280:A",
@@ -1211,7 +1211,7 @@
       "validated_on": "NVIDIA H100 80GB HBM3 (sm_90)",
       "precision": "bf16",
       "measurement": "modal run tools/modal/app.py::card_job --name gemm_bench --argv '[\"--schedule\",\"all\",\"--json\"]'",
-      "origin": "docs/kernels.md Part 3 phase 1 step 2, backends/cuda/gemm/README.md section 12",
+      "origin": "the removed hand bf16 tile; docs/kernels.md Part 3",
       "rows": [
         {
           "name": "muon:1280x1280:A",
@@ -1462,12 +1462,12 @@
       ]
     },
     "gemm_cutlass": {
-      "note": "The candidate registry of docs/kernels.md section 11.4, behind the seam, against cuBLAS and the hand tile, at the sweep protocol of that section, after the build flag of section 11.9. Two runs of one binary on an H100 80GB HBM3 at bf16 measured this family at one revision: --rows production, which the decision table reads, and --rows all, whose production half agreed with it to about 1 percent on most rows and by 3 to 7 points on five rows near a tie. The protocol flushed 100 MiB of the second-level cache before every timed call at 0.035 ms, and each cell is the minimum of three rounds. Every candidate was checked against cuBLAS before its timing was reported, and the check accepted every measured arm of the 28 rows. The fractions are the cuBLAS time over the arm time, so 0.95 is the gate of section 10.1 step 2e. The best candidate reads 0.576 to 1.176, and the hand tile 0.147 to 0.740. Twelve rows are faster than cuBLAS. tools/gemm_rules.py --write read this report and promoted nine rows, each by more than the 0.04 margin of section 11.4 item 5; three more rows were faster and stayed on cuBLAS because their win is inside that margin, and cuBLAS keeps the other 19 shapes. `wide-n` wins eight rows and `balanced` two, and `deep-k` wins none at this revision. The 5 by 12 Muon group refuses every candidate by the size rule of gemm_shape.h. This entry replaces a measurement of the same rows taken on kernels that called __assertfail inside their k loop, whose candidates read 0.137 to 0.315; the note of that history is in docs/kernels.md sections 11.2 and 11.9.",
+      "note": "The candidate registry of docs/kernels.md Part 3 section 5.4, behind the seam, against cuBLAS and the hand tile, at the sweep protocol of that section, after the build flag of section 11.9. Two runs of one binary on an H100 80GB HBM3 at bf16 measured this family at one revision: --rows production, which the decision table reads, and --rows all, whose production half agreed with it to about 1 percent on most rows and by 3 to 7 points on five rows near a tie. The protocol flushed 100 MiB of the second-level cache before every timed call at 0.035 ms, and each cell is the minimum of three rounds. Every candidate was checked against cuBLAS before its timing was reported, and the check accepted every measured arm of the 28 rows. The fractions are the cuBLAS time over the arm time, so 0.95 is the gate of section 10.1 step 2e. The best candidate reads 0.576 to 1.176, and the hand tile 0.147 to 0.740. Twelve rows are faster than cuBLAS. tools/gemm_rules.py --write read this report and promoted nine rows, each by more than the 0.04 margin of section 11.4 item 5; three more rows were faster and stayed on cuBLAS because their win is inside that margin, and cuBLAS keeps the other 19 shapes. `wide-n` wins eight rows and `balanced` two, and `deep-k` wins none at this revision. The 5 by 12 Muon group refuses every candidate by the size rule of gemm_shape.h. This entry replaces a measurement of the same rows taken on kernels that called __assertfail inside their k loop, whose candidates read 0.137 to 0.315; the note of that history is in docs/kernels.md sections 11.2 and 11.9.",
       "device": "NVIDIA H100 80GB HBM3 (sm_90)",
       "validated_on": "NVIDIA H100 80GB HBM3 (sm_90)",
       "precision": "bf16",
       "measurement": "modal run tools/modal/app.py::card_job --name gemm_bench --argv '[\"--rows\",\"production\",\"--json\"]'",
-      "origin": "docs/kernels.md Part 3 section 11.7 step 5",
+      "origin": "docs/kernels.md Part 3 section 2.7 step 5",
       "rows": [
         {
           "name": "muon:5x12:A",
@@ -1780,12 +1780,12 @@
       ]
     },
     "gemm_scaling": {
-      "note": "The measurement rows of docs/kernels.md section 11.5, from the --rows all run whose production half is the gemm_cutlass entry, at the same protocol and the same revision, after the build flag of section 11.9. These rows characterise and never select an arm. cuBLAS holds 693 to 787 TFLOP/s from 4096 up, which is 70 to 80 percent of the card's declared bf16 peak. The candidates hold 576 to 705 TFLOP/s, which is 58 to 71 percent, and the hand tile 115 to 148. At scale:4096 the best candidate is faster than cuBLAS: 701.5 against 692.8. The monotonicity gate of section 11.5 passes: no arm loses more than a factor of two between two square probes. `align:offset` holds no candidate row, because the pointer rule of gemm_shape.h refuses a call one element off the sixteen-byte boundary, and scale:16 holds no candidate row for the same reason at the size rule. This entry replaces the same rows measured on kernels that called __assertfail inside their k loop, whose candidates read 84 to 96 TFLOP/s.",
+      "note": "The measurement rows of docs/kernels.md Part 3 section 5.5, from the --rows all run whose production half is the gemm_cutlass entry, at the same protocol and the same revision, after the build flag of section 11.9. These rows characterise and never select an arm. cuBLAS holds 693 to 787 TFLOP/s from 4096 up, which is 70 to 80 percent of the card's declared bf16 peak. The candidates hold 576 to 705 TFLOP/s, which is 58 to 71 percent, and the hand tile 115 to 148. At scale:4096 the best candidate is faster than cuBLAS: 701.5 against 692.8. The monotonicity gate of section 11.5 passes: no arm loses more than a factor of two between two square probes. `align:offset` holds no candidate row, because the pointer rule of gemm_shape.h refuses a call one element off the sixteen-byte boundary, and scale:16 holds no candidate row for the same reason at the size rule. This entry replaces the same rows measured on kernels that called __assertfail inside their k loop, whose candidates read 84 to 96 TFLOP/s.",
       "device": "NVIDIA H100 80GB HBM3 (sm_90)",
       "validated_on": "NVIDIA H100 80GB HBM3 (sm_90)",
       "precision": "bf16",
       "measurement": "modal run tools/modal/app.py::card_job --name gemm_bench --argv '[\"--rows\",\"all\",\"--json\"]'",
-      "origin": "docs/kernels.md Part 3 section 11.5",
+      "origin": "docs/kernels.md Part 3 section 2.5",
       "rows": [
         {
           "name": "scale:16",
@@ -2152,7 +2152,7 @@
       ]
     },
     "gemm_fp8": {
-      "note": "The fp8 arm of docs/kernels.md section 10.4 against cublasLt on the same quantized operands, at the sweep protocol of section 11.4. One run of one binary on an H100 80GB HBM3 at fp8: --rows production, which is the closed shape list, and the arm's own --fp8 block. It flushed 100 MiB of the second-level cache before every timed call at 0.035 ms, and each cell is the minimum of three rounds. The fraction is the cublasLt time over the arm time, so the gate of section 10.4 asks for 0.95 or more: the measured range is 0.751 to 1.031, and one of the five rows meets it. Nothing is promoted, because a promotion needs the 0.04 margin of section 11.4 item 5 and two runs. Five rows carry a measurement and not fifteen: cublasLt answers status 15 (CUBLAS_STATUS_NOT_SUPPORTED) for every operand form but the K-major pair, and the Muon and the two backward families state other forms. That is a property of the library path and not of this arm, and the note records it because it is the tier's own limit: src/ops.cc calls GemmScaledFp8 for the dgrad and the wgrad whenever the eligibility rule holds, and on Hopper that call ends in the same abort. The arm's own two backward instantiations compile and pass the host gate, and they faulted on the card at the first backward row with an illegal memory access, so the arm states the K-major pair only. Every measured arm passed its check against the dense reference.",
+      "note": "The fp8 arm of docs/kernels.md Part 3 section 3 against cublasLt on the same quantized operands, at the sweep protocol of section 11.4. One run of one binary on an H100 80GB HBM3 at fp8: --rows production, which is the closed shape list, and the arm's own --fp8 block. It flushed 100 MiB of the second-level cache before every timed call at 0.035 ms, and each cell is the minimum of three rounds. The fraction is the cublasLt time over the arm time, so the gate of section 10.4 asks for 0.95 or more: the measured range is 0.751 to 1.031, and one of the five rows meets it. Nothing is promoted, because a promotion needs the 0.04 margin of section 11.4 item 5 and two runs. Five rows carry a measurement and not fifteen: cublasLt answers status 15 (CUBLAS_STATUS_NOT_SUPPORTED) for every operand form but the K-major pair, and the Muon and the two backward families state other forms. That is a property of the library path and not of this arm, and the note records it because it is the tier's own limit: src/ops.cc calls GemmScaledFp8 for the dgrad and the wgrad whenever the eligibility rule holds, and on Hopper that call ends in the same abort. The arm's own two backward instantiations compile and pass the host gate, and they faulted on the card at the first backward row with an illegal memory access, so the arm states the K-major pair only. Every measured arm passed its check against the dense reference.",
       "device": "NVIDIA H100 80GB HBM3 (sm_90)",
       "validated_on": "NVIDIA H100 80GB HBM3 (sm_90)",
       "precision": "fp8",
@@ -5179,12 +5179,12 @@
             ]
         },
     "gemm_wgmma": {
-      "note": "The hand warpgroup tile of docs/kernels.md section 10.5 against cuBLAS, at the sweep protocol of section 11.4: one run of one binary on an H100 80GB HBM3 at bf16, --rows production --arms cublas,wgmma --rounds 9, with 100 MiB of the second-level cache flushed before every timed call and the minimum of three rounds a cell. The fraction is the cuBLAS time over the tile's, so 1.00 is parity. The range is 0.760 to 1.025 and the mean of the 15 rows is 0.885. This is the seventh reading, and it states two schedules. A call that splits owns one tile a block, so its store lies over the window and it keeps four stages: linear:wgrad:kv reads 1.012 and linear:wgrad:q+proj 0.983. A call that walks several tiles gives the store its own bytes and runs three stages, because its producer refills during the epilogue: the seven rows of ten to twenty slices read 0.77 to 0.91 from 0.62 to 0.74. A second run of the same binary read the two split rows at 1.022 and 0.994 and the mean at 0.875, where linear:dgrad:cls moved 0.980 to 0.866; that row is the one this session cannot pin. docs/kernels.md section 12.3 states the four builds and the trade.",
+      "note": "The hand warpgroup tile of docs/kernels.md Part 3 section 4 against cuBLAS, at the sweep protocol of section 11.4: one run of one binary on an H100 80GB HBM3 at bf16, --rows production --arms cublas,wgmma --rounds 9, with 100 MiB of the second-level cache flushed before every timed call and the minimum of three rounds a cell. The fraction is the cuBLAS time over the tile's, so 1.00 is parity. The range is 0.760 to 1.025 and the mean of the 15 rows is 0.885. This is the seventh reading, and it states two schedules. A call that splits owns one tile a block, so its store lies over the window and it keeps four stages: linear:wgrad:kv reads 1.012 and linear:wgrad:q+proj 0.983. A call that walks several tiles gives the store its own bytes and runs three stages, because its producer refills during the epilogue: the seven rows of ten to twenty slices read 0.77 to 0.91 from 0.62 to 0.74. A second run of the same binary read the two split rows at 1.022 and 0.994 and the mean at 0.875, where linear:dgrad:cls moved 0.980 to 0.866; that row is the one this session cannot pin. docs/kernels.md Part 3 section 6.3 states the four builds and the trade.",
       "device": "NVIDIA H100 80GB HBM3 (sm_90)",
       "validated_on": "NVIDIA H100 80GB HBM3 (sm_90)",
       "precision": "bf16",
       "measurement": "modal run tools/modal/app.py::card_job --name gemm_bench --argv '[\"--rows\",\"production\",\"--arms\",\"cublas,wgmma\",\"--rounds\",\"9\",\"--json\"]'",
-      "origin": "docs/kernels.md section 10.5",
+      "origin": "docs/kernels.md Part 3 section 4",
       "rows": [
         {
           "name": "linear:fwd:q+proj",
@@ -5309,12 +5309,12 @@
       ]
     },
     "gemm_wgmma_cluster": {
-      "note": "The cluster multicast of the same warpgroup body, measured and refused (docs/kernels.md section 12.1). Two blocks of one cluster stage one B panel for both of them, which raises the tile's arithmetic intensity from 85.3 to 128 FLOP for each staged byte. The mechanism works: a pair hands each stage over with mapa and a remote mbarrier arrival, so the second block arms its barrier before the first block's multicast credits it, and the card returns the reference answer on both rows below. The first attempt deadlocked, and the device gate did not catch it because every cluster case it held ran one slice a block, which never refills the pipeline. Two runs of one binary on an H100 80GB HBM3 at bf16, one window a row, against the same rows of the gemm_wgmma entry: linear:fwd:q+proj reads 0.1097 ms against 0.1108 without the cluster, which is 1.01 times and inside the drift, and linear:wgrad:kv reads 0.1225 ms against 0.0837, which is 0.68 times and 47 percent slower; that row now reads 0.0568 ms, so the cluster is 2.2 times slower than the body it would replace. Two reasons. The lever removes bytes, and no row of the class is bound by bytes: every row moves its staged bytes faster than the memory peak. And a cluster needs an even group row count, so linear:wgrad:kv fell from a group of five tile rows to two and its grid grew from 25 blocks to 30, which returns the row to two waves. The patch is not in the tree.",
+      "note": "The cluster multicast of the same warpgroup body, measured and refused (docs/kernels.md Part 3 section 6.1). Two blocks of one cluster stage one B panel for both of them, which raises the tile's arithmetic intensity from 85.3 to 128 FLOP for each staged byte. The mechanism works: a pair hands each stage over with mapa and a remote mbarrier arrival, so the second block arms its barrier before the first block's multicast credits it, and the card returns the reference answer on both rows below. The first attempt deadlocked, and the device gate did not catch it because every cluster case it held ran one slice a block, which never refills the pipeline. Two runs of one binary on an H100 80GB HBM3 at bf16, one window a row, against the same rows of the gemm_wgmma entry: linear:fwd:q+proj reads 0.1097 ms against 0.1108 without the cluster, which is 1.01 times and inside the drift, and linear:wgrad:kv reads 0.1225 ms against 0.0837, which is 0.68 times and 47 percent slower; that row now reads 0.0568 ms, so the cluster is 2.2 times slower than the body it would replace. Two reasons. The lever removes bytes, and no row of the class is bound by bytes: every row moves its staged bytes faster than the memory peak. And a cluster needs an even group row count, so linear:wgrad:kv fell from a group of five tile rows to two and its grid grew from 25 blocks to 30, which returns the row to two waves. The patch is not in the tree.",
       "device": "NVIDIA H100 80GB HBM3 (sm_90)",
       "validated_on": "NVIDIA H100 80GB HBM3 (sm_90)",
       "precision": "bf16",
       "measurement": "modal run tools/modal/app.py::card_job --name gemm_bench --argv '[\"--rows\",\"production\",\"--row\",\"linear:wgrad:kv\",\"--arms\",\"cublas,wgmma\",\"--cluster\",\"--rounds\",\"1\",\"--json\"]'",
-      "origin": "docs/kernels.md section 12.1",
+      "origin": "docs/kernels.md Part 3 section 6.1",
       "rows": [
         {
           "name": "linear:fwd:q+proj",

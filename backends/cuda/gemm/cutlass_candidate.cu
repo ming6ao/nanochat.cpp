@@ -1,5 +1,5 @@
 // One candidate's kernel body: the registry row that `NANOCHAT_CANDIDATE_INDEX`
-// names (docs/kernels.md section 11.4).
+// names (docs/kernels.md Part 3 section 5.4).
 //
 // **This is one file, not four.** The build compiles it once for each index, so
 // a compiler process holds one candidate's eight instantiations and never two.
@@ -20,7 +20,7 @@
 // `cutlass_bf16.cu` builds its call table from it, so no caller spells an
 // index.
 //
-// See docs/kernels.md Part 3 section 11 and backends/cuda/gemm/README.md.
+// See docs/kernels.md Part 3 section 2 and backends/cuda/gemm/README.md.
 
 #ifndef NANOCHAT_CANDIDATE_INDEX
 #error \

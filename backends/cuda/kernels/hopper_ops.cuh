@@ -14,9 +14,9 @@
 // the two offsets the orientation implies, and the instruction's last two
 // immediates state the orientation itself. A body that states one without the
 // other reads the wrong bytes and returns a wrong answer, which is what the
-// first card run of the two mn-major forms did (docs/kernels.md section 10.5,
-// risk 1). So `ScoreAtom` takes the two orientations as template parameters and
-// passes them to the instruction, and the emulation reads them from there.
+// first card run of the two mn-major forms did (docs/kernels.md Part 3 section
+// 4, risk 1). So `ScoreAtom` takes the two orientations as template parameters
+// and passes them to the instruction, and the emulation reads them from there.
 //
 // **Three arms, one interface.** A `.cu` source reaches this header from two
 // builds, and the arm decides what a call becomes.
@@ -30,8 +30,8 @@
 //      exist, so a kernel body compiles, and nothing runs them because no host
 //      caller launches a kernel through them.
 //
-// The precedent is `mma_bf16.cuh`, which wraps the `ldmatrix` and `mma.sync`
-// pair for the hand GEMM the same way.
+// The precedent is `mma_ops.cuh`, which wraps the warp-level pair the same
+// way.
 //
 // **What the emulation checks that a rate cannot.** The mapped instruction
 // reads its operand through the descriptor, so the emulation decodes the same
@@ -73,7 +73,7 @@ enum class OperandLayout {
 //: k-contiguous source fills it and the instruction reads an atom's two halves
 //: one leading offset apart. An mn-major panel keeps the output axis
 //: contiguous, which is the form a source whose columns are the k axis fills
-//: (docs/kernels.md section 10.5). The two differ in the descriptor's two
+//: (docs/kernels.md Part 3 section 4). The two differ in the descriptor's two
 //: offsets and in nothing else.
 enum class Major {
   //: The contraction axis is contiguous. The instruction's own form.

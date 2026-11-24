@@ -106,7 +106,7 @@ struct BenchRow {
   // means the benchmark does not state that field, and the key is omitted, so
   // a row of a family that has neither reads exactly as it did before these
   // two fields existed. They are additive inside `nanochat.bench.v3`: a reader
-  // that knows neither key ignores them (docs/kernels.md section 11.7).
+  // that knows neither key ignores them (docs/kernels.md Part 3 section 5.7).
   int iterations = 0;  // the iteration count the per-call time came from
   int occupancy = 0;   // the blocks per multiprocessor the arm answers
 };

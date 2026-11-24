@@ -238,8 +238,9 @@ inline double Gflops(double flops, double ms) {
 // median beside it. The caller states the row in full, and that is the only
 // form, so identity, shape, and the call's own facts travel with both rows and
 // a reader takes the shape of the call from the report and not from the console
-// (docs/kernels.md section 11.7). `BenchReport::Add` inherits the precision and
-// not the family, so a benchmark of one family states that family here.
+// (docs/kernels.md Part 3 section 5.7). `BenchReport::Add` inherits the
+// precision and not the family, so a benchmark of one family states that family
+// here.
 inline void AddTiming(BenchReport* report, const BenchRow& base,
                       const Timing& timing, double flops) {
   BenchRow row = base;

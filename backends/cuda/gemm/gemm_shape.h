@@ -1,8 +1,8 @@
 #ifndef NANOCHAT_BACKENDS_CUDA_GEMM_GEMM_SHAPE_H_
 #define NANOCHAT_BACKENDS_CUDA_GEMM_GEMM_SHAPE_H_
 
-// The resolved form of one GEMM call, and the rule that decides whether the
-// hand tile can serve it (docs/tensor-core-gemm-plan.md section B.6).
+// The resolved form of one GEMM call, and the rules that decide whether a
+// device path serves it (docs/kernels.md Part 3 section 5).
 //
 // `ResolveGemm` settles every default the seam allows, by the same rules
 // `GemmImpl` in `backends/cuda/gemm.cu` applies. One function serves the shape
@@ -71,28 +71,27 @@ inline ResolvedGemm ResolveGemm(const GemmParams& params, bool fp32_c) {
   return gemm;
 }
 
-// True when the tile can serve this call at all. It refuses an empty extent and
-// nothing else: which shapes are *fast enough* is the shape table's question.
-inline bool IsTileCallable(const ResolvedGemm& gemm) {
+// True when this call has an extent at all. Every path refuses an empty extent
+// and nothing else here: which shapes are *fast enough* is each path's rule.
+inline bool IsCallableGemm(const ResolvedGemm& gemm) {
   return gemm.m > 0 && gemm.n > 0 && gemm.k > 0 && gemm.batch_count > 0;
 }
 
-// --- The Hopper mainloop's own rule (docs/kernels.md Part 3 section 5)
+// --- The Hopper mainloop's own rule (docs/kernels.md Part 3 section 2)
 // --------
 //
 // The CUTLASS mainloop of `cutlass_bf16.cu` stages both operands with the
 // Tensor Memory Accelerator and stores C with it, so every address it takes
 // must sit on a sixteen-byte boundary. A call that breaks one of those
-// boundaries is not an error: it takes the next path, which is the hand tile
-// and then cuBLAS.
+// boundaries is not an error: cuBLAS keeps the call.
 //
 // This rule is precision free and device free, so `dispatch_test` checks it on
 // the host. The device and architecture test lives in the launcher, because it
 // needs the driver.
 
 // The smallest output the Hopper mainloop serves, in elements of C. Below it
-// the launch and the tensor-map build cost more than the product, so the hand
-// tile keeps those shapes: the 5 by 12 Muon group is 60 outputs and 0.005 ms.
+// the launch and the tensor-map build cost more than the product, so cuBLAS
+// keeps those shapes: the 5 by 12 Muon group is 60 outputs and 0.005 ms.
 //
 // The value is an argument and not a measurement, and no sweep varies it yet.
 // Section 11.6 item 3 of docs/kernels.md records that: once the candidates of
@@ -154,7 +153,7 @@ inline bool CutlassAlignedC(int elements, bool fp32_c) {
 
 // True when a count of fp8 elements shares the boundary. An fp8 element is one
 // byte, so the same sixteen-byte boundary is sixteen elements and not eight
-// (docs/kernels.md section 10.4).
+// (docs/kernels.md Part 3 section 3).
 inline bool CutlassAlignedFp8(int elements) {
   return static_cast<std::int64_t>(elements) %
              static_cast<std::int64_t>(kCutlassAlignmentBytes) ==
@@ -171,7 +170,7 @@ inline bool CutlassAlignedPointer(const void* pointer) {
 // The two refusals both arms share, in the order they test them: an empty
 // product, then fewer outputs than one tile.
 inline CutlassRefusal JudgeExtents(const ResolvedGemm& gemm) {
-  if (!IsTileCallable(gemm)) return CutlassRefusal::kExtent;
+  if (!IsCallableGemm(gemm)) return CutlassRefusal::kExtent;
   if (static_cast<std::int64_t>(gemm.m) * gemm.n < kCutlassMinOutputElements) {
     return CutlassRefusal::kSize;
   }
@@ -238,7 +237,7 @@ struct CutlassGrid {
   int problem_blocks = 0;
 };
 
-// The refusal that governs an fp8 call (docs/kernels.md section 10.4). The
+// The refusal that governs an fp8 call (docs/kernels.md Part 3 section 3). The
 // extents, the size floor, and the pointers follow `JudgeCutlass`; the strides
 // do not, because one operand element is one byte instead of two, and a batch
 // is refused outright because the fp8 seam states no batch stride.
@@ -260,7 +259,8 @@ inline CutlassRefusal JudgeScaledFp8(const ResolvedGemm& gemm, const void* a,
   return CutlassRefusal::kNone;
 }
 
-// --- The warpgroup tile's own rule (docs/kernels.md section 10.5) -----------
+// --- The warpgroup tile's own rule (docs/kernels.md Part 3 section 4)
+// -----------
 //
 // The hand warpgroup tile is one schedule and three instantiations, and it is
 // the answer the seam gives: a call the body cannot take stops at the host
@@ -330,7 +330,7 @@ inline bool WgmmaFormHolds(const ResolvedGemm& gemm) {
 // judge is precision free and device free and this header holds no driver.
 inline WgmmaRefusal JudgeWgmma(const ResolvedGemm& gemm, const void* a,
                                const void* b, const void* c, bool device_ok) {
-  if (!IsTileCallable(gemm)) return WgmmaRefusal::kTile;
+  if (!IsCallableGemm(gemm)) return WgmmaRefusal::kTile;
   if (!WgmmaFormHolds(gemm)) return WgmmaRefusal::kForm;
   if (gemm.batch_count != 1) return WgmmaRefusal::kBatch;
   if (gemm.m % wgmma_tile::kDefault.tile_m != 0 ||

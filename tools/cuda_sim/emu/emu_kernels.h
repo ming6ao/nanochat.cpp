@@ -10,25 +10,12 @@
 //
 // The signatures are exactly the seam's. Only the symbol name differs.
 
-#include "backends/cuda/gemm/gemm_plan.h"
 #include "backends/cuda/kernels/muon_fused.h"
 #include "nanochat/kernels.h"
 #include "nanochat/tensor.h"
 
 namespace nanochat {
 namespace kernels {
-
-// The hand GEMM's launcher (docs/tensor-core-gemm-plan.md section A.3). It
-// exists only in a bf16 or fp8 build, because the tile's operands are bf16 and
-// an fp32 build keeps cuBLAS. The declaration is unconditional and names no
-// vendor type, so this header reads in every build.
-bool EmuLaunchGemmTile(
-    const GemmParams& params, const ComputeType* a, const ComputeType* b,
-    ComputeType* c,
-    int schedule = nanochat::kernels::gemm_tile::kDefaultSchedule);
-bool EmuLaunchGemmTileToFp32(
-    const GemmParams& params, const ComputeType* a, const ComputeType* b,
-    float* c, int schedule = nanochat::kernels::gemm_tile::kDefaultSchedule);
 
 // The warpgroup GEMM tile's launcher (docs/kernels.md Part 3 section 4). Its
 // operands are bf16 and its instruction is `sm_90a`, so the emulated unit
@@ -38,14 +25,6 @@ bool EmuLaunchGemmWgmma(const GemmParams& params, const ComputeType* a,
                         const ComputeType* b, ComputeType* c);
 bool EmuLaunchGemmWgmmaToFp32(const GemmParams& params, const ComputeType* a,
                               const ComputeType* b, float* c);
-
-// The fp32 shared-memory tile's launcher (docs/kernels.md Part 3 section 6
-// phase 3). It exists only in an fp32 build, where the seam's operand is a
-// float, so the signature states `float` and not `ComputeType`. The schedule
-// has no default here: this header stays free of the tile's plan, which is one
-// dependency fewer for every test that reads it.
-bool EmuLaunchGemmFp32(const GemmParams& params, const float* a, const float* b,
-                       float* c, int schedule);
 
 void EmuRmsNormForward(const RmsNormParams& params, const ComputeType* x,
                        ComputeType* out, float* rstd);

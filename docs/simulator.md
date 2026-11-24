@@ -514,8 +514,7 @@ hopper::DeclareSharedOperand(stage, bytes);
 
 The hand GEMM of `backends/cuda/gemm/` runs under this mapping with its staged
 window in dynamic shared memory, so the off-device leg covers the same source
-the card runs, four stages of the wide schedule included. See
-`docs/tensor-core-gemm-plan.md` Part A and section 13 of
+the card runs. See section 9.4 of this document and section 5 of
 `backends/cuda/gemm/README.md`.
 
 Not yet mapped: texture and surface objects, `__constant__` arrays, and the
@@ -559,7 +558,7 @@ rest.
 ### 9.5 The four Hopper mechanisms
 
 `backends/cuda/kernels/hopper_ops.cuh` is one interface with three arms, the way
-`mma_bf16.cuh` wraps the `ldmatrix` and `mma.sync` pair. A device build compiles
+`mma_ops.cuh` wraps the warp-level pair. A device build compiles
 the instructions at `__CUDA_ARCH__ >= 900`. An emulated translation unit compiles
 the host arm, because `emu_prelude.h` defines `NANOCHAT_HOPPER_EMU_ARM`. A host
 pass of nvcc compiles an empty arm, so a kernel body is one text for all three.
@@ -907,10 +906,9 @@ Two gaps block the attention work:
 
 Both gaps are now closed. Section 9.2 records the dynamic shared window, and
 section 9.5 records the warpgroup product, the tiled copy, and the `mbarrier`
-object. The `mma.sync` and `ldmatrix` pair of the hand GEMM is mapped by
-`backends/cuda/gemm/mma_bf16.cuh`. A tile reaches either mapping by calling the
-header and not by writing the instruction inline, so this record still holds for
-a source that states its own assembly.
+object. A kernel reaches either mapping by calling the header and not by writing
+the instruction inline, so this record still holds for a source that states its
+own assembly.
 
 The consequence is direct: **the emulator cannot check a tensor-core attention
 tile.** It can check the cuBLAS attention path, because that path has no tile.

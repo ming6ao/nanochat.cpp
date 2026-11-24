@@ -215,7 +215,7 @@ ATTENTION_HOPPER_BENCH_TARGET = "//backends/cuda/kernels:attention_hopper_benchm
 ATTENTION_HOPPER_BENCH_BIN = _bazel_bin(ATTENTION_HOPPER_BENCH_TARGET)
 
 #: The hand tensor-core GEMM and its two card jobs
-#: (``docs/tensor-core-gemm-plan.md`` sections B4 and B5). The tile is bf16
+#: (``docs/kernels.md`` Part 3 section 5). The body is bf16
 #: only, so the H100 leg is the one image that can build it: the T4 leg is
 #: fp32 and leaves the tile out. One job runs the device gate, which compares
 #: the tile with cuBLAS; the other reports the sweep and the fraction of the
@@ -224,22 +224,6 @@ GEMM_BENCH_TARGET = "//backends/cuda/gemm:gemm_benchmark"
 GEMM_TEST_TARGET = "//backends/cuda/gemm:gemm_gpu_test"
 GEMM_BENCH_BIN = _bazel_bin(GEMM_BENCH_TARGET)
 GEMM_TEST_BIN = _bazel_bin(GEMM_TEST_TARGET)
-
-#: The fp32 shared-memory tile and its card gate
-#: (``docs/kernels.md`` Part 3 section 6 phase 3). The T4 is the leg this tile
-#: exists for: that leg is fp32 at ``sm_75``, where the bf16 tile and the
-#: warpgroup mainloop are both compiled out. The T4 image builds this test, and
-#: the benchmark of the same leg times the tile through its ``hand`` arm.
-GEMM_FP32_TEST_TARGET = "//backends/cuda/gemm:gemm_fp32_gpu_test"
-GEMM_FP32_TEST_BIN = _bazel_bin(GEMM_FP32_TEST_TARGET)
-
-#: Phase 1 of ``docs/kernels.md`` Part 3: the gate of the `ldmatrix` and
-#: `mma.sync` micro-tile. One binary holds a host row and a device row over one
-#: reference, so this job reports both and the device row is the instruction
-#: pair in one warp. The target builds at every architecture, because below
-#: `sm_80` the header's plain arm is the one that compiles.
-GEMM_MMA_TARGET = "//backends/cuda/gemm:mma_bf16_test"
-GEMM_MMA_BIN = _bazel_bin(GEMM_MMA_TARGET)
 
 #: Phase 0 of ``docs/kernels.md`` Part 3, Phase H1 of ``docs/attention.md`` Part 8,
 #: and the H2 flash prototype in one program, ``dev/kernels/wgmma_bench.cu``.
@@ -264,8 +248,7 @@ WGMMA_ARCH = "sm_90a"
 #: so each appears once.
 BUILD_TARGETS = ("//bindings:nanochat_shared", *STAGE_TARGETS,
                  TOKENIZER_TARGET, BENCH_TARGET, ATTENTION_BENCH_TARGET,
-                 ATTENTION_TEST_TARGET, GEMM_BENCH_TARGET, GEMM_TEST_TARGET,
-                 GEMM_FP32_TEST_TARGET, GEMM_MMA_TARGET)
+                 ATTENTION_TEST_TARGET, GEMM_BENCH_TARGET, GEMM_TEST_TARGET)
 
 #: The files the module graph reads before it needs a package of the tree. The
 #: fetch layer holds these and the tooling, and nothing else, so a source change
@@ -1349,14 +1332,14 @@ def bench_attention_h100(argv_json: str = "[]") -> str:
     max_containers=1,
 )
 def check_gemm_h100() -> str:
-    """Run the hand tensor-core GEMM device gate on the H100 leg.
+    """Run the GEMM device gate on the H100 leg.
 
     The image built the test from the same source and the same flags as the
-    library, so this is the bf16 tile of ``backends/cuda/gemm/`` measured
-    against cuBLAS on the card it targets: every contract case of
-    ``docs/tensor-core-gemm-plan.md`` section B.2, and every schedule of the
-    sweep (section B.4). A T4 image would refuse the run, because the tile is
-    compiled only in a bf16 build.
+    libraries, so this measures both device mainloops of ``backends/cuda/gemm/``
+    against cuBLAS on the card they target: the contract cases of
+    ``docs/kernels.md`` section 11 for the vendor mainloop, and the cases of
+    section 10.5 for the warpgroup body. A T4 image would refuse the run,
+    because both mainloops are compiled only in a bf16 build.
     """
     return _run_in_image(["tools/nanochat", "run", "t1-gpu", "--",
                           GEMM_TEST_BIN], "[]", ())
@@ -1370,60 +1353,16 @@ def check_gemm_h100() -> str:
     max_containers=1,
 )
 def bench_gemm_h100(argv_json: str = "[]") -> str:
-    """Time the hand tensor-core GEMM against cuBLAS on the H100 leg.
+    """Time every GEMM arm against cuBLAS on the H100 leg.
 
-    The mirror of :func:`bench_attention_h100` for the hand GEMM. The report
-    holds one row per shape of the closed list, twice: once with the tile and
-    once with cuBLAS, through the shipped ``kernels::Gemm`` and the
-    ``NANOCHAT_GEMM_LIB`` switch, so the ratio of the two is the fraction the
-    promotion gate reads (``docs/tensor-core-gemm-plan.md`` section B.5).
-
-    ``argv_json`` is a JSON list of the benchmark's own arguments, such as
-    ``["--schedule", "all", "--json"]``, so a caller sweeps the five schedules
-    without a new deployment.
-    """
-    return _run_in_image(["tools/nanochat", "bench", "--", GEMM_BENCH_BIN],
-                         argv_json, ("gemm:",))
-
-
-@_function(
-    image=image_for(T4),
-    gpu=T4.gpu,
-    cpu=CPU_CORES,
-    timeout=1800,
-    max_containers=1,
-)
-def check_gemm_fp32_t4() -> str:
-    """Run the fp32 shared-memory tile's device gate on the T4 leg.
-
-    The tile of ``backends/cuda/gemm/gemm_fp32.cu`` against a host reference in
-    double, over the four operand forms, a k tail, a batch above one, the alpha
-    and beta terms, and both schedules (``docs/kernels.md`` Part 3 section 6
-    phase 3). The T4 image is the one that builds it: the leg is fp32 at
-    ``sm_75``.
-    """
-    return _run_in_image(["tools/nanochat", "run", "t1-gpu", "--",
-                          GEMM_FP32_TEST_BIN], "[]", ())
-
-
-@_function(
-    image=image_for(T4),
-    gpu=T4.gpu,
-    cpu=CPU_CORES,
-    timeout=1800,
-    max_containers=1,
-)
-def bench_gemm_fp32_t4(argv_json: str = "[]") -> str:
-    """Time the fp32 shared-memory tile against cuBLAS on the T4 leg.
-
-    The same protocol and the same rows as :func:`bench_gemm_h100`, on the leg
-    whose compute type is fp32. The ``hand`` arm routes through the seam's
-    ``NANOCHAT_GEMM_LIB`` switch to the fp32 tile, and the ``cublas`` arm is the
-    reference, so the ratio of the two columns is the fraction the phase 3 gate
-    of ``docs/kernels.md`` reads.
+    The report holds one row per shape of the closed list, once per arm: the
+    warpgroup body, a CUTLASS candidate, cuBLAS, and the shipped seam, each
+    named through the ``NANOCHAT_GEMM_LIB`` switch, so a ratio of two columns is
+    the fraction a promotion gate reads (``docs/kernels.md`` section 11.4).
 
     ``argv_json`` is a JSON list of the benchmark's own arguments, such as
-    ``["--rows", "production", "--schedule", "all", "--json"]``.
+    ``["--arms", "cublas,wgmma", "--json"]``, so a caller picks the arms without
+    a new deployment.
     """
     return _run_in_image(["tools/nanochat", "bench", "--", GEMM_BENCH_BIN],
                          argv_json, ("gemm:",))
@@ -1452,26 +1391,6 @@ def bench_gemm_fp8_h100(argv_json: str = "[]") -> str:
     return _run_in_image(
         ["tools/nanochat", "bench", "--", GEMM_BENCH_BIN, "--fp8"], argv_json,
         ("gemm:",))
-
-
-@_function(
-    image=image_for(H100),
-    gpu=H100.gpu,
-    cpu=CPU_CORES,
-    timeout=1800,
-    max_containers=1,
-)
-def check_mma_h100() -> str:
-    """Run the phase 1 micro-tile gate on the H100 leg.
-
-    The image built the test from the same source and the same flags as the
-    library, so the device row is the `ldmatrix` and `mma.sync` pair in one warp
-    on the card, checked against the same reference as the host row. A row for
-    `transpose_a` and `transpose_b` each of the four combinations, because the
-    staged layouts of `gemm_tile.cuh` produce all four.
-    """
-    return _run_in_image(["tools/nanochat", "run", "t1-gpu", "--",
-                          GEMM_MMA_BIN], "[]", ("mma_bf16",))
 
 
 def prototype_probe(target: str, binary: str, argv_json: str = "[]") -> str:
@@ -3158,19 +3077,14 @@ CARD_JOBS = {
     "attention_hopper_bench": CardJob(bench_attention_hopper_h100,
                                       "the Hopper attention tile's rate report",
                                       takes_argv=True),
-    "gemm_check": CardJob(check_gemm_h100, "the hand GEMM device gate"),
-    "gemm_bench": CardJob(bench_gemm_h100, "the hand GEMM benchmark",
+    "gemm_check": CardJob(check_gemm_h100, "the GEMM device gate"),
+    "gemm_bench": CardJob(bench_gemm_h100, "the GEMM benchmark",
                           takes_argv=True),
     "gemm_bench_fp8": CardJob(bench_gemm_fp8_h100, "the fp8 arm benchmark",
                               takes_argv=True),
     "gemm_profile": CardJob(profile_gemm_h100,
                             "the hand GEMM kernel-time profile",
                             takes_argv=True),
-    "gemm_fp32_check": CardJob(check_gemm_fp32_t4,
-                               "the fp32 tile device gate"),
-    "gemm_fp32_bench": CardJob(bench_gemm_fp32_t4, "the fp32 tile benchmark",
-                               takes_argv=True),
-    "mma_check": CardJob(check_mma_h100, "the Part 3 phase 1 micro-tile gate"),
     "wgmma_bench": CardJob(
         bench_wgmma_h100,
         "the WGMMA probe: the Part 3 ceiling rows, the Part 8 H1 rows, and the "
@@ -3186,7 +3100,7 @@ def card_job(name: str = "", argv: str = "[]") -> None:
         modal run tools/modal/app.py::card_job
         modal run tools/modal/app.py::card_job --name gemm_check
         modal run tools/modal/app.py::card_job --name gemm_bench \\
-            --argv '["--schedule","all","--json"]'
+            --argv '["--rows","production","--json"]'
         modal run tools/modal/app.py::card_job --name gemm_bench_fp8 \\
             --argv '["--rows","production","--json"]'
 

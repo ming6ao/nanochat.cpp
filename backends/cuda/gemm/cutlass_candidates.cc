@@ -1,4 +1,4 @@
-// The candidate registry's lookups (docs/kernels.md section 11.4).
+// The candidate registry's lookups (docs/kernels.md Part 3 section 5.4).
 //
 // The table itself is `kGemmCandidates` in the header, because a candidate's
 // translation unit reads its own row as a compile-time constant. What is left

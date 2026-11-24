@@ -1,5 +1,5 @@
 // The Hopper GEMM's entry point: the candidate the seam asks for, and the
-// device gate in front of it (docs/kernels.md Part 3 section 11.4).
+// device gate in front of it (docs/kernels.md Part 3 section 2.4).
 //
 // **What this file is.** The dispatcher of a registry of four kernel bodies.
 // One source file, `cutlass_candidate.cu`, holds every body and is compiled
@@ -15,8 +15,8 @@
 // candidate `NANOCHAT_GEMM_CANDIDATE` names, or the candidate the decision
 // table of `cutlass_rules.h` selects for its shape, or candidate 0, which is
 // the tile the adapter shipped before this registry existed. The variable is
-// the benchmark-only override of section 11.4, as `NANOCHAT_GEMM_SCHEDULE` is
-// for the hand tile. Nothing here times anything.
+// the benchmark-only override of Part 3 section 5.4. Nothing here times
+// anything.
 //
 // **The seam decides whether to call at all.** `TryGemmCutlass` in `gemm.cu`
 // reads the same table through `CutlassCandidateFor`, so a shape the table does
@@ -28,7 +28,7 @@
 // section 9.2), so the off-device gate covers the hand tile and not this file.
 // The hand tile therefore stays, as the reference and as the host leg.
 //
-// See docs/kernels.md Part 3 sections 10 and 11, and
+// See docs/kernels.md Part 3 section 5, and
 // backends/cuda/gemm/README.md.
 
 #include <cstddef>

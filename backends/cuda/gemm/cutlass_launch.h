@@ -2,7 +2,7 @@
 #define NANOCHAT_BACKENDS_CUDA_GEMM_CUTLASS_LAUNCH_H_
 
 // The launcher of the Hopper mainloop that NVIDIA CUTLASS supplies
-// (docs/kernels.md Part 3 section 5, dev/cutlass/README.md).
+// (docs/kernels.md Part 3 section 2, dev/cutlass/README.md).
 //
 // Backend-internal: `backends/cuda/gemm.cu` keeps the seam entry and calls one
 // of these when `JudgeCutlass` accepts the call. The frozen seam gains no
@@ -50,7 +50,8 @@ bool LaunchGemmCutlassToFp32(const ResolvedGemm& gemm, const ComputeType* a,
 // translation unit and not of the card.
 int GemmCutlassKernelCount();
 
-// --- The fp8 arm (docs/kernels.md section 10.4) ------------------------------
+// --- The fp8 arm (docs/kernels.md Part 3 section 3)
+// ------------------------------
 //
 // The same mainloop with E4M3 operands and an fp32 accumulator. Each entry
 // returns false when the arm does not take the call, which is not an error: the
@@ -68,7 +69,8 @@ bool LaunchScaledFp8CutlassToFp32(const ScaledGemmParams& params,
 // when nothing selects another candidate.
 const char* GemmCutlassTileName();
 
-// --- The candidate registry (docs/kernels.md section 11.4) -------------------
+// --- The candidate registry (docs/kernels.md Part 3 section 5.4)
+// -------------------
 //
 // One candidate is a registry row: a tile, a cluster, a stage count, a kernel
 // schedule, and an epilogue schedule. `cutlass_candidate.cu` is one source file

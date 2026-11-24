@@ -2,7 +2,7 @@
 #define NANOCHAT_BACKENDS_CUDA_KERNELS_MMA_OPS_CUH_
 
 // The fp8 matrix multiply-accumulate micro-tile
-// (docs/tensor-core-gemm-plan.md section A.4).
+// (docs/simulator.md section 9).
 //
 // `wmma` has no fp8 fragment, and an `mma.sync` instruction has no host
 // mapping, so the operation is wrapped here: backend-internal, included only

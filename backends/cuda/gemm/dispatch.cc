@@ -1,20 +1,16 @@
 // The benchmark manifest of the GEMM rows, and the verdict a measurement reads
-// (docs/kernels.md section 10.5).
+// (docs/kernels.md Part 3 section 5.4).
 //
 // The Muon rows are derived from `muon_shape.h`, which `muon.cu` also uses, so
 // the list and the call sites cannot drift. The Linear rows come from
 // `linear_shape.h`, which fills the same `GemmParams` that `src/ops.cc` fills,
 // at the token count of one micro-batch of the throughput shape.
 //
-// Every row is inert, and a shipped run does not read the list at all: the
-// warpgroup body's judge answers a shipped call. The sweep measured each shape
-// against cuBLAS and no shape reached the promotion gate, so no bit is on:
-// `backends/cuda/gemm/README.md` section 8 records why. A row also names the
-// schedule its measurement chose, so a promotion is one bit and not a second
-// sweep.
+// A shipped run does not read the list at all: the warpgroup body's judge
+// answers a shipped call. The list is the row set the benchmark reports.
 //
-// Setting `NANOCHAT_GEMM_LIB` to "cutlass", "hand", "wgmma", or "cublas"
-// overrides the table for an A/B measurement and for nothing else.
+// Setting `NANOCHAT_GEMM_LIB` to "cutlass", "wgmma", or "cublas" overrides the
+// shipped answer for an A/B measurement and for nothing else.
 
 #include "backends/cuda/gemm/dispatch.h"
 
@@ -25,7 +21,6 @@
 
 #include "backends/cuda/gemm/cutlass_candidates.h"
 #include "backends/cuda/gemm/cutlass_rules.h"
-#include "backends/cuda/gemm/gemm_plan.h"
 #include "backends/cuda/gemm/linear_shape.h"
 #include "backends/cuda/kernels/muon_gemm_shape.h"
 #include "nanochat/config.h"
@@ -78,26 +73,10 @@ Config LinearModel() {
 struct Row {
   std::string name;
   ResolvedGemm gemm;
-  // The schedule the sweep chose for this shape
-  // (docs/tensor-core-gemm-plan.md section B.4). The bit is off for every row,
-  // so this is the record of the measurement: a promotion is one bit and no
-  // second sweep.
-  int schedule = gemm_tile::kDefaultSchedule;
-  bool enabled = false;
 };
 
-// The sweep left three rules. The square tile with a 64-deep slice and the
-// swizzled order wins every model shape that stores the compute type, a
-// 96-deep slice wins the weight gradients, whose fp32 store is twice the bytes,
-// and the 5 by 12 group takes the small tile because its whole call is launch
-// overhead.
-constexpr int kWideShapeSchedule = gemm_tile::kScheduleKDeepSwizzle;
-constexpr int kWeightGradientSchedule = gemm_tile::kScheduleKDeeper;
-constexpr int kTinyShapeSchedule = gemm_tile::kScheduleSmall;
-
 std::vector<Row>& Rows() {
-  // Built once. The table is static, so a bit that a measurement turns on stays
-  // on for the process, and a reader of the source sees every row and its bit.
+  // Built once. The table is static, so a reader of the source sees every row.
   //
   // Two products of the five groups share a shape: the square of a group and
   // the apply product of a square group are one key, and the `1280x5120` and
@@ -106,37 +85,29 @@ std::vector<Row>& Rows() {
   static std::vector<Row>* rows = [] {
     auto* table = new std::vector<Row>();
     auto add = [table](const std::string& name, const char* leaf,
-                       const ResolvedGemm& gemm, int schedule) {
+                       const ResolvedGemm& gemm) {
       for (Row& row : *table) {
         if (SameShape(row.gemm, gemm)) {
           row.name += std::string("+") + leaf;
           return;
         }
       }
-      table->push_back({name, gemm, schedule});
+      table->push_back({name, gemm});
     };
     for (const PolarGroup& group : kPolarGroups) {
       const std::string base = std::string("muon:") + group.name + ":";
-      // The 5 by 12 group is a handful of microseconds on either path, so its
-      // fraction is launch overhead and not a rate (section B.8, gate G4).
-      const int schedule = group.rows == 5 && group.cols == 12
-                               ? kTinyShapeSchedule
-                               : kWideShapeSchedule;
       add(base + "A", "A",
           ResolveGemm(
               muon_shape::SquareGemm(group.rows, group.cols, group.batch),
-              /*fp32_c=*/false),
-          schedule);
+              /*fp32_c=*/false));
       add(base + "A2", "A2",
           ResolveGemm(
               muon_shape::SquareSquareGemm(group.rows, group.cols, group.batch),
-              /*fp32_c=*/false),
-          schedule);
+              /*fp32_c=*/false));
       add(base + "prod", "prod",
           ResolveGemm(
               muon_shape::ApplyGemm(group.rows, group.cols, group.batch),
-              /*fp32_c=*/false),
-          schedule);
+              /*fp32_c=*/false));
     }
     // The Linear calls of the same model shape. A row's name puts the call
     // first, so a shape two layers share reads `linear:fwd:q+proj`.
@@ -145,16 +116,13 @@ std::vector<Row>& Rows() {
       const std::string base = "linear:";
       add(base + "fwd:" + layer.name, layer.name,
           ResolveGemm(linear_shape::Forward(kLinearRows, layer.in, layer.out),
-                      /*fp32_c=*/false),
-          kWideShapeSchedule);
+                      /*fp32_c=*/false));
       add(base + "dgrad:" + layer.name, layer.name,
           ResolveGemm(linear_shape::Dgrad(kLinearRows, layer.in, layer.out),
-                      /*fp32_c=*/false),
-          kWideShapeSchedule);
+                      /*fp32_c=*/false));
       add(base + "wgrad:" + layer.name, layer.name,
           ResolveGemm(linear_shape::Wgrad(kLinearRows, layer.in, layer.out),
-                      /*fp32_c=*/true),
-          kWeightGradientSchedule);
+                      /*fp32_c=*/true));
     }
     return table;
   }();
@@ -172,8 +140,8 @@ std::vector<Row>& Rows() {
 
 const GemmRuleRow* GemmRuleFor(const ResolvedGemm& gemm) {
   // A row was measured at the tight leading dimensions, so a padded call holds
-  // no row. It falls through to the hand tile and then to cuBLAS instead of
-  // taking a measurement it does not match.
+  // no row. It falls through to the warpgroup body and then to cuBLAS instead
+  // of taking a measurement it does not match.
   const int tight_lda = gemm.transpose_a ? gemm.m : gemm.k;
   const int tight_ldb = gemm.transpose_b ? gemm.k : gemm.n;
   if (gemm.lda != tight_lda || gemm.ldb != tight_ldb || gemm.ldc != gemm.n) {
@@ -209,8 +177,6 @@ const char* GemmTileModeName(GemmTileMode mode) {
   switch (mode) {
     case GemmTileMode::kCutlass:
       return "cutlass";
-    case GemmTileMode::kHand:
-      return "hand";
     case GemmTileMode::kCublas:
       return "cublas";
     case GemmTileMode::kWgmma:
@@ -226,82 +192,22 @@ GemmTileMode GemmTileModeFromEnv() {
   if (value == nullptr) return GemmTileMode::kAuto;
   const std::string name(value);
   if (name == "cutlass") return GemmTileMode::kCutlass;
-  if (name == "hand") return GemmTileMode::kHand;
   if (name == "cublas") return GemmTileMode::kCublas;
   if (name == "wgmma") return GemmTileMode::kWgmma;
   return GemmTileMode::kAuto;
 }
 
-int GemmScheduleCount() { return gemm_tile::kScheduleCount; }
+int GemmRowCount() { return static_cast<int>(Rows().size()); }
 
-const char* GemmScheduleName(int index) {
-  if (index < 0 || index >= GemmScheduleCount()) return "";
-  return gemm_tile::kScheduleNames[index];
-}
-
-int GemmScheduleIndexFromEnv() {
-  const char* value = std::getenv("NANOCHAT_GEMM_SCHEDULE");
-  if (value == nullptr) return -1;
-  for (int index = 0; index < GemmScheduleCount(); ++index) {
-    if (std::string(value) == GemmScheduleName(index)) return index;
-  }
-  return -1;
-}
-
-int GemmTileScheduleFor(const ResolvedGemm& gemm, GemmTileMode mode) {
-  if (!IsTileCallable(gemm)) return -1;
-  // The tile serves neither the reference, the Hopper mainloop, nor the
-  // warpgroup body: those are three other arms, and a call they take is not
-  // this tile's.
-  if (mode == GemmTileMode::kCublas || mode == GemmTileMode::kCutlass ||
-      mode == GemmTileMode::kWgmma) {
-    return -1;
-  }
-  // The environment overrides the row's schedule, so a measurement can sweep
-  // one shape over the whole list.
-  const int forced = GemmScheduleIndexFromEnv();
-  if (mode == GemmTileMode::kHand) {
-    return forced >= 0 ? forced : gemm_tile::kDefaultSchedule;
-  }
-  for (const Row& row : Rows()) {
-    if (row.enabled && SameShape(row.gemm, gemm)) {
-      return forced >= 0 ? forced : row.schedule;
-    }
-  }
-  return -1;
-}
-
-bool GemmTileSelected(const ResolvedGemm& gemm, GemmTileMode mode) {
-  return GemmTileScheduleFor(gemm, mode) >= 0;
-}
-
-int GemmTileShapeCount() { return static_cast<int>(Rows().size()); }
-
-const char* GemmTileShapeName(int index) {
-  if (index < 0 || index >= GemmTileShapeCount()) return "";
+const char* GemmRowName(int index) {
+  if (index < 0 || index >= GemmRowCount()) return "";
   return Rows()[static_cast<std::size_t>(index)].name.c_str();
 }
 
-const ResolvedGemm& GemmTileShapeGemm(int index) {
+const ResolvedGemm& GemmRowGemm(int index) {
   static const ResolvedGemm kEmpty;
-  if (index < 0 || index >= GemmTileShapeCount()) return kEmpty;
+  if (index < 0 || index >= GemmRowCount()) return kEmpty;
   return Rows()[static_cast<std::size_t>(index)].gemm;
-}
-
-int GemmTileShapeSchedule(int index) {
-  if (index < 0 || index >= GemmTileShapeCount())
-    return gemm_tile::kDefaultSchedule;
-  return Rows()[static_cast<std::size_t>(index)].schedule;
-}
-
-bool GemmTileShapeEnabled(int index) {
-  if (index < 0 || index >= GemmTileShapeCount()) return false;
-  return Rows()[static_cast<std::size_t>(index)].enabled;
-}
-
-void SetGemmTileShapeEnabled(int index, bool enabled) {
-  if (index < 0 || index >= GemmTileShapeCount()) return;
-  Rows()[static_cast<std::size_t>(index)].enabled = enabled;
 }
 
 // --- The Hopper scheduler's two launch arguments -----------------------------

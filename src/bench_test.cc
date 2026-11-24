@@ -5,7 +5,7 @@
 // states neither, and the schema had no place for either. A reader of a
 // `nanochat.bench.v3` document must be able to tell a row that states them from
 // a row that does not. The writer therefore omits both keys rather than writing
-// a zero (docs/kernels.md section 11.7).
+// a zero (docs/kernels.md Part 3 section 5.7).
 //
 // The test drives the writer and reads its document back as text. It asserts no
 // formatting beyond the two keys, because the schema's field order belongs to

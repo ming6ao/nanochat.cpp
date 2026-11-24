@@ -1,14 +1,11 @@
-# backends/cuda/gemm/ -- the hand-written tensor-core GEMM
-# (docs/kernels.md Part 3, docs/tensor-core-gemm-plan.md Part B).
+# backends/cuda/gemm/ -- the device GEMM paths
+# (docs/kernels.md Part 3).
 #
-# One bf16 tile for now. The fp8 kernel is a separate campaign
-# (docs/tensor-core-gemm-plan.md decision D3); its micro-tile wrapper already
-# exists in //backends/cuda/kernels:mma_ops.
-#
-# The seam entry point is not here: `backends/cuda/gemm.cu` keeps `Gemm` and
-# `GemmWgrad` and owns the shape table that decides when this tile takes a call.
-# This package supplies the tile and its launcher, and the launcher answers
-# false when it cannot serve a call, which keeps cuBLAS as the fallback.
+# Three paths: the hand warpgroup mainloop, the vendor mainloop it borrows from
+# NVIDIA CUTLASS, and the fp8 arm of that mainloop. The seam entry point is not
+# here: `backends/cuda/gemm.cu` keeps `Gemm` and `GemmWgrad`, asks each path in
+# turn, and keeps cuBLAS as the fallback. A launcher answers false when it
+# cannot serve a call.
 
 load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
 load(
@@ -23,40 +20,7 @@ load(
 
 package(default_visibility = ["//visibility:public"])
 
-# The kernel, the block tile, and the launcher. `alwayslink` keeps the two
-# launcher symbols reachable from the seam entry, which is their only caller.
-#
-# The build selects the translation unit and not a preprocessor guard. The bf16
-# tile needs a tensor core with bf16, so only a bf16 or fp8 build compiles
-# `gemm_bf16.cu`, `gemm_tile.cuh`, and the kernel; the fp32 build links no tile
-# and keeps cuBLAS (docs/tensor-core-gemm-plan.md section B.9). `gemm.cu` names
-# the launchers unconditionally and discards the call through `kComputeIsBf16`,
-# so no source in this package holds an `#if`. A fourth precision joins the
-# select when its operand type is bf16 too.
-cuda_library(
-    name = "gemm_bf16",
-    srcs = select({
-        "//:bf16": ["gemm_bf16.cu"],
-        "//:fp8": ["gemm_bf16.cu"],
-        "//conditions:default": [],
-    }),
-    hdrs = [
-        "gemm_launch.h",
-        "gemm_plan.h",
-        "gemm_tile.cuh",
-        "mma_bf16.cuh",
-    ],
-    copts = nanochat_cuda_copts(),
-    defines = precision_defines(),
-    deps = [
-        ":dispatch",
-        "//backends/cuda:device",
-        "//include/nanochat:nanochat",
-    ],
-    alwayslink = True,
-)
-
-# The warpgroup GEMM tile (docs/kernels.md Part 3 section 4). One translation
+# The warpgroup GEMM tile (docs/kernels.md Part 3 section 1). One translation
 # unit and no vendor header, so it compiles in seconds where one candidate of
 # the vendor mainloop needs minutes. The target states `sm_90a`, because the
 # warpgroup instruction is the whole point of the file: below that architecture
@@ -84,10 +48,9 @@ cuda_library(
     alwayslink = True,
 )
 
-# The closed shape list and the verdict, and the one resolved form of a call
-# that the table, the launcher, and the kernel all share
-# (docs/tensor-core-gemm-plan.md section B.6). Host only, so its gate rides the
-# default CPU loop.
+# The closed row list and the verdict, and the one resolved form of a call that
+# the table, the launchers, and the kernels all share (docs/kernels.md section
+# 11). Host only, so its gate rides the default CPU loop.
 cc_library(
     name = "dispatch",
     srcs = ["dispatch.cc"],
@@ -95,7 +58,6 @@ cc_library(
         "cutlass_candidates.h",
         "cutlass_rules.h",
         "dispatch.h",
-        "gemm_plan.h",
         "gemm_shape.h",
         "linear_shape.h",
         "wgmma_tile.h",
@@ -111,7 +73,7 @@ cc_library(
     ],
 )
 
-# The candidate registry (docs/kernels.md section 11.4). Host only: the table is
+# The candidate registry (docs/kernels.md Part 3 section 5.4). Host only: the table is
 # data, and no entry names a vendor type, so `candidate_registry_test` reads the
 # registry with no card and no CUTLASS header.
 cc_library(
@@ -122,7 +84,7 @@ cc_library(
     defines = precision_defines(),
 )
 
-# The measurement rows of the sweep (docs/kernels.md section 11.5). Host only:
+# The measurement rows of the sweep (docs/kernels.md Part 3 section 5.5). Host only:
 # a row states extents and every other quantity is derived, so
 # `bench_shapes_test` checks the list and its arithmetic with no card.
 cc_library(
@@ -135,56 +97,6 @@ cc_library(
         ":dispatch",
         "//include/nanochat:nanochat",
     ],
-)
-
-# The schedules of the fp32 tile (docs/kernels.md Part 3, section 6 phase 3).
-# Host only: a schedule states ints, so `gemm_fp32_plan_test` reads the staged
-# window and the register tile with no device and no CUDA header.
-cc_library(
-    name = "gemm_fp32_plan",
-    hdrs = ["gemm_fp32_plan.h"],
-    copts = nanochat_copts(),
-    defines = precision_defines(),
-)
-
-# The fp32 shared-memory tile of docs/kernels.md Part 3 section 6 phase 3.
-#
-# The T4 declares no bf16 and `sm_75` has no warpgroup instruction, so the
-# post-training chain on Turing runs this kernel: shared-memory operands,
-# register accumulators, no tensor core. It is the third mainloop of section 5.
-#
-# The source is the fp32 build's and no other's. A bf16 or fp8 build selects no
-# source, so this library is empty there and `gemm.cu` discards the only call
-# through `if constexpr (!kComputeIsBf16)`.
-#
-# The staged window is static, so a launch asks for no shared-memory attribute
-# and no opt-in limit. That is also what keeps the emulation engine's `__shared__`
-# mapping able to run the kernel.
-# `gemm_shape.h` includes `wgmma_tile.h`, because the judge reads the warpgroup
-# tile's schedule. This target does not depend on `:dispatch`, which is the
-# other home of the shape header, so both headers are stated here and the fp32
-# leg compiles on its own.
-cuda_library(
-    name = "gemm_fp32",
-    srcs = select({
-        "//:bf16": [],
-        "//:fp8": [],
-        "//conditions:default": ["gemm_fp32.cu"],
-    }),
-    hdrs = [
-        "gemm_fp32_launch.h",
-        "gemm_fp32_plan.h",
-        "gemm_shape.h",
-        "wgmma_tile.h",
-    ],
-    copts = nanochat_cuda_copts(),
-    defines = precision_defines(),
-    deps = [
-        ":gemm_fp32_plan",
-        "//backends/cuda:device",
-        "//include/nanochat:nanochat",
-    ],
-    alwayslink = True,
 )
 
 # The Hopper mainloop, borrowed from NVIDIA CUTLASS (docs/kernels.md Part 3
@@ -209,10 +121,10 @@ cuda_library(
 # accumulator leaves the register file (STACK 576, 2090 LDL, 1124 STL in
 # candidate 0), and ptxas serializes the `wgmma` instructions around them
 # (warning C7509). With `-DNDEBUG` the same translation unit reads STACK 0, no
-# local access, and no call at all. `docs/kernels.md` section 11.9 records it.
+# local access, and no call at all. `docs/kernels.md` Part 3 section 5.9 records it.
 #
-# The source joins the build on the same selection as the hand tile: the operands
-# are bf16, so only a bf16 or fp8 build compiles it, and the fp32 build keeps
+# The source joins the build on the same selection as the warpgroup body: the
+# operands are bf16, so only a bf16 or fp8 build compiles it, and the fp32 build keeps
 # cuBLAS. An fp32 build also has no `sm_90a` target, so no H100 is required to
 # build the tree.
 
@@ -303,7 +215,7 @@ cuda_library(
     alwayslink = True,
 )
 
-# The fp8 arm of the same mainloop (docs/kernels.md section 10.4): E4M3
+# The fp8 arm of the same mainloop (docs/kernels.md Part 3 section 3): E4M3
 # operands, an fp32 accumulator, and a dequantization formed on the device. It
 # is one tile and not a registry row, so it is one target and eight
 # instantiations. Only an fp8 build compiles it, and only an fp8 build of
@@ -343,8 +255,9 @@ cuda_library(
     alwayslink = True,
 )
 
-# The shape table's gate: the list matches the shapes `muon.cu` issues, a row
-# selects only its own key, and only a turned bit changes a shape's hands.
+# The row list's gate: the list matches the shapes `muon.cu` issues and the
+# Linear calls `src/ops.cc` issues, and it re-checks the seam's default rules
+# and the two judges that have no other gate off a card.
 cc_test(
     name = "dispatch_test",
     srcs = ["dispatch_test.cc"],
@@ -381,49 +294,11 @@ cc_test(
     size = "small",
 )
 
-# The host gate of the fp32 tile's two schedules: the staged window, the
-# register tile, and the residency each schedule holds on `sm_75`. Pure
-# arithmetic, so it rides the default CPU loop.
-cc_test(
-    name = "gemm_fp32_plan_test",
-    srcs = ["gemm_fp32_plan_test.cc"],
-    copts = nanochat_copts(),
-    defines = precision_defines(),
-    deps = [":gemm_fp32_plan"],
-    size = "small",
-)
-
-# The device gate of the fp32 tile: a host reference in double, over the four
-# operand forms, a k tail, a batch, the alpha and beta terms, and both
-# schedules. Needs a card and an fp32 build; the build compiles the source only
-# then, so the label stays in every test list.
-cuda_test(
-    name = "gemm_fp32_gpu_test",
-    srcs = select({
-        "//:bf16": ["gemm_bf16_only_main.cc"],
-        "//:fp8": ["gemm_bf16_only_main.cc"],
-        "//conditions:default": ["gemm_fp32_test.cc"],
-    }),
-    copts = nanochat_cuda_copts(),
-    defines = precision_defines(),
-    deps = [
-        ":gemm_fp32",
-        ":gemm_fp32_plan",
-        "//backends/cuda:device",
-        "//include/nanochat:nanochat",
-    ],
-    size = "small",
-    tags = [
-        "gpu",
-        "manual",
-    ],
-)
-
-# The device gate of the same kernel: cuBLAS is the reference, because both
+# The device gate of both mainloops: cuBLAS is the reference, because both
 # sides accumulate bf16 products in fp32 and only the order differs. It drives
-# the launcher and not the seam, because every row of the shape table is inert.
-# Needs a card and a bf16 build. An fp32 build compiles the stand-in `main`
-# instead, so the label stays in every test list.
+# the launchers and not the seam, because a named arm is what the seam answers
+# in a measurement. Needs a card and a bf16 build. An fp32 build compiles the
+# stand-in `main` instead, so the label stays in every test list.
 cc_test(
     name = "gemm_gpu_test",
     srcs = select({
@@ -435,7 +310,6 @@ cc_test(
     defines = precision_defines(),
     deps = [
         ":cutlass_candidates",
-        ":gemm_bf16",
         ":gemm_wgmma",
         "//backends/cuda:gemm",
         "//include/nanochat:nanochat",
@@ -444,10 +318,9 @@ cc_test(
     tags = ["gpu"],
 )
 
-# The rate gate: one row per shape, once on the tile and once on cuBLAS, through
-# the shipped `Gemm` and the `NANOCHAT_GEMM_LIB` switch. Needs a card and a bf16
-# build, so it is a benchmark and not a test. It takes the same fp32 stand-in as
-# the gate above.
+# The rate gate: one row per shape, once per arm through the shipped `Gemm` and
+# the `NANOCHAT_GEMM_LIB` switch. Needs a card and a bf16 build, so it is a
+# benchmark and not a test. It takes the same fp32 stand-in as the gate above.
 #
 # The target states `archs = ["sm_90a"]` for itself, as `wgmma_bench` does, so a
 # build of this binary with no flag is a Hopper build: the sweep is measured on
@@ -471,56 +344,25 @@ cuda_binary(
         ":cutlass_bf16",
         ":cutlass_candidates",
         ":dispatch",
-        # The fp32 sweep's own schedule list (docs/kernels.md Part 3 section 6
-        # phase 3). An fp32 build times that tile, so it reads that sweep.
-        ":gemm_fp32_plan",
         "//backends/cuda:gemm",
         # The fp8 arms quantize the row's own operands, so the benchmark calls
         # the seam's `QuantizeFp8` and links the kernel that defines it
-        # (docs/kernels.md section 10.4).
+        # (docs/kernels.md Part 3 section 3).
         "//backends/cuda/kernels:fp8",
         "//backends/cuda/kernels/testing:bench_utils",
         "//include/nanochat:nanochat",
     ],
 )
 
-# Phase 1 of docs/kernels.md Part 3: the gate of the `ldmatrix` and `mma.sync`
-# micro-tile. One binary holds two rows over one reference. The host row is the
-# header's host arm, which is the arm the emulation engine compiles, so it needs
-# no card. The device row is the instruction pair in one warp, so the target
-# carries `gpu` and `manual`.
-#
-# The header's device arm is guarded by `__CUDA_ARCH__ >= 800`, and below that
-# the plain arm compiles as device code and stays correct, so the target builds
-# at every architecture the tree supports.
-cuda_test(
-    name = "mma_bf16_test",
-    srcs = ["mma_bf16_test.cu"],
-    hdrs = ["mma_bf16.cuh"],
-    copts = nanochat_cuda_copts(),
-    defines = precision_defines(),
-    deps = ["//include/nanochat:nanochat"],
-    size = "small",
-    tags = [
-        "gpu",
-        "manual",
-    ],
-)
-
-# Aggregation point consumed by `//:all_tests`. The GPU correctness and
-# benchmark targets land here as sections B2, B3, and B4 of
-# docs/tensor-core-gemm-plan.md add them. The emulated check of this same
-# kernel is //tools/cuda_sim/emu:gemm_emu_test, because the host compiler
-# builds it at bf16 by construction.
+# Aggregation point consumed by `//:all_tests`. The emulated checks of the
+# warpgroup body and the Hopper mechanisms are in //tools/cuda_sim/emu, because
+# the host compiler builds them at bf16 by construction.
 test_suite(
     name = "all",
     tests = [
         ":bench_shapes_test",
         ":candidate_registry_test",
         ":dispatch_test",
-        ":gemm_fp32_gpu_test",
-        ":gemm_fp32_plan_test",
         ":gemm_gpu_test",
-        ":mma_bf16_test",
     ],
 )

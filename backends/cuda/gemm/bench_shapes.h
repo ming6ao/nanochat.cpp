@@ -2,7 +2,7 @@
 #define NANOCHAT_BACKENDS_CUDA_GEMM_BENCH_SHAPES_H_
 
 // The measurement rows of the GEMM candidate sweep, and the arithmetic every
-// one of them derives (docs/kernels.md section 11.5).
+// one of them derives (docs/kernels.md Part 3 section 5.5).
 //
 // Two row families share the one benchmark. The **production rows** are the 28
 // shapes of the closed list in `dispatch.cc`: they are the shapes the one model

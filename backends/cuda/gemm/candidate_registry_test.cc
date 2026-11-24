@@ -1,5 +1,5 @@
-// The host gate of the candidate registry (docs/kernels.md section 11.7 step
-// 2).
+// The host gate of the candidate registry (docs/kernels.md Part 3 section 5.7
+// step 2).
 //
 // The registry is data, so this test checks the data without a card:
 //

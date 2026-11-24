@@ -1,4 +1,4 @@
-# dev/cutlass/ -- the CUTLASS bring-up probe (docs/kernels.md Part 3 section 5).
+# dev/cutlass/ -- the CUTLASS bring-up probe (docs/kernels.md Part 3 section 2).
 #
 # The probe answers three questions and measures no rate:
 #

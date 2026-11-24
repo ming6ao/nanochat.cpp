@@ -1,25 +1,25 @@
-// The device gate of the hand tensor-core GEMM
-// (docs/tensor-core-gemm-plan.md section B.8, gate G2).
+// The device gate of the two device mainloops.
 //
-// `gemm_emu_test` checks the tile against a host reference off device. This one
-// checks it against cuBLAS on a card, over the same contract: the four operand
-// layouts, a ragged shape with a k tail, a batch above one, the alpha and beta
-// terms, the fp32 store of the weight-gradient form, and every schedule.
+// `gemm_wgmma_emu_test` checks the warpgroup body against a host reference off
+// device. This one checks both mainloops against cuBLAS on a card, over the
+// same contract: the four operand layouts, a ragged shape with a k tail, a
+// batch above one, and the alpha and beta terms.
 //
-// Two candidates run the same comparison. The hand tile takes the tiny shapes
-// and the whole sweep, and the Hopper mainloop of `cutlass_bf16.cu` takes its
-// own table, at shapes its alignment rule accepts. The runner is a template
+// Two runners run the same comparison. The warpgroup body of `gemm_wgmma.cu`
+// takes its class, and the Hopper mainloop of `cutlass_bf16.cu` takes its own
+// table, at shapes its alignment rule accepts. The runner is a template
 // parameter, so the two cannot drift apart in how they are measured.
 //
 // cuBLAS is the reference and not a host loop, because both sides accumulate
 // bf16 products in fp32. The only difference is the accumulation order, so the
 // tolerance is the tightest that order allows.
 //
-// The tile is written and selected directly. The shape table is inert, so the
-// seam would answer with cuBLAS and the test would compare cuBLAS with itself.
+// Each launcher is called directly and the cuBLAS reference is named through
+// `NANOCHAT_GEMM_LIB`, so a measurement never compares an arm with itself.
 //
-// A run needs a bf16 build, because the tile's operands are bf16. The build
-// compiles this source only then; an fp32 build runs the stand-in `main`.
+// A run needs a bf16 build, because both mainloops take bf16 operands. The
+// build compiles this source only then; an fp32 build runs the stand-in
+// `main`.
 
 #include <cmath>
 #include <cstddef>
@@ -28,8 +28,6 @@
 #include <vector>
 
 #include "backends/cuda/gemm/cutlass_launch.h"
-#include "backends/cuda/gemm/gemm_launch.h"
-#include "backends/cuda/gemm/gemm_plan.h"
 #include "backends/cuda/gemm/gemm_shape.h"
 #include "backends/cuda/gemm/gemm_wgmma_launch.h"
 #include "nanochat/kernels.h"
@@ -91,24 +89,9 @@ struct Case {
   int schedule;
 };
 
-// How one candidate runs. `Count` says how many runs make, and `Run` makes one.
+// How one mainloop runs. `Count` says how many runs make, and `Run` makes one.
 // A runner that refuses a case returns false, which fails the test: a case in
 // these tables is a case the runner claims to serve.
-struct TileRunner {
-  static int Count() { return nanochat::kernels::gemm_tile::kScheduleCount; }
-  static const char* Name() { return "tile"; }
-  template <typename COut>
-  static bool Run(const GemmParams& params, const ComputeType* a,
-                  const ComputeType* b, COut* c, int index) {
-    if constexpr (std::is_same_v<COut, float>) {
-      return nanochat::kernels::LaunchGemmTileToFp32(
-          params, a, b, static_cast<GradientType*>(c), index);
-    } else {
-      return nanochat::kernels::LaunchGemmTile(params, a, b, c, index);
-    }
-  }
-};
-
 // The Hopper mainloop. It has no schedule to sweep, because its tile and its
 // stage count are compile-time facts of `cutlass_bf16.cu`, so one run covers
 // it. The case field `schedule` is ignored here and the run follows the sweep
@@ -130,9 +113,10 @@ struct HopperRunner {
   }
 };
 
-// The hand warpgroup tile (docs/kernels.md section 10.5). One schedule and no
-// sweep: the tile states one, so one run covers it. Its judge is asked first,
-// because a case outside the eight conditions is not this runner's to serve.
+// The hand warpgroup tile (docs/kernels.md Part 3 section 4). One schedule and
+// no sweep: the body states one, so one run covers it. Its judge is asked
+// first, because a case outside the eight conditions is not this runner's to
+// serve.
 struct WgmmaRunner {
   static int Count() { return 1; }
   static const char* Name() { return "wgmma"; }
@@ -150,7 +134,7 @@ struct WgmmaRunner {
   }
 };
 
-// Runs one case: cuBLAS into one buffer, the candidate into another, and every
+// Runs one case: cuBLAS into one buffer, the arm into another, and every
 // element of the two compared.
 template <typename COut, class Runner>
 void RunCase(const Case& c) {
@@ -201,7 +185,7 @@ void RunCase(const Case& c) {
 
   // cuBLAS first, into `dev_ref`. The reference names the library: the seam's
   // shipped answer is the warpgroup body, and a gate that asked the seam for a
-  // reference would be asking the tile to check itself.
+  // reference would be asking the arm to check itself.
   Memcpy(dev_ref, host_init.data(), host_init.size() * sizeof(COut),
          CopyDir::kHostToDevice);
   setenv("NANOCHAT_GEMM_LIB", "cublas", 1);
@@ -287,57 +271,13 @@ int main() {
   if (!caps.supports_bf16) {
     std::fprintf(
         stderr,
-        "gemm gpu test: %s has no bf16 tensor core, so the tile cannot "
+        "gemm gpu test: %s has no bf16 tensor core, so the mainloops cannot "
         "run there\n",
         caps.device_name);
     return 1;
   }
   std::printf("gemm gpu test: device %s, compute capability %d.%d\n",
               caps.device_name, caps.compute_major, caps.compute_minor);
-
-  // The contract, at the tiny shapes the runtime gate uses: the four operand
-  // layouts, a batch, and both stores.
-  const Case kContract[] = {
-      {"plain 4x3x5", 4, 3, 5, 1, false, false, 1.0f, 0.0f, false, -1},
-      {"transpose B 3x4x5", 3, 4, 5, 1, false, true, 0.5f, 0.25f, false, -1},
-      {"transpose A 3x4x5", 3, 4, 5, 1, true, false, 1.0f, 0.0f, false, -1},
-      {"both 4x3x5", 4, 3, 5, 1, true, true, 1.0f, 0.5f, false, -1},
-      {"batch 2x3x4 of 3", 2, 3, 4, 3, false, false, 1.0f, 0.0f, false, -1},
-      {"wgrad 2x4x3", 2, 4, 3, 1, false, true, 1.0f, 0.0f, true, -1},
-      // A ragged shape with a k tail, and a whole tile pair.
-      {"ragged 45x23x50", 45, 23, 50, 1, false, false, 0.5f, 0.25f, false, -1},
-      {"tile 128x64x32", 128, 64, 32, 1, false, false, 1.0f, 0.0f, false, -1},
-      // Past one tile on both extents and past one k slice.
-      {"multi 200x130x96", 200, 130, 96, 1, false, true, 1.0f, 0.0f, false, -1},
-  };
-  RunCases<ComputeType, TileRunner>(kContract,
-                                    sizeof(kContract) / sizeof(kContract[0]));
-
-  // The weight-gradient form at a shape that covers more than one tile.
-  const Case kWgrad[] = {
-      {"wgrad multi 96x64x40", 96, 64, 40, 2, false, true, 1.0f, 0.0f, true,
-       -1},
-  };
-  RunCases<float, TileRunner>(kWgrad, sizeof(kWgrad) / sizeof(kWgrad[0]));
-
-  // One real shape on each schedule, so the sweep is checked on a card and not
-  // only off it. The loop follows the sweep, so a schedule added to
-  // `gemm_plan.h` is covered here without a second edit.
-  for (int schedule = 0;
-       schedule < nanochat::kernels::gemm_tile::kScheduleCount; ++schedule) {
-    const Case one{"sweep 640x640x96",
-                   640,
-                   640,
-                   96,
-                   2,
-                   false,
-                   false,
-                   1.0f,
-                   0.0f,
-                   false,
-                   schedule};
-    RunCase<ComputeType, TileRunner>(one);
-  }
 
   // The Hopper mainloop over the same contract, at shapes its own rule accepts:
   // every operand axis a multiple of eight, so every stride shares the

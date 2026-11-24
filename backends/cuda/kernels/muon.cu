@@ -11,7 +11,7 @@
 //     (`muon_gemm.h`) so cuBLAS carries them. It is the path for a group whose
 //     arithmetic dominates. The products are the family's own entry and not the
 //     GEMM seam's, because every Muon call is batched and the seam computes one
-//     problem (docs/kernels.md section 10.5);
+//     problem (docs/kernels.md Part 3 section 4);
 //   * the fused path in muon_fused.cu: one phase-parameterised device function,
 //     one launch per phase (or one cooperative launch for the whole group), and
 //     three epilogue folds that drop two buffers and two passes over the stack.

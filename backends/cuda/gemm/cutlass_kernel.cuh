@@ -199,8 +199,9 @@ struct EpilogueOf {
 //
 // `ElementAB` and `ElementBB` are the operand elements, and they are parameters
 // because the fp8 arm runs the same body with one-byte operands and with a pair
-// whose two formats differ (docs/kernels.md section 10.4). They default to the
-// same type, so the bf16 candidates and every existing call site are unchanged.
+// whose two formats differ (docs/kernels.md Part 3 section 3). They default to
+// the same type, so the bf16 candidates and every existing call site are
+// unchanged.
 //
 // The two layout tags are the seam's four operand forms. CUTLASS names a stride
 // over the modes [M, K, L] for A and [N, K, L] for B, so `RowMajor` is mode 1
@@ -305,7 +306,7 @@ void ApplyScheduler(const CutlassScheduler& choice, Arguments* args) {
 // One body, because `Launch` runs it and `GridOf` asks it for a grid shape, and
 // two copies could disagree. `alpha_dev` is the optional device scalar the fp8
 // arm passes the product of its two operand scales in, so a dequantized call
-// never reads a scale on the host (docs/kernels.md section 10.4).
+// never reads a scale on the host (docs/kernels.md Part 3 section 3).
 //
 // The operands arrive as `void*` and are read as vendor types, because CUTLASS
 // has no traits for a seam type and answers with the static assert "No eligible

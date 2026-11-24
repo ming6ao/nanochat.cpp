@@ -1,5 +1,5 @@
 // The acceptance check for the emulator's `<mma.h>`, `<cuda_bf16.h>`, and
-// `<cuda_pipeline.h>` (docs/tensor-core-gemm-plan.md sections A.1 and A.2).
+// `<cuda_pipeline.h>` (docs/simulator.md section 9).
 //
 // It runs the four `wmma` calls over the four operand layouts through the block
 // runtime, then covers the properties a single round trip would not show: a

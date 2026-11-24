@@ -1,4 +1,4 @@
-// The hand warpgroup GEMM tile (docs/kernels.md section 10.5).
+// The hand warpgroup GEMM tile (docs/kernels.md Part 3 section 4).
 //
 // This is the hand-written mainloop the tree states in one body: one schedule,
 // three instantiations, and no vendor header. It answers the mechanisms of
@@ -159,10 +159,10 @@ constexpr int kTileElements = kDefault.tile_m * kDefault.tile_n;
 //:
 //: **The count is a measurement.** Four blocks a tile left six warps on a
 //: multiprocessor, and the pass read 593 GB/s, which is 0.18 of the memory peak
-//: (docs/kernels.md section 12.2). The Nsight Systems trace of the two split
-//: rows put that pass at 41 and 25 percent of the call, so the pass was latency
-//: bound and not byte bound, and the count and the width of one request are the
-//: fix.
+//: (docs/kernels.md Part 3 section 6.2). The Nsight Systems trace of the two
+//: split rows put that pass at 41 and 25 percent of the call, so the pass was
+//: latency bound and not byte bound, and the count and the width of one request
+//: are the fix.
 constexpr int kReduceBlocks = 16;
 
 //: The columns one reduction thread reads at once. Four floats are one
@@ -353,11 +353,11 @@ struct alignas(8) ColumnPair {
 //: A row-major walk hands each block its own A panel and its own B panel, and
 //: the resident blocks then share nothing: the steady state is the memory
 //: system and not the tensor cores, which is what the card read
-//: (docs/kernels.md section 10.5). So the walk groups the grid into panels of
-//: `group_m` rows by `group_n` columns of tiles and walks the columns of groups
-//: first. A group is about one wave of blocks, so its panels are read from the
-//: second-level cache and not from memory, and a whole column of groups keeps
-//: its B panels resident.
+//: (docs/kernels.md Part 3 section 4). So the walk groups the grid into panels
+//: of `group_m` rows by `group_n` columns of tiles and walks the columns of
+//: groups first. A group is about one wave of blocks, so its panels are read
+//: from the second-level cache and not from memory, and a whole column of
+//: groups keeps its B panels resident.
 //:
 //: The grid is padded to whole groups on both axes, so the index arithmetic is
 //: one divide and no search. A padded block computes nothing and returns before
@@ -412,7 +412,7 @@ __device__ __forceinline__ WalkTile WalkAt(int index, int grid_m, int grid_n,
 //: producer refills the stages the epilogue's products freed, so the next
 //: tile's first product waits for no copy. The pipeline fill is then paid once
 //: a call and not once a tile, which is what a row of ten or twenty slices
-//: needed (docs/kernels.md section 12.2).
+//: needed (docs/kernels.md Part 3 section 6.2).
 template <OperandForm kForm, typename COut, bool kPartial>
 __global__ void __launch_bounds__(kThreads, 1)
     GemmWgmmaKernel(const __grid_constant__ CUtensorMap map_a,
@@ -722,7 +722,7 @@ __global__ void __launch_bounds__(kThreads, 1)
                "  it takes: a bf16 product at sm_90a, one of the three "
                "operand forms, a batch of one, m a multiple of %d, k a "
                "multiple of %d, and every stride and pointer on 16 bytes.\n"
-               "  see: docs/kernels.md section 10.5, and "
+               "  see: docs/kernels.md Part 3 section 4, and "
                "backends/cuda/gemm/README.md for the form of each pass.\n",
                gemm.m, gemm.n, gemm.k, gemm.batch_count, gemm.lda, gemm.ldb,
                gemm.ldc, gemm.transpose_a ? " transpose_a" : "",
@@ -742,7 +742,7 @@ __global__ void __launch_bounds__(kThreads, 1)
       "fatal: the tensor-map encoder refused the %s map of "
       "m=%d n=%d k=%d lda=%d ldb=%d ldc=%d%s%s%s.\n"
       "  the judge accepted the shape, so this is a map the body does "
-      "not state; docs/kernels.md section 10.5 states the form of each "
+      "not state; docs/kernels.md Part 3 section 4 states the form of each "
       "pass.\n",
       which, gemm.m, gemm.n, gemm.k, gemm.lda, gemm.ldb, gemm.ldc,
       gemm.transpose_a ? " transpose_a" : "",

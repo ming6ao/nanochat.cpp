@@ -26,7 +26,7 @@ cc_library(
     deps = ["//include/nanochat:nanochat"],
 )
 
-# The fp8 matrix multiply-accumulate wrapper (docs/tensor-core-gemm-plan.md
+# The fp8 matrix multiply-accumulate wrapper (docs/precision.md
 # section A.4). Header-only, and the same shape as `device_utils`: it carries
 # both arms -- the device instruction and the scalar reference -- because a
 # production source may not include `tools/**`, and the emulator needs the
@@ -51,7 +51,7 @@ cc_library(
 
 # The three Polar Express GEMM shapes of one Muon group. `muon.cu` issues them
 # and the hand GEMM's shape table reads the same three, so the call sites and
-# the closed list cannot drift (docs/tensor-core-gemm-plan.md section B.6).
+# the closed list cannot drift (docs/kernels.md Part 3 section 5.5).
 cc_library(
     name = "muon_gemm_shape",
     hdrs = ["muon_gemm_shape.h"],
@@ -476,7 +476,7 @@ cuda_library(
     alwayslink = True,
 )
 
-# The batched product of the Muon step (docs/kernels.md section 10.5). The step
+# The batched product of the Muon step (docs/kernels.md Part 3 section 4). The step
 # is batched by construction and the GEMM seam computes one problem, so the
 # family states its own entry and the seam carries the model's single-problem
 # calls only.

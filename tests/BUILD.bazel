@@ -1113,7 +1113,7 @@ test_suite(
 
 test_suite(
     name = "sim_gemm",
-    tests = ["//tools/cuda_sim/emu:gemm_emu_test"],
+    tests = ["//tools/cuda_sim/emu:gemm_wgmma_emu_test"],
     tags = ["manual"],
 )
 

@@ -1,4 +1,4 @@
-// The report of the CUTLASS bring-up probe (docs/kernels.md Part 3 section 5):
+// The report of the CUTLASS bring-up probe (docs/kernels.md Part 3 section 2):
 // the two row tables, the row-to-entry map, and the window test. It names every
 // row's type and emits no kernel body, so one action costs 17 s and 1.3 GiB
 // against 42 s and 3.0 GiB for a body. The assertions below keep the tables,

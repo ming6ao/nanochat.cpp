@@ -727,7 +727,7 @@ A trace at this shape separates them:
 1. The achieved GEMM rate. The bound charges every matrix multiply at the
    declared 989 TFLOP/s, and the vendor mainloop reads 0.87 to 0.97 of cuBLAS,
    which itself holds 70 to 80 percent of the peak
-   ([kernels.md](kernels.md) section 11.8). That is a factor of 1.3 to 1.5.
+   ([kernels.md](kernels.md) Part 3 section 5.8). That is a factor of 1.3 to 1.5.
 2. The orthogonalisation. Section 7.3.1 prices that row at 0.48 of its own
    bound, and it is 16.7 percent of the step.
 3. The launch and host path. A trace at this shape answers this candidate:

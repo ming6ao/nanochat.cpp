@@ -1,30 +1,25 @@
 #ifndef NANOCHAT_BACKENDS_CUDA_GEMM_DISPATCH_H_
 #define NANOCHAT_BACKENDS_CUDA_GEMM_DISPATCH_H_
 
-// The benchmark manifest of the GEMM rows, and the switches a measurement
-// names (docs/kernels.md section 10.5).
+// The benchmark manifest of the GEMM rows, and the arm switch a measurement
+// names (docs/kernels.md Part 3 section 5.4).
 //
 // **The list is not a routing table.** A shipped run asks the warpgroup body's
 // judge and never this list: a call of the body's class runs on the body, or it
-// stops at the host with its shape and its condition. What the list still does
-// is state the rows the benchmark measures, with the name each row reports and
-// the shape it keys, so a report and a shape cannot drift. Its `enabled` bits
-// belong to the `mma.sync` tile, which is the correctness reference and the
-// emulated leg and serves no shipped row.
+// stops at the host with its shape and its condition. What the list states is
+// the rows the benchmark measures, with the name each row reports and the shape
+// it keys, so a report and a shape cannot drift.
 //
 // The held list is one row per shape of the closed sample: thirteen Muon rows
-// and fifteen Linear rows. Every row is inert.
+// and fifteen Linear rows. `GemmRowCount` states the count, and `dispatch_test`
+// is the gate that it matches the call sites.
 //
 // `GemmTileMode` is the measurement switch. A process reads it from
 // `NANOCHAT_GEMM_LIB`, and a gate passes it in directly.
 //
-// `NANOCHAT_GEMM_SCHEDULE` names one schedule of `gemm_plan.h` and overrides
-// the row's own, which is how a card run sweeps one shape over the sweep. It
-// governs the hand tile's measurement and no shipped call.
-//
 // `NANOCHAT_GEMM_SWIZZLE` and `NANOCHAT_GEMM_RASTER` set the two launch
 // arguments of the CUTLASS persistent scheduler. The sweep that reads them
-// follows the protocol of `docs/kernels.md` section 11.4.
+// follows the protocol of `docs/kernels.md` Part 3 section 5.4.
 
 #include <string>
 
@@ -34,55 +29,31 @@ namespace nanochat {
 namespace kernels {
 
 enum class GemmTileMode {
-  // The shape table decides. The shipped value.
+  // The shipped answer: the warpgroup body takes every call of its class, and
+  // cuBLAS takes every other call.
   kAuto,
   // The Hopper mainloop of `cutlass_bf16.cu` takes every shape its own rule
-  // accepts. An A/B measurement sets this, and it is the value a promotion
-  // would leave on.
+  // accepts. An A/B measurement sets this.
   kCutlass,
-  // The hand tile takes every callable shape, for an A/B measurement. Nothing
-  // but a benchmark sets this.
-  kHand,
   // cuBLAS takes every call, for the other half of the same measurement.
   kCublas,
-  // The hand warpgroup tile of `docs/kernels.md` section 10.5 takes every call
-  // its judge accepts, for its own A/B measurement against cuBLAS.
+  // The hand warpgroup tile of `docs/kernels.md` Part 3 section 4 takes every
+  // call its judge accepts, for its own A/B measurement against cuBLAS.
   kWgmma,
 };
 
 // `mode` as a report or a log line spells it.
 const char* GemmTileModeName(GemmTileMode mode);
 
-// The mode `NANOCHAT_GEMM_LIB` names: "cutlass", "hand", "wgmma", "cublas", or
-// "auto" for anything else, including an unset variable.
+// The mode `NANOCHAT_GEMM_LIB` names: "cutlass", "wgmma", "cublas", or "auto"
+// for anything else, including an unset variable.
 GemmTileMode GemmTileModeFromEnv();
-
-// The schedule this call takes, or -1 when cuBLAS serves it.
-int GemmTileScheduleFor(const ResolvedGemm& gemm, GemmTileMode mode);
-
-// True when `GemmTileScheduleFor` names a schedule.
-bool GemmTileSelected(const ResolvedGemm& gemm, GemmTileMode mode);
-
-// The sweep of `gemm_plan.h`, by name.
-int GemmScheduleCount();
-const char* GemmScheduleName(int index);
-
-// The index `NANOCHAT_GEMM_SCHEDULE` names, or -1 when the variable is unset,
-// empty, or names no schedule.
-int GemmScheduleIndexFromEnv();
 
 // The rows of the closed list, in table order. One row per shape, each with the
 // name the benchmark reports and the key it matches.
-int GemmTileShapeCount();
-const char* GemmTileShapeName(int index);
-const ResolvedGemm& GemmTileShapeGemm(int index);
-bool GemmTileShapeEnabled(int index);
-int GemmTileShapeSchedule(int index);
-
-// Turns one row on or off. The shipped table is inert, so a campaign flips a
-// bit here after a measurement and a gate flips one to prove the path. The
-// row's schedule is already the one its measurement chose.
-void SetGemmTileShapeEnabled(int index, bool enabled);
+int GemmRowCount();
+const char* GemmRowName(int index);
+const ResolvedGemm& GemmRowGemm(int index);
 
 // --- The Hopper scheduler's two launch arguments -----------------------------
 //

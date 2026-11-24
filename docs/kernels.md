@@ -1,994 +1,51 @@
-# The kernel seam
-
-The backend contract is a fixed set of host-callable functions: device
-utilities, arithmetic primitives, and stateful entries. A backend is complete
-when every symbol it is required to supply resolves and passes the oracle.
-Section [Kernel tiers](#kernel-tiers) says which symbols a bring-up owes.
-
-A backend supplies `include/nanochat/kernels.h` and nothing else on the compute
-path. The header is frozen, so a change to it is a contract change with a
-version bump. A device declares its capabilities in `caps.json`, and the
-planner reads that file, the model description, and the seam version.
-
-The rules that keep this seam vendor-free are the
-[dependency invariants](build.md#dependency-invariants). The fusion rule that
-constrains what may be one kernel, and the compute strategy that follows from
-it, are the two sections below. Which entry point each tier holds, and why, is
-[model-and-device-bringup.md §7](model-and-device-bringup.md) with its decision
-records in [../spec/decisions.md](../spec/decisions.md).
-
-## Kernel inventory
-
-| # | Family | Access pattern | Serves | fwd/bwd |
-|---|---|---|---|---|
-| 1 | `RmsNorm<kFusedResidual>` | row reduction + scale | pre-attn, pre-MLP, final norm; optional fused residual | yes/yes |
-| 2 | `QkPrep` | row reduction + rotate + scale | QK-norm + RoPE + `*1.2` on q and k | yes/yes |
-| 3 | `Attention` | T x T pairwise + softmax | causal, sliding window, GQA | yes/yes |
-| 4 | `Pointwise` | pointwise, op code | relu^2, scale-add, gate-mul, scale, softcap, `exp`, `rsqrt`, `log`, row scale | yes/yes |
-| 5 | `Classifier` | row reduction + CE | logit softcap + cross-entropy + vocab slice | yes/yes |
-| 6 | `Embedding` | index gather / scatter-add | `wte` and every `value_embeds[i]` | yes/yes |
-| 7 | `AdamW` | stateful pointwise | embedding, head, scalar params | yes |
-| 8 | `Muon` | stateful + batched GEMM | matrix params (Polar Express via cuBLAS) | yes |
-| 10 | `GradNorm` | multi-span full reduction | gradient norm and the clip scale | yes |
-| 11 | `ValueGate` | row gate + per-head projection | value residual gate | yes/yes |
-| 12 | `Smear` | row gate + previous-row mix | learned bigram residual on the token embedding | yes/yes |
-
-Library-backed (not hand-written kernels):
-
-- `Gemm(mode)` — forward, dgrad, wgrad; cuBLAS on CUDA, reference on CPU.
-
-Helper: `ScalarDot`, a dot product over two buffers. Helper: `SumFp32`, the
-sum of one fp32 buffer, which is the form the training loss needs because its
-operand is fp32 in a bf16 build too.
-
-Device utilities: `Alloc`, `Free`, `Memcpy(direction)`, `Memset`, `Synchronize`,
-`GetCaps`.
-
-The table above is the **family** view: it names the twelve compute families and
-says which ones a backend may serve with a fused kernel. Which *entry point* of
-each family a device must supply is the tier question, and the answer differs
-per family: a family in the composition tier is supplied once, above the seam,
-for every device.
-
-## Kernel tiers
-
-Every entry point in `include/nanochat/kernels.h` belongs to exactly one tier,
-and the tier says who supplies it. The partition is the one
-[model-and-device-bringup.md §7.3](model-and-device-bringup.md) fixes. The
-reasons are the decision records in [../spec/decisions.md](../spec/decisions.md).
-
-| Entry point | Tier | Gate | Serves |
-|---|---|---|---|
-| `Alloc`, `Free`, `Memcpy`, `Memset`, `Synchronize`, `GetCaps` | primitive | required | The six device utilities |
-| `Gemm` | primitive | required | Every projection and the classifier; cuBLAS on CUDA, a reference loop on the CPU |
-| `GemmWgrad` | primitive | required | The weight gradient, accumulated into fp32 parameter storage |
-| `RowReduce` | primitive | required | `RmsNorm`, `QkPrep`, and the `Classifier`'s per-row reduction. Additive at seam 1 → 2 |
-| `SpanReduce` | primitive | required | `GradNorm`, `ScalarDot`, the loss reduction. Additive at seam 1 → 2 |
-| `AttentionForward`, `AttentionBackward` | primitive | required | The attention graph; causal, group-query, full context and sliding window |
-| `PointwiseForward`, `PointwiseBackward` | primitive | required | The op codes, elementwise. Three codes are additive at seam 2 → 3 |
-| `EmbeddingForward` | primitive | required | The gather over `wte` and every `value_embeds[i]` |
-| `EmbeddingBackward` | primitive | required | The scatter-add into the dense gradient buffer |
-| `SmearForward`, `SmearBackward` | primitive | required | The bigram residual, one launch per direction on a device |
-| `QuantizeFp8`, `GemmScaledFp8` | primitive | optional, bits `fp8_storage` and `fp8_gemm` | The fp8 tier, [precision.md](precision.md) |
-| `AdamWUpdate`, `MuonUpdate` | stateful | required for training, bits `stateful_adamw` and `stateful_muon` | The optimizer, [model.md](model.md). One `MuonUpdate` call covers one shape group: 39 launches on the shipped multi-launch path, or one cooperative launch of 84 blocks with 27 grid barriers on the fused path. Part 1 has the measurement |
-| `RmsNormForward`, `RmsNormBackward` | composition, plus fused override | — | `src/ops.cc`; a backend's single-kernel version is gated by `override_rms_norm` |
-| `QkPrepForward`, `QkPrepBackward` | composition, plus fused override | — | `src/ops.cc`; gated by `override_qk_prep`. The fused family also writes the prepared query head-major when the caller sets `QkPrepParams::q_head_major` |
-| `ClassifierForward`, `ClassifierBackward` | composition, plus fused override | — | `src/ops.cc`; gated by `override_classifier` |
-| `ValueGateForward`, `ValueGateBackward` | composition, plus fused override | — | `src/ops.cc`; no override bit exists for it yet |
-| `SumFp32` | composition | — | The fp32 form of `ScalarDot` with no second operand; the training loss |
-| `GradNorm` | composition | — | `SpanReduce` across several spans |
-| `ScalarDot` | composition | — | `SpanReduce` over two buffers, or the backend's dot |
-
-A composition supplies its own backward as one unit, because
-[model.md](model.md) § No autograd engine requires a fused backward to be
-derived and tested as one unit.
-
-**Required bring-up cost: the six utilities and every arithmetic primitive.** A
-device at that tier runs every graph in [model.md](model.md) on the composition
-path without writing one fused kernel. Training adds the two stateful entries.
-The two fp8 entries are declared and never assumed: a `caps.json` carries
-`fp8_storage` and `fp8_gemm` only where the silicon has the formats.
-
-**The required `Attention` variant is causal, group-query, full context *and*
-sliding window, at one tile size.** Sliding window is required and not optional:
-`models/nanochat-default/spec.json` names it on nine of its twelve blocks, and
-`Config::window_pattern` derives `"SSSL"`, so `window_left()` is non-empty on
-every `S` layer. A device that implements full-context attention only cannot run
-the one model in the tree. The mask is a field of the block, not a second entry
-point, so one kernel covers both. *One tile size* bounds the obligation: a
-second tile size is device tuning rather than a contract
-([capability_bits.md](../spec/capability_bits.md) §5).
-
-## The fusion boundary rule
-
-Fuse the ops `A -> B` with the intermediate `Y` only when all five conditions
-hold:
-
-1. **Decomposition match** — one (grid, block) configuration covers both ops,
-   and the two iteration spaces map onto the same CTA and thread ownership.
-2. **Residency** — the part of `Y` that `B` needs fits in registers and shared
-   memory at that configuration, so the HBM round trip is really avoided.
-3. **No library displacement** — neither `A` nor `B` is better served by cuBLAS
-   or cuDNN, which cannot join the fusion.
-4. **Occupancy survives** — the register and shared usage of the fused kernel
-   does not drop occupancy past the break-even point.
-5. **Derivable backward** — the fused backward is derivable and testable, under
-   the policy in [model.md](model.md) § No autograd engine.
-
-Consequences for the one model in the tree:
-
-| Boundary | Fuse? | Reason |
-|---|---|---|
-| `RmsNorm -> RoPE -> scale` on q and k | **yes** (`QkPrep`) | row-local, on-chip, no library |
-| `residual add -> RmsNorm` | **yes** | row-local, on-chip |
-| `softcap -> cross-entropy` | **yes** (`Classifier`) | row-local over the vocabulary |
-| `relu^2 -> c_proj` GEMM | no | a cuBLASLt epilogue cannot express relu^2 |
-| `c_q` GEMM -> `RmsNorm(q)` | no | GEMM tiles against a whole-row reduction |
-| `attention` | separate | own T x T pattern |
-| `embedding gather` | separate | indexed access |
-| GEMM -> GEMM | no | cuBLAS owns both |
-| the Polar Express chain: square GEMM -> `b = cb·a + cc·acc` -> apply GEMM -> `x = ca·x + prod` | **no, measured on the hand GEMM** | all five conditions hold and the kernel exists (Part 1), but the hand GEMM read 0.68 to 0.90 of the cuBLAS rate, so the fused step was slower than the multi-launch path |
-
-That last row is the one row of this table a campaign measured rather than
-argued. It is also the one where the structural verdict and the performance
-verdict agreed: condition 3 (no library displacement) failed, because the
-arithmetic the fusion would own is arithmetic cuBLAS already won.
-
-**That measurement is of the hand GEMM and not of the fusion.** The vendor
-mainloop now reads 0.87 to 1.18 of the cuBLAS rate on the Muon rows, so
-condition 3 holds where it failed. Re-run Part 1's kernel on
-`backends/cuda/gemm/cutlass_bf16.cu` before treating this row as settled. The
-prize is bounded: the two optimizer rows of the reference shape are 13.84 ms of
-a 64.09 ms bound, so a re-run buys at most 22 percent, and the measured
-orthogonalisation is 0.48 of its own bound
-([performance-model.md](performance-model.md) section 7.3.1).
-
-Performance **validates** a boundary. Performance does not choose a boundary.
-Structure decides which boundaries are legal: the decomposition, the residency,
-and the library ownership.
-
-### Candidate v2 fusion
-
-`QkPrep` can fold into the `Attention` kernel, because the RMSNorm reduction
-runs over `head_dim`, which one tile row holds. The reduction does not span
-CTAs, so the rule permits the fold. The fold waits for v2, because it couples
-the attention backward to the norm and rope backward.
-`backends/cuda/fused_overrides.cc` declares `kFeatureFusedAttention` as the v2
-candidate, and `backends/cuda/fused_override_trace_test.cc` holds the reference
-case.
-
-## Compute strategy
-
-### GEMM
-
-The GEMM engine is the vendor mainloop of `backends/cuda/gemm/cutlass_bf16.cu`
-where it wins, and cuBLAS everywhere else. [Part 3](#part-3-the-hand-written-gemm-revision-cublas-as-the-reference-only)
-set the direction, and phase 2 landed it, so the older rule that the hand
-library serves every call is history.
-
-Four measurements set the current rule.
-
-- Part 1 measured what a hand-written batched GEMM costs when a fusion needs
-  one: 0.68 to 0.90 of the cuBLAS rate on the groups the fusion targets.
-- Part 3 measured the hand-written bf16 tensor-core tile at 0.08 to 0.30 of the
-  cuBLAS rate, so no shape takes it.
-- The Hopper mainloop that CUTLASS supplies reads 0.576 to 1.176 of the cuBLAS
-  rate on the 28 production rows, and nine of them are promoted at 0.87 to 0.97
-  through the seam. Section 17 of
-  [../backends/cuda/gemm/README.md](../backends/cuda/gemm/README.md) is the
-  record.
-- The fp8 arm reads 0.751 to 1.031 on the five forward rows it measured, so the
-  gate of 0.95 holds on one row and nothing is promoted. Section 18 is the
-  record.
-
-What follows from those four:
-
-1. Do not hand-write a GEMM for the dense path. The hand tile lost, and it stays
-   only as the emulator's leg and the small-shape fallback.
-2. Do not add a cuBLAS call where the mainloop serves the shape. The remaining
-   work is coverage and not a new mainloop: 19 production rows, the small-shape
-   tier, and the grouped call.
-3. At the reference shape the matrix multiplies are 41.18 ms of a 64.09 ms
-   bound, so the GEMM rate is the largest single lever in the tree. Every other
-   family together is 22.9 ms of that bound.
-
-### Launch overhead
-
-The measured cost is large, and it grows as the step gets shorter. The traced
-base step of the local artifact `profiles/h100-base-after-gradnorm/REPORT.md`
-holds 7,882 launches, 7,281 kernel-function lookups, and 107 `cudaMalloc`
-pairs. Its host spends 23.3 ms in its own code after a launch and 6.1 ms after a
-lookup, and `cudaMalloc` costs another 8.1 ms. The step is 76.9 ms, so more than
-a third of it is not device time.
-
-The old figure of one percent came from `d8_s512` at fp32, whose step was 0.9 s
-because its arithmetic was slow. That shape cannot answer this question: a
-launch costs the same at every shape and the arithmetic does not, so the share
-of a step a launch owns rises as the arithmetic gets faster.
-
-CUDA Graphs are therefore the first optimization a profile asks for, and not an
-optional one. The tree already made that decision for one family: D4 of
-[model.md](model.md) captures one graph per Muon group and removes 0.70 ms of
-launch cost with no arithmetic change. The same change is now the first item for
-the whole step.
-
-Two smaller changes come before capture. A cached kernel handle removes the
-7,281 lookups. The host round trips in `RowScalars` (`src/ops.cc`) must go too,
-because a device-to-host copy during capture either fails or serializes it.
-
-### No megakernels for training
-
-A whole-block megakernel needs a hand-written GEMM, because a device-side kernel
-cannot call cuBLAS. It also collapses occupancy, it serializes the phases behind
-a grid barrier, and it still pays the HBM round trip across a tile boundary.
-That is the wrong trade for throughput-bound training.
-
-**One premise changed, and the rule did not.** The first sentence was true when
-the rule was written and it is false now: `backends/cuda/gemm/cutlass_bf16.cu`
-drives a vendor mainloop behind the seam, and it reads 0.87 to 0.97 of the
-cuBLAS rate on the nine rows it serves. The other three clauses stand, and they
-are the ones that decide this. A grid barrier, one block size for every phase,
-and the traffic across a tile boundary are still losses, and the corollary
-below prices the first two.
-
-The rule is therefore narrower than it reads. Fuse where a vendor mainloop
-already owns the arithmetic and the consumer is row local. Do not fuse the whole
-step, and do not fuse a step whose GEMM a fusion would slow. The prize at the
-reference shape is small: section Compute strategy states that the matrix
-multiplies are 41.18 ms of a 64.09 ms bound, so a fusion that does not carry the
-GEMM touches 36 percent of the step at most.
-
-**Measured corollary:** Part 1 is the optimizer-stage test of that argument. The
-sixteen phases are legal, tested, and slower: one block size for every stage
-holds 6 blocks per SM where the elementwise families' own kernels hold 8, so
-even the `ns=0` step, which runs no GEMM at all and has nothing to fold, is 6 to
-10 percent slower. That is the occupancy collapse this rule predicts, counted.
-
-**Exception:** the decode graph is batch-1 and latency-bound. A fused persistent
-decode kernel is therefore a legitimate `dev/kernels/` experiment, on hardware
-with matrix-multiply instructions (Turing and newer). It must beat a
-`cuBLAS + CUDA Graphs` baseline before promotion.
-
-### Direct-MMA and persistent kernels
-
-A direct `mma` kernel and a persistent kernel need a tensor core and the `mma`
-or `wmma` instruction, so they belong to `sm_75` and newer only. The gain in a
-system such as Mirage MPK is whole-model inference fusion on Hopper, and not
-GEMM throughput. Keep cuBLAS, and revisit this only for decode on sm_75 and
-newer.
-
-## Kernel API sketch
-
-```cpp
-// include/nanochat/kernels.h
-namespace nanochat {
-
-enum class DType { kFp32, kBf16, kInt8, kFp8E4M3, kFp8E5M2 };
-
-struct RmsNormParams  { int rows; int dim; float eps; };
-struct AttentionParams {
-  int batch, seq, num_heads, num_kv_heads, head_dim;
-  bool causal; int window_left, window_right;
-};
-
-enum class PointwiseOp {
-  kScale,       // out = alpha * a
-  kScaleAdd,    // out = alpha * a + beta * b
-  kGateMul,     // out = sigmoid(a) * b
-  kReluSquare,  // out = relu(a)^2
-  kSoftcap,     // out = alpha * tanh(a / alpha)
-  kExp,         // out = exp(a)
-  kRsqrt,       // out = 1 / sqrt(a)
-  kLog,         // out = log(a)
-  kRowScale,    // out[i] = alpha * a[i] * b[i % row_width]
-};
-
-enum class ReduceOp { kSumSq, kSum, kMax, kLogSumExp };  // the combine op
-
-struct PointwiseParams {
-  PointwiseOp op = PointwiseOp::kScale;
-  int count = 0;
-  int row_width = 0;  // width of the row a broadcast reads; 0 => count
-  ScalarArg alpha{1.0f};
-  ScalarArg beta{0.0f};
-};
-
-struct RowReduceParams {
-  int n_out = 0;            // segments, one output scalar each
-  int count = 0;            // elements per segment
-  std::int64_t stride = 1;  // element stride inside a segment
-  std::int64_t offset = 0;  // element offset of the first segment
-  ReduceOp op = ReduceOp::kSumSq;
-};
-
-struct SpanReduceParams {
-  int num_spans = 0;
-  const int* counts = nullptr;  // device array: elements per span, in order
-  float scale = 1.0f;
-  bool accumulate = false;
-};
-
-namespace kernels {
-
-// Device / memory (backend-owned).
-void* Alloc(std::size_t bytes);
-void  Free(void* ptr);
-void  Memcpy(void* dst, const void* src, size_t bytes, CopyDir dir);
-void  Memset(void* ptr, int value, size_t bytes);
-void  Synchronize();
-Caps  GetCaps();
-
-// GEMM: enum GemmMode { kForward, kDgrad, kWgrad }.
-void Gemm(GemmMode mode, const GemmParams&, const ComputeType* a,
-          const ComputeType* b, ComputeType* c);
-
-// Compute (fwd/bwd).
-void RmsNormForward(const RmsNormParams&, const ComputeType* x,
-                    ComputeType* out, float* rstd);
-void RmsNormBackward(const RmsNormParams&, const ComputeType* x,
-                     const ComputeType* dy, const float* rstd,
-                     ComputeType* dx);
-void QkPrepForward(const QkPrepParams&, const float* cos, const float* sin,
-                   ComputeType* q, ComputeType* k);
-void QkPrepBackward(const QkPrepParams&, const float* cos, const float* sin,
-                    const ComputeType* dq, const ComputeType* dk,
-                    ComputeType* q, ComputeType* k);
-void AttentionForward(const AttentionParams&, const ComputeType* q,
-                      const ComputeType* k, const ComputeType* v,
-                      ComputeType* out, float* stats);
-void AttentionBackward(const AttentionParams&, const ComputeType* q,
-                       const ComputeType* k, const ComputeType* v,
-                       const float* stats, const ComputeType* dout,
-                       const ComputeType* out, ComputeType* dq,
-                       ComputeType* dk, ComputeType* dv);
-void PointwiseForward(const PointwiseParams&, const ComputeType* a,
-                      const ComputeType* b, ComputeType* out);
-void PointwiseBackward(const PointwiseParams&, const ComputeType* a,
-                       const ComputeType* b, const ComputeType* dy,
-                       ComputeType* da, ComputeType* db);
-void ClassifierForward(const ClassifierParams&, const ComputeType* logits,
-                       const int* targets, float* losses);
-void ClassifierBackward(const ClassifierParams&, const ComputeType* logits,
-                        const int* targets, ComputeType* dlogits);
-void EmbeddingForward(int tokens, int dim, const int* ids,
-                      const ComputeType* table, ComputeType* out);
-void EmbeddingBackward(int tokens, int dim, const int* ids,
-                       const ComputeType* dout, float* dtable);
-void AdamWUpdate(int n, const AdamWParams&, float* master, ComputeType* value,
-                 const float* g, float* m, float* v);
-void MuonUpdate(const MuonParams&, const float* stacked_grads,
-                float* stacked_master, ComputeType* stacked_values, float* buf1,
-                float* buf2);
-void GradNorm(const float* const* grads, const int* counts, int num_spans,
-              float clip, float* out_norm, float* out_scale);
-
-// The two reductions.
-void RowReduce(const RowReduceParams&, const ComputeType* a, float* out);
-void SpanReduce(const SpanReduceParams&, const ComputeType* const* spans,
-                const ComputeType* const* other, float* out);
-void ScalarDot(const ComputeType* a, const ComputeType* b, int n, float* out,
-               float scale, bool accumulate);
-void SumFp32(const float* src, int n, float* out, double scale,
-             bool accumulate);
-
-}  // namespace kernels
-}  // namespace nanochat
-```
-
-## Shared device helpers (code reuse without merging kernels)
-
-```
-backends/cuda/kernels/device_utils.cuh
-  RowReduceSumSq(..)      // RmsNorm, QkPrep
-  RsqrtScale(..)          // RmsNorm, QkPrep
-  RotatePairInPlace(..)   // QkPrep (and Attention v2)
-  OnlineSoftmaxTile(..)   // Attention forward
-  SoftmaxGradTile(..)     // Attention backward
-  RowLogSumExp(..)        // Classifier
-  ScatterAddRow(..)       // Embedding backward
-```
-
-`backends/cuda/kernels/mma_ops.cuh` is the second such header: one micro-tile
-instruction with a device arm and a scalar arm, so the emulator can run it. Its
-fp8 arm arrives with that campaign, and Part 3's bf16 tile does not use it.
-
-This removes duplication **without** changing kernel boundaries.
-
-## Part 1. The Muon fusion
-
-The fused path is in `backends/cuda/kernels/muon_fused.cu` and both drivers are
-tested. The shape rule selects the multi-launch cuBLAS path for every group. The
-rows were measured on a card the tree no longer supports, so they are removed;
-measure again on a supported card before you cite a number.
-
-### 1. The question
-
-One Muon step is a chain of dependent kernels. At the shipped `ns_steps` of 5
-the Polar Express iteration alone is five launches -- `A = XᵀX` (or `XXᵀ`),
-`A·A`, the elementwise `b = cb·a + cc·acc`, `prod = X·b` (or `b·X`), and the
-elementwise `x = ca·x + prod` -- repeated five times, and momentum, row
-equilibration, both renormalisation statistics, and the NorMuon stages surround
-it. The multi-launch path issues 39 launches per shape group.
-
-Can the whole stage be one device-side launch: the three products in one batched
-GEMM of our own, both elementwise passes folded into the epilogues of their
-neighbours, and a grid barrier between stages? And is that faster on the card in
-the tree?
-
-The measured answer is two-part. The folds are legal, the arithmetic is right,
-and the kernel works. It is also slower for every group at both profiles, so the
-multi-launch path stays the default.
-
-### 2. The tree it starts from
-
-The multi-launch path runs the stage as one launch per operation: Nesterov
-momentum, MuonEq row equilibration, Polar Express through strided-batched
-`kernels::Gemm` (cuBLAS, one call per GEMM per group), Muon+ renormalisation,
-NorMuon variance reduction with a factored second moment, and the cautious
-decoupled weight decay. The math mirrors `backends/cpu/kernels.cc`. Three
-properties of that path are the family's contract:
-
-- **Every whole-matrix statistic is reduced by many blocks per matrix.** The
-  Frobenius norm, the equilibration divisor, and the renormalisation scale use
-  `MuonPartialBlocks(mat)` blocks -- one per eight thousand elements, at least
-  one and at most 32 -- and a second pass finishes the reduction.
-- **Every per-row or per-column statistic uses one block or one thread per row
-  or column.**
-- **The two operand layouts are a shape property, not a flag fight.** Tall
-  (`rows > cols`) is `A = XᵀX` of `cols x cols` and `prod = X B`; wide
-  (`rows <= cols`) is `A = XXᵀ` of `rows x rows` and `prod = B X`. `A` and `b`
-  therefore occupy `num_params` slices of `min(rows, cols)²`.
-
-The GEMM is cuBLAS on that path because the compute strategy above says not to
-hand-write one.
-
-### 3. The arithmetic of the bet
-
-The fusion trades two costs. It removes the launch gaps between dependent
-kernels and the elementwise HBM passes it folds away, and it pays for a
-hand-written GEMM where cuBLAS was. A group is worth fusing when the first is
-larger than the second. The design put a floor under the first: a share below
-**2 percent of the step** stops the campaign with a negative result.
-
-**The share, measured.** Three `muon_benchmark` rows give it without a new
-kernel. `polar:<shape>:step` is the loop's fifteen batched GEMMs alone,
-`muon:<shape>:step` at `ns=0` is the rest of the optimizer phase, and
-`muon:<shape>:step` at `ns=5` is the whole step, so
-
-```text
-loop                 = muon:step(ns=5) - muon:step(ns=0)
-launch + elementwise = loop - polar:step
-share of the step    = (launch + elementwise) / muon:step(ns=5)
-```
-
-The rows were measured on a card the tree no longer supports, so the numbers
-are removed. The conclusion they carried is that the share is above the 2
-percent floor at both profiles, so the bet was worth writing.
-
-**The sync term, measured.** A dependent launch of a full batched grid costs
-about one order of magnitude more than a cooperative grid barrier at the grid a
-fused kernel could hold resident (`muon_launch_sync_bench`). The launch gaps one
-fused iteration removes are therefore a rounding error against the elementwise
-passes it also removes. The share above is elementwise HBM traffic and not
-dispatch.
-
-**Both terms, measured.** The device-side batched GEMM fell short of the cuBLAS
-rate on the group the fusion targets, so the 85 percent gate failed. The whole
-fused step is slower at `ns=0` and slower again at both profiles at `ns=5`. The
-loss is an order of magnitude larger than the win, so the campaign records a
-negative result.
-
-[performance.md](performance.md) section 2.1 holds the protocol that produced
-the removed rows.
-
-### 4. The design
-
-**One device function, one block size, sixteen phases.** The fused path is one
-`__device__` function parameterised by a phase index and driven from a flat
-work-item index. A block strides over the items of the phase it is in, because
-one cooperative grid serves every phase and fixes the block size, the grid size,
-and the dynamic shared size for the whole kernel. 256 threads under
-`__launch_bounds__(256, 3)`; the resident grid is the active blocks per SM times
-the SM count of the card, so the driver queries it and holds no constant.
-
-**The batched GEMM** is block tile 128 by 64, micro-tile 8 by 4 per thread (32
-fp32 accumulators, a 16 by 16 thread grid), two double-buffered 8-deep k slices
-in 12288 bytes of shared memory, and one flat `(matrix, tile_i, tile_j)` index
-per block. `ptxas` reports 80 registers per thread and no local-memory traffic
-in the inner loop (`#pragma unroll 2`).
-
-**All five operand forms work.** `transpose_a` and `transpose_b` select four of
-them -- `XᵀX`, `XXᵀ`, `A·A`, and `X·B`. The wide branch `b·X` needs a separate
-selector, `MuonSquareSide`, because `b·X` and `X·B` are both plain by plain.
-
-**The sixteen phases, and the twenty-eight executions.** Phases 1 to 7 run once,
-8 to 10 run once per Polar Express iteration, and 11 to 16 run once:
-
-| Phase | Work |
-|---|---|
-| 1 | Momentum and the Nesterov combination |
-| 2 to 3 | Partial pass and finish for `‖x‖_F` |
-| 4 | Row equilibration, one block per `(matrix, row)` |
-| 5 to 6 | Partial pass and finish for `1.01‖x‖ + 1e-6` |
-| 7 | Divisor scale |
-| 8 | `A = XᵀX` (tall) or `XXᵀ` (wide), batched GEMM |
-| 9 | `A·A`, with the `b = cb·a + cc·acc` epilogue |
-| 10 | `X·b` (tall) or `b·X` (wide), with the `xnext = ca·x + prod` epilogue |
-| 11 to 13 | Renormalisation: partials, finish, scale |
-| 14 | NorMuon mean squares, per row or per column |
-| 15 | The factored second moment and the per-index step |
-| 16 | The NorMuon scale, with the cautious update as its epilogue |
-
-Sixteen phases, 28 executions, and therefore 27 grid barriers in the cooperative
-driver against 39 launches in the multi-launch path.
-
-**Three epilogue folds, and the buffers they remove.** `b` is written from the
-phase 9 accumulator, so the `a2` buffer and one pass over `min_dim²` per matrix
-go. The combined iterate is written in place into the ping-pong partner by phase
-10, so the `prod` buffer becomes that partner and one pass over `total` goes.
-The cautious update is folded into the NorMuon scale, which is bit exact because
-neither stage accumulates.
-
-**Two drivers over one device body.** The **cooperative** driver launches one
-grid per shape group, sized from the resident-block query in
-`backends/cuda/device.h`, with a `grid.sync()` at each of the 27 barriers. A
-launch the device refuses with `cudaErrorCooperativeLaunchTooLarge` falls back to
-the phase driver and logs one line. The **phase** driver launches one grid per
-execution, each sized for its own phase: it is the simulator's path, the fallback
-above, and the phase-bisection tool. The workspace, the arithmetic, and the
-device body are identical in both drivers, so the two must agree bit for bit.
-
-**The shape rule.** `MuonFusedSelected` keeps the multi-launch path for a group
-where the bet is poor and selects the fused path where it is not. Its one number
-is `kMuonFusedMaxElements`, the largest stacked group the fused path is selected
-for, in `ComputeType` elements. That number is **0**, because the measurement
-says no group wins; promoting a group is one measurement and this
-constant.
-
-### 5. The workspace
-
-`EnsureMuonWorkspace` is `2·total + 2·min_total` `ComputeType` elements, and both
-paths use that one layout (`MuonFusedWorkspaceElements`):
-
-- two full-size slices are the iterate and its ping-pong partner -- which is why
-  the multi-launch path's `prod` buffer doubles as that partner, and why
-  `MuonUpdate` writes `A·A` into `b` in place;
-- two `min_dim x min_dim` slices are `A` and the folded `b`.
-
-The `float` statistics scratch is `MuonFusedScratchFloats`: the per-matrix
-statistic (`num_params`), then the NorMuon mean squares
-(`num_params * max(rows, cols)`), then the NorMuon global scales
-(`num_params`). The larger extent settles the size, so one allocation serves
-both `red_dim` values of a group. `MuonScratchOffset` rounds every region up to a
-16-byte group, so the elementwise phases can move a whole vector of the
-statistics.
-
-The partial buffer is `num_params * MuonPartialBlocks(rows * cols)` doubles. Both
-partial passes accumulate in double and both paths use the same block count and
-chunk order, so every statistic stays within one unit in the last place of the
-other path.
-
-### 6. The gates
-
-1. **The CPU loop.** `tools/nanochat test` stays green. The CPU backend is the
-   definition, and no `caps.json` changes.
-2. **The multi-launch path is unchanged.**
-   `//backends/cuda/kernels:muon_gpu_test` compares it with
-   `testing/optim_ref.h` as before, over the reduced workspace.
-3. **Three implementations, one input, one seed.**
-   `//backends/cuda/kernels:muon_fused_gpu_test` compares `optim_ref.h`, the
-   shipped multi-launch `MuonUpdate`, and the fused path through each driver,
-   over `4x3`, `3x6`, and `5x5` groups, both `red_dim` values, Nesterov on and
-   off, `ns_steps` of 0, 1, and 5, and `num_params` of 1 and 3, at the family's
-   `1e-5` tolerance.
-4. **Both drivers, and the refusal.** The two drivers agree bit for bit; every
-   output is finite, so a divergent stage is caught by name; the workspace is
-   exactly `2·total + 2·min_total` elements with a 64-element sentinel tail; and
-   a cooperative launch of eight times the resident grid is refused with
-   `cudaErrorCooperativeLaunchTooLarge` and produces the phase driver's answer
-   with `fell_back` reported.
-5. **The simulator.** The mock answers 0 for `cudaDevAttrCooperativeLaunch` and
-   1 for the occupancy query, so a simulated run takes the phase loop.
-   [simulator.md](simulator.md) section 5.2 lists the runtime names.
-6. **The benchmark.** `muon_benchmark` reports a `muon:` and a `muon_fused:` row
-   for every group and for the `ns=0` and `ns=5` steps at both profiles, and the
-   `driver=` field names the driver the card answered with.
-
-### 7. What landed
-
-`backends/cuda/kernels/muon_fused.cu` (the device function, the folds, and the
-two drivers), `muon_fused.h` (the workspace helpers, the driver selection, and
-`MuonFusedUpdate`), and `muon_fused_test.cc`. `muon.cu` keeps the one
-`MuonUpdate` seam entry, owns the workspace and the scratch, and selects a path
-by shape. The frozen seam gains no entry point and no capability bit.
-
-### 8. The device questions
-
-A fused build needs three questions answered before it can pick a driver, and
-all three are put to the device rather than to a capability bit. That surface is
-`backends/cuda/device.h`:
-
-| Helper | Answer |
-|---|---|
-| `LaunchCooperative` | The launch itself, on `Stream()`, beside `Launch` |
-| `CooperativeLaunch` outcome (`kLaunched`, `kTooLarge`, `kFailed`) with `ClassifyCooperativeLaunch` | A typed failure, so a caller recognises `cudaErrorCooperativeLaunchTooLarge` and falls back with one log line |
-| `CooperativeLaunchSupported`, `SupportsCooperativeLaunch` | Whether the device accepts a cooperative launch at all |
-| `MultiprocessorCount`, `ActiveBlocksPerMultiprocessor`, `ResidentBlocks` | The persistent grid: active blocks per SM for that kernel, block size, and dynamic shared size, times the SM count. 84 blocks on a 28-SM card at 3 blocks per SM |
-
-No capability bit, no `caps.json` field, and no change to `GetCaps`: the driver
-asks the device, and a card that answers with no takes the phase loop. The
-simulator answers 0 for `cudaDevAttrCooperativeLaunch`, so it always takes it.
-
-A fused build asks the runtime for **`cudaLaunchCooperativeKernel`,
-`cudaDeviceGetAttribute`, and
-`cudaOccupancyMaxActiveBlocksPerMultiprocessor`** even when it takes the phase
-driver, because the choice is made at run time and all three are reached before
-the choice is final. The mock must export all three or
-`tools/cuda_sim/check_symbols.py` rejects it.
-
-### 9. Limits
-
-- **One block size fits no stage.** 256 threads with `__launch_bounds__(256, 3)`
-  and 15 KiB of static shared memory hold 6 blocks per SM where the elementwise
-  families' own kernels hold 8, so the fused stage starts from a residence
-  deficit that the folds have to pay back. They do not: the `ns=0` step, which
-  runs no GEMM and has nothing to fold, is slower.
-- **The GEMM schedule is the bet, and it lost.** 80 registers per thread, 12 KB
-  of shared memory, and 3 blocks per SM leave 768 of 2048 threads resident. An
-  8 by 8 micro-tile, a 16- to 32-deep slice, or a 256 by 64 tile is a *different*
-  prototype and a different measurement. Nothing here says the fusion is
-  impossible, only that this schedule is well off cuBLAS.
-- **cuBLAS weakness masks the hand GEMM on the largest group.** On the
-  1280x5120x1280 group the `A` stage reached the cuBLAS rate, because that
-  product is bandwidth bound. A rate gate against cuBLAS is therefore not a
-  selector by itself; the end-to-end step row is.
-- **The bf16 build stays on the multi-launch path.** The fused schedule is the
-  fp32 one and loads `float4` quads, so `MuonFusedSelected` reports false there.
-- **Non-goals.** No capability bit, no `caps.json` change, no change to the
-  frozen seam, no whole-model megakernel, and no cooperative driver in the
-  emulator, whose block-at-a-time engine would deadlock on a grid barrier.
-
-## Part 2. Device-resident scalar arguments
-
-A scalar that the optimizer owns must never reach the host on a training step.
-`ScalarArg` is the seam form that keeps it on the device.
-
-### 1. The rule
-
-| Scalar kind | Examples | Form |
-|---|---|---|
-| A constant or a schedule value | `eps`, softcap, `kQkScale`, `lr`, `beta1`, warmup | host `float`, by value |
-| **Model state** | `resid_lambdas`, `x0_lambdas`, `smear_lambda`, `backout_lambda`, the clip scale | `ScalarArg` with a device pointer |
-
-A kernel reads a scalar argument **once, before the loop**, and keeps it in a
-register:
-
-```cpp
-const float scale = grad_scale.dev != nullptr ? *grad_scale.dev
-                                             : grad_scale.value;
-for (long long i = ...; i < n; i += stride) { ... }
-```
-
-A read inside the element loop would turn one L2 hit into `n` loads.
-
-**Why the host read is expensive.** `src/model.cc` read `resid_lambdas[i]` and
-`x0_lambdas[i]` with `ReadHost`, which is a synchronous `cudaMemcpy`. A trace
-put the `blocking_dtoh_scalars` signature at **0.3197** of a step, and the three
-largest stalls followed a **0-byte** copy. The bytes are free; the queue drain
-is not. The loop issues about 16100 driver calls per step at 2 to 3
-microseconds each, so per-call operand validation is the wrong thing to add.
-
-### 2. The type
-
-```cpp
-// One scalar argument to a kernel family.
-//
-// `value` is a host copy. When `dev` is not null the kernel loads the value
-// there instead, once, before its loop, and ignores `value`. A null pointer,
-// the default, keeps the host value, so every existing call site is unchanged.
-//
-// Use it for a scalar the optimizer owns. A constant or a schedule value stays
-// a plain `float`: there is nothing to read.
-struct ScalarArg {
-  ScalarArg() = default;
-  ScalarArg(float host) : value(host) {}  // NOLINT: implicit on purpose
-
-  float value = 0.0f;
-  const float* dev = nullptr;
-};
-```
-
-`ScalarArg(float)` is implicit so that `params.alpha = 2.0f` and an aggregate
-initialiser both keep compiling. The accessor `host()` returns `value`; only a
-kernel wants the raw pointer.
-
-The type is two fields and one branch. A copy of `c10::Scalar` cannot carry a
-pointer to the device, because no tag selects one. An `at::Tensor` can, through
-an implementation allocation, at the cost of refcounting, per-use validation,
-and a dispatch layer that [../README.md](../README.md) § What this is not
-forbids.
-
-### 3. The seam
-
-Three parameter structs carry it: `PointwiseParams::alpha`, `PointwiseParams::beta`,
-`AdamWParams::grad_scale`, and `MuonParams::grad_scale`. The last two replace the
-former `float` plus `const float*` pair with one field:
-
-```cpp
-struct AdamWParams {
-  // The gradient clip scale, folded into the gradient read. A caller that
-  // keeps the norm on the device sets `dev` and never reads the value back.
-  ScalarArg grad_scale{1.0f};
-};
-```
-
-The change is additive in behaviour and no enum grows a member, so the closed
-`PointwiseOp` list stays closed and no backend gains a missing arm.
-
-### 4. The backend arms
-
-- `backends/cuda/kernels/adamw.cu` and `muon.cu` drop the `bool scale_on_device`
-  argument, because the struct now says where the value lives.
-- `backends/cpu/kernels.cc` keeps one `Coefficient` helper instead of two
-  `GradScale` overloads.
-- `backends/cuda/kernels/pointwise.cu` resolves `alpha` and `beta` in the
-  prologue of each kernel that uses them.
-- The simulator interposes CUDA calls, so it sees the launch and not the
-  parameter struct, and it needs no arm.
-
-### 5. The model and the ops layer
-
-`src/ops.h` is not a frozen header, so the block entry points take device
-pointers:
-
-```cpp
-void BlockForward(const BlockShape& shape, const BlockWeights& weights,
-                  const BlockActivations& acts, const int* tokens,
-                  const float* cos, const float* sin, const ComputeType* x,
-                  const ComputeType* x0, const float* resid_dev,
-                  const float* x0_lambda_dev);
-```
-
-`src/model.cc` passes the fp32 master copy, which is the authority the optimizer
-updates. No new buffer and no conversion kernel is needed:
-
-```cpp
-// The fp32 view of one parameter, for a kernel that reads a device scalar. In
-// a bf16 build this is the master copy, which the optimizer keeps current. In
-// an fp32 build the compute buffer is already fp32.
-const float* FloatView(const Param& p) {
-  if (p.master != nullptr) return p.master;
-  if constexpr (std::is_same_v<ComputeType, float>) return p.value;
-  return nullptr;
-}
-```
-
-`ops::DevScalar` is the one accessor for a device scalar in the ops layer, and
-`ScalarSource` is the one place that chooses the fp32 view.
-
-### 6. The remaining host reads
-
-The four scalar reads are gone, and three further drains with them:
-
-| Read | After the change |
-|---|---|
-| `resid_lambdas[i]`, `x0_lambdas[i]` | gone, 32 synchronous copies per step to zero |
-| `smear_lambda` | gone; `SmearParams::lambda` is a `ScalarArg` |
-| `backout_lambda` | gone; `TrainModel::neg_backout_dev_` holds the negated value, refreshed by `kernels::SumFp32` with a scale of minus one |
-| the gradient clip scale | no traffic change; the form changed and two helpers left |
-| the loss | `ForwardLossAccumulate` adds the micro-batch mean to a device total; `ConsumeLossSum` reads four bytes on a step that records the loss |
-| the phase drains | `src/train.cc` synchronizes at a phase boundary only on a step that logs |
-
-Two host round trips remain in a base step: the staged token and target
-indexes, because the seam takes host pointers, and the checkpoint records, which
-a save reaches on `save_every` only.
-
-### 7. The precision consequence
-
-The change is **not** bit identical, and the measurement found that.
-
-The old path read `resid_` and `x0_lambda_`, which are `ComputeType`. A bf16
-build therefore staged the **bf16-rounded** scalar and widened it. The new path
-reads `p.master`, which is fp32. The two differ in the bits the bf16 copy drops,
-so the residual blend consumes a more precise coefficient than before.
-
-| Fact | Value |
-|---|---|
-| Worst relative loss difference | 4.85e-3 |
-| Worst relative `grad_norm` difference | 2.5e-1 |
-| First step that differs | step 1 |
-| The unchanged tree against itself | 9.1e-4 loss, 3.8e-2 `grad_norm`, first difference at step 29 |
-
-A difference at step 1 is not noise and it is not the plan cache: it is the
-parameter value itself. The tree accepts it. The optimizer owns the fp32 master,
-the model derives the bf16 copy from it, and a scalar that feeds float
-arithmetic should carry its fp32 value. The cost is a baseline for every parity
-fixture that pins the trajectory.
-
-The CPU backend and every fp32 build take this behaviour for free, because their
-`ComputeType` is `float` and `ScalarSource` returns the compute buffer itself.
-
-### 8. Measurement and non-goals
-
-Two untraced runs of 200 steps on `base` at the H100: 42.90 ms per step and
-2.3512 percent Model FLOPs Utilization before, 41.98 ms and 2.3834 percent
-after. The step fell 2.1 percent and the MFU rose 1.4 percent. The two points
-overlap, so the 2.1 percent is inside the noise of that card, and the change was
-kept for the seam and for the precision, not for the step time.
-
-At the `big` profile the pair is 229.93 ms and 18.161 percent before, 229.86 ms
-and 18.167 percent after. Its device work is 230 ms, and the host traffic this
-change removes was under 1 ms.
-
-The gates are `//backends/cpu:kernels_test` and the CUDA family tests for the
-prologue read, `//src:model_gradient_test` for the residual path,
-`//tests:oracle_cuda_test` for a whole step, and `tools/nanochat lint` for the
-frozen header.
-
-Non-goals:
-
-- A `Tensor` or `TensorRef` type in the seam. A 24-byte borrow belongs in
-  `src/ops.*` or the C ABI.
-- A dtype tag on `ScalarArg`. A build has one compute type, and the master copy
-  is fp32 by construction.
-- Migrating constants. `eps`, the softcap, `kQkScale`, and the schedule values
-  stay host floats.
-
-## Part 3. The hand-written GEMM (revision: cuBLAS as the reference only)
-
-**Status.** This part replaces the promotion-gate design with a removal design.
-The tile of `backends/cuda/gemm/` does not change here, and it is still slower
-than cuBLAS. The end state changed instead: cuBLAS becomes a benchmark reference
-and nothing else, and the hand library serves every call on every device the tree
-lists. Section 1 keeps the measurement that this plan starts from, because it is
-the number the work has to beat. Sections 2 to 5 size the replacement, and
-sections 6 to 9 hold the plan, the gates, the files that follow, and the stop
-conditions.
+## Part 3. The GEMM: the vendor mainloop and the warpgroup body
+
+The tree asks three device paths for a GEMM call, in this order, and keeps
+cuBLAS for every call none of them takes.
+
+1. The hand warpgroup mainloop of `backends/cuda/gemm/gemm_wgmma.cu`. It is the
+   shipped answer for every call of its class (section 4).
+2. The Hopper mainloop that NVIDIA CUTLASS supplies, one candidate of the
+   registry at a time (section 2 and section 5).
+3. The scaled fp8 arm of that same mainloop (section 3).
+
+Section 1 states the seven mechanisms a Hopper mainloop needs. Section 5 states
+the candidate registry and the measurement protocol that promotes a candidate.
+Section 6 is the rate backlog.
 
 No frozen header changes, and the seam gains no entry point: `Gemm`,
-`GemmWgrad`, and `GemmScaledFp8` already hold every signature the plan needs.
+`GemmWgrad`, and `GemmScaledFp8` hold every signature these paths need.
 
-### 1. The measured starting point
+Every arm is a measurement switch and not a build: `NANOCHAT_GEMM_LIB` names
+one arm for an A/B run, and an unset variable leaves the shipped answer.
 
-The tile of `backends/cuda/gemm/` is correct against cuBLAS over the whole
-`GemmParams` contract. It reaches between 0.08 and 0.30 of the cuBLAS rate over
-the closed shape list. On the six shapes this part exists for, it holds 120 to
-157 TFLOP/s against cuBLAS at 643 to 865. That is 14 to 16 percent of the card's
-bf16 peak, against 65 to 87 percent for cuBLAS. The rows are in
-[baselines.json](baselines.json) under `gemm_bf16`, the comparison is section 7
-of `backends/cuda/gemm/README.md`, and the reasons are section 8 of it.
+### 1. What the Hopper mainloop must have
 
-Section 8 of that README names four causes: the vendor `wmma` load path, the
-48 KiB static shared window, the epilogue, and the occupancy. All four stay true.
-They are also not the whole gap, because they are warp-level causes and the gap
-is a warp-level ceiling. Section 3 makes that argument.
+The reference implementation is NVIDIA CUTLASS at `b2f249a`. The Hopper path of
+that library supplies seven mechanisms. The hand warpgroup body of
+`backends/cuda/gemm/gemm_wgmma.cu` holds the first six.
 
-### 2. What the replacement must beat
-
-The card declares 989 TFLOP/s of bf16 (`backends/cuda/caps.json`). All six rows
-are compute bound, so the compute time is the floor for both paths. The last
-column is how much of that floor cuBLAS holds today.
-
-| Row | Work | Peak time | cuBLAS | Share of peak |
-|---|---:|---:|---:|---:|
-| Muon `A = XᵀX` | 168 GFLOP | 0.170 ms | 0.2259 ms | 75% |
-| Muon `prod` | 336 GFLOP | 0.340 ms | 0.5219 ms | 65% |
-| Linear forward `fc` | 215 GFLOP | 0.217 ms | 0.2608 ms | 83% |
-| Linear dgrad `cproj` | 215 GFLOP | 0.217 ms | 0.2616 ms | 83% |
-| Linear wgrad `fc` | 215 GFLOP | 0.217 ms | 0.3074 ms | 71% |
-| Classifier forward | 1374 GFLOP | 1.389 ms | 1.5897 ms | 87% |
-
-The old promotion gate asked for 0.70 of the cuBLAS rate. That is 45 to 61
-percent of peak, and it is the one encouraging number in this part. The new gate
-asks for parity, because a removal has no fallback to hide behind.
-
-### 3. The instruction set decides this
-
-Two ceilings exist, and only one of them clears the gate.
-
-**The warp-level ceiling.** `mma.sync` and `ldmatrix` are the Ampere instruction
-path. A fourth generation tensor core is fully reachable only through a
-warpgroup-wide instruction, so a well written warp-level kernel lands near half
-of the card's peak. On these six rows that is 0.55 to 0.72 of the cuBLAS rate. It
-sits on the gate and fails it on the classifier row.
-
-**The warpgroup ceiling.** The warpgroup matrix multiply-accumulate (WGMMA) is
-the Hopper instruction. A standard Hopper kernel of this class holds 70 to 90
-percent of the cuBLAS rate on shapes of this size. It clears the gate with room
-left for the removal.
-
-So tuning the tile is not the work, and a second sweep of schedules is not the
-work. **The work is a new mainloop on the Hopper instruction.** The two fractions
-above are estimates. Phase 0 measures them before anyone writes a mainloop.
-
-### 4. What the Hopper mainloop must have
-
-The reference implementation is NVIDIA CUTLASS at `b2f249a`. The seven
-mechanisms below are what its Hopper path does, and what the tile of
-`backends/cuda/gemm/` does instead today.
-
-| # | Mechanism, and where CUTLASS does it | The tile today |
+| # | Mechanism, and where CUTLASS does it | The warpgroup body |
 |---|---|---|
-| 1 | WGMMA takes a 64-bit shared descriptor for each operand. No register copy, no `ldmatrix` (`cute/arch/mma_sm90_gmma.hpp`, `mma_async.m64n128k16`) | `wmma::load_matrix_sync` compiles to `LD.E` and a register permute on `sm_90`, so each operand byte moves through the register file |
-| 2 | One thread issues a whole tile copy, through the Tensor Memory Accelerator (TMA) (`sm90_mma_tma_gmma_ss_warpspecialized.hpp:355`) | One thread for each 16-byte chunk, plus a scalar loop at a ragged edge |
-| 3 | A 128-byte swizzled shared atom, so the descriptor encodes a conflict free read | An 8-element pad, which costs 25 percent more shared bytes |
-| 4 | Four to six stages, counted from the 227 KiB device window | Two stages inside a 48 KiB static window |
-| 5 | One producer warp, one consumer warpgroup, and named barriers | Every warp copies and computes, with two block barriers in each slice |
-| 6 | The accumulator goes register to shared to global as one bulk store for each subtile | Eight serialized rounds of barrier, one warp store, barrier, and a strided write |
-| 7 | A cluster with multicast, an L2 swizzle, and a stream-K scheduler | No cluster, no swizzle, and one fixed raster order |
+| 1 | WGMMA takes a 64-bit shared descriptor for each operand. No register copy, no `ldmatrix` (`cute/arch/mma_sm90_gmma.hpp`, `mma_async.m64n128k16`) | The `m64n256k16` product over a descriptor pair |
+| 2 | One thread issues a whole tile copy, through the Tensor Memory Accelerator (TMA) (`sm90_mma_tma_gmma_ss_warpspecialized.hpp:355`) | One tiled copy a box, five boxes a stage |
+| 3 | A 128-byte swizzled shared atom, so the descriptor encodes a conflict free read | The 128-byte swizzle on both operands, in either orientation |
+| 4 | Four to six stages, counted from the 227 KiB device window | Three stages of 48 KiB |
+| 5 | One producer warp, one consumer warpgroup, and named barriers | One producer warpgroup and two consumer warpgroups, with `setmaxnreg` at the split |
+| 6 | The accumulator goes register to shared to global as one bulk store for each subtile | The swizzled store buffer beside the window, one bulk store a panel |
+| 7 | A cluster with multicast, an L2 swizzle, and a stream-K scheduler | Absent: the launch form states no cluster dimension, and section 4 says why |
 
-Mechanism 1 is worth about half of the gap on its own. Mechanism 6 is why the
-weight gradient rows lose a further fifth of their rate today.
+Mechanism 1 carries about half of the gap on its own. Mechanism 6 is why the
+weight gradient rows lose a further fifth of their rate.
 
-**The column above is the `mma.sync` tile, and the warpgroup body holds the
-first six.** `backends/cuda/gemm/gemm_wgmma.cu` states one schedule at 128 by
-256 by 64 and one body, in the sense section 10.5 gives those words. Item 1 is
-the `m64n256k16` product over a descriptor pair. Item 2 is one tiled copy a box,
-five boxes a stage. Item 3 is the 128-byte swizzle on both operands, in either
-orientation. Item 4 is three stages of 48 KiB. Item 5 is one producer warpgroup
-and two consumer warpgroups, with `setmaxnreg` at the split. Item 6 is the
-swizzled store buffer beside the window, one bulk store a panel. Item 7 is
-absent, and section 10.5 says why. The card row of 10.5 is what turns these six
-into a rate.
+A vendor candidate holds the same seven, because the seven are the code of
+`sm90_mma_tma_gmma_ss_warpspecialized.hpp`. One candidate instantiates that code
+at its own tile and stage count, and the registry of section 5 names each one.
 
-### 5. Three mainloops, and no refusal
+### 2. The vendor mainloop: the fetch, the tile, and the gates
 
-A removal has no library to catch the calls that a fast kernel cannot serve. The
-package therefore holds three mainloops, and one resolver picks between them. The
-resolver never refuses a call, and the tree never asks a library for help.
-
-| Mainloop | Device | Precision | Role | Precondition |
-|---|---|---|---|---|
-| WGMMA | `sm_90a` | bf16 | The fast path on Hopper | An operand aligned to 16 bytes, and a stride in whole 16-byte units |
-| `mma.sync` | `sm_80` and newer | bf16 | The general path, and the leg the emulator runs | None |
-| Shared-memory tile | `sm_75`, and the fp32 build | fp32 | The chain leg on the T4, and every fp32 call | None |
-
-Three consequences follow, and each one is a decision this plan takes.
-
-1. **The general path is also the Turing path.** `sm_75` has no WGMMA and no TMA,
-   and the T4 declares no bf16 at all (`caps.json`). The T4 runs the
-   post-training chain in fp32, so the third mainloop is an fp32 shared-memory
-   tile. It must fit the 64 KiB window of that card. That kernel is unusually
-   well understood, and parity with cuBLAS is realistic there.
-2. **A refusal becomes an error, so the resolver must be total.** Today
-   `IsTileCallable` refuses only an empty extent, and the shape table sends the
-   rest to cuBLAS. The resolver must serve every non-empty call on every listed
-   device. An unaligned or ragged call takes the `mma.sync` mainloop.
-3. **The closed shape list stops being a routing table.** It becomes the
-   benchmark record: the schedule the sweep chose for each measured shape.
-   `GemmTileMode` and `NANOCHAT_GEMM_LIB` go with the routing decision.
-   `NANOCHAT_GEMM_SCHEDULE` stays as a benchmark-only override.
-
-The fp8 tier is the one open decision. `GemmScaledFp8` rides `cublasLt` today,
-and the T4 has no fp8 silicon. Either the WGMMA fp8 form carries the tier, or the
-architect withdraws it through [../spec/versions.md](../spec/versions.md). This
-part recommends the first, because the fp8 atom is the same mainloop with a
-different accumulator and a scale.
-
-### 6. The phases
-
-**The plan of record is the CUTLASS route.** Section 6.1 states it, and
-section 10 holds the resume state: which step landed, which step is next, and the
-command that decides it. Phases 0 and 1 below are the record of how the tree got
-there; they are not the work that remains.
-
-| Phase | Work | Effort | Gate | State |
-|---|---|---|---|---|
-| 0 | A `dev/kernels/` prototype: one WGMMA atom, one hand-built descriptor, one resident block, timed over the 1280 by 1280 by 1280 shape | 1 day | 85 percent of the per-SM tensor-core rate, which is 6.4 TFLOP/s from one block on the H100 | **Done**, 98.3 percent of the card peak |
-| 1 | The `mma.sync` mainloop: direct `mma.sync` with `ldmatrix`, four to six stages, dynamic shared memory, and the epilogue rewrite | 4 to 8 weeks | Every row correct, and 0.50 of the recorded cuBLAS rate | **Done and missed**, 0.27 to 0.36. Section 10 records it |
-| 2 | The Hopper mainloop: tile 128 by 256 by 64, cluster 2 by 1, one producer warp, two consumer warpgroups, TMA in and out | Was 2 to 4 months; became 1 week by borrowing | Within 1.05 of the cuBLAS rate on all six rows of section 2 | **Adapter done, gate open.** It needs the card |
-| 3 | The fp32 shared-memory tile for Turing and the fp32 build | 2 to 4 weeks | Within 1.05 of the recorded cuBLAS rate on the chain profiles | **Withdrawn with the T4.** Section 10.5 sets the device floor at `sm_90a` |
-| 4a | fp8 on the Hopper path | 1 to 2 weeks | The fp8 tolerance of [precision.md](precision.md), and no row above 1.05 | **Measured: one of five forward rows meets the gate (0.751 to 1.031 of cublasLt), and no promotion follows.** The tiny group needs no kernel of its own now: the hand tile serves it |
-| 4b | Stream-K for the ragged rows | Was 1 to 2 weeks; is a different project | No row above 1.05 | **Blocked by the vendor adapter.** Section 10.3 states the evidence |
-| 5 | Detach the library: cuBLAS moves out of `backends/cuda:gemm` and into the benchmark targets | 1 week | The dependency query of gate G4 is empty | Not started |
-
-### 6.1 The CUTLASS route, and why it replaced a written mainloop
-
-The plan sized phase 2 at 2 to 4 months of writing a mainloop. NVIDIA CUTLASS
-already holds that mainloop, and [dev/cutlass/README.md](../dev/cutlass/README.md) proves
-it builds here. So phase 2 became an adapter, and the estimate fell to about a
-week. The seven mechanisms of section 4 are the seven things CUTLASS supplies,
-one for one.
+The tree does not write a Hopper mainloop. NVIDIA CUTLASS holds it, and
+[dev/cutlass/README.md](../dev/cutlass/README.md) is the bring-up record.
 
 | Decision | The answer | The record |
 |---|---|---|
@@ -996,17 +53,18 @@ one for one.
 | Why not tracked files | The lint pass checks every `git ls-files` source, and the headers break four of its five checks | `third_party/cutlass.bzl` |
 | Which architecture | The adapter target states `archs = ["sm_90a"]` on itself, so `.bazelrc` gains nothing | `dev/cutlass/README.md` § 1 |
 | Which tile | 128 by 256 by 64, cluster 2 by 1, three stages, 215,040 B | `dev/cutlass/README.md` § 3 |
-| Which shapes | Four conditions in `gemm_shape.h`; a refused call takes the hand tile and then cuBLAS | `backends/cuda/gemm/README.md` § 16 |
-| What the hand tile is for now | The emulated leg, the correctness reference, and the shapes smaller than one tile | `backends/cuda/gemm/README.md` |
+| Which shapes | Four conditions in `gemm_shape.h`; a refused call keeps cuBLAS | `backends/cuda/gemm/README.md` § 16 |
+| Which tile widths | The cooperative schedule refuses a tile narrower than 128 in M, so no candidate states 64 by 256 | `dev/cutlass/README.md` |
 
-Phase 1 keeps the emulated correctness leg, because the emulator maps
-`ldmatrix` and `mma.sync`. Phase 2 has none, and the CUTLASS route makes that a
-consequence rather than a choice. The engine maps both mechanisms through
-`backends/cuda/kernels/hopper_ops.cuh` (section 9.5 of
-[simulator.md](simulator.md)), and NVIDIA CUTLASS states its instructions as its
-own inline assembly, so no CUTLASS source can call that header. The hand tile
-therefore stays as the off-device leg.
-Section 10.1 records it.
+The object of one candidate holds `UTMALDG.3D`, `UTMALDG.3D.MULTICAST`,
+`UTMASTG.3D`, `HGMMA.64`, and `USETMAXREG`. Those are mechanisms 2 to 7 of
+section 1 in one build.
+
+**The vendor arm has no emulated leg.** The emulation engine maps a mechanism
+only through `backends/cuda/kernels/hopper_ops.cuh`, and NVIDIA CUTLASS states
+its instructions as its own inline assembly (section 9.5 of
+[simulator.md](simulator.md)). The hand warpgroup body calls that header, so the
+off-device leg is the body and not the vendor mainloop.
 
 **Gate 0 is a rate for each SM and not for the card.** One warpgroup on one SM
 cannot exceed that SM's share of the peak, which is 989 TFLOP/s over 132 SMs, or
@@ -1016,509 +74,46 @@ reports both rows, under the `wgmma:` prefix, and `//dev/kernels:README.md`
 holds the run command. The probe needs `sm_90a`, so its target states that
 architecture for itself and the target carries `manual`.
 
-**Phase 0's result.** `dev/kernels/wgmma_bench.cu` measures one
-warpgroup on a resident 64 by 64 A tile and a 128 by 64 B tile. It reads that
-tile through a hand-built descriptor, and the timed loop moves no global memory.
-The card job `wgmma_bench` of `tools/modal/app.py` builds it at `sm_90a` and
-runs it on the H100 leg, and `--rows phase0` returns these rows from the one
-document it states. One warpgroup held
-7.415 TFLOP/s, which is 99.0 percent of the per-SM share of the peak. Two
-warpgroups on every SM held 972.1 TFLOP/s, which is 98.3 percent of the card
-peak. **The gate passed.** Both rows are a minimum of three windows of three
-calls, with the second-level cache flushed before every call, over the protocol
-of `backends/cuda/kernels/testing/bench_protocol.h`.
+**Gate 0's result.** `dev/kernels/wgmma_bench.cu` measures one warpgroup on a
+resident 64 by 64 A tile and a 128 by 64 B tile. It reads that tile through a
+hand-built descriptor, and the timed loop moves no global memory. The card job
+`wgmma_bench` of `tools/modal/app.py` builds it at `sm_90a` and runs it on the
+H100 leg, and `--rows phase0` returns these rows from the one document it
+states. One warpgroup held 7.415 TFLOP/s, which is 99.0 percent of the per-SM
+share of the peak. Two warpgroups on every SM held 972.1 TFLOP/s, which is 98.3
+percent of the card peak. **The gate passed.** Both rows are a minimum of three
+windows of three calls, with the second-level cache flushed before every call,
+over the protocol of `backends/cuda/kernels/testing/bench_protocol.h`.
 
 That source file absorbed the standalone Phase 0 probe, so the same binary and
-the same card job also carry the Phase H1 rows of
-[attention.md](attention.md) Part 8 under the `attention-wgmma:` prefix. The two
-prefixes are why one card job returns the Phase 0 rows alone.
+the same card job also carry the Phase H1 rows of [attention.md](attention.md)
+Part 8 under the `attention-wgmma:` prefix. The two prefixes are why one card
+job returns the Phase 0 rows alone.
 
 The rows are under `wgmma_probe` in [baselines.json](baselines.json), and
 `dev/kernels/wgmma_probe_report.md` is the record of the run.
 
-**What the result does to section 3.** The warpgroup ceiling is higher than
-the estimate there. With no data movement the instruction holds 96 percent of
-the card peak, which is above every cuBLAS row this card measured. So the gap
-between the shipped tile and cuBLAS is the data path alone: the copy, the shared
-layout, the pipeline depth, the epilogue, and the occupancy. Mechanisms 2 to 7 of
-section 4 are the whole of the work, and mechanism 1 needs no further study.
+**What the result states.** The instruction is not the ceiling. With no data
+movement it holds 96 percent of the card peak, which is above every cuBLAS row
+this card measured. The gap between a hand kernel and cuBLAS is therefore the
+data path alone: the copy, the shared layout, the pipeline depth, the epilogue,
+and the occupancy. Mechanisms 2 to 7 of section 1 are the whole of that work.
 
-**Phase 0 of the reuse, and what it settled.** `//dev/cutlass` fetches NVIDIA
-CUTLASS at `b2f249ac` through
-[../third_party/cutlass.bzl](../third_party/cutlass.bzl), and its probe compiles
-the SM90 collective builder and the eight seam cases. Three facts came out of it,
-and each one removes a decision from the phases below.
+**The reuse probe, and what it settled.** `//dev/cutlass` fetches NVIDIA CUTLASS
+at `b2f249ac` through [../third_party/cutlass.bzl](../third_party/cutlass.bzl),
+and its probe compiles the SM90 collective builder and the eight seam cases.
+Three facts came out of it, and each one removes a decision.
 
 | Fact | Consequence |
 |---|---|
 | The headers build here, at CUDA 12.0 and C++20 | The vendor path needs no toolkit change |
 | A `cuda_library` that states `archs = ["sm_90a"]` builds beside the command-line `sm_75` | `.bazelrc` gains nothing, and the default build is untouched |
-| The cooperative schedule refuses a tile narrower than 128 in M | The 64 by 256 candidate of section 4 is not a candidate |
+| The cooperative schedule refuses a tile narrower than 128 in M | No candidate states a 64 by 256 tile |
 
-The object holds `UTMALDG.3D`, `UTMALDG.3D.MULTICAST`, `UTMASTG.3D`, `HGMMA.64`,
-and `USETMAXREG`, which are mechanisms 2 to 7 of section 4 in one build.
-`dev/cutlass/README.md` is the record, and the adapter that puts them behind
-`Gemm` and `GemmWgrad` is section 6.1.
+`dev/cutlass/README.md` is the record, and the registry of section 5 is what puts
+one candidate behind `Gemm` and `GemmWgrad`.
 
-**Phase 1 has started, and its first step is done.** The micro-tile of
-`backends/cuda/gemm/mma_bf16.cuh` is `ldmatrix` and
-`mma.sync.aligned.m16n8k16`. It holds two arms: the instruction pair in inline
-assembly, and the same lane map in plain C++, which the emulation engine runs. The gate is `//backends/cuda/gemm:mma_bf16_test`, and the card
-job `mma_check` runs it on the H100 leg. All four operand orientations pass on
-both arms, with the same maximum error of `8.064e-05` against one scalar
-reference, so the lane map is checked and not assumed.
-
-The rest of phase 1 is the mainloop: the tile still stages and stores through
-`wmma`, so the header is a verified foundation and not yet a rate. The next step
-is to drive it from `gemm_bf16.cu`, then take the accumulator epilogue into
-registers, which removes the shared scratch and its eight serialized rounds.
-
-Total: six to ten months for one GPU engineer with a card in the loop. That was
-the cost of the removal as sections 5 and 6 first sized it. The CUTLASS route of
-section 6.1 removes phase 2 from that sum, and the arithmetic of what is left is
-in section 10.1.
-
-### 6.2 The fp32 tile for Turing, and what landed
-
-**State.** Withdrawn with its device. Section 10.5 sets the device floor at
-`sm_90a`, so no supported device runs a four-byte operand, and the two card gates
-below close unscheduled. The account stays as the record of a design that a
-later fp32 device would read.
-
-`backends/cuda/gemm/gemm_fp32.cu`
-holds the third mainloop of section 5. The build selects it in an fp32 build and
-in no other, because its operands are four bytes. `gemm.cu` calls it through
-`if constexpr (!kComputeIsBf16)`, so no source holds an `#if`.
-
-**Why the tile uses no tensor core.** The T4 declares no bf16
-(`backends/cuda/caps.json`), and `sm_75` has no warpgroup instruction and no
-Tensor Memory Accelerator. A warp-level `mma.sync` pair is available there, but
-the chain's compute type is fp32, and `sm_75` has no fp32 tensor-core input. The
-tile is therefore plain fused multiply-add over registers, and parity with
-cuBLAS is the realistic target rather than a multiple of it.
-
-**Both operands stage k-major.** A thread reads its eight by eight register tile
-with four sixteen-byte loads: two for A and two for B. That is what makes the
-staged read conflict free, and it costs one transposing copy for each operand
-form whose memory runs along the other axis. A plain A and a transposed B are
-the two that transpose, and they are the forward pass's form.
-
-| Schedule | Tile | Threads | Window | Blocks on `sm_75` |
-|---|---|---:|---:|---:|
-| `wide` | 128 by 128 by 16 | 256 | 33,792 B | 1 |
-| `half` | 128 by 64 by 16 | 128 | 25,600 B | 2 |
-
-The two schedules state one trade. `sm_75` holds 64 KiB of shared memory for
-each multiprocessor, so the wide schedule holds one block and the half schedule
-holds two. A card decides which one wins, and `NANOCHAT_GEMM_FP32_SCHEDULE`
-names either.
-
-**What the build reads.** All eight instantiations hold between 118 and 128
-registers, with no stack frame and no local access. `__launch_bounds__` states
-two blocks for each multiprocessor, which is what keeps ptxas inside the 128
-registers that two blocks of 256 threads need.
-
-**What the gates are, and which one is open.**
-
-| Gate | Command | State |
-|---|---|---|
-| The schedule arithmetic | `tools/nanochat test //backends/cuda/gemm:gemm_fp32_plan_test` | Passed |
-| Correctness off device | `tools/nanochat test //tools/cuda_sim/emu:gemm_fp32_emu_test` | Passed |
-| Correctness on the card | `modal run tools/modal/app.py::card_job --name gemm_fp32_check` | **Open**, and blocked: see below |
-| The rate against cuBLAS | `modal run tools/modal/app.py::card_job --name gemm_fp32_bench --argv '["--rows","production","--schedule","all","--json"]'` | **Open**, and blocked: see below |
-
-**The two card gates are open, and no card run reached one.** Three runs of
-`gemm_fp32_check` stopped in the image build, and each one stopped on the same
-upstream fetch: the Modal builder answered `GET returned 504 Gateway Time-out`
-for the `rules_cuda` tarball at
-`github.com/bazel-contrib/rules_cuda/releases/download/v0.3.0`. The same URL
-answered 200 from the development host, so the fault is the builder's network
-and not this tree. A `card_job` run builds every image of the app, so the
-failure is in the image and not in the kernel.
-
-A session that resumes here runs the two commands above. Nothing else is
-needed: the sources, the two host gates, and the resource reading are done, and
-the promotion bit is one line in `gemm_fp32_plan.h` once the rate is known.
-
-**The emulated leg found a defect in the test, and not in the kernel.** The
-reference of `gemm_fp32_emu_test` indexed the initial C buffer without the batch
-base, so the third batch of one case disagreed by the beta term alone. The
-kernel read the right value. That is the whole argument for the off-device leg:
-the card run would have shown the same difference with no way to tell which side
-was wrong.
-
-**The tile is not promoted by this change.** `gemm_fp32::kPromoted` is off, so
-an unset `NANOCHAT_GEMM_LIB` leaves every fp32 call on cuBLAS and a shipped step
-does not change. The promotion is one bit, and the card run below is what sets
-it.
-
-### 7. The gates
-
-1. **Correctness on the emulator.** `//tests:kernel_emu_test` and the tile's own
-   gates compare each mainloop with its reference over the whole `GemmParams`
-   contract, at the family tolerance.
-2. **Correctness on the card.** `gemm_gpu_test` compares every row against the
-   recorded cuBLAS result, over the four operand forms and both stores.
-3. **Rate parity.** Each row of section 2 reads at most 1.05 of its `cublas_ms`
-   entry in `gemm_bf16`, and each group total reads at most 1.02.
-4. **The library is gone.** `bazel query 'somepath(//src:model,
-   @cuda//:cublasLt)'` returns nothing, and no shipped binary holds a `cublas`
-   symbol. `tools/cuda_sim/check_symbols.py` holds the same rule for the
-   interposer.
-5. **The reference still measures.** `gemm_bench` reports both paths from one
-   binary, and the cuBLAS rows match `gemm_bf16` within three percent. A removal
-   loses the rate table when it loses the reference by accident.
-6. **The step does not regress.** `tools/nanochat` reports no worse step time on
-   the throughput profile than the recorded baseline.
-
-The tiny group gets one stated exception. Its 0.005 to 0.008 ms on either path is
-launch cost, so no mainloop change wins it. It passes when the difference is
-0.002 ms or less, and the plan keeps one tiny kernel for it in phase 4.
-
-### 8. What this plan changes elsewhere
-
-| File | Change | Owner |
-|---|---|---|
-| `docs/kernels.md` § Kernel inventory and § Kernel tiers | The `Gemm` row names the hand library, and cuBLAS becomes the reference | Architect |
-| `README.md` § What this is not | cuBLAS leaves the list of allowed third-party runtimes | Architect |
-| `docs/build.md` | The `@cuda//:cublasLt` link edge moves out of the library and into the benchmark | Architect |
-| `docs/precision.md` | The fp8 tier names its kernel, or the tier is withdrawn | Architect |
-| `docs/model.md` § The GEMM rows | The four cuBLAS selection rows and the shape-table fall-through go | Architect |
-| `backends/cuda/gemm.cu` | The library call, the plan cache, and the heuristic query go | Integrator |
-| `backends/cuda/gemm/dispatch.{h,cc}` | The verdict and `GemmTileMode` go, and the table becomes a benchmark record | Kernel agent |
-| `backends/cuda/gemm/**` | The two new mainloops, and the resolver that replaces the verdict | Kernel agent |
-| `third_party/cutlass.bzl`, `MODULE.bazel` | The pinned CUTLASS headers as `@cutlass`; done in phase 0 | Build |
-| `.bazelrc` | Unchanged: the Hopper target names `archs = ["sm_90a"]` on itself | Build |
-| `tools/cuda_sim/**` | Done: the four Hopper mechanisms, section 9.5 of [simulator.md](simulator.md) | Simulator |
-| `backends/cuda/gemm/README.md` | The record of the removal replaces the record of the rejection | Kernel agent |
-| `docs/tensor-core-gemm-plan.md` | Retired into this part, per [README.md](README.md) § How to add a document, and to retire one | Architect |
-
-### 9. Risks and stop conditions
-
-1. **The emulator is no longer the schedule risk, and it is partial.** The four
-   mechanisms are mapped in `tools/cuda_sim/emu/` and its acceptance check
-   `//tools/cuda_sim/emu:hopper_emu_test` rides the default loop (section 9.5 of
-   [simulator.md](simulator.md)). So a Hopper tile has an off-device leg for its
-   addressing, its descriptors, its operand forms, and its staging. It has none
-   for a fence, a wait, a transaction count, a register count, or a rate: those
-   complete at the point of issue here. One source is still not emulated, and
-   that is `dev/kernels/wgmma_bench.cu`, whose instructions are inline assembly
-   and not calls to `hopper_ops.cuh`. Rewriting the probe onto the header is what
-   makes its recorded rows run on the CPU. The header is also what makes that a
-   mechanical change and not a second implementation.
-2. **`sm_90a` is a new architecture string, and it is settled.** WGMMA is an
-   architecture conditional instruction, and `.bazelrc` emits `sm_90` today.
-   `//dev/cutlass:cutlass_probe_lib` closes this by naming the architecture on
-   itself: `rules_cuda`'s `cuda_library` takes an `archs` attribute whose value
-   replaces the command-line one for that target alone. The library builds at
-   `sm_90a` and a binary that links it builds at the command line's `sm_75`, from
-   one build, with no `.bazelrc` line and no extra flag. The default build of
-   `//...` therefore stays untouched. `dev/cutlass/README.md` is the record.
-3. **The fp8 tier may not survive.** It is an optional bit, so withdrawal is
-   legal. This part recommends keeping it.
-4. **The tiny group is launch bound.** Section 7 states the exception, and phase
-   4 carries the one tiny kernel. Without it the group keeps a 0.003 ms loss in
-   each step.
-5. **The maintenance does not end.** cuBLAS gains a tuned kernel for each new
-   card and generation. The hand library freezes at the generation it was
-   written for, and the shape record becomes the tree's problem at each model
-   change. This is the cost that the removal buys out.
-6. **The estimates are estimates.** Section 3 and section 6 read from published
-   results and from the instruction-set argument, not from this tree's card. A
-   performance claim in this part needs a `gemm_bf16` row, exactly as the rest of
-   this document requires.
-
-**Stop condition.** A phase that misses its gate after two iterations closes the
-part with a negative result a second time. Phase 0 reads below 600 TFLOP/s, or
-phase 2 reads above 1.15 on any row of section 2, and cuBLAS stays the GEMM
-engine.
-
-### 10. The remaining steps
-
-Phase 1 is a gate and not a single change, so this section is the ordered list of
-what is left of it and of the phases after it. Each step names the file, the
-estimated effect, and the gate that decides it. An estimate here is an estimate
-and not a measurement: only a `gemm_bf16_phase1` row decides.
-
-Step 1 of the list is done, and section 6 records it. The steps below are the
-rest.
-
-| Step | The change | File | Estimate | The gate |
-|---|---|---|---|---|
-| 2 | The epilogue in registers: apply alpha, beta, and the bounds through the fragment lane map and store straight to global, which removes the shared scratch and its eight serialized rounds | `gemm_bf16.cu` | The weight-gradient rows gain most, because section 9 measured the scratch at about 30 percent there | Every row correct, and `fraction_of_cublas` above 0.28 on all six |
-| 3 | Four to six stages in place of two, which needs dynamic shared memory and `cudaFuncSetAttribute` | `gemm_plan.h`, `gemm_tile.cuh`, `gemm_bf16.cu` | The largest of the four causes left, because two stages expose one copy latency in each slice | Every row correct, and `fraction_of_cublas` above 0.40 on all six |
-| 4 | A wider tile and fewer registers per thread, so a block holds more arithmetic for each staged byte | `gemm_plan.h` | Occupancy is what section 9 names fourth; the sweep that chose `128x128x32` predates the new operand path, so it is a second sweep and not a guess | The best schedule per row changes, and the sweep says which |
-| 5 | An L2 swizzle of the block order, and stream-K for the ragged rows | `gemm_bf16.cu` | Unmeasured. The classifier is the largest shape and it is the row where the tail matters least | No row slower, and the classifier row above 0.45 |
-
-**Step 2 is done, and its gate is not met.** The straight-to-global store that
-the row above proposes lost 1.6 to 11.5 percent, because a lane holds eight
-columns of two rows and one warp store therefore lands in eight rows of sixteen
-bytes. The shipped form keeps the lane map for the arithmetic and passes the
-accumulator through a per-warp exchange tile, so C is written in sixteen-byte
-chunks. That form gains 4.6 to 6.9 percent on the five rows that store the
-compute type, and it is within the run-to-run spread on the other two. The
-fractions read 0.2236 to 0.3071, so one row of six reaches 0.28.
-`backends/cuda/gemm/README.md` section 12 and the `gemm_bf16_phase1_step2` rows
-of [baselines.json](baselines.json) are the record.
-
-**Step 4 and step 5 are done.** Step 4 widened the tile and swept it: the wider
-128 by 256 tile lost on every row, because a block of 512 threads holds one block
-per multiprocessor, and the win came from a 64-deep k slice on the 128 by 128
-tile instead. Step 5 gave one block a run of tiles from a grid sized to the
-resident blocks, and gave the plan an order to walk them in. The persistent grid
-gained 1.039 to 1.117 and the swizzle gained 1.002 to 1.049, the largest on the
-classifier row. The k-split half of stream-K is recorded as not done, with the
-reason: it buys the tail of a wave and the classifier row has 124 of them.
-Step 5's first half holds and its second does not, because the classifier reads
-0.2753 against the 0.45 it asks for. `backends/cuda/gemm/README.md` sections 14
-and 15 and the `gemm_bf16_phase1_step4` and `gemm_bf16_phase1_step5` rows of
-[baselines.json](baselines.json) are the record.
-
-**The four steps together, and what they say about phase 1.** One session
-measured the tree before step 2 and the tree after step 5, each with
-`--schedule all` and each scored on the best schedule of its own sweep:
-
-| Row | Before | After | Gain | Fraction before | Fraction after |
-|---|---:|---:|---:|---:|---:|
-| Muon `A = XᵀX` | 0.8969 ms | 0.7389 ms | 1.214 | 0.2486 | 0.3042 |
-| Muon `prod` | 1.8114 ms | 1.4748 ms | 1.228 | 0.2882 | 0.3530 |
-| Linear forward `fc` | 1.1211 ms | 0.9481 ms | 1.182 | 0.2318 | 0.2707 |
-| Linear dgrad `cproj` | 1.1582 ms | 0.9730 ms | 1.190 | 0.2256 | 0.2671 |
-| Linear wgrad `fc` | 1.3072 ms | 0.9869 ms | 1.325 | 0.2331 | 0.3079 |
-| Classifier forward | 7.1397 ms | 5.7740 ms | 1.237 | 0.2229 | 0.2714 |
-| Total | 13.4345 ms | 10.8957 ms | 1.233 | | |
-
-The tile's rate rose from 164 to 192 TFLOP/s to 218 to 238, which is 22 to 24
-percent of the card's bf16 peak. The phase 1 gate asks for 0.50 of the cuBLAS
-rate and this works reads 0.27 to 0.35, so the gate is not met and the part takes
-its own stop condition: what closed is the data path, and what remains is the
-instruction. Section 3 sized the warp-level ceiling at half the card, and 0.24 of
-the peak against a ceiling of about 0.5 says the same thing from the other side.
-Phase 2's warpgroup mainloop is the answer, and its gate asks for 1.05 of the
-cuBLAS rate.
-
-**Step 3 is done, and its gate is not met either.** The window is now the
-dynamic one, a schedule states its stage count, and every plan serves the same
-source on the card and on the emulator. Four stages of the 128 by 128 tile gain
-3 to 7 percent over two on five rows and nothing on the sixth. Six stages lose
-1.5 times, because a 120 KiB window holds one block per multiprocessor. The
-fractions read 0.2303 to 0.2968, so the step misses the 0.40 it asks for, and
-the reason is arithmetic intensity and not the pipeline: 64 flops for every
-staged byte is 15.5 TB/s of operand traffic at the card's peak.
-`backends/cuda/gemm/README.md` section 13 and the `gemm_bf16_phase1_step3` rows
-of [baselines.json](baselines.json) are the record.
-
-**The two constraints of steps 3 to 5.**
-
-1. **Step 3 needs the emulator.** `docs/simulator.md` section 9.2 maps no
-   `extern __shared__` and no dynamic shared window, so a four-stage tile has no
-   off-device leg until the Simulator workstream lands one. A static window is
-   the fallback: the H100 declares 227 KiB, and the trade is one target-specific
-   array size against a per-architecture constant.
-2. **Steps 4 and 5 need the card.** Each one changes a number in
-   `gemm_plan.h` or the grid mapping, and neither has a host reference. The card
-   job `gemm_bench` with `--schedule all` is the only measurement.
-
-**The phase 1 gate stays what section 6 says:** every row correct against the
-recorded cuBLAS result, and 0.50 of the recorded cuBLAS rate. Step 3 should reach
-that fraction, and step 4 decides whether it is enough for the removal or only
-for the next phase.
-
-**Phase 1 is closed, and it closes as a recorded negative.** The five steps ran
-and each one states its own gate and its own miss, so the part is not abandoned
-in the middle: it is finished with the answer "this instruction mix cannot reach
-half of cuBLAS". The reason is arithmetic intensity and not the schedule, which
-step 3's 64 flops for each staged byte states, and no further sweep of a tile,
-a stage count, or a block order changes a ratio. Three facts make the close
-decisive rather than a pause.
-
-1. The seam does not need the hand tile any more. Section 11 put a warpgroup
-   candidate behind the same seam, and that candidate reads 0.576 to 1.176 where
-   the hand tile reads 0.147 to 0.740.
-2. The hand tile's own promotion bit is off on every row of `dispatch.cc`, so no
-   shipped path measures it. Tuning an arm that nothing selects is card time
-   spent on a record.
-3. What is left of the tile has a job the candidate cannot take: a shape below
-   `kCutlassMinOutputElements` and a call whose pointers are one element off the
-   sixteen-byte boundary keep the hand tile, because a tensor memory descriptor
-   per call costs more than the product on a small shape. That fallback role is
-   the tile's remaining purpose, and it is served at the rate it has.
-
-A future session that wants the hand tile faster therefore has to state a
-reason the candidate cannot serve, and not a schedule it has not tried.
-
-**Then phases 2 to 5.** Section 6 holds their scope and their gates: the Hopper
-mainloop with the Tensor Memory Accelerator, the fp32 tile for Turing, fp8 with
-stream-K, and the detachment of the library. Section 6.1 records the decision to
-borrow the mainloop instead of writing it.
-
-### 10.1 The resume state
-
-This table is the state of the campaign as of the CUTLASS adapter. A session
-resumes here. Each row names the step, the command that decides it, and the
-record to write when it lands.
-
-| Step | State | The command that decides it | What to write |
-|---|---|---|---|
-| 2a. Vendor the headers | **Done** | `tools/nanochat build //dev/cutlass:cutlass_probe` | `dev/cutlass/README.md` |
-| 2b. Prove the architecture and the tile | **Done** | `tools/nanochat run t0-cpu -- ./bazel-bin/dev/cutlass/cutlass_probe` | `dev/cutlass/README.md` § 3 |
-| 2c. The adapter behind the seam | **Done** | `tools/nanochat build --config=hopper --config=bf16 //backends/cuda/gemm:gemm_gpu_test` | `backends/cuda/gemm/README.md` § 16 |
-| 2d. Correctness on the card | **Done, passed** | `modal run tools/modal/app.py::card_job --name gemm_check` | This section |
-| 2e. The rate gate, 1.05 of cuBLAS | **Done, met on 19 of the 25 callable rows** after section 11.9 | `modal run tools/modal/app.py::card_job --name gemm_bench --argv '["--rows","production","--json"]'` | The `gemm_cutlass` entry of [baselines.json](baselines.json) |
-| 3. The fp32 tile for Turing | **Written, and gated off a card.** Section 6.2 records it | `modal run tools/modal/app.py::card_job --name gemm_fp32_check` | Section 6.2 |
-| 4a. fp8 on the Hopper path | **Measured on a card: one forward row of five meets the gate, and the two backward forms fault.** No promotion | `gemm_bench` under `--config=fp8` | The `gemm_fp8` entry of [baselines.json](baselines.json) |
-| 4b. Stream-K for the ragged rows | **Blocked by the adapter**, on the evidence of section 10.3 | `gemm_bench --row linear:wgrad:cls` | This section |
-| 5. Detach cuBLAS from the library | **Closed, and it does not follow yet.** The reason is in 10.2 | `bazel query 'somepath(//src:model, @cuda//:cublasLt)'` returns nothing | [build.md](build.md) |
-| 6. The hand warpgroup mainloop | **Plan revised: one schedule, three instantiations, six steps, and no library fallback.** The reason is the cost of a second kernel | `tools/nanochat build //backends/cuda/gemm:gemm_wgmma` | Section 10.5 |
-
-**Step 2d passed.** The adapter matched cuBLAS on the H100 80GB HBM3 at compute
-capability 9.0, over the six Hopper cases and the weight-gradient case. That run
-was the first time the adapter ran on a card. It closed the step that unblocked
-the rest.
-
-**What 2e decides, and the three ways it can go.**
-
-1. The six rows of section 2 read at most 1.05 of their `cublas_ms` entry. Then
-   step 5 may follow, and cuBLAS leaves the library.
-2. A row reads above 1.05. The tile is then the first thing to move, because the
-   probe sized five candidates and a card has measured one of them. The tile in
-   `cutlass_bf16.cu` is 128 by 256 by 64, and `dev/cutlass/README.md` § 3 holds
-   the four others and their stage counts. The crossover constant
-   `kCutlassMinOutputElements` in `gemm_shape.h` is the second thing, and it is
-   4096 elements by argument and not by measurement.
-3. A row reads above 1.15. Section 9's stop condition applies: cuBLAS stays.
-
-**What 2e read.** The first run tripped outcome 3: every row read between 0.051
-and 0.154 of its `cublas_ms` entry, which is 2.6 to 9.4 percent of the card peak.
-Section 11 is the answer to that, and section 11.9 found the cause in the build.
-The run after that flag reads 0.576 to 1.176, so the gate is met on 19 of the 25
-callable rows and missed on six, and nine rows are promoted. The rows are the
-`gemm_cutlass` entry of [baselines.json](baselines.json).
-
-**What a resumed session should read first**, in this order.
-
-1. This section, for the state.
-2. Section 10.5, for the one schedule, the three instantiations, and the host
-   stop that carry the rate work now.
-3. Section 6.1, for the decisions already taken and the record of each.
-4. [backends/cuda/gemm/README.md](../backends/cuda/gemm/README.md) § 16, for what
-   the adapter does and what it refuses.
-5. [dev/cutlass/README.md](../dev/cutlass/README.md), for the probe's three
-   answers and the two defects it found.
-
-**The one number that is not a measurement.** `kCutlassMinOutputElements` is
-4096 output elements. The argument is that the launch builds a Tensor Memory
-Accelerator descriptor on every call, so a shape smaller than one 64 by 64 tile
-should keep the hand tile. `gemm_bench` prints the refusal reason for every row
-the rule declines, so the first card run reports whether that boundary is right.
-
-**The three open questions.**
-
-1. Does the cooperative schedule's one-block-per-multiprocessor residency beat
-   the hand tile's two on the Muon rows, whose tile count is a few waves?
-2. Does `beta` cost anything on the classifier weight gradient, which is the one
-   row that reads C?
-3. Does the 5 by 12 group lose its 0.005 ms to the size rule, or does the hand
-   tile already hold it?
-
-### 10.2 The six rows, and why step 5 does not follow
-
-**The measurement.** Section 11.8 reads the production family as 25 callable
-rows. Nine are promoted to a candidate. Nineteen keep cuBLAS, and six of those
-nineteen miss the 0.95 gate outright:
-
-| Row | Fraction of cuBLAS | What is left there |
-|---|---:|---|
-| `linear:wgrad:kv` | 0.576 | The ragged tail of the largest weight gradient. Stream-K, which is item 4b of section 6 |
-| `linear:fwd:cls` | 0.804 | The classifier forward at the full vocabulary |
-| `muon:640x1280:A` | 0.812 | A square Muon product whose tile count is a few waves |
-| `muon:640x1280:A2` | 0.941 | The square of that square |
-| `linear:dgrad:cls` | 0.952 | Inside the run-to-run spread of section 11.8 |
-| `linear:dgrad:cproj` | 0.952 | The same |
-
-**The arithmetic that decides step 5, and it is not about these six.** Step 5
-takes cuBLAS out of the library. It is tempting to read the six rows above as
-its blocker, because they are the rows the candidate loses. That reading is
-wrong. The second column of section 11.8 says why: the arm a non-promoted row
-would move to is the hand tile, which reads 0.147 to 0.740 of cuBLAS.
-
-The blocker is the thirteen rows inside the 0.04 margin. For those rows the
-candidate wins by a coin flip, and the only arm behind it is the tile. A removal
-would move 19 of the 25 rows to that arm. Those 19 rows hold 0.94 of the step's
-time, and the tile is between 1.4 and 6.8 times slower.
-
-**The decision.** Step 5 is a campaign gate and not a build change. It does not
-follow from this revision. cuBLAS stays in the library, and the seam keeps
-serving a candidate where a measurement promoted one. The gate that would
-reopen it is one line: every callable row at 1.05 of cuBLAS on some arm. The
-margin rule of section 11.4 retires only after a row wins in two runs.
-Two consequences follow, and both are stated so a later session does not
-re-derive them.
-
-1. **Item 4b was the only planned attack on a row of this table, and it is not
-   reachable.** Section 10.3 states the vendor constraint. The sentence that put
-   stream-K here described an intent and not a step, so the rows below 0.95 now
-   have no planned remedy inside this adapter.
-2. **A wider candidate is the other half, and no ticket exists for it.** The
-   probe sized five tiles and the registry carries four; `dev/cutlass/README.md`
-   section 3 holds the others. A tile that wins a row by 6 percent on the
-   classifier at 512 threads is a different measurement and not a re-run.
-
-The six rows are therefore not a work item with a date. They are the evidence
-for the sentence "cuBLAS stays", and the record keeps the sentence and the
-rows together so the next reader can check it.
-
-### 10.3 Stream-K is not reachable from this adapter
-
-**The claim that had to be checked.** Section 6 priced the k-split half of
-stream-K at one to two weeks, and section 11.3 listed
-`sm90_tile_scheduler_stream_k.hpp` as the piece that supplies it. Both rest on
-an assumption: that a scheduler is a template argument of the kernel this
-adapter already builds. It is not, and the vendor states it as a compile-time
-refusal.
-
-**The evidence, from the vendored headers.** The fetch is CUTLASS 4.8.1
-(`include/cutlass/version.h`). Three facts decide the question.
-
-1. `cutlass/gemm/kernel/sm90_gemm_tma_warpspecialized.hpp` line 111 asserts
-   `is_void_v<TileScheduler_> || is_same_v<TileScheduler_, PersistentScheduler>`
-   and its message reads "TMA warp-specialized kernel does not support
-   specializing the tile scheduler". The cooperative kernel this adapter uses is
-   that kernel, so the stream-K tag cannot be its argument.
-2. `sm90_gemm_tma_warpspecialized_pingpong.hpp` line 105 refuses the tag by
-   name. The other SM90 TMA kernel is therefore closed too.
-3. The scheduler itself exists. `sm90_tile_scheduler_stream_k.hpp` defines
-   `PersistentTileSchedulerSm90StreamK`, and `tile_scheduler.hpp` maps the
-   `StreamKScheduler` tag to it for `arch::Sm90`. The tag is accepted by the
-   SM100 kernels and by no SM90 one.
-
-**The one SM90 route, and why it is not a candidate.**
-`cutlass/gemm/kernel/gemm_universal_streamk.h` is the CUTLASS 2.x integer API:
-it takes a `ThreadblockShape` and a `WarpShape` and runs the numbered-API
-mainloop, with no TMA and no warp specialization. A rate from that kernel is not
-comparable with the 1.05 gate, because the gate compares against cuBLAS on a
-TMA mainloop. Moving the two ragged rows onto a slower kernel to fix their tail
-would measure the mainloop and not the tail.
-
-**What this decides.** Item 4b of section 6 leaves the phase. The rows below
-0.95 keep cuBLAS, and section 10.2's second column stays true. Two routes remain,
-and both are written here so a later session starts from the evidence.
-
-- **A k-split in the hand tile.** The scheduler is ours there, and step 5 of
-  section 10 already names the split as the part it did not do. The tile is
-  1.4 to 6.8 times below cuBLAS, so a tail fix cannot close a rate gap that
-  large.
-- **A wider candidate for the row that is short of the gate by 20 percent.**
-  `linear:fwd:cls` at 0.804 and `linear:wgrad:kv` at 0.576 are tile problems and
-  not tail problems. `dev/cutlass/README.md` section 3 holds the tiles the probe
-  did not promote, and the registry holds four of five.
-
-**The general lesson for this campaign.** The vendored headers are the authority
-on what the adapter can build, and one grep answers questions that a plan
-estimated in weeks. Section 11.3's table is a list of headers and not a list of
-capabilities, and this section is the difference between the two.
-
-### 10.4 The fp8 route: what the vendor supplies, and what it costs
+### 3. The fp8 route: what the vendor supplies, and what it costs
 
 **State.** The arm is written, and it is clean off a card. `cutlass_fp8.cu` puts
 the seam's `GemmScaledFp8` on the warp-specialized mainloop. It carries all three
@@ -1558,7 +153,7 @@ launch of one thread.
 `kFp8Tile`, because an fp8 axis over the four bf16 rows would be sixty-four
 instantiations. The first tile was the probe's `wide-n` row, 128 by 256 by 64 at
 three stages, and it spilled. `cuobjdump -res-usage` read 168 registers with a
-256 byte stack frame, and the spill gate of section 11.4 found the accumulator
+256 byte stack frame, and the spill gate of section 5.4 found the accumulator
 in local memory inside the k loop of both instantiations.
 
 The cause is the vendor's fp8 accumulation path. One-byte operands accumulate in
@@ -1628,9 +223,9 @@ of the library's.
 | `linear:fwd:kv` | 0.0424 ms | 0.0411 ms | 1.031 |
 
 **One row meets the gate.** `linear:fwd:kv` beats the library by 3 points, which
-is inside the margin of section 11.4, and the other four are 9 to 25 percent
+is inside the margin of section 5.4, and the other four are 9 to 25 percent
 behind. The arm therefore does not beat cublasLt on this tier. No promotion
-follows: the tile is one row, and section 11.4 states a margin that one run
+follows: the tile is one row, and section 5.4 states a margin that one run
 cannot supply. The rows are the `gemm_fp8` entry of
 [baselines.json](baselines.json).
 
@@ -1680,7 +275,7 @@ The build helper gained `fp8` in `SUPPORTED_PRECISIONS` for the same reason: the
 image passes the leg's precision through the one builder, so it states the
 `--define` and no Bazel config of its own.
 
-### 10.5 The hand warpgroup mainloop: the plan
+### 4. The hand warpgroup mainloop
 
 **Status.** Steps 1 to 5 have run, and the rate work took six tries: the raster
 and the deeper pipeline, the split over the contraction axis, the reduction pass
@@ -1688,10 +283,10 @@ that split pays for, and a walk over the tiles. The body is 128 by 256 by 64,
 three instantiations over the three operand forms, a producer warpgroup, a bulk
 store, and a grouped raster. It states two schedules: a call that walks runs three
 stages with the store beside the window, and a call that splits runs four with the
-store over it (section 12.3). The device gate passed on an
+store over it (section 6.3). The device gate passed on an
 H100 80GB HBM3 over all three forms and both stores. The card row reads 0.623 to
 1.010 of cuBLAS over the 15 served rows: `linear:wgrad:kv` is at parity, and the
-other fourteen sit inside or below the margin. Section 12.2 states the last
+other fourteen sit inside or below the margin. Section 6.2 states the last
 change, which held 41 and 25 percent of the two rows that split. Step 6 is held
 at the boundary the operator set: the judge and the host stop are in, the library
 path stays for the Muon product, and the removal waits for that product to have a
@@ -1703,19 +298,20 @@ cost to avoid. The library is a baseline, so a shape the body cannot take stops
 at the host. And the Muon product is the benchmark's own question, which the
 model answers later.
 
-The subject is the `mma.sync` tile's replacement: the same hand-written kernel,
-moved onto the warpgroup instruction. The reason is the compile cost of the
-vendor route. One candidate translation unit of `cutlass_bf16.cu` holds 523,446
-preprocessed lines and compiles in 4:16 on the development host; the whole
-vendor arm takes 44 minutes there. The hand tile holds 38,279 lines and compiles
-in 19 seconds.
+The subject is the warpgroup body: a hand-written kernel on the warpgroup
+instruction. The reason is the compile cost of the vendor route. One candidate
+translation unit of `cutlass_bf16.cu` holds 523,446 preprocessed lines and
+compiles in 4:16 on the development host, and the whole vendor arm takes 44
+minutes there. The body is one translation unit of 38,279 lines and compiles in
+19 seconds.
 
 **The four decisions of this revision.**
 
-1. **One schedule, and no registry.** The body states one tile and one pipeline
-   depth. It takes no cluster, so the launch form stays the tree's one launch.
-   No shape selects another schedule. The four vendor candidates and the routing
-   table leave the library, and they stay with the benchmark as the baseline.
+1. **One schedule, and no registry of its own.** The body states one tile and
+   one pipeline depth. It takes no cluster, so the launch form stays the tree's
+   one launch. No shape selects another schedule of the body. The vendor
+   candidates stay in the tree as the registry of section 5, which the benchmark
+   measures and the decision table promotes.
 2. **One body, three instantiations.** The forward stores bf16 from a
    transposed second operand, the input gradient stores bf16 from a plain one,
    and the weight gradient stores fp32 from a transposed first operand. Each
@@ -1733,31 +329,26 @@ in 19 seconds.
    `nanochat::RequireSandboxOrDie` in `include/nanochat/sandbox.h`, so the
    package gains no logger edge.
 
-**What this revision replaces.** Four decisions of Part 3 no longer hold for
-this route.
+**What the body replaces.**
 
-1. **Section 5 item 2 states that the resolver never refuses a call.** A refusal
-   is the design now, and it replaces the fallback. cuBLAS keeps no call.
-2. **Section 6's phase table carries the vendor tile, the fp8 arm, and
-   stream-K.** The vendor tile is the baseline column. The fp8 tier is refused
-   and withdrawn in [../spec/versions.md](../spec/versions.md), because its arm
-   is parked and the library leaves. The k-split, which stream-K also supplies,
-   is the backlog item of the rows that under-fill the card.
-3. **Section 6.2's fp32 tile for Turing is withdrawn with its device.** The
-   device floor is `sm_90a`, so the T4 leaves the supported list. The withdrawal
-   lands with step 6 in one change, so no intermediate tree claims a device it
-   cannot serve.
+1. **A refusal replaces the fallback inside the class.** cuBLAS keeps no call of
+   the class, and it keeps every call outside it.
+2. **The fp8 tier is refused and withdrawn** in
+   [../spec/versions.md](../spec/versions.md), because its arm is parked and the
+   library leaves. The k-split, which stream-K also supplies, is the backlog item
+   of the rows that under-fill the card (section 6.3).
+3. **The device floor is `sm_90a`,** so the T4 leaves the supported list.
 4. **The closed shape list stops being a routing table.** It becomes the
    benchmark manifest, the seam reads no table, and the Muon rows move into a
    family that the benchmark states for itself.
 
-The `mma.sync` tile keeps its place as the correctness reference and the
-emulated leg, which section 12.6 already states. It serves no row of the class.
+The warpgroup body is the emulated leg of the package, because the emulation
+engine maps the mechanisms it calls. It serves every row of the class.
 
 **Why the rate is reachable.** Phase 0 measured the instruction at 98.3 percent
 of the card peak with no data movement, over the 1280 by 1280 by 1280 shape.
 cuBLAS holds 693 to 787 TFLOP/s on the rows above 4096, which is 70 to 80
-percent of the declared peak (section 11.8). The instruction is therefore not
+percent of the declared peak (section 5.8). The instruction is therefore not
 the ceiling. The copy, the shared layout, the pipeline depth, and the store hold
 the gap, and each one is a mechanism of section 4.
 
@@ -1863,7 +454,7 @@ rate.
 | The rows | A square product `XᵀX` at a side of 512, 640, 1024, 1280, 2560, and 5120, at the batch the model uses, so the ladder spans a quarter of a tile to a full card |
 | The kernels | The one GEMM body, which is required, and the fused Muon kernel of Part 1, which is an optional arm |
 | The report | The rate of each row and its kernel, in the order of the side, so the smallest winner is the first row that meets the margin |
-| The choice | The smallest side whose rate is within 0.04 of the best rate of the set, held over two runs by the margin of section 11.4 item 5 |
+| The choice | The smallest side whose rate is within 0.04 of the best rate of the set, held over two runs by the margin of section 5.4 item 5 |
 
 The margin is the point of the sweep. A small square holds few tiles, so a
 launch and a partial wave cost it more than a large one. The answer is the
@@ -1885,9 +476,8 @@ kernels and a 92-second target, which is the cost this plan exists to avoid.
 
 **The device floor is `sm_90a`.** The body compiles for that architecture and the
 host check refuses every other device. The T4 leaves the supported list, which
-withdraws the fp32 tile of section 6.2 and its two card gates. That change lands
-with step 6 in one change, so no intermediate tree claims a device it cannot
-serve. A withdrawal is a version change, so it belongs to
+withdraws the fp32 tile and its two card gates. No tree claims a device it
+cannot serve. A withdrawal is a version change, so it belongs to
 [../spec/versions.md](../spec/versions.md) and to the device declaration in
 `backends/cuda/caps.json`. An architecture above `sm_90a` needs its own target
 and its own matrix instruction, so each one is a separate bring-up and this plan
@@ -1940,7 +530,7 @@ over the 15 served rows, and two facts bounded that number.
 
 The same 15 rows then read 0.279 to 0.986 of cuBLAS. The sum over the rows moved
 from 0.605 to 0.792, and the rows with many tiles read 0.70 to 0.99 at 0.49 to
-0.80 of the card peak. Three rows were inside the 0.04 margin of section 11.4
+0.80 of the card peak. Three rows were inside the 0.04 margin of section 5.4
 item 5 on that run: `linear:dgrad:cls` at 0.986, `linear:dgrad:fc` at 0.976, and
 `linear:fwd:cproj` at 0.973. The run that added the split read two of them, at
 0.977 and 0.981, because the classifier row moved inside the drift this sample
@@ -1971,7 +561,7 @@ Each block then takes a range of the contraction axis and writes a partial plane
 in fp32, and one reduction pass sums the planes and applies `alpha` and `beta`.
 The pass takes `kReduceBlocks` blocks a tile and one sixteen-byte request a lane,
 because a pass with one block a tile has the problem the split answers and a
-scalar lane stands in line for every request. Section 12.2 states the rates.
+scalar lane stands in line for every request. Section 6.2 states the rates.
 
 Three details are the design and not the wiring. A partial is **fp32 whatever
 the output's width**, because the pass sums in fp32; the store width follows the
@@ -1989,7 +579,7 @@ first column, which is what the emulated gate caught.
 
 The two rows gained 1.60 and 1.42 times. `linear:wgrad:q+proj` now clears the
 0.70 gate, and `linear:wgrad:kv` is 0.018 short of it. The sum over the 15 rows
-moved from 0.776 to 0.786. Section 12.2 continues from here, and its fifth
+moved from 0.776 to 0.786. Section 6.2 continues from here, and its fifth
 reading of the same rows takes `linear:wgrad:kv` to parity.
 
 Both rows read below parity on this reading, and the reason is **not** the
@@ -2075,12 +665,10 @@ next session starts where this one stopped.
    arm, `M` and the two card jobs state theirs, and
    [../spec/versions.md](../spec/versions.md) records the withdrawal. The
    storage format and the quantizer stay: only the tier's route is gone.
-5. **The T4 and the fp32 tile still owe their withdrawal.** That change is a
-   version of its own: `backends/cuda/caps.json` and
-   [../spec/versions.md](../spec/versions.md) state it, and the T4 leg of
-   `tools/modal/app.py`, the two fp32 card jobs, the fp32 tile and its gates,
-   and the roofline rows of [performance-model.md](performance-model.md) move
-   with it in one change.
+5. **The T4 still owes its withdrawal.** That change is a version of its own:
+   `backends/cuda/caps.json` and [../spec/versions.md](../spec/versions.md)
+   state it, and the T4 leg of `tools/modal/app.py` and the roofline rows of
+   [performance-model.md](performance-model.md) move with it in one change.
 6. **The library edge stays while the class has an outside.** `bazel query
    'somepath(//src:model, @cuda//:cublasLt)'` still answers, through the calls
    outside the class and the candidate arm. Removing it means serving the decode
@@ -2166,19 +754,20 @@ the arm and its refusals into
 [backends/cuda/gemm/README.md](../backends/cuda/gemm/README.md). This section is
 deleted when step 6 lands.
 
-### 11. The candidate registry
+### 5. The candidate registry
 
-**Status.** All six steps of section 11.7 are done, and step 5 ran twice on an
+**Status.** All six steps of section 5.7 are done, and step 5 ran twice on an
 H100 80GB HBM3. The first run measured spilling kernels and promoted nothing.
-Section 11.9 found the cause in the build, cleared it, and the second run
-promoted nine of the 28 production rows to a candidate; cuBLAS keeps the other
-19 and the hand tile keeps none. Nothing here changes a frozen header, a
+Section 5.9 found the cause in the build, cleared it, and the second run
+promoted nine of the 28 production rows to a candidate, and cuBLAS keeps the
+other 19. Nothing here changes a frozen header, a
 capability bit, or a `caps.json` field.
 
-#### 11.1 The measurement that asks for it
+#### 5.1 The measurement that asks for it
 
 One run of `gemm_bench --json` on the H100 leg timed three arms on one set of
-operands: cuBLAS, the Hopper mainloop of `cutlass_bf16.cu`, and the hand tile.
+operands: cuBLAS, the Hopper mainloop of `cutlass_bf16.cu`, and the hand
+`mma.sync` tile that the package held at that revision.
 The fraction is the cuBLAS time divided by the arm time, so the gate of step 2e
 asks for 0.95 or more.
 
@@ -2190,22 +779,22 @@ asks for 0.95 or more.
 | Classifier forward | 1.5888 ms | 14.7225 ms | 5.7837 ms | 0.108 | 0.275 |
 
 The CUTLASS arm reads 0.051 to 0.154 on every row, at 2.6 to 9.4 percent of the
-card peak. The hand tile reads 0.14 to 0.43, at 7 to 29 percent. The small rows
-sit at its low end, because a launch costs more than the product. The adapter is
-therefore 2.0 to 3.4 times slower than the tile it exists to retire. The full
+card peak. The hand tile read 0.14 to 0.43, at 7 to 29 percent. The adapter was
+therefore 2.0 to 3.4 times slower than that tile, and the spilling build was the
+cause (section 5.9). The full
 row set is the `gemm_cutlass` entry of [baselines.json](baselines.json).
 
 These 28 rows are the production sample. They say what the adapter does in the
-one model, and not how it scales. Section 11.5 adds the row families that
+one model, and not how it scales. Section 5.5 adds the row families that
 measure the kernel itself.
 
-This table is the measurement that asked for section 11. The sweep of section
-11.4 replaced it. One tile became four candidates, the hand column became the
+This table is the measurement that asked for section 5. The sweep of section
+5.4 replaced it. One tile became four candidates, the hand column became the
 row's own schedule, the operands arrived cold, and each candidate was checked
-against cuBLAS. Section 11.8 states the re-measured numbers, and the
+against cuBLAS. Section 5.8 states the re-measured numbers, and the
 `gemm_cutlass` entry of [baselines.json](baselines.json) carries their rows.
 
-#### 11.2 What the generated machine code shows
+#### 5.2 What the generated machine code shows
 
 Every one of the eight kernels spills the accumulator to local memory inside the
 k loop. Sixty-four stores and sixty-four loads sit between the multiply
@@ -2229,10 +818,10 @@ inspection only explains their shape.
 
 A 9x gap on a mature library is not the warpgroup ceiling of section 3. It is a
 defect of this instantiation. The tree must find that defect before it records
-the negative result of section 9. A removal that stops on a defect states the
+the negative result of section 5.8. A removal that stops on a defect states the
 wrong reason for a right decision.
 
-#### 11.3 What CUTLASS supplies, and what the fetch does not
+#### 5.3 What CUTLASS supplies, and what the fetch does not
 
 `third_party/cutlass.bzl` extracts `include/` and `LICENSE.txt` only. The
 external repository holds no `tools/`, `test/`, or `examples/`, so
@@ -2249,14 +838,14 @@ The headers the fetch does hold are the pieces a registry needs.
 | `cutlass/gemm/device/gemm_universal_adapter.h` | `can_implement`, `get_workspace_size`, and `run` |
 | `cutlass/kernel_hardware_info.h` | The device identifier and the multiprocessor count |
 | `cutlass/device_kernel.h` | The odr-use a kernel body needs, and the handle for an occupancy query |
-| `cutlass/gemm/kernel/sm90_tile_scheduler_stream_k.hpp` | Stream-K, whose split count is a run-time value. The header is present, and section 10.3 states why no kernel of this adapter can take it |
+| `cutlass/gemm/kernel/sm90_tile_scheduler_stream_k.hpp` | Stream-K, whose split count is a run-time value. The header is present, and the SM90 mainloop of the vendor refuses any scheduler but `PersistentScheduler` at compile time |
 | `cutlass/cluster_launch.hpp`, `cutlass/cuda_host_adapter.hpp` | Cluster launch and graph capture, for a later phase |
 
 The method of CUTLASS is therefore the thing to copy, and not the tool. The
 method has five parts: a kernel list, a check for each candidate, one timing
 protocol, a machine-readable report, and a stored choice.
 
-#### 11.4 The five pieces
+#### 5.4 The five pieces
 
 1. **A candidate registry.** `backends/cuda/gemm/cutlass_candidates.h` holds the
    table, and one source file, `cutlass_candidate.cu`, holds every kernel body.
@@ -2287,17 +876,17 @@ protocol, a machine-readable report, and a stored choice.
    rows, the minimum under the row's own name and the median in a `:median`
    companion.
 5. **A decision table.** `backends/cuda/gemm/cutlass_rules.h` maps a shape to a
-   candidate, with an explicit order of candidate, then hand tile, then cuBLAS.
-   `JudgeCutlass` reads that table, and `NANOCHAT_GEMM_CANDIDATE` is the
-   benchmark-only override, as `NANOCHAT_GEMM_SCHEDULE` is today. A tool under
-   `tools/` writes the header from the benchmark report, so the table is data.
+   candidate, with an explicit order of candidate, then the warpgroup body, then
+   cuBLAS. `JudgeCutlass` reads that table, and `NANOCHAT_GEMM_CANDIDATE` is the
+   benchmark-only override, as `NANOCHAT_GEMM_LIB` is. A tool under `tools/`
+   writes the header from the benchmark report, so the table is data.
    The tool is `tools/gemm_rules.py`: `--write` writes the block and `--check`
    fails a hand edit.
 
    **A promotion needs a margin, and not a tie.** Two runs of one sweep disagree
    by up to 4 percent on a row whose arms are close. The tool therefore promotes
    an arm only when it beats cuBLAS by 0.04 of the cuBLAS time. The flag is
-   `--min-margin`, and its default is that measured value. Section 11.8 states
+   `--min-margin`, and its default is that measured value. Section 5.8 states
    the spread it comes from.
 
    **The run that writes the table states nine windows.** One window of three
@@ -2314,7 +903,7 @@ The choice is offline. A training step pays one table lookup. A run-time timing
 pass would put card work on the start of every step, and the shape rule would
 stop being a host-only check.
 
-#### 11.5 The measurement rows
+#### 5.5 The measurement rows
 
 The 28 rows of the closed list are the production sample: they are the shapes the
 one model issues. They cannot say how a kernel scales, because they cluster in
@@ -2323,7 +912,7 @@ still fall off a cliff at 4096 or at 16. So the benchmark needs a second row
 family, and this design adds five families beside it.
 
 **The production rows choose, and the measurement rows characterise.** Only the
-closed list feeds the decision table of section 11.4. The extra families decide
+closed list feeds the decision table of section 5.4. The extra families decide
 whether a candidate is fit to enter the sweep, and they are the record that a
 later tuning session reads.
 
@@ -2394,15 +983,15 @@ set, and the report names the rows it dropped.
 
 **The extra rows do not enter the table.** They answer a question about a kernel
 and not about a model, so they never select a candidate for a production shape.
-They do gate one thing. A candidate whose curve falls below the hand tile's curve
-at every work size leaves the registry before the card sweep of section 11.7.
+They do gate one thing. A candidate whose curve stays below the cuBLAS curve at
+every work size leaves the registry before the card sweep of section 5.7.
 
 **The scaling row is a curve, so its gate is monotonicity.** For two square
 probes with a larger side, the rate must not fall by more than a factor of two.
 The gate excepts the tiny rows, because a launch dominates their time. Section 7
 already states that exception for the 5 by 12 group.
 
-#### 11.6 How each arm gains
+#### 5.6 How each arm gains
 
 **The CUTLASS arm gains in five ways.**
 
@@ -2420,30 +1009,25 @@ already states that exception for the 5 by 12 group.
 5. The occupancy column shows the residency cliff that a reader must otherwise
    infer.
 
-**The hand tile gains in three ways, and its ceiling stays.**
+**What the protocol buys each arm.**
 
-1. Its schedule choice becomes trustworthy: the sweep gains the flush, the
-   median, and the numerical check.
-2. Its selection becomes per shape. All 28 rows are inert today, and the
-   measurement switch is global, so a run measures an arm and not a shape.
+1. The measurement becomes trustworthy: the sweep gains the flush, the median,
+   and the numerical check.
+2. The choice becomes per shape. The decision table promotes a candidate row by
+   row, and a run states one candidate and not the whole registry.
 3. The vectorized row kernels and the classifier hand-off of Part 4 each need a
    before and after row, and this protocol supplies one for both arms.
 
-The hand tile's ceiling is the instruction set. A warp-level tile holds about
-half the card, and this run reads 0.14 to 0.43 of cuBLAS for the hand tile. No
-benchmark raises that ceiling, so the hand tile wins only where the other two
-lose.
-
-#### 11.7 The work order, and the limits
+#### 5.7 The work order, and the limits
 
 | Step | Work | State | The command that decides it |
 |---|---|---|---|
-| 1 | The measurement families of section 11.5: the rows, the device fill, and the budget skip | **Done** | `tools/nanochat test //backends/cuda/gemm:bench_shapes_test` |
+| 1 | The measurement families of section 5.5: the rows, the device fill, and the budget skip | **Done** | `tools/nanochat test //backends/cuda/gemm:bench_shapes_test` |
 | 2 | A registry of four candidates, one source compiled once for each index | **Done, and the gate fails**: every candidate spills | `tools/gemm_spill_gate.py` after a build of `//backends/cuda/gemm:gemm_benchmark` |
 | 3 | The check for each candidate in the benchmark | **Done, not yet run on a card** | `gemm_benchmark --self-test` |
 | 4 | The flush, the medians, and the occupancy column | **Done** | A `gemm_bench` run of the production rows |
-| 5 | One card run of the sweep, on both row families | **Done twice**: the first on spilling kernels, the second after section 11.9, which promotes nine rows | `modal run tools/modal/app.py::card_job --name gemm_bench --argv '["--rows","all","--json"]'`, then the deciding run, which states nine windows: the same with `--rows production --rounds 9` |
-| 6 | The table, the seam lookup, and then step 5 of section 6 | **Done**: 28 rows, nine promoted, and the seam serves them | `tools/gemm_rules.py --report FILE --check`, then the dependency query of gate G4 |
+| 5 | One card run of the sweep, on both row families | **Done twice**: the first on spilling kernels, the second after section 5.9, which promotes nine rows | `modal run tools/modal/app.py::card_job --name gemm_bench --argv '["--rows","all","--json"]'`, then the deciding run, which states nine windows: the same with `--rows production --rounds 9` |
+| 6 | The table, the seam lookup, and the promotion that follows it | **Done**: 28 rows, nine promoted, and the seam serves them | `tools/gemm_rules.py --report FILE --check`, then the dependency query of gate G4 |
 | 7 | The shipped seam on a card, row by row | **Done, and it passed**: 28 rows, no rejection | `modal run tools/modal/app.py::card_job --name gemm_bench --argv '["--rows","production","--seam","--json"]'` |
 
 **What landed, and where it is recorded.** `backends/cuda/gemm/README.md`
@@ -2455,7 +1039,7 @@ the lookup, and that every written row keys a shape of the closed list.
 `gemm_rules_test` and `gemm_spill_gate_test` check the two tools.
 
 **What the card run decides.** Step 5 is the one measurement this design exists
-to take. It answers the question of section 11.2. Does a candidate without the
+to take. It answers the question of section 5.2. Does a candidate without the
 spill exist at all, and does it reach the 1.05 fraction of step 2e? The spill
 gate answers the same question earlier and without a card. A sweep of four
 candidates that all spill states a result about the tiles, and not about the
@@ -2473,21 +1057,21 @@ its k loop.
 | `deep-k` | 128x128x128 | 2 | 8 of 8 | 16 HGMMA, 32 LDL, 32 STL |
 | `tall-m` | 256x128x64 | 3 | 8 of 8 | 16 HGMMA, 64 LDL, 68 STL |
 
-The `wide-n` row states the two numbers of section 11.2 exactly: sixty-four
+The `wide-n` row states the two numbers of section 5.2 exactly: sixty-four
 loads and sixty-four stores. The gate therefore reproduces that finding, and it
 is not a new instrument. The `balanced` row halves the count and keeps the
 symptom, which agrees with the second local experiment of that section.
 
-**What that decides.** The candidate list of section 11.4 was the bet of section
+**What that decides.** The candidate list of section 5.4 was the bet of section
 11.6 item 2: four tiles, and one of them without the spill. The gate says the
-spill is not a property of the tile. Section 11.4 also states that a spilling
+spill is not a property of the tile. Section 5.4 also states that a spilling
 candidate leaves the registry before a sweep. The registry therefore holds no
 candidate that the gate accepts, and the sweep of step 5 ran anyway. The next
 section states what it read.
 
 The design adds no fused kernel, no new instruction, and no megakernel. It does
-not raise the ceiling of the hand tile. It does not fix the spill by itself: a candidate must exist
-without it, and the spill gate decides whether the candidate is real.
+not fix the spill by itself: a candidate must exist without it, and the spill
+gate decides whether the candidate is real.
 
 | File | Change | Owner |
 |---|---|---|
@@ -2510,26 +1094,25 @@ row of the same schema reads as it did.
 stated one writes an integer, and the median row of a measurement carries the
 same two facts as the minimum. `gemm_benchmark` states the iteration count on
 every arm and the occupancy on the candidates. It states neither on the seam
-row, which is cuBLAS on most shapes and a candidate on a promoted one.
+row, which is the warpgroup body or cuBLAS on most shapes.
 
-#### 11.8 What the card run read
+#### 5.8 What the card run read
 
 **Two runs, one revision, one card.** Both ran on an H100 80GB HBM3 at bf16
-after the build flag of section 11.9. Every arm they timed was therefore a
+after the build flag of section 5.9. Every arm they timed was therefore a
 kernel that keeps its accumulator in registers. The first run stated
 `--rows all --json`. The second stated `--rows production --json`, which is the
-family the decision table may read. The protocol is section 11.4: a 100 MiB flush of the second-level
+family the decision table may read. The protocol is section 5.4: a 100 MiB flush of the second-level
 cache before every timed call at 0.035 ms, three rounds, and the minimum of the
 rounds. The check accepted every measured arm of both runs, and no row was
 skipped for the device budget.
 
 **The production rows, and the gate.** The fraction is the cuBLAS time over the
-arm time, so the gate of section 10.1 step 2e asks for 0.95 or more.
+arm time, so the promotion gate asks for 0.95 or more (section 5.7).
 
 | Arm | Old, spilling kernels | New, this revision |
 |---|---|---|
 | The best candidate on each row | 0.137 to 0.315 | **0.576 to 1.176** |
-| The hand tile on each row's own schedule | 0.149 to 0.782 | 0.147 to 0.740 |
 
 Twelve of the 25 callable rows are faster than cuBLAS. Six are clearly slower:
 `linear:wgrad:kv` 0.576, `linear:fwd:cls` 0.804, `muon:640x1280:A` 0.812,
@@ -2537,7 +1120,7 @@ Twelve of the 25 callable rows are faster than cuBLAS. Six are clearly slower:
 0.952. The 5 by 12 Muon group refuses every candidate by the size rule of
 `gemm_shape.h`, and `align:offset` refuses them by the pointer rule.
 
-**Two runs disagree by more than a tie.** This is why the margin of section 11.4
+**Two runs disagree by more than a tie.** This is why the margin of section 5.4
 item 5 exists. The two runs agree to about 1 percent on most rows. Five rows
 moved by more than 3 points between them.
 
@@ -2575,14 +1158,13 @@ margin: `linear:wgrad:fc` 1.016, `linear:fwd:kv` 1.007, and `linear:wgrad:cls`
 **The measurement rows, and the curve.** cuBLAS holds 693 to 787 TFLOP/s from
 4096 up, which is 70 to 80 percent of the card's declared bf16 peak. The
 candidates hold 576 to 705 TFLOP/s, which is 58 to 71 percent, against 84 to 96
-before the build flag. The hand tile saturates at 115 to 148, unchanged, because
-no flag reaches it. At `scale:4096` the best candidate is faster than cuBLAS,
-701.5 against 692.8 TFLOP/s. The monotonicity gate of section 11.5 passes.
+before the build flag. At `scale:4096` the best candidate is faster than cuBLAS,
+701.5 against 692.8 TFLOP/s. The monotonicity gate of section 5.5 passes.
 
 **The shipped seam is on the gate too.** `gemm_benchmark --seam` clears
 `NANOCHAT_GEMM_LIB` and calls the seam for each row. The arm it measures is
-therefore the one a training step runs: a candidate on a promoted row, and
-cuBLAS on every other one. Its own check compares that arm with the cuBLAS
+therefore the one a training step runs: the warpgroup body for a call of its
+class, and cuBLAS for every other call. Its own check compares that arm with the cuBLAS
 reference, so a promoted row is gated on a card before it ships. The arm is
 separate from `all`, because the table writer reads a report of the three
 measured arms.
@@ -2620,9 +1202,9 @@ The note of the entry states both.
 The rows of both families are the `gemm_cutlass` and `gemm_scaling` entries of
 [baselines.json](baselines.json).
 
-#### 11.9 The cause of the spill, and the flag that clears it
+#### 5.9 The cause of the spill, and the flag that clears it
 
-**A local rebuild found it, and no card was needed.** Section 11.8 states that
+**A local rebuild found it, and no card was needed.** Section 5.8 states that
 every candidate spills its accumulator. This section states why. It also states
 the measurement that showed the reason without a card.
 
@@ -2661,11 +1243,11 @@ The budget is therefore static at 168 registers, which is 65536 divided by 384
 threads. A 128-wide tile needs 128 of them for the accumulator, and that fits.
 The spill came from the calls and never from the tile.
 
-**What this decides.** Section 11.2 read the spill as a property of the tile.
-It was a property of the build. The negative result of section 11.8 therefore
+**What this decides.** Section 5.2 read the spill as a property of the tile.
+It was a property of the build. The negative result of section 5.8 therefore
 rests on broken machine code, and the card measurement must run again before
-section 9's stop condition stands. The decision table of section 11.4 item 5 is
-inert until then, and cuBLAS keeps every shape in the meantime.
+the stop of section 4 stands. The decision table of section 5.4 item 5 is inert
+until then, and cuBLAS keeps every shape in the meantime.
 
 **The gate gained a second rule.** A call between two multiplies is now a
 refusal of its own. `tools/gemm_spill_gate.py` reports it as `SERIALIZES`, names
@@ -2676,7 +1258,7 @@ rule: a call inside the k loop refuses the body, and a call outside it does not.
 `assert`, so no other target inherits the defect. The shared option list stays
 as it is.
 
-### 12. The rate backlog
+### 6. The rate backlog
 
 **State.** Nine production rows ride a candidate, and twelve rows beat cuBLAS. The
 promoted rows read 0.9518 to 1.1757 of the library (entry `gemm_cutlass` of
@@ -2690,14 +1272,13 @@ of the operand can.
 The levers below are in the order of their return. Each states the row it rests
 on, the gain, and the cost, and a lever that lands keeps its measurement here.
 
-#### 12.1 The two rows that are tile problems
+#### 6.1 The two rows that are tile problems
 
 **Evidence.** `linear:fwd:cls` reads 0.8038 of cuBLAS on the CUTLASS arm at
 N=32768, and it is the largest matrix multiply of the closed shape list.
 `linear:wgrad:kv` reads 0.5761 on that arm, 0.682 on the warpgroup body, and
-1.010 after the fix of section 12.2. Section 10.3 names both as tile problems and
-not tail problems, and for the second row the defect was the pass the split pays
-for.
+1.010 after the fix of section 6.2. Both rows are tile problems and not tail
+problems, and for the second row the defect was the pass the split pays for.
 
 **Gain.** 0.45 ms of the 2.26 ms classifier row, and a corrected weight-gradient
 row.
@@ -2727,7 +1308,7 @@ It reads 1.01 times the old time on `linear:fwd:q+proj` and 0.68 times on
 `linear:wgrad:kv`, which is 47 percent slower. Two reasons, and neither is a
 defect of the code:
 
-1. **It removes bytes, and bytes are not the wall.** Section 10.5 states a
+1. **It removes bytes, and bytes are not the wall.** Section 4 states a
    staged-byte rate above the memory peak on every row of the class, so the
    cache already serves most of the traffic.
 2. **A cluster needs an even group row count.** `linear:wgrad:kv` holds five tile
@@ -2736,15 +1317,15 @@ defect of the code:
    two waves: the cost the split rule removed.
 
 The patch is not in the tree. Both of these levers are refused and neither is the
-next one: the profiler of section 12.2 ran, and it named the pass the split pays
+next one: the profiler of section 6.2 ran, and it named the pass the split pays
 for, which is now fixed. The lever left for a row that holds fewer than one wave
 is the per-multiprocessor issue path, and it needs a trace on a native Linux
 Hopper host.
 
-#### 12.2 The pass the split pays for
+#### 6.2 The pass the split pays for
 
 **What the profile found.** Nothing in this document priced the reduction pass a
-split pays for, and section 10.5 named the issue path instead. The `gemm_profile`
+split pays for, and section 4 named the issue path instead. The `gemm_profile`
 card job wraps `gemm_bench` in Nsight Systems and returns the total of each
 kernel. One row a run, at `--rounds 2 --iters 50`:
 
@@ -2754,7 +1335,7 @@ kernel. One row a run, at `--rounds 2 --iters 50`:
 | `linear:wgrad:q+proj` | 89 µs | 30.55 µs | 7.46 µs | 25% | 7.7% |
 
 The trace states the other half of the finding. The main loop beats cuBLAS on
-both rows, by 1.19 and 1.07 times, so section 10.5's "per-multiprocessor issue"
+both rows, by 1.19 and 1.07 times, so section 4's "per-multiprocessor issue"
 describes a row that fills the card and not these two.
 
 **Why the pass was slow.** It was latency bound. Four blocks a tile left six
@@ -2784,11 +1365,11 @@ memory peak, the only way to make it cheaper is to move fewer bytes, which means
 a grouped weight gradient. Section 12.3 states the term this section left open,
 the per-tile fill and drain.
 
-#### 12.3 The walk that pays the fill once
+#### 6.3 The walk that pays the fill once
 
 **What the profile implied.** A block of twenty slices ran a slice in 1.03 µs and
 a block of 512 ran one in 0.80 µs, so a block carried about five microseconds its
-k loop did not. Section 12.2 left that term open: it is the pipeline fill and the
+k loop did not. Section 6.2 left that term open: it is the pipeline fill and the
 store drain, and a block that holds a whole multiprocessor has nothing to overlap
 them with.
 
@@ -2828,7 +1409,7 @@ window beside a 64 KB store is 257 KB, so the schedule states three stages.
 | `linear:wgrad:fc` | 0.810 | **0.721** |
 
 **What it bought and what it cost.** The seven rows of ten to twenty slices
-gained 18 to 36 percent, which is the term section 12.2 named. The five rows that
+gained 18 to 36 percent, which is the term section 6.2 named. The five rows that
 write fp32 lost 5 to 11 percent: their blocks hold enough slices to hide the fill
 already, and they now run one stage shallower.
 
@@ -2864,7 +1445,7 @@ end of the tile, and the nine-tile raster case deadlocked. One `pending` slice
 now states the arrival, so a tile of one slice and a tile of twenty state the
 same count.
 
-#### 12.4 Take fp8 where the library answers
+#### 6.4 Take fp8 where the library answers
 
 **Evidence.** cublasLt at fp8 beats bf16 cuBLAS by 1.16 to 1.61 times on the five
 forward rows of the closed list. The arm reads 0.7509 to 1.0306 of cublasLt, so a
@@ -2878,7 +1459,7 @@ An fp8 step therefore stops instead of falling back. Clear that first.
 
 **Cost.** The scale product must stay on the device, by the rule of Part 2
 section 1. The transposing collective behind the two backward forms is the second
-question of section 10.4, and it is still open.
+question of section 3, and it is still open.
 
 **Measure.** The command below, on the `H100_FP8` leg.
 
@@ -2887,34 +1468,20 @@ modal run tools/modal/app.py::card_job --name gemm_bench_fp8 \
   --argv '["--rows","production","--json"]'
 ```
 
-#### 12.5 Measure a wider cluster before a scheduler
+#### 6.5 Measure a wider cluster before a scheduler
 
 **Evidence.** The candidates fall with size: 0.895 of cuBLAS at 8192, 0.810 at
-16384, and 0.807 at 32768. Stream-K would fix that, and section 10.3 closes that
-route: the SM90 kernel of the vendor refuses any scheduler but
-`PersistentScheduler` at compile time.
+16384, and 0.807 at 32768. Stream-K would fix that, and the route is closed: the
+SM90 kernel of the vendor refuses any scheduler but `PersistentScheduler` at
+compile time.
 
 **Proposal.** Measure a 2 by 2 cluster with multicast. The tile of
-`backends/cuda/gemm/README.md` section 16 is 128 by 256 by 64 on a 2 by 1
+`backends/cuda/gemm/README.md` section 2 is 128 by 256 by 64 on a 2 by 1
 cluster, and its operands are multicast already.
 
 **Gain.** Up to 1.24 times at 32768.
 
-#### 12.6 Stop rate work on the hand tile
-
-**Evidence.** The hand tile reads 0.147 to 0.740 of cuBLAS and holds 12 to 15
-percent of the peak. It already uses `cp.async`, `ldmatrix`, `mma.sync` m16n8k16,
-a persistent grid, and a swizzle. Section 15 of
-`backends/cuda/gemm/README.md` sizes its warp-level ceiling at about half the
-card.
-
-**Decision.** The tile earns its place as the off-device gate of the simulator.
-A rate campaign there costs more than it returns, because the best case is a rate
-that the promoted path already beats. The decision is about the `mma.sync` tile.
-The warpgroup tile of section 10.5 is a different body on a different
-instruction, and its rate work is the six steps there.
-
-#### 12.7 The launch-bound Muon group
+#### 6.6 The launch-bound Muon group
 
 The three Muon 5 by 12 rows hold no candidate, because the rule refuses a shape
 below 4096 output elements. They are launch overhead and not rate, so they belong

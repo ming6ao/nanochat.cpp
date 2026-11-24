@@ -1,13 +1,12 @@
 // The sweep of the GEMM arms (docs/kernels.md Part 3, sections 11.4 to 11.7).
 //
-// One binary measures three arms over two row families:
+// One binary measures four arms over two row families:
 //
 //   * cuBLAS, the reference and the last fallback.
 //   * The Hopper mainloop of `cutlass_bf16.cu`, one candidate at a time from
-//   the
-//     registry of `cutlass_candidates.h`.
-//   * The hand tile of `gemm_bf16.cu`, one schedule at a time from
-//     `gemm_plan.h`.
+//     the registry of `cutlass_candidates.h`.
+//   * The hand warpgroup body of `gemm_wgmma.cu`.
+//   * The shipped seam, which is the path a training step takes.
 //
 // Every arm runs through the seam, so a measurement covers the wiring a
 // training step takes and not only the kernel. `NANOCHAT_GEMM_LIB` names the
@@ -35,9 +34,9 @@
 // 11.5, which say how a kernel scales. `--rows all` runs both.
 //
 // **The report.** One row for each measurement, named `gemm:<row>:<arm>`, and a
-// `:median` companion row. The primary row states the minimum, which is the
-// meaning the hand tile's rate gate already gave that column, so a row compares
-// with the committed entry of `docs/baselines.json`. The companion row states
+// `:median` companion row. The primary row states the minimum, so a row
+// compares with the committed entry of `docs/baselines.json`. The companion
+// row states
 // the median, which is the statistic a decision reads. A measured arm that the
 // check rejects states no row at all, and the reason is on standard error.
 //
@@ -72,7 +71,6 @@
 #include "backends/cuda/gemm/cutlass_candidates.h"
 #include "backends/cuda/gemm/cutlass_launch.h"
 #include "backends/cuda/gemm/dispatch.h"
-#include "backends/cuda/gemm/gemm_fp32_plan.h"
 #include "backends/cuda/gemm/gemm_shape.h"
 #include "backends/cuda/kernels/testing/bench_protocol.h"
 #include "backends/cuda/kernels/testing/bench_utils.h"
@@ -122,13 +120,10 @@ using nanochat::kernels::GemmCandidateSpec;
 using nanochat::kernels::GemmCutlassCandidateGrid;
 using nanochat::kernels::GemmCutlassCandidateOccupancy;
 using nanochat::kernels::GemmCutlassRefusalCount;
+using nanochat::kernels::GemmRowCount;
+using nanochat::kernels::GemmRowGemm;
+using nanochat::kernels::GemmRowName;
 using nanochat::kernels::GemmScaledFp8;
-using nanochat::kernels::GemmScheduleCount;
-using nanochat::kernels::GemmScheduleName;
-using nanochat::kernels::GemmTileShapeCount;
-using nanochat::kernels::GemmTileShapeGemm;
-using nanochat::kernels::GemmTileShapeName;
-using nanochat::kernels::GemmTileShapeSchedule;
 using nanochat::kernels::JudgeCutlass;
 using nanochat::kernels::JudgeScaledFp8;
 using nanochat::kernels::JudgeWgmma;
@@ -183,12 +178,10 @@ struct Options {
   std::string row;
   // "production", "measurement", or "all".
   std::string rows = "production";
-  // "all", "cublas", "cutlass", or "hand".
+  // "all", "cublas", "cutlass", or "wgmma".
   std::string arms = "all";
   // Empty runs every candidate of the registry; a name runs one.
   std::string candidate;
-  // Empty measures the schedule the row owns; "all" sweeps the list.
-  std::string schedule;
   // Takes the iteration count of a measurement row from its work.
   bool auto_iters = false;
   // Flushes the second-level cache before every timed call.
@@ -238,9 +231,6 @@ struct SweepRow {
   std::size_t out_bytes = 0;
   // The elements by which the operand pointers leave the sixteen-byte boundary.
   int pointer_offset = 0;
-  // The hand tile's schedule for this shape, which is the one a promotion would
-  // run. A measurement row states none, so it takes the first of the sweep.
-  int own_schedule = 0;
   // True for a row of the closed list, which is the only family that may select
   // a candidate for a production shape.
   bool production = false;
@@ -402,8 +392,8 @@ std::string ExtentText(const ResolvedGemm& gemm) {
 SweepRow MakeProductionRow(int index) {
   SweepRow row;
   row.production = true;
-  row.name = GemmTileShapeName(index);
-  row.gemm = GemmTileShapeGemm(index);
+  row.name = GemmRowName(index);
+  row.gemm = GemmRowGemm(index);
   const ResolvedGemm& gemm = row.gemm;
   const std::size_t rows_a =
       static_cast<std::size_t>(gemm.transpose_a ? gemm.k : gemm.m);
@@ -417,7 +407,6 @@ SweepRow MakeProductionRow(int index) {
   row.flops =
       2.0 * static_cast<double>(gemm.m) * gemm.n * gemm.k * gemm.batch_count;
   row.shape = ExtentText(gemm);
-  row.own_schedule = GemmTileShapeSchedule(index);
   return row;
 }
 
@@ -716,9 +705,9 @@ void PrintMeasurement(const std::string& row, const std::string& arm,
 void Usage(const char* program) {
   std::fprintf(stderr,
                "usage: %s [--rows production|measurement|all] [--row NAME] "
-               "[--all|cublas|cutlass|hand|wgmma|seam] [--arms LIST] "
+               "[--all|cublas|cutlass|wgmma|seam] [--arms LIST] "
                "[--candidate NAME|all] "
-               "[--schedule NAME|all] [--swizzle LIST] [--raster LIST] "
+               "[--swizzle LIST] [--raster LIST] "
                "[--auto-iters] [--no-flush] [--no-check] [--self-test] "
                "[--fp8] [--iters N] [--rounds N] [--warmup N] [--json] "
                "[--out PATH]\n",
@@ -745,11 +734,9 @@ int main(int argc, char** argv) {
     } else if (arg == "--rows" && i + 1 < argc) {
       options.rows = argv[++i];
     } else if (arg == "--arms" && i + 1 < argc) {
-      // A list, so a sweep can measure cuBLAS beside the candidates without the
-      // hand tile's five schedules. The single-arm flags below still state one.
+      // A list, so a sweep can measure cuBLAS beside the candidates. The
+      // single-arm flags below still state one.
       options.arms = argv[++i];
-    } else if (arg == "--hand") {
-      options.arms = "hand";
     } else if (arg == "--cublas") {
       options.arms = "cublas";
     } else if (arg == "--cutlass") {
@@ -765,8 +752,6 @@ int main(int argc, char** argv) {
       options.arms = "all";
     } else if (arg == "--candidate" && i + 1 < argc) {
       options.candidate = argv[++i];
-    } else if (arg == "--schedule" && i + 1 < argc) {
-      options.schedule = argv[++i];
     } else if (arg == "--swizzle" && i + 1 < argc) {
       options.swizzle = argv[++i];
     } else if (arg == "--raster" && i + 1 < argc) {
@@ -798,7 +783,7 @@ int main(int argc, char** argv) {
   }
 
   // The arms of the run, by membership, so `--arms cublas,cutlass` measures a
-  // ratio without the hand tile and `--all` measures every arm.
+  // ratio of those two and `--all` measures every arm.
   const std::vector<std::string> arm_names = SplitList(options.arms);
   const auto names_arm = [&arm_names](const char* name) {
     return std::find(arm_names.begin(), arm_names.end(), name) !=
@@ -807,8 +792,7 @@ int main(int argc, char** argv) {
   const bool run_all = names_arm("all");
   const bool run_cublas = run_all || names_arm("cublas");
   const bool run_cutlass = run_all || names_arm("cutlass");
-  const bool run_hand = run_all || names_arm("hand");
-  // The warpgroup body (docs/kernels.md section 10.5) is measured against
+  // The warpgroup body (docs/kernels.md Part 3 section 4) is measured against
   // cuBLAS as its baseline, and its own judge decides each row before any card
   // time is spent on it.
   const bool run_wgmma = run_all || names_arm("wgmma");
@@ -830,7 +814,7 @@ int main(int argc, char** argv) {
   // The candidate arm needs a compute capability 9.0 part, because the cubin is
   // `sm_90a`. A measurement on another card states that instead of timing the
   // fallback under the candidate's name: the seam refuses a call it cannot run,
-  // and the arm would report the hand tile's time.
+  // and the arm would report cuBLAS time.
   const bool is_hopper = caps.compute_major == 9 && caps.compute_minor == 0;
   if (run_cutlass && !is_hopper) {
     std::fprintf(stderr,
@@ -855,7 +839,7 @@ int main(int argc, char** argv) {
   // The rows.
   std::vector<SweepRow> rows;
   if (options.rows != "measurement") {
-    const int count = GemmTileShapeCount();
+    const int count = GemmRowCount();
     for (int index = 0; index < count; ++index) {
       rows.push_back(MakeProductionRow(index));
     }
@@ -1115,7 +1099,6 @@ int main(int argc, char** argv) {
     // cuBLAS is the reference. A run that does not measure it still calls it
     // once, so every arm has something correct to be compared with.
     if (run_cublas) {
-      unsetenv("NANOCHAT_GEMM_SCHEDULE");
       unsetenv("NANOCHAT_GEMM_CANDIDATE");
       reset_c();
       const Timing timing = measure("cublas");
@@ -1133,7 +1116,6 @@ int main(int argc, char** argv) {
       // that reason. The arm is measured here and its timing is dropped,
       // because a run that does not measure cuBLAS still needs a reference of
       // the same shape.
-      unsetenv("NANOCHAT_GEMM_SCHEDULE");
       unsetenv("NANOCHAT_GEMM_CANDIDATE");
       reset_c();
       (void)measure("cublas");
@@ -1156,13 +1138,12 @@ int main(int argc, char** argv) {
         for (const SchedulerCell& cell : cells) {
           ApplyCell(cell);
           setenv("NANOCHAT_GEMM_CANDIDATE", spec.name, 1);
-          unsetenv("NANOCHAT_GEMM_SCHEDULE");
           reset_c();
           ResetRefusals();
           const Timing timing = measure("cutlass");
           // An arm that refused a call inside the window did not run: the seam
-          // handed the call to the hand tile and then cuBLAS, so the time is
-          // another arm's. The row is dropped instead of reported.
+          // handed the call to cuBLAS, so the time is another arm's. The row is
+          // dropped instead of reported.
           if (const int refusals = Refusals(); refusals > 0) {
             std::fprintf(stderr,
                          "gemm benchmark: %-24s %-10s refused %d call(s) at "
@@ -1208,11 +1189,11 @@ int main(int argc, char** argv) {
       unsetenv("NANOCHAT_GEMM_RASTER");
     }
 
-    // The hand warpgroup tile (docs/kernels.md section 10.5). The judge states
-    // the eight conditions, so a row it refuses costs no card time: the row
-    // prints the refusal and the sweep continues. A row it serves is timed and
-    // checked against cuBLAS like every other arm, because a body this wide is
-    // new and a fast wrong answer must not be reported.
+    // The hand warpgroup tile (docs/kernels.md Part 3 section 4). The judge
+    // states the eight conditions, so a row it refuses costs no card time: the
+    // row prints the refusal and the sweep continues. A row it serves is timed
+    // and checked against cuBLAS like every other arm, because a body this wide
+    // is new and a fast wrong answer must not be reported.
     if (measure_wgmma) {
       const WgmmaRefusal refusal = JudgeWgmma(row.gemm, buffers.a, buffers.b,
                                               buffers.c, /*device_ok=*/true);
@@ -1220,7 +1201,6 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "gemm benchmark: %-24s wgmma refuses it: %s\n",
                      row.name.c_str(), WgmmaRefusalName(refusal));
       } else {
-        unsetenv("NANOCHAT_GEMM_SCHEDULE");
         unsetenv("NANOCHAT_GEMM_CANDIDATE");
         reset_c();
         const Timing timing = measure("wgmma");
@@ -1243,58 +1223,12 @@ int main(int argc, char** argv) {
       }
     }
 
-    if (run_hand) {
-      // The bf16 sweep and the fp32 sweep are two lists, and each has its own
-      // environment variable: a name of one list indexes the other wrongly
-      // (`docs/kernels.md` Part 3 section 6 phase 3).
-      constexpr bool kFp32Tile = sizeof(ComputeType) == 4;
-      const char* const kScheduleEnv =
-          kFp32Tile ? "NANOCHAT_GEMM_FP32_SCHEDULE" : "NANOCHAT_GEMM_SCHEDULE";
-      const int count = kFp32Tile ? nanochat::kernels::gemm_fp32::kScheduleCount
-                                  : GemmScheduleCount();
-      const int own = kFp32Tile ? nanochat::kernels::gemm_fp32::kDefaultSchedule
-                                : row.own_schedule;
-      const int first = options.schedule.empty() ? own : 0;
-      const int last = options.schedule.empty() ? first + 1 : count;
-      for (int schedule = first; schedule < last; ++schedule) {
-        const char* schedule_name =
-            kFp32Tile ? nanochat::kernels::gemm_fp32::ScheduleName(schedule)
-                      : GemmScheduleName(schedule);
-        if (options.schedule != "all" && !options.schedule.empty() &&
-            options.schedule != schedule_name) {
-          continue;
-        }
-        setenv(kScheduleEnv, schedule_name, 1);
-        unsetenv("NANOCHAT_GEMM_CANDIDATE");
-        reset_c();
-        const Timing timing = measure("hand");
-        if (!have_reference) take_reference();
-        const CheckOutcome check =
-            CheckOutput(row, buffers.c, buffers.ref, out_elements,
-                        options.check && have_reference);
-        if (check.ran && !check.matched) {
-          std::fprintf(stderr,
-                       "gemm benchmark: %-24s %-10s REJECTED by the check: "
-                       "relative error %.2e\n",
-                       row.name.c_str(), schedule_name, check.relative_error);
-          ++rejected;
-          continue;
-        }
-        const std::string label =
-            std::string("gemm:") + row.name + ":" + schedule_name + ":hand";
-        AddTiming(&report, TimedRow(label, row.shape), timing, row.flops);
-        PrintMeasurement(row.name, schedule_name, timing, 0, check);
-        ++measured;
-      }
-      unsetenv(kScheduleEnv);
-    }
-
-    // The shipped seam over one row: whatever the decision table names, which
-    // is a candidate on a promoted row and cuBLAS on every other one. The check
-    // compares it with the reference like any other arm, so a promoted row is
-    // gated on a card before it ships.
+    // The shipped seam over one row: the warpgroup body for a call of its
+    // class and cuBLAS for every other call. The check compares it with the
+    // reference like any other arm, so the shipped answer is gated on a card.
+    // A candidate stands in for the body only on a promoted row, which the
+    // candidate arm above measures.
     if (run_seam) {
-      unsetenv("NANOCHAT_GEMM_SCHEDULE");
       unsetenv("NANOCHAT_GEMM_CANDIDATE");
       reset_c();
       const Timing timing = measure("seam");
@@ -1310,15 +1244,15 @@ int main(int argc, char** argv) {
         ++rejected;
       } else {
         const std::string label = std::string("gemm:") + row.name + ":seam";
-        // No occupancy: the seam is cuBLAS on most rows and a candidate on a
-        // promoted one, so one residency number would name neither arm.
+        // No occupancy: the seam is the warpgroup body on some rows and cuBLAS
+        // on the rest, so one residency number would name neither arm.
         AddTiming(&report, TimedRow(label, row.shape), timing, row.flops);
         PrintMeasurement(row.name, "seam", timing, 0, check);
         ++measured;
       }
     }
 
-    // The fp8 arms (docs/kernels.md section 10.4). The seam states one
+    // The fp8 arms (docs/kernels.md Part 3 section 3). The seam states one
     // dequantization value for each operand, so this arm quantizes the row's
     // own operands and times the same call twice: on cublasLt, which is the
     // shipped path, and on the Hopper candidate.
@@ -1338,7 +1272,7 @@ int main(int argc, char** argv) {
         // called. Three facts bound it: `GemmScaledFp8` exits on a batch, the
         // library answers status 15 for every form but the K-major pair, and
         // the arm faulted on the card at the first backward row
-        // (docs/kernels.md section 10.4). A fatal here would lose the sweep
+        // (docs/kernels.md Part 3 section 3). A fatal here would lose the sweep
         // instead of one row.
         const bool kMajorPair = !params.transpose_a && params.transpose_b;
         const CutlassRefusal fp8_refusal =
@@ -1383,9 +1317,9 @@ int main(int argc, char** argv) {
             }
           };
           if (!have_reference) take_reference();
-          // The tier is withdrawn (docs/kernels.md section 10.5), so a run that
-          // names no arm stops. This block is the measurement of the two arms
-          // it keeps, and it names each one.
+          // The tier is withdrawn (docs/kernels.md Part 3 section 4), so a run
+          // that names no arm stops. This block is the measurement of the two
+          // arms it keeps, and it names each one.
           for (const char* selector : {"cublaslt", "cutlass"}) {
             if (std::string(selector) == "cutlass") {
               setenv("NANOCHAT_GEMM_FP8", "cutlass", 1);

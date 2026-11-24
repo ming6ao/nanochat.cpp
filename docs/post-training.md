@@ -1132,7 +1132,7 @@ Those belong to a later row, and the row needs a Hopper benchmark first.
 
 #### 4.2 The third image, and why it is not a leg
 
-The fp8 campaign of [kernels.md](kernels.md) section 10.4 needs one card run of
+The fp8 campaign of [kernels.md](kernels.md) Part 3 section 3 needs one card run of
 the GEMM sweep at fp8, and no chain leg can serve it. A report's
 `host.precision` is a fact of the library that ran, so a bf16 image cannot
 measure an fp8 build and label the result honestly.

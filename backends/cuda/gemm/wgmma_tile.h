@@ -1,7 +1,7 @@
 #ifndef NANOCHAT_BACKENDS_CUDA_GEMM_WGMMA_TILE_H_
 #define NANOCHAT_BACKENDS_CUDA_GEMM_WGMMA_TILE_H_
 
-// The schedule of the warpgroup GEMM tile (docs/kernels.md section 10.5).
+// The schedule of the warpgroup GEMM tile (docs/kernels.md Part 3 section 4).
 //
 // The tile is the whole design in one struct. It states the block's output
 // box, the depth of one k slice, and the depth of the copy pipeline, and every

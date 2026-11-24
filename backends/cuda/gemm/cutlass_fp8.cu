@@ -1,4 +1,4 @@
-// The fp8 arm of the Hopper mainloop (docs/kernels.md section 10.4).
+// The fp8 arm of the Hopper mainloop (docs/kernels.md Part 3 section 3).
 //
 // The seam's fp8 entry is `GemmScaledFp8`, which cublasLt serves today. This
 // file puts the same call on the warp-specialized mainloop the bf16 candidates
@@ -85,7 +85,7 @@ float* AlphaSlot() {
 // and then faulted on the first backward row with an illegal memory access from
 // the transposing collective that `kFp8BackwardTile` exists for, so the two
 // backward instantiations stay compiled and unrouted until that is understood
-// (docs/kernels.md section 10.4).
+// (docs/kernels.md Part 3 section 3).
 bool CallSupported(const ScaledGemmParams& params) {
   return Fp8ScaledFormSupported(params.format_a, params.format_b,
                                 params.transpose_a, params.transpose_b) &&

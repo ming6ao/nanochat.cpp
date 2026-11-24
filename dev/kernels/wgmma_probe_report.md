@@ -221,7 +221,7 @@ Every command runs through the tree's entry point.
 
 ```bash
 # The emulator, on the CPU of this host. No card and no queue.
-tools/nanochat test //tools/cuda_sim/emu:gemm_emu_test
+tools/nanochat test //tools/cuda_sim/emu:gemm_wgmma_emu_test
 tools/nanochat simulate --device h100 --suite gemm --precision bf16
 tools/nanochat test //backends/cuda/gemm:all
 
@@ -231,7 +231,7 @@ modal run tools/modal/app.py::card_job --name wgmma_bench \
   --argv '["--rows","all","--json"]'
 modal run tools/modal/app.py::card_job --name gemm_check
 modal run tools/modal/app.py::card_job --name gemm_bench \
-  --argv '["--schedule","all","--json"]'
+  --argv '["--rows","production","--json"]'
 
 # The probe alone, on a host that has a Hopper card.
 tools/nanochat build //dev/kernels:wgmma_bench
