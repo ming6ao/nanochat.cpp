@@ -1682,17 +1682,21 @@ image passes the leg's precision through the one builder, so it states the
 
 ### 10.5 The hand warpgroup mainloop: the plan
 
-**Status.** Steps 1 to 5 have run, and the rate work took its three tries: the
-raster and the deeper pipeline, then the split over the contraction axis. The
-body is one schedule at 128 by 256 by 64, three instantiations over the three
-operand forms, a producer warpgroup, a bulk store, and a grouped raster over a
-four-stage pipeline. The device gate passed on an H100 80GB HBM3 over all three
-forms and both stores. The card row reads 0.279 to 0.986 of cuBLAS over the 15
-served rows, and two of them are inside the margin. Step 6 is held at the
-boundary the operator set: the judge and the host stop are in, the library path
-stays for the Muon product, and the removal waits for that product to have a home
-of its own. This revision replaces the eight steps and the refusal design of the
-first plan.
+**Status.** Steps 1 to 5 have run, and the rate work took six tries: the raster
+and the deeper pipeline, the split over the contraction axis, the reduction pass
+that split pays for, and a walk over the tiles. The body is 128 by 256 by 64,
+three instantiations over the three operand forms, a producer warpgroup, a bulk
+store, and a grouped raster. It states two schedules: a call that walks runs three
+stages with the store beside the window, and a call that splits runs four with the
+store over it (section 12.3). The device gate passed on an
+H100 80GB HBM3 over all three forms and both stores. The card row reads 0.623 to
+1.010 of cuBLAS over the 15 served rows: `linear:wgrad:kv` is at parity, and the
+other fourteen sit inside or below the margin. Section 12.2 states the last
+change, which held 41 and 25 percent of the two rows that split. Step 6 is held
+at the boundary the operator set: the judge and the host stop are in, the library
+path stays for the Muon product, and the removal waits for that product to have a
+home of its own. This revision replaces the eight steps and the refusal design of
+the first plan.
 
 Four things changed. The work is the big tensor shapes. A second kernel is a
 cost to avoid. The library is a baseline, so a shape the body cannot take stops
@@ -1748,7 +1752,7 @@ this route.
    family that the benchmark states for itself.
 
 The `mma.sync` tile keeps its place as the correctness reference and the
-emulated leg, which section 12.4 already states. It serves no row of the class.
+emulated leg, which section 12.6 already states. It serves no row of the class.
 
 **Why the rate is reachable.** Phase 0 measured the instruction at 98.3 percent
 of the card peak with no data movement, over the 1280 by 1280 by 1280 shape.
@@ -1925,15 +1929,14 @@ over the 15 served rows, and two facts bounded that number.
    `group_m` rows by `group_n` columns of tiles, and the walk visits a column of
    groups before the next column. The resident blocks then read their panels from
    the second-level cache, and a column of groups keeps its B panels resident.
-   The grid is padded to whole groups, so a padded block returns before it asks
-   for a barrier and the waste is a launch and not a tile.
-2. **The pipeline is four stages deep.** The store buffer lay beside the window,
-   which is what a fourth stage could not pay for. It lies over the window's
-   first stage and a half now, because the epilogue runs after the k loop and
-   every copy has landed. The overlay costs one barrier: the two consumer
-   warpgroups must both be past their last product before either writes there,
-   and without it the first store of one warpgroup destroys the stage the other
-   is still reading.
+   The grid is padded to whole groups, so a padded position holds no tile, and
+   the walk that owns it skips it before any barrier.
+2. **The pipeline is four stages deep, and the store buffer lies over it.** The
+   stacking is what a fourth stage paid for: the epilogue runs after the k loop,
+   every copy has landed, and those bytes hold nothing a reader wants. The
+   overlay costs one barrier, because both consumer warpgroups must be past their
+   last product before either writes there. Section 12.3 replaces both of those
+   with three stages and a store region of its own.
 
 The same 15 rows then read 0.279 to 0.986 of cuBLAS. The sum over the rows moved
 from 0.605 to 0.792, and the rows with many tiles read 0.70 to 0.99 at 0.49 to
@@ -1952,13 +1955,23 @@ not: `linear:wgrad:kv` is 25 tiles on a card of 132 blocks, so its ceiling is
 peak, against 0.80 on a row that fills the card, so occupancy and not the block
 was the whole of its 0.136.
 
-The split answers it. `SplitFor` states the count: a call whose tiles fill the
-card takes one; one that leaves the card idle takes the smallest count that
-fills it, never more than the axis holds. Each block then takes a range of the
-contraction axis and writes a partial plane in fp32, and one reduction pass sums
-the planes and applies `alpha` and `beta`. The pass is `kReduceBlocks` blocks a
-tile, because a pass with one block a tile has the same problem the split
-answers.
+The split answers it. `SplitFor` states the count, and **the count divides**. A
+call whose tiles fill the card takes one block a tile. A call that leaves the
+card idle takes the largest count whose grid still fits one wave.
+
+A count that rounds up leaves blocks with no multiprocessor. Those blocks run
+after the first wave has drained, so the call pays two waves of a short
+contraction range in place of one wave of a long one. `linear:wgrad:kv` holds 25
+tiles on 132 blocks. Six splits give 150 blocks and a tail of eighteen; five give
+125 blocks in one wave. `linear:wgrad:q+proj` holds 50 tiles: three splits give
+150 blocks and a tail of eighteen, and two give 100 blocks in one wave. The
+partial planes a split writes also fall with the count.
+
+Each block then takes a range of the contraction axis and writes a partial plane
+in fp32, and one reduction pass sums the planes and applies `alpha` and `beta`.
+The pass takes `kReduceBlocks` blocks a tile and one sixteen-byte request a lane,
+because a pass with one block a tile has the problem the split answers and a
+scalar lane stands in line for every request. Section 12.2 states the rates.
 
 Three details are the design and not the wiring. A partial is **fp32 whatever
 the output's width**, because the pass sums in fp32; the store width follows the
@@ -1969,37 +1982,46 @@ so a store's column coordinate is the tile's and not the output's; a store that
 keeps the output's columns writes outside the plane for every tile past the
 first column, which is what the emulated gate caught.
 
-| Row | Tiles | Split | Before | After | Fraction |
-|---|---:|---:|---:|---:|---:|
-| `linear:wgrad:kv` | 25 | 6 | 0.2003 ms | 0.1339 ms | 0.279 to 0.420 |
-| `linear:wgrad:q+proj` | 50 | 3 | 0.2008 ms | 0.1745 ms | 0.477 to 0.547 |
+| Row | Tiles | Split | Blocks | Before | After | Fraction |
+|---|---:|---:|---:|---:|---:|---:|
+| `linear:wgrad:kv` | 25 | 5 | 125 | 0.1339 ms | 0.0837 ms | 0.420 to 0.682 |
+| `linear:wgrad:q+proj` | 50 | 2 | 100 | 0.1745 ms | 0.1228 ms | 0.547 to 0.787 |
 
-Both rows are still below parity, and the reason is not occupancy any more. Each
-of their tiles reads 12.6 MB of operands for 1.07 GFLOP, so the row is bound by
-operand traffic, and a group's panels are 63 MB against a 50 MB second-level
-cache: the group does not fit, so the reuse the raster buys elsewhere does not
-exist here. The sum over the 15 rows moved from 0.792 to 0.776, which is inside
-the drift of the classifier rows this sample is dominated by.
+The two rows gained 1.60 and 1.42 times. `linear:wgrad:q+proj` now clears the
+0.70 gate, and `linear:wgrad:kv` is 0.018 short of it. The sum over the 15 rows
+moved from 0.776 to 0.786. Section 12.2 continues from here, and its fifth
+reading of the same rows takes `linear:wgrad:kv` to parity.
 
-**The rows that under-fill the card.** Four weight-gradient rows hold fewer
-tiles than two waves. They are served, and their number goes in the report.
+Both rows read below parity on this reading, and the reason is **not** the
+operand traffic this section first stated. No row of the class is bound by memory
+bandwidth. The table below states the staged bytes each row moves and the rate it
+moves them, from the run that recorded the entry:
 
-| Row | Tiles | Waves | Its time against the ideal |
+| Row | Staged GB | GB/s | Times 3.35 TB/s |
 |---|---:|---:|---:|
-| `linear:wgrad:kv` | 25 | 0.19 | 5.3 times |
-| `linear:wgrad:q+proj` | 50 | 0.38 | 2.6 times |
-| `linear:wgrad:fc` | 200 | 1.5 | 1.3 times |
-| `linear:wgrad:cproj` | 200 | 1.5 | 1.3 times |
+| `linear:dgrad:cls` | 16.11 | 9260 | 2.76 |
+| `linear:dgrad:fc` | 2.52 | 8639 | 2.58 |
+| `linear:fwd:cproj` | 2.52 | 8610 | 2.57 |
+| `linear:fwd:cls` | 16.11 | 5749 | 1.72 |
+| `linear:wgrad:q+proj` | 0.63 | 5123 | 1.53 |
+| `linear:wgrad:kv` | 0.31 | 3758 | 1.12 |
 
-A square output with `K = 16384` is the shape that causes it. The fix is a
-k-split in the same body: blocks take a slice range, and one reduction pass sums
-the partial tiles. It costs a workspace and a small second entry point, so it is
-a backlog item with a number and not a step.
+Every row moves its staged bytes faster than the memory system supplies them,
+because the 50 MB second-level cache serves most of the traffic. The byte count
+therefore does not order these rows.
+
+The limiter is inside the block, and a trace of the two rows names it. Section
+12.2 states that measurement: the tensor loop runs at or above the rate a row
+that fills the card reaches, and the reduction pass held 41 and 25 percent of
+these two calls at an eighth of the memory rate before the fix.
 
 **The gates.**
 
 1. **Correctness.** Every served row matches the reference over all three forms
-   and both stores, off device and on the card.
+   and both stores, off device and on the card. The device gate states one tile
+   row for most cases, which leaves the raster's row count, its padding, and a
+   group wider than one tile untested; three cases with two tile rows state
+   them.
 2. **Rate.** The report states each served row against cuBLAS as its baseline.
    Parity is the target and not a route: a row below parity still runs on the
    one body, and its number is a backlog item.
@@ -2666,23 +2688,183 @@ within 80 percent of the card. No bf16 change can double the rate. Only the widt
 of the operand can.
 
 The levers below are in the order of their return. Each states the row it rests
-on, the gain, and the cost.
+on, the gain, and the cost, and a lever that lands keeps its measurement here.
 
 #### 12.1 The two rows that are tile problems
 
-**Evidence.** `linear:fwd:cls` reads 0.8038 of cuBLAS at N=32768, and it is the
-largest matrix multiply of the closed shape list. `linear:wgrad:kv` reads 0.5761,
-and it is the worst relative row of the registry. Section 10.3 already names both
-as tile problems and not tail problems.
+**Evidence.** `linear:fwd:cls` reads 0.8038 of cuBLAS on the CUTLASS arm at
+N=32768, and it is the largest matrix multiply of the closed shape list.
+`linear:wgrad:kv` reads 0.5761 on that arm, 0.682 on the warpgroup body, and
+1.010 after the fix of section 12.2. Section 10.3 names both as tile problems and
+not tail problems, and for the second row the defect was the pass the split pays
+for.
 
 **Gain.** 0.45 ms of the 2.26 ms classifier row, and a corrected weight-gradient
 row.
 
-**Cost.** One wider-N candidate for the classifier and one tall-M candidate at a
-deeper k slice for the short weight gradient. `dev/cutlass/README.md` section 3
-holds the tiles the probe did not promote.
+**Measured, and refused: the tall tile at a deeper k slice.** The arithmetic of
+the tile sets this lever. A tile's arithmetic intensity is `M*N/(M+N)` FLOP for
+each staged byte. The accumulator holds `M*N` registers in total, and a block
+holds one 224-register consumer warpgroup for each 64 rows.
 
-#### 12.2 Take fp8 where the library answers
+At `M = 128` a block asks for 61,440 of the 65,536 registers. At `M = 192` it
+asks for 86,016, which does not fit. `N` is capped at 256 by the widest
+instruction. So `M*N = 32,768`, and **85.3 FLOP for each staged byte is the
+ceiling of this instruction on this register file**. Every row of the table
+already reads 85.3.
+
+A tile of 256 by 128 reads the same 85.3, and it lowers the tile count of
+`linear:wgrad:kv` from 25 to 30. A k slice of 128 keeps the intensity and leaves
+two pipeline stages, and the retired `deep-k` candidate lost on two stages
+everywhere. The lever cannot move either row.
+
+**Measured, and refused: the cluster multicast.** A cluster of two blocks stages
+one B panel for both, which raises the intensity to 128 FLOP for each staged
+byte. The mechanism works: the two blocks pass a stage through `mapa` and a
+remote `mbarrier` arrival, and the card returns the reference answer.
+
+It reads 1.01 times the old time on `linear:fwd:q+proj` and 0.68 times on
+`linear:wgrad:kv`, which is 47 percent slower. Two reasons, and neither is a
+defect of the code:
+
+1. **It removes bytes, and bytes are not the wall.** Section 10.5 states a
+   staged-byte rate above the memory peak on every row of the class, so the
+   cache already serves most of the traffic.
+2. **A cluster needs an even group row count.** `linear:wgrad:kv` holds five tile
+   rows, so its group fell from five to two and its grid grew from 25 blocks to
+   30. With the split that is 150 blocks against 125, which returns the row to
+   two waves: the cost the split rule removed.
+
+The patch is not in the tree. Both of these levers are refused and neither is the
+next one: the profiler of section 12.2 ran, and it named the pass the split pays
+for, which is now fixed. The lever left for a row that holds fewer than one wave
+is the per-multiprocessor issue path, and it needs a trace on a native Linux
+Hopper host.
+
+#### 12.2 The pass the split pays for
+
+**What the profile found.** Nothing in this document priced the reduction pass a
+split pays for, and section 10.5 named the issue path instead. The `gemm_profile`
+card job wraps `gemm_bench` in Nsight Systems and returns the total of each
+kernel. One row a run, at `--rounds 2 --iters 50`:
+
+| Row | Main kernel | Pass before | Pass after | Share before | Share after |
+|---|---:|---:|---:|---:|---:|
+| `linear:wgrad:kv` | 48 µs | 33.17 µs | 5.94 µs | 41% | 11% |
+| `linear:wgrad:q+proj` | 89 µs | 30.55 µs | 7.46 µs | 25% | 7.7% |
+
+The trace states the other half of the finding. The main loop beats cuBLAS on
+both rows, by 1.19 and 1.07 times, so section 10.5's "per-multiprocessor issue"
+describes a row that fills the card and not these two.
+
+**Why the pass was slow.** It was latency bound. Four blocks a tile left six
+warps on a multiprocessor, and every lane walked a scalar plane: 593 GB/s, which
+is an eighth of the memory peak and 5.5 times slower than the benchmark's own
+100 MiB flush at 3.24 TB/s.
+
+**What landed.** `kReduceBlocks` moves from 4 to 16, and one lane reads four
+neighbours of a plane in one request and stores four. The sum keeps the splits'
+own order, so a split call stays as repeatable as one block. The pass now reads
+3.31 and 2.64 TB/s. Nineteen emulation cases hold the arithmetic, including both
+store widths of a split and a ragged panel under one, and the device gate passed
+over the three forms and both stores.
+
+| Row | Before | After | Gain | Fraction before | Fraction after |
+|---|---:|---:|---:|---:|---:|
+| `linear:wgrad:kv` | 0.0837 ms | 0.0562 ms | 1.49 | 0.682 | **1.010** |
+| `linear:wgrad:q+proj` | 0.1228 ms | 0.0978 ms | 1.26 | 0.787 | **0.976** |
+
+`linear:wgrad:kv` is the first row of the class at parity with cuBLAS, and the
+mean of the 15 rows moves from 0.786 to 0.809. `linear:fwd:cls` reads 2.730 ms,
+which is inside the 2.475 to 2.802 ms spread that row carries across the
+readings, and no split reaches it.
+
+**What is left here.** The pass is no longer a target: at 0.99 and 0.78 of the
+memory peak, the only way to make it cheaper is to move fewer bytes, which means
+a grouped weight gradient. Section 12.3 states the term this section left open,
+the per-tile fill and drain.
+
+#### 12.3 The walk that pays the fill once
+
+**What the profile implied.** A block of twenty slices ran a slice in 1.03 µs and
+a block of 512 ran one in 0.80 µs, so a block carried about five microseconds its
+k loop did not. Section 12.2 left that term open: it is the pipeline fill and the
+store drain, and a block that holds a whole multiprocessor has nothing to overlap
+them with.
+
+**What landed.** Three changes in one body.
+
+1. **A walk.** A block loops over the tiles the launch hands it, strided by the
+   block count, and the grid is one block a multiprocessor.
+2. **The store buffer beside the window.** It used to lie over the window's first
+   stages, which is why the epilogue had to bar the producer out. It owns its
+   64 KB now, so the producer refills the stages the epilogue frees while the
+   epilogue runs.
+3. **The last drain deferred.** A tile's last store is committed, and its wait
+   runs at the next tile's epilogue: the next tile's k loop covers it.
+
+The price is the fourth pipeline stage. The part holds 227 KB, and a four-stage
+window beside a 64 KB store is 257 KB, so the schedule states three stages.
+
+**What the card read.** Three builds of the same binary, one sweep each:
+
+| Build | Mean of 15 | Rows of ten to twenty slices | Rows that write fp32 |
+|---|---:|---:|---:|
+| Four stages, store over the window | 0.809 | 0.62 to 0.74 | 0.81 to 1.01 |
+| Three stages, store beside, walk | 0.871 | 0.82 to 0.88 | 0.72 to 1.02 |
+| The same, last drain deferred | **0.877** | 0.83 to 0.99 | 0.72 to 1.02 |
+
+| Row | Before | After |
+|---|---:|---:|
+| `linear:dgrad:kv` | 0.623 | **0.845** |
+| `linear:fwd:fc` | 0.704 | **0.854** |
+| `linear:dgrad:cproj` | 0.698 | **0.880** |
+| `linear:fwd:q+proj` | 0.738 | **0.875** |
+| `linear:dgrad:q+proj` | 0.730 | **0.905** |
+| `linear:fwd:cls` | 0.655 | **0.768** |
+| `linear:dgrad:cls` | 0.854 | **0.992** |
+| `linear:wgrad:kv` | 1.010 | **0.923** |
+| `linear:wgrad:q+proj` | 0.976 | **0.938** |
+| `linear:wgrad:fc` | 0.810 | **0.721** |
+
+**What it bought and what it cost.** The seven rows of ten to twenty slices
+gained 18 to 36 percent, which is the term section 12.2 named. The five rows that
+write fp32 lost 5 to 11 percent: their blocks hold enough slices to hide the fill
+already, and they now run one stage shallower.
+
+**The two schedules that recovered them.** A split call owns one tile a block, so
+it has nothing to walk and nothing but the pipeline to spend shared memory on. Its
+producer has issued every slice before the epilogue starts, so its store lies over
+the window, as the fourth stage always did, and the two consumers order
+themselves with one barrier. A walk call's producer refills during the epilogue,
+so its store is its own bytes and the window gives up the stage. Both live in one
+body: the split flag already selected the instantiation, so the schedule, the
+store placement, and the request size follow it and no launch argument carries
+them.
+
+| Split call | four stages, store over the window, one bf16 or two fp32 passes |
+|---|---|
+| Walk call | three stages, store beside the window, deferred drain |
+
+| Build | `linear:wgrad:kv` | `linear:wgrad:q+proj` | Mean of 15 |
+|---|---:|---:|---:|
+| Three stages everywhere | 0.923 | 0.938 | 0.877 |
+| Split four stages, store beside, four passes | 1.031 | 0.993 | 0.888 |
+| Split four stages, store over, two passes | **1.012** | **0.983** | **0.885** |
+| The same binary, a second run | **1.022** | **0.994** | 0.875 |
+
+The build that ships is the third, and the split's stage count is what these two
+rows want: it beats the half region by more than that build's own confound, and it
+needs no fourth store pass. `linear:dgrad:cls` is the one row of the sweep this
+session cannot pin, at 0.980 and 0.866 on two runs of one binary.
+
+**One defect the emulation caught.** The first draft of the walk arrived twice on
+the stage handoff at a tile boundary, once for the previous slice and once at the
+end of the tile, and the nine-tile raster case deadlocked. One `pending` slice
+now states the arrival, so a tile of one slice and a tile of twenty state the
+same count.
+
+#### 12.4 Take fp8 where the library answers
 
 **Evidence.** cublasLt at fp8 beats bf16 cuBLAS by 1.16 to 1.61 times on the five
 forward rows of the closed list. The arm reads 0.7509 to 1.0306 of cublasLt, so a
@@ -2705,7 +2887,7 @@ modal run tools/modal/app.py::card_job --name gemm_bench_fp8 \
   --argv '["--rows","production","--json"]'
 ```
 
-#### 12.3 Measure a wider cluster before a scheduler
+#### 12.5 Measure a wider cluster before a scheduler
 
 **Evidence.** The candidates fall with size: 0.895 of cuBLAS at 8192, 0.810 at
 16384, and 0.807 at 32768. Stream-K would fix that, and section 10.3 closes that
@@ -2718,7 +2900,7 @@ cluster, and its operands are multicast already.
 
 **Gain.** Up to 1.24 times at 32768.
 
-#### 12.4 Stop rate work on the hand tile
+#### 12.6 Stop rate work on the hand tile
 
 **Evidence.** The hand tile reads 0.147 to 0.740 of cuBLAS and holds 12 to 15
 percent of the peak. It already uses `cp.async`, `ldmatrix`, `mma.sync` m16n8k16,
@@ -2732,7 +2914,7 @@ that the promoted path already beats. The decision is about the `mma.sync` tile.
 The warpgroup tile of section 10.5 is a different body on a different
 instruction, and its rate work is the six steps there.
 
-#### 12.5 The launch-bound Muon group
+#### 12.7 The launch-bound Muon group
 
 The three Muon 5 by 12 rows hold no candidate, because the rule refuses a shape
 below 4096 output elements. They are launch overhead and not rate, so they belong
