@@ -104,6 +104,38 @@ cuda_library(
     alwayslink = True,
 )
 
+# The pointwise class: the rule that refuses a pass too small to pay for its own
+# dispatch (pointwise_class.h). Host only and pure, so its gate rides the default
+# CPU loop. The family states its own resource: a pointwise pass reuses no
+# operand, so it is read against the memory rate and never against the GEMM
+# class's compute bound.
+cc_library(
+    name = "pointwise_class",
+    hdrs = ["pointwise_class.h"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        "//include/nanochat:nanochat",
+        # The card's declared memory rate and launch cost, so one budget serves
+        # the rule, the graph's refusal, and the rate report.
+        "//src:device_profile",
+    ],
+)
+
+# The pointwise class's gate: the traffic floor, the count it asks for, the shapes
+# the model issues, and the distance from the GEMM's bound.
+cc_test(
+    name = "pointwise_class_test",
+    srcs = ["pointwise_class_test.cc"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        ":pointwise_class",
+        "//include/nanochat:nanochat",
+    ],
+    size = "small",
+)
+
 # Fp8: the dynamic amax and scale, then the fp8 cast
 # (docs/precision.md Part 1, section 4.2). The cast uses the CUDA conversion
 # intrinsic, which matches the shared `nanochat/fp8.h` rounding.
@@ -850,6 +882,25 @@ cc_binary(
     deps = [
         ":row_kernels",
         "//backends/cuda/kernels/testing:row_test_utils",
+        "//include/nanochat:nanochat",
+    ],
+)
+
+# The pointwise family's rate report (docs/kernels.md Part 4 section 1). It states
+# the byte rate of each production pass, the share of the card's memory peak it
+# reaches, and the class the family's rule gives it, so a recorded row and the
+# rule that refuses a small pass come from one session.
+cuda_binary(
+    name = "pointwise_benchmark",
+    srcs = ["pointwise_benchmark.cc"],
+    copts = nanochat_cuda_copts(),
+    host_copts = nanochat_copts(),
+    defines = precision_defines(),
+    host_defines = precision_defines(),
+    deps = [
+        ":pointwise",
+        ":pointwise_class",
+        "//backends/cuda/kernels/testing:bench_utils",
         "//include/nanochat:nanochat",
     ],
 )

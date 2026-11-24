@@ -225,6 +225,13 @@ GEMM_TEST_TARGET = "//backends/cuda/gemm:gemm_gpu_test"
 GEMM_BENCH_BIN = _bazel_bin(GEMM_BENCH_TARGET)
 GEMM_TEST_BIN = _bazel_bin(GEMM_TEST_TARGET)
 
+#: The pointwise family's rate report (``docs/kernels.md`` Part 4 section 1). A
+#: pointwise pass is memory bound, so its row states a byte rate and the share of
+#: the card's memory peak, beside the class the family's own rule gives it. The
+#: recorded entry of ``docs/baselines.json`` quotes those rows.
+POINTWISE_BENCH_TARGET = "//backends/cuda/kernels:pointwise_benchmark"
+POINTWISE_BENCH_BIN = _bazel_bin(POINTWISE_BENCH_TARGET)
+
 #: Phase 0 of ``docs/kernels.md`` Part 3, Phase H1 of ``docs/attention.md`` Part 8,
 #: and the H2 flash prototype in one program, ``dev/kernels/wgmma_bench.cu``.
 #: It absorbed the standalone ``dev/kernels/wgmma_probe.cu``, so one job builds
@@ -248,7 +255,8 @@ WGMMA_ARCH = "sm_90a"
 #: so each appears once.
 BUILD_TARGETS = ("//bindings:nanochat_shared", *STAGE_TARGETS,
                  TOKENIZER_TARGET, BENCH_TARGET, ATTENTION_BENCH_TARGET,
-                 ATTENTION_TEST_TARGET, GEMM_BENCH_TARGET, GEMM_TEST_TARGET)
+                 ATTENTION_TEST_TARGET, GEMM_BENCH_TARGET, GEMM_TEST_TARGET,
+                 POINTWISE_BENCH_TARGET)
 
 #: The files the module graph reads before it needs a package of the tree. The
 #: fetch layer holds these and the tooling, and nothing else, so a source change
@@ -1365,6 +1373,26 @@ def bench_gemm_h100(argv_json: str = "[]") -> str:
     """
     return _run_in_image(["tools/nanochat", "bench", "--", GEMM_BENCH_BIN],
                          argv_json, ("gemm:",))
+
+
+@_function(
+    image=image_for(H100),
+    gpu=H100.gpu,
+    cpu=CPU_CORES,
+    timeout=1800,
+    max_containers=1,
+)
+def bench_pointwise_h100(argv_json: str = "[]") -> str:
+    """Time the pointwise family at the model's own counts on the H100 leg.
+
+    Every row states its milliseconds, its byte rate, its share of the card's
+    declared memory peak, and the class of ``pointwise_class.h``, which is the
+    rule that refuses a pass too small to pay for its own dispatch.
+    ``argv_json`` is a JSON list of the benchmark's own arguments, such as
+    ``["--json"]``.
+    """
+    return _run_in_image(["tools/nanochat", "bench", "--", POINTWISE_BENCH_BIN],
+                         argv_json, ("pointwise:",))
 
 
 def prototype_probe(target: str, binary: str, argv_json: str = "[]") -> str:
@@ -3057,6 +3085,9 @@ CARD_JOBS = {
     "gemm_profile": CardJob(profile_gemm_h100,
                             "the hand GEMM kernel-time profile",
                             takes_argv=True),
+    "pointwise_bench": CardJob(bench_pointwise_h100,
+                               "the pointwise family's byte rate and class",
+                               takes_argv=True),
     "wgmma_bench": CardJob(
         bench_wgmma_h100,
         "the WGMMA probe: the Part 3 ceiling rows, the Part 8 H1 rows, and the "
@@ -3231,6 +3262,11 @@ def pipeline_demo(job: str = "", run_id: str = DEMO_RUN_ID,
         modal run tools/modal/app.py::pipeline_demo --job my-job.json
         modal run tools/modal/app.py::pipeline_demo --profile big --batch 16 \\
             --legs h100 --corpus-urls "https://.../shard_00000.parquet"
+
+    A run on a card states a batch that clears the pointwise floor of
+    ``include/nanochat/pointwise_class.h``: ``rows * hidden`` of 2.51 million. The
+    ``h100`` profile therefore needs batch 20 at its 256-token sequence, and the
+    ``big`` profile clears it at batch 16.
         modal run tools/modal/app.py::pipeline_demo --split-job '{"profile":...}' \\
             --split-corpus '{"files":[...],"tokenizer":"..."}'
         modal run tools/modal/app.py::pipeline_demo --bench '["--profile","big"]'

@@ -442,24 +442,14 @@ py_test(
 # builds it under `--config=cuda` and selects it by the `gpu` tag; the `-gpu`
 # filter of the CPU loop keeps the same source out of the default run
 # (`docs/post-training.md` Part 2, section 7).
-py_test(
-    name = "pipeline_gpu_test",
-    srcs = ["tests/pipeline_test.py"],
-    # One source for two targets. Without `main`, rules_python looks for
-    # `pipeline_gpu_test.py` in `srcs` and the analysis fails before the test
-    # runs, which is how this target escaped every earlier gate.
-    main = "tests/pipeline_test.py",
-    data = [
-        "//bindings:nanochat_shared",
-        "//src:nanochat_cli",
-        "//src/parquet:testdata/text.parquet",
-        "//tests:data/loader_tokenizer.nctoken",
-    ],
-    deps = [":nanochat_cpp"],
-    size = "medium",
-    env = {"NANOCHAT_CPP_BACKEND": "cuda"},
-    tags = ["gpu", "manual"],
-)
+# The chain's device leg is **retired**, and the pointwise floor of
+# `include/nanochat/pointwise_class.h` is why. `src/ops.cc` ends a run whose
+# narrowest pointwise pass moves less than one launch of traffic, so a run on a
+# card needs `rows * hidden` of at least 2.51 million. This target ran the
+# `demo` profile -- 64 rows of hidden 64 -- on a card, and the committed corpus
+# holds 119 tokens, so no batch can reach the floor. `docs/post-training.md`
+# Part 2, section 7 records the retirement and what covers the device path
+# instead.
 
 # T0: the device mesh and the placement language for the single-client
 # multi-device runtime (docs/distributed.md Part 3, sections 5.1 to 5.4). It

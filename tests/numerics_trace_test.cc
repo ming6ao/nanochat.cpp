@@ -13,10 +13,13 @@
 //   * the floating-point contract is the per-stage parity tests of
 //     docs/testing.md, not this one. This gate never applies a tolerance.
 //
-// The same source builds as `//tests:numerics_trace_test` (CPU),
-// `//tests:numerics_trace_cuda_test` (GPU), and the simulator leg runs the CPU
-// target under `--config=sim`. See `tools/dump_fixtures.py numerics` for the
-// generator and `tests/numerics_trace.h` for the record format.
+// This source builds as `//tests:numerics_trace_test`, and the simulator leg
+// runs that target under `--config=sim`. Its device leg is retired: the
+// pointwise floor of `include/nanochat/pointwise_class.h` ends a run whose
+// narrowest pointwise pass moves less than one launch of traffic, and this
+// trace is pinned to the shape of the committed golden. See
+// `tools/dump_fixtures.py numerics` for the generator and
+// `tests/numerics_trace.h` for the record format.
 
 #include <cstdint>
 #include <cstdio>

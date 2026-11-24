@@ -98,9 +98,13 @@ second line is T2 and runs at a wave boundary.
 
 [testing.md](testing.md) defines the staged precision
 contract of the numeric integration test. That document calls the design Path A.
-`//tests:numerics_trace_test` and its GPU sibling
-`//tests:numerics_trace_cuda_test` gate the contract against one committed
-fixture, `tests/data/numerics_golden_10l.bin`.
+`//tests:numerics_trace_test` gates the contract against one committed fixture,
+`tests/data/numerics_golden_10l.bin`, and its simulator leg runs the same target
+under `--config=sim`. The trace's device leg is retired: the pointwise floor of
+`include/nanochat/pointwise_class.h` ends a run whose narrowest pointwise pass
+moves less than one launch of traffic, and this trace is pinned to the shape of
+the fixture, so a device run would need a new golden. `docs/testing.md` Part 2,
+section 8 states it.
 
 The fixture holds the exact class only: configuration, inputs, token ids, masks,
 greedy identifiers, argmax, and valid-target counts. It carries one section per

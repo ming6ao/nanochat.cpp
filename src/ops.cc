@@ -26,17 +26,49 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <type_traits>
 #include <vector>
 
 #include "nanochat/kernels.h"
+#include "nanochat/pointwise_class.h"
 #include "src/kernel_params_check.h"
 
 namespace nanochat {
 namespace ops {
 
 namespace {
+
+// **The pointwise floor, enforced where a step is issued.** A pointwise pass
+// that moves less than one launch of traffic reports the dispatch and not the
+// memory rate, so the family's rule of `nanochat/pointwise_class.h` refuses it.
+// The rule cannot live in the kernel seam: the family's own device gate calls
+// the kernel with a handful of elements, and a stop there would refuse the test
+// that proves the kernel. So the graph ends the process instead, and only on a
+// device: the reference backend declares no rate and states no budget.
+//
+// The message names the code, both numbers, and the change that clears the
+// rule. `docs/kernels.md` Part 4 section 1 is the record, and entry
+// `pointwise_bf16` of `docs/baselines.json` holds the rates of the passes that
+// clear it.
+void RefusePointwiseBelowTheFloor(const PointwiseParams& params,
+                                  const char* which) {
+  const Caps caps = kernels::GetCaps();
+  if (!caps.is_device) return;
+  const std::string name = caps.device_name != nullptr ? caps.device_name : "";
+  const pointwise_class::Budget budget = pointwise_class::BudgetForDevice(name);
+  if (!budget.Stated()) return;
+  const pointwise_class::Verdict verdict =
+      pointwise_class::Judge(params, budget);
+  if (verdict.Accepted()) return;
+  std::fprintf(
+      stderr, "%s\n  the call is %s, and it stops here.\n",
+      pointwise_class::Message(params.op, params, verdict, budget).c_str(),
+      which);
+  std::exit(1);
+}
 
 // The value of a scalar argument whose host copy is the one to check. A
 // coefficient the caller keeps on device (`ScalarArg::dev`, docs/scalar-
@@ -124,6 +156,7 @@ void PwScalars(PointwiseOp op, int count, const ComputeType* a,
   params.count = count;
   params.alpha = alpha;
   params.beta = beta;
+  RefusePointwiseBelowTheFloor(params, "forward");
   kernels::PointwiseForward(params, a, b, out);
 }
 
@@ -151,6 +184,7 @@ void Pw(PointwiseOp op, int count, const ComputeType* a, const ComputeType* b,
   params.row_width = row_width;
   params.alpha = alpha;
   params.beta = beta;
+  RefusePointwiseBelowTheFloor(params, "forward");
   kernels::PointwiseForward(params, a, b, out);
 }
 
@@ -173,6 +207,7 @@ void PwBack(PointwiseOp op, int count, const ComputeType* a,
   params.row_width = row_width;
   params.alpha = alpha;
   params.beta = beta;
+  RefusePointwiseBelowTheFloor(params, "backward");
   kernels::PointwiseBackward(params, a, b, dy, da, db);
 }
 
@@ -462,6 +497,7 @@ void RotatePairs(int count, int head_dim, int heads, int seq, float scale,
   params.seq = seq;
   params.cos_table = cos;
   params.sin_table = sin;
+  RefusePointwiseBelowTheFloor(params, "forward");
   kernels::PointwiseForward(params, tensor, /*b=*/nullptr, tensor);
 }
 
@@ -487,6 +523,7 @@ void RotatePairsBackward(int count, int head_dim, int heads, int seq,
   params.sin_table = sin;
   // `a` is the saved slot of a pointwise leg and this code does not read it,
   // and the tables come from the parameter block, so `b` is null.
+  RefusePointwiseBelowTheFloor(params, "backward");
   kernels::PointwiseBackward(params, grad, /*b=*/nullptr, grad, out, nullptr);
 }
 

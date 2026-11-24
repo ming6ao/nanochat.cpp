@@ -926,8 +926,11 @@ two Bazel targets. One committed fixture is the reference.
 - The **CPU target** `//tests:numerics_trace_test` runs the model, then
   compares its section against the fixture in process.
 - The **simulator leg** runs the same target under `--config=sim`.
-- The **CUDA target** `//tests:numerics_trace_cuda_test` shares the source and
-  carries the tag `gpu`.
+- The **device leg is retired.** The target that shared this source and carried
+  the `gpu` tag was removed when `src/ops.cc` began to refuse a run whose
+  narrowest pointwise pass moves less than one launch of traffic
+  (`include/nanochat/pointwise_class.h`). The trace is pinned to the shape of the
+  committed golden, so a device run needs a new fixture, not a new flag.
 - The **comparison runs in process**, by record name.
 
 The fixture is portable by construction. Every record is an integer or a fixed
@@ -1076,7 +1079,6 @@ needs no data file. The trace records no batch and no weight vector.
 
 ```bash
 tools/nanochat test //tests:numerics_trace_test
-tools/nanochat test --gpu //tests:numerics_trace_cuda_test
 tools/nanochat test --profile t4 --suite correctness
 ```
 

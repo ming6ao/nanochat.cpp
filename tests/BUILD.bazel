@@ -1038,29 +1038,12 @@ cc_test(
 # scatter-adds. The floating-point contract is `//tests:train_parity_cuda_test`
 # and the hardware gate, not this target. `gpu` keeps it out of the default
 # loop, and `tools/nanochat test --gpu` discovers it.
-cc_test(
-    name = "numerics_trace_cuda_test",
-    srcs = ["numerics_trace_test.cc"],
-    copts = _BACKEND_COPTS + nanochat_copts(),
-    defines = precision_defines(),
-    data = [
-        "data/loader_tokenizer.nctoken",
-        "data/numerics_golden_10l.bin",
-    ],
-    args = [
-        "$(rootpath data/numerics_golden_10l.bin)",
-        "$(rootpath data/loader_tokenizer.nctoken)",
-    ],
-    deps = [
-        ":numerics_trace",
-        "//include/nanochat:nanochat",
-        "//src:model",
-    ],
-    size = "small",
-    tags = [
-        "gpu",
-    ],
-)
+# The trace's device leg is **retired**, for the reason the chain's device leg
+# is: the pointwise floor of `include/nanochat/pointwise_class.h` ends a run whose
+# narrowest pointwise pass moves less than one launch of traffic, and this trace
+# is pinned to the shape of a committed golden. A larger shape would need a new
+# fixture, so the CPU target `//tests:numerics_trace_test` and its simulator leg
+# are the trace's gates. `docs/testing.md` Part 2, section 8 records it.
 
 # Aggregation point consumed by //:all_tests.
 #

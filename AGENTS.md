@@ -267,19 +267,22 @@ The integrator runs, per merge:
 - `//python:pipeline_test` rides that loop too. It is the gate of the whole
   post-training chain ([docs/post-training.md](docs/post-training.md) section
   7): one job file, base then SFT then RL at the `demo` profile, over the
-  committed fixtures and the real stage executables, about 5 s. Its CUDA twin
-  is `//python:pipeline_gpu_test`, the same source with the `gpu` and `manual`
-  tags, so the `-gpu` filter keeps it out of the default loop and it runs only
-  through `tools/nanochat test --gpu //python:pipeline_gpu_test`.
+  committed fixtures and the real stage executables, about 5 s. It has no CUDA
+  twin: the chain's device leg was retired when `src/ops.cc` began to refuse a
+  run whose narrowest pointwise pass moves less than one launch of traffic
+  (`include/nanochat/pointwise_class.h`). The floor is a shape floor, `rows *
+  hidden` of at least 2.51 million, and the `demo` profile is 4,096 rows of
+  hidden 64 over a corpus of 119 tokens, so no batch reaches it. A device chain
+  run states the floor itself, which is `h100` at batch 20.
 - `tools/nanochat test --profile h100` when the change touches a kernel, the
   backend seam, or the device profile (`docs/simulator.md`). It is still CPU
   only. Its `correctness` suite carries the CPU and simulator legs of the staged
   numeric trace (`docs/testing.md`), so that run also gates Path A.
 - A single T1 GPU smoke test covering the changed family (`t1-gpu`).
-- T2 parity only at Wave boundaries, not per commit (`t2-parity`).
-  `tools/nanochat test --gpu //tests:numerics_trace_cuda_test` is the numeric
-  trace at that tier: about ten seconds in the queue, and it needs its own
-  `--config=sim` CPU run to be meaningful.
+- T2 parity only at Wave boundaries, not per commit (`t2-parity`). The numeric
+  trace at that tier is `//tests:numerics_trace_test` under `--config=sim`; its
+  device leg was retired with the chain's, for the same pointwise floor, because
+  the trace is pinned to the shape of its committed golden.
 
 This keeps GPU time bounded and predictable.
 
@@ -335,5 +338,6 @@ This keeps GPU time bounded and predictable.
   instead of going through `tools/nanochat`.
 - Using the GPU as the first place to test logic instead of the CPU reference.
 - Two agents editing the same file "because it was small".
-- Adding a third-party runtime dependency without architect sign-off.
+- Adding a third-party runtime dependency without an admission record in
+  `docs/dependency-admission.md`.
 - Building a compiler/IR/autograd engine — see `README.md` § What this is not.

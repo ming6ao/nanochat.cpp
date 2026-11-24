@@ -164,9 +164,14 @@ PROFILES = {
     # numbers that decide utilization at a small depth: the sequence and the
     # vocabulary. A 512-token vocabulary makes the classifier GEMM 64 times
     # smaller than a real tokenizer's, so the shape could not show a rate a
-    # reader would believe. `tools/nanochat roofline --device h100 --precision
-    # bf16` models this shape at batch 16 as 2.64 ms per step, 39.5 percent of
-    # the card's bf16 peak, where `standard` at batch 1 models 1.21 percent.
+    # reader would believe. **A run on a card states batch 20 or more**: the
+    # pointwise floor of `include/nanochat/pointwise_class.h` needs `rows *
+    # hidden` of 2.51 million, and this shape is 512 wide, so batch 16 is 16
+    # percent short and stops at its first elementwise pass. At batch 20,
+    # `tools/nanochat roofline --device h100 --precision bf16 --layers 8 --heads
+    # 8 --kv-heads 4 --hidden 512 --seq 256 --vocab 32768 --padded-vocab 32768
+    # --batch 20 --tokens 0` models 3.319 ms per step and 38.6 percent of the
+    # card's bf16 peak, where `standard` at batch 1 models 1.21 percent.
     "h100": api.Config(num_layers=8, num_heads=8, num_kv_heads=4,
                        hidden_dim=512, seq_len=256, vocab_size=32768,
                        padded_vocab_size=32768, window_pattern="L"),

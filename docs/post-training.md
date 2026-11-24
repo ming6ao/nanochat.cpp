@@ -841,10 +841,10 @@ and they stay as recorded.
 | Host | Backend | Arch | Sandbox | Build | Gate |
 |---|---|---|---|---|---|
 | Local CPU | `cpu` | none | `train` scope | Bazel | `//python:pipeline_test`, default loop |
-| Local GPU | `cuda` | card | `t1-gpu` queue job | Bazel | `//python:pipeline_gpu_test`, `gpu` tag |
+| Local GPU | `cuda` | card | `t1-gpu` queue job | Bazel | none: the chain's device leg is retired by the pointwise floor (section 7.2) |
 | Colab | `cuda` | `sm_75` | `none` | bootstrap + Bazel | manual run; owed, and recorded as owed in `docs/host-portability.md` section 9.2 |
 | Modal, T4 leg | `cuda` | `sm_75` | `none` | container build, cache Volume, fp32 | `modal run ...::pipeline_demo`; recorded on 2026-10-31, with the host block of `docs/host-portability.md` section 9.3 |
-| Modal, H100 leg | `cuda` | `sm_90` | `none` | container build, cache Volume, bf16 | the same entry point; G1 to G3 pass, with the host block of `docs/host-portability.md` section 9.3 |
+| Modal, H100 leg | `cuda` | `sm_90` | `none` | container build, cache Volume, bf16 | the same entry point at a batch that clears the pointwise floor: the `h100` profile needs batch 20, and the `big` profile clears it at 16. G1 to G3 pass, with the host block of `docs/host-portability.md` section 9.3 |
 | Modal CPU | `cpu` | none | `none` | container build, CPU config | verification only |
 
 The two Modal rows are one run of one job: the T4 leg first, then the H100 leg.
@@ -1060,8 +1060,15 @@ Two targets, one source:
   fixture, and the tokenizer fixture. About 5 s, so it stays in the default
   loop. It holds A1 to A13: the `demo` shape and a short schedule, so the eval
   stage runs at the same size as the three training stages.
-- `//python:pipeline_gpu_test`: the same source, `NANOCHAT_CPP_BACKEND=cuda`,
-  tags `gpu` and `manual`.
+- The chain's device leg, `//python:pipeline_gpu_test`, is **retired**. It ran the
+  `demo` profile on a card, and `src/ops.cc` now ends a run whose narrowest
+  pointwise pass moves less than one launch of traffic
+  (`include/nanochat/pointwise_class.h`). That floor is a shape floor:
+  `rows * hidden` must reach 2.51 million, the `demo` shape is 4,096, and the
+  committed corpus holds 119 tokens, so no batch reaches it. A device chain run
+  states `rows * hidden` of at least 2.51 million, which is `h100` at batch 20
+  and the whole of the `big` profile. The device path keeps its coverage from
+  the stage-level gates of `docs/testing.md` and from the two Modal legs.
 
 #### 7.1 The three gates of the two legs
 
