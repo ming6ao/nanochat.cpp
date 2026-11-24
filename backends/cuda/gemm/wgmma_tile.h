@@ -52,8 +52,8 @@ inline constexpr Schedule kDefault{128, 256, 64, 3};
 
 //: The schedule of a call that splits: one block a tile, so nothing is walked
 //: and a deeper pipeline is all that is left to spend on. Its store lies over
-//: the window, which is what the fourth stage costs (docs/kernels.md section
-//: 12.3).
+//: the window, which is what the fourth stage costs (docs/kernels.md Part 3
+//: section 6.3).
 inline constexpr Schedule kSplit{128, 256, 64, 4};
 
 //: The instruction's own extents.
@@ -261,6 +261,10 @@ static_assert(TotalSharedBytes(kDefault, false) >
                   TotalSharedBytes(kSplit, true),
               "the walk's request is the larger one, and it is the size the "
               "opt-in limit states for the kernel");
+static_assert(TotalSharedBytes(kDefault, false) + kWindowAlign <=
+                  kMaxSharedBytes,
+              "the walk's launch request, alignment included, is inside the "
+              "opt-in limit");
 static_assert(kStoreRegionBytes ==
                   (kDefault.tile_m / 2) * kDefault.tile_n * kElementBytes,
               "one region is a consumer's whole tile at bf16");

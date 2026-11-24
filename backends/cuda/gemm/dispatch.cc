@@ -1,5 +1,5 @@
 // The benchmark manifest of the GEMM rows, and the verdict a measurement reads
-// (docs/kernels.md Part 3 section 5.4).
+// (docs/kernels.md Part 3 section 6).
 //
 // The Muon rows are derived from `muon_shape.h`, which `muon.cu` also uses, so
 // the list and the call sites cannot drift. The Linear rows come from

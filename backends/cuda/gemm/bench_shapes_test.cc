@@ -1,19 +1,19 @@
-// The host gate of the measurement rows (docs/kernels.md Part 3 section 5.7
-// step 1).
+// The host gate of the measurement rows (docs/kernels.md Part 3 section 6).
 //
 // The rows state extents and nothing else, and every other quantity is derived.
-// This test checks the derivation against section 11.5's own arithmetic, so a
+// This test checks the derivation against the list's own arithmetic, so a
 // mistyped row fails here and not on a card. Four things are checked:
 //
-//   1. The list holds the rows of that section, by name, in its order.
-//   2. Each row's operation count is the figure the section's work column
-//      states, to the precision it states it.
+//   1. The list holds its rows, by name, in its order.
+//   2. Each row's operation count is the figure the work column states.
 //   3. The derived tile count, operand bytes, output elements, and fill size
-//   are
-//      consistent with the row's own extents.
+//      are consistent with the row's own extents.
 //   4. The budget skip, the iteration count, and the check's predicate behave
-//   as
-//      the section describes, including the case that must be rejected.
+//      as stated, including the case that must be rejected.
+//
+// Its last check states the pruning rule: every row is a call the warpgroup
+// body takes. A row outside the body's judge would be timed on cuBLAS alone, so
+// it would answer nothing about this tree.
 //
 // Hermetic and CPU only: the header names no CUDA type, so this rides the
 // default `-gpu` test leg.
@@ -25,6 +25,8 @@
 #include <cstdio>
 #include <string>
 #include <vector>
+
+#include "backends/cuda/gemm/gemm_shape.h"
 
 namespace {
 
@@ -48,6 +50,7 @@ using nanochat::kernels::BenchShapeTileCount;
 using nanochat::kernels::BenchSizeSkipReason;
 using nanochat::kernels::CandidateMatches;
 using nanochat::kernels::CandidateRelativeError;
+using nanochat::kernels::IsWgmmaCallable;
 using nanochat::kernels::kBenchMaxIters;
 using nanochat::kernels::kBenchMinIters;
 using nanochat::kernels::kBenchOperandElementBytes;
@@ -60,28 +63,21 @@ void Check(bool condition, const std::string& what) {
   ++g_failures;
 }
 
-// Section 11.5's own work column, in FLOP, as the section rounds it.
+// The work column, in FLOP, at the two significant figures the list states.
 struct RowWork {
   const char* name;
   double flops;
 };
 
 constexpr RowWork kExpected[] = {
-    {"scale:16", 8.2e3},          {"scale:64", 5.24e5},
-    {"scale:256", 3.35e7},        {"scale:1024", 2.15e9},
-    {"scale:2048", 1.72e10},      {"scale:4096", 1.37e11},
-    {"scale:8192", 1.10e12},      {"scale:16384", 8.80e12},
-    {"scale:32768", 7.04e13},     {"aspect:thin-m", 4.30e9},
-    {"aspect:thin-n", 4.30e9},    {"aspect:deep-k", 6.87e10},
-    {"aspect:thin-k", 2.15e9},    {"aspect:tall", 1.72e10},
-    {"batch:1", 2.68e8},          {"batch:8", 2.15e9},
-    {"batch:40", 1.07e10},        {"batch:128", 3.44e10},
-    {"batch:muon-tall", 1.37e11}, {"batch:muon-wide", 1.37e11},
-    {"ragged:m", 2.05e9},         {"ragged:k", 2.10e9},
-    {"ragged:lda", 2.15e9},       {"form:nn", 1.72e10},
-    {"form:tn", 1.72e10},         {"form:nt", 1.72e10},
-    {"form:tt", 1.72e10},         {"form:fp32-c", 1.72e10},
-    {"align:offset", 2.15e9},
+    {"scale:256", 3.35e7},     {"scale:1024", 2.15e9},
+    {"scale:2048", 1.72e10},   {"scale:4096", 1.37e11},
+    {"scale:8192", 1.10e12},   {"scale:16384", 8.80e12},
+    {"scale:32768", 7.04e13},  {"aspect:thin-m", 4.30e9},
+    {"aspect:thin-n", 4.30e9}, {"aspect:deep-k", 6.87e10},
+    {"aspect:thin-k", 2.15e9}, {"aspect:tall", 1.72e10},
+    {"batch:1", 2.68e8},       {"form:nn", 1.72e10},
+    {"form:nt", 1.72e10},      {"form:fp32-c", 1.72e10},
 };
 
 constexpr int kExpectedCount =
@@ -94,6 +90,17 @@ bool SameWork(double value, double expected) {
   return std::fabs(value - expected) <= 0.01 * expected;
 }
 
+// The index of the row with this name. A check that names a row keeps its
+// meaning when the list is pruned, which an index does not.
+int Index(const char* name) {
+  for (int index = 0; index < BenchShapeCount(); ++index) {
+    if (std::string(BenchShapeAt(index).name) == name) return index;
+  }
+  std::fprintf(stderr, "FAIL: the list holds no row named %s\n", name);
+  ++g_failures;
+  return 0;
+}
+
 // The row family's name: the part of the row name before the colon.
 std::string FamilyOf(const char* name) {
   const std::string text(name);
@@ -103,14 +110,14 @@ std::string FamilyOf(const char* name) {
 
 void CheckList() {
   Check(BenchShapeCount() == kExpectedCount,
-        "the list holds the 29 rows of section 11.5, it holds " +
-            std::to_string(BenchShapeCount()));
+        "the list holds its " + std::to_string(kExpectedCount) +
+            " rows, it holds " + std::to_string(BenchShapeCount()));
   for (int index = 0; index < kExpectedCount && index < BenchShapeCount();
        ++index) {
     Check(std::string(BenchShapeAt(index).name) == kExpected[index].name,
           "row " + std::to_string(index) + " is " + kExpected[index].name);
   }
-  // The five families, and the one alignment row beside them.
+  // The four families, in the order the list states them.
   std::vector<std::string> families;
   for (int index = 0; index < BenchShapeCount(); ++index) {
     const std::string family = FamilyOf(BenchShapeAt(index).name);
@@ -118,9 +125,8 @@ void CheckList() {
       families.push_back(family);
     }
   }
-  const std::vector<std::string> want = {"scale",  "aspect", "batch",
-                                         "ragged", "form",   "align"};
-  Check(families == want, "the six families are in the section's order");
+  const std::vector<std::string> want = {"scale", "aspect", "batch", "form"};
+  Check(families == want, "the four families are in the list's order");
 }
 
 void CheckWork() {
@@ -133,7 +139,7 @@ void CheckWork() {
   }
   // The derived count is exactly the definition, at one row that states both
   // factors plainly.
-  const BenchShape& square = BenchShapeAt(3);  // scale:1024
+  const BenchShape& square = BenchShapeAt(Index("scale:1024"));
   Check(BenchShapeFlops(square) == 2.0 * 1024.0 * 1024.0 * 1024.0,
         "the operation count is two for each element of the product");
 }
@@ -147,7 +153,7 @@ void CheckDerived() {
     // The operand bytes are the two operands at their own leading dimensions.
     const int rows_a = shape.transpose_a ? shape.k : shape.m;
     const int rows_b = shape.transpose_b ? shape.n : shape.k;
-    const int lda = (shape.transpose_a ? shape.m : shape.k) + shape.lda_extra;
+    const int lda = shape.transpose_a ? shape.m : shape.k;
     const int ldb = shape.transpose_b ? shape.k : shape.n;
     const std::size_t want =
         static_cast<std::size_t>(shape.batch_count) *
@@ -183,8 +189,7 @@ void CheckDerived() {
 
     // The workspace is the operands, the result, and the reference copy.
     Check(BenchShapeBytes(shape) ==
-              BenchShapeOperandBytes(shape) + 2 * BenchShapeOutputBytes(shape) +
-                  2 * static_cast<std::size_t>(shape.pointer_offset) * element,
+              BenchShapeOperandBytes(shape) + 2 * BenchShapeOutputBytes(shape),
           name + ": the workspace is the operands and two results");
 
     // The fill covers the operands and one result.
@@ -209,29 +214,37 @@ void CheckDerived() {
   }
 
   // The tile count of a square probe is the coarse tile grid of one slice.
-  const BenchShape& tile_grid = BenchShapeAt(5);  // scale:4096
+  const BenchShape& tile_grid = BenchShapeAt(Index("scale:4096"));
   Check(BenchShapeTileCount(tile_grid) ==
             static_cast<long long>((4096 + 127) / 128) *
                 static_cast<long long>((4096 + 255) / 256),
         "the tile count is the coarse grid of one slice");
-  // A ragged row rounds up: 1000 by 1000 is 8 by 4 tiles.
-  Check(BenchShapeTileCount(BenchShapeAt(20)) == 8 * 4,
-        "a ragged M and N round up to whole tiles");
-  // The batch multiplies the grid.
-  Check(BenchShapeTileCount(BenchShapeAt(15)) == 4 * 2 * 8,
-        "the batch multiplies the tile count");
+  // A narrow column count is one whole tile: 16384 by 256 is 128 tiles in M and
+  // one in N, so the row fills the card on the row axis alone.
+  Check(BenchShapeTileCount(BenchShapeAt(Index("aspect:tall"))) == 128 * 1,
+        "a narrow column count rounds up to whole tiles");
+}
 
-  // The two rows whose form must break a rule of the warpgroup judge.
-  const nanochat::kernels::ResolvedGemm ragged_lda = BenchShapeGemm(22);
-  Check(ragged_lda.lda == ragged_lda.k + 1,
-        "ragged:lda takes a leading dimension one element past the tight one");
-  Check(BenchShapeAt(28).pointer_offset == 1,
-        "align:offset moves the operand pointers by one element");
+// The pruning rule: every row is a call the warpgroup body takes. A row outside
+// the body's judge would be timed on cuBLAS alone, and the sweep would report a
+// rate for a kernel that never ran on it.
+void CheckEveryRowIsServed() {
+  // The judge reads the pointers only for their sixteen-byte alignment, so one
+  // aligned block answers for all of them.
+  alignas(64) static char storage[64];
+  const void* a = storage;
+  const void* b = storage;
+  void* c = storage;
+  for (int index = 0; index < BenchShapeCount(); ++index) {
+    const nanochat::kernels::ResolvedGemm gemm = BenchShapeGemm(index);
+    Check(IsWgmmaCallable(gemm, a, b, c, /*device_ok=*/true),
+          std::string("the body takes ") + BenchShapeAt(index).name);
+  }
 }
 
 void CheckBudget() {
-  // The largest row is 8 GiB, as section 11.5 states.
-  const BenchShape& largest = BenchShapeAt(8);  // scale:32768
+  // The largest row is 8 GiB.
+  const BenchShape& largest = BenchShapeAt(Index("scale:32768"));
   Check(BenchShapeBytes(largest) >= std::size_t{8} * 1024 * 1024 * 1024 - 2,
         "the largest row needs at least 8 GiB: it needs " +
             std::to_string(BenchShapeBytes(largest)));
@@ -313,6 +326,7 @@ int main() {
   CheckList();
   CheckWork();
   CheckDerived();
+  CheckEveryRowIsServed();
   CheckBudget();
   CheckIterations();
   CheckPredicate();
@@ -321,6 +335,6 @@ int main() {
     return 1;
   }
   std::printf("bench shapes test: %d rows, %d families, all derived\n",
-              BenchShapeCount(), 6);
+              BenchShapeCount(), 4);
   return 0;
 }

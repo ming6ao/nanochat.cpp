@@ -1,5 +1,5 @@
 // The gate of the GEMM row list and of the seam's verdict
-// (docs/kernels.md Part 3 section 5).
+// (docs/kernels.md Part 3 section 6).
 //
 // The table is the closed shape list the benchmark reports, so the checks are:
 // the list matches the shapes `muon.cu` issues, and every Linear call of the

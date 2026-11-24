@@ -635,8 +635,7 @@ __global__ void __launch_bounds__(kThreads, 1)
     }
 
     //: The lane map is read with a compile-time slot index, because a register
-    //: array indexed by a loop variable leaves the register file (section 11.2
-    //: records the same defect in the vendor mainloop).
+    //: array indexed by a loop variable leaves the register file.
 #pragma unroll
     for (int pass = 0; pass < kPasses; ++pass) {
       const int pass_row = pass * kRows;

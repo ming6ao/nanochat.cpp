@@ -1,10 +1,15 @@
 // The sweep of the GEMM arms (docs/kernels.md Part 3 section 6).
 //
-// One binary measures three arms over two row families:
+// One binary measures two arms, and one shipped path, over two row families:
 //
 //   * cuBLAS, the reference and the last fallback.
 //   * The hand warpgroup body of `gemm_wgmma.cu`.
 //   * The shipped seam, which is the path a training step takes.
+//
+// **One flag selects them.** `--arms LIST` names the arms of the run, so
+// `--arms cublas,wgmma` states a fraction from one session. The five extra
+// spellings are gone, because a run that states its arm five ways makes the
+// command in a document and the command in a script hard to compare.
 //
 // Every arm runs through the seam, so a measurement covers the wiring a
 // training step takes and not only the kernel. `NANOCHAT_GEMM_LIB` names the
@@ -171,8 +176,6 @@ struct SweepRow {
   // The bytes of one result buffer. Two of them exist: the result and the
   // reference the check reads.
   std::size_t out_bytes = 0;
-  // The elements by which the operand pointers leave the sixteen-byte boundary.
-  int pointer_offset = 0;
   // True for a row of the closed list, which takes a fixed iteration count
   // unless the run states otherwise.
   bool production = false;
@@ -216,12 +219,10 @@ std::size_t Align(std::size_t bytes) {
 }
 
 // The workspace one row needs: both operands, the result, and the reference,
-// each on the boundary, plus the operand offset the row asks for.
+// each on the boundary. Every row states an aligned operand, because the body's
+// judge refuses any other, so no row asks for slack.
 std::size_t RowWorkspaceBytes(const SweepRow& row) {
-  const std::size_t offset =
-      static_cast<std::size_t>(row.pointer_offset) * sizeof(ComputeType);
-  return Align(offset + row.a_bytes) + Align(row.b_bytes) +
-         2 * Align(row.out_bytes);
+  return Align(row.a_bytes) + Align(row.b_bytes) + 2 * Align(row.out_bytes);
 }
 
 std::string ExtentText(const ResolvedGemm& gemm) {
@@ -267,7 +268,6 @@ SweepRow MakeMeasurementRow(int index) {
   row.a_bytes = BenchShapeOperandABytes(shape) * kOperandScale;
   row.b_bytes = BenchShapeOperandBBytes(shape) * kOperandScale;
   row.out_bytes = nanochat::kernels::BenchShapeOutputBytes(shape);
-  row.pointer_offset = shape.pointer_offset;
   row.shape = BenchShapeExtent(shape);
   return row;
 }
@@ -405,10 +405,8 @@ struct RowBuffers {
 RowBuffers Carve(char* base, const SweepRow& row) {
   RowBuffers buffers;
   char* cursor = base;
-  const std::size_t offset =
-      static_cast<std::size_t>(row.pointer_offset) * sizeof(ComputeType);
-  buffers.a = reinterpret_cast<ComputeType*>(cursor + offset);
-  cursor += static_cast<std::ptrdiff_t>(Align(offset + row.a_bytes));
+  buffers.a = reinterpret_cast<ComputeType*>(cursor);
+  cursor += static_cast<std::ptrdiff_t>(Align(row.a_bytes));
   buffers.b = reinterpret_cast<ComputeType*>(cursor);
   cursor += static_cast<std::ptrdiff_t>(Align(row.b_bytes));
   buffers.c = cursor;
@@ -539,7 +537,7 @@ void PrintMeasurement(const std::string& row, const std::string& arm,
 void Usage(const char* program) {
   std::fprintf(stderr,
                "usage: %s [--rows production|measurement|all] [--row NAME] "
-               "[--all|cublas|wgmma|seam] [--arms LIST] "
+               "[--arms cublas,wgmma,seam,all] "
                "[--auto-iters] [--no-flush] [--no-check] [--self-test] "
                "[--iters N] [--rounds N] [--warmup N] [--json] "
                "[--out PATH]\n",
@@ -566,20 +564,9 @@ int main(int argc, char** argv) {
     } else if (arg == "--rows" && i + 1 < argc) {
       options.rows = argv[++i];
     } else if (arg == "--arms" && i + 1 < argc) {
-      // A list, so a sweep can measure cuBLAS beside the warpgroup body. The
-      // single-arm flags below still state one.
+      // The one spelling of the arm list. A run measures the arms it names, in
+      // one session, so a fraction has a denominator from the same card.
       options.arms = argv[++i];
-    } else if (arg == "--cublas") {
-      options.arms = "cublas";
-    } else if (arg == "--wgmma") {
-      options.arms = "wgmma";
-    } else if (arg == "--seam") {
-      // The shipped path: no override, so the seam answers on its own.
-      options.arms = "seam";
-    } else if (arg == "--all" || arg == "--both") {
-      // `--both` is the older spelling of the two-side measurement, and it
-      // still means every arm.
-      options.arms = "all";
     } else if (arg == "--auto-iters") {
       options.auto_iters = true;
     } else if (arg == "--no-flush") {

@@ -29,7 +29,7 @@ namespace kernels {
 
 // One measurement row.
 struct BenchShape {
-  // The report name, in the `family:variant` spelling of section 11.5.
+  // The report name, in the `family:variant` spelling.
   const char* name;
   int m = 0;
   int n = 0;
@@ -39,18 +39,13 @@ struct BenchShape {
   bool transpose_b = false;
   // True when C is stored as fp32, which is the weight-gradient form.
   bool fp32_c = false;
-  // Extra elements in A's leading dimension. A zero states the tight leading
-  // dimension; one states the `lda = k + 1` row, whose stride leaves the
-  // sixteen-byte boundary.
-  int lda_extra = 0;
-  // The offset, in elements, of the operand pointers from their allocation.
-  // One states the row whose pointer leaves the sixteen-byte boundary.
-  int pointer_offset = 0;
-  // What the row measures, in the words of section 11.5.
+  // What the row measures, in one phrase.
   const char* measures;
 };
 
-// The rows of section 11.5, in the order that section lists them.
+// The rows of the family, in the order the list states them. Every row is a
+// call the warpgroup body takes: `bench_shapes_test` states that against the
+// body's own judge, so a row the body would refuse cannot enter this list.
 int BenchShapeCount();
 const BenchShape& BenchShapeAt(int index);
 
@@ -68,8 +63,8 @@ double BenchShapeFlops(const BenchShape& shape);
 // The width of one operand element. The sweep is a bf16 measurement, because
 // `gemm_benchmark` compiles only in a bf16 or fp8 build and the seam's operand
 // is two bytes there. The arithmetic states the width instead of
-// `sizeof(ComputeType)`, so this header, its host test, and the 8 GiB figure of
-// section 11.5 read the same numbers in the default fp32 build.
+// `sizeof(ComputeType)`, so this header, its host test, and the 8 GiB figure
+// read the same numbers in the default fp32 build.
 inline constexpr std::size_t kBenchOperandElementBytes = 2;
 
 // The bytes of A and of B, and the bytes of the two together.

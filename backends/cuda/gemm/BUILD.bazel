@@ -98,6 +98,18 @@ cc_test(
     size = "small",
 )
 
+# The warpgroup judge's gate (docs/kernels.md Part 3 section 4). Precision
+# free and device free, so the six refusal names are checked with no card; a
+# refused call stops the host, so a card run could not check them.
+cc_test(
+    name = "gemm_shape_test",
+    srcs = ["gemm_shape_test.cc"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [":dispatch"],
+    size = "small",
+)
+
 # The measurement rows' gate: the list, its derived arithmetic, the budget skip,
 # the iteration count, and the check's predicate. Host only.
 cc_test(
@@ -171,5 +183,6 @@ test_suite(
         ":bench_shapes_test",
         ":dispatch_test",
         ":gemm_gpu_test",
+        ":gemm_shape_test",
     ],
 )

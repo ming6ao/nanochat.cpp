@@ -1,10 +1,14 @@
 // The measurement rows of the GEMM sweep (docs/kernels.md Part 3 section 6).
 //
-// The 29 rows answer a question about a kernel and not about a model. The five
-// families measure the things a production sample cannot: the launch floor, the
-// work scaling, the aspect ratios, the batch, the ragged extents, and the four
-// operand forms. `align:offset` is the general path, whose pointer leaves the
-// sixteen-byte boundary the warpgroup body's copy engine needs.
+// The 16 rows answer a question about a kernel and not about a model. The four
+// families measure the things a production sample cannot: the work scaling, the
+// aspect ratios, the launch floor, and the three operand forms.
+//
+// **Every row here is a call the warpgroup body takes.** The body's judge
+// states eight conditions, and a row outside them would be timed on cuBLAS
+// alone, so it would answer nothing about this tree. `gemm_shape_test` holds
+// the refusal side of that rule, and the last check of `bench_shapes_test`
+// states that this list holds no refused row.
 //
 // Only the closed list of `dispatch.cc` describes a production shape. These
 // rows characterise the arms and never select one, and they are the record a
@@ -29,70 +33,46 @@ namespace kernels {
 
 namespace {
 
-// The rows, in the order section 11.5 lists them. The work column of that table
-// and `BenchShapeFlops` must agree, and `bench_shapes_test.cc` states the
-// agreement for every row.
+// The rows, in the order the families are read. The work column of
+// `bench_shapes_test.cc` and `BenchShapeFlops` must agree, and that test states
+// the agreement for every row.
 constexpr BenchShape kRows[] = {
-    // The scaling family: one square probe for each decade of work.
-    {"scale:16", 16, 16, 16, 1, false, false, false, 0, 0, "the launch floor"},
-    {"scale:64", 64, 64, 64, 1, false, false, false, 0, 0,
-     "a quarter of one tile"},
-    {"scale:256", 256, 256, 256, 1, false, false, false, 0, 0,
+    // The scaling family: one square probe for each decade of work. The two
+    // probes below one tile are absent, because the body refuses a row count
+    // that is not a whole tile.
+    {"scale:256", 256, 256, 256, 1, false, false, false,
      "below the 128 by 256 tile"},
-    {"scale:1024", 1024, 1024, 1024, 1, false, false, false, 0, 0,
+    {"scale:1024", 1024, 1024, 1024, 1, false, false, false,
      "one partial wave"},
-    {"scale:2048", 2048, 2048, 2048, 1, false, false, false, 0, 0,
-     "one full wave"},
-    {"scale:4096", 4096, 4096, 4096, 1, false, false, false, 0, 0,
-     "four waves"},
-    {"scale:8192", 8192, 8192, 8192, 1, false, false, false, 0, 0,
+    {"scale:2048", 2048, 2048, 2048, 1, false, false, false, "one full wave"},
+    {"scale:4096", 4096, 4096, 4096, 1, false, false, false, "four waves"},
+    {"scale:8192", 8192, 8192, 8192, 1, false, false, false,
      "an operand above the second-level cache"},
-    {"scale:16384", 16384, 16384, 16384, 1, false, false, false, 0, 0,
+    {"scale:16384", 16384, 16384, 16384, 1, false, false, false,
      "a large matrix, 512 MiB an operand"},
-    {"scale:32768", 32768, 32768, 32768, 1, false, false, false, 0, 0,
+    {"scale:32768", 32768, 32768, 32768, 1, false, false, false,
      "the device memory ceiling"},
     // The aspect family: one extent far from the other two.
-    {"aspect:thin-m", 128, 4096, 4096, 1, false, false, false, 0, 0,
+    {"aspect:thin-m", 128, 4096, 4096, 1, false, false, false,
      "too few tiles in M"},
-    {"aspect:thin-n", 4096, 128, 4096, 1, false, false, false, 0, 0,
+    {"aspect:thin-n", 4096, 128, 4096, 1, false, false, false,
      "too few tiles in N"},
-    {"aspect:deep-k", 1024, 1024, 32768, 1, false, false, false, 0, 0,
+    {"aspect:deep-k", 1024, 1024, 32768, 1, false, false, false,
      "a long k loop and few tiles"},
-    {"aspect:thin-k", 4096, 4096, 64, 1, false, false, false, 0, 0,
-     "one k slice"},
-    {"aspect:tall", 16384, 256, 2048, 1, false, false, false, 0, 0,
+    {"aspect:thin-k", 4096, 4096, 64, 1, false, false, false, "one k slice"},
+    {"aspect:tall", 16384, 256, 2048, 1, false, false, false,
      "a decoder-like shape"},
-    // The batch family: one slice repeated.
-    {"batch:1", 512, 512, 512, 1, false, false, false, 0, 0, "one slice"},
-    {"batch:8", 512, 512, 512, 8, false, false, false, 0, 0, "a few slices"},
-    {"batch:40", 512, 512, 512, 40, false, false, false, 0, 0,
-     "the Muon batch"},
-    {"batch:128", 512, 512, 512, 128, false, false, false, 0, 0, "many slices"},
-    {"batch:muon-tall", 4096, 4096, 1024, 4, true, false, false, 0, 0,
-     "the transposed-A Muon form"},
-    {"batch:muon-wide", 1024, 4096, 4096, 4, false, false, false, 0, 0,
-     "the plain Muon and B X forms"},
-    // The ragged family: an extent that is not a multiple of a tile.
-    {"ragged:m", 1000, 1000, 1024, 1, false, false, false, 0, 0,
-     "a partial M tile"},
-    {"ragged:k", 1024, 1024, 1000, 1, false, false, false, 0, 0,
-     "a partial k slice"},
-    {"ragged:lda", 1024, 1024, 1024, 1, false, false, false, 1, 0,
-     "a leading dimension off the tile"},
-    // The form family: the four operand orientations and the fp32 store.
-    {"form:nn", 2048, 2048, 2048, 1, false, false, false, 0, 0,
-     "the first operand form"},
-    {"form:tn", 2048, 2048, 2048, 1, true, false, false, 0, 0,
-     "the second operand form"},
-    {"form:nt", 2048, 2048, 2048, 1, false, true, false, 0, 0,
-     "the third operand form"},
-    {"form:tt", 2048, 2048, 2048, 1, true, true, false, 0, 0,
-     "the fourth operand form"},
-    {"form:fp32-c", 2048, 2048, 2048, 1, false, false, true, 0, 0,
+    // The launch floor: the smallest square the body takes, at one slice.
+    {"batch:1", 512, 512, 512, 1, false, false, false, "one slice"},
+    // The form family: the three operand orientations the build instantiates,
+    // each at the store type it pairs with. A batch axis, a fourth orientation,
+    // a ragged extent, and an off-boundary pointer are absent: the body refuses
+    // every one of them, and `gemm_shape_test` states the refusals.
+    {"form:nn", 2048, 2048, 2048, 1, false, false, false,
+     "the input-gradient form"},
+    {"form:nt", 2048, 2048, 2048, 1, false, true, false, "the forward form"},
+    {"form:fp32-c", 2048, 2048, 2048, 1, true, false, true,
      "the weight-gradient store"},
-    // The alignment row: one element off the boundary.
-    {"align:offset", 1024, 1024, 1024, 1, false, false, false, 0, 1,
-     "the general path"},
 };
 
 constexpr int kRowCount = static_cast<int>(sizeof(kRows) / sizeof(kRows[0]));
@@ -122,7 +102,7 @@ std::size_t OutputElementBytes(bool fp32_c) { return fp32_c ? 4 : 2; }
 int BenchShapeCount() { return kRowCount; }
 
 const BenchShape& BenchShapeAt(int index) {
-  static const BenchShape kEmpty{"", 0, 0, 0, 0, false, false, false, 0, 0, ""};
+  static const BenchShape kEmpty{"", 0, 0, 0, 0, false, false, false, ""};
   if (index < 0 || index >= kRowCount) return kEmpty;
   return kRows[index];
 }
@@ -136,11 +116,8 @@ ResolvedGemm BenchShapeGemm(int index) {
   params.batch_count = shape.batch_count;
   params.transpose_a = shape.transpose_a;
   params.transpose_b = shape.transpose_b;
-  params.lda = TightLda(shape) + shape.lda_extra;
-  params.ldb = TightLdb(shape);
-  // A zero leading dimension of C asks `ResolveGemm` for the tight one, which
-  // is the row major width of the result.
-  params.ldc = 0;
+  // Every leading dimension is left to `ResolveGemm`, which derives the tight
+  // one. A row that stated another would be a row the body refuses.
   return ResolveGemm(params, shape.fp32_c);
 }
 
@@ -154,12 +131,6 @@ std::string BenchShapeExtent(const BenchShape& shape) {
     text += shape.transpose_a ? (shape.transpose_b ? " tt" : " tn") : " nt";
   }
   if (shape.fp32_c) text += " fp32 out";
-  if (shape.lda_extra != 0) {
-    text += " lda+=" + std::to_string(shape.lda_extra);
-  }
-  if (shape.pointer_offset != 0) {
-    text += " offset " + std::to_string(shape.pointer_offset);
-  }
   return text;
 }
 
@@ -169,10 +140,9 @@ double BenchShapeFlops(const BenchShape& shape) {
 }
 
 std::size_t BenchShapeOperandABytes(const BenchShape& shape) {
-  const std::size_t elements =
-      static_cast<std::size_t>(shape.batch_count) *
-      static_cast<std::size_t>(RowsA(shape)) *
-      static_cast<std::size_t>(TightLda(shape) + shape.lda_extra);
+  const std::size_t elements = static_cast<std::size_t>(shape.batch_count) *
+                               static_cast<std::size_t>(RowsA(shape)) *
+                               static_cast<std::size_t>(TightLda(shape));
   return elements * kBenchOperandElementBytes;
 }
 
@@ -199,11 +169,8 @@ std::size_t BenchShapeOutputBytes(const BenchShape& shape) {
 }
 
 std::size_t BenchShapeBytes(const BenchShape& shape) {
-  // The operands, the result, and the reference copy the check reads. The
-  // pointer offset costs one element of slack.
-  return BenchShapeOperandBytes(shape) + 2 * BenchShapeOutputBytes(shape) +
-         2 * static_cast<std::size_t>(shape.pointer_offset) *
-             kBenchOperandElementBytes;
+  // The operands, the result, and the reference copy the check reads.
+  return BenchShapeOperandBytes(shape) + 2 * BenchShapeOutputBytes(shape);
 }
 
 long long BenchShapeTileCount(const BenchShape& shape) {

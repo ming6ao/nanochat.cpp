@@ -22,6 +22,7 @@ record of what it measured is in `docs/kernels.md` Part 3 section 6.
 | `gemm_wgmma.cu`, `gemm_wgmma_launch.h` | The hand warpgroup body, and its two launchers (section 2) |
 | `wgmma_tile.h` | The body's schedule, and every count derived from it |
 | `bench_shapes.{h,cc}` | The measurement rows, and every quantity each row derives |
+| `gemm_shape_test.cc` | The judge's gate: the six refusal names, on the host |
 | `gemm_benchmark.cc` | The sweep over two row families and three arms |
 | `dispatch.{h,cc}`, `gemm_shape.h`, `linear_shape.h` | The resolved call, the closed row list, and the judge |
 | `gemm_gpu_test.cc` | The device gate of the body |
@@ -42,11 +43,36 @@ primitives are `backends/cuda/kernels/hopper_ops.cuh`, which serves the device,
 the emulation, and a host pass from one interface. The translation unit compiles
 in 19 seconds, and it holds no vendor header.
 
-**One schedule.** A block owns 128 rows by 256 columns of C, over a k slice of
-64 and a pipeline of three stages. Two consumer warpgroups own 64 rows each and
-issue the whole 256 columns, and one producer warpgroup issues every copy. The
-window is 148,480 B and the store buffer beside it is 65,536 B, so a block asks
-for 214,016 B of the 232,448 B the part allows: one block holds a multiprocessor.
+**One tile, and two schedules.** A block owns 128 rows by 256 columns of C, over
+a k slice of 64. Two consumer warpgroups own 64 rows each and issue the whole 256
+columns, and one producer warpgroup issues every copy. The schedule follows the
+store placement:
+
+| Call | Stages | Window | Store | Request |
+|---|---:|---:|---|---:|
+| Walk | 3 | 148,480 B | 65,536 B beside it | 215,040 B |
+| Split | 4 | 197,632 B | over the window | 198,656 B |
+
+The part allows 232,448 B, and a request states its window alignment as well, so
+one block holds a multiprocessor either way. Two other schedules for the walk
+were measured and refused, and docs/kernels.md Part 3 section 6.3 states both:
+the depth and the store pair are the only knobs they can trade, and each trade
+costs more than it returns.
+
+**Two modes of the grid, and the counts that select them.** A call is one of
+two, and no table states which: `SplitFor` answers from the tile count, the
+resident blocks, and the contraction axis.
+
+| Mode | Grid | Store | Selects when |
+|---|---|---|---|
+| Direct | 132 blocks, a strided walk over the tiles | C | the tiles leave fewer waves than the card can fill in one |
+| Tile split | one tile a block, the axis split between them | partial planes | the tiles leave the card idle |
+
+A third mode was built and refused: a balanced partition of the flattened (tile,
+slice) space. It reaches 1.52 waves where the walk pays two. It loses more to the
+raster than it gains from the wave, because a contiguous range puts a wave's
+blocks across the whole tile space. The group's panels then leave the cache
+(docs/kernels.md Part 3 section 6.5).
 
 **Three instantiations, and the pass each one serves.**
 
@@ -117,15 +143,16 @@ check itself.
 
 **Four mechanisms bought that reading.** `RasterTile` walks the grid in groups
 of about one wave, so the resident blocks share operand panels through the
-second-level cache. The body states two schedules. A call that walks several
-tiles runs three stages with the store buffer beside the window, because the part
-holds 227 KB and a fourth stage beside a 64 KB store does not fit. A call that
-splits owns one tile a block, so its store lies over the window and it keeps four
-stages. A block walks several tiles, so the fill is paid once a call and a
-tile's last store drains under the next tile's products. And `SplitFor` states
-the split over the contraction axis: a call whose tiles leave the card idle takes
-several blocks a tile, each over a range of the axis, and `WgmmaReduceKernel`
-sums the partial planes in fp32. `NANOCHAT_WGMMA_SPLIT` names the count for a
+second-level cache. The body states two schedules. A walk runs three stages with
+the store buffer beside the window. The part holds 227 KB, so a fourth stage
+beside a 64 KB store does not fit. A call that splits owns one tile a block, so
+its store lies over the window. It keeps four stages.
+
+**The walk and the split.** A block walks several tiles, so the fill is paid once
+a call. A tile's last store drains under the next tile's products. `SplitFor`
+states the split over the contraction axis: a call whose tiles leave the card
+idle takes several blocks a tile, each over a range of the axis. `WgmmaReduceKernel`
+then sums the partial planes in fp32. `NANOCHAT_WGMMA_SPLIT` names the count for a
 measurement or a gate, and the rule states it otherwise.
 
 **The pass a split pays for is a kernel of its own, and its shape matters.**
@@ -139,8 +166,9 @@ the two changes are in
 
 | Gate | Command |
 |---|---|
-| Off device: the body, the block runtime, both stores | `tools/nanochat test //tools/cuda_sim/emu:gemm_wgmma_emu_test` |
-| The row list, the judge, the arm switch, the seam's defaults | `tools/nanochat test //backends/cuda/gemm:dispatch_test` |
+| Off device: the body, the block runtime, both stores, and the tile split | `tools/nanochat test //tools/cuda_sim/emu:gemm_wgmma_emu_test` |
+| The row list, the accept side of the judge, the arm switch, the seam's defaults | `tools/nanochat test //backends/cuda/gemm:dispatch_test` |
+| The six refusal names of the judge | `tools/nanochat test //backends/cuda/gemm:gemm_shape_test` |
 | The measurement rows | `tools/nanochat test //backends/cuda/gemm:bench_shapes_test` |
 | Device: the body against cuBLAS on every contract case | `tools/nanochat test --gpu --config=hopper --config=bf16 //backends/cuda/gemm:gemm_gpu_test` |
 | Rate: the three arms over the closed list | `tools/nanochat bench -- bazel-bin/backends/cuda/gemm/gemm_benchmark` |
