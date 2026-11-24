@@ -1,14 +1,16 @@
 // The measurement rows of the GEMM sweep (docs/kernels.md Part 3 section 6).
 //
-// The 16 rows answer a question about a kernel and not about a model. The four
-// families measure the things a production sample cannot: the work scaling, the
-// aspect ratios, the launch floor, and the three operand forms.
+// The 10 rows answer a question about a kernel and not about a model. The three
+// families measure the things a production sample cannot: the work scaling, two
+// aspect ratios, and the three operand forms.
 //
-// **Every row here is a call the warpgroup body takes.** The body's judge
-// states eight conditions, and a row outside them would be timed on cuBLAS
-// alone, so it would answer nothing about this tree. `gemm_shape_test` holds
-// the refusal side of that rule, and the last check of `bench_shapes_test`
-// states that this list holds no refused row.
+// **Every row here is a call the warpgroup body takes and the class accepts.**
+// The body's judge states eight conditions, and the performance class of
+// `gemm_class.h` refuses a call whose own rate cap is far below the card. A row
+// outside either rule would either be timed on cuBLAS alone or stop the process
+// at the host, so it answers nothing about this tree. `gemm_shape_test` and
+// `gemm_class_test` hold the refusal side, and the last check of
+// `bench_shapes_test` states that this list holds no refused row.
 //
 // Only the closed list of `dispatch.cc` describes a production shape. These
 // rows characterise the arms and never select one, and they are the record a
@@ -37,13 +39,11 @@ namespace {
 // `bench_shapes_test.cc` and `BenchShapeFlops` must agree, and that test states
 // the agreement for every row.
 constexpr BenchShape kRows[] = {
-    // The scaling family: one square probe for each decade of work. The two
-    // probes below one tile are absent, because the body refuses a row count
-    // that is not a whole tile.
-    {"scale:256", 256, 256, 256, 1, false, false, false,
-     "below the 128 by 256 tile"},
-    {"scale:1024", 1024, 1024, 1024, 1, false, false, false,
-     "one partial wave"},
+    // The scaling family: one square probe for each size the class accepts. The
+    // smaller probes are absent, because the class of `gemm_class.h` refuses
+    // them: a 256 or a 1024 cube is launch bound, so the shipped path stops it
+    // at the host instead of timing it, and a row here that the seam refuses
+    // could not be measured at all.
     {"scale:2048", 2048, 2048, 2048, 1, false, false, false, "one full wave"},
     {"scale:4096", 4096, 4096, 4096, 1, false, false, false, "four waves"},
     {"scale:8192", 8192, 8192, 8192, 1, false, false, false,
@@ -52,18 +52,15 @@ constexpr BenchShape kRows[] = {
      "a large matrix, 512 MiB an operand"},
     {"scale:32768", 32768, 32768, 32768, 1, false, false, false,
      "the device memory ceiling"},
-    // The aspect family: one extent far from the other two.
-    {"aspect:thin-m", 128, 4096, 4096, 1, false, false, false,
-     "too few tiles in M"},
-    {"aspect:thin-n", 4096, 128, 4096, 1, false, false, false,
-     "too few tiles in N"},
+    // The aspect family: one extent far from the other two, at the three shapes
+    // the class accepts. A thin `m`, a thin `n`, and a one-slice `k` are
+    // absent:
+    // the first two are launch bound and the third is refused by the pipeline
+    // depth rule, so `gemm_class_test` states their verdicts instead.
     {"aspect:deep-k", 1024, 1024, 32768, 1, false, false, false,
      "a long k loop and few tiles"},
-    {"aspect:thin-k", 4096, 4096, 64, 1, false, false, false, "one k slice"},
     {"aspect:tall", 16384, 256, 2048, 1, false, false, false,
      "a decoder-like shape"},
-    // The launch floor: the smallest square the body takes, at one slice.
-    {"batch:1", 512, 512, 512, 1, false, false, false, "one slice"},
     // The form family: the three operand orientations the build instantiates,
     // each at the store type it pairs with. A batch axis, a fourth orientation,
     // a ragged extent, and an off-boundary pointer are absent: the body refuses

@@ -149,14 +149,51 @@ class Flusher {
 // One arm over one row. The flush runs before every call, inside the window, so
 // the call never reads a warm cache. Its own cost is measured once and removed,
 // which leaves the call's device time.
+//
+// **`FlushPolicy::kOnce` is for a row whose call is cheaper than the flush.** A
+// 256 cube takes five microseconds and a hundred-mebibyte flush takes thirty,
+// so a per-call flush would measure the flush and subtract two large numbers to
+// leave a small one. `kOnce` writes the cache once before the window: the
+// events are recorded on the same stream, so the flush is ordered before the
+// start event and is charged to nothing. The row then states a warm-operand
+// time, which is the honest reading for a shape whose operands already fit in
+// the cache.
+enum class FlushPolicy {
+  kPerCall,
+  kOnce,
+};
+
+// `policy` as a report or a console line spells it.
+inline const char* FlushPolicyName(FlushPolicy policy) {
+  return policy == FlushPolicy::kOnce ? "once" : "per-call";
+}
+
+// The factor by which one flush must exceed a row's roofline time before the
+// row is measured with the flush once. The flush sits inside the event pair and
+// its median is removed, so a flush smaller than the call costs nothing; a
+// flush four times the call means the removal's own error is a quarter of the
+// answer, and the row is then better read warm. The factor is what keeps a
+// shipped row cold: a call of thirty microseconds against a thirty-five
+// microsecond flush is a subtraction, not a measurement of the flush.
+inline constexpr double kFlushDominatesFactor = 4.0;
+
 template <typename Fn>
 Timing TimeWithFlush(WindowTimer* timer, Fn&& call, int iters, int rounds,
-                     int warmup, const Flusher* flusher, double flush_ms) {
+                     int warmup, const Flusher* flusher, double flush_ms,
+                     FlushPolicy policy = FlushPolicy::kPerCall) {
   for (int i = 0; i < warmup; ++i) {
     if (flusher != nullptr) flusher->Flush();
     call();
   }
   kernels::Synchronize();
+  if (policy == FlushPolicy::kOnce) {
+    if (flusher != nullptr) {
+      flusher->Flush();
+      kernels::Synchronize();
+    }
+    // No subtraction: the flush is outside the event pair.
+    return Summarize(timer->Samples([&] { call(); }, rounds, iters), iters);
+  }
   std::vector<double> samples = timer->Samples(
       [&] {
         if (flusher != nullptr) flusher->Flush();
@@ -176,7 +213,12 @@ inline double TimeFlush(WindowTimer* timer, const Flusher& flusher,
   kernels::Synchronize();
   const std::vector<double> samples = timer->Samples(
       [&flusher] { flusher.Flush(); }, rounds, kCalibrationIters);
-  return Summarize(samples, kCalibrationIters).min_ms;
+  // The **median** is returned and not the minimum: the window holds the mean
+  // cost of every flush it contains, so the value removed from a window sample
+  // must be a central estimate. Subtracting the minimum leaves the flush's own
+  // mean-minus-minimum spread in the answer, and on a row whose call is shorter
+  // than its flush that spread is the largest term in the reported time.
+  return Summarize(samples, kCalibrationIters).median_ms;
 }
 
 // The rounds of the one calibration loop, which is a constant because the cost
@@ -203,13 +245,14 @@ class Harness {
   }
 
   // One measurement: `options_.iters` calls in each of `options_.rounds`
-  // windows, after `options_.warmup` calls that are not timed.
+  // windows, after `options_.warmup` calls that are not timed. `policy` decides
+  // whether the flush runs before every call or once before the window.
   template <typename Fn>
-  Timing Time(Fn&& call) {
+  Timing Time(Fn&& call, FlushPolicy policy = FlushPolicy::kPerCall) {
     return TimeWithFlush(&timer_, call, std::max(1, options_.iters),
                          std::max(1, options_.rounds),
                          std::max(0, options_.warmup),
-                         flushing_ ? &flusher_ : nullptr, flush_ms_);
+                         flushing_ ? &flusher_ : nullptr, flush_ms_, policy);
   }
 
   std::size_t flush_bytes() const { return flusher_.bytes(); }

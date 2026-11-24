@@ -41,6 +41,7 @@
 
 #include "backends/cuda/device.h"
 #include "backends/cuda/gemm/dispatch.h"
+#include "backends/cuda/gemm/gemm_class.h"
 #include "backends/cuda/gemm/gemm_wgmma_launch.h"
 
 namespace nanochat {
@@ -361,12 +362,53 @@ bool GemmBatched(const GemmParams& params, const ComputeType* a,
   return true;
 }
 
-// The hand warpgroup tile (docs/kernels.md Part 3 section 4), before every
-// other path. It answers false when the build is not a bf16 one, when the
-// device is not `sm_90a`, when the mode names another arm, or when one of the
-// judge's eight conditions does not hold. A false is the caller's fallback
-// while the body is measured; the section's step 6 is what turns the same
-// answer into the host stop that leaves no fallback at all.
+// The rates the performance class reads (gemm_class.h), from the profile table
+// of the running device. One lookup for the process, because a GEMM call must
+// not pay for a string search on every dispatch.
+const GemmClassBudget& ClassBudget() {
+  static const GemmClassBudget budget = [] {
+    const Caps caps = GetCaps();
+    const std::string name =
+        caps.device_name != nullptr ? caps.device_name : "";
+    return GemmClassBudgetForDevice(name);
+  }();
+  return budget;
+}
+
+// The name of the closed-list row this call is, or an empty string.
+std::string ClassRowName(const ResolvedGemm& gemm) {
+  for (int index = 0; index < GemmRowCount(); ++index) {
+    if (SameShape(GemmRowGemm(index), gemm)) return GemmRowName(index);
+  }
+  return std::string();
+}
+
+// The performance class of the shipped path, applied before the first launch
+// of a call (gemm_class.h). A call the class refuses stops at the host with the
+// one change that clears it: there is no fallback and no override, because a
+// slow setup is unsupported and the caller must change the model or the batch
+// before the work is dispatched.
+//
+// **Two rules stop, and one reports.** The pipeline-depth rule is structural,
+// so it stops on any call of the body's class. The two rate rules rest on a
+// measurement, and `docs/baselines.json` holds one for the closed list and for
+// nothing else, so they stop on a closed-list shape only. A call of another
+// configuration keeps the body and its verdict is reported by
+// `CheckConfigGemmClass` before any run enables the stop.
+void StopIfUnsupported(const ResolvedGemm& gemm) {
+  const GemmClassBudget& budget = ClassBudget();
+  if (!budget.Stated()) return;
+  const GemmClassVerdict verdict = JudgeGemmClass(gemm, budget);
+  if (verdict.Accepted()) return;
+  std::string name = ClassRowName(gemm);
+  const bool measured = !name.empty();
+  if (!measured && verdict.refusal != GemmClassRefusal::kPipelineDepth) return;
+  if (name.empty()) name = "a call of the body's class";
+  std::fprintf(stderr, "%s\n",
+               GemmClassMessage(name.c_str(), gemm, verdict, budget).c_str());
+  std::exit(1);
+}
+
 bool TryGemmWgmma(const GemmParams& params, const ComputeType* a,
                   const ComputeType* b, void* c, cudaDataType_t c_type) {
   if constexpr (!kComputeIsBf16) return false;
@@ -396,8 +438,9 @@ bool TryGemmWgmma(const GemmParams& params, const ComputeType* a,
                         gemm.m % wgmma_tile::kDefault.tile_m == 0 &&
                         gemm.k % wgmma_tile::kAtomK == 0;
   if (!in_class) return false;
-  // A call of the class: the body, or the stop. The launcher judges it and
-  // stops on anything the body cannot take.
+  // A call of the class: the body, or the stop. The performance class runs
+  // before the launch, so a slow setup stops instead of running slowly.
+  StopIfUnsupported(gemm);
   return fp32_c ? LaunchGemmWgmmaToFp32(params, a, b, static_cast<float*>(c))
                 : LaunchGemmWgmma(params, a, b, static_cast<ComputeType*>(c));
 }

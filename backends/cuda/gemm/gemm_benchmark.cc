@@ -116,6 +116,8 @@ using nanochat::BenchRow;
 using nanochat::dev::AddTiming;
 using nanochat::dev::BenchDeviceName;
 using nanochat::dev::Flusher;
+using nanochat::dev::FlushPolicy;
+using nanochat::dev::FlushPolicyName;
 using nanochat::dev::Gflops;
 using nanochat::dev::Summarize;
 using nanochat::dev::TimeFlush;
@@ -155,7 +157,9 @@ struct Options {
   std::string rows = "production";
   // "all", "cublas", "wgmma", or "seam".
   std::string arms = "all";
-  // Takes the iteration count of a measurement row from its work.
+  // Accepted and ignored: the iteration count follows the row's own work for
+  // every row now, so there is nothing left for this switch to select. It stays
+  // in the parser and the usage line because a recorded command names it.
   bool auto_iters = false;
   // Flushes the second-level cache before every timed call.
   bool flush = true;
@@ -568,6 +572,7 @@ int main(int argc, char** argv) {
       // one session, so a fraction has a denominator from the same card.
       options.arms = argv[++i];
     } else if (arg == "--auto-iters") {
+      // Accepted and ignored: the count follows the work for every row.
       options.auto_iters = true;
     } else if (arg == "--no-flush") {
       options.flush = false;
@@ -715,6 +720,10 @@ int main(int argc, char** argv) {
   int measured = 0;
   int skipped = 0;
   int rejected = 0;
+  // Rows whose call is cheaper than one flush, so the flush ran once before the
+  // window and the row states a warm-operand time.
+  int flush_once_rows = 0;
+  std::string flush_once_names;
 
   // The self test proves the check, and no arm runs when it fails.
   if (options.self_test) {
@@ -837,19 +846,42 @@ int main(int argc, char** argv) {
       }
     };
 
-    // A measurement row takes its iteration count from its own work, so a small
-    // row runs to the ceiling and a large row to the floor.
-    const int row_iters =
-        (options.auto_iters || !row.production)
-            ? BenchIterationsFor(row.flops, report.peak_flops())
-            : options.bench.iters;
-    const int iters = std::max(1, row_iters);
+    // **The iteration count follows the work, for every row.** One round must
+    // hold at least fifty milliseconds of ideal work, so a small row runs many
+    // calls and a large row few. A fixed count of three let the pipeline fill
+    // of the first call be charged to all three, which is a three percent bias
+    // on the short rows (`docs/kernels.md` Part 3 section 6.3).
+    const int iters =
+        std::max(1, BenchIterationsFor(row.flops, report.peak_flops()));
+
+    // **The flush policy of this row.** A row whose call is cheaper than one
+    // flush would otherwise report a difference of two larger numbers, so it
+    // flushes once before the window and states a warm-operand time. The
+    // operands of such a row fit in the second-level cache, so the flush was
+    // measuring the memset and not the multiply.
+    const double ideal_ms =
+        report.peak_flops() > 0.0 ? row.flops / report.peak_flops() * 1e3 : 0.0;
+    const FlushPolicy policy =
+        (options.flush && ideal_ms > 0.0 &&
+         ideal_ms * nanochat::dev::kFlushDominatesFactor < flush_ms)
+            ? FlushPolicy::kOnce
+            : FlushPolicy::kPerCall;
+    if (policy == FlushPolicy::kOnce) {
+      ++flush_once_rows;
+      if (!flush_once_names.empty()) flush_once_names += ";";
+      flush_once_names += row.name;
+    }
+
+    // The flush policy of the row, which is part of the reading: a row measured
+    // with the flush once states a warm-operand time.
+    std::fprintf(stderr, "gemm benchmark: %-24s flush %-8s iters %4d\n",
+                 row.name.c_str(), FlushPolicyName(policy), iters);
 
     auto measure = [&](const char* arm) {
       return TimeWithFlush(
           &timer, [&] { call_arm(arm); }, iters,
           std::max(1, options.bench.rounds), std::max(0, options.bench.warmup),
-          options.flush ? &flusher : nullptr, flush_ms);
+          options.flush ? &flusher : nullptr, flush_ms, policy);
     };
 
     bool have_reference = false;
@@ -955,6 +987,13 @@ int main(int argc, char** argv) {
   }
   if (rejected > 0) {
     report.SetExtraInt("rejected_arms", static_cast<long long>(rejected));
+  }
+  // The flush policy of a row is part of its measurement: `once` states a
+  // warm-operand time for a row whose call is cheaper than one flush.
+  if (flush_once_rows > 0) {
+    report.SetExtraInt("flush_once_rows",
+                       static_cast<long long>(flush_once_rows));
+    report.SetExtraText("flush_once_rows_named", flush_once_names);
   }
   // The rate gate compares each arm's fraction with the cuBLAS row of the same
   // shape, and the fractions are on standard error beside the timings.

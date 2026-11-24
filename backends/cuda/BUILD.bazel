@@ -128,6 +128,7 @@ cuda_library(
     deps = [
         ":device",
         "//backends/cuda/gemm:dispatch",
+        "//backends/cuda/gemm:gemm_class",
         "//backends/cuda/gemm:gemm_wgmma",
         "//include/nanochat:nanochat",
         # `cublas` brings both libcublas and libcublasLt.

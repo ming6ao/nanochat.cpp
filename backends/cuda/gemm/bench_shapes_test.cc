@@ -70,14 +70,11 @@ struct RowWork {
 };
 
 constexpr RowWork kExpected[] = {
-    {"scale:256", 3.35e7},     {"scale:1024", 2.15e9},
-    {"scale:2048", 1.72e10},   {"scale:4096", 1.37e11},
-    {"scale:8192", 1.10e12},   {"scale:16384", 8.80e12},
-    {"scale:32768", 7.04e13},  {"aspect:thin-m", 4.30e9},
-    {"aspect:thin-n", 4.30e9}, {"aspect:deep-k", 6.87e10},
-    {"aspect:thin-k", 2.15e9}, {"aspect:tall", 1.72e10},
-    {"batch:1", 2.68e8},       {"form:nn", 1.72e10},
-    {"form:nt", 1.72e10},      {"form:fp32-c", 1.72e10},
+    {"scale:2048", 1.72e10},  {"scale:4096", 1.37e11},
+    {"scale:8192", 1.10e12},  {"scale:16384", 8.80e12},
+    {"scale:32768", 7.04e13}, {"aspect:deep-k", 6.87e10},
+    {"aspect:tall", 1.72e10}, {"form:nn", 1.72e10},
+    {"form:nt", 1.72e10},     {"form:fp32-c", 1.72e10},
 };
 
 constexpr int kExpectedCount =
@@ -117,7 +114,7 @@ void CheckList() {
     Check(std::string(BenchShapeAt(index).name) == kExpected[index].name,
           "row " + std::to_string(index) + " is " + kExpected[index].name);
   }
-  // The four families, in the order the list states them.
+  // The three families, in the order the list states them.
   std::vector<std::string> families;
   for (int index = 0; index < BenchShapeCount(); ++index) {
     const std::string family = FamilyOf(BenchShapeAt(index).name);
@@ -125,8 +122,8 @@ void CheckList() {
       families.push_back(family);
     }
   }
-  const std::vector<std::string> want = {"scale", "aspect", "batch", "form"};
-  Check(families == want, "the four families are in the list's order");
+  const std::vector<std::string> want = {"scale", "aspect", "form"};
+  Check(families == want, "the three families are in the list's order");
 }
 
 void CheckWork() {
@@ -139,8 +136,8 @@ void CheckWork() {
   }
   // The derived count is exactly the definition, at one row that states both
   // factors plainly.
-  const BenchShape& square = BenchShapeAt(Index("scale:1024"));
-  Check(BenchShapeFlops(square) == 2.0 * 1024.0 * 1024.0 * 1024.0,
+  const BenchShape& square = BenchShapeAt(Index("scale:2048"));
+  Check(BenchShapeFlops(square) == 2.0 * 2048.0 * 2048.0 * 2048.0,
         "the operation count is two for each element of the product");
 }
 

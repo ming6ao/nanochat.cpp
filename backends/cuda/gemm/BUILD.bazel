@@ -82,6 +82,40 @@ cc_library(
     ],
 )
 
+# The performance class of a call: the rule that refuses a shape whose own rate
+# cap is far below the card (docs/kernels.md Part 3 section 6). Host only and
+# pure: the budget is three numbers, so `gemm_class_test` states every rule with
+# no card. `//src:device_profile` is the same leaf the CPU backend and the CUDA
+# `:device` target link, so the profile lookup and this rule read one table.
+cc_library(
+    name = "gemm_class",
+    srcs = ["gemm_class.cc"],
+    hdrs = ["gemm_class.h"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        ":dispatch",
+        "//include/nanochat:nanochat",
+        "//src:device_profile",
+    ],
+)
+
+# The class rule's gate: the probes it refuses, the probes it keeps, the
+# margin every shipped row has, and the profiles it reports. Host only.
+cc_test(
+    name = "gemm_class_test",
+    srcs = ["gemm_class_test.cc"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        ":bench_shapes",
+        ":dispatch",
+        ":gemm_class",
+        "//include/nanochat:nanochat",
+    ],
+    size = "small",
+)
+
 # The row list's gate: the list matches the shapes `muon.cu` issues and the
 # Linear calls `src/ops.cc` issues, and it re-checks the seam's default rules
 # and the warpgroup judge, which has no other gate off a card.
@@ -92,6 +126,7 @@ cc_test(
     defines = precision_defines(),
     deps = [
         ":dispatch",
+        ":gemm_class",
         "//backends/cuda/kernels:muon_gemm_shape",
         "//include/nanochat:nanochat",
     ],
@@ -168,6 +203,7 @@ cuda_binary(
     deps = [
         ":bench_shapes",
         ":dispatch",
+        ":gemm_class",
         "//backends/cuda:gemm",
         "//backends/cuda/kernels/testing:bench_utils",
         "//include/nanochat:nanochat",
@@ -182,6 +218,7 @@ test_suite(
     tests = [
         ":bench_shapes_test",
         ":dispatch_test",
+        ":gemm_class_test",
         ":gemm_gpu_test",
         ":gemm_shape_test",
     ],

@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "backends/cuda/gemm/dispatch.h"
+#include "backends/cuda/gemm/gemm_class.h"
 #include "backends/cuda/gemm/gemm_shape.h"
 #include "backends/cuda/gemm/linear_shape.h"
 #include "backends/cuda/kernels/muon_gemm_shape.h"
@@ -29,6 +30,9 @@
 namespace {
 
 using nanochat::GemmParams;
+using nanochat::kernels::CheckClosedListGemmClass;
+using nanochat::kernels::GemmClassBudget;
+using nanochat::kernels::GemmClassReport;
 using nanochat::kernels::GemmRowCount;
 using nanochat::kernels::GemmRowGemm;
 using nanochat::kernels::GemmRowName;
@@ -338,6 +342,23 @@ void CheckTheBodyServesEveryLinearRow() {
   }
 }
 
+// The class accepts every shipped row of the body's class. The seam stops a
+// call the class refuses, so this is the assertion that a stop cannot fire on a
+// shape the model issues: a rule change that tightened a bound past these rows
+// would end a training run at its first step.
+void CheckTheClassAcceptsEveryShippedRow() {
+  const char* kCase = "the class accepts every shipped row";
+  // The rates of the device the GEMM baseline was measured on: 989 TFLOP/s of
+  // dense bf16, 3.35 TB/s of memory, and a 3 us launch.
+  GemmClassBudget budget;
+  budget.peak_flops = 989e12;
+  budget.bandwidth_bytes_per_second = 3.35e12;
+  budget.launch_us = 3.0;
+  const GemmClassReport report = CheckClosedListGemmClass(budget);
+  Expect(report.ok, "no closed-list row is refused", kCase);
+  Expect(report.judged == GemmRowCount(), "every row is judged", kCase);
+}
+
 }  // namespace
 
 int main() {
@@ -345,6 +366,7 @@ int main() {
   CheckTableMatchesTheCallSites();
   CheckTableMatchesTheLinearCalls();
   CheckTheBodyServesEveryLinearRow();
+  CheckTheClassAcceptsEveryShippedRow();
   CheckModeNames();
   CheckModeFromEnv();
   CheckResolve();
