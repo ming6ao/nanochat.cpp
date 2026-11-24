@@ -391,6 +391,15 @@ int main() {
         // The input gradient: `A` m by k, `B` k by n, bf16 C.
         {"wgmma dgrad 128x256x128", 128, 256, 128, 1, false, false, 1.0f, 0.0f,
          false, -1},
+        // A grid of more than one row. Every other case here holds one tile
+        // row, so the raster's row count, the padding it can add, and a group
+        // wider than one tile were the parts no case reached.
+        {"wgmma two rows forward 512x512x256", 512, 512, 256, 1, false, true,
+         1.0f, 0.0f, false, -1},
+        // The same grid at a split, so a second grid axis rides beside the rows
+        // and every block of a row reads one range of the contraction axis.
+        {"wgmma two rows forward split 512x512x512", 512, 512, 512, 1, false,
+         true, 0.5f, 0.25f, false, -1},
     };
     RunCases<ComputeType, WgmmaRunner>(kWgmma,
                                        sizeof(kWgmma) / sizeof(kWgmma[0]));
@@ -406,6 +415,10 @@ int main() {
         {"wgmma wgrad split 6 128x256x384", 128, 256, 384, 1, true, false, 1.0f,
          1.0f, true, -1},
         {"wgmma wgrad split ragged 128x256x448", 128, 256, 448, 1, true, false,
+         1.0f, 1.0f, true, -1},
+        // The weight gradient at two tile rows, where the fp32 store leaves
+        // from a grid the raster pads and groups.
+        {"wgmma two rows wgrad 256x512x256", 256, 512, 256, 1, true, false,
          1.0f, 1.0f, true, -1},
     };
     RunCases<float, WgmmaRunner>(kWgmmaWgrad,

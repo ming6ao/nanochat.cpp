@@ -1139,12 +1139,22 @@ reference, `cutlass` for a vendor candidate, and `hand` for the `mma.sync` tile.
 A gate states its reference with `cublas`, because a gate that asked the seam
 for a reference would be asking the body to check itself.
 
-**Three mechanisms bought that reading.** `RasterTile` walks the grid in groups
+**Four mechanisms bought that reading.** `RasterTile` walks the grid in groups
 of about one wave, so the resident blocks share operand panels through the
-second-level cache. The pipeline is four stages deep, and the store buffer lies
-over the window because the epilogue runs after the k loop; the overlay costs one
-consumer barrier at the end of the loop. And `SplitFor` states the split over the
-contraction axis: a call whose tiles leave the card idle takes several blocks a
-tile, each over a range of the axis, and `WgmmaReduceKernel` sums the partial
-planes in fp32. `NANOCHAT_WGMMA_SPLIT` names the count for a measurement or a
-gate, and the rule states it otherwise.
+second-level cache. The body states two schedules. A call that walks several
+tiles runs three stages with the store buffer beside the window, because the part
+holds 227 KB and a fourth stage beside a 64 KB store does not fit. A call that
+splits owns one tile a block, so its store lies over the window and it keeps four
+stages. A block walks several tiles, so the fill is paid once a call and a
+tile's last store drains under the next tile's products. And `SplitFor` states
+the split over the contraction axis: a call whose tiles leave the card idle takes
+several blocks a tile, each over a range of the axis, and `WgmmaReduceKernel`
+sums the partial planes in fp32. `NANOCHAT_WGMMA_SPLIT` names the count for a
+measurement or a gate, and the rule states it otherwise.
+
+**The pass a split pays for is a kernel of its own, and its shape matters.**
+Sixteen blocks a tile and one sixteen-byte request a lane read the pass at 3.27
+and 2.60 TB/s on the two rows that split. Four blocks a tile and a scalar a lane
+read it at 593 GB/s, which held 41 percent of `linear:wgrad:kv`. The trace and
+the two changes are in [../../docs/kernels.md](../../docs/kernels.md) section
+12.2, and `gemm_profile` is the card job that measured them.

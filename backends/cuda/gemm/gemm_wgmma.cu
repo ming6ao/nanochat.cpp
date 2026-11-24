@@ -20,6 +20,9 @@
 //   6. **The bulk store.** The accumulator leaves through the shared store
 //      buffer beside the window, one tiled store a panel, so a lane writes no
 //      scattered sixteen-bit element.
+//   7. **The walk.** A block owns several tiles and loops over them, so the
+//      pipeline is filled once a call instead of once a tile, and a tile's last
+//      store drains under the next tile's products.
 //
 // **One body, three instantiations.** A form states which axis of each operand
 // is the contiguous one. The forward takes a k-contiguous pair, the input
@@ -80,19 +83,46 @@ using wt::kWarpgroupThreads;
 constexpr int kThreads = wt::Threads(kDefault);
 constexpr int kConsumers = wt::Warpgroups(kDefault);
 constexpr int kAccumulators = wt::kAccumulatorSlots;
+constexpr int kStoreRegionBytes = wt::kStoreRegionBytes;
 constexpr int kSlicesAtoms = kDefault.k_slice / kAtomK;
-constexpr int kStages = kDefault.stages;
+//: The schedule of one instantiation. A split call owns one tile a block, so it
+//: spends its shared memory on a fourth stage and not on a larger store.
+template <bool kSplit>
+constexpr wt::Schedule ScheduleFor() {
+  return kSplit ? wt::kSplit : wt::kDefault;
+}
+
+template <bool kSplit>
+constexpr int StagesFor() {
+  return ScheduleFor<kSplit>().stages;
+}
+
+template <bool kSplit>
+constexpr int WindowBytesFor() {
+  return wt::WindowBytes(ScheduleFor<kSplit>());
+}
+
+//: The dynamic shared memory one launch asks for, alignment included.
+template <bool kSplit>
+constexpr int RequestBytesFor() {
+  return wt::TotalSharedBytes(ScheduleFor<kSplit>(), kSplit) + wt::kWindowAlign;
+}
+
+//: The largest request of the two, which is what the opt-in limit states once
+//: for each kernel: the walk's window plus its own store buffer.
+constexpr int kWalkRequestBytes = RequestBytesFor<false>();
+constexpr int kSplitRequestBytes = RequestBytesFor<true>();
+constexpr int kMaxRequestBytes = kWalkRequestBytes > kSplitRequestBytes
+                                     ? kWalkRequestBytes
+                                     : kSplitRequestBytes;
 
 constexpr int kABytes = wt::ABytes(kDefault);
 constexpr int kBBytes = wt::BBytes(kDefault);
 constexpr int kStageBytes = wt::StageBytes(kDefault);
-constexpr int kWindowBytes = wt::WindowBytes(kDefault);
-constexpr int kTotalSharedBytes = wt::TotalSharedBytes(kDefault);
-constexpr int kStoreRegionBytes = wt::kStoreRegionBytes;
 
 //: The kernels one build states: the forward, the input gradient, and the
-//: weight gradient.
-constexpr int kInstantiations = 3;
+//: weight gradient, each in its walk form and its split form.
+constexpr int kInstantiations = 6;
 
 //: The boundary the copy engine writes on, and the boundary every staged atom
 //: is read from.
@@ -124,16 +154,34 @@ constexpr int kTileElements = kDefault.tile_m * kDefault.tile_n;
 
 //: The blocks one tile's reduction takes. A pass with one block a tile has the
 //: same problem the split answers: a grid of twenty-five blocks leaves the card
-//: idle. Four blocks a tile turn a hundred and twenty-eight rows into four
-//: ranges of thirty-two.
-constexpr int kReduceBlocks = 4;
+//: idle. Sixteen blocks a tile turn a hundred and twenty-eight rows into
+//: sixteen ranges of eight.
+//:
+//: **The count is a measurement.** Four blocks a tile left six warps on a
+//: multiprocessor, and the pass read 593 GB/s, which is 0.18 of the memory peak
+//: (docs/kernels.md section 12.2). The Nsight Systems trace of the two split
+//: rows put that pass at 41 and 25 percent of the call, so the pass was latency
+//: bound and not byte bound, and the count and the width of one request are the
+//: fix.
+constexpr int kReduceBlocks = 16;
 
-//: The consumer threads of one block, which is the width of the one barrier
-//: that orders the two consumer warpgroups.
+//: The columns one reduction thread reads at once. Four floats are one
+//: sixteen-byte request, which is the widest a lane issues.
+constexpr int kReduceVector = 4;
+
+static_assert(kDefault.tile_m % kReduceBlocks == 0,
+              "the reduction blocks divide the tile's rows");
+static_assert(kDefault.tile_n % kReduceVector == 0,
+              "the tile's columns divide the reduction vector");
+
+//: The consumer threads of one block, which is the width of the barrier that
+//: orders the two consumer warpgroups.
 constexpr int kConsumerThreads = kConsumers * kWarpgroupThreads;
 
-//: The named barrier each consumer warpgroup states around its own store. The
-//: one after the k loop is `kStoreSyncBarrier`, which spans both of them.
+//: The named barrier each consumer warpgroup states around its own store, and
+//: the one that spans both. A split's store lies over the window, so its two
+//: consumers must both be past their last product before either writes there. A
+//: walk's two regions are distinct and need no such barrier.
 constexpr int kStoreBarrierBase = 1;
 constexpr int kStoreSyncBarrier = kStoreBarrierBase + kConsumers;
 
@@ -334,11 +382,37 @@ __device__ __forceinline__ void RasterTile(int index, int grid_m, int grid_n,
 
 // --- The kernel -------------------------------------------------------------
 
-//: One block: `kDefault.tile_m` rows by `kDefault.tile_n` columns of C, over
-//: the whole contraction axis. The producer warpgroup stages every slice and
-//: the two consumer warpgroups issue every product; the epilogue stages the
+//: The tile one position of a block's walk owns, and whether the padded grid
+//: holds it.
+struct WalkTile {
+  int m_tile;
+  int n_tile;
+  bool live;
+};
+
+//: The tile at one position of the walk. The grouped order pads its grid, so a
+//: position can land on the padding and hold no tile.
+__device__ __forceinline__ WalkTile WalkAt(int index, int grid_m, int grid_n,
+                                           int group_m, int group_n) {
+  WalkTile tile{0, 0, false};
+  RasterTile(index, grid_m, grid_n, group_m, group_n, &tile.m_tile,
+             &tile.n_tile);
+  tile.live = tile.m_tile < grid_m && tile.n_tile < grid_n;
+  return tile;
+}
+
+//: One block: `kDefault.tile_m` rows by `kDefault.tile_n` columns of C, and the
+//: tiles the launch hands it. The producer warpgroup stages every slice and the
+//: two consumer warpgroups issue every product; the epilogue stages the
 //: accumulator through the store buffer and leaves with one tiled store a
 //: panel.
+//:
+//: **The walk is a loop, and the store buffer is beside the window.** A block
+//: that owns several tiles keeps its pipeline across a tile boundary: the
+//: producer refills the stages the epilogue's products freed, so the next
+//: tile's first product waits for no copy. The pipeline fill is then paid once
+//: a call and not once a tile, which is what a row of ten or twenty slices
+//: needed (docs/kernels.md section 12.2).
 template <OperandForm kForm, typename COut, bool kPartial>
 __global__ void __launch_bounds__(kThreads, 1)
     GemmWgmmaKernel(const __grid_constant__ CUtensorMap map_a,
@@ -347,17 +421,20 @@ __global__ void __launch_bounds__(kThreads, 1)
                     COut* __restrict__ c, int m, int n, int k, int grid_n,
                     int group_m, int group_n, int slices_per_split, float alpha,
                     float beta, int ldc) {
+  //: This instantiation's schedule: a split call walks one tile a block, so it
+  //: takes the fourth stage and lays its store over the window.
+  constexpr int kStages = StagesFor<kPartial>();
   extern __shared__ char raw[];
   char* window = WindowBase(raw);
   char* stage_a = window;
   char* stage_b = window + kStages * kABytes;
   std::uint64_t* ready =
-      reinterpret_cast<std::uint64_t*>(window + kWindowBytes);
+      reinterpret_cast<std::uint64_t*>(window + WindowBytesFor<kPartial>());
   std::uint64_t* free = ready + kStages;
-  // The store buffer lies over the window's first stage and a half, which the
-  // epilogue runs after: the k loop is done, every copy has landed, and the
-  // accumulator holds the answer.
-  char* store = window;
+  // A split call's producer has issued every slice before the epilogue starts,
+  // so the store lies over the window. A walk call's producer refills a stage
+  // during the epilogue, so the store is its own bytes, beside the window.
+  char* store = window + (kPartial ? 0 : wt::SharedBytes(wt::kDefault));
 
   constexpr bool kAMn = AMnMajor(kForm);
   constexpr bool kBMn = BMnMajor(kForm);
@@ -375,15 +452,12 @@ __global__ void __launch_bounds__(kThreads, 1)
   const int warpgroup = thread / kWarpgroupThreads;
   const int lane = thread % kWarpgroupThreads;
 
-  // The block's own tile, in the grouped order the launch states.
+  // The walk: every position of the padded grid this block owns, in the grouped
+  // order the launch states.
   const int grid_m = (m + kDefault.tile_m - 1) / kDefault.tile_m;
-  int m_tile = 0;
-  int n_tile = 0;
-  RasterTile(static_cast<int>(blockIdx.x), grid_m, grid_n, group_m, group_n,
-             &m_tile, &n_tile);
-  if (m_tile >= grid_m || n_tile >= grid_n) return;
-  const int m0 = m_tile * kDefault.tile_m;
-  const int n0 = n_tile * kDefault.tile_n;
+  const int padded_m = (grid_m + group_m - 1) / group_m * group_m;
+  const int walk_end = padded_m * grid_n;
+  const int walk_step = static_cast<int>(gridDim.x);
   const int slices = (k + kDefault.k_slice - 1) / kDefault.k_slice;
 
   // The block's range of the contraction axis. A split of one holds all of it,
@@ -392,9 +466,6 @@ __global__ void __launch_bounds__(kThreads, 1)
   int end_slice = first_slice + slices_per_split;
   if (end_slice > slices) end_slice = slices;
   const int local_slices = end_slice - first_slice;
-  // The tile's own plane in the workspace, in the order the reduction pass
-  // reads it.
-  const int tile_index = n_tile * grid_m + m_tile;
 
   // The handoff. One arrival completes a stage's transfer count, and one
   // arrival from each consumer warpgroup completes the consumer side.
@@ -414,40 +485,52 @@ __global__ void __launch_bounds__(kThreads, 1)
   if (warpgroup == kConsumers) {
     hop::RegistersGive<wt::kProducerRegisters>();
     if (thread == kConsumers * kWarpgroupThreads) {
-      for (int local = 0; local < local_slices; ++local) {
-        const int stage = local % kStages;
-        const int phase = (local / kStages) & 1;
-        if (local >= kStages) {
-          hop::BarrierWait(&free[stage], phase ^ 1);
-        }
-        const int k0 = (first_slice + local) * kDefault.k_slice;
-        char* a = stage_a + stage * kABytes;
-        char* b = stage_b + stage * kBBytes;
-        hop::BarrierExpectTx(&ready[stage], kStageBytes);
-        if constexpr (kAMn) {
-          // The mn-major form stages the block's rows in panels of sixty-four,
-          // one box a panel, so the map's axes are the output axis and then the
-          // contraction axis.
-          for (int panel = 0; panel < kAPanels; ++panel) {
-            const int coordinates[2] = {m0 + panel * 64, k0};
-            hop::TmaLoad<2>(a + panel * kMnPanelBytes, map_a, coordinates,
-                            &ready[stage]);
+      // One counter over the whole walk, so a stage's phase runs across the
+      // tile boundary instead of restarting at it.
+      int slice = 0;
+      for (int index = static_cast<int>(blockIdx.x); index < walk_end;
+           index += walk_step) {
+        const WalkTile tile = WalkAt(index, grid_m, grid_n, group_m, group_n);
+        if (!tile.live) continue;
+        const int m0 = tile.m_tile * kDefault.tile_m;
+        const int n0 = tile.n_tile * kDefault.tile_n;
+        for (int local = 0; local < local_slices; ++local) {
+          const int stage = slice % kStages;
+          const int phase = (slice / kStages) & 1;
+          if (slice >= kStages) {
+            hop::BarrierWait(&free[stage], phase ^ 1);
           }
-        } else {
-          // The k-major form stages the block's rows as one box: the whole tile
-          // is contiguous because the map's inner axis is the contraction axis.
-          const int coordinates[2] = {k0, m0};
-          hop::TmaLoad<2>(a, map_a, coordinates, &ready[stage]);
-        }
-        if constexpr (kBMn) {
-          for (int panel = 0; panel < kBPanels; ++panel) {
-            const int coordinates[2] = {n0 + panel * 64, k0};
-            hop::TmaLoad<2>(b + panel * kMnPanelBytes, map_b, coordinates,
-                            &ready[stage]);
+          const int k0 = (first_slice + local) * kDefault.k_slice;
+          char* a = stage_a + stage * kABytes;
+          char* b = stage_b + stage * kBBytes;
+          hop::BarrierExpectTx(&ready[stage], kStageBytes);
+          if constexpr (kAMn) {
+            // The mn-major form stages the block's rows in panels of
+            // sixty-four, one box a panel, so the map's axes are the output
+            // axis and then the contraction axis.
+            for (int panel = 0; panel < kAPanels; ++panel) {
+              const int coordinates[2] = {m0 + panel * 64, k0};
+              hop::TmaLoad<2>(a + panel * kMnPanelBytes, map_a, coordinates,
+                              &ready[stage]);
+            }
+          } else {
+            // The k-major form stages the block's rows as one box: the whole
+            // tile is contiguous because the map's inner axis is the
+            // contraction axis.
+            const int coordinates[2] = {k0, m0};
+            hop::TmaLoad<2>(a, map_a, coordinates, &ready[stage]);
           }
-        } else {
-          const int coordinates[2] = {k0, n0};
-          hop::TmaLoad<2>(b, map_b, coordinates, &ready[stage]);
+          if constexpr (kBMn) {
+            for (int panel = 0; panel < kBPanels; ++panel) {
+              const int coordinates[2] = {n0 + panel * 64, k0};
+              hop::TmaLoad<2>(b + panel * kMnPanelBytes, map_b, coordinates,
+                              &ready[stage]);
+            }
+          } else {
+            const int coordinates[2] = {k0, n0};
+            hop::TmaLoad<2>(b, map_b, coordinates, &ready[stage]);
+          }
+          ++slice;
         }
       }
     }
@@ -462,116 +545,163 @@ __global__ void __launch_bounds__(kThreads, 1)
 #pragma unroll
   for (int i = 0; i < kAccumulators; ++i) acc[i] = 0.0f;
 
-  for (int local = 0; local < local_slices; ++local) {
-    const int stage = local % kStages;
-    hop::BarrierWait(&ready[stage], (local / kStages) & 1);
-
-    const char* a_panel = stage_a + stage * kABytes + consumer * kAPanelBytes;
-    const char* b_panel = stage_b + stage * kBBytes;
-#pragma unroll
-    for (int atom = 0; atom < kSlicesAtoms; ++atom) {
-      const char* a = a_panel + atom * (kAMn ? kAtomStepMn : kAtomStepK);
-      const char* b = b_panel + atom * (kBMn ? kAtomStepMn : kAtomStepK);
-      hop::ScoreAtom<kAtomN, kAMajor, kBMajor>(PanelDescriptor(a, kAMn),
-                                               PanelDescriptor(b, kBMn), acc,
-                                               local > 0 || atom > 0);
-    }
-    hop::Commit();
-    // One product group stays in flight, so the instruction of one slice
-    // overlaps the handoff of the one before it. A stage is free once its
-    // products are complete, and the producer refills it three slices later.
-    if (local > 0) {
-      hop::Wait<1>();
-      if (lane == 0) hop::BarrierArrive(&free[(local - 1) % kStages]);
-    }
-  }
-  hop::Wait<0>();
-  if (lane == 0 && local_slices > 0) {
-    hop::BarrierArrive(&free[(local_slices - 1) % kStages]);
-  }
-  // The epilogue writes over the window's first stages, so every consumer must
-  // be past its last product before the first store writes there. One barrier
-  // over the consumer warpgroups is what orders the two.
-  hop::NamedBarrier<kConsumerThreads>(kStoreSyncBarrier);
-
-  // --- The epilogue ---------------------------------------------------------
-  //
-  // A lane's accumulator states sixty-four slots of `m64n256`, and two slots
-  // that neighbour each other along n are four bytes at bf16 and eight at fp32,
-  // so a store taken straight from the lane map asks for a transaction a pair.
-  // The store buffer puts the run of columns back together in the swizzled
-  // panel form, and one copy engine store then moves a panel.
   constexpr int kRows = StoreRows<StoreType>();
   constexpr int kPanels = StorePanels<StoreType>();
   constexpr int kPasses = StorePasses<StoreType>();
   constexpr int kColumns = StoreColumns<StoreType>();
   char* region = store + consumer * kStoreRegionBytes;
-  // A split stores its partial tile to the workspace, one plane for each split,
-  // and the reduction pass applies `alpha` and `beta` there. So the store's
-  // coordinates are the tile's own and its rows start at the tile's plane.
-  const int store_column_base = kPartial ? 0 : n0;
-  const int store_row_base = kPartial
-                                 ? (tile_index * static_cast<int>(gridDim.y) +
-                                    static_cast<int>(blockIdx.y)) *
-                                       kDefault.tile_m
-                                 : m0;
-  const int region_row = store_row_base + consumer * kAtomM;
+  //: True while the copy engine may still be reading this region. The wait for
+  //: a tile's last store is deferred to the next tile's epilogue, so the k loop
+  //: of that tile covers it: the drain is a store's visibility latency and it
+  //: does not belong on the critical path of a block that owns several tiles.
+  bool store_pending = false;
 
-  //: The lane map is read with a compile-time slot index, because a register
-  //: array indexed by a loop variable leaves the register file (section 11.2
-  //: records the same defect in the vendor mainloop).
+  // The slice counter runs over the whole walk, because a stage's phase must
+  // continue across a tile boundary. `pending` is the one slice whose products
+  // have committed and whose stage is not yet free: exactly one arrival frees a
+  // stage, and the count is the same whether a tile holds one slice or twenty.
+  int slice = 0;
+  int pending = -1;
+  for (int index = static_cast<int>(blockIdx.x); index < walk_end;
+       index += walk_step) {
+    const WalkTile tile = WalkAt(index, grid_m, grid_n, group_m, group_n);
+    if (!tile.live) continue;
+    const int m0 = tile.m_tile * kDefault.tile_m;
+    const int n0 = tile.n_tile * kDefault.tile_n;
+
+    for (int local = 0; local < local_slices; ++local) {
+      const int stage = slice % kStages;
+      hop::BarrierWait(&ready[stage], (slice / kStages) & 1);
+
+      const char* a_panel = stage_a + stage * kABytes + consumer * kAPanelBytes;
+      const char* b_panel = stage_b + stage * kBBytes;
 #pragma unroll
-  for (int pass = 0; pass < kPasses; ++pass) {
-    const int pass_row = pass * kRows;
+      for (int atom = 0; atom < kSlicesAtoms; ++atom) {
+        const char* a = a_panel + atom * (kAMn ? kAtomStepMn : kAtomStepK);
+        const char* b = b_panel + atom * (kBMn ? kAtomStepMn : kAtomStepK);
+        hop::ScoreAtom<kAtomN, kAMajor, kBMajor>(PanelDescriptor(a, kAMn),
+                                                 PanelDescriptor(b, kBMn), acc,
+                                                 local > 0 || atom > 0);
+      }
+      hop::Commit();
+      // One product group stays in flight, so the instruction of one slice
+      // overlaps the handoff of the one before it. A stage is free once its
+      // products have completed, and the producer refills it kStages later.
+      if (pending >= 0) {
+        hop::Wait<1>();
+        if (lane == 0) hop::BarrierArrive(&free[pending % kStages]);
+      }
+      pending = slice;
+      ++slice;
+    }
+    // The tile's own accumulator is complete, and its last stage is free, so
+    // the producer fills every stage while the epilogue runs.
+    hop::Wait<0>();
+    if (pending >= 0 && lane == 0) hop::BarrierArrive(&free[pending % kStages]);
+    pending = -1;
+
+    // --- The epilogue -------------------------------------------------------
+    //
+    // A lane's accumulator states sixty-four slots of `m64n256`, and two slots
+    // that neighbour each other along n are four bytes at bf16 and eight at
+    // fp32, so a store taken straight from the lane map asks for a transaction
+    // a pair. The store buffer puts the run of columns back together in the
+    // swizzled panel form, and one copy engine store then moves a panel.
+    //
+    // A split stores its partial tile to the workspace, one plane for each
+    // split, and the reduction pass applies `alpha` and `beta` there. So the
+    // store's coordinates are the tile's own and its rows start at the tile's
+    // plane.
+    const int tile_index = tile.n_tile * grid_m + tile.m_tile;
+    const int store_column_base = kPartial ? 0 : n0;
+    const int store_row_base = kPartial
+                                   ? (tile_index * static_cast<int>(gridDim.y) +
+                                      static_cast<int>(blockIdx.y)) *
+                                         kDefault.tile_m
+                                   : m0;
+    const int region_row = store_row_base + consumer * kAtomM;
+
+    // A split's store lies over the window, so every consumer must be past its
+    // last product before this one writes there.
+    if constexpr (kPartial) {
+      hop::NamedBarrier<kConsumerThreads>(kStoreSyncBarrier);
+    }
+    // The region is about to be filled, so the previous tile's last store must
+    // have read it.
+    if (store_pending) {
+      if (lane == 0) hop::TmaStoreWait<0>();
+      hop::NamedBarrier<kWarpgroupThreads>(kStoreBarrierBase + consumer);
+      store_pending = false;
+    }
+
+    //: The lane map is read with a compile-time slot index, because a register
+    //: array indexed by a loop variable leaves the register file (section 11.2
+    //: records the same defect in the vendor mainloop).
 #pragma unroll
-    for (int slot = 0; slot < kAccumulators; slot += 2) {
-      const int row = hop::SlotRow(lane, slot);
-      const int within = row - pass_row;
-      if (within < 0 || within >= kRows) continue;
-      const int column = hop::SlotColumn(lane, slot);
-      const float scale = kPartial ? 1.0f : alpha;
-      float low = scale * acc[slot];
-      float high = scale * acc[slot + 1];
-      if (!kPartial && beta != 0.0f) {
-        const int out_column = store_column_base + column;
-        const std::size_t index = static_cast<std::size_t>(region_row + row) *
-                                      static_cast<std::size_t>(ldc) +
-                                  static_cast<std::size_t>(out_column);
-        low += beta * static_cast<float>(c[index]);
-        if (out_column + 1 < n) {
-          high += beta * static_cast<float>(c[index + 1]);
+    for (int pass = 0; pass < kPasses; ++pass) {
+      const int pass_row = pass * kRows;
+#pragma unroll
+      for (int slot = 0; slot < kAccumulators; slot += 2) {
+        const int row = hop::SlotRow(lane, slot);
+        const int within = row - pass_row;
+        if (within < 0 || within >= kRows) continue;
+        const int column = hop::SlotColumn(lane, slot);
+        const float scale = kPartial ? 1.0f : alpha;
+        float low = scale * acc[slot];
+        float high = scale * acc[slot + 1];
+        if (!kPartial && beta != 0.0f) {
+          const int out_column = store_column_base + column;
+          const std::size_t index_out =
+              static_cast<std::size_t>(region_row + row) *
+                  static_cast<std::size_t>(ldc) +
+              static_cast<std::size_t>(out_column);
+          low += beta * static_cast<float>(c[index_out]);
+          if (out_column + 1 < n) {
+            high += beta * static_cast<float>(c[index_out + 1]);
+          }
+        }
+        char* target = region + StoreOffset<StoreType>(within, column);
+        if constexpr (sizeof(StoreType) == 2) {
+          const std::uint32_t packed =
+              static_cast<std::uint32_t>(FloatToBf16Bits(low)) |
+              (static_cast<std::uint32_t>(FloatToBf16Bits(high)) << 16);
+          *reinterpret_cast<std::uint32_t*>(target) = packed;
+        } else {
+          ColumnPair value;
+          value.low = low;
+          value.high = high;
+          *reinterpret_cast<ColumnPair*>(target) = value;
         }
       }
-      char* target = region + StoreOffset<StoreType>(within, column);
-      if constexpr (sizeof(StoreType) == 2) {
-        const std::uint32_t packed =
-            static_cast<std::uint32_t>(FloatToBf16Bits(low)) |
-            (static_cast<std::uint32_t>(FloatToBf16Bits(high)) << 16);
-        *reinterpret_cast<std::uint32_t*>(target) = packed;
-      } else {
-        ColumnPair value;
-        value.low = low;
-        value.high = high;
-        *reinterpret_cast<ColumnPair*>(target) = value;
-      }
-    }
 
-    // The whole warpgroup staged this pass, so one lane issues its stores and
-    // waits for the read of the shared region before the next pass fills it.
-    hop::NamedBarrier<kWarpgroupThreads>(kStoreBarrierBase + consumer);
-    if (lane == 0) {
-      hop::FenceAsyncShared();
-      for (int panel = 0; panel < kPanels; ++panel) {
-        const int coordinates[2] = {store_column_base + panel * kColumns,
-                                    region_row + pass_row};
-        hop::TmaStore<2>(map_c, coordinates,
-                         region + panel * kRows * kSwizzleBytes);
+      // The whole warpgroup staged this pass, so one lane issues its stores and
+      // waits for the read of the shared region before the next pass fills it.
+      hop::NamedBarrier<kWarpgroupThreads>(kStoreBarrierBase + consumer);
+      if (lane == 0) {
+        hop::FenceAsyncShared();
+        for (int panel = 0; panel < kPanels; ++panel) {
+          const int coordinates[2] = {store_column_base + panel * kColumns,
+                                      region_row + pass_row};
+          hop::TmaStore<2>(map_c, coordinates,
+                           region + panel * kRows * kSwizzleBytes);
+        }
+        hop::TmaStoreCommit();
+        // Every pass but the last refills the region, so it waits. The last
+        // pass of a tile leaves its wait to the next tile's epilogue.
+        if (pass + 1 < kPasses) hop::TmaStoreWait<0>();
       }
-      hop::TmaStoreCommit();
-      hop::TmaStoreWait<0>();
+      hop::NamedBarrier<kWarpgroupThreads>(kStoreBarrierBase + consumer);
     }
-    hop::NamedBarrier<kWarpgroupThreads>(kStoreBarrierBase + consumer);
+    store_pending = true;
+
+    // The next tile of the walk sums into a zeroed accumulator, while the
+    // stages it needs are already being filled.
+#pragma unroll
+    for (int i = 0; i < kAccumulators; ++i) acc[i] = 0.0f;
   }
+  // The walk is done, so the last tile's store must have read the region
+  // before this warpgroup's shared memory goes away.
+  if (lane == 0 && store_pending) hop::TmaStoreWait<0>();
 }
 
 // --- The stop ---------------------------------------------------------------
@@ -630,10 +760,48 @@ void RequireWgmma(const ResolvedGemm& gemm, const void* a, const void* b,
 
 // --- The reduction pass -----------------------------------------------------
 //
-// One block for each output tile sums the partials a split wrote and applies
-// the scalars: `C = alpha * sum + beta * C`. The sum is in the order the splits
-// are numbered, so a split call is as repeatable as one block call, and the
-// pass reads `split` planes of one tile, which is coalesced.
+// One block for each range of a tile's rows sums the partials a split wrote and
+// applies the scalars: `C = alpha * sum + beta * C`. The sum is in the order
+// the splits are numbered, so a split call is as repeatable as one block call.
+
+//: One lane's four values, which is one request on a plane and one store of the
+//: output. A plane always holds a whole tile, so the read is never clipped and
+//: only the output's own end clips a store.
+struct alignas(16) ReduceVector {
+  float element[kReduceVector];
+};
+
+//: The same four values at the sixteen-bit output's width.
+struct alignas(8) ReducePacked {
+  std::uint32_t low;
+  std::uint32_t high;
+};
+
+static_assert(kReduceVector == 4,
+              "the sixteen-bit store packs one whole vector");
+
+//: One lane's four values, as one request. The row base and the tile's column
+//: base are on the vector's boundary for both element widths.
+//:
+//: The forms are the tree's own and not `float4` and `uint2`, because the
+//: emulation arm compiles this file with the host compiler.
+template <typename COut>
+__device__ __forceinline__ void StoreReduceVector(COut* base, std::size_t slot,
+                                                  const ReduceVector& value) {
+  if constexpr (sizeof(COut) == 4) {
+    *reinterpret_cast<ReduceVector*>(base + slot) = value;
+  } else {
+    ReducePacked packed;
+    packed.low =
+        static_cast<std::uint32_t>(FloatToBf16Bits(value.element[0])) |
+        (static_cast<std::uint32_t>(FloatToBf16Bits(value.element[1])) << 16);
+    packed.high =
+        static_cast<std::uint32_t>(FloatToBf16Bits(value.element[2])) |
+        (static_cast<std::uint32_t>(FloatToBf16Bits(value.element[3])) << 16);
+    *reinterpret_cast<ReducePacked*>(base + slot) = packed;
+  }
+}
+
 template <typename COut>
 __global__ void WgmmaReduceKernel(const float* __restrict__ partials,
                                   COut* __restrict__ c, int grid_m, int split,
@@ -650,23 +818,40 @@ __global__ void WgmmaReduceKernel(const float* __restrict__ partials,
   constexpr int kElementsPerBlock = kRowsPerBlock * kDefault.tile_n;
   const int first = static_cast<int>(blockIdx.y) * kElementsPerBlock;
   const int last = first + kElementsPerBlock;
-  for (int index = first + static_cast<int>(threadIdx.x); index < last;
-       index += static_cast<int>(blockDim.x)) {
-    float sum = 0.0f;
-    for (int part = 0; part < split; ++part) {
-      sum += source[static_cast<std::size_t>(part) * kTileElements + index];
-    }
+  const int step = static_cast<int>(blockDim.x) * kReduceVector;
+  for (int index = first + static_cast<int>(threadIdx.x) * kReduceVector;
+       index < last; index += step) {
     const int row = index / kDefault.tile_n;
-    const int column = index - row * kDefault.tile_n;
     const int out_row = m0 + row;
-    const int out_column = n0 + column;
-    if (out_row >= m || out_column >= n) continue;
+    if (out_row >= m) continue;
+    const int out_column = n0 + index - row * kDefault.tile_n;
+    ReduceVector sum{};
+    for (int part = 0; part < split; ++part) {
+      const ReduceVector chunk = *reinterpret_cast<const ReduceVector*>(
+          source + static_cast<std::size_t>(part) * kTileElements + index);
+      for (int one = 0; one < kReduceVector; ++one) {
+        sum.element[one] += chunk.element[one];
+      }
+    }
     const std::size_t slot =
         static_cast<std::size_t>(out_row) * static_cast<std::size_t>(ldc) +
         static_cast<std::size_t>(out_column);
-    float value = alpha * sum;
-    if (beta != 0.0f) value += beta * static_cast<float>(c[slot]);
-    c[slot] = static_cast<COut>(value);
+    ReduceVector value;
+    for (int one = 0; one < kReduceVector; ++one) {
+      value.element[one] = alpha * sum.element[one];
+      if (beta != 0.0f && out_column + one < n) {
+        value.element[one] += beta * static_cast<float>(c[slot + one]);
+      }
+    }
+    // A whole vector is one store. The ragged last panel of a tile writes the
+    // columns the output holds, one element at a time.
+    if (out_column + kReduceVector <= n) {
+      StoreReduceVector<COut>(c, slot, value);
+      continue;
+    }
+    for (int one = 0; one < kReduceVector && out_column + one < n; ++one) {
+      c[slot + one] = static_cast<COut>(value.element[one]);
+    }
   }
 }
 
@@ -802,9 +987,11 @@ bool Configured(Kernel kernel) {
   for (int i = 0; i < count; ++i) {
     if (seen[i] == kernel) return true;
   }
+  // The limit is the larger of the two schedules, because it is one ceiling for
+  // every call the kernel serves, and a launch asks for what it needs.
   if (cudaFuncSetAttribute(reinterpret_cast<const void*>(kernel),
                            cudaFuncAttributeMaxDynamicSharedMemorySize,
-                           kTotalSharedBytes + kWindowAlign) != cudaSuccess) {
+                           kMaxRequestBytes) != cudaSuccess) {
     return false;
   }
   if (count < kInstantiations) seen[count++] = kernel;
@@ -926,16 +1113,27 @@ bool LaunchTyped(OperandForm form, const ResolvedGemm& gemm,
     }
   }
 
+  // The blocks of one split. A call that walks takes one block a
+  // multiprocessor and each block visits several tiles, which keeps its
+  // pipeline across the tile boundary and removes the fill from a row of ten or
+  // twenty slices. A split call owns one tile a block: that is the invariant
+  // the fourth stage is bought with, so it launches its tiles and no fewer.
+  const int resident = ResidentBlocks() > 0 ? ResidentBlocks() : 1;
+  const int per_split = partial ? grid : resident;
+  const int blocks = grid < per_split ? grid : per_split;
+
   auto run = [&](auto direct_kernel, auto partial_kernel, auto reduce_kernel,
                  auto* out) {
     auto* kernel = partial ? partial_kernel : direct_kernel;
     if (!Configured(kernel)) return false;
-    cuda_backend::Launch(kernel, dim3(grid, split), dim3(kThreads),
-                         kTotalSharedBytes + kWindowAlign, map_a, map_b, map_c,
-                         out, gemm.m, gemm.n, gemm.k, grid_n, group_m, group_n,
-                         slices_per_split, gemm.alpha, gemm.beta, gemm.ldc);
+    cuda_backend::Launch(kernel, dim3(blocks, split), dim3(kThreads),
+                         partial ? kSplitRequestBytes : kWalkRequestBytes,
+                         map_a, map_b, map_c, out, gemm.m, gemm.n, gemm.k,
+                         grid_n, group_m, group_n, slices_per_split, gemm.alpha,
+                         gemm.beta, gemm.ldc);
     if (partial) {
-      // The reduction pass: one block a tile, over the planes the split wrote.
+      // The reduction pass: sixteen blocks a tile, over the planes the split
+      // wrote.
       cuda_backend::Launch(reduce_kernel, dim3(tiles, kReduceBlocks), dim3(256),
                            0, partials, out, grid_m, split, gemm.m, gemm.n,
                            gemm.alpha, gemm.beta, gemm.ldc);
@@ -975,7 +1173,7 @@ bool DeviceCanRun() {
 
 }  // namespace
 
-int GemmWgmmaSharedBytes() { return kTotalSharedBytes + kWindowAlign; }
+int GemmWgmmaSharedBytes() { return kMaxRequestBytes; }
 
 bool GemmWgmmaAvailable() {
   if constexpr (!kComputeIsBf16) return false;

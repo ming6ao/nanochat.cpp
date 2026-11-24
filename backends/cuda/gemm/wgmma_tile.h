@@ -46,11 +46,15 @@ struct Schedule {
   int stages;
 };
 
-//: The shipped schedule. The window is the trade: one more stage hides one
-//: more copy and costs a share of the multiprocessor. The store buffer lies
-//: over the window rather than beside it, because the k loop is done when the
-//: epilogue runs, so a fourth stage costs nothing but its own bytes.
-inline constexpr Schedule kDefault{128, 256, 64, 4};
+//: The schedule of a call whose blocks walk several tiles. The store buffer is
+//: full size, so the part holds three stages beside it.
+inline constexpr Schedule kDefault{128, 256, 64, 3};
+
+//: The schedule of a call that splits: one block a tile, so nothing is walked
+//: and a deeper pipeline is all that is left to spend on. Its store lies over
+//: the window, which is what the fourth stage costs (docs/kernels.md section
+//: 12.3).
+inline constexpr Schedule kSplit{128, 256, 64, 4};
 
 //: The instruction's own extents.
 inline constexpr int kAtomM = 64;
@@ -151,20 +155,25 @@ constexpr int SharedBytes(ScheduleT s) {
 }
 
 //: The store buffer: the whole of C at bf16, or half of it at fp32. One
-//: consumer warpgroup owns one half, so both store at once. It lies over the
-//: window's first stage and a half, which the epilogue runs after.
+//: consumer warpgroup owns one half, so both store at once, and the pass counts
+//: are one at bf16 and two at fp32. **Where its bytes come from is the one
+//: thing a split and a walk state differently.**
 inline constexpr int kStoreBytes = 2 * 32768;
 
 //: The region one consumer warpgroup stages before its bulk store.
 inline constexpr int kStoreRegionBytes = kStoreBytes / 2;
 
-//: The window, its barriers, and the store buffer. The store buffer lies over
-//: the window's first stages, which the epilogue has already drained: the k
-//: loop is done and every copy has landed, so those bytes hold nothing a reader
-//: wants. That is what lets the pipeline be four stages deep.
+//: The window, its barriers, and the store buffer of one call.
+//:
+//: A split call owns one tile a block, and its producer has issued every slice
+//: before the epilogue starts, so the store lies **over** the window as the
+//: fourth stage always did: the two consumers only have to agree, with one
+//: barrier, that both are past their last product. A walk call's producer
+//: refills stages during the epilogue, so the store must be its own bytes, and
+//: the window gives up a stage to pay for them.
 template <class ScheduleT>
-constexpr int TotalSharedBytes(ScheduleT s) {
-  return SharedBytes(s) > kStoreBytes ? SharedBytes(s) : kStoreBytes;
+constexpr int TotalSharedBytes(ScheduleT s, bool split) {
+  return split ? SharedBytes(s) : SharedBytes(s) + kStoreBytes;
 }
 
 //: The most blocks one output tile is split over. A split buys blocks and pays
@@ -244,13 +253,14 @@ static_assert(kAccumulatorSlots == kAtomM * kAtomN / kWarpgroupThreads,
               "the accumulator is the instruction's tile over a warpgroup");
 static_assert(kAccumulatorSlots < kConsumerRegisters,
               "the accumulator leaves the consumer registers for its operands");
-static_assert(TotalSharedBytes(kDefault) <= kMaxSharedBytes,
-              "the window and its store buffer fit the opt-in limit of the "
-              "part");
-static_assert(WindowBytes(kDefault) >= kStoreBytes,
-              "the store buffer lies over stages the epilogue has drained");
-static_assert(TotalSharedBytes(Schedule{128, 256, 64, 5}) > kMaxSharedBytes,
-              "a fifth stage does not fit the opt-in limit of the part");
+static_assert(TotalSharedBytes(kDefault, false) <= kMaxSharedBytes,
+              "the walk's window and its store buffer fit the part");
+static_assert(TotalSharedBytes(kSplit, true) <= kMaxSharedBytes,
+              "the split's window fits the part with the store over it");
+static_assert(TotalSharedBytes(kDefault, false) >
+                  TotalSharedBytes(kSplit, true),
+              "the walk's request is the larger one, and it is the size the "
+              "opt-in limit states for the kernel");
 static_assert(kStoreRegionBytes ==
                   (kDefault.tile_m / 2) * kDefault.tile_n * kElementBytes,
               "one region is a consumer's whole tile at bf16");
@@ -258,6 +268,8 @@ static_assert(kStoreRegionBytes == (kDefault.tile_m / 4) * kDefault.tile_n * 4,
               "one region is half a consumer's tile at fp32");
 static_assert(kStoreBytes % kWindowAlign == 0,
               "the store buffer ends on the window's boundary");
+static_assert(WindowBytes(kSplit) >= kStoreBytes,
+              "the split's store lies over its window");
 
 }  // namespace wgmma_tile
 }  // namespace kernels

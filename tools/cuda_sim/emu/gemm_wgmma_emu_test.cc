@@ -280,6 +280,13 @@ int main() {
   RunCase({"tn k-split 3 fp32 128x256x192", 128, 256, 192, true, false, true,
            1.0f, 0.0f});
   unsetenv("NANOCHAT_WGMMA_SPLIT");
+  // A ragged column panel and a split together: the reduction pass writes one
+  // element at a time past the output's last whole vector, which is the branch
+  // a scalar loop never takes.
+  setenv("NANOCHAT_WGMMA_SPLIT", "2", 1);
+  RunCase({"nt k-split 2 ragged n 128x200x256", 128, 200, 256, false, true,
+           false, 1.0f, 0.0f});
+  unsetenv("NANOCHAT_WGMMA_SPLIT");
   for (const char* split : {"2", "4"}) {
     setenv("NANOCHAT_WGMMA_SPLIT", split, 1);
     const std::string name =
