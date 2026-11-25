@@ -17,8 +17,8 @@ outside the entry point fails loudly.
 | H100 node | `.bazelrc.local` | sm_90 | bf16 or fp8 | systemd cgroups |
 
 The workstation card is below `sm_75`, so the tree no longer supports it. The
-host still builds and runs the CPU backend and the simulator. A device gate
-needs a Turing card or newer, on this host or on another one.
+host still builds and runs the CPU backend and the emulation engine. A device
+gate needs a Turing card or newer, on this host or on another one.
 
 ## 1. Goals
 
@@ -496,7 +496,7 @@ the single-card path is fast.
 | GPU quota | A weekly GPU-hour limit | Keep the GPU for gates |
 | Driver mismatch | The image CUDA and the driver disagree | Check with `tools/nanochat doctor` |
 | `rules_cuda` autodetect | The toolkit path is not found | Set `CUDA_HOME` |
-| No CUDA toolkit | The CUDA build cannot compile | Use the S0 simulator: `tools/nanochat test --profile h100` needs no toolkit |
+| No CUDA toolkit | The CUDA build cannot compile | Use the emulation tier: `tools/nanochat test --profile h100` needs no toolkit |
 
 ### 10. Definition of done
 
@@ -780,7 +780,7 @@ states the memory plan, the batch plan, the data plan, the launch, the
 acceptance criteria, and the record to keep. The designs it depends on are
 [precision.md](precision.md), [attention.md](attention.md),
 [performance-model.md](performance-model.md), and
-[simulator.md](simulator.md).
+[emulation-engine.md](emulation-engine.md).
 
 ### 1. Goal
 

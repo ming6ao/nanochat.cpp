@@ -46,8 +46,8 @@ Related material:
   tier column.
 - [model.md](model.md) — the five graphs that a model spec must describe.
 - [testing.md](testing.md) — the test tiers and the oracle harness.
-- [simulator.md](simulator.md) — the CPU-only tier that proves a device
-  bring-up without silicon.
+- [emulation-engine.md](emulation-engine.md) — the CPU-only tier that proves a
+  device bring-up without silicon.
 - [precision.md](precision.md) and [precision.md](precision.md) — the
   precision and fp8 tier.
 - [testing.md](testing.md) and [parity.md](parity.md) — the
@@ -104,6 +104,12 @@ Out of scope:
 The contract party exists so the other two never negotiate directly. A model
 declares requirements. A device declares support. The contract defines both
 vocabularies. Neither side names the other.
+
+A backend answers the seam and states its **library policy**: the entries that
+it serves itself, and the entries that it delegates to the CPU backend. The
+declaration says what the silicon can do. The backend says how it serves the
+call. [emulation-engine.md](emulation-engine.md) section 2 states the two
+beside the declaration and the resolver.
 
 ## 4. The two rules
 
@@ -166,9 +172,9 @@ does not replace `docs/`, which stays the architect-owned reference.
 **Device declaration has one source.** `caps.json` is the authority. The table
 in `include/nanochat/device_profile.h` derives from the `caps.json` files, and
 so does the profile selector behind `NANOCHAT_SIM_PROFILE`
-([simulator.md](simulator.md)). A device bring-up adds `caps.json` and no row
-in a header. Deriving the table is a one-time contract change, owned by the
-contract owner with the Harness workstream, which owns
+([emulation-engine.md](emulation-engine.md)). A device bring-up adds `caps.json`
+and no row in a header. Deriving the table is a one-time contract change. The
+contract owner owns it with the Harness workstream, which owns
 `src/device_profile.cc`. It happens once, before the first new device, not as a
 step inside a device checklist.
 
@@ -592,17 +598,17 @@ The matrix is the one place where a model and a device meet.
 | Axis | Values | Source |
 |---|---|---|
 | Model | Each directory under `models/` | Enumerated by a generator |
-| Tier | `T0 CPU`, `S0 simulator`, `T1 GPU correctness`, `T2 GPU parity` | [testing.md](testing.md) |
+| Tier | `T0 CPU`, `Emulation`, `T1 GPU correctness`, `T2 GPU parity` | [testing.md](testing.md) |
 | Graph | train step, prefill, decode, eval, generate | [model.md](model.md) |
 
-Tier names are the ones the tree already uses: `T0 CPU`, `S0 simulator`,
+Tier names are the ones the tree already uses: `T0 CPU`, `Emulation`,
 `T1 GPU correctness`, `T2 GPU parity` in [testing.md](testing.md), and the
 profiles `t0-cpu`, `t1-gpu`, `t2-parity` in `tools/sandbox/profiles.json`.
 
 Tier choice per device, so the matrix does not explode:
 
 - `T0 CPU` for every model. Always. This is the definition.
-- `S0 simulator` for a device profile, when the device has no physical sample.
+- `Emulation` for a declared device, when the device has no physical sample.
 - `T1 GPU correctness` for correctness on real silicon, tiny shapes.
 - `T2 GPU parity` only for the flagship model, at wave boundaries.
 

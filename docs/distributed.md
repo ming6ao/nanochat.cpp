@@ -1168,7 +1168,8 @@ with the memory transport replays the records and checks four rules.
 3. Every wait has a matching completion.
 4. A peer that never completes returns `kTimeout`, and the adapter stops.
 
-The simulator agent owns the trace convention. The oracle agent owns the test.
+The Simulator workstream owns the trace convention. The oracle agent owns the
+test.
 
 ### 13. Test matrix
 

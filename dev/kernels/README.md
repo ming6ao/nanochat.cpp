@@ -323,9 +323,9 @@ WGMMA is architecture conditional and the tree's device configurations emit
 command carries a flag. It carries the `gpu` and `manual` tags, and the
 emulation engine maps WGMMA through
 `backends/cuda/kernels/hopper_ops.cuh` (section 9.5 of
-[simulator.md](../../docs/simulator.md)), and this probe states its instructions
-as inline assembly, so it has no off-device leg until it is rewritten onto that
-header.
+[emulation-engine.md](../../docs/emulation-engine.md)), and this probe
+states its instructions as inline assembly, so it has no off-device leg until it
+is rewritten onto that header.
 
 **The timing is the shared protocol.** `wgmma_bench` times through
 `backends/cuda/kernels/testing/bench_protocol.h`, as

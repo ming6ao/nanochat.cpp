@@ -181,9 +181,10 @@ above a group's element count is the whole promotion.
   measured row and not a flag.
 - **A `wmma` fragment stays opaque.** Pass a fragment only to `fill_fragment`,
   `load_matrix_sync`, `mma_sync`, and `store_matrix_sync`. The emulator of
-  [simulator.md](../../../docs/simulator.md) section 9.4 holds one whole
-  micro-tile in every fiber, so a kernel that reads one element of a fragment
-  depends on the vendor layout and the emulator would agree with it by accident. That rule is
+  [emulation-engine.md](../../../docs/emulation-engine.md) section 9.4 holds one
+  whole micro-tile in every fiber, so a kernel that reads one element of a
+  fragment depends on the vendor layout and the emulator would agree with it by
+  accident. That rule is
   what lets `//tools/cuda_sim/emu:gemm_wgmma_emu_test` gate the warpgroup body
   off device.
 - **A packed loop moves bytes and never a reduction.** `device_utils.cuh` holds

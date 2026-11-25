@@ -99,7 +99,7 @@ second line is T2 and runs at a wave boundary.
 [testing.md](testing.md) defines the staged precision
 contract of the numeric integration test. That document calls the design Path A.
 `//tests:numerics_trace_test` gates the contract against one committed fixture,
-`tests/data/numerics_golden_10l.bin`, and its simulator leg runs the same target
+`tests/data/numerics_golden_10l.bin`, and its CPU leg runs the same target
 under `--config=sim`. The trace's device leg is retired: the pointwise floor of
 `include/nanochat/pointwise_class.h` ends a run whose narrowest pointwise pass
 moves less than one launch of traffic, and this trace is pinned to the shape of

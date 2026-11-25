@@ -1622,9 +1622,11 @@ size, so the tile cannot reach the probe's rate.
   and writes shared memory instead of global memory.
 - **The seam change is a frozen header.** Decision H6 moves four definition
   sites, one of which is another workstream's.
-- **The simulator has a leg for addressing and none for time.** Section 9.5 of
-  [simulator.md](simulator.md) maps the warpgroup product, the tiled copy, the
-  `mbarrier` object, and the named barrier. So the CPU now checks the operand
+- **The emulation engine has a leg for addressing and none for time.**
+  Section 9.5 of
+  [emulation-engine.md](emulation-engine.md) maps the warpgroup product, the
+  tiled copy, the `mbarrier` object, and the named barrier. So the CPU now
+  checks the operand
   forms of section 5, the descriptor fields, and the staged regions. Every
   asynchronous step completes at the point of issue there, so a missing fence, a
   missing wait, and a transaction count stay unchecked. The probe of
@@ -1984,7 +1986,7 @@ and pays the two products of section 9.6 back.
 | B4 | The prototype in `dev/kernels/`: the seven products of section 10.3 as probe rows, over a staged key tile and a staged transposed value tile | The product-only geometry reads 500 TFLOP/s or more, which is what section 6 asked of the H1 prototype |
 | B5 | `attention_hopper_backward.cu` with the query-gradient kernel, its predicate and stand-in, the device test, and the benchmark rows | The family test passes at 3e-2 on every case of Part 7 section 7; the query row is measured and reported |
 | B6 | The key and value kernel in the same source, on the transposed-score formulation | The family test passes; the combined backward row is measured and reported |
-| B7 | The dispatch default, this section, and the baselines entry | `tools/nanochat lint`, the CPU suite, the simulator gate, the card test, and `attention_bench` on the card |
+| B7 | The dispatch default, this section, and the baselines entry | `tools/nanochat lint`, the CPU suite, the emulation gate, the card test, and `attention_bench` on the card |
 
 B3 comes first because both kernels read the pass and the family's one-pass form
 already depends on it, so a stable home removes a second copy before there is
@@ -2011,4 +2013,4 @@ promoted, and the family keeps the backward.
 - [precision.md](precision.md) — the fp32 and bf16 policy.
 - [precision.md](precision.md) — the fp8 operand rules.
 - [host-portability.md](host-portability.md) Part 1 — the memory margin and the node plan.
-- [simulator.md](simulator.md) — the emulation engine limits.
+- [emulation-engine.md](emulation-engine.md) — the emulation engine limits.

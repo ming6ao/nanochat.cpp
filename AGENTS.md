@@ -46,7 +46,7 @@ through the integrator.
 | **Data pipeline** | `src/tokenizer/**`, `src/parquet/**`, `include/nanochat/{tokenizer,bpe_trainer}.h` | frozen `data.h` |
 | **Notebooks** | `notebooks/**`, `tools/kaggle/**` | `docs/host-portability.md` |
 | **Examples** | `examples/**`, one package per directory: `examples/hello_world/**` (inference) and `examples/checkpoint_roundtrip/**` (the container) | public `include/nanochat/**` and `//src:model`; no vendor header, no `backends/` include (`docs/examples.md`) |
-| **Simulator** | `tools/cuda_sim/**` (the API interposer, the emulation engine, `cuda_sim.map`, `check_symbols.py`) | `docs/simulator.md`, frozen `tensor.h` |
+| **Simulator** | `tools/cuda_sim/**` (the API interposer, the emulation engine, `cuda_sim.map`, `check_symbols.py`) | `docs/emulation-engine.md`, frozen `tensor.h` |
 | **Build** | `MODULE.bazel`, `.bazelrc`, `BUILD.bazel` (setup only) | Architect |
 
 The one-job chain of [docs/post-training.md](docs/post-training.md) adds no
@@ -263,7 +263,7 @@ The integrator runs, for each change that lands on `main`:
 
 - `tools/nanochat lint` (the Google C++ Style gate).
 - `bazel test //... --test_tag_filters=-gpu` (all CPU tests, under `t0-cpu`).
-  The S0 simulator suites ride this loop: they are CPU-only and need no queue.
+  The emulation suites ride this loop: they are CPU-only and need no queue.
   Two targets carry `manual` and stay out of it. `//tests:cuda_sim_preload_test`
   needs `tools/nanochat test //tests:sim_api`. `//tests:numerics_trace_test`
   replays a 10-layer trace, which is too slow for the inner loop; run it
@@ -279,8 +279,9 @@ The integrator runs, for each change that lands on `main`:
   hidden 64 over a corpus of 119 tokens, so no batch reaches it. A device chain
   run states the floor itself, which is `h100` at batch 20.
 - `tools/nanochat test --profile h100` when the change touches a kernel, the
-  backend seam, or the device profile (`docs/simulator.md`). It is still CPU
-  only. Its `correctness` suite carries the CPU and simulator legs of the staged
+  backend seam, or the device profile (`docs/emulation-engine.md`). It is still
+  CPU only. Its `correctness` suite carries the CPU and simulator legs of the
+  staged
   numeric trace (`docs/testing.md`), so that run also gates Path A.
 - A single T1 GPU smoke test covering the changed family (`t1-gpu`).
 - T2 parity only at Wave boundaries, not per commit (`t2-parity`). The numeric

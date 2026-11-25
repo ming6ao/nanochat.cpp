@@ -19,6 +19,11 @@ keeps the rate record and the levers that survive.
 No frozen header changes, and the seam gains no entry point: `Gemm`,
 `GemmWgrad`, and `GemmScaledFp8` hold every signature these paths need.
 
+The seam names no vendor library. Which of the three entry points a backend
+serves itself, and which it delegates to the CPU backend, is that backend's
+**library policy**, and `Caps::has_cublas` states it. cuBLAS is therefore an arm
+of one entry point inside one backend, and it is not a layer of the tree.
+
 The warpgroup body is a measurement switch and not a build: `NANOCHAT_GEMM_LIB`
 names the library arm for an A/B run, and an unset variable leaves the body.
 
@@ -934,7 +939,7 @@ cover both paths: a tiny shape whose row width is 4 or 8 takes the packed loop,
 and a shape whose width is odd takes the scalar one. The CPU suite is unchanged,
 because the CPU backend has one loop and that loop is the reference.
 
-The simulator leg ran and passed. `tools/nanochat test --profile h100`
+The CPU leg ran and passed. `tools/nanochat test --profile h100`
 compiles the same `.cu` sources with the host compiler, and it runs each block as
 a set of fibers. Three tests therefore compare every packed path with the CPU
 reference: `//tests:oracle_test`, `//tests:train_parity_test`, and
@@ -970,8 +975,8 @@ about 17 GB less traffic per step.
 **The count applies to the fused family, and a card runs the fused family.**
 `backends/cuda/caps.json` declares `override_classifier` on both `h100` and
 `t4`, so the CUDA path takes the fused kernel. `src/ops.cc` takes the
-composition only on a device without the bit. The CPU backend, the simulator's
-reference, and the evaluation path keep the composition, and
+composition only on a device without the bit. The CPU backend, the reference
+values, and the evaluation path keep the composition, and
 `src/reference_caps_test.cc` pins that the reference mask has no such bit.
 
 The seam change is additive, and the architect owns the header. It landed with
@@ -1043,4 +1048,5 @@ read gradients where it expects logits.
 - [build.md](build.md) — the layers and the dependency invariants.
 - [performance.md](performance.md) — the measurement protocol and the loop.
 - [precision.md](precision.md) — the fp8 tier.
-- [simulator.md](simulator.md) — the interposer and the emulation engine.
+- [emulation-engine.md](emulation-engine.md) — the interposer and the emulation
+  engine.

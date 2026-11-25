@@ -175,10 +175,11 @@ tools/nanochat session stop           # stop the slice and reap the record
 The entry point sits outside the model layers L0 to L6 in
 [build.md](build.md#layers-and-the-one-seam), and it changes neither the kernel
 seam nor the
-public API. The simulator's S0 tier rides the same entry point:
+public API. The emulation tier rides the same entry point:
 `tools/nanochat test --profile` runs the CPU-only capability, API, collective, and
-emulation checks with no GPU broker ([simulator.md](simulator.md)). The one
-layering exception that the S0 tier needs is in
+emulation checks with no GPU broker
+([emulation-engine.md](emulation-engine.md)). The one layering exception that
+the emulation tier needs is in
 [build.md](build.md#dependency-invariants) rule 2.
 
 ### Lower-level scripts

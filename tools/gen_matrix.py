@@ -9,13 +9,13 @@ hand-added row is detectable (section 15).
 The matrix has three axes:
 
 * **Model** -- every directory that carries a ``spec.json`` under ``models/``;
-* **Tier** -- ``T0 CPU``, ``S0 simulator``, ``T1 GPU correctness``, or
+* **Tier** -- ``T0 CPU``, ``Emulation``, ``T1 GPU correctness``, or
   ``T2 GPU parity`` (``docs/testing.md``);
 * **Graph** -- ``train step``, ``prefill``, ``decode``, ``eval``, ``generate``
   (``docs/model.md``).
 
 The tier-per-device rule of section 11 keeps the table small: every model gets
-a ``T0 CPU`` row; a device with no physical sample gets an ``S0 simulator``
+a ``T0 CPU`` row; a device with no physical sample gets an ``Emulation``
 row; real silicon gets a ``T1 GPU correctness`` row; and only the flagship
 model gets a ``T2 GPU parity`` row, at a wave boundary.
 
@@ -49,7 +49,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 TIERS = (
     "T0 CPU",
-    "S0 simulator",
+    "Emulation",
     "T1 GPU correctness",
     "T2 GPU parity",
 )
@@ -68,8 +68,8 @@ DEFAULT_FLAGSHIP = "nanochat-default"
 
 #: Devices with a physical sample.  The T4 leg of ``tools/modal/app.py`` runs
 #: the chain on a real T4, so that row is a silicon row.  Every other declared
-#: device is reached through the simulator until it has a sample.  The list is
-#: data for the generator, not a property of the model or the backend package.
+#: device is reached through the emulation tier until it has a sample.  The list
+#: is data for the generator, not a property of the model or the package.
 PHYSICAL_SAMPLES = ("t4",)
 
 DEFAULT_MATRIX = REPO_ROOT / "tools" / "conformance-matrix.md"
@@ -151,9 +151,9 @@ def derive_rows(models: list[str], devices: dict[str, dict],
         # all five graphs: the CPU reference is the graph definition.
         rows.append(Row(model, "T0 CPU", "cpu", GRAPHS, "pass"))
         # A device without a physical sample is exercised through the
-        # simulator, which is CPU-only and needs no GPU queue.
+        # emulation tier, which is CPU-only and needs no GPU queue.
         for device in physical_absent:
-            rows.append(Row(model, "S0 simulator", device, GRAPHS, "pass"))
+            rows.append(Row(model, "Emulation", device, GRAPHS, "pass"))
         # Real silicon gets tiny-shape correctness.
         for device in physical_present:
             rows.append(Row(model, "T1 GPU correctness", device, GRAPHS,
@@ -328,7 +328,7 @@ def render_markdown(rows: list[Row], models: list[str],
                              graphs=", ".join(row.graphs), status=row.status))
     lines += [
         "",
-        "Tier rule (section 11): T0 CPU for every model; S0 simulator for a "
+        "Tier rule (section 11): T0 CPU for every model; Emulation for a "
         "device with no physical sample; T1 GPU correctness on real silicon; "
         "T2 GPU parity only for the flagship, at a wave boundary.",
         "",

@@ -8,7 +8,7 @@
 | T1 GPU correctness | tiny shapes (`B=2, T=8`), single kernel | < 100 ms | serialized via broker |
 | T2 GPU parity | full oracle, loss curve, small training | seconds–minutes | serialized, exclusive |
 | T3 GPU benchmark/profile | throughput, Nsight | minutes+ | scheduled, exclusive, native Linux |
-| S0 simulator | device profiles, the reference engine, the emulated kernels, the API interposer | ms-s | CPU only, `t0-cpu`, no broker |
+| Emulation (CPU only) | one device declaration, and the three backends that answer as a device in it: `cpu`, `emu`, and the API interposer | ms-s | `t0-cpu`, no broker |
 
 Rule: **the inner development loop is T0.** GPU tiers are gates, not iteration
 tools. If you are waiting on the GPU to test logic, that logic should have been
@@ -23,7 +23,7 @@ Tier axis of the matrix in [conformance-matrix.md](conformance-matrix.md):
 | Tier | Proves | Needs silicon |
 |---|---|---|
 | `T0 CPU` | The reference semantics of every graph, on the CPU backend | no |
-| `S0 simulator` | A device profile's behaviour, through the reference engine, the emulated kernels, and the API interposer | no |
+| `Emulation` | A declared device's behaviour, through the CPU backend, the emulated kernels, and the API interposer | no |
 | `T1 GPU correctness` | One tiny shape per primitive (`B=2, T=8`) on the card | yes |
 | `T2 GPU parity` | The full oracle, the loss curve, and a small training run, against the committed goldens | yes |
 
@@ -36,7 +36,7 @@ benchmark row.
 keeps a table of models × devices × tiers from growing into a slow gate:
 
 - `T0 CPU` for every model, always. This is the definition of conformant.
-- `S0 simulator` for a declared device with no physical sample on this host.
+- `Emulation` for a declared device with no physical sample on this host.
 - `T1 GPU correctness` for a device that has silicon here, at tiny shapes.
 - `T2 GPU parity` only for the flagship model, at a wave boundary.
 
@@ -58,12 +58,12 @@ so a hand-edited row breaks a gate instead of drifting, and
 model's fixtures, diffs them against the committed bytes, and confirms every
 other model is unchanged.
 
-### S0: the simulator tier
+### Emulation: the CPU-only tier
 
-S0 is the CPU-only tier that exercises H100-class behavior without a Hopper
-device ([simulator.md](simulator.md)). It takes no GPU queue, so it runs
-like T0 -- under the `t0-cpu` profile, in parallel with other T0 work. The
-suites are:
+The emulation tier exercises H100-class behavior on a host without a Hopper
+device ([emulation-engine.md](emulation-engine.md)). It takes no GPU queue, so
+it runs like T0 -- under the `t0-cpu` profile, in parallel with other T0 work.
+The suites are:
 
 ```bash
 # Everything: oracle, training parity, API, emulated kernels, profile
@@ -72,7 +72,7 @@ tools/nanochat test --profile h100
 tools/nanochat test --profile t4
 
 # One suite.
-tools/nanochat test --profile h100 --suite correctness   # reference engine
+tools/nanochat test --profile h100 --suite correctness   # the CPU backend
 tools/nanochat test --profile h100 --suite api           # API interposer
 tools/nanochat test --profile h100 --suite kernel        # emulated kernels
 tools/nanochat test --profile h100 --suite gemm          # emulated tensor-core GEMM
@@ -90,7 +90,7 @@ computed by the CPU reference loops. `//tests:sim_numerics_test` asserts that
 the caps change and the numerics do not, so a profile can never silently move a
 result.
 
-The simulator runs the reference engine once, and every suite compares against
+The emulation tier runs the CPU backend once, and every suite compares against
 the committed fp32 fixtures. The numeric trace covers fp32 only
 (`docs/testing.md` Part 2, section 6.2). The simulated device reports the
 bf16 capability of its profile through `Caps::supports_bf16`
@@ -134,7 +134,7 @@ own cgroup, and forces `--spawn_strategy=local` so the wrapper can reach the
 systemd user manager. A GPU suite uses
 `--run_under='tools/nanochat gpuq submit --profile=t1-gpu --'` instead: the
 queue worker sandboxes each test action and owns the device
-([sandbox.md](sandbox.md)). Sandboxing per test action means the
+([sandbox.md](sandbox.md) section 19). Sandboxing per test action means the
 result does not depend on whether a Bazel server is already running. The
 trade-off is that Bazel's own filesystem sandbox is disabled for these runs;
 the resource sandbox is the priority. See [sandbox.md](sandbox.md).
@@ -146,7 +146,7 @@ profile scope, so a run is bounded twice. The network is denied by default,
 because the session supervisor holds one namespace and the suite then costs
 what a normal run costs, 2.8 s measured. A run that finds no supervisor starts
 one, so the deny holds and the run does not degrade to the host network
-([sandbox.md](sandbox.md) section 19).
+([sandbox.md](sandbox.md)).
 
 ## Fixture generator commands
 
@@ -446,22 +446,22 @@ cc_test(
 
 ---
 
-## Part 1. Correctness gates: the simulator and the Hopper startup check
+## Part 1. Correctness gates: the emulation tier and the Hopper startup check
 
 _Absorbed from the former `correctness-gates.md`. Its section numbers are
 unchanged, so a reference to a section of that document resolves to the same
 number here._
 
-This part states the correctness gates for the simulator and the Hopper startup
-check. Parts 1 to 6 are in [simulator.md](simulator.md). Part
-7 is [simulator.md](simulator.md).
+This part states the correctness gates for the emulation tier and the Hopper
+check. Parts 1 to 6 are in [emulation-engine.md](emulation-engine.md). Part
+7 is [emulation-engine.md](emulation-engine.md).
 
 This document answers three questions:
 
-1. Which part of the fp8 and bf16 correctness can the simulator prove without a
+1. Which part of the fp8 and bf16 correctness can the tier prove without a
    GPU?
 2. How does the project prove the remaining part on a real Hopper card?
-3. How does the project keep the simulator fast?
+3. How does the project keep the tier fast?
 
 The reference designs are [precision.md](precision.md),
 [precision.md](precision.md), [testing.md](testing.md),
@@ -469,18 +469,17 @@ and [attention.md](attention.md).
 
 ### 1. The split
 
-The simulator is the S0 tier. It is CPU-only and it takes no GPU queue
-([testing.md](testing.md) section "S0: the simulator tier"). The simulator
-computes real values on the CPU reference backend. It cannot compute a
-tensor-core result, because the CPU has no tensor core.
+The emulation tier is CPU-only and it takes no GPU queue (section "Emulation:
+the CPU-only tier"). It computes real values on the CPU backend. It cannot
+compute a tensor-core result, because the CPU has no tensor core.
 
 The plan therefore has two halves:
 
-- **The first part** extends the simulator, so the off-GPU proof is as complete as
+- **The first part** extends the tier, so the off-GPU proof is as complete as
   possible.
 - **The second part** adds a fast hardware check at the start of a training run.
 
-The third part keeps the simulator fast.
+The third part keeps the tier fast.
 
 ### 2. The coverage boundary
 
@@ -502,14 +501,14 @@ only gate that can prove the claim.
 | The arena and the workspace size | The size model only | Proven |
 | The collective numerics | The host reference, exact | Confirm on NVLink |
 
-Two limits are load bearing. `simulator.md` Part 7, section 5.3 states that
-the interposer proves the call shape and computes nothing. `simulator.md`
-section 14 states that only hardware proves a tensor-core layout.
+Two limits are load bearing. Section 5.3 states that the interposer proves the
+call shape and computes nothing. Section 14 states that only hardware proves a
+tensor-core layout.
 
-### 3. Extend the simulator
+### 3. Extend the tier
 
 This part follows phases P0 to P6 of
-[simulator.md](simulator.md). Each subsection names the
+[emulation-engine.md](emulation-engine.md). Each subsection names the
 deliverable and the gate.
 
 #### 3.1 The profile and the capability fields
@@ -522,9 +521,10 @@ The `peak_fp8_flops` field already exists at
   (`include/nanochat/tensor.h:199`).
 
 Extend `//tests:device_profile_test` with the assertions in
-[simulator.md](simulator.md) Part 7, section 3. Two assertions hold
-today: a nonzero fp8 rate matches the flag, and an fp8 device reports compute
-capability 8.9 or higher. The third assertion, the startup rejection of an fp8
+[emulation-engine.md](emulation-engine.md#63-the-scaled-gemm).
+Two assertions hold today: a nonzero fp8 rate matches the flag, and an fp8
+device reports compute capability 8.9 or higher. The third assertion, the
+startup rejection of an fp8
 build on a device without support, needs the fp8 build, so it lands in A3.
 
 Gate: the test passes.
@@ -533,7 +533,7 @@ Gate: the test passes.
 
 The header is `include/nanochat/fp8.h`. It sits under `include/nanochat/`, so
 the CPU backend and the emulation engine both reach it below the seam. This
-resolves open question 1 of [simulator.md](simulator.md).
+resolves open question 1 of [emulation-engine.md](emulation-engine.md).
 
 The header holds the encoding, the decoding, and the round trip for both
 formats:
@@ -544,10 +544,10 @@ formats:
 Both formats round to nearest with ties to even. Both saturate at the format
 maximum, 448 for E4M3 and 57344 for E5M2. The emulation engine needs the encode
 and the decode for the CUDA conversion intrinsics
-([simulator.md](simulator.md) Part 7, section 6.1).
+([emulation-engine.md](emulation-engine.md#62-the-conversion-intrinsics)).
 
-`simulator.md` Part 7, invariant 2 requires one implementation. Two
-implementations would break the exact simulator leg.
+The invariants of `emulation-engine.md` require one implementation. Two
+implementations would break the exact emulation leg.
 
 The unit test is `//tests:fp8_rounding_test`. It pins the hand-computed
 encodings, the round trip over every finite code, the tie rule against an
@@ -555,7 +555,7 @@ independent direct scan, saturation, the infinity, the NaN, and the sign bit.
 
 Gate: the test passes. It passes today.
 
-#### 3.3 The fp8 graph in the reference engine
+#### 3.3 The fp8 graph in the CPU backend
 
 Add the storage tags and the scaled GEMM seam
 ([precision.md](precision.md) sections 3 and 5). Implement
@@ -582,13 +582,13 @@ tools/nanochat test --profile h100 --suite correctness --config=fp8
 ```
 
 The run must reach the committed fp8 golden. The golden is the CPU emitter's
-output (section 3.6), so the CPU and simulator legs hold today. The device leg
+output (section 3.6), so the CPU and emulation legs hold today. The device leg
 waits for a Hopper measurement.
 
 #### 3.4 The `cublasLt` coverage
 
-The fp8 path calls `cublasLtMatmul`. Add the 15 symbols in
-[simulator.md](simulator.md) Part 7, section 5.1 to
+The fp8 path calls `cublasLtMatmul`. Add the 15 symbols of
+[emulation-engine.md](emulation-engine.md#31-the-symbols-it-exports) to
 `tools/cuda_sim/cuda_sim.map` under the `libcublasLt.so.12` node. Add the eight
 validation rules in section 5.2.
 
@@ -603,8 +603,9 @@ case still fails. Both hold today.
 
 #### 3.5 The emulation engine
 
-Add `tools/cuda_sim/emu/cuda_fp8.h` with the six intrinsics in
-[simulator.md](simulator.md) Part 7, section 6.1. Each intrinsic
+Add `tools/cuda_sim/emu/cuda_fp8.h` with the six intrinsics of
+[emulation-engine.md](emulation-engine.md#62-the-conversion-intrinsics). Each
+intrinsic
 uses the shared rounding header.
 
 Map `extern __shared__`. This mapping unblocks the value gate and the fused
@@ -642,8 +643,8 @@ CPU emitter under `--config=fp8`, through `tools/dump_fixtures.py numerics`.
 The fixture is the **CPU emitter's output**, not a PyTorch fixture. The trace
 compares the discrete results across targets; the PyTorch parity gates are the
 oracle and the training parity. The floating-point fp8 bound is
-[simulator.md](simulator.md) Part 7, section 7, applied by the fp8
-parity tests, not by this gate.
+[emulation-engine.md](emulation-engine.md#64-the-numeric-trace), applied by the
+fp8 parity tests, and not by this gate.
 
 The tie rule of [testing.md](testing.md) Part 2, section 6.4
 guards the fp32 leg. A bf16 or fp8 build has ties at the bf16 resolution. The
@@ -656,7 +657,7 @@ Gate: every leg compares its own section byte for byte.
 
 #### 4.1 The goal
 
-Prove, once per fresh run on the real card, the four things that the simulator
+Prove, once per fresh run on the real card, the four things that the tier
 cannot. Abort before the first optimizer step on a mismatch. Do not fall back to
 bf16, because [../README.md](../README.md) § What this is not forbids a runtime
 precision branch.
@@ -760,7 +761,7 @@ The gate needs a way to prove that it fails. Add a debug flag,
 `--hw-check-inject=case`, that corrupts one golden value. The test asserts the
 exit code 2.
 
-### 5. Keep the simulator fast
+### 5. Keep the tier fast
 
 #### 5.1 The suite split
 
@@ -799,7 +800,7 @@ by cost.
 
 #### 5.3 The reason this stays fast
 
-The reference engine computes every value on the CPU. Its cost scales with the
+The CPU backend computes every value. Its cost scales with the
 shape, the number of steps, and the number of layers. The fast suite pays none
 of that, because it checks the rounding and one tiny GEMM. The heavy graph
 checks move to the merge gate.
@@ -811,7 +812,7 @@ unchanged, so a reference to a section of that document resolves to the same
 number here._
 
 This document defines an integration test for numeric agreement across three
-targets. The three targets are the CPU backend, the CUDA simulator, and a
+targets. The three targets are the CPU backend, the emulated CUDA build, and a
 CUDA card. The test uses a 10-layer model. It covers training, evaluation,
 supervised fine-tuning (SFT), and reinforcement learning (RL).
 
@@ -819,7 +820,8 @@ The test follows Path A. Path A is a staged precision contract. This document
 also records what Path A does not do.
 
 The trace library, the emitter, the two Bazel targets, the fixture, the
-simulator wiring, and the merge-gate entry are present, and the fixture holds
+the emulation wiring, and the merge-gate entry are present, and the fixture
+holds
 one section per precision. The optional `--trace` option of the harness is not
 implemented.
 
@@ -862,7 +864,7 @@ Five facts shape the design.
    and `D3` with status `equivalent`.
 2. Under `--config=sim`, the CPU loops compute every value. The cap override is
    the only change. `tests/sim_numerics_test.cc` asserts the invariant. The
-   "simulator" leg is therefore a cap-override regression guard. It is not a
+   "emulation" leg is therefore a cap-override regression guard. It is not a
    third numeric implementation.
 3. No test compares two backends against each other. Every parity gate
    compares one backend against a committed fixture. See [testing.md](testing.md).
@@ -910,7 +912,7 @@ records.
 | Evaluation bits per byte and per-batch loss | `//tests:score_parity_test` | [testing.md](testing.md) |
 | SFT loss, gradient norm, parameter L2, learning rate, momentum | `//tests:sft_step_parity_test` | [testing.md](testing.md) |
 | RL reward, advantage, loss, gradient norm | `//tests:rl_parity_test` | Exact against `tests/data/rl_parity.bin` |
-| The fp8 floating-point bounds | The fp8 parity tests | [simulator.md](simulator.md) Part 7, section 7 |
+| The fp8 floating-point bounds | The fp8 parity tests | [emulation-engine.md](emulation-engine.md#64-the-numeric-trace) |
 
 This gate applies no numeric tolerance. It has no per-group table, no skip, no
 warning path, and no host pin. A record mismatch is a failure.
@@ -925,7 +927,7 @@ two Bazel targets. One committed fixture is the reference.
   does not need PyTorch at runtime.
 - The **CPU target** `//tests:numerics_trace_test` runs the model, then
   compares its section against the fixture in process.
-- The **simulator leg** runs the same target under `--config=sim`.
+- The **emulation leg** runs the same target under `--config=sim`.
 - The **device leg is retired.** The target that shared this source and carried
   the `gpu` tag was removed when `src/ops.cc` began to refuse a run whose
   narrowest pointwise pass moves less than one launch of traffic

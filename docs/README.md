@@ -25,7 +25,7 @@ New here? Start with [../README.md](../README.md) for the quickstart, then
 |---|---|
 | [precision.md](precision.md) | The precision policy: fp32, bf16, and the fp8 tier. Part 1 is fp8: the storage tags, the scale rule, the scaled GEMM, the layer set, and the backward pass |
 | [testing.md](testing.md) | The test tiers, the oracle harness, the finite-difference checks, and the parity gates. Part 1: the correctness gates. Part 2: the numerics integration test |
-| [simulator.md](simulator.md) | The S0 simulator: device profiles, the reference engine, the emulation engine, and the API interposer. Part 7: bf16 and fp8 |
+| [emulation-engine.md](emulation-engine.md) | The emulation tier, and the layers it rests on: one device declaration, one resolver, the seam, and the library policy. The three backends, the engine's vocabulary and one rule, the status of each part, and the limits. bf16 and fp8 |
 | [parity.md](parity.md) | Known differences from the PyTorch reference, with status. Part 1: supervised fine-tuning reference parity |
 
 ## Data, training, and the pipeline

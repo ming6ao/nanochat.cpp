@@ -7,10 +7,10 @@ Models: nanochat-default.  Flagship (T2): nanochat-default.
 | Model | Tier | Device | Graphs | Status |
 |---|---|---|---|---|
 | nanochat-default | T0 CPU | cpu | train step, prefill, decode, eval, generate | pass |
-| nanochat-default | S0 simulator | h100 | train step, prefill, decode, eval, generate | pass |
+| nanochat-default | Emulation | h100 | train step, prefill, decode, eval, generate | pass |
 | nanochat-default | T1 GPU correctness | t4 | train step, prefill, decode, eval, generate | pending |
 | nanochat-default | T2 GPU parity | t4 | train step, prefill, decode, eval, generate | pending |
 
-Tier rule (section 11): T0 CPU for every model; S0 simulator for a device with no physical sample; T1 GPU correctness on real silicon; T2 GPU parity only for the flagship, at a wave boundary.
+Tier rule (section 11): T0 CPU for every model; Emulation for a device with no physical sample; T1 GPU correctness on real silicon; T2 GPU parity only for the flagship, at a wave boundary.
 
 A passing row covers at least `train step` and `decode`; a row that skips a graph must say so in the Graphs column.

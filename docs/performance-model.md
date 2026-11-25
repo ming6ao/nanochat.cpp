@@ -17,7 +17,7 @@ The model answers one question without a GPU: what is the fastest possible step
 at this shape, and what limits it?
 
 - [performance.md](performance.md) — the measurement protocol.
-- [simulator.md](simulator.md) — the S0 simulator and its limits.
+- [emulation-engine.md](emulation-engine.md) — the emulation tier.
 - [kernels.md](kernels.md) — the kernel inventory the model counts.
 - [precision.md](precision.md) — the fp8 tier and the layer set.
 
@@ -45,9 +45,9 @@ operation that binds, and the distance from the measured step to the bound.
 - A full memory-system simulation.
 - A model of the data loader and of the checkpoint write.
 
-## 2. Why the simulator is not enough
+## 2. Why the emulation tier is not enough
 
-The S0 simulator proves values. It does not prove time.
+The emulation tier proves values. It does not prove time.
 
 | Engine | Proves | Gives time |
 |---|---|---|
@@ -60,7 +60,8 @@ The reference engine runs on the CPU at the CPU rate. The emulation engine runs
 each CUDA thread as a host fiber, at the host rate. Neither rate is the device
 rate.
 
-`docs/simulator.md` section 14 marks a functional PTX interpreter as a non-goal.
+`docs/emulation-engine.md` section 9 marks a functional PTX interpreter as a
+non-goal.
 A cycle-accurate model is a large project with a small return. The device peaks
 give a useful bound at a small cost.
 
@@ -265,11 +266,12 @@ benchmark reports no share. That is the honest answer, and it is the one the
 
 A name no declaration owns is refused, not priced at zero. `DeviceNameError` in
 `nanochat/device_profile.h` renders the message, and `DeviceNameList` gives the
-declared set. The roofline report and the simulator then refuse the same name
-with the same text and the same exit status. A mistyped device is therefore a
-command error, and never a report of zeros that reads like a very fast step.
+declared set. The roofline report and the profile test then refuse the same
+name with the same text and the same exit status. A mistyped device is
+therefore a command error, and never a report of zeros that reads like a very
+fast step.
 
-`tools/nanochat devices` prints the declared set. The simulator validates
+`tools/nanochat devices` prints the declared set. The profile test validates
 against it, so adding a device is one `devices[]` entry and the command line
 needs no edit.
 
@@ -864,7 +866,7 @@ in `//tests:device_profile_test`. Check 6 needs the A0 measurement.
 ## See also
 
 - [performance.md](performance.md) — the measurement protocol and the anchors.
-- [simulator.md](simulator.md) — the S0 engines and their limits.
+- [emulation-engine.md](emulation-engine.md) — the emulation tier.
 - [kernels.md](kernels.md) — the kernel inventory.
 - [precision.md](precision.md) — the fp8 rule and the layer set.
 - [attention.md](attention.md) — the option decision the

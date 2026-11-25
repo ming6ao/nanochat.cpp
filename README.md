@@ -105,8 +105,9 @@ tools/nanochat test --profile h100
 `T0 CPU` runs the reference kernels, the workflow, and the oracle checks. It
 is fast and parallel, so use it for the inner loop. `T1 GPU` checks one tiny
 shape per kernel. `T2 GPU` runs the full oracle and a small training run. Both
-use the GPU queue. `S0` is the CPU-only simulator for a device that is not on
-this host. [docs/testing.md](docs/testing.md) gives the tiers and the gate list.
+use the GPU queue. The emulation tier is CPU only, and it covers a device that
+is not on this host. [docs/testing.md](docs/testing.md) gives the tiers and the
+gate list.
 
 ## Train a base model
 
@@ -239,10 +240,11 @@ and choose a host:
 
 - **Modal**: `modal run tools/modal/app.py::pipeline_demo` runs one job on a
   T4 at fp32 and then on an H100 at bf16. `modal deploy tools/modal/app.py`
-  deploys the app. See [docs/host-portability.md](docs/host-portability.md)
-  section 9.
+  deploys the app. See the Modal part of
+  [docs/host-portability.md](docs/host-portability.md).
 - **Kaggle**: two T4 cards, `--config=cuda --@rules_cuda//cuda:archs=sm_75`,
-  and the sandbox backend set to `none`. See [docs/host-portability.md](docs/host-portability.md) section 8.
+  and the sandbox backend set to `none`. See the Kaggle section of
+  [docs/host-portability.md](docs/host-portability.md).
 - **H100 node**: the memory plan, the batch plan, and the launch are in
   [docs/host-portability.md](docs/host-portability.md) Part 1.
 
@@ -317,8 +319,10 @@ docs/               reference and how-to
   third-party code, the backends and their precision, the Python distribution,
   the parity seam, and the log of measured runs.
 - [docs/testing.md](docs/testing.md): test tiers, the oracle, and the gates.
-- [docs/sandbox.md](docs/sandbox.md): the resource budgets, the agent session
-  scope, and the GPU queue.
+- [docs/sandbox.md](docs/sandbox.md): the resource budgets and the agent
+  session scope.
+- [docs/gpu-scheduling.md](docs/gpu-scheduling.md): the local GPU queue and
+  the remote paths.
 - [docs/post-training.md](docs/post-training.md): SFT, RL, and the chain.
 - [docs/python.md](docs/python.md): the Python API and the toolchain.
 - [docs/host-portability.md](docs/host-portability.md): the second host and

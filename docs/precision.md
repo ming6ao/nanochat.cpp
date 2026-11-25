@@ -202,8 +202,9 @@ keep every persistent value in fp32. The parity target is the reference
 
 `backends/cuda/kernels/fp8.cu` holds the quantize side and the shared rounding
 function. `GemmScaledFp8` runs through `cublasLt` in `backends/cuda/gemm.cu`.
-`src/fp8_policy.h` decides which operation is eligible. The simulator rounds fp8
-values without a GPU ([simulator.md](simulator.md) Part 7).
+`src/fp8_policy.h` decides which operation is eligible. The CPU backend rounds
+fp8 values without a GPU
+([emulation-engine.md](emulation-engine.md#6-bf16-and-fp8)).
 
 ### 3. The precision tier
 
@@ -500,7 +501,7 @@ and `src/train.cc` already converts a non-fp32 compute type to fp32 on save.
 5. The scale is derived from the current operand in the same step, before the
    first GEMM that reads it. The tree keeps no decayed history.
 6. The kernel seam holds no vendor type.
-7. The simulator validates every fp8 call shape without a GPU.
+7. The API interposer validates every fp8 call shape without a GPU.
 8. The scale is a device scalar, and the host does not read the amax in a step.
 9. The fp8 cast saturates: a value above `fp8_max` clamps to `fp8_max`.
 10. Evaluation and generation run in the compute type.
@@ -510,7 +511,7 @@ and `src/train.cc` already converts a non-fp32 compute type to fp32 on save.
 The first six checks need no GPU.
 
 1. The shared fp8 rounding rule, which covers the saturation, the floor, and
-   round-to-nearest-even. The CPU emulation and the simulator share one
+   round-to-nearest-even. The CPU backend and the emulation engine share one
    function, so one test proves both. Gate `//tests:fp8_rounding_test`.
 2. The emulated scaled GEMM against the CPU fp32 reference, at the shapes in the
    model. Gate `//tests:fp8_gemm_test`, plus the fp8 leg of
@@ -519,7 +520,7 @@ The first six checks need no GPU.
 4. One fp8 forward and one training step against the reference trajectory,
    through the fp8 section of `tests/data/numerics_golden_10l.bin`.
 5. The graph check, `//tests:fp8_graph_test`, which runs the layer set, the
-   operand formats, and the fp32 state on the simulator.
+   operand formats, and the fp32 state on the CPU backend.
 6. `tools/nanochat test --profile h100 --suite all`, which validates every
    call shape and the `cublasLt` symbols without a card.
 7. One H100 run of `--config=fp8` on the depth-24 shape, with the step time and

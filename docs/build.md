@@ -106,10 +106,11 @@ frozen header are in
 
 ## Build configurations
 
-Architecture, precision, backend, and simulator are build and link choices, not
-run-time switches. The default build is the CPU backend at fp32, for the oldest
-supported architecture, with no simulator. The backends are libraries and not
-artefacts: the workflow compiles once and links either one.
+Architecture, precision, backend, and device answer are build and link choices,
+and they are not run-time switches. The default build is the CPU backend at
+fp32, for the oldest supported architecture, with no answer override. The
+backends are libraries and not artefacts: the workflow compiles once and links
+either one.
 
 A named configuration sets one or more of the four values, and named
 configurations are additive, so `--config=cuda --config=bf16` is one build. The
@@ -128,7 +129,7 @@ from the tracked Bazel configuration, so no row drifts from the build.
 | `--config=hopper` | `sm_90` | `bf16` | `cuda` | off |
 <!-- END GENERATED: build-configurations -->
 
-The simulator column says what answers for the card. `sim` compiles the
+The `sim` column says what answers for the card. `sim` compiles the
 capability override, so `GetCaps()` reads the device profile table named by
 `NANOCHAT_SIM_PROFILE` instead of reading the host. Every value is still
 computed by the reference loops, so the engine changes capabilities and never
@@ -285,6 +286,17 @@ A backend is selected at build and link time.
 | the CPU backend | every function of the seam, with plain loops | the reference, the correctness baseline, and the fixture producer; the math library and the host thread runtime |
 | the CUDA backend | every function of the seam; cuBLAS for GEMM | fp32 on the oldest card, bf16 on newer cards; no cuDNN, no vendor collective |
 
+A backend is also the unit of the **library policy**. The policy names the seam
+entries that the backend serves itself. It also names the entries that the
+backend delegates to the CPU backend. `Caps::has_cublas` states it.
+
+The design makes the field part of the backend answer. A declaration says what
+the silicon can do. A backend says how it serves the call.
+
+The emulation engine is a third implementation of the seam, and
+[emulation-engine.md](emulation-engine.md) section 2 states it as the `emu`
+backend. Its section 3.1 marks what the tree does not hold yet.
+
 ### Precision
 
 One precision exists per build, and no run-time type dispatch occurs. The build
@@ -307,10 +319,13 @@ precision policy, the fp8 tier, and the accuracy bounds are in
 ### Devices
 
 A card is a row of a backend declaration file, and that file is the single
-device declaration of the tree. The profile table that the simulator reads and
-the planner both derive their rows from those files, so a device bring-up adds
-a file and no header row. The capability bit names come from the capability
-vocabulary.
+device declaration of the tree. The resolver and the planner both derive their
+rows from those files, so a device bring-up adds a file and no header row. The
+capability bit names come from the capability vocabulary.
+
+The declaration is the device axis, and a host is a row of it. `cpu` sits
+beside the cards, and the emulated part is a row of its own rather than a fixed
+answer in code.
 
 Two cards serve the tree today: a Hopper training card and the oldest supported
 Turing card. The Turing card has fp32 arithmetic, tensor-core instructions, and
