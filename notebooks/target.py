@@ -165,6 +165,14 @@ def _to_host(path, local_root, host_root) -> str:
     return str(Path(host_root) / relative)
 
 
+def _set_field(job, field, value) -> None:
+    """Set one dotted ``field`` in ``job``, creating a missing group."""
+    container = job
+    for key in field[:-1]:
+        container = container.setdefault(key, {})
+    container[field[-1]] = value
+
+
 def map_job(job, local_root=None, host_root=None) -> dict:
     """Return a copy of ``job`` with every path field mapped.
 
@@ -178,14 +186,11 @@ def map_job(job, local_root=None, host_root=None) -> dict:
         value = _field_value(copied, field)
         if not value:
             continue
-        container = copied
-        for key in field[:-1]:
-            container = container.setdefault(key, {})
         if isinstance(value, (list, tuple)):
-            container[field[-1]] = [
-                _to_host(item, local_root, host_root) for item in value]
+            value = [_to_host(item, local_root, host_root) for item in value]
         else:
-            container[field[-1]] = _to_host(value, local_root, host_root)
+            value = _to_host(value, local_root, host_root)
+        _set_field(copied, field, value)
     return copied
 
 
@@ -320,8 +325,8 @@ class ModalTarget(Target):
             raise ValueError(
                 f"unknown leg {leg!r}: {' or '.join(LEGS)}")
         self.app_name = app_name
-        self.function = FUNCTIONS[(leg, job_kind)] \
-            if function is None else function
+        named = FUNCTIONS[(leg, job_kind)]
+        self.function = named if function is None else function
         self.volume = volume
         self.remote_root = str(remote_root)
         self.job_kind = job_kind
@@ -329,8 +334,9 @@ class ModalTarget(Target):
 
     def local_root(self, stage_root=None) -> Path:
         """The local run root: the caller value, else :meth:`run_root`."""
-        return Path(stage_root) if stage_root is not None \
-            else self.run_root()
+        if stage_root is not None:
+            return Path(stage_root)
+        return self.run_root()
 
     def prepare(self, config, stage_root=None) -> JobPlan:
         """Build the plan of one job, with every path on the host root.
@@ -345,23 +351,20 @@ class ModalTarget(Target):
         local_root = self.local_root(stage_root)
         job = map_job(json.loads(config.job_json()),
                       local_root, Path(self.remote_root))
-        if self.job_kind == JOB_PIPELINE:
+        pipeline = self.job_kind == JOB_PIPELINE
+        field = ("out_root",) if pipeline else ("output", "out_dir")
+        out_dir = _field_value(job, field)
+        if not out_dir:
+            raise RuntimeError(
+                f"a {self.job_kind} run needs an {field[-1]} on the job: the "
+                "run directory is the path on the runs Volume")
+        if pipeline:
             # The field table of `map_job` stays as it is: a pipeline job
             # holds no input path to upload, so the one root the chain writes
             # under is mapped here and nowhere else.
-            out_dir = _field_value(job, ("out_root",))
-            if not out_dir:
-                raise RuntimeError(
-                    "a pipeline run needs an out_root on the job: the run "
-                    "root is the path on the runs Volume")
             out_dir = _to_host(out_dir, local_root, self.remote_root)
             job["out_root"] = out_dir
         else:
-            out_dir = _field_value(job, ("output", "out_dir"))
-            if not out_dir:
-                raise RuntimeError(
-                    "a modal run needs an out_dir on the config: the run "
-                    "directory is the path on the runs Volume")
             out_dir = str(out_dir)
         return JobPlan(job_json=json.dumps(job, sort_keys=True),
                        out_dir=out_dir,
@@ -512,17 +515,8 @@ class ModalLiveRun:
 
     def stream(self, interval: float = 5.0) -> None:
         """Print the worker log as it grows, until the function returns."""
-        position = 0
-        try:
-            while self.running():
-                text = self._read("worker.log")
-                if len(text) > position:
-                    print(text[position:], end="", flush=True)
-                    position = len(text)
-                time.sleep(interval)
-        except KeyboardInterrupt:
-            print("\ninterrupt received; cancelling the run", flush=True)
-            self.terminate()
+        follow_log(lambda: self._read("worker.log"), self.running,
+                   interval=interval, on_interrupt=self.terminate)
 
     def wait(self, timeout: float | None = None) -> int:
         """Block until the function returns and return 0."""
@@ -541,6 +535,28 @@ class ModalLiveRun:
             self.call.cancel()
         except Exception:  # noqa: BLE001 - a finished call cannot be cancelled
             pass
+
+
+def follow_log(read, running, *, interval: float = 5.0,
+               on_interrupt=None) -> None:
+    """Print one growing log until ``running`` turns false.
+
+    ``read`` returns the whole text so far, so a slow Volume costs one read
+    per interval. A Control-C calls ``on_interrupt`` and returns, so a stop
+    is one keystroke.
+    """
+    position = 0
+    try:
+        while running():
+            text = read()
+            if len(text) > position:
+                print(text[position:], end="", flush=True)
+                position = len(text)
+            time.sleep(interval)
+    except KeyboardInterrupt:
+        print("\ninterrupt received; stopping the run", flush=True)
+        if on_interrupt is not None:
+            on_interrupt()
 
 
 def client():

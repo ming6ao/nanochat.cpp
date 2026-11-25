@@ -22,7 +22,6 @@ import os
 import signal
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 import target as hosts
@@ -75,10 +74,13 @@ class MeshLiveRun:
 
     def tail(self, lines: int = 15) -> str:
         """The last ``lines`` lines of the child log. Missing returns ""."""
+        return "\n".join(self._log_text().splitlines()[-lines:])
+
+    def _log_text(self) -> str:
+        """The whole child log so far, or an empty string."""
         if not self.log_path.is_file():
             return ""
-        text = self.log_path.read_text(encoding="utf-8", errors="replace")
-        return "\n".join(text.splitlines()[-lines:])
+        return self.log_path.read_text(encoding="utf-8", errors="replace")
 
     def rows(self) -> list[dict]:
         """The per-step metrics written so far."""
@@ -94,19 +96,8 @@ class MeshLiveRun:
         A Control-C stops the worker and returns. The C++ driver owns the
         interrupt path, so the worker saves the checkpoint before it exits.
         """
-        position = 0
-        try:
-            while self.running():
-                text = (self.log_path.read_text(encoding="utf-8",
-                                                errors="replace")
-                        if self.log_path.is_file() else "")
-                if len(text) > position:
-                    print(text[position:], end="", flush=True)
-                    position = len(text)
-                time.sleep(interval)
-        except KeyboardInterrupt:
-            print("\ninterrupt received; stopping the worker", flush=True)
-            self.terminate()
+        hosts.follow_log(self._log_text, self.running, interval=interval,
+                         on_interrupt=self.terminate)
 
     def wait(self, timeout: float | None = None) -> int:
         """Block until the child exits and return its return code."""
