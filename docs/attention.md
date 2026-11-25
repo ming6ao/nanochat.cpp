@@ -1,7 +1,7 @@
 # Attention
 
 Attention has two forward paths and two backward paths. The forward is the
-Hopper tile of Part 8 where the card and the shape take it. Every other forward
+Hopper tile of Part 8 where the GPU and the shape take it. Every other forward
 shape takes the batched cuBLAS decomposition, which is also the baseline every
 measurement of the tile compares against. The backward is the flash family's two
 kernels of Part 7 where the family covers the shape, and the batched
@@ -9,7 +9,7 @@ decomposition otherwise.
 
 | Path | Covers | Engine |
 |---|---|---|
-| Hopper tile | a compute capability 9.0 card in a bf16 or fp8 build, head width 128, the family's shape rule | warpgroups and the copy engine |
+| Hopper tile | a compute capability 9.0 GPU in a bf16 or fp8 build, head width 128, the family's shape rule | warpgroups and the copy engine |
 | fp32 tile | a windowed shape at head width 128, fp32 build | CUDA cores |
 | cuBLAS | every other forward shape, a decode step, and the whole backward of an fp32 build | cuBLAS |
 | flash backward | a bf16 or fp8 build, a tensor-core device, head width 64 or 128, a one-sided window | tensor cores |
@@ -128,7 +128,7 @@ refuses is cheaper batched. The code, its target, and its device case are gone.
 The reasoning and the measurements stay, because Part 7 and Part 8 both argue
 against them.
 
-The bf16 tile runs the windowed forward on a card with
+The bf16 tile runs the windowed forward on a GPU with
 tensor cores, and the dense cuBLAS forward keeps every other shape.
 
 ### 2. Why the dense path loses on Hopper
@@ -159,7 +159,7 @@ the model layout, so three transposes leave the path.
 | Place | Fact |
 |---|---|
 | `.bazelrc` `build:hopper` | `sm_90`, `precision=bf16`, `backend=cuda` |
-| `tools/modal/app.py`, the `H100` leg | card `H100`, architecture `sm_90`, precision `bf16` |
+| `tools/modal/app.py`, the `H100` leg | GPU `H100`, architecture `sm_90`, precision `bf16` |
 | [precision.md](precision.md) section 4 | Ampere and newer compute in bf16 |
 | [hosts.md](hosts.md) Part 1 | the H100 node runs the demo chain at bf16 |
 
@@ -172,7 +172,7 @@ rules keep that honest:
    answers false and launches nothing, so it cannot stage a four-byte element
    into a two-byte tile. The fp32 tile in `attention.cu` is the only fp32 path.
 2. The dispatch reads `Caps::has_tensor_cores` at run time, so a bf16 build on a
-   card without tensor cores keeps cuBLAS.
+   GPU without tensor cores keeps cuBLAS.
 
 ### 4. The tile
 
@@ -299,17 +299,17 @@ tile. The bf16 predicate adds the bf16 build,
 a device with tensor cores, the window, and head width 128. Both keep
 `!p.q_head_major`, because the tiles read the model stream. The header is
 host-only, so `attention_test.cc` includes it and checks the same conditions
-without a card.
+without a GPU.
 
 `AttentionForward` selects the tile of Part 8, then the fp32 tile, then cuBLAS. The
 seam keeps its two entries, and `include/nanochat/kernels.h` stays byte for
 byte.
 
 # The family test, including the head-width-128 cases of gate V3.
-modal run tools/modal/app.py::card_job --name attention_check
+modal run tools/modal/app.py::gpu_job --name attention_check
 
 # The benchmark rows of section 9.
-modal run tools/modal/app.py::card_job --name attention_bench --argv '["--json"]'
+modal run tools/modal/app.py::gpu_job --name attention_bench --argv '["--json"]'
 ```
 
 Both jobs run the binary from the image's own build, so every number belongs to
@@ -323,7 +323,7 @@ The rows land in the `attention_bf16` entry of [baselines.json](baselines.json).
 
 ### 9. Results
 
-One run of one binary on one card: NVIDIA H100 80GB HBM3, `sm_90`, bf16,
+One run of one binary on one GPU: NVIDIA H100 80GB HBM3, `sm_90`, bf16,
 `bazel-bin/backends/cuda/kernels/attention_benchmark`. The tile row and the
 dense row of a pair therefore differ only by the forward branch.
 
@@ -569,7 +569,7 @@ The key and value kernel, at the same width:
 The score gradient needs no tile. It lives in the accumulator fragments of the
 step that produces it, and the row dot reads it there. The query kernel's
 139,264 bytes is the family's high-water mark, and it is the figure that the
-device gate compares with the opt-in limit, so a card whose limit is below it
+device gate compares with the opt-in limit, so a GPU whose limit is below it
 keeps cuBLAS.
 
 #### 4.4 The arithmetic cost
@@ -638,7 +638,7 @@ profile through `tools/modal/app.py::measure_stage`, at the protocol of
 ### 7. Results
 
 One run of one binary: NVIDIA H100 80GB HBM3, `sm_90`, bf16, through the two
-card jobs `attention_check` and `attention_bench`. Every measured row is in the
+GPU jobs `attention_check` and `attention_bench`. Every measured row is in the
 `attention_flash` entry of [baselines.json](baselines.json).
 
 **The correctness gate passed.** The family test holds the bf16 tolerance of
@@ -691,7 +691,7 @@ to try.
 
 - **The fragment map is a hardware layout.** F4 relies on the `m16n8`
   accumulator of one instruction being the `m16k16` A operand of another. That
-  holds on `sm_80` and newer and is a documented layout, but a card below
+  holds on `sm_80` and newer and is a documented layout, but a GPU below
   `sm_80` keeps cuBLAS, and the predicate says so.
 - **One block per streaming multiprocessor is a bet.** The register budget
   decides it. A miss at 120 registers per thread costs the launch, so `Br` of
@@ -803,7 +803,7 @@ the test prints. The two revisions therefore agree where the test can see.
 ## Part 8. The Hopper path
 
 This part is a plan with its gates. Part 7's family stays as the Ampere path,
-and it stays as the fallback for every shape and card this part does not reach.
+and it stays as the fallback for every shape and GPU this part does not reach.
 
 ### 1. The measured reason
 
@@ -812,7 +812,7 @@ The ceiling probe of [kernels.md](kernels.md) Part 3 runs
 and reads 972.1 TFLOP/s on 264 blocks, which is 98.3 percent of the 989
 TFLOP/s that `backends/cuda/caps.json` declares. The warp-level tile of Part 7
 reads 89.7 TFLOP/s on the issued work of the production shape. No warp-level
-`mma.sync` kernel reaches the declared rate on this card, so the gap is the
+`mma.sync` kernel reaches the declared rate on this GPU, so the gap is the
 instruction and the schedule around it, not the arithmetic and not the library.
 
 ### 2. The decisions
@@ -825,7 +825,7 @@ instruction and the schedule around it, not the arithmetic and not the library.
 | H4. Overlap | Two consumer warpgroups interleave, so one runs the softmax of a key tile while the other issues the score product of the next tile |
 | H5. The pair | A cluster of two CTAs. One multicast copy fills the key and value stage of both, and each CTA owns an adjacent 128-row query tile. The pair therefore reads half the key and value bytes of two independent blocks |
 | H6. The row dot | A preprocess kernel writes `sum(dO * O)` per row, as the reference does, so the query-gradient kernel keeps one pass and issues seven products a pair instead of nine. Section 4 states the seam change it needs |
-| H7. Coverage | The `mma.sync` family of Part 7 stays for a card below `sm_90` and as the fallback of section 7. The host reference that Part 7 section 7 measures against stays the one oracle for both paths |
+| H7. Coverage | The `mma.sync` family of Part 7 stays for a GPU below `sm_90` and as the fallback of section 7. The host reference that Part 7 section 7 measures against stays the one oracle for both paths |
 
 ### 3. The geometry
 
@@ -841,7 +841,7 @@ instruction and the schedule around it, not the arithmetic and not the library.
 
 At width 128 the request leaves one block per multiprocessor and a pair spans
 two of them. The production shape has 512 blocks, which is two waves of the
-card.
+GPU.
 
 ### 4. The seam change
 
@@ -917,7 +917,7 @@ staging over both transpose bits. **One configuration reads: the transposed
 staging with both bits clear, an atom step of 256, and the offsets of 128 and
 256 bytes.** The best of the others lands four of the six, and it is that same
 tile read with the transpose bit set. So a copy of the value tile is not a value
-operand in any form this card reads, and the transpose cannot leave the copy. That is the fact decision H2b runs into: the copy path can
+operand in any form this GPU reads, and the transpose cannot leave the copy. That is the fact decision H2b runs into: the copy path can
 carry the key ring, and the value ring stays a transposing pass. The staged
 value tile therefore has the same descriptor parameters as the staged
 key tile, and the tile of section 3 needs no second staged form.
@@ -976,7 +976,7 @@ the shared round trip of Part 6, section 4.4 stays gone.
 | H4 | The pair of decision H5 | The forward row reads 500 TFLOP/s or more; the key and value bytes of the pair are half of two independent blocks |
 | H5 | The query gradient with the preprocess kernel of decision H6 | The family test passes; the backward row reads 250 TFLOP/s or more. The row times both directions, so section 10 states the reading this takes |
 | H6 | The key and value gradient | The family test passes; the backward row reads 300 TFLOP/s or more; no atomics and no softmax backward launch. Section 10 is the plan of both phases |
-| H7 | The dispatch, the stand-in, the documentation, and the baselines entry | `tools/nanochat lint`, the CPU tests, the family test on the card, and a baselines entry under a new name |
+| H7 | The dispatch, the stand-in, the documentation, and the baselines entry | `tools/nanochat lint`, the CPU tests, the family test on the GPU, and a baselines entry under a new name |
 
 A phase is reported and not promoted when it misses its gate, as in Part 7
 section 6.
@@ -1002,11 +1002,11 @@ grouped-query shape reads 0.0210 against 0.0416, and `b4_s2048_h8_win512` reads
 runs, with the command that produced each one.
 
 `kPromoted` in the tile's source is what that comparison sets. A shipped run
-therefore takes the tile on a card of compute capability 9.0, and
+therefore takes the tile on a GPU of compute capability 9.0, and
 `NANOCHAT_ATTENTION_LIB=cublas` is how a measurement refuses it and states the
 baseline instead. The GEMM arm follows the same rule with `NANOCHAT_GEMM_LIB`.
 The tile answers for 9.0 alone, because its target compiles `sm_90a` and no other
-architecture, so a card of another generation takes the batched decomposition.
+architecture, so a GPU of another generation takes the batched decomposition.
 The absolute gate of the phase, 200 TFLOP/s on the forward row, is unmet by both
 paths. Section 9.9 states why the absolute figure is the wrong question at this
 shape: a block of two key tiles states a floor and not a rate.
@@ -1038,7 +1038,7 @@ staged rows are exactly the copy cap of their path multiplied by the arithmetic
 one staged byte buys: 6.03 TB/s at 128 FLOP per byte is 772, and 2.36 TB/s is
 302. Measured, that is 755.4 of 772 and 289.0 to 295.4 of 302, which is 98 and 96
 to 98 percent of what each path allows. The staged rows are the spread of five
-runs; the card's clock and its neighbours move the resident row by 1.6 percent
+runs; the GPU's clock and its neighbours move the resident row by 1.6 percent
 and the copies by 4 percent. The shared-ring rows below carry that arithmetic
 further, over six geometries and three runs that agree to within 0.7 percent.
 
@@ -1161,7 +1161,7 @@ and 1.98 at 128.
 | The whole tile, 128 query rows, softmax off | both rings | 254.9 TFLOP/s | 25.8 percent |
 
 **The chain costs 43 percent of the step.** The score product alone reads 978.7
-TFLOP/s on the same card. The whole step reads 452.1. The same step with the
+TFLOP/s on the same GPU. The whole step reads 452.1. The same step with the
 softmax switched off reads 790.6, which is 80 percent of the peak, so the softmax
 and its serialized place between the two products are the whole of the gap and
 the instruction is not in it. One block reads 44.7 percent of the per-SM share
@@ -1182,7 +1182,7 @@ representable. So the repair computes a number that the rounding discards.
 close enough for the operand it feeds. Over the range -20 to 0, where that
 operand is representable at all, the two forms differ by at most 8.2e-07
 relative, and 117 samples of 4,000,000 round to a different `bf16` operand. That
-figure is from this tree's host card, which states the same instruction.
+figure is from this tree's host GPU, which states the same instruction.
 
 **No C++ form states it.** `exp2f` is the 4 instructions above, `__expf` adds a
 multiply by log2(e) and keeps the repair, and CUDA 12.0 declares no `__exp2f`.
@@ -1326,7 +1326,7 @@ Against the score-only rows at the same reuse the whole tile is three quarters a
 row without touching the transpose.
 
 Runs of this source before the mask axis agree with every row within 1.3 percent,
-which is the spread of the card and not of the code. The checks are identical
+which is the spread of the GPU and not of the code. The checks are identical
 between runs, and the operands are fixed, so the step is deterministic.
 
 **The copy-engine value ring.** Section 5 says the value tile cannot be copied as
@@ -1488,7 +1488,7 @@ the pair of decision H5 halves the engine's global read, which is 1.7 TB/s of th
 6.578 and not the limit, and every CTA of a cluster would still transpose its own
 stage; and the ring depth is closed by the shared window, which spends 224 of the
 227 KiB. A run of this source moves the three rows by about one percent, which is
-the spread of the card.
+the spread of the GPU.
 
 **The H3 prototype.** The same binary now carries the warp-specialized block of
 decision H3, and `--rows h3` states its rows. The producer is the first
@@ -1553,7 +1553,7 @@ because only a copy path that one instruction issues, and not one thread a
 sixteen-byte group, can be faster than the role that carries it.
 
 Three runs of this source read 115.8, 116.2, and 117.1 TFLOP/s on the best row,
-which is the spread of the card and not of the code.
+which is the spread of the GPU and not of the code.
 
 **The trace gate was not run.** The image of the H100 leg holds Nsight Systems
 and not Nsight Compute, so no row states the tensor pipe occupancy. The rate gate
@@ -1590,15 +1590,15 @@ backward takes. That is why section 8 keeps the statistics layout unchanged.
 - **The instruction is architecture conditional.** The file compiles at
   `sm_90a` only, so the default `//...` build and the emulation engine never
   compile or run it. The pattern of `attention_flash_absent.cc` keeps the other
-  builds linking, and the gate is the card test of the H100 leg. The cubin a
+  builds linking, and the gate is the GPU test of the H100 leg. The cubin a
   build holds names one generation, so `UseHopperAttention` asks for compute
-  capability 9.0 exactly and every other card keeps the family: a launch of this
+  capability 9.0 exactly and every other GPU keeps the family: a launch of this
   module anywhere else would fail, and a fallback cannot fail.
 - **Two kernels produce one statistic.** The family and the new path write the
   same two numbers per row, and the backward predicates cannot tell them apart.
   The layout of `AttentionStatsCount` therefore stays, and the two paths must
   agree in units and in scale.
-- **A cluster can refuse to form.** A card that reports `sm_90` may answer false
+- **A cluster can refuse to form.** A GPU that reports `sm_90` may answer false
   for a cluster of two, as a partitioned instance does. The dispatch asks the
   driver and falls back, rather than failing a launch.
 - **The register budget is the whole budget.** Two 64-row accumulators and the
@@ -1639,7 +1639,7 @@ size, so the tile cannot reach the probe's rate.
 **State.** The shipped forward reads 71.9 TFLOP/s and the shipped backward 34.1,
 from the entry `attention_flash_ldmatrix` of [baselines.json](baselines.json).
 The probe rows of this part read 395.6 on the engine path and 978.9 from a
-resident tile. So the card does not lose the arithmetic of this family at the
+resident tile. So the GPU does not lose the arithmetic of this family at the
 instruction. It loses it in the path that stages the operands, and in the
 backward, which has no warpgroup tile.
 
@@ -1652,7 +1652,7 @@ and is not repeated.
 
 **Evidence.** `attention-flash:staged` of `attention_engine_probe` reads 395.6
 TFLOP/s dense and 390.9 causal with the copy engine, two consumer warpgroups,
-and the transposition pass in the producer. No other row of this card reaches the
+and the transposition pass in the producer. No other row of this GPU reaches the
 H3 gate of 350 on a staged tile.
 
 **Where it stands.** The tile is in `backends/cuda/kernels/attention_hopper.cu`,
@@ -1679,7 +1679,7 @@ per-thread load spill where the probe's own consumer spilled 88.
 **Measure.** The command below, whose rows are the entry `attention_hopper`.
 
 ```bash
-modal run tools/modal/app.py::card_job --name attention_bench --argv '["--paths","tile","--json","--iters","50","--rounds","5","--warmup","10"]'
+modal run tools/modal/app.py::gpu_job --name attention_bench --argv '["--paths","tile","--json","--iters","50","--rounds","5","--warmup","10"]'
 ```
 
 #### 9.2 Take the value transposition off the producer's path
@@ -1804,7 +1804,7 @@ until the row pays.
 
 #### 9.8 Measured dead ends
 
-Do not repeat any of these. Each one is a row of this card at the revision the
+Do not repeat any of these. Each one is a row of this GPU at the revision the
 baselines entry names.
 
 | Lever | Row | Result |
@@ -1982,11 +1982,11 @@ and pays the two products of section 9.6 back.
 
 | Step | Change | Gate |
 |---|---|---|
-| B3 | The row-dot pass in its own device source, `attention_row_dot.cu` with one launcher and one scratch accessor. **Landed with the pass of section 9.6**: the pass was written in its own source, so no second copy was ever made | Every existing gate stays green, which `attention_check` confirms on the card |
+| B3 | The row-dot pass in its own device source, `attention_row_dot.cu` with one launcher and one scratch accessor. **Landed with the pass of section 9.6**: the pass was written in its own source, so no second copy was ever made | Every existing gate stays green, which `attention_check` confirms on the GPU |
 | B4 | The prototype in `dev/kernels/`: the seven products of section 10.3 as probe rows, over a staged key tile and a staged transposed value tile | The product-only geometry reads 500 TFLOP/s or more, which is what section 6 asked of the H1 prototype |
 | B5 | `attention_hopper_backward.cu` with the query-gradient kernel, its predicate and stand-in, the device test, and the benchmark rows | The family test passes at 3e-2 on every case of Part 7 section 7; the query row is measured and reported |
 | B6 | The key and value kernel in the same source, on the transposed-score formulation | The family test passes; the combined backward row is measured and reported |
-| B7 | The dispatch default, this section, and the baselines entry | `tools/nanochat lint`, the CPU suite, the emulation gate, the card test, and `attention_bench` on the card |
+| B7 | The dispatch default, this section, and the baselines entry | `tools/nanochat lint`, the CPU suite, the emulation gate, the GPU test, and `attention_bench` on the GPU |
 
 B3 comes first because both kernels read the pass and the family's one-pass form
 already depends on it, so a stable home removes a second copy before there is

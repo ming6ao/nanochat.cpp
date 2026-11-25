@@ -13,7 +13,7 @@ group: one process per rank, or one process with a device mesh.
 # One process per rank.
 tools/nanochat dist --nproc-per-node 2 -- nanochat_cli train --preset track3
 
-# One process, two cards, one device thread per card.
+# One process, two GPUs, one device thread per GPU.
 tools/nanochat client --profile train --mesh 2 -- nanochat_cli train --layers 12
 ```
 
@@ -23,8 +23,8 @@ single-client runtime.
 
 ## 1. Goal
 
-Run the modded-nanogpt Track 3 model on two T4 cards in a Kaggle notebook, and
-the same model on eight H100 cards. The cards train one model with data
+Run the modded-nanogpt Track 3 model on two T4 GPUs in a Kaggle notebook, and
+the same model on eight H100 GPUs. The GPUs train one model with data
 parallel, in C++ with no Python framework.
 
 This document covers the gradient synchronization seam and the launch. It does
@@ -266,7 +266,7 @@ generator. This difference changes the loss curve.
 
 `nanochat_cli train` owns one rank, and the launcher owns the process group.
 `tools/nanochat dist` starts the group, applies one sandbox scope, and submits
-one queue job, so a multi-card host never serializes the ranks.
+one queue job, so a multi-GPU host never serializes the ranks.
 
 ### 10.1 The launch command
 
@@ -349,7 +349,7 @@ fixture test pins the format.
 
 ### 10.4 When to use the mesh instead
 
-The two-card notebook uses the single-client multi-device runtime, not this
+The two-GPU notebook uses the single-client multi-device runtime, not this
 launch: one process, one `MeshRuntime`, and the in-process collective (Part 3).
 The mesh removes the rank from the user program, so the notebook opens no port
 and sets no rank variable.
@@ -360,11 +360,11 @@ contexts in one process, and one bad device then stops one worker only.
 ### 10.5 The best fit and the measured run
 
 The model-fit skill (`.agents/skills/model-fit/`) computes the shape and the
-memory. The best fit for the two T4 cards is `L16 C1024 H8 KV4 T4096 b1`: about
-252M parameters, about 9.1 GiB of card memory, and an estimated 5.1k tokens/s
+memory. The best fit for the two T4 GPUs is `L16 C1024 H8 KV4 T4096 b1`: about
+252M parameters, about 9.1 GiB of GPU memory, and an estimated 5.1k tokens/s
 global.
 
-The measured 500-step run on two T4 cards uses the native ring collective
+The measured 500-step run on two T4 GPUs uses the native ring collective
 (`--config=cuda`), the windowed attention backward, and pinned host staging.
 It runs `--grad-accum 8`. The global batch is 65536 tokens, not the reference
 524288.
@@ -430,16 +430,16 @@ check stays valid, and `//src:train_parallel_test` pins the exact resume.
 
 The host reference uses two processes on the CPU backend. This test needs no
 GPU. The ring schedule runs on the CPU with the memory transport. The T1 and T2
-gates run on Kaggle, because the WSL2 host has one card (section 13).
+gates run on Kaggle, because the WSL2 host has one GPU (section 13).
 
 The per-step parameter equality of a two-rank run and a one-rank run needs the
 data split of section 7. Until then, the T2 gate is the validation loss on the
 fixed validation set.
 
-## 13. The two-card Kaggle session
+## 13. The two-GPU Kaggle session
 
-**The two-card notebook is retired.** A session repeats its steps by hand. They
-use the single-client multi-device runtime, so one process owns both cards
+**The two-GPU notebook is retired.** A session repeats its steps by hand. They
+use the single-client multi-device runtime, so one process owns both GPUs
 (Part 3). The multi-process plan is section 10.
 
 The steps are:
@@ -447,14 +447,14 @@ The steps are:
 1. Build the Turing shared library, `--config=cuda --@rules_cuda//cuda:archs=sm_75`.
    The library already holds the mesh runtime.
 2. Stage one ClimbMix shard, the validation shard, and the tokenizer.
-3. Run the best-fit model with one `MeshRuntime` over the two cards.
+3. Run the best-fit model with one `MeshRuntime` over the two GPUs.
 4. Compare the two replica parameter digests, and keep the canonical
    checkpoint.
 5. Load the checkpoint in process. Run the base evaluation, the supervised
    fine-tuning, and the chat evaluation.
 
 The runtime stages the gradients through the kernel seam, so the CUDA build
-needs no vendor collective. The T4 cards do not have a peer link, so the
+needs no vendor collective. The T4 GPUs do not have a peer link, so the
 peer-to-peer fast path waits (section 10.1).
 
 ## Part 1. The training seam between Python and C++
@@ -800,7 +800,7 @@ to reach 8 ranks on one H100 node.
 
 **Assumptions.**
 
-- The 8 H100 cards sit in one node with NVLink 4.0 and NVSwitch. This node is the
+- The 8 H100 GPUs sit in one node with NVLink 4.0 and NVSwitch. This node is the
   fast path.
 - RDMA is the second transport. It serves a peer that NVLink cannot reach, or a
   future second node. One schedule runs on both transports.
@@ -1055,7 +1055,7 @@ of the pool drains one completion first. That case is rare.
 
 The window holds one bucket. The adapter copies the caller's bucket into a free
 window, runs the ring, and copies the sum back. Both copies are device-to-device
-on the local card. They cost local bandwidth only.
+on the local GPU. They cost local bandwidth only.
 
 A window grows when a reduction is larger than the window.
 
@@ -1124,19 +1124,19 @@ native ring. A simulated run of the same build adds `sim`.
 
 ### 9. Broker and launch
 
-The local GPU queue serves one card. It is not the broker for an 8x H100
+The local GPU queue serves one GPU. It is not the broker for an 8x H100
 node. Treat the node as one resource.
 
 - One `tools/nanochat dist` invocation holds one lock for the whole rank group.
   this page already defines this. Keep that
   rule. Do not take one lock per rank.
-- The lock covers all 8 cards. The `nvidia-smi` gate must see all 8 cards as
+- The lock covers all 8 GPUs. The `nvidia-smi` gate must see all 8 GPUs as
   idle before the group starts.
 - Add a node-class sandbox profile to `tools/sandbox/profiles.json`, for example
   `node-train`. Size the memory, the central processing unit quota, and the
   process count for eight ranks on one node. Do not reuse the `train` profile,
   which serves the WSL2 host.
-- One rank per card. Set `CUDA_VISIBLE_DEVICES` to the rank, as the ring
+- One rank per GPU. Set `CUDA_VISIBLE_DEVICES` to the rank, as the ring
   already does.
 - The T1 and T2 gates run on the node, under the broker. Keep the GPU tiers
   serialized, as `AGENTS.md` section 5.1 requires.
@@ -1625,7 +1625,7 @@ Runtime B stays a supported backend. It is not a second API. Three cases need
 it:
 
 - Some drivers forbid more than one CUDA context in one process.
-- Kaggle runs two T4 cards, and a notebook can prefer process isolation.
+- Kaggle runs two T4 GPUs, and a notebook can prefer process isolation.
 - One bad device stops one worker, not the whole client.
 
 Runtime B shares the mesh code and the placement code. So the extra cost is
@@ -1651,10 +1651,10 @@ Section 18 pins these properties.
 | T0 CPU | `//python:mesh_test` | The mesh, the placement, and the rejection of a bad placement |
 | T0 CPU | `//python:runtime_test` | The mesh runtime client over the C application binary interface |
 | T0 CPU | `//python:mesh_train_test` | The driver client writes the same records as the C++ driver |
-| T1 GPU | `//src:runtime_gpu_test` | Two device threads on one card |
+| T1 GPU | `//src:runtime_gpu_test` | Two device threads on one GPU |
 | T2 GPU | A two-device run versus one device | The validation loss matches one device |
 
-The CPU tests carry the mesh logic. The development host has one card, so the
+The CPU tests carry the mesh logic. The development host has one GPU, so the
 CPU path is the main gate. This matches [kernels.md](kernels.md) § Compute
 strategy and `AGENTS.md` section 5.1.
 
@@ -1700,7 +1700,7 @@ a second API. The project does not remove it at phase 5.
 Reasons:
 
 - Some drivers forbid more than one CUDA context in one process.
-- Kaggle runs two T4 cards, and a notebook can prefer process isolation.
+- Kaggle runs two T4 GPUs, and a notebook can prefer process isolation.
 - One bad device stops one worker, not the whole client.
 
 Runtime B shares the mesh code and the placement code. So the cost is small. A

@@ -4,7 +4,7 @@ The tree holds one model, and it holds the slot for a second one. This document
 states the slot: what a model package contains, what a new model may edit, and
 what proves that adding one leaves the first model unchanged.
 
-The device axis is closed. A new backend is not planned, so the two cards this
+The device axis is closed. A new backend is not planned, so the two GPUs this
 tree runs on are the two it will run on. Their declaration is
 `backends/*/caps.json`, and the four layers behind it are in
 [emulation-engine.md](emulation-engine.md). The tiers of the kernel seam are in

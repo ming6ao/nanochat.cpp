@@ -38,7 +38,7 @@ constexpr int kProbeBlockThreads = 256;
 // memory instead: on a multiprocessor with 96 KB of shared memory, 32 KB is the
 // third that leaves three blocks resident, which is the 3 per SM the design
 // sizes the persistent grid from. 32 KB is also under the 48 KB a block may
-// take, so the launch needs no `cudaFuncSetAttribute`. A card with more shared
+// take, so the launch needs no `cudaFuncSetAttribute`. A GPU with more shared
 // memory answers a larger number, which is why the test reads the answer and
 // pins nothing.
 constexpr std::size_t kProbeDynamicSharedBytes = 32u * 1024u;

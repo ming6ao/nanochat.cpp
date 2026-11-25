@@ -21,7 +21,7 @@ Read `analysis.json` -> `step` for the numbers behind each one.
 | `blocking_dtoh_scalars` | stalls that end at a scalar readback | keep the scalar on the device | the sum of those stalls |
 | `dtoh_bytes` | device time of the bulk device-to-host copies | reduce the buffer on the device | that device time |
 | `launches_under_3us` | kernels too short to repay a launch | fuse the chain, or batch the call | their device time |
-| `tiny_gemm_tile` | a GEMM whose tile is far below the card | one batched call, or a retile | their device time |
+| `tiny_gemm_tile` | a GEMM whose tile is far below the GPU | one batched call, or a retile | their device time |
 | `dtod_gather` | device-to-device copies of a gathered group | none. This is bandwidth, not a stall | their device time |
 | `idle_unexplained` | device waiting that no stall accounts for | none yet: collect `--sample cpu` | that time over the step |
 

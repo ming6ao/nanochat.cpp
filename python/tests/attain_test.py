@@ -218,13 +218,13 @@ class GroupTest(unittest.TestCase):
 
 
 class ValidatedOnTest(unittest.TestCase):
-    def test_the_validating_device_is_the_measuring_card(self):
+    def test_the_validating_device_is_the_measuring_gpu(self):
         record = attain.summarize(roofline([bound_row()], device="h100"),
                                   bench([measured_row()], device="t4"))
         self.assertEqual(record["validated_on"], "t4")
         self.assertEqual(record["rows"][0]["validated_on"], "t4")
 
-    def test_a_bound_for_another_card_says_so(self):
+    def test_a_bound_for_another_gpu_says_so(self):
         record = attain.summarize(roofline([bound_row()], device="h100"),
                                   bench([measured_row()], device="t4"))
         note = record["rows"][0]["note"]

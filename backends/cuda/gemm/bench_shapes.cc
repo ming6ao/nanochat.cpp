@@ -6,7 +6,7 @@
 //
 // **Every row here is a call the warpgroup body takes and the class accepts.**
 // The body's judge states eight conditions, and the performance class of
-// `gemm_class.h` refuses a call whose own rate cap is far below the card. A row
+// `gemm_class.h` refuses a call whose own rate cap is far below the GPU. A row
 // outside either rule would either be timed on cuBLAS alone or stop the process
 // at the host, so it answers nothing about this tree. `gemm_shape_test` and
 // `gemm_class_test` hold the refusal side, and the last check of
@@ -18,7 +18,7 @@
 //
 // Every derived quantity is computed here from the row's own fields, so the
 // host test `bench_shapes_test.cc` checks the list against the arithmetic
-// without a card.
+// without a GPU.
 
 #include "backends/cuda/gemm/bench_shapes.h"
 

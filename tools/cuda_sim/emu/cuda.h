@@ -20,7 +20,7 @@
 // **The encoder validates.** The real encoder refuses a box of rank zero, a
 // rank above five, an empty extent, a misaligned base, a stride that is not a
 // multiple of sixteen bytes, and an interleaved element stride of one. This one
-// refuses the same list, so a map that a card rejects is rejected here.
+// refuses the same list, so a map that a GPU rejects is rejected here.
 
 #include <cstddef>
 #include <cstdint>

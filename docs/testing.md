@@ -24,7 +24,7 @@ Tier axis of the matrix in [conformance-matrix.md](conformance-matrix.md):
 |---|---|---|
 | `T0 CPU` | The reference semantics of every graph, on the CPU backend | no |
 | `Emulation` | A declared device's behaviour, through the CPU backend, the emulated kernels, and the API interposer | no |
-| `T1 GPU correctness` | One tiny shape per primitive (`B=2, T=8`) on the card | yes |
+| `T1 GPU correctness` | One tiny shape per primitive (`B=2, T=8`) on the GPU | yes |
 | `T2 GPU parity` | The full oracle, the loss curve, and a small training run, against the committed goldens | yes |
 
 `T3 GPU benchmark/profile` is deliberately not among them: a throughput number
@@ -107,7 +107,7 @@ sizes 1, 2, 4, and 8 over the in-process memory transport, then judges the
 schedule trace. `//backends/cuda/collective:transport_select_test` checks the
 per-neighbor selection, including a mixed group.
 `//backends/cuda/collective:nvlink_test` (tags `gpu`, `manual`) reduces across
-two cards. On a host without NVLink peer access the T1 test exercises the
+two GPUs. On a host without NVLink peer access the T1 test exercises the
 host-staged fallback. See
 [distributed.md](distributed.md) Part 2, section 13.
 
@@ -458,7 +458,7 @@ This document answers three questions:
 
 1. Which part of the fp8 and bf16 correctness can the tier prove without a
    GPU?
-2. How does the project prove the remaining part on a real Hopper card?
+2. How does the project prove the remaining part on a real Hopper GPU?
 3. How does the project keep the tier fast?
 
 The reference designs are [precision.md](precision.md), this document, and
@@ -654,7 +654,7 @@ Gate: every leg compares its own section byte for byte.
 
 #### 4.1 The goal
 
-Prove, once per fresh run on the real card, the four things that the tier
+Prove, once per fresh run on the real GPU, the four things that the tier
 cannot. Abort before the first optimizer step on a mismatch. Do not fall back to
 bf16, because [../README.md](../README.md) § What this is not forbids a runtime
 precision branch.
@@ -810,7 +810,7 @@ number here._
 
 This document defines an integration test for numeric agreement across three
 targets. The three targets are the CPU backend, the emulated CUDA build, and a
-CUDA card. The test uses a 10-layer model. It covers training, evaluation,
+CUDA GPU. The test uses a 10-layer model. It covers training, evaluation,
 supervised fine-tuning (SFT), and reinforcement learning (RL).
 
 The test follows Path A. Path A is a staged precision contract. This document
@@ -1002,7 +1002,7 @@ four phases.
 
 #### 6.2 Reference configuration
 
-The device leg needs a CUDA card at `sm_75` or newer, so it runs on the Kaggle
+The device leg needs a CUDA GPU at `sm_75` or newer, so it runs on the Kaggle
 T4 or the H100 node. The sandbox caps memory at 5 GiB high and 6 GiB max.
 
 ```text
@@ -1105,12 +1105,12 @@ per-merge GPU budget in [AGENTS.md](../AGENTS.md) section 5.5.
   artifact of the evaluation phase. Regenerate it after a change to either.
 - The trace covers the discrete results only. A pure floating-point drift that
   flips no identifier is caught by the parity tests, not here.
-- The card's memory and the 5 GiB sandbox cap bound the sequence length and the
+- The GPU's memory and the 5 GiB sandbox cap bound the sequence length and the
   vocabulary. Keep `seq_len` at or below 256.
 
 ### 10. Open questions
 
-1. Does clause 3 hold on a CUDA card for a 10-layer model? Resolved by Phase 3:
+1. Does clause 3 hold on a CUDA GPU for a 10-layer model? Resolved by Phase 3:
    the identifiers agree on all three targets.
 2. Does the operator accept the reduction in section 1? If the operator needs
    bit equality on the device leg, choose Path B.

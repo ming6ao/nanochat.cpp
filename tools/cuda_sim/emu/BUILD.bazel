@@ -234,8 +234,13 @@ cc_library(
     name = "emulated_caps",
     srcs = ["emu_caps.cc"],
     copts = nanochat_copts(),
+    # The answer is the row `NANOCHAT_SIM_PROFILE` names, read through the
+    # resolver, so no second row exists here. The tile is bf16 by construction.
     local_defines = ["NANOCHAT_PRECISION=1"],
-    deps = ["//include/nanochat:nanochat"],
+    deps = [
+        "//include/nanochat:nanochat",
+        "//src:device_profile",
+    ],
 )
 
 # The warpgroup GEMM tile. Its window is the dynamic one, so the same
@@ -250,7 +255,7 @@ genrule(
 
 # The emulated warpgroup tile, at bf16 by construction. `hopper_ops.h` is what
 # gives the warpgroup product, the tiled copy, and the handoff a host meaning,
-# so this library and the test beside it are a GEMM gate with no card.
+# so this library and the test beside it are a GEMM gate with no GPU.
 cc_library(
     name = "emulated_gemm_wgmma",
     srcs = [":gemm_wgmma_emulated_source"],
@@ -284,6 +289,8 @@ cc_test(
         "-I.",
         "-Itools/cuda_sim/emu",
     ],
+    # The tile is bf16 by construction, so this test compiles at the tile's
+    # precision and not at the build's.
     local_defines = ["NANOCHAT_PRECISION=1"],
     deps = [
         ":cuda_headers",

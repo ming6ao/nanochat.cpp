@@ -125,7 +125,7 @@ cc_test(
     size = "small",
 )
 
-# T1 GPU: a two-rank sum on two cards. `manual` keeps it out of the default
+# T1 GPU: a two-rank sum on two GPUs. `manual` keeps it out of the default
 # CPU loop; `gpu` makes `tools/nanochat test --gpu` select it. It is built only
 # under the CUDA backend.
 cc_test(

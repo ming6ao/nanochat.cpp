@@ -57,7 +57,7 @@
 //
 // **One binary, four row sets, one document.** The resident section carries the
 // ceiling rows of the Phase 0 probe this file absorbed, so one build and one
-// card job replace two. The `attention-wgmma:` row names mark the H1 rows ofthe
+// GPU job replace two. The `attention-wgmma:` row names mark the H1 rows ofthe
 // `wgmma:` row names mark the Phase 0 rows ofthe `attention-flash:` row names
 // mark the flash tile of the H2 prototype, and the `attention-special:` row
 // names mark the warp-specialized block of decision H3. `--rows
@@ -108,7 +108,7 @@
 // dropped under `--json`, so the document stays pipeable.
 //
 // **The metric.** The rate is the necessary work over the elapsed time, in
-// GFLOP/s, and `mfu` is that rate over the card's declared bf16 peak. That pair
+// GFLOP/s, and `mfu` is that rate over the GPU's declared bf16 peak. That pair
 // is the metric of every row: no row divides by a peak by hand, and the report
 // states the denominator it used. `AddTiming` of `bench_protocol.h` writes two
 // rows from one measurement, the minimum under the row's own name and the
@@ -124,7 +124,7 @@
 // the shared bytes, the intensity, the cap, and a verdict. A shape the register
 // file or the shared window refuses is a row with its reason, and it never
 // launches, so the shape a reader asks for is a row of one document. `--shapes`
-// prints the table and exits, which needs no card and no measurement.
+// prints the table and exits, which needs no GPU and no measurement.
 //
 // **The protocol.** The timing is the one of
 // `backends/cuda/kernels/testing/bench_protocol.h`, which
@@ -135,7 +135,7 @@
 // staged window of 512 key tiles is 16 MiB and stays warm across calls. The
 // flush cost is measured once and removed from the window.
 //
-// The two numbers the card's peak does not state stay beside their row as
+// The two numbers the GPU's peak does not state stay beside their row as
 // extras. The per-SM share is the row's own rate over the peak the report
 // states, divided by the multiprocessor count, so it cannot disagree with the
 // row it sits beside. A copy row issues no arithmetic, so it states no rate and
@@ -147,7 +147,7 @@
 // probe is device only: it carries the `gpu` and `manual` tags and its gate is
 // the H100 leg.
 //
-//   modal run tools/modal/app.py::card_job --name attention_wgmma
+//   modal run tools/modal/app.py::gpu_job --name attention_wgmma
 
 #include <algorithm>
 #include <cmath>
@@ -223,7 +223,7 @@ constexpr int KeySlots(int key_width) { return kAtomM * key_width; }
 
 //: The pass depth of the Phase 0 rows ofin atoms of
 //: sixteen. Eight atoms is the head width and the attention geometry; four is
-//: the 64-deep pass whose gate is stated against the per-SM share of the card
+//: the 64-deep pass whose gate is stated against the per-SM share of the GPU
 //: peak on a one-block row. Both depths live here so that one binary reproduces
 //: every recorded row of both parts.
 constexpr int kHalfAtoms = kAtoms / 2;
@@ -285,7 +285,7 @@ constexpr int StagedBytes(int warpgroups, int query_tiles, int stages,
   return warpgroups * query_tiles * kQueryBytes + stages * KeyBytes(key_width);
 }
 
-//: The largest dynamic shared-memory request the card accepts, which one block
+//: The largest dynamic shared-memory request the GPU accepts, which one block
 //: per multiprocessor must stay under.
 constexpr int kSmemCeiling = 227 * 1024;
 static_assert(StagedBytes(kMaxWarpgroups, kMaxQueryTiles, kStages) <=
@@ -415,7 +415,7 @@ constexpr int kSpecialWarpProducer = 32;
 // staged flash tile.
 
 //: The fp32 registers one multiprocessor holds, and the threads one block may
-//: have. Both are properties of the card and not of a tile.
+//: have. Both are properties of the GPU and not of a tile.
 constexpr int kRegistersPerMultiprocessor = 65536;
 constexpr int kMaxThreadsPerBlock = 1024;
 
@@ -430,7 +430,7 @@ constexpr int kFlashStagingRegisters = 37;
 //: `nanochat::dev::Gflops` states a rate in GFLOP/s, so a diagnostic that
 //: prints TFLOP/s multiplies by this. A division by 1e12 states a TFLOP/s
 //: figure that is a thousand million times too small, which is what the first
-//: card run of this table did to every escalation below.
+//: GPU run of this table did to every escalation below.
 constexpr double kTflopsPerGflops = 1e-3;
 
 //: The copy rate the sixteen-byte store path measures in the recorded run, 2.36
@@ -853,7 +853,7 @@ static_assert(kAtoms * AtomStep(kNarrowKeyWidth) * 16 ==
 //: The accumulator map of `m64n128k16` covers its tile exactly, and the narrow
 //: tile is that map cut off at half the columns: 128 lanes of 32 registers are
 //: the 64 by 64 words of one `m64n64k16`, with the same row formula and a
-//: column that stops at 63. The check on the card settles it one element at a
+//: column that stops at 63. The check on the GPU settles it one element at a
 //: time.
 static_assert(kWarpgroupThreads * KeyRegisters(kNarrowKeyWidth) ==
                   kAtomM * kNarrowKeyWidth,
@@ -871,7 +871,7 @@ __host__ __device__ constexpr int SlotColumn(int lane, int index) {
 }
 
 //: The reference peak of `backends/cuda/caps.json` for the h100 entry. It is
-//: the fallback denominator of a card the table does not name, and no share is
+//: the fallback denominator of a GPU the table does not name, and no share is
 //: computed from it: every share divides by the peak the report states.
 constexpr const char* kReferenceDevice = "h100";
 
@@ -2809,7 +2809,7 @@ void LaunchResident(int blocks, const Bf16* device_q, const Bf16* device_k,
 
 // Fails the run when the device holds an error. A launch the device refuses
 // leaves the error pending and an event pair that times a few microseconds, so
-// a row whose kernel never ran would otherwise state a rate. The first card run
+// a row whose kernel never ran would otherwise state a rate. The first GPU run
 // of the narrow copy row did exactly that, at 0.0006 ms for 268 MB of staged
 // bytes, because its shared-memory request had no opt-in attribute.
 void CheckDevice(const std::string& what) {
@@ -3369,7 +3369,7 @@ struct ProbeOptions {
   RowSet rows = RowSet::kAll;
   // Flushes the second-level cache before every timed call.
   bool flush = true;
-  // States the shape space and exits, so the table is readable with no card and
+  // States the shape space and exits, so the table is readable with no GPU and
   // no measurement.
   bool shapes_only = false;
 
@@ -3779,9 +3779,9 @@ int main(int argc, char** argv) {
   const ProbeOptions options = ParseOptions(argc, argv);
   const Diagnostics note(!options.bench.json);
 
-  // The one writer of the document. The denominator is the card's declared
+  // The one writer of the document. The denominator is the GPU's declared
   // bf16 peak, so every row carries `mfu`, which is the same quantity the old
-  // line rows called `fraction_of_peak`. A card the table does not name falls
+  // line rows called `fraction_of_peak`. A GPU the table does not name falls
   // back to the reference entry the baselines cite, so the denominator cannot
   // silently disappear.
   nanochat::BenchReport report;
@@ -3815,12 +3815,12 @@ int main(int argc, char** argv) {
   // and closes. A product row states its shape here before it launches, and a
   // shape the table refuses never runs, so the register file, the shared
   // window, and the thread count are checked before a measurement instead of
-  // after it. `--shapes` prints the space and exits, which needs no card.
+  // after it. `--shapes` prints the space and exits, which needs no GPU.
   ShapeTable shapes;
   StateShapeSpace(&shapes);
   if (options.shapes_only) {
     // The table alone: a document with the shape space and no row, or the human
-    // table. Neither needs a card, a clock, or a measurement.
+    // table. Neither needs a GPU, a clock, or a measurement.
     shapes.Write(&report);
     if (options.bench.json) {
       report.Print(options.bench);
@@ -3838,15 +3838,15 @@ int main(int argc, char** argv) {
   const int sm_count = properties.multiProcessorCount;
   if (!(report.UseDevicePeak(properties.name, nanochat::BuildPrecision::kBf16) >
         0.0)) {
-    // A card the table does not name takes the declaration of the reference
+    // A GPU the table does not name takes the declaration of the reference
     // entry the baselines cite, so the share of every row stays a share of a
     // declared rate and this program holds no rate of its own.
     report.SetPeakFlops(nanochat::PeakFlopsFor(
         kReferenceDevice, nanochat::BuildPrecision::kBf16));
-    note("the table names no rate for this card; %s stands in\n",
+    note("the table names no rate for this GPU; %s stands in\n",
          kReferenceDevice);
   }
-  note("card: %s, %d SMs, %d kHz clock\n", properties.name, sm_count,
+  note("GPU: %s, %d SMs, %d kHz clock\n", properties.name, sm_count,
        properties.clockRate / 1000);
   note("%s\n", report.PeakCaption().c_str());
 
@@ -5064,7 +5064,7 @@ int main(int argc, char** argv) {
 
   // One timed row: the two rows of `AddTiming`, and the rate the diagnostics
   // print. The rate is the necessary work over the elapsed time, and the report
-  // turns it into the share of the card's peak, so nothing here divides by a
+  // turns it into the share of the GPU's peak, so nothing here divides by a
   // peak by hand.
   auto add_rate_row = [&](const nanochat::BenchRow& base,
                           const nanochat::dev::Timing& timing, double flops) {
@@ -5075,7 +5075,7 @@ int main(int argc, char** argv) {
     return nanochat::dev::Gflops(flops, timing.min_ms);
   };
 
-  // The per-SM share of the card peak: the row's own rate over the peak the
+  // The per-SM share of the GPU peak: the row's own rate over the peak the
   // report states. It is the report's `mfu` times the multiprocessor count, so
   // the extra cannot disagree with the row beside it.
   auto sm_share = [&](double flops, double milliseconds) {
@@ -5262,7 +5262,7 @@ int main(int argc, char** argv) {
 
     // One row, at the full grid. A one-block row divided by the per-SM share of
     // the peak states the same claim as the grid row and reads 0.7 percent of
-    // the card, which is a number about one block and not about the
+    // the GPU, which is a number about one block and not about the
     // instruction, so the sweep states the grid alone.
     add_resident("attention-wgmma:resident", kAtoms, sm_count, 1);
     // The ceiling of the narrow instruction: the same one-warpgroup tile and
@@ -5294,7 +5294,7 @@ int main(int argc, char** argv) {
         sm_share(narrow_flops, narrow_timing.min_ms));
   }
   if (options.phase0()) {
-    // One row, because the full grid answers the question on its own: a card at
+    // One row, because the full grid answers the question on its own: a GPU at
     // its declared peak carries no room above it, so no one-block row can state
     // a fraction the grid row does not already state. The one-warpgroup claim
     // stays measured by the `attention-wgmma:resident` row of the H1 set, which
@@ -5507,7 +5507,7 @@ int main(int argc, char** argv) {
     // their chains, so this is the row that separates the cost of the chain
     // from the cost of the copies. The untrimmed row and the trimmed row beside
     // it are the same geometry and the same build, so their difference is the
-    // price of the 3 levers of `FlashStep` and not of the card.
+    // price of the 3 levers of `FlashStep` and not of the GPU.
     auto add_flash_resident = [&](auto warpgroups, auto mask_constant,
                                   auto softmax_constant, int blocks,
                                   auto trim_constant, auto guard_constant) {
@@ -5656,7 +5656,7 @@ int main(int argc, char** argv) {
                 /*device_row_sums=*/nullptr);
           });
       // One block of the ring reads these bytes a second, which is the figure a
-      // ring of a card is sized from. The console line states the card rate and
+      // ring of a GPU is sized from. The console line states the GPU rate and
       // the document carries this one beside it.
       report.SetExtra("flash_copies:" + shape + ":bytes_per_second_per_block",
                       bandwidth / static_cast<double>(sm_count));

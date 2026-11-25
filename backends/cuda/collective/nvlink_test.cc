@@ -1,5 +1,5 @@
 // backends/cuda/collective/nvlink_test.cc -- the native collective on two
-// cards. Two processes reduce a device buffer and check the sum against an
+// GPUs. Two processes reduce a device buffer and check the sum against an
 // independently computed reference.
 //
 // The T4 pair has no NVLink peer access, so `SelectTransportKind` falls back
@@ -97,7 +97,7 @@ int CountDevices() {
 }
 
 bool RunRank(int rank, int port, int count) {
-  // Each process owns one card. The launch sets CUDA_VISIBLE_DEVICES in
+  // Each process owns one GPU. The launch sets CUDA_VISIBLE_DEVICES in
   // production; here the test uses the device index directly.
   if (cudaSetDevice(rank) != cudaSuccess) {
     std::fprintf(stderr, "rank %d: cudaSetDevice failed\n", rank);

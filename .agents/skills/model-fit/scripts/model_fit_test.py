@@ -83,9 +83,9 @@ class FitTest(unittest.TestCase):
         spec = model_fit.ModelSpec(12, 768, 6, 6, 1024)
         batch = model_fit.best_batch(spec, hw, "fp32")
         self.assertGreaterEqual(batch, 1)
-        self.assertLessEqual(model_fit.card_bytes(spec, batch, "fp32"),
+        self.assertLessEqual(model_fit.gpu_bytes(spec, batch, "fp32"),
                              hw.budget_bytes())
-        self.assertGreater(model_fit.card_bytes(spec, batch + 1, "fp32"),
+        self.assertGreater(model_fit.gpu_bytes(spec, batch + 1, "fp32"),
                            hw.budget_bytes())
 
     def test_fp16_fits_more_than_fp32(self) -> None:
@@ -98,7 +98,7 @@ class FitTest(unittest.TestCase):
         spec = model_fit.ModelSpec(16, 1024, 8, 4, 4096)
         parts = model_fit.memory_breakdown(spec, 1, "fp32")
         self.assertEqual(sum(parts.values()),
-                         model_fit.card_bytes(spec, 1, "fp32"))
+                         model_fit.gpu_bytes(spec, 1, "fp32"))
 
 
 class ScalingTest(unittest.TestCase):

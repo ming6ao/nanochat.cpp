@@ -4,7 +4,7 @@
 // `X X^T`, `A * A`, and `prod = X B` or `B X`. A group is forty small matrices,
 // so the products are one library call each and not a tile: forty matrices of
 // 1280 square is 168 GFLOP, which a batched call serves at the rate the library
-// reaches, and a tile of 128 by 256 would leave the card idle on the five by
+// reaches, and a tile of 128 by 256 would leave the GPU idle on the five by
 // twelve group.
 //
 // **The column-major swap** is the trick the seam states and this file keeps: a

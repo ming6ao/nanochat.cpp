@@ -57,7 +57,7 @@ std::uint64_t DeclaredFeatureMask(const char* device_name);
 
 // The precision bits the silicon at compute capability `major.minor` reports.
 // fp32 is unconditional, because fp32 *is* this backend's compute type
-// (`nanochat/tensor.h`'s `ComputeType`): a card that could not do fp32 could
+// (`nanochat/tensor.h`'s `ComputeType`): a GPU that could not do fp32 could
 // not run one kernel here. bf16 arithmetic needs Ampere's bf16 units (sm_80),
 // and the fp8 E4M3/E5M2 tensor core arrives with Ada (sm_89; Hopper
 // reports 9.0section 5.3).
@@ -66,7 +66,7 @@ std::uint64_t DeclaredFeatureMask(const char* device_name);
 // declaration says about precision and uses this instead. The runtime is the
 // authority on what the silicon does and `caps.json` is the authority on what
 // the backend implements, so a profile written for the fastest member of a
-// family cannot make a card without bf16 units claim bf16, and a card that does
+// family cannot make a GPU without bf16 units claim bf16, and a GPU that does
 // have the units is not withheld by a declaration that has not caught up.
 std::uint64_t PrecisionFeatureBits(int major, int minor);
 
@@ -127,7 +127,7 @@ bool SupportsCooperativeLaunch();
 
 // The multiprocessor count of the current device, the second factor of the
 // persistent grid. A query and not a constant: the fused driver sizes the grid
-// from the card it is on.
+// from the GPU it is on.
 int MultiprocessorCount();
 
 // How many blocks one multiprocessor holds at once for `kernel` at
@@ -145,7 +145,7 @@ int ActiveBlocksPerMultiprocessor(const void* kernel, int block_threads,
 // multiprocessor for (`kernel`, `block_threads`, `dynamic_shared_bytes`) times
 // `MultiprocessorCount()`. One helper so the grid the driver sizes, the grid it
 // launches, and the number its fallback note quotes cannot disagree. It is a
-// query, not a constant: 84 blocks on a card with 28 SMs at 3 blocks per SM.
+// query, not a constant: 84 blocks on a GPU with 28 SMs at 3 blocks per SM.
 int ResidentBlocks(const void* kernel, int block_threads,
                    std::size_t dynamic_shared_bytes);
 

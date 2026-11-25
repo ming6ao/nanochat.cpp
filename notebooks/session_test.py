@@ -23,7 +23,7 @@ import target
 
 
 class FakeRemote(target.Target):
-    """A run host that runs the job on its own card set."""
+    """A run host that runs the job on its own GPU set."""
 
     name = "remote"
     needs_local_devices = False
@@ -124,7 +124,7 @@ class SessionTest(unittest.TestCase):
 
 
 class TargetPlumbingTest(unittest.TestCase):
-    """The session of a remote run host: no local card, its own root."""
+    """The session of a remote run host: no local GPU, its own root."""
 
     def setUp(self) -> None:
         self.saved = os.environ.pop("NANOCHAT_BASE_DIR", None)
@@ -143,7 +143,7 @@ class TargetPlumbingTest(unittest.TestCase):
 
     def test_a_remote_host_skips_the_device_check(self) -> None:
         session.require_devices = lambda *a, **k: self.fail(
-            "a remote host has no local card")
+            "a remote host has no local GPU")
         prepared = session.clone_and_build(target=FakeRemote(), secrets={})
         self.assertEqual(prepared.devices, [])
         self.assertEqual(prepared.target.name, "remote")

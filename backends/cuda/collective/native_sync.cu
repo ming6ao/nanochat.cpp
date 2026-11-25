@@ -240,7 +240,7 @@ class NativeGradientSync final : public GradientSync {
     // `count` for a world size of two or more, so one bucket's worth of
     // elements is enough. Allocate the exact size (rounded up to a kilobyte)
     // rather than the next power of two: the rounding waste is what pushed the
-    // best-fit eval over the 16 GiB card.
+    // best-fit eval over the 16 GiB GPU.
     const std::size_t needed = bytes + 64;
     if (scratch_bytes_ >= needed) return;
     if (scratch_ != nullptr) kernels::Free(scratch_);

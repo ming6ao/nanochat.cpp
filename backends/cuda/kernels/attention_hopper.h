@@ -18,7 +18,7 @@ namespace nanochat {
 namespace kernels {
 
 // The forward arm a run takes. A shipped run leaves `kAuto` unset, so the arm
-// is the tile on a card and a shape that take it. `kFamily` and `kCublas` are
+// is the tile on a GPU and a shape that take it. `kFamily` and `kCublas` are
 // measurement arms: the flash family ofand the batched decomposition that is
 // the baseline and the fallback.
 //
@@ -42,7 +42,7 @@ void SelectAttentionArm(AttentionArm arm);
 
 // Whether this build and this device take the tile for this shape. The shape
 // conditions are in `attention_dispatch.h`; this adds the device answers: the
-// card runs the warpgroup instruction, and its shared window accepts one block
+// GPU runs the warpgroup instruction, and its shared window accepts one block
 // of the tile.
 bool UseHopperAttention(const AttentionParams& p);
 

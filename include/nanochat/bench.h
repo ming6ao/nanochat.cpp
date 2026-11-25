@@ -271,7 +271,7 @@ struct BenchRow {
   // Zero means the benchmark does not report the ratio.
   double work_ratio = 0.0;
   // Model FLOPs utilization: the achieved rate over the peak dense rate of the
-  // running card. Zero means the report states no peak, or that the card
+  // running GPU. Zero means the report states no peak, or that the GPU
   // declares no rate at the precision the benchmark named.
   double mfu = 0.0;
   // The algorithmic traffic of one measured call, in bytes. A memory-bound row
@@ -366,9 +366,9 @@ class BenchReport {
   void SetStatistic(BenchStatistic statistic) { statistic_ = statistic; }
   BenchStatistic statistic() const { return statistic_; }
 
-  // States the denominator from a named card: its declared rate at
+  // States the denominator from a named GPU: its declared rate at
   // `precision`, read through `nanochat/device_profile.h`. Returns the rate, or
-  // zero when no declaration names the card or it declares no rate at that
+  // zero when no declaration names the GPU or it declares no rate at that
   // precision. The device name the report carries is the name it was given, so
   // a reader compares it with the name the roofline report carries.
   double UseDevicePeak(const std::string& device_name,
@@ -376,8 +376,8 @@ class BenchReport {
     device_ = device_name;
     precision_ = BenchPrecisionName(precision);
     peak_flops_ = PeakFlopsFor(device_name, precision);
-    // The bandwidth is a property of the card and not of a precision, so the
-    // same declaration answers both limits of the roofline. A card the table
+    // The bandwidth is a property of the GPU and not of a precision, so the
+    // same declaration answers both limits of the roofline. A GPU the table
     // does not hold states no bandwidth, and its rows then state no memory
     // share.
     const DeviceProfile* profile = FindDeviceProfile(device_name);
@@ -388,7 +388,7 @@ class BenchReport {
     return peak_flops_;
   }
 
-  // States the denominator by hand, in FLOP/s, for a card the table does not
+  // States the denominator by hand, in FLOP/s, for a GPU the table does not
   // hold or for a rate a caller fixes. Zero leaves every share out.
   void SetPeakFlops(double peak_flops) {
     peak_flops_ = peak_flops;

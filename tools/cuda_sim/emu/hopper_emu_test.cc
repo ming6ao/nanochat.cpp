@@ -492,7 +492,7 @@ void CheckLocalAcrossShuffle() {
 
 //: A descriptor whose stride is four times the staged tile. The last row group
 //: then sits past the end of the region, which is the defect the probe found on
-//: a card: `XID 13, Out Of Range Address`.
+//: a GPU: `XID 13, Out Of Range Address`.
 void ReadPastTheRegion() {
   std::vector<char> stage(InterleavedBytes(kKeys), 0);
   // One atom of the operand is eight row groups of two hundred and fifty-six

@@ -58,10 +58,10 @@ double EstimateDecodeFlops(const Config& config, int context_len);
 
 // Peak device FLOPs for a known device name, or 0 when unknown. The rate is the
 // `reference_peak_flops` the device's declaration carries
-// (`backends/<name>/caps.json`), so a card's reference rate lives beside its
+// (`backends/<name>/caps.json`), so a GPU's reference rate lives beside its
 // other rates and this function holds no table of its own. It is the
 // denominator of the reference Model FLOPs Utilization line, which counts at
-// one precision per card.
+// one precision per GPU.
 double PeakFlopsForDevice(const std::string& device_name);
 
 // Peak dense FLOPs for `device_name` at the build's compute precision. fp32 is

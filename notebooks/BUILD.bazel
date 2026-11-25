@@ -113,7 +113,7 @@ py_test(
 
 # The Colab half: the two calls, and the Bazel cache directory each one passes
 # (docs/build.md, the Python distribution). The test patches the clone and the build, so it
-# needs no network and no card.
+# needs no network and no GPU.
 py_test(
     name = "colab_setup_test",
     srcs = ["colab_setup_test.py"],

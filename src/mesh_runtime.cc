@@ -110,7 +110,7 @@ MeshRuntime::~MeshRuntime() {
 
 void MeshRuntime::ReplicaLoop(Replica& replica) {
   // Bind the thread to its device before any backend call, so the model, the
-  // workspace, and the kernels all land on the right card.
+  // workspace, and the kernels all land on the right GPU.
   SelectDevice(replica.device);
   replica.model = Model::Create(config_.model);
   replica.model->InitWeights(config_.seed);

@@ -1,7 +1,7 @@
 // The gate of the GEMM performance class (gemm_class.hsection 6).
 //
 // Every rule is arithmetic over a call's extents and three rates, so the whole
-// class is checkable with no card. The budget below is the H100 entry of
+// class is checkable with no GPU. The budget below is the H100 entry of
 // `backends/cuda/caps.json`, which is the device the GEMM baseline was measured
 // on: 989 TFLOP/s of dense bf16, 3.35 TB/s of memory, and a 3 us launch.
 //
@@ -203,7 +203,7 @@ void CheckTheShippedMargin() {
 // --- 3. The pre-flight, and the profiles it refuses -------------------------
 
 // The demo and standard profiles are two layers of hidden 64, and eight of
-// hidden 512 at a 64-token sequence. Neither fills the card, so the pre-flight
+// hidden 512 at a 64-token sequence. Neither fills the GPU, so the pre-flight
 // refuses them by name. That is a *report*: the seam stops a closed-list call
 // and a one-slice call, and nothing else.
 void CheckTheSmallProfilesAreReported() {
@@ -274,13 +274,13 @@ void CheckTheBoundsMoveWithTheDevice() {
   const GemmClassVerdict h100 = JudgeGemmClass(gemm, H100());
   Expect(h100.Accepted(), "the H100 serves a 4096 cube", kCase);
 
-  // A card with the same arithmetic and a tenth of the memory is store bound on
+  // A GPU with the same arithmetic and a tenth of the memory is store bound on
   // the same call: the ratio moved and the shape did not.
   GemmClassBudget slow = H100();
   slow.bandwidth_bytes_per_second = 0.3e12;
   const GemmClassVerdict weak = JudgeGemmClass(gemm, slow);
   Expect(weak.refusal == GemmClassRefusal::kStoreExposed,
-         "a memory-starved card refuses the same call", kCase);
+         "a memory-starved GPU refuses the same call", kCase);
 
   // A budget with no rate states nothing, and the rule then refuses nothing
   // beyond the structural one.

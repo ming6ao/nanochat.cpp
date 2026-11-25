@@ -3,7 +3,7 @@
 A Colab session builds from the source tree, so a build with no cache compiles
 every action again after each edit. The cache is one directory with three
 sources, in this order: the call's argument, ``NANOCHAT_BAZEL_CACHE``, and
-``/content/bazel-cache``. The test needs no card, no clone, and no network: the
+``/content/bazel-cache``. The test needs no GPU, no clone, and no network: the
 two calls that would clone or compile are patched.
 
 See ``docs/build.md``, the Python distribution, and

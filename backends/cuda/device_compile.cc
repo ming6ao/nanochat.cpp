@@ -4,7 +4,7 @@
 // that one build compiles and links every device source of the backend for the
 // architecture and the precision of the configuration.
 // `tools/nanochat test --profile <name>` builds it before it runs a simulator
-// suite, so the instantiation of the card the run answers as is compiled, and
+// suite, so the instantiation of the GPU the run answers as is compiled, and
 // not only the architecture of the default build.
 //
 // The link is the mechanism: every archive of the backend is an input of the

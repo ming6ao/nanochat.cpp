@@ -383,7 +383,7 @@ void RunLadder(BenchReport* report, Harness* harness, Rng* rng,
   if (!paths.tile) return;
 
   // The key-count ladder at one grid size: each row holds 128 blocks, which is
-  // one wave on the card, and the keys of a block rise from 512 to 2048, so the
+  // one wave on the GPU, and the keys of a block rise from 512 to 2048, so the
   // key tiles a block walks rise from four to sixteen.
   AttentionParams ladder = base;
   ladder.batch = 8;
@@ -480,7 +480,7 @@ int main(int argc, char** argv) {
   }
 
   if (paths.tile) {
-    // A build or a card that takes no tile states no tile row, and the run says
+    // A build or a GPU that takes no tile states no tile row, and the run says
     // so before it measures anything.
     const AttentionParams base = BaseShape();
     SelectAttentionArm(AttentionArm::kTile);
@@ -489,7 +489,7 @@ int main(int argc, char** argv) {
     if (paths.tile && !tile_ok) {
       std::fprintf(
           stderr,
-          "attention_benchmark: this build or this card does not take "
+          "attention_benchmark: this build or this GPU does not take "
           "the tile, so no tile row exists; run --paths cublas for the "
           "baseline\n");
       return 3;

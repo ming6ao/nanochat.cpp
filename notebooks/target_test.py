@@ -3,7 +3,7 @@
 The test covers the job translation, the plan, the two job kinds of the Modal
 host, the two legs, the registry, the two roots, the record parsers, the Modal
 upload and spawn, and the live handle. The Modal SDK is a fake and the Volume
-is a file table, so the test needs no SDK, no account, no card, and no network.
+is a file table, so the test needs no SDK, no account, no GPU, and no network.
 See ``docs/hosts.md``.
 """
 
@@ -368,7 +368,7 @@ class PipelineTargetTest(unittest.TestCase):
 
 
 class LegTest(unittest.TestCase):
-    """A leg names the card, and the (leg, job kind) pair names the function.
+    """A leg names the GPU, and the (leg, job kind) pair names the function.
 
     The two legs are the T4 the free notebooks run on and the H100 whose image
     builds the chain. A leg changes the function name only (design section 9,

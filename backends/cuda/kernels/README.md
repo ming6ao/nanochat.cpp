@@ -70,7 +70,7 @@ them without a caller noticing:
 
 * the **cooperative** driver launches one grid per group, sized from the
   resident-block query in `backends/cuda/device.h` (the active blocks per SM
-  times the SM count of the card it runs on), and puts a `grid.sync()` between
+  times the SM count of the GPU it runs on), and puts a `grid.sync()` between
   the executions. A launch the device refuses falls back to the phase driver and
   logs one line;
 * the **phase** driver launches one grid per execution, each sized for its own
@@ -106,8 +106,8 @@ comparison:
 
 ### The fused path, measured
 
-The rows were measured on a card the tree no longer supports, so the numbers are
-removed. Measure them again on a supported card before you cite one:
+The rows were measured on a GPU the tree no longer supports, so the numbers are
+removed. Measure them again on a supported GPU before you cite one:
 
 ```bash
 tools/nanochat build //backends/cuda/kernels:muon_benchmark
@@ -136,7 +136,7 @@ One block size fits no stage, as section 9's risk table says.
 
 The fused path stays in the tree, tested through both drivers and measured group
 by group, because it is the shape-rule and phase-bisection tool the design keeps
-and because a different card, a different GEMM schedule, or a group above the
+and because a different GPU, a different GEMM schedule, or a group above the
 one-block-size cost is one measurement away: raising `kMuonFusedMaxElements`
 above a group's element count is the whole promotion.
 
@@ -168,7 +168,7 @@ above a group's element count is the whole promotion.
   `nanochat::BenchUsage`. A benchmark that writes its own branch for one of them
   gives that control a second spelling and a second default.
 - **A memory-bound family states its traffic.** Set `row.bytes` and the report
-  writes the byte rate and the share of the card's memory peak beside the row.
+  writes the byte rate and the share of the GPU's memory peak beside the row.
   A family below the ridge point states no rate at all, and then the byte rate
   is the only denominator its row has.
 - **A benchmark states the kernel it times.** `family` is a join key for

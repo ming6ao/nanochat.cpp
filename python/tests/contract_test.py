@@ -235,8 +235,8 @@ class ContractTest(unittest.TestCase):
 
     def test_dry_run_covers_four_commands_only(self) -> None:
         """A profiled run plans two Bazel steps: the device compile, then the
-        suite. The compile is why a simulated run needs no card to prove the
-        card's instantiation."""
+        suite. The compile is why a simulated run needs no GPU to prove the
+        GPU's instantiation."""
         plan = self.plan("--dry-run", "test", "--profile", "h100",
                          "--suite", "api")
         self.assertEqual(plan[0], {

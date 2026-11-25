@@ -2,7 +2,7 @@
 //
 // The rows state extents and nothing else, and every other quantity is derived.
 // This test checks the derivation against the list's own arithmetic, so a
-// mistyped row fails here and not on a card. Four things are checked:
+// mistyped row fails here and not on a GPU. Four things are checked:
 //
 //   1. The list holds its rows, by name, in its order.
 //   2. Each row's operation count is the figure the work column states.
@@ -217,7 +217,7 @@ void CheckDerived() {
                 static_cast<long long>((4096 + 255) / 256),
         "the tile count is the coarse grid of one slice");
   // A narrow column count is one whole tile: 16384 by 256 is 128 tiles in M and
-  // one in N, so the row fills the card on the row axis alone.
+  // one in N, so the row fills the GPU on the row axis alone.
   Check(BenchShapeTileCount(BenchShapeAt(Index("aspect:tall"))) == 128 * 1,
         "a narrow column count rounds up to whole tiles");
 }

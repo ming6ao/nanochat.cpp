@@ -753,9 +753,9 @@ def setup(repo_url, repo_path, *, arch="sm_75", devices=1,
           base=None) -> Session: ...
 ```
 
-The `devices` argument is the number of cards the notebook needs. The
+The `devices` argument is the number of GPUs the notebook needs. The
 pretraining notebook passes `devices=2`. The evaluation and post-training
-notebooks keep the default `devices=1`, because both use one card.
+notebooks keep the default `devices=1`, because both use one GPU.
 
 `session.py` wraps `notebooks/kaggle_setup.py`, which keeps the repository
 fetch, the bootstrap, and the build. The new `setup` adds the secrets load and
@@ -1020,7 +1020,7 @@ parse the optimizer section.
 | 10 | A small chat check |
 | 11 | Markdown: notes |
 
-The driver uses one card, `world_size=1`, `per_rank_batch=1`, `grad_accum=1`,
+The driver uses one GPU, `world_size=1`, `per_rank_batch=1`, `grad_accum=1`,
 and `seq=SFT_SEQ`. The warm start loads the base parameters only, so the reader
 skips the pretraining optimizer section. The masked targets use `-1` for ignored
 positions. The driver reads the `NCSFT001` shard that `nc.sft.pack` wrote, so

@@ -26,7 +26,7 @@
 //
 // **The measured rate.** The probe of `dev/kernels/wgmma_bench.cu` states this
 // geometry at 395.6 TFLOP/s dense and 390.9 causal, against 71.9 for the
-// `mma.sync` family of Part 7 on the card, which is the number this file
+// `mma.sync` family of Part 7 on the GPU, which is the number this file
 // exists to move. The probe's rows also state the two levers that remain and
 // are not here: the value transposition off the producer's path, and the
 // intensity of the grouped-query pair.
@@ -115,7 +115,7 @@ constexpr int kPanelBytes = kAtomN * 64 * sizeof(CudaBf16);
 constexpr int kSharedBytes = kConsumers * kQueryBytes +
                              kStages * (kKeyBytes + kValueBytes + kValueBytes);
 
-//: The largest dynamic shared-memory request the card accepts, which this block
+//: The largest dynamic shared-memory request the GPU accepts, which this block
 //: must stay under. One block per multiprocessor is the schedule.
 constexpr int kSmemCeiling = 227 * 1024;
 static_assert(kSharedBytes <= kSmemCeiling,
@@ -836,7 +836,7 @@ bool UseHopperAttention(const AttentionParams& p) {
                                caps.device_index) != cudaSuccess) {
       return false;
     }
-    // The target compiles `sm_90a` and no other architecture, so a card of
+    // The target compiles `sm_90a` and no other architecture, so a GPU of
     // another generation keeps the family: the cubin of this build would not
     // load there, and the family is the answer that cannot fail.
     if (major != 9 || minor != 0) return false;

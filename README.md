@@ -49,10 +49,10 @@ reference.
 - Linux, or WSL2 on Windows.
 - GCC 12, or a host compiler that CUDA 12.0 supports. Bazel 9.2.0 arrives
   through Bazelisk.
-- CUDA 12.0 and an NVIDIA card for the CUDA backend.
+- CUDA 12.0 and an NVIDIA GPU for the CUDA backend.
 - Python 3.10 or newer for the Python surface.
 
-The development host card is below `sm_75`, so the tree does not support it and
+The development host GPU is below `sm_75`, so the tree does not support it and
 no device target names it. The tree targets the T4 (`sm_75`) and Hopper
 (`sm_90`).
 
@@ -92,13 +92,13 @@ tools/nanochat check
 # All CPU tests. GPU tests carry the `gpu` tag and stay out.
 tools/nanochat test
 
-# One GPU correctness test. The queue serializes access to the card.
+# One GPU correctness test. The queue serializes access to the GPU.
 tools/nanochat test --gpu //backends/cuda/kernels:rms_norm_gpu_test
 
 # Style gate.
 tools/nanochat lint
 
-# H100 behaviour without a Hopper card. CPU only.
+# H100 behaviour without a Hopper GPU. CPU only.
 tools/nanochat test --profile h100
 ```
 
@@ -139,7 +139,7 @@ The `--vocab` value must match the tokenizer artifact. Keep the model flags.
 The inference path uses the same flags to build the model before it loads the
 weights.
 
-For two cards on one host, start one process per rank:
+For two GPUs on one host, start one process per rank:
 
 ```bash
 tools/nanochat dist --nproc-per-node 2 -- \
@@ -242,7 +242,7 @@ and choose a host:
   T4 at fp32 and then on an H100 at bf16. `modal deploy tools/modal/app.py`
   deploys the app. See the Modal part of
   [docs/hosts.md](docs/hosts.md).
-- **Kaggle**: two T4 cards, `--config=cuda --@rules_cuda//cuda:archs=sm_75`,
+- **Kaggle**: two T4 GPUs, `--config=cuda --@rules_cuda//cuda:archs=sm_75`,
   and the sandbox backend set to `none`. See the Kaggle section of
   [docs/hosts.md](docs/hosts.md).
 - **H100 node**: the memory plan, the batch plan, and the launch are in the

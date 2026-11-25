@@ -8,7 +8,7 @@
       "device": "NVIDIA H100 80GB HBM3 (sm_90)",
       "validated_on": "NVIDIA H100 80GB HBM3 (sm_90)",
       "precision": "bf16",
-      "measurement": "modal run tools/modal/app.py::card_job --name attention_bench --argv '[\"--json\"]'",
+      "measurement": "modal run tools/modal/app.py::gpu_job --name attention_bench --argv '[\"--json\"]'",
       "origin": "docs/attention.md Part 7 section 9",
       "rows": [
         {
@@ -187,7 +187,7 @@
       "validated_on": "NVIDIA H100 80GB HBM3 (sm_90)",
       "precision": "bf16",
       "revision": "2b98158",
-      "measurement": "modal run tools/modal/app.py::card_job --name attention_bench --argv '[\"--json\"]'",
+      "measurement": "modal run tools/modal/app.py::gpu_job --name attention_bench --argv '[\"--json\"]'",
       "origin": "docs/attention.md Part 7 section 9",
       "rows": [
         {
@@ -413,7 +413,7 @@
       "device": "NVIDIA H100 80GB HBM3 (sm_90)",
       "validated_on": "NVIDIA H100 80GB HBM3 (sm_90)",
       "precision": "bf16",
-      "measurement": "modal run tools/modal/app.py::card_job --name attention_bench --argv '[\"--json\"]'",
+      "measurement": "modal run tools/modal/app.py::gpu_job --name attention_bench --argv '[\"--json\"]'",
       "origin": "docs/attention.md Part 6, section 4.4",
       "rows": [
         {
@@ -521,7 +521,7 @@
       "device": "NVIDIA H100 80GB HBM3 (sm_90)",
       "validated_on": "NVIDIA H100 80GB HBM3 (sm_90)",
       "precision": "bf16",
-      "measurement": "modal run tools/modal/app.py::card_job --name attention_bench --argv '[\"--json\"]'",
+      "measurement": "modal run tools/modal/app.py::gpu_job --name attention_bench --argv '[\"--json\"]'",
       "origin": "docs/attention.md Part 7",
       "rows": [
         {
@@ -788,11 +788,11 @@
       "validated_on": "host CPU (12 vCPU)"
     },
     "gemm_bf16": {
-      "note": "**The hand tile is a retired arm.** It left the tree on 2026-11-23, so no build reproduces the hand column and the cuBLAS column is the citable number; this record states what the tile did while it was in the tree. The hand-written bf16 tensor-core GEMM of docs/kernels.md Part 3, over the closed shape list: the five Muon Polar Express groups of the twenty-layer profile and the Linear forward, dgrad, and wgrad shapes of the `big` profile at one micro-batch of sixteen sequences of 1024 tokens. Every row is one run of one binary: the shipped kernels::Gemm and GemmWgrad with NANOCHAT_GEMM_LIB at `cublas` and then at `hand`, the latter on the schedule the row owns, which is the schedule the four-schedule sweep chose for it. fraction_of_cublas is the cuBLAS time over the hand time, which is the quantity gate G4 asks to be at least 0.70; hand_mfu is the tile's rate over the card's bf16 peak. No row takes the hand path: every bit of the shape table is off, and cuBLAS serves every shape. The sweep itself, which measures each row on all five schedules, is section 6 of backends/cuda/gemm/README.md.",
+      "note": "**The hand tile is a retired arm.** It left the tree on 2026-11-23, so no build reproduces the hand column and the cuBLAS column is the citable number; this record states what the tile did while it was in the tree. The hand-written bf16 tensor-core GEMM of docs/kernels.md Part 3, over the closed shape list: the five Muon Polar Express groups of the twenty-layer profile and the Linear forward, dgrad, and wgrad shapes of the `big` profile at one micro-batch of sixteen sequences of 1024 tokens. Every row is one run of one binary: the shipped kernels::Gemm and GemmWgrad with NANOCHAT_GEMM_LIB at `cublas` and then at `hand`, the latter on the schedule the row owns, which is the schedule the four-schedule sweep chose for it. fraction_of_cublas is the cuBLAS time over the hand time, which is the quantity gate G4 asks to be at least 0.70; hand_mfu is the tile's rate over the GPU's bf16 peak. No row takes the hand path: every bit of the shape table is off, and cuBLAS serves every shape. The sweep itself, which measures each row on all five schedules, is section 6 of backends/cuda/gemm/README.md.",
       "device": "NVIDIA H100 80GB HBM3 (sm_90)",
       "validated_on": "NVIDIA H100 80GB HBM3 (sm_90)",
       "precision": "bf16",
-      "measurement": "modal run tools/modal/app.py::card_job --name gemm_bench --argv '[\"--json\"]'",
+      "measurement": "modal run tools/modal/app.py::gpu_job --name gemm_bench --argv '[\"--json\"]'",
       "origin": "the removed hand bf16 tile; docs/kernels.md Part 3",
       "rows": [
         {
@@ -1050,12 +1050,12 @@
       ]
     },
     "wgmma_probe": {
-      "note": "Phase 0 of docs/kernels.md Part 3, from the `wgmma:` rows of dev/kernels/wgmma_bench.cu. One warpgroup issues wgmma.mma_async.sync.aligned.m64n128k16.f32.bf16.bf16 from a resident shared-memory tile, through a hand-built descriptor in the interleaved K-major form, with no global memory traffic in the timed loop. The 1block row is one warpgroup on one SM; the grid row is two warpgroups on every SM of the card. fraction_of_peak is the rate over the card's declared bf16 peak of 989 TFLOP/s (backends/cuda/caps.json), and fraction_of_sm_share is the 1block rate over the per-SM share of that peak, 989 over 132. Passes are four atoms each, so one pass is 1048576 flop. fraction_of_sm_share is the rate over one per-SM share of the declared peak, so the 1block row states the fraction the phase 0 gate reads, 0.9884 against a gate of 0.85, and the grid row states 132.3 shares, which is the whole card at two warpgroups an SM. The statistic is the protocol of backends/cuda/kernels/testing/bench_protocol.h: three calls to a window, three windows, a flushed cache before every call, the flush cost of 0.0351 ms removed, and the minimum of the three windows beside a :median companion. This run belongs to the session that added the shape space and the narrow key tile, and it rode the one card job that states every row set. The grid row reads 991.4 TFLOP/s, which is 100.2 percent of the declared peak: the declaration is a documented figure and the card's clock during a run can sit above the clock it assumes, so fraction_of_peak above 1 is the clock and not a defect, and the document clamps its own mfu to 1. An earlier run of the same source in the same session read 970.2 TFLOP/s on the same row, which is the spread between two runs of one binary.",
+      "note": "Phase 0 of docs/kernels.md Part 3, from the `wgmma:` rows of dev/kernels/wgmma_bench.cu. One warpgroup issues wgmma.mma_async.sync.aligned.m64n128k16.f32.bf16.bf16 from a resident shared-memory tile, through a hand-built descriptor in the interleaved K-major form, with no global memory traffic in the timed loop. The 1block row is one warpgroup on one SM; the grid row is two warpgroups on every SM of the GPU. fraction_of_peak is the rate over the GPU's declared bf16 peak of 989 TFLOP/s (backends/cuda/caps.json), and fraction_of_sm_share is the 1block rate over the per-SM share of that peak, 989 over 132. Passes are four atoms each, so one pass is 1048576 flop. fraction_of_sm_share is the rate over one per-SM share of the declared peak, so the 1block row states the fraction the phase 0 gate reads, 0.9884 against a gate of 0.85, and the grid row states 132.3 shares, which is the whole GPU at two warpgroups an SM. The statistic is the protocol of backends/cuda/kernels/testing/bench_protocol.h: three calls to a window, three windows, a flushed cache before every call, the flush cost of 0.0351 ms removed, and the minimum of the three windows beside a :median companion. This run belongs to the session that added the shape space and the narrow key tile, and it rode the one GPU job that states every row set. The grid row reads 991.4 TFLOP/s, which is 100.2 percent of the declared peak: the declaration is a documented figure and the GPU's clock during a run can sit above the clock it assumes, so fraction_of_peak above 1 is the clock and not a defect, and the document clamps its own mfu to 1. An earlier run of the same source in the same session read 970.2 TFLOP/s on the same row, which is the spread between two runs of one binary.",
       "device": "NVIDIA H100 80GB HBM3 (sm_90a)",
       "validated_on": "NVIDIA H100 80GB HBM3 (sm_90a)",
       "precision": "bf16",
       "revision": "a4a79a9",
-      "measurement": "modal run tools/modal/app.py::card_job --name wgmma_bench --argv '[\"--rows\",\"all\",\"--json\"]'",
+      "measurement": "modal run tools/modal/app.py::gpu_job --name wgmma_bench --argv '[\"--rows\",\"all\",\"--json\"]'",
       "origin": "docs/kernels.md Part 3 phase 0, dev/kernels/wgmma_bench.cu, dev/kernels/README.md",
       "rows": [
         {
@@ -1079,11 +1079,11 @@
       ]
     },
     "gemm_scaling": {
-      "note": "**The card's own ceiling.** The measurement rows of the sweep, from the same session and the same command as the `gemm_wgmma` entry: five square probes from 2048 to 32768, two aspect rows, and the three operand forms the body instantiates. **Ten rows, and every one is in the class**, because a shape the rule refuses stops the process at the host and so cannot be a row. Five probes that an earlier session measured are gone for that reason: `scale:256`, `scale:1024`, `aspect:thin-m`, `aspect:thin-n`, and `batch:1` are launch bound, and `aspect:thin-k`, one staged k slice, is refused by the pipeline depth rule; `//backends/cuda/gemm:gemm_class_test` states each verdict. The cuBLAS column is the card's record: 693 to 785 TFLOP/s from 4096 up, which is 70 to 79 percent of the declared bf16 peak, and that range is the ceiling this entry cites. Three rows repay a reader's attention. `aspect:deep-k` reads 1.429 of cuBLAS, the one probe where the hand tile beats the library: a 1024 by 1024 output is 32 tiles, and the split over the contraction axis turns them into blocks with a long k loop to walk. `scale:32768` reads 1.017, which is parity at the device memory ceiling. `form:fp32-c` reads 0.806, the lowest row of the ten, and it is the fp32 store across two passes over a 64 KiB pair. The iteration count of a row is the count its own work states, so a 2048 cube runs 1000 calls a round and a 32768 cube runs 3.",
+      "note": "**The GPU's own ceiling.** The measurement rows of the sweep, from the same session and the same command as the `gemm_wgmma` entry: five square probes from 2048 to 32768, two aspect rows, and the three operand forms the body instantiates. **Ten rows, and every one is in the class**, because a shape the rule refuses stops the process at the host and so cannot be a row. Five probes that an earlier session measured are gone for that reason: `scale:256`, `scale:1024`, `aspect:thin-m`, `aspect:thin-n`, and `batch:1` are launch bound, and `aspect:thin-k`, one staged k slice, is refused by the pipeline depth rule; `//backends/cuda/gemm:gemm_class_test` states each verdict. The cuBLAS column is the GPU's record: 693 to 785 TFLOP/s from 4096 up, which is 70 to 79 percent of the declared bf16 peak, and that range is the ceiling this entry cites. Three rows repay a reader's attention. `aspect:deep-k` reads 1.429 of cuBLAS, the one probe where the hand tile beats the library: a 1024 by 1024 output is 32 tiles, and the split over the contraction axis turns them into blocks with a long k loop to walk. `scale:32768` reads 1.017, which is parity at the device memory ceiling. `form:fp32-c` reads 0.806, the lowest row of the ten, and it is the fp32 store across two passes over a 64 KiB pair. The iteration count of a row is the count its own work states, so a 2048 cube runs 1000 calls a round and a 32768 cube runs 3.",
       "device": "NVIDIA H100 80GB HBM3 (sm_90)",
       "validated_on": "NVIDIA H100 80GB HBM3 (sm_90)",
       "precision": "bf16",
-      "measurement": "modal run tools/modal/app.py::card_job --name gemm_bench --argv '[\"--rows\",\"all\",\"--arms\",\"cublas,wgmma\",\"--rounds\",\"9\",\"--json\"]'",
+      "measurement": "modal run tools/modal/app.py::gpu_job --name gemm_bench --argv '[\"--rows\",\"all\",\"--arms\",\"cublas,wgmma\",\"--rounds\",\"9\",\"--json\"]'",
       "origin": "docs/kernels.md Part 3 section 2.5",
       "rows": [
         {
@@ -1244,7 +1244,7 @@
       "validated_on": "NVIDIA H100 80GB HBM3 (sm_90a)",
       "precision": "bf16",
       "revision": "a4a79a9",
-      "measurement": "modal run tools/modal/app.py::card_job --name wgmma_bench --argv '[\"--rows\",\"all\",\"--json\"]'",
+      "measurement": "modal run tools/modal/app.py::gpu_job --name wgmma_bench --argv '[\"--rows\",\"all\",\"--json\"]'",
       "origin": "docs/attention.md Part 8 section 6, dev/kernels/README.md",
       "rows": [
         {
@@ -1493,7 +1493,7 @@
           "refused": 2,
           "best": "score:2x3",
           "best_tflops": 642.6,
-          "note": "the register count of every shape is the compiler's own, read with cudaFuncGetAttributes: the score rows hold 166 to 239 registers a thread, and the two refused shapes ask for four warpgroups of four query tiles at 64 keys and three warpgroups at 128 keys, which the 65,536-register file closes. `--shapes` prints the same table with no card."
+          "note": "the register count of every shape is the compiler's own, read with cudaFuncGetAttributes: the score rows hold 166 to 239 registers a thread, and the two refused shapes ask for four warpgroups of four query tiles at 64 keys and three warpgroups at 128 keys, which the 65,536-register file closes. `--shapes` prints the same table with no GPU."
         }
       ]
     },
@@ -1503,7 +1503,7 @@
       "validated_on": "NVIDIA H100 80GB HBM3 (sm_90a)",
       "precision": "bf16",
       "revision": "a4a79a9",
-      "measurement": "modal run tools/modal/app.py::card_job --name wgmma_bench --argv '[\"--rows\",\"all\",\"--json\"]'",
+      "measurement": "modal run tools/modal/app.py::gpu_job --name wgmma_bench --argv '[\"--rows\",\"all\",\"--json\"]'",
       "origin": "docs/attention.md Part 8 section 6, phase H2 prototype",
       "rows": [
         {
@@ -2016,7 +2016,7 @@
       "validated_on": "NVIDIA H100 80GB HBM3 (sm_90a)",
       "precision": "bf16",
       "revision": "cca84bf",
-      "measurement": "modal run tools/modal/app.py::card_job --name wgmma_bench --argv '[\"--rows\",\"h3\",\"--json\"]'",
+      "measurement": "modal run tools/modal/app.py::gpu_job --name wgmma_bench --argv '[\"--rows\",\"h3\",\"--json\"]'",
       "origin": "docs/attention.md Part 8 section 6, phase H3 prototype",
       "rows": [
         {
@@ -2734,12 +2734,12 @@
       ]
     },
     "attention_value_operand_probe": {
-      "note": "The value operand's reading, which is the one decision H2b depends on: the `attention-wgmma:value-operand` sweep of dev/kernels/wgmma_bench.cu sends six one-hot triples through the value product and asks which staging, transpose bit, atom step, and descriptor offsets land every one of them at its expected (row, dim). The sweep now states 1,594 configurations and one reads: the transposed staging with both transpose bits clear. The space is the interleaved staging whose rows are the key index, which is the tile a copy engine can fill, over 64 atom steps and the two offsets in both orders and both transpose bits (512); two 128-byte swizzles over nine atom steps from sixteen bytes to four kilobytes and five offsets each (1,080); and the transposed staging over both transpose bits (2). The best of the others lands four of the six, and it is the transposed staging with the transpose bit set. So a copy of the value tile is not a value operand in any form this card reads, and the transpose cannot leave the copy: decision H2b can carry the key ring and not the value ring, and the value ring stays a transposing pass.",
+      "note": "The value operand's reading, which is the one decision H2b depends on: the `attention-wgmma:value-operand` sweep of dev/kernels/wgmma_bench.cu sends six one-hot triples through the value product and asks which staging, transpose bit, atom step, and descriptor offsets land every one of them at its expected (row, dim). The sweep now states 1,594 configurations and one reads: the transposed staging with both transpose bits clear. The space is the interleaved staging whose rows are the key index, which is the tile a copy engine can fill, over 64 atom steps and the two offsets in both orders and both transpose bits (512); two 128-byte swizzles over nine atom steps from sixteen bytes to four kilobytes and five offsets each (1,080); and the transposed staging over both transpose bits (2). The best of the others lands four of the six, and it is the transposed staging with the transpose bit set. So a copy of the value tile is not a value operand in any form this GPU reads, and the transpose cannot leave the copy: decision H2b can carry the key ring and not the value ring, and the value ring stays a transposing pass.",
       "device": "NVIDIA H100 80GB HBM3 (sm_90a)",
       "validated_on": "NVIDIA H100 80GB HBM3 (sm_90a)",
       "precision": "bf16",
       "revision": "cca84bf",
-      "measurement": "modal run tools/modal/app.py::card_job --name wgmma_bench --argv '[\"--rows\",\"h1\",\"--json\"]'",
+      "measurement": "modal run tools/modal/app.py::gpu_job --name wgmma_bench --argv '[\"--rows\",\"h1\",\"--json\"]'",
       "origin": "docs/attention.md Part 8 section 5, the operand form, and decision H2b",
       "rows": [
         {
@@ -2772,7 +2772,7 @@
       "validated_on": "NVIDIA H100 80GB HBM3 (sm_90a)",
       "precision": "bf16",
       "revision": "cca84bf",
-      "measurement": "modal run tools/modal/app.py::card_job --name wgmma_bench --argv '[\"--rows\",\"flash\",\"--json\"]'",
+      "measurement": "modal run tools/modal/app.py::gpu_job --name wgmma_bench --argv '[\"--rows\",\"flash\",\"--json\"]'",
       "origin": "docs/attention.md Part 8 section 6, the copy-engine value ring",
       "rows": [
         {
@@ -2846,7 +2846,7 @@
       "validated_on": "NVIDIA H100 80GB HBM3 (sm_90a)",
       "precision": "bf16",
       "revision": "cca84bf",
-      "measurement": "modal run tools/modal/app.py::card_job --name wgmma_bench --argv '[\"--rows\",\"h1\",\"--json\"]'",
+      "measurement": "modal run tools/modal/app.py::gpu_job --name wgmma_bench --argv '[\"--rows\",\"h1\",\"--json\"]'",
       "origin": "docs/attention.md Part 8 section 6, decision H2b",
       "rows": [
         {
@@ -2891,7 +2891,7 @@
       "validated_on": "NVIDIA H100 80GB HBM3 (sm_90a)",
       "precision": "bf16",
       "revision": "cca84bf",
-      "measurement": "modal run tools/modal/app.py::card_job --name wgmma_bench --argv '[\"--rows\",\"flash\",\"--json\"]'",
+      "measurement": "modal run tools/modal/app.py::gpu_job --name wgmma_bench --argv '[\"--rows\",\"flash\",\"--json\"]'",
       "origin": "docs/attention.md Part 8 section 6, the engine-fed tile",
       "rows": [
         {
@@ -3044,7 +3044,7 @@
       "validated_on": "NVIDIA H100 80GB HBM3 (sm_90a)",
       "precision": "bf16",
       "revision": "4931e94",
-      "measurement": "modal run tools/modal/app.py::card_job --name wgmma_bench --argv '[\"--rows\",\"flash\",\"--json\"]'",
+      "measurement": "modal run tools/modal/app.py::gpu_job --name wgmma_bench --argv '[\"--rows\",\"flash\",\"--json\"]'",
       "origin": "docs/attention.md Part 8 section 6, the trimmed step",
       "rows": [
         {
@@ -3460,7 +3460,7 @@
       "validated_on": "NVIDIA H100 80GB HBM3 (sm_90a)",
       "precision": "bf16",
       "revision": "2b98158",
-      "measurement": "modal run tools/modal/app.py::card_job --name wgmma_bench --argv '[\"--rows\",\"flash\",\"--json\"]'",
+      "measurement": "modal run tools/modal/app.py::gpu_job --name wgmma_bench --argv '[\"--rows\",\"flash\",\"--json\"]'",
       "origin": "docs/attention.md Part 8 section 6, the store order of the transposition",
       "rows": [
         {
@@ -3794,7 +3794,7 @@
       "validated_on": "NVIDIA H100 80GB HBM3 (sm_90a)",
       "precision": "bf16",
       "revision": "61a313e",
-      "measurement": "modal run tools/modal/app.py::card_job --name attention_bench --argv '[\"--paths\",\"tile\",\"--json\",\"--iters\",\"50\",\"--rounds\",\"5\",\"--warmup\",\"10\"]'",
+      "measurement": "modal run tools/modal/app.py::gpu_job --name attention_bench --argv '[\"--paths\",\"tile\",\"--json\",\"--iters\",\"50\",\"--rounds\",\"5\",\"--warmup\",\"10\"]'",
       "origin": "docs/attention.md Part 8 section 9.1",
       "rows": [
         {
@@ -3925,7 +3925,7 @@
       "validated_on": "NVIDIA H100 80GB HBM3",
       "precision": "bf16",
       "revision": "096808e",
-      "measurement": "modal run tools/modal/app.py::card_job --name attention_bench --argv '[\"--json\",\"--iters\",\"50\",\"--rounds\",\"5\",\"--warmup\",\"10\",\"--twin\"]'",
+      "measurement": "modal run tools/modal/app.py::gpu_job --name attention_bench --argv '[\"--json\",\"--iters\",\"50\",\"--rounds\",\"5\",\"--warmup\",\"10\",\"--twin\"]'",
       "origin": "docs/attention.md Part 8 section 9.6",
       "rows": [
         {
@@ -4155,7 +4155,7 @@
       "device": "NVIDIA H100 80GB HBM3 (sm_90)",
       "validated_on": "NVIDIA H100 80GB HBM3 (sm_90)",
       "precision": "bf16",
-      "measurement": "modal run tools/modal/app.py::card_job --name gemm_bench --argv '[\"--rows\",\"all\",\"--arms\",\"cublas,wgmma\",\"--rounds\",\"9\",\"--json\"]'",
+      "measurement": "modal run tools/modal/app.py::gpu_job --name gemm_bench --argv '[\"--rows\",\"all\",\"--arms\",\"cublas,wgmma\",\"--rounds\",\"9\",\"--json\"]'",
       "origin": "docs/kernels.md Part 3 section 4",
       "rows": [
         {
@@ -4281,11 +4281,11 @@
       ]
     },
     "gemm_wgmma_fp32_walk": {
-      "note": "**Two schedules for the walk that writes fp32 C, measured and refused.** The five rows that write fp32 lost 5 to 11 percent when the walk gave up its fourth stage (docs/kernels.md Part 3 section 6.3), so two builds tried to buy the stage back. The first halved the fp32 store pair from 65,536 B to 32,768 B, which took the epilogue from two passes to four and freed the bytes for a fourth stage: `linear:wgrad:fc` reads 0.582, `linear:wgrad:cproj` 0.634, and `linear:wgrad:cls` 0.592 against 0.760, 0.775, and 0.799 for the shipped schedule. The second went the other way: the whole pair, one store pass, and two stages. It loses more on the depth than it gains on the pass, at 0.554, 0.566, and 0.599. Both runs carry the same control: the twelve rows they did not touch move by at most 4.7 and 3.0 percent, so the sessions carry no offset and the losses belong to the builds. The shipped schedule is therefore the best of the three: three stages, the wide pair, and two fp32 passes. Each alternative spends one knob that the card charges more for than the stage it buys. The `rows` below are the first build; `also_measured` holds the three rows of the second, because its twelve other rows answer nothing the first run does not. One run of one binary on an H100 80GB HBM3 at bf16, one window a row, against the same rows of the `gemm_wgmma` entry, at the protocol of backends/cuda/kernels/testing/bench_protocol.h: three calls to a window, nine windows, and a flushed 100 MiB second-level cache before every call. **This note quotes the seventh reading.** The eighth, which is the entry now recorded, reads the same control rows at the figures its own `rows` state, and the comparison here was not measured again: a reader compares this schedule with that session's controls and not with today's.",
+      "note": "**Two schedules for the walk that writes fp32 C, measured and refused.** The five rows that write fp32 lost 5 to 11 percent when the walk gave up its fourth stage (docs/kernels.md Part 3 section 6.3), so two builds tried to buy the stage back. The first halved the fp32 store pair from 65,536 B to 32,768 B, which took the epilogue from two passes to four and freed the bytes for a fourth stage: `linear:wgrad:fc` reads 0.582, `linear:wgrad:cproj` 0.634, and `linear:wgrad:cls` 0.592 against 0.760, 0.775, and 0.799 for the shipped schedule. The second went the other way: the whole pair, one store pass, and two stages. It loses more on the depth than it gains on the pass, at 0.554, 0.566, and 0.599. Both runs carry the same control: the twelve rows they did not touch move by at most 4.7 and 3.0 percent, so the sessions carry no offset and the losses belong to the builds. The shipped schedule is therefore the best of the three: three stages, the wide pair, and two fp32 passes. Each alternative spends one knob that the GPU charges more for than the stage it buys. The `rows` below are the first build; `also_measured` holds the three rows of the second, because its twelve other rows answer nothing the first run does not. One run of one binary on an H100 80GB HBM3 at bf16, one window a row, against the same rows of the `gemm_wgmma` entry, at the protocol of backends/cuda/kernels/testing/bench_protocol.h: three calls to a window, nine windows, and a flushed 100 MiB second-level cache before every call. **This note quotes the seventh reading.** The eighth, which is the entry now recorded, reads the same control rows at the figures its own `rows` state, and the comparison here was not measured again: a reader compares this schedule with that session's controls and not with today's.",
       "device": "NVIDIA H100 80GB HBM3 (sm_90)",
       "validated_on": "NVIDIA H100 80GB HBM3 (sm_90)",
       "precision": "bf16",
-      "measurement": "modal run tools/modal/app.py::card_job --name gemm_bench --argv '[\"--rows\",\"production\",\"--arms\",\"cublas,wgmma\",\"--rounds\",\"9\",\"--json\"]'",
+      "measurement": "modal run tools/modal/app.py::gpu_job --name gemm_bench --argv '[\"--rows\",\"production\",\"--arms\",\"cublas,wgmma\",\"--rounds\",\"9\",\"--json\"]'",
       "origin": "docs/kernels.md Part 3 section 6.3, the refused fp32 walk schedules",
       "rows": [
         {
@@ -4440,11 +4440,11 @@
       }
     },
     "gemm_wgmma_stream": {
-      "note": "**The stream-K partition, measured and refused.** `linear:wgrad:fc` and `linear:wgrad:cproj` hold 200 tiles on a card of 132 blocks, so the whole-tile walk rounds them to two waves and serves 200 tiles in 264 slots, which is a wave 0.758 full. A build therefore partitioned the flattened (tile, slice) space: each block took a contiguous range of units, so the 200 tiles were spread over 132 blocks at 1.52 tiles each, and a tile the range boundary fell inside was written by two blocks into two partial planes. The arithmetic works: the emulation returns the reference answer on five partition cases, including a boundary inside a tile, both stores, and a ragged column panel. The card does not. linear:wgrad:fc reads 0.538 against 0.760 and linear:wgrad:cproj 0.700 against 0.775, and the other thirteen rows, which the mode never reaches, move by at most 4.3 percent. **The loss tracks the raster group, and that is the mechanism.** `RasterTile` hands a wave of blocks one compact group of tiles, so the group's B panels stay in the second-level cache while the wave reads them. For linear:wgrad:fc that group is 26 rows by 5 columns, which is 130 slots, one wave; for linear:wgrad:cproj it is 6 by 10, which is 60 slots, half a wave. A contiguous range puts the 132 blocks at 132 positions spread across the whole tile space instead, so the wave reads every panel and the cache stops serving the traffic. The row with the wave-sized group loses 46 percent and the row with the half-wave group loses 11, which is the order the mechanism predicts. The fix is not a wider rule: it is a two-level partition that keeps one whole wave per group and streams only the last group, and that is a change to the raster and not to the split. The patch is not in the tree. One run of one binary on an H100 80GB HBM3 at bf16, one window a row, against the same rows of the `gemm_wgmma` entry, at the protocol of backends/cuda/kernels/testing/bench_protocol.h: three calls to a window, nine windows, and a flushed 100 MiB second-level cache before every call. **This note quotes the seventh reading.** The eighth, which is the entry now recorded, reads the same control rows at the figures its own `rows` state, and the comparison here was not measured again: a reader compares this schedule with that session's controls and not with today's.",
+      "note": "**The stream-K partition, measured and refused.** `linear:wgrad:fc` and `linear:wgrad:cproj` hold 200 tiles on a GPU of 132 blocks, so the whole-tile walk rounds them to two waves and serves 200 tiles in 264 slots, which is a wave 0.758 full. A build therefore partitioned the flattened (tile, slice) space: each block took a contiguous range of units, so the 200 tiles were spread over 132 blocks at 1.52 tiles each, and a tile the range boundary fell inside was written by two blocks into two partial planes. The arithmetic works: the emulation returns the reference answer on five partition cases, including a boundary inside a tile, both stores, and a ragged column panel. The GPU does not. linear:wgrad:fc reads 0.538 against 0.760 and linear:wgrad:cproj 0.700 against 0.775, and the other thirteen rows, which the mode never reaches, move by at most 4.3 percent. **The loss tracks the raster group, and that is the mechanism.** `RasterTile` hands a wave of blocks one compact group of tiles, so the group's B panels stay in the second-level cache while the wave reads them. For linear:wgrad:fc that group is 26 rows by 5 columns, which is 130 slots, one wave; for linear:wgrad:cproj it is 6 by 10, which is 60 slots, half a wave. A contiguous range puts the 132 blocks at 132 positions spread across the whole tile space instead, so the wave reads every panel and the cache stops serving the traffic. The row with the wave-sized group loses 46 percent and the row with the half-wave group loses 11, which is the order the mechanism predicts. The fix is not a wider rule: it is a two-level partition that keeps one whole wave per group and streams only the last group, and that is a change to the raster and not to the split. The patch is not in the tree. One run of one binary on an H100 80GB HBM3 at bf16, one window a row, against the same rows of the `gemm_wgmma` entry, at the protocol of backends/cuda/kernels/testing/bench_protocol.h: three calls to a window, nine windows, and a flushed 100 MiB second-level cache before every call. **This note quotes the seventh reading.** The eighth, which is the entry now recorded, reads the same control rows at the figures its own `rows` state, and the comparison here was not measured again: a reader compares this schedule with that session's controls and not with today's.",
       "device": "NVIDIA H100 80GB HBM3 (sm_90)",
       "validated_on": "NVIDIA H100 80GB HBM3 (sm_90)",
       "precision": "bf16",
-      "measurement": "modal run tools/modal/app.py::card_job --name gemm_bench --argv '[\"--rows\",\"production\",\"--arms\",\"cublas,wgmma\",\"--rounds\",\"9\",\"--json\"]'",
+      "measurement": "modal run tools/modal/app.py::gpu_job --name gemm_bench --argv '[\"--rows\",\"production\",\"--arms\",\"cublas,wgmma\",\"--rounds\",\"9\",\"--json\"]'",
       "origin": "docs/kernels.md Part 3 section 6.5, the refused stream-K partition",
       "rows": [
         {
@@ -4570,11 +4570,11 @@
       ]
     },
     "gemm_wgmma_cluster": {
-      "note": "The cluster multicast of the same warpgroup body, measured and refused (docs/kernels.md Part 3 section 6.1). Two blocks of one cluster stage one B panel for both of them, which raises the tile's arithmetic intensity from 85.3 to 128 FLOP for each staged byte. The mechanism works: a pair hands each stage over with mapa and a remote mbarrier arrival, so the second block arms its barrier before the first block's multicast credits it, and the card returns the reference answer on both rows below. The first attempt deadlocked, and the device gate did not catch it because every cluster case it held ran one slice a block, which never refills the pipeline. Two runs of one binary on an H100 80GB HBM3 at bf16, one window a row, against the same rows of the gemm_wgmma entry: linear:fwd:q+proj reads 0.1097 ms against 0.1108 without the cluster, which is 1.01 times and inside the drift, and linear:wgrad:kv reads 0.1225 ms against 0.0837, which is 0.68 times and 47 percent slower; that row now reads 0.0568 ms, so the cluster is 2.2 times slower than the body it would replace. Two reasons. The lever removes bytes, and no row of the class is bound by bytes: every row moves its staged bytes faster than the memory peak. And a cluster needs an even group row count, so linear:wgrad:kv fell from a group of five tile rows to two and its grid grew from 25 blocks to 30, which returns the row to two waves. The patch is not in the tree. **This note quotes the session before the eighth reading.** The rows it names read 0.06061 ms and 0.05632 ms in the `gemm_wgmma` entry now recorded, and the cluster build was not measured again.",
+      "note": "The cluster multicast of the same warpgroup body, measured and refused (docs/kernels.md Part 3 section 6.1). Two blocks of one cluster stage one B panel for both of them, which raises the tile's arithmetic intensity from 85.3 to 128 FLOP for each staged byte. The mechanism works: a pair hands each stage over with mapa and a remote mbarrier arrival, so the second block arms its barrier before the first block's multicast credits it, and the GPU returns the reference answer on both rows below. The first attempt deadlocked, and the device gate did not catch it because every cluster case it held ran one slice a block, which never refills the pipeline. Two runs of one binary on an H100 80GB HBM3 at bf16, one window a row, against the same rows of the gemm_wgmma entry: linear:fwd:q+proj reads 0.1097 ms against 0.1108 without the cluster, which is 1.01 times and inside the drift, and linear:wgrad:kv reads 0.1225 ms against 0.0837, which is 0.68 times and 47 percent slower; that row now reads 0.0568 ms, so the cluster is 2.2 times slower than the body it would replace. Two reasons. The lever removes bytes, and no row of the class is bound by bytes: every row moves its staged bytes faster than the memory peak. And a cluster needs an even group row count, so linear:wgrad:kv fell from a group of five tile rows to two and its grid grew from 25 blocks to 30, which returns the row to two waves. The patch is not in the tree. **This note quotes the session before the eighth reading.** The rows it names read 0.06061 ms and 0.05632 ms in the `gemm_wgmma` entry now recorded, and the cluster build was not measured again.",
       "device": "NVIDIA H100 80GB HBM3 (sm_90)",
       "validated_on": "NVIDIA H100 80GB HBM3 (sm_90)",
       "precision": "bf16",
-      "measurement": "modal run tools/modal/app.py::card_job --name gemm_bench --argv '[\"--rows\",\"production\",\"--row\",\"linear:wgrad:kv\",\"--arms\",\"cublas,wgmma\",\"--cluster\",\"--rounds\",\"1\",\"--json\"]'",
+      "measurement": "modal run tools/modal/app.py::gpu_job --name gemm_bench --argv '[\"--rows\",\"production\",\"--row\",\"linear:wgrad:kv\",\"--arms\",\"cublas,wgmma\",\"--cluster\",\"--rounds\",\"1\",\"--json\"]'",
       "origin": "docs/kernels.md Part 3 section 6.1",
       "rows": [
         {
@@ -4598,11 +4598,11 @@
       ]
     },
     "pointwise_bf16": {
-      "note": "**Recorded again on the same leg, at the revision this file names.** The four rows below are the report of `tools/nanochat bench pointwise_bench` on an H100 80GB HBM3 at bf16. Each row states `bytes`, so the document itself carries the byte rate and the share of the declared memory peak that the family's rule gates on, and a `memory_share` here is that field and not a console number beside the row. The residual add reaches 0.795 of the peak at the `big` shape and the other three passes reach 0.57 to 0.73, so `kMemoryShare = 0.8` is still a target that three of four passes do not meet. The previous reading follows. **The pointwise family's first recorded rate.** One run of `//backends/cuda/kernels:pointwise_benchmark` on an H100 80GB HBM3 at bf16, `--json --rounds 9`, at the protocol of `backends/cuda/kernels/testing/bench_protocol.h`. A pointwise pass reuses no operand, so the number that matters is its byte rate and its share of the card's 3.35 TB/s memory peak; the report's `gflops` and `mfu` fields are the code's elementwise arithmetic and they say nothing about this family. `bytes` is the traffic of one call by the family's own rule: two tensors for a one-input code and three for `scale-add`, at two bytes an element. **Every row here clears the family's traffic floor and is cold.** The floor is one launch of traffic, 10.05 MB, and a pass under it is not a row: the family's rule reports it rather than timing it, which is why the demo profile's activation is absent and why `//backends/cuda/kernels:pointwise_class_test` states it. The residual add reaches 0.801 of the memory peak at the `big` shape and the other three passes reach 0.57 to 0.73, so **`kMemoryShare = 0.8` of `backends/cuda/kernels/pointwise_class.h` is a target that three of these four passes do not meet**. The constant therefore gates nothing yet: this entry is the number that says a kernel change closes the gap, and not a threshold change. The rule stops nothing at the seam, and the reason is a gate of the chain: `//python:pipeline_gpu_test` runs the `demo` profile on a card, and every activation there is 64 KiB of traffic, so a stop would remove the chain's only device gate. The correctness gate of this family is `//backends/cuda/kernels:pointwise_gpu_test` on the same leg.",
+      "note": "**Recorded again on the same leg, at the revision this file names.** The four rows below are the report of `tools/nanochat bench pointwise_bench` on an H100 80GB HBM3 at bf16. Each row states `bytes`, so the document itself carries the byte rate and the share of the declared memory peak that the family's rule gates on, and a `memory_share` here is that field and not a console number beside the row. The residual add reaches 0.795 of the peak at the `big` shape and the other three passes reach 0.57 to 0.73, so `kMemoryShare = 0.8` is still a target that three of four passes do not meet. The previous reading follows. **The pointwise family's first recorded rate.** One run of `//backends/cuda/kernels:pointwise_benchmark` on an H100 80GB HBM3 at bf16, `--json --rounds 9`, at the protocol of `backends/cuda/kernels/testing/bench_protocol.h`. A pointwise pass reuses no operand, so the number that matters is its byte rate and its share of the GPU's 3.35 TB/s memory peak; the report's `gflops` and `mfu` fields are the code's elementwise arithmetic and they say nothing about this family. `bytes` is the traffic of one call by the family's own rule: two tensors for a one-input code and three for `scale-add`, at two bytes an element. **Every row here clears the family's traffic floor and is cold.** The floor is one launch of traffic, 10.05 MB, and a pass under it is not a row: the family's rule reports it rather than timing it, which is why the demo profile's activation is absent and why `//backends/cuda/kernels:pointwise_class_test` states it. The residual add reaches 0.801 of the memory peak at the `big` shape and the other three passes reach 0.57 to 0.73, so **`kMemoryShare = 0.8` of `backends/cuda/kernels/pointwise_class.h` is a target that three of these four passes do not meet**. The constant therefore gates nothing yet: this entry is the number that says a kernel change closes the gap, and not a threshold change. The rule stops nothing at the seam, and the reason is a gate of the chain: `//python:pipeline_gpu_test` runs the `demo` profile on a GPU, and every activation there is 64 KiB of traffic, so a stop would remove the chain's only device gate. The correctness gate of this family is `//backends/cuda/kernels:pointwise_gpu_test` on the same leg.",
       "device": "NVIDIA H100 80GB HBM3 (sm_90)",
       "validated_on": "NVIDIA H100 80GB HBM3 (sm_90)",
       "precision": "bf16",
-      "measurement": "modal run tools/modal/app.py::card_job --name pointwise_bench --argv '[\"--json\"]'",
+      "measurement": "modal run tools/modal/app.py::gpu_job --name pointwise_bench --argv '[\"--json\"]'",
       "origin": "docs/kernels.md Part 4 section 1",
       "rows": [
         {
@@ -4658,7 +4658,7 @@
       "precision": "bf16",
       "sandbox_profile": "t1-gpu",
       "host": "A Modal H100 80GB HBM3 container, built at sm_90 and bf16 by tools/modal/app.py",
-      "measurement": "modal run tools/modal/app.py::card_job --name attention_bench --argv '[\"--shapes\",\"production\",\"--paths\",\"tile,cublas\",\"--json\",\"--iters\",\"20\",\"--rounds\",\"5\"]'",
+      "measurement": "modal run tools/modal/app.py::gpu_job --name attention_bench --argv '[\"--shapes\",\"production\",\"--paths\",\"tile,cublas\",\"--json\",\"--iters\",\"20\",\"--rounds\",\"5\"]'",
       "rows": [
         {
           "name": "attention:d8_s512:tile",
@@ -4828,7 +4828,7 @@
       "precision": "bf16",
       "sandbox_profile": "t1-gpu",
       "host": "A Modal H100 80GB HBM3 container, built at sm_90 and bf16 by tools/modal/app.py",
-      "measurement": "modal run tools/modal/app.py::card_job --name attention_bench --argv '[\"--shapes\",\"ladder\",\"--paths\",\"tile\",\"--json\",\"--iters\",\"20\",\"--rounds\",\"5\"]'",
+      "measurement": "modal run tools/modal/app.py::gpu_job --name attention_bench --argv '[\"--shapes\",\"ladder\",\"--paths\",\"tile\",\"--json\",\"--iters\",\"20\",\"--rounds\",\"5\"]'",
       "rows": [
         {
           "name": "attention:ladder_t512_4tiles:tile",
@@ -4935,7 +4935,7 @@
       "flush_ms": 0.0351
     },
     "muon_stage_and_sync": {
-      "note": "**The Muon optimizer step, both of its parts, in one document.** One run of `//backends/cuda/kernels:muon_benchmark` on an H100 80GB HBM3 at bf16, `--parts all --sizes h100 --muon --iters 3 --rounds 3`. The `polar:` rows are the five Polar Express iterations of one stacked group and of the whole optimizer's order, in the phase `optimizer`; the `muon:` rows are one `MuonUpdate` per group over the same buffers, at zero, one, and five iterations, so the zero row is the arithmetic around the loop. The `launch:` and `sync:` rows are the phase `sync` of the same step: what one dispatch costs at one block, at the resident grid of 528 blocks, and at the 4000 blocks a full batched launch needs, and what one cooperative grid barrier costs. Five launches at the full grid read 20.8 microseconds against one launch at the resident grid plus three barriers at 7.55, so the fusion buys 13.1 microseconds of dispatch an iteration on this card. The barrier is 1.72 microseconds against a 4.11 microsecond wide launch, which is a factor of 2.4 and not the order of magnitude that the removed T4 rows recorded. The fused schedule is fp32 only, so a bf16 build states no `muon_fused:` row and one line on standard error says why. The correctness gate is `//backends/cuda/kernels:muon_gpu_test`.",
+      "note": "**The Muon optimizer step, both of its parts, in one document.** One run of `//backends/cuda/kernels:muon_benchmark` on an H100 80GB HBM3 at bf16, `--parts all --sizes h100 --muon --iters 3 --rounds 3`. The `polar:` rows are the five Polar Express iterations of one stacked group and of the whole optimizer's order, in the phase `optimizer`; the `muon:` rows are one `MuonUpdate` per group over the same buffers, at zero, one, and five iterations, so the zero row is the arithmetic around the loop. The `launch:` and `sync:` rows are the phase `sync` of the same step: what one dispatch costs at one block, at the resident grid of 528 blocks, and at the 4000 blocks a full batched launch needs, and what one cooperative grid barrier costs. Five launches at the full grid read 20.8 microseconds against one launch at the resident grid plus three barriers at 7.55, so the fusion buys 13.1 microseconds of dispatch an iteration on this GPU. The barrier is 1.72 microseconds against a 4.11 microsecond wide launch, which is a factor of 2.4 and not the order of magnitude that the removed T4 rows recorded. The fused schedule is fp32 only, so a bf16 build states no `muon_fused:` row and one line on standard error says why. The correctness gate is `//backends/cuda/kernels:muon_gpu_test`.",
       "date": "2026-11-25",
       "revision": "047c7e2",
       "device": "NVIDIA H100 80GB HBM3 (sm_90)",
@@ -4943,7 +4943,7 @@
       "precision": "bf16",
       "sandbox_profile": "t1-gpu",
       "host": "A Modal H100 80GB HBM3 container, built at sm_90 and bf16 by tools/modal/app.py",
-      "measurement": "modal run tools/modal/app.py::card_job --name muon_bench --argv '[\"--parts\",\"all\",\"--sizes\",\"h100\",\"--muon\",\"--json\",\"--iters\",\"3\",\"--rounds\",\"3\"]'",
+      "measurement": "modal run tools/modal/app.py::gpu_job --name muon_bench --argv '[\"--parts\",\"all\",\"--sizes\",\"h100\",\"--muon\",\"--json\",\"--iters\",\"3\",\"--rounds\",\"3\"]'",
       "rows": [
         {
           "name": "polar:h100:4x12",
@@ -5101,7 +5101,7 @@
       "precision": "bf16",
       "sandbox_profile": "t1-gpu",
       "host": "A Modal H100 80GB HBM3 container, built at sm_90 and bf16 by tools/modal/app.py",
-      "measurement": "modal run tools/modal/app.py::card_job --name gemm_bench --argv '[\"--shapes\",\"production\",\"--paths\",\"cublas,wgmma,seam\",\"--json\"]'",
+      "measurement": "modal run tools/modal/app.py::gpu_job --name gemm_bench --argv '[\"--shapes\",\"production\",\"--paths\",\"cublas,wgmma,seam\",\"--json\"]'",
       "rows": [
         {
           "name": "gemm:muon:5x12:A:cublas",
@@ -5683,7 +5683,7 @@
       "precision": "bf16",
       "sandbox_profile": "t1-gpu",
       "host": "A Modal H100 80GB HBM3 container, built at sm_90 and bf16 by tools/modal/app.py",
-      "measurement": "modal run tools/modal/app.py::card_job --name gemm_bench --argv '[\"--shapes\",\"measurement\",\"--paths\",\"cublas,wgmma\",\"--json\"]'",
+      "measurement": "modal run tools/modal/app.py::gpu_job --name gemm_bench --argv '[\"--shapes\",\"measurement\",\"--paths\",\"cublas,wgmma\",\"--json\"]'",
       "rows": [
         {
           "name": "gemm:scale:2048:cublas",
@@ -5857,7 +5857,7 @@
       "precision": "bf16",
       "sandbox_profile": "t1-gpu",
       "host": "A Modal H100 80GB HBM3 container, built at sm_90 and bf16 by tools/modal/app.py",
-      "measurement": "modal run tools/modal/app.py::card_job --name rms_norm_bench --argv '[\"--json\"]'",
+      "measurement": "modal run tools/modal/app.py::gpu_job --name rms_norm_bench --argv '[\"--json\"]'",
       "rows": [
         {
           "name": "rms_norm:r=4096:d=768",
@@ -5889,7 +5889,7 @@
       "precision": "bf16",
       "sandbox_profile": "t1-gpu",
       "host": "A Modal H100 80GB HBM3 container, built at sm_90 and bf16 by tools/modal/app.py",
-      "measurement": "modal run tools/modal/app.py::card_job --name grad_norm_bench --argv '[\"--json\"]'",
+      "measurement": "modal run tools/modal/app.py::gpu_job --name grad_norm_bench --argv '[\"--json\"]'",
       "rows": [
         {
           "name": "grad_norm:n=4194304",
@@ -5921,7 +5921,7 @@
       "precision": "bf16",
       "sandbox_profile": "t1-gpu",
       "host": "A Modal H100 80GB HBM3 container, built at sm_90 and bf16 by tools/modal/app.py",
-      "measurement": "modal run tools/modal/app.py::card_job --name qk_prep_bench --argv '[\"--json\"]'",
+      "measurement": "modal run tools/modal/app.py::gpu_job --name qk_prep_bench --argv '[\"--json\"]'",
       "rows": [
         {
           "name": "qk_prep:decomposed:b=2:t=8:h=2:kv=2:d=4",
@@ -6081,7 +6081,7 @@
       "precision": "bf16",
       "sandbox_profile": "t1-gpu",
       "host": "A Modal H100 80GB HBM3 container, built at sm_90 and bf16 by tools/modal/app.py",
-      "measurement": "modal run tools/modal/app.py::card_job --name decode_bench --argv '[\"--json\"]'",
+      "measurement": "modal run tools/modal/app.py::gpu_job --name decode_bench --argv '[\"--json\"]'",
       "rows": [
         {
           "name": "decode:eager",

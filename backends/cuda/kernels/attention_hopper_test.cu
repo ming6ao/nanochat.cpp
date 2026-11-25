@@ -14,7 +14,7 @@
 //   tools/nanochat test --gpu //backends/cuda/kernels:attention_hopper_test
 //
 // The target states `archs = ["sm_90a"]`, so it runs on the H100 leg only. A
-// card that does not answer for the tile fails the first check instead of
+// GPU that does not answer for the tile fails the first check instead of
 // skipping the run, because a silent skip would report a pass for a kernel that
 // never ran.
 
@@ -121,7 +121,7 @@ int main() {
   std::printf("attention_hopper: starting\n");
   std::fflush(stdout);
 
-  // The tile answers for this card and this shape with no variable set, which
+  // The tile answers for this GPU and this shape with no variable set, which
   // is the promoted default: every case below runs on the kernel and not on a
   // stand-in, and the seam must route to the same kernel (case `seam`).
   AttentionParams production;
@@ -138,7 +138,7 @@ int main() {
         "the Hopper tile answers for the production shape");
 
   // A head width of 64 is the family's and not this tile's, so the predicate
-  // must refuse it. The card answers yes for the tile, so this is the shape
+  // must refuse it. The GPU answers yes for the tile, so this is the shape
   // rule under test.
   AttentionParams narrow = production;
   narrow.head_dim = 64;

@@ -12,8 +12,8 @@ download, not an image build.
   returns the folder, so a warm start is a download and never a rebuild.
 
 Two legs run here, and section 7 of ``docs/post-training.md`` is the
-table they follow. A leg is a frozen :class:`Leg` record: a name, a card type,
-a card count, an architecture, a precision, and the flag triple the builder
+table they follow. A leg is a frozen :class:`Leg` record: a name, a GPU type,
+a GPU count, an architecture, a precision, and the flag triple the builder
 emits. ``t4`` is a T4 at ``sm_75`` and fp32, and it runs first so its artifact
 survives an H100 failure; ``h100`` is an H100 at ``sm_90`` and bf16.
 :func:`image_for` returns one image for one leg, and one leg builds one
@@ -58,9 +58,9 @@ Deploy and check it once, from a workstation or a notebook:
     modal deploy tools/modal/app.py
     modal run tools/modal/app.py::doctor
     modal run tools/modal/app.py::pipeline_demo
-    modal run tools/modal/app.py::card_job --name gemm_check
+    modal run tools/modal/app.py::gpu_job --name gemm_check
 
-``card_job`` is the one entrypoint of the four gates and benchmarks: a name
+``gpu_job`` is the one entrypoint of the four gates and benchmarks: a name
 selects the job, and the answer prints. ``pipeline_demo`` runs both legs of one
 job, the T4 leg first, and prints one document with three keys: ``legs`` (each
 leg's report summary), ``comparison`` (the cross-leg step-time ratio and the
@@ -80,9 +80,9 @@ Create the Secret once, so a publish can reach the Hub:
 
     modal secret create huggingface HF_TOKEN=hf_...
 
-The card type, the card count, and the architecture live in one record, the
+The GPU type, the GPU count, and the architecture live in one record, the
 :class:`Leg` of the leg the function deploys, because the image compiles for
-exactly one architecture. :func:`_check_cards` reads that leg, so a T4
+exactly one architecture. :func:`_check_gpus` reads that leg, so a T4
 container checks ``sm_75`` at fp32 and an H100 container checks ``sm_90`` at
 bf16 against the same job, and a mismatched deployment stops before the chain
 starts.
@@ -180,7 +180,7 @@ TOKENIZER_BIN = f"{REPO_ROOT}/bazel-bin/src/tokenizer/tok_train_main"
 #: names. The chain runs the mesh trainer, which reports one number per step.
 #: This one reports the phase split: data, forward, backward, sync, and
 #: optimizer. A step that sits far from its roofline bound is attributed with
-#: it, on the card that ran it, because the split names the phase to fix.
+#: it, on the GPU that ran it, because the split names the phase to fix.
 TRAIN_BIN = f"{REPO_ROOT}/bazel-bin/src/nanochat_cli"
 
 
@@ -190,13 +190,13 @@ def _bazel_bin(target: str) -> str:
 
 #: The Bazel label of the Muon optimizer benchmark, and its binary. The
 #: benchmark times the Polar Express GEMM shapes and one whole optimizer phase,
-#: so a card that is slow in the optimizer reports its own rate instead of
+#: so a GPU that is slow in the optimizer reports its own rate instead of
 #: hiding inside a step time. It is not a stage executable: only
 #: :func:`bench_h100` runs it.
 BENCH_TARGET = "//backends/cuda/kernels:muon_benchmark"
 BENCH_BIN = _bazel_bin(BENCH_TARGET)
 
-#: The attention benchmark and its family test. The H100 leg is the only card
+#: The attention benchmark and its family test. The H100 leg is the only GPU
 #: with tensor cores this repository can reach, so the bf16 tile of
 #: ``docs/attention.md`` Part 6 is measured and verified there: one job runs the
 #: test binary, and the other reports the rows the promotion gate reads.
@@ -212,7 +212,7 @@ ATTENTION_TEST_BIN = _bazel_bin(ATTENTION_TEST_TARGET)
 ATTENTION_HOPPER_TEST_TARGET = "//backends/cuda/kernels:attention_hopper_test"
 ATTENTION_HOPPER_TEST_BIN = _bazel_bin(ATTENTION_HOPPER_TEST_TARGET)
 
-#: The hand tensor-core GEMM and its two card jobs
+#: The hand tensor-core GEMM and its two GPU jobs
 #: (``docs/kernels.md`` Part 3 section 5). The body is bf16
 #: only, so the H100 leg is the one image that can build it: the T4 leg is
 #: fp32 and leaves the tile out. One job runs the device gate, which compares
@@ -225,7 +225,7 @@ GEMM_TEST_BIN = _bazel_bin(GEMM_TEST_TARGET)
 
 #: The pointwise family's rate report (``docs/kernels.md`` Part 4 section 1). A
 #: pointwise pass is memory bound, so its row states a byte rate and the share of
-#: the card's memory peak, beside the class the family's own rule gives it. The
+#: the GPU's memory peak, beside the class the family's own rule gives it. The
 #: recorded entry of ``docs/baselines.json`` quotes those rows.
 POINTWISE_BENCH_TARGET = "//backends/cuda/kernels:pointwise_benchmark"
 POINTWISE_BENCH_BIN = _bazel_bin(POINTWISE_BENCH_TARGET)
@@ -369,17 +369,17 @@ def _capability(arch: str) -> str:
 
 
 def gpu_request(kind: str, count: int) -> str:
-    """The Modal ``gpu=`` value: a type alone for one card, else type:count."""
+    """The Modal ``gpu=`` value: a type alone for one GPU, else type:count."""
     return kind if int(count) == 1 else f"{kind}:{int(count)}"
 
 
 @dataclass(frozen=True)
 class Leg:
-    """One leg of the two-leg run: one card, one architecture, one precision.
+    """One leg of the two-leg run: one GPU, one architecture, one precision.
 
     The record is frozen and it is the one home of the triple that used to be
-    three module globals. ``card``, ``count``, and ``arch`` are a pair with the
-    image, because the image compiles for exactly one architecture, and
+    three module globals. ``gpu_type``, ``count``, and ``arch`` are a pair with
+    the image, because the image compiles for exactly one architecture, and
     ``precision`` is the build precision the image sets in the environment, so
     the report's ``host.precision`` and ``host.arch`` are the facts of the
     library that ran (``docs/post-training.md`` P6 and section 7).
@@ -393,7 +393,7 @@ class Leg:
     """
 
     name: str
-    card: str
+    gpu_type: str
     count: int
     arch: str
     precision: str
@@ -407,27 +407,27 @@ class Leg:
     @property
     def gpu(self) -> str:
         """The Modal ``gpu=`` value of the leg."""
-        return gpu_request(self.card, self.count)
+        return gpu_request(self.gpu_type, self.count)
 
     @property
     def device(self) -> str:
-        """The roofline device name of the leg's card, such as ``h100``.
+        """The roofline device name of the leg's GPU, such as ``h100``.
 
-        The device limit table is keyed by the card in lower case
+        The device limit table is keyed by the GPU in lower case
         (``backends/cuda/caps.json``), so ``T4`` reads ``t4`` and ``H100``
         reads ``h100``.
         """
-        return self.card.lower()
+        return self.gpu_type.lower()
 
 
 #: The two legs of section 7, in the order the entry point runs them. The T4
 #: leg is first, so its artifact survives an H100 failure and a reviewer reads
-#: the cheap leg while the expensive one runs. Both legs run one card, link the
+#: the cheap leg while the expensive one runs. Both legs run one GPU, link the
 #: native ring, and add no simulator define and no fp8 build.
-T4 = Leg(name="t4", card="T4", count=1, arch="sm_75", precision="fp32",
+T4 = Leg(name="t4", gpu_type="T4", count=1, arch="sm_75", precision="fp32",
          build=("--config=cuda", "--define=precision=fp32",
                 "--@rules_cuda//cuda:archs=sm_75"))
-H100 = Leg(name="h100", card="H100", count=1, arch="sm_90", precision="bf16",
+H100 = Leg(name="h100", gpu_type="H100", count=1, arch="sm_90", precision="bf16",
            build=("--config=cuda", "--define=precision=bf16",
                   "--@rules_cuda//cuda:archs=sm_90"))
 
@@ -437,13 +437,13 @@ H100 = Leg(name="h100", card="H100", count=1, arch="sm_90", precision="bf16",
 #: library that ran, so its image is its own. It is not a leg of the
 #: post-training chain: nothing in ``notebooks/target.py`` deploys it, and it
 #: stays out of :data:`LEG_ORDER` so the two-leg run is unchanged.
-H100_FP8 = Leg(name="h100-fp8", card="H100", count=1, arch="sm_90",
+H100_FP8 = Leg(name="h100-fp8", gpu_type="H100", count=1, arch="sm_90",
                precision="fp8",
                build=("--config=cuda", "--define=precision=fp8",
                       "--@rules_cuda//cuda:archs=sm_90"))
 
 #: The legs by name, and the two the chain runs in order. A leg outside
-#: :data:`LEG_ORDER` is an image one card job names, so a run never picks it up.
+#: :data:`LEG_ORDER` is an image one GPU job names, so a run never picks it up.
 LEGS = {T4.name: T4, H100.name: H100, H100_FP8.name: H100_FP8}
 LEG_ORDER = (T4, H100)
 
@@ -461,7 +461,7 @@ def selected_legs(name: str) -> tuple:
     """The legs a run asks for: ``both``, ``t4``, or ``h100``.
 
     A name the table does not hold is a ValueError that lists the answers, so a
-    typo costs one line here and not a container. One card is the answer when a
+    typo costs one line here and not a container. One GPU is the answer when a
     reader wants one number and gate G2 has nothing to compare (section 8).
     """
     wanted = str(name or "both").strip().lower()
@@ -553,19 +553,19 @@ def _function(**kwargs):
     return decorate
 
 
-def _job(leg: Leg, timeout: int, *, image=None, cards: bool = True,
+def _job(leg: Leg, timeout: int, *, image=None, needs_gpu: bool = True,
          volumes: Mapping | None = None, secrets: bool = False):
     """The ``_function`` keywords of one job on one leg.
 
-    The keywords hold the card, the CPU budget, the timeout, and the
-    one-container limit. A job therefore cannot deploy on another card.
-    ``cards`` False is a job with no device: a build warms a cache, and a
+    The keywords hold the GPU, the CPU budget, the timeout, and the
+    one-container limit. A job therefore cannot deploy on another GPU.
+    ``needs_gpu`` False is a job with no device: a build warms a cache, and a
     corpus download compiles nothing.
     """
     keywords = {"image": image_for(leg) if image is None else image,
                 "cpu": CPU_CORES, "timeout": int(timeout),
                 "max_containers": 1}
-    if cards:
+    if needs_gpu:
         keywords["gpu"] = leg.gpu
     if volumes:
         keywords["volumes"] = dict(volumes)
@@ -733,7 +733,7 @@ APT_PACKAGES = ("build-essential", "curl", "git")
 #: The profiler package of the two profile images. It sits beside
 #: :data:`APT_PACKAGES` and below the tree, because a layer above the tree copy
 #: is rebuilt by every source change: one file cost 215 and 63 seconds of apt on
-#: 2026-11-10, for a profiler that a card job never runs.
+#: 2026-11-10, for a profiler that a GPU job never runs.
 NSYS_PACKAGE = "nsight-systems-2023.4.4"
 
 
@@ -762,7 +762,7 @@ def _toolkit_image(leg: Leg, profile: bool = False):
 
     ``profile`` adds Nsight Systems here, below the tree, and not above it. The
     order is the cost: a layer above the tree copy is rebuilt by every source
-    change, and the profiler is a 335 MB apt install that a card job never uses.
+    change, and the profiler is a 335 MB apt install that a GPU job never uses.
     """
     image = (
         modal.Image.from_registry(
@@ -820,7 +820,7 @@ _IMAGES: dict = {}
 def image_for(leg: Leg):
     """The image of one leg: the one home of its build and its environment.
 
-    A caller never names the card, the architecture, or the precision here:
+    A caller never names the GPU, the architecture, or the precision here:
     the leg holds all three (section 7). A second precision in one image would
     need a second build of the same library, and the environment would name one
     of the two, so one image belongs to one leg.
@@ -892,7 +892,7 @@ def worker_env(source, environ=None) -> dict:
 
 
 def _device_capability() -> str:
-    """The compute capability of the card, such as ``7.5``."""
+    """The compute capability of the GPU, such as ``7.5``."""
     result = subprocess.run(
         ["nvidia-smi", "--query-gpu=compute_cap", "--format=csv,noheader"],
         capture_output=True, text=True, check=True)
@@ -900,17 +900,17 @@ def _device_capability() -> str:
 
 
 def _device_count() -> int:
-    """The number of cards the container sees."""
+    """The number of GPUs the container sees."""
     result = subprocess.run(
         ["nvidia-smi", "--query-gpu=index", "--format=csv,noheader"],
         capture_output=True, text=True, check=True)
     return len([line for line in result.stdout.splitlines() if line.strip()])
 
 
-def _check_cards(leg: Leg, job_json: str) -> None:
+def _check_gpus(leg: Leg, job_json: str) -> None:
     """Stop unless the container matches the leg and the job.
 
-    The leg names one card type, one card count, and one architecture, and the
+    The leg names one GPU type, one GPU count, and one architecture, and the
     image compiled for exactly that architecture, so a T4 container checks
     ``sm_75`` at fp32 and an H100 container checks ``sm_90`` at bf16 against
     the same job, and a mismatched deployment stops before the chain starts
@@ -926,19 +926,19 @@ def _check_cards(leg: Leg, job_json: str) -> None:
     if actual != expected:
         raise RuntimeError(
             f"the {leg.name} image is built for {leg.arch} ({expected}), but "
-            f"the card reports {actual}; deploy an image for that "
+            f"the GPU reports {actual}; deploy an image for that "
             f"architecture")
     count = _device_count()
     if count != leg.count:
         raise RuntimeError(
-            f"the {leg.name} function asks for {leg.count} card(s), but the "
+            f"the {leg.name} function asks for {leg.count} GPU(s), but the "
             f"container has {count}; deploy the leg with its own count")
     mesh = json.loads(job_json).get("mesh") or {}
     replicas = int(mesh.get("count", count))
     if replicas != count:
         raise RuntimeError(
             f"the job asks for {replicas} replicas, but the container has "
-            f"{count} card(s); run the chain at world_size {leg.count}")
+            f"{count} GPU(s); run the chain at world_size {leg.count}")
 
 
 def _commit_loop(volume, stop: threading.Event, seconds: float) -> None:
@@ -1148,7 +1148,7 @@ def _publish(job_json: str, run_dir: Path, publish_json: str,
 def doctor() -> str:
     """Report the device, the architecture, and the sandbox of the worker.
 
-    The timeout matches a card job, because the container builds its leg before
+    The timeout matches a GPU job, because the container builds its leg before
     this body runs, and a cold cache makes that build the long part.
     """
     result = subprocess.run(["tools/nanochat", "doctor"],
@@ -1158,24 +1158,24 @@ def doctor() -> str:
 
 #: The longest a warm build may take. A cold cache compiles every target of one
 #: leg in a container with four cores, and the first run of a leg pays it. The
-#: bound is generous because the call is one-off, and a card is not needed to
+#: bound is generous because the call is one-off, and a GPU is not needed to
 #: compile: ``nvcc`` crosses the architecture on any host.
 WARM_TIMEOUT_SECONDS = 60 * 60
 
 
-@_job(T4, WARM_TIMEOUT_SECONDS, cards=False)
+@_job(T4, WARM_TIMEOUT_SECONDS, needs_gpu=False)
 def warm_t4() -> str:
     """Build the T4 leg into the cache Volume and return the cache path."""
     return os.environ.get("NANOCHAT_BAZEL_CACHE", "")
 
 
-@_job(H100, WARM_TIMEOUT_SECONDS, cards=False)
+@_job(H100, WARM_TIMEOUT_SECONDS, needs_gpu=False)
 def warm_h100() -> str:
     """Build the H100 leg into the cache Volume and return the cache path."""
     return os.environ.get("NANOCHAT_BAZEL_CACHE", "")
 
 
-@_job(H100_FP8, WARM_TIMEOUT_SECONDS, cards=False)
+@_job(H100_FP8, WARM_TIMEOUT_SECONDS, needs_gpu=False)
 def warm_h100_fp8() -> str:
     """Build the fp8 leg into the cache Volume and return the cache path."""
     return os.environ.get("NANOCHAT_BAZEL_CACHE", "")
@@ -1191,7 +1191,7 @@ def _train_on(leg: Leg, job_json: str, run_id: str, publish_json: str = "",
 
     ``train`` and ``train_h100`` are thin faces of this function, so the two
     legs cannot drift: the only difference between them is the :class:`Leg`
-    they pass, which selects the image, the card, the precision, and the
+    they pass, which selects the image, the GPU, the precision, and the
     architecture of the deployment (section 7).
 
     ``max_containers=1`` keeps one job at a time, which matches the local GPU
@@ -1215,7 +1215,7 @@ def _train_on(leg: Leg, job_json: str, run_id: str, publish_json: str = "",
     job = _warm_start(json.loads(job_json), stage_json,
                       token=os.environ.get("HF_TOKEN"))
     job_json = json.dumps(job, sort_keys=True)
-    _check_cards(leg, job_json)
+    _check_gpus(leg, job_json)
     run_dir, job_path = _freeze_job(job, run_id)
 
     with _committed(runs):
@@ -1306,7 +1306,7 @@ def check_attention_h100() -> str:
 
     The image built the test binary from the same source and the same flags as
     the library, so this is the bf16 tensor-core tile of ``docs/attention.md``
-    Part 6 measured against the host reference on the card the tile targets. The
+    Part 6 measured against the host reference on the GPU the tile targets. The
     test takes the sandbox profile ``t1-gpu``; the image sets
     ``NANOCHAT_SANDBOX_BACKEND=none``, so the profile is a marker and the binary
     runs in place.
@@ -1326,7 +1326,7 @@ def check_attention_hopper_h100() -> str:
 
     The test compares the tile with the host reference of the family over the
     four masks, both query layouts, the tail block, and the grouped-query heads,
-    so a card that answers yes runs every case and one that answers no fails the
+    so a GPU that answers yes runs every case and one that answers no fails the
     first check instead of reporting a pass.
     """
     return prototype_probe(ATTENTION_HOPPER_TEST_TARGET, ATTENTION_HOPPER_TEST_BIN)
@@ -1355,7 +1355,7 @@ def check_gemm_h100() -> str:
 
     The image built the test from the same source and the same flags as the
     libraries, so this measures the warpgroup body of ``backends/cuda/gemm/``
-    against cuBLAS on the card it targets: the cases of ``docs/kernels.md``
+    against cuBLAS on the GPU it targets: the cases of ``docs/kernels.md``
     section 10.5. A T4 image would refuse the run, because the body is compiled
     only in a bf16 build.
     """
@@ -1384,7 +1384,7 @@ def bench_gemm_h100(argv_json: str = "[]") -> str:
 def bench_pointwise_h100(argv_json: str = "[]") -> str:
     """Time the pointwise family at the model's own counts on the H100 leg.
 
-    Every row states its milliseconds, its byte rate, its share of the card's
+    Every row states its milliseconds, its byte rate, its share of the GPU's
     declared memory peak, and the class of ``pointwise_class.h``, which is the
     rule that refuses a pass too small to pay for its own dispatch.
     ``argv_json`` is a JSON list of the benchmark's own arguments, such as
@@ -1399,7 +1399,7 @@ def bench_rms_norm_h100(argv_json: str = "[]") -> str:
     """Time the row normalisation family on the H100 leg.
 
     One row per shape, and each row states its byte rate and its share of the
-    card's memory peak, because the family sits below the ridge point.
+    GPU's memory peak, because the family sits below the ridge point.
     """
     return _run_in_image(["tools/nanochat", "bench", "--", RMS_NORM_BENCH_BIN],
                          argv_json, ("rms_norm:",))
@@ -1423,7 +1423,7 @@ def bench_decode_h100(argv_json: str = "[]") -> str:
 def sanitize_decode_h100(argv_json: str = "[]") -> str:
     """Run the batch-1 decode prototype under the memory checker.
 
-    Its graph path faults on this card, and a CUDA error is sticky: the call that
+    Its graph path faults on this GPU, and a CUDA error is sticky: the call that
     answers with one is not the call that caused it. The checker names the
     instruction and the address instead, which is the only evidence that
     distinguishes a bad pointer from a bad bound. `--tool memcheck` is
@@ -1591,7 +1591,7 @@ def base_shape(job) -> tuple:
 def roofline_argv(leg: Leg, job: Mapping) -> list:
     """The ``tools/nanochat roofline`` command gate G3 runs.
 
-    The device is the leg's card and the precision is the leg's precision, so
+    The device is the leg's GPU and the precision is the leg's precision, so
     the prediction is the bound of the hardware that ran: ``--device h100
     --precision bf16`` for the H100 leg (section 8). The model flags come from
     ``nanochat_cpp.api.model_flags``, the one Python home of the model flag
@@ -1672,13 +1672,13 @@ def _pipeline_on(leg: Leg, job_json: str, run_id: str, stage_json: str = "",
 
     ``pipeline`` and ``pipeline_h100`` are thin faces of this function, so the
     two legs cannot drift: the :class:`Leg` they pass selects the image, the
-    card, the precision, the architecture, and the roofline device (section 7).
+    GPU, the precision, the architecture, and the roofline device (section 7).
 
     One job file runs the stages of ``docs/post-training.md`` section 1, and
     the container entry is the one design decision D10 names:
     ``tools/nanochat client --profile train -- python -m
     nanochat_cpp.pipeline <job.json>``. The function mirrors ``train``:
-    ``max_containers=1`` keeps one chain at a time, ``_check_cards`` stops a
+    ``max_containers=1`` keeps one chain at a time, ``_check_gpus`` stops a
     container that does not match the leg, the commit keeper makes the run
     directory visible to a poll, and ``worker.log`` holds the chain's output.
 
@@ -1710,7 +1710,7 @@ def _pipeline_on(leg: Leg, job_json: str, run_id: str, stage_json: str = "",
               "starts each stage from the one before it", file=sys.stderr)
     job = json.loads(job_json)
     job["out_root"] = str(Path(REMOTE_ROOT) / str(run_id))
-    _check_cards(leg, json.dumps(job, sort_keys=True))
+    _check_gpus(leg, json.dumps(job, sort_keys=True))
     run_dir, job_path = _freeze_job(job, run_id)
 
     with _committed(runs):
@@ -1878,7 +1878,7 @@ def process_tail(result, lines: int = 5) -> str:
     return " | ".join(kept)
 
 
-@_job(H100, TIMEOUT_SECONDS, cards=False, volumes=RUN_VOLUMES, secrets=True)
+@_job(H100, TIMEOUT_SECONDS, needs_gpu=False, volumes=RUN_VOLUMES, secrets=True)
 def corpus(job_json: str, urls_json: str, name: str = "h100",
            vocab_size: int = 0, max_chars: int = TOKENIZER_CHARS) -> str:
     """Download a parquet corpus to the Volume and train its tokenizer.
@@ -1989,7 +1989,7 @@ def step_split(job_json: str, corpus_json: str, steps: int = 6) -> str:
 
     The chain reports one number per step, so a step far from its roofline bound
     cannot be attributed from the chain's report. This function runs the phase
-    timer on the same card, at the same shape and batch, and returns the lines.
+    timer on the same GPU, at the same shape and batch, and returns the lines.
     It reads the corpus the ``corpus`` function left on the Volume, so it costs
     one container start and a few seconds of training.
     """
@@ -2210,7 +2210,7 @@ def profile_gemm_h100(argv_json: str = "[]") -> str:
     The binary is the one the gates read, so the sums belong to the body the seam
     serves. ``--row`` selects one row of the benchmark's set:
 
-        modal run tools/modal/app.py::card_job --name gemm_profile \\
+        modal run tools/modal/app.py::gpu_job --name gemm_profile \\
             --argv '["--rows","production","--row","linear:wgrad:kv",
             "--arms","wgmma","--rounds","3"]'
 
@@ -2246,7 +2246,7 @@ def profile_h100(job_json: str, run_id: str, steps: int = 20,
     job = json.loads(job_json)
     job["out_root"] = str(Path(REMOTE_ROOT) / str(run_id))
     job["base_steps"] = int(steps)
-    _check_cards(H100, json.dumps(job, sort_keys=True))
+    _check_gpus(H100, json.dumps(job, sort_keys=True))
     run_dir, job_path = _freeze_job(job, run_id)
     trace_dir = run_dir / PROFILE_DIRNAME
     trace_dir.mkdir(parents=True, exist_ok=True)
@@ -2476,7 +2476,7 @@ def _trace_on(leg: Leg, stage: str, job_json: str, run_id: str,
         raise ValueError(f"unknown stage {stage!r}")
     source = package_source()
     job = json.loads(job_json)
-    _check_cards(leg, json.dumps(job, sort_keys=True))
+    _check_gpus(leg, json.dumps(job, sort_keys=True))
     run_dir, job_path, driver_path = _pgo_paths(job, run_id)
     trace_dir = run_dir / PROFILE_DIRNAME
     trace_dir.mkdir(parents=True, exist_ok=True)
@@ -2527,7 +2527,7 @@ def _measure_on(leg: Leg, stage: str, job_json: str, run_id: str,
         raise ValueError(f"unknown stage {stage!r}")
     source = package_source()
     base_job = json.loads(job_json)
-    _check_cards(leg, json.dumps(base_job, sort_keys=True))
+    _check_gpus(leg, json.dumps(base_job, sort_keys=True))
     env = worker_env(source)
     run_dir = Path(REMOTE_ROOT) / str(run_id)
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -2673,7 +2673,7 @@ def leg_summary(leg: Leg, answer=None, error: str = "") -> dict:
     metadata = dict(rl.get("metadata") or {})
     summary = {
         "leg": leg.name,
-        "card": leg.card,
+        "gpu": leg.gpu_type,
         "arch": leg.arch,
         "precision": leg.precision,
         "run_dir": str(answer.get("run_dir") or ""),
@@ -2774,7 +2774,7 @@ def gate_step_ratio(t4_report, h100_report,
 
     A smoke check, not a throughput claim: both legs are bound by the host
     program, so the gate catches a large regression and a broken device path
-    and it does not measure the card (section 8). The two functions took the
+    and it does not measure the GPU (section 8). The two functions took the
     same ``cpu=`` value, so the host budget of the two numbers is the same. A
     leg that reports no base step time fails the gate with a reason, so a chain
     that recorded no rates is not a pass.
@@ -2907,7 +2907,7 @@ def run_legs(job_json: str, run_id: str, runner=None, legs=LEG_ORDER) -> dict:
     on the ``nanochat-runs`` Volume. A leg that raises answers with ``error``
     and the other leg still runs, so one container's failure is a line in the
     document and not a lost run. ``legs`` selects which legs to start, so a
-    throughput run on one card starts one container.
+    throughput run on one GPU starts one container.
     """
     runner = run_leg if runner is None else runner
     answers = {}
@@ -2975,17 +2975,17 @@ def _print_answer(answer_json: str, what: str) -> None:
         raise SystemExit(1)
 
 
-#: One thing the card entrypoint can run: the Modal Function, the message a
+#: One thing the GPU entrypoint can run: the Modal Function, the message a
 #: failure prints, and whether the job reports a JSON document of its own
 #: arguments.
 @dataclass(frozen=True)
-class CardJob:
+class GpuJob:
     job: object
     what: str
     takes_argv: bool = False
 
 
-#: The card jobs, by the name a command spells. A name is `<family>_<kind>`:
+#: The GPU jobs, by the name a command spells. A name is `<family>_<kind>`:
 #:   `_check`  a test target that compares against a reference;
 #:   `_bench`  a rate report that states a `nanochat.bench.v3` document and
 #:             takes `--argv`;
@@ -2994,37 +2994,37 @@ class CardJob:
 #: own test against its reference, and the rate report whose rows a promotion
 #: gate reads. One job carries every row set of its family, which is why
 #: `wgmma_bench` takes `--rows`: `--rows all`, its default, is the whole probe.
-CARD_JOBS = {
-    "attention_check": CardJob(check_attention_h100, "the attention test"),
-    "attention_bench": CardJob(bench_attention_h100, "the attention benchmark",
+GPU_JOBS = {
+    "attention_check": GpuJob(check_attention_h100, "the attention test"),
+    "attention_bench": GpuJob(bench_attention_h100, "the attention benchmark",
                                takes_argv=True),
-    "attention_hopper_check": CardJob(check_attention_hopper_h100,
+    "attention_hopper_check": GpuJob(check_attention_hopper_h100,
                                       "the Hopper attention tile's device gate"),
-    "gemm_check": CardJob(check_gemm_h100, "the GEMM device gate"),
-    "gemm_bench": CardJob(bench_gemm_h100, "the GEMM benchmark",
+    "gemm_check": GpuJob(check_gemm_h100, "the GEMM device gate"),
+    "gemm_bench": GpuJob(bench_gemm_h100, "the GEMM benchmark",
                           takes_argv=True),
-    "gemm_profile": CardJob(profile_gemm_h100,
+    "gemm_profile": GpuJob(profile_gemm_h100,
                             "the hand GEMM kernel-time profile",
                             takes_argv=True),
-    "muon_bench": CardJob(bench_h100,
+    "muon_bench": GpuJob(bench_h100,
                           "the Muon optimizer stage and dispatch rows",
                           takes_argv=True),
-    "pointwise_bench": CardJob(bench_pointwise_h100,
+    "pointwise_bench": GpuJob(bench_pointwise_h100,
                                "the pointwise family's byte rate and class",
                                takes_argv=True),
-    "rms_norm_bench": CardJob(bench_rms_norm_h100,
+    "rms_norm_bench": GpuJob(bench_rms_norm_h100,
                               "the row normalisation family", takes_argv=True),
-    "grad_norm_bench": CardJob(bench_grad_norm_h100,
+    "grad_norm_bench": GpuJob(bench_grad_norm_h100,
                                "the global gradient-norm clip",
                                takes_argv=True),
-    "qk_prep_bench": CardJob(bench_qk_prep_h100,
+    "qk_prep_bench": GpuJob(bench_qk_prep_h100,
                              "the three QkPrep arms", takes_argv=True),
-    "decode_bench": CardJob(bench_decode_h100,
+    "decode_bench": GpuJob(bench_decode_h100,
                             "the two batch-1 decode paths", takes_argv=True),
-    "decode_sanitize": CardJob(sanitize_decode_h100,
+    "decode_sanitize": GpuJob(sanitize_decode_h100,
                                "the decode prototype under the memory checker",
                                takes_argv=True),
-    "wgmma_bench": CardJob(
+    "wgmma_bench": GpuJob(
         bench_wgmma_h100,
         "the WGMMA probe: the Part 3 ceiling rows, the Part 8 H1 rows, and the "
         "H2 flash rows, from one binary and one job",
@@ -3033,12 +3033,12 @@ CARD_JOBS = {
 
 
 @app.local_entrypoint()
-def card_job(name: str = "", argv: str = "[]") -> None:
-    """Run one card job on its leg and print its answer.
+def gpu_job(name: str = "", argv: str = "[]") -> None:
+    """Run one GPU job on its leg and print its answer.
 
-        modal run tools/modal/app.py::card_job
-        modal run tools/modal/app.py::card_job --name gemm_check
-        modal run tools/modal/app.py::card_job --name gemm_bench \\
+        modal run tools/modal/app.py::gpu_job
+        modal run tools/modal/app.py::gpu_job --name gemm_check
+        modal run tools/modal/app.py::gpu_job --name gemm_bench \\
             --argv '["--rows","production","--json"]'
 
     One entrypoint serves the gates and benchmarks, because the wrapper is the
@@ -3047,16 +3047,16 @@ def card_job(name: str = "", argv: str = "[]") -> None:
     neither. ``argv`` is a JSON list of the job's own arguments, for the jobs
     that report a document, and a name the table does not hold is refused with
     the list. Every job runs the bf16 image of the H100 leg. The ``h100-fp8``
-    leg holds a warm function and no card job, because the arm the fp8 job
+    leg holds a warm function and no GPU job, because the arm the fp8 job
     measured left the tree (``docs/post-training.md`` section 4.2).
     """
     if not name:
-        print("card jobs: " + ", ".join(CARD_JOBS))
+        print("GPU jobs: " + ", ".join(GPU_JOBS))
         return
-    entry = CARD_JOBS.get(name)
+    entry = GPU_JOBS.get(name)
     if entry is None:
-        print(f"modal: unknown card job {name!r}; the jobs are "
-              + ", ".join(CARD_JOBS), file=sys.stderr)
+        print(f"modal: unknown GPU job {name!r}; the jobs are "
+              + ", ".join(GPU_JOBS), file=sys.stderr)
         raise SystemExit(2)
     if entry.takes_argv:
         _print_answer(entry.job.remote(argv), entry.what)
@@ -3078,8 +3078,8 @@ def warm_cache(legs: str = "both") -> None:
     A container compiles its leg against the cache Volume, and a cold cache
     compiles every target of that leg. The first run of a leg therefore pays
     minutes, and every later run pays seconds. This entry point pays that cost
-    once, in a function with an hour to spend, so a card job is never the first
-    thing to meet a cold cache. A card is not needed: ``nvcc`` crosses the
+    once, in a function with an hour to spend, so a GPU job is never the first
+    thing to meet a cold cache. A GPU is not needed: ``nvcc`` crosses the
     architecture on any host.
     """
     for leg in selected_legs(legs):
@@ -3198,7 +3198,7 @@ def pipeline_demo(job: str = "", run_id: str = DEMO_RUN_ID,
         modal run tools/modal/app.py::pipeline_demo --profile big --batch 16 \\
             --legs h100 --corpus-urls "https://.../shard_00000.parquet"
 
-    A run on a card states a batch that clears the pointwise floor of
+    A run on a GPU states a batch that clears the pointwise floor of
     ``include/nanochat/pointwise_class.h``: ``rows * hidden`` of 2.51 million. The
     ``h100`` profile therefore needs batch 20 at its 256-token sequence, and the
     ``big`` profile clears it at batch 16.
@@ -3209,7 +3209,7 @@ def pipeline_demo(job: str = "", run_id: str = DEMO_RUN_ID,
     ``job`` names a job file on this host; without one, the demo job runs.
     ``profile`` and ``batch`` override that job's shape and its base batch, so
     the throughput shape of the H100 leg runs without writing a file.
-    ``legs`` chooses the cards: ``both`` (the default), ``t4``, or ``h100``. A
+    ``legs`` chooses the GPUs: ``both`` (the default), ``t4``, or ``h100``. A
     single-leg request starts one container and leaves gate G2 out, because G2
     compares the two legs (section 8).
     ``corpus_urls`` is a comma-separated list of parquet URLs: it calls
@@ -3222,7 +3222,7 @@ def pipeline_demo(job: str = "", run_id: str = DEMO_RUN_ID,
     JSON list of the benchmark's own flags, such as
     ``["--profile", "big", "--muon"]``, and :func:`bench_h100` times it on the
     H100 leg. The rows it prints are the optimizer's own rates, so a step that
-    is slow in the optimizer is attributed on the card that ran it.
+    is slow in the optimizer is attributed on the GPU that ran it.
 
     ``split_job`` switches to the phase split and returns it: the single-device
     trainer runs ``split_steps`` steps of that job on the H100 and the answer

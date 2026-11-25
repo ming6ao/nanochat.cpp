@@ -1,7 +1,7 @@
 // The device gate of the warpgroup mainloop.
 //
 // `gemm_wgmma_emu_test` checks the warpgroup body against a host reference off
-// device. This one checks it against cuBLAS on a card, over the same contract:
+// device. This one checks it against cuBLAS on a GPU, over the same contract:
 // the four operand layouts, a ragged shape with a k tail, a batch above one,
 // and the alpha and beta terms.
 //
@@ -252,7 +252,7 @@ int main() {
               caps.device_name, caps.compute_major, caps.compute_minor);
 
   // The hand warpgroup tile, over its three instantiations and both stores.
-  // The body is compiled for `sm_90a` only, so a card below it reports the skip
+  // The body is compiled for `sm_90a` only, so a GPU below it reports the skip
   // instead of failing a case it cannot hold.
   if (caps.compute_major == 9 && caps.compute_minor == 0) {
     const Case kWgmma[] = {
@@ -334,7 +334,7 @@ int main() {
                 WgmmaRefusalName(WgmmaRefusal::kNone));
   } else {
     std::printf(
-        "gemm gpu test: the card is %d.%d, so the wgmma arm is skipped; it "
+        "gemm gpu test: the GPU is %d.%d, so the wgmma arm is skipped; it "
         "needs 9.0\n",
         caps.compute_major, caps.compute_minor);
   }

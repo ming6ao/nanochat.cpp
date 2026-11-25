@@ -21,7 +21,7 @@
 //   1. The operands are filled on the device, so a two GiB row costs no host
 //      copy and no host memory.
 //   2. One workspace serves every row, sized from the largest row that runs.
-//   3. A row that needs more than the card's budget is reported as skipped,
+//   3. A row that needs more than the GPU's budget is reported as skipped,
 //      with its byte count and the reason.
 //   4. The second-level cache is flushed before every timed call, so no row
 //      reads what the previous iteration left warm. The classifier operands are
@@ -43,7 +43,7 @@
 //
 // **The check.** A small row compares every element on the host. A big row
 // reduces the squared norm of the difference and of the reference on the
-// device, because a full copy of a four GiB result fits neither the card's
+// device, because a full copy of a four GiB result fits neither the GPU's
 // budget nor the host's. Both paths answer the same predicate,
 // `CandidateMatches`.
 //
@@ -568,7 +568,7 @@ int main(int argc, char** argv) {
       options.rows = argv[++i];
     } else if ((arg == "--paths" || arg == "--arms") && i + 1 < argc) {
       // The one spelling of the path list. A run measures the paths it names,
-      // in one session, so a fraction has a denominator from the same card.
+      // in one session, so a fraction has a denominator from the same GPU.
       options.arms = argv[++i];
     } else if (arg == "--auto-iters") {
       // Accepted and ignored: the count follows the work for every row.
@@ -595,7 +595,7 @@ int main(int argc, char** argv) {
   const bool run_all = names_arm("all");
   const bool run_cublas = run_all || names_arm("cublas");
   // The warpgroup body is measured against cuBLAS as its baseline, and its own
-  // judge decides each row before any card time is spent on it.
+  // judge decides each row before any GPU time is spent on it.
   const bool run_wgmma = run_all || names_arm("wgmma");
   // The seam arm is separate from `all`, because it measures the shipped path
   // and not one kernel: a seam report must not be mistaken for an arm's.
@@ -611,12 +611,12 @@ int main(int argc, char** argv) {
     return 1;
   }
   // The warpgroup arm needs a compute capability 9.0 part, because the cubin is
-  // `sm_90a`. A measurement on another card states that instead of timing the
+  // `sm_90a`. A measurement on another GPU states that instead of timing the
   // fallback under the arm's name.
   const bool is_hopper = caps.compute_major == 9 && caps.compute_minor == 0;
   if (run_wgmma && !is_hopper) {
     std::fprintf(stderr,
-                 "gemm benchmark: the card is %d.%d, so the wgmma arm is not "
+                 "gemm benchmark: the GPU is %d.%d, so the wgmma arm is not "
                  "measured; it needs 9.0\n",
                  caps.compute_major, caps.compute_minor);
   }
@@ -904,7 +904,7 @@ int main(int argc, char** argv) {
     }
 
     // The hand warpgroup tile. The judge states the eight conditions, so a row
-    // it refuses costs no card time: the row prints the refusal and the sweep
+    // it refuses costs no GPU time: the row prints the refusal and the sweep
     // continues. A row it serves is timed and checked against cuBLAS, because a
     // fast wrong answer must not be reported.
     if (measure_wgmma) {
@@ -937,7 +937,7 @@ int main(int argc, char** argv) {
 
     // The shipped seam over one row: the warpgroup body for a call of its
     // class and cuBLAS for every other call. The check compares it with the
-    // reference like any other arm, so the shipped answer is gated on a card.
+    // reference like any other arm, so the shipped answer is gated on a GPU.
     if (run_seam) {
       reset_c();
       const Timing timing = measure("seam");

@@ -146,7 +146,7 @@ int main(int argc, char** argv) {
 
   BenchReport report;
   // The rows state their byte rate, so the report states the memory peak of the
-  // card it runs on. The one call also states the arithmetic peak, which this
+  // GPU it runs on. The one call also states the arithmetic peak, which this
   // family does not reach.
   report.UseDevicePeak(BenchDeviceName());
 

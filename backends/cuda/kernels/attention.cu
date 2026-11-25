@@ -971,8 +971,8 @@ void AttentionForward(const AttentionParams& params, const ComputeType* q,
   }
   const int kv_len = params.kv_len > 0 ? params.kv_len : params.seq;
   if (kv_len <= 0) return;
-  // The forward arm. A shipped run takes the Hopper tile where the card and the
-  // shape take it and the batched decomposition everywhere else, so one card's
+  // The forward arm. A shipped run takes the Hopper tile where the GPU and the
+  // shape take it and the batched decomposition everywhere else, so one GPU's
   // forward is one fused tile and one fallback. `kCublas` names the baseline,
   // which is that same decomposition.
   const AttentionArm arm = NamedAttentionArm();

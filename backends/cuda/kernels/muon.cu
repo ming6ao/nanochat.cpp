@@ -104,10 +104,10 @@ __global__ void MuonMomentumKernel(long long total, float momentum,
 //
 // Every whole-matrix statistic is reduced by many blocks per matrix, not by
 // one. A group is a handful of matrices, so one block per matrix leaves almost
-// the whole card idle: the eight matrices of the 2048x512 group were reduced by
+// the whole GPU idle: the eight matrices of the 2048x512 group were reduced by
 // eight blocks, and each of them walked a megaelement alone. The stage is
 // therefore one blocked partial pass, one short finish, and one full-grid
-// scale, which is the same arithmetic at the bandwidth the card has.
+// scale, which is the same arithmetic at the bandwidth the GPU has.
 
 // Partials of one matrix, one per block of the `blockIdx.x` dimension of the
 // launch, so a matrix is reduced by `gridDim.x` blocks at once. The partials
@@ -358,7 +358,7 @@ __global__ void MuonApplyKernel(long long total, float lr, float weight_decay,
 // Every element-wise kernel of this family gives one parameter to one thread
 // and caps its grid at 512 blocks, so a warp loads 64 bytes and at most 131,072
 // threads cover a 2.6 GB state. Each thread now takes one aligned 16-byte
-// vector, and the vector grids carry a cap that fits a modern card. The
+// vector, and the vector grids carry a cap that fits a modern GPU. The
 // arithmetic per element does not change, so the results are bit identical.
 
 // Nesterov-accelerated gradient or the plain first moment. The gradient and the

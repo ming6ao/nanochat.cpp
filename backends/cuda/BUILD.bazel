@@ -163,8 +163,8 @@ cc_library(
 # `.cu` compiles. Nothing calls the binary: the build is the check.
 #
 # `tools/nanochat test --profile <name>` builds it with the architecture and the
-# precision of the card the run answers as, so the Hopper instantiation is
-# compiled on a host with no card.
+# precision of the GPU the run answers as, so the Hopper instantiation is
+# compiled on a host with no GPU.
 cc_binary(
     name = "device_compile",
     srcs = ["device_compile.cc"],

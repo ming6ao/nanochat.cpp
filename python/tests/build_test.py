@@ -272,7 +272,7 @@ class BuildCommandTest(unittest.TestCase):
 
         Row 1 of ``docs/post-training.md`` adds the ``hopper`` name for
         a hand run only; the H100 leg of the Modal app keeps the triple of
-        section 7, so a card build and its report name the same three flags. A
+        section 7, so a GPU build and its report name the same three flags. A
         helper that started emitting a named config would inherit whatever that
         stanza sets, which is how the simulator config got into a hardware run
         once already (section 3, trap 1).
@@ -485,7 +485,7 @@ class CommandLineCacheTest(unittest.TestCase):
 class BazelConfigTest(unittest.TestCase):
     """The device stanza, and the rule that composes a simulated build.
 
-    ``--config=hopper`` is the hand-run build for a real Hopper card, so it must
+    ``--config=hopper`` is the hand-run build for a real Hopper GPU, so it must
     not turn the simulator on (``docs/post-training.md`` section 3 trap 1).
     ``--config=sim`` selects the reference engine and nothing else, so the two
     names compose into the simulated device build (``docs/build.md``, the build

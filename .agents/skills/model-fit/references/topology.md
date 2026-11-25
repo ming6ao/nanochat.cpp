@@ -27,12 +27,12 @@ The bandwidth is per rank and unidirectional, in gigabytes per second
 | pcie3 | 16 GB/s | Turing |
 | pcie4 | 32 GB/s | Ampere |
 | pcie5 | 64 GB/s | Hopper, Blackwell |
-| shared-memory | 20 GB/s | Two cards on one host, no peer access |
+| shared-memory | 20 GB/s | Two GPUs on one host, no peer access |
 | ethernet-100g | 12.5 GB/s | A small cluster |
 | ethernet-400g | 50 GB/s | A modern cluster |
 | infiniband-ndr | 50 GB/s | A training cluster |
 
-The two Kaggle T4 cards share a host and have no NVLink. Use `pcie3`, or
+The two Kaggle T4 GPUs share a host and have no NVLink. Use `pcie3`, or
 `shared-memory` if a measurement shows that peer access is off.
 
 ## The ring all-reduce model

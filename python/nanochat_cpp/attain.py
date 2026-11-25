@@ -19,7 +19,7 @@ Two rules come from the model document and are enforced here:
 * A bound is only a prediction once a device has tested it. Each joined row
   states the device that validated it (`validated_on`), which is the device the
   benchmark ran on. When that differs from the device the bound was computed
-  for, the row says so, because a bound for one card says nothing about another
+  for, the row says so, because a bound for one GPU says nothing about another
   (`docs/performance-model.md` section 10).
 
 An aggregate row of the counter table is compared against the sum of its member
@@ -146,7 +146,7 @@ def attainment_row(joined: dict, bound_device: str,
         "measured_gflops": float(measured.get("gflops", 0.0)),
         "measured_work_ratio": float(measured.get("work_ratio", 0.0)),
         "measured_mfu": float(measured.get("mfu", 0.0)),
-        # The guarantee the row rests on: the card that actually ran the work.
+        # The guarantee the row rests on: the GPU that actually ran the work.
         "validated_on": measured_device,
     }
     if bound is None:

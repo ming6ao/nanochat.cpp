@@ -13,7 +13,7 @@
 // Every row states extents, a batch, two transpose flags, and a store type, and
 // nothing else. The flop count, the operand bytes, the output elements, and the
 // tile count are all derived here, so a mistyped row fails this file's host
-// test and not a card run.
+// test and not a GPU run.
 //
 // Precision free and device free: a host test drives every function below.
 
@@ -90,15 +90,15 @@ std::size_t BenchShapeFillElements(const BenchShape& shape);
 
 // --- The device budget ------------------------------------------------------
 
-// The largest row of the list needs 8 GiB of a card: two 2 GiB operands, a
+// The largest row of the list needs 8 GiB of a GPU: two 2 GiB operands, a
 // 4 GiB fp32 result, and the reference copy the check compares against. The
-// harness takes the card's free memory and keeps a reserve, and it reports a
+// harness takes the GPU's free memory and keeps a reserve, and it reports a
 // row that exceeds the budget as skipped with the byte count and the reason.
 // The reserve is a fraction of the free memory, because the driver and the
 // cuBLAS workspaces need a share that a fixed number cannot state.
 inline constexpr double kBenchDeviceReserve = 0.20;
 
-// The bytes a row may use, from the free bytes a card reports.
+// The bytes a row may use, from the free bytes a GPU reports.
 std::size_t BenchDeviceBudget(std::size_t free_bytes);
 
 // The reason a row needs more than the budget, or an empty string when it fits.

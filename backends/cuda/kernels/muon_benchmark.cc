@@ -17,10 +17,10 @@
 //       cost.
 //
 // Every row also carries its model FLOPs utilization: the achieved rate over
-// the peak dense rate of the running card at the build's compute precision. The
+// the peak dense rate of the running GPU at the build's compute precision. The
 // report supplies it, so this file names no device and no rate:
-// `BenchReport::UseDevicePeak` reads the card, and `--peak GFLOP/s` overrides
-// it when the table does not hold the card.
+// `BenchReport::UseDevicePeak` reads the GPU, and `--peak GFLOP/s` overrides
+// it when the table does not hold the GPU.
 //
 // Every group is the grouped shape `src/optim.cc` builds: the query and output
 // projections of one shape, the key and value projections of another, and the
@@ -201,7 +201,7 @@ void RunSync(const BenchOptions& options, BenchReport* report, bool verbose) {
   if (coop_supported == 0) {
     if (verbose) {
       std::printf(
-          "muon sync: no cooperative launch on this card, so no barrier row\n");
+          "muon sync: no cooperative launch on this GPU, so no barrier row\n");
     }
     return;
   }
@@ -569,7 +569,7 @@ struct Bench {
 
   // One group's fused step, and the whole fused optimizer phase, over the same
   // buffers the multi-launch rows use. The driver that ran is reported, because
-  // a card that refuses the cooperative launch answers with the phase driver.
+  // a GPU that refuses the cooperative launch answers with the phase driver.
   nanochat::dev::Timing FusedGroupMs(const BenchOptions& opt, std::size_t index,
                                      int ns_steps, MuonFusedDriver* driver) {
     MuonFusedRun run;
@@ -685,7 +685,7 @@ int main(int argc, char** argv) {
   bool sync = false;
   bool muon = false;
   bool verbose = true;
-  // The peak rate the MFU column divides by, in GFLOP/s: zero until the card's
+  // The peak rate the MFU column divides by, in GFLOP/s: zero until the GPU's
   // own entry is read, or until `--peak` names one.
   double peak_gflops = 0.0;
 
@@ -835,7 +835,7 @@ int main(int argc, char** argv) {
           // The same two measurements through the fused path, over the same
           // buffers. A reader compares `muon:` with `muon_fused:` row by row:
           // the group rows are the decision `MuonFusedSelected` is set from,
-          // and the driver in the shape column is the one the card answered
+          // and the driver in the shape column is the one the GPU answered
           // with.
           for (std::size_t i = 0; i < bench.groups.size(); ++i) {
             const Group& group = bench.groups[i];

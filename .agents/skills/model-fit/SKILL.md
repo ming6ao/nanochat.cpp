@@ -19,7 +19,7 @@ The engine has three inputs:
 
 Use this skill to size a run for hardware:
 
-- "What is the biggest model that fits two T4 cards?"
+- "What is the biggest model that fits two T4 GPUs?"
 - "What sequence length can an 80 GB A100 hold at 12 layers?"
 - "Does the interconnect change the best architecture?"
 - "Which precision should this device use?"

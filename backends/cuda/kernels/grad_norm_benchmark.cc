@@ -4,12 +4,12 @@
 // The call reduces a span of gradients to one norm and one clip scale, so it is
 // a global reduction and not a row reduction like the normalisation family. Its
 // traffic is the span, and the report writes that traffic's byte rate and its
-// share of the card's memory peak. One span in this file is smaller than one
+// share of the GPU's memory peak. One span in this file is smaller than one
 // launch of traffic, and the byte rate beside its time is what says so.
 //
 // The timing is the shared protocol and the report is the shared writer
 // (`backends/cuda/kernels/testing/bench_protocol.h`). Correctness is not
-// checked here: `//backends/cuda/kernels:grad_norm_gpu_test` is the card's
+// checked here: `//backends/cuda/kernels:grad_norm_gpu_test` is the GPU's
 // gate.
 //
 //   tools/nanochat bench -- <grad_norm_benchmark binary> [--json]
@@ -82,7 +82,7 @@ int main(int argc, char** argv) {
 
   BenchReport report;
   // The row is memory bound, so the share a reader needs is the one against the
-  // card's memory peak.
+  // GPU's memory peak.
   report.UseDevicePeak(BenchDeviceName());
 
   Harness harness(options);

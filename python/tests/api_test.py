@@ -156,7 +156,7 @@ class ApiTest(unittest.TestCase):
         # A path where a handle belongs reaches C as a character pointer, and
         # ctypes converts the string without complaint. The encoder then reads
         # the path text as a tokenizer and the process dies with SIGSEGV, on
-        # the CPU as well as on a card. The constructor rejects the mistake.
+        # the CPU as well as on a GPU. The constructor rejects the mistake.
         for value in (resolve(TOKENIZER), str(resolve(TOKENIZER)),
                       bytes(str(resolve(TOKENIZER)), "utf-8")):
             with self.subTest(value=type(value).__name__):

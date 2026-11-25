@@ -34,14 +34,14 @@ figure from it.
 The plan's question for phase 0 is one number. How fast can one warpgroup issue
 the Hopper warpgroup matrix multiply-accumulate from a resident shared-memory
 tile? The rest of the plan depends on the answer. If the instruction cannot hold
-the per-SM tensor-core rate, no mainloop built on it can hold the card rate, and
+the per-SM tensor-core rate, no mainloop built on it can hold the GPU rate, and
 the campaign stops without a kernel.
 
 ## 1. The verdict
 
 **Gate 0 passes with margin.** One warpgroup holds 99.0 percent of the per-SM
 tensor-core rate on a resident tile. Two warpgroups on every SM hold 98.3 percent
-of the card's declared bf16 peak. The gate asked for 85 percent of the per-SM
+of the GPU's declared bf16 peak. The gate asked for 85 percent of the per-SM
 share.
 
 So the instruction is not the gap. The shipped tile holds 155 to 160 TFLOP/s on
@@ -59,15 +59,15 @@ run of one binary per row on an NVIDIA H100 80GB HBM3 at `sm_90a`, bf16.
 | Row | Blocks | Passes | Time | Rate | Share of the number it is measured against |
 |---|---:|---:|---:|---:|---|
 | `1block` | 1 | 20000 | 2.828 ms | 7.415 TFLOP/s | 99.0 percent of the per-SM share, 7.4924 TFLOP/s |
-| `grid` | 264 | 20000 | 5.696 ms | 972.1 TFLOP/s | 98.3 percent of the card peak, 989 TFLOP/s |
+| `grid` | 264 | 20000 | 5.696 ms | 972.1 TFLOP/s | 98.3 percent of the GPU peak, 989 TFLOP/s |
 
-The per-SM share is the declared peak over 132 SMs. The card reported 132 SMs.
+The per-SM share is the declared peak over 132 SMs. The GPU reported 132 SMs.
 
 The `wgmma:1block` row is retired from the source. The `wgmma:grid` row states
-the peak against the card, and a card at its declared peak leaves no headroom
+the peak against the GPU, and a GPU at its declared peak leaves no headroom
 that one block's fraction can report. The figure above stays as the record of
 the run that measured it. The H1 set's `attention-wgmma:resident` row states the
-whole card alone for the same reason: a one-block row of that tile reads 0.7
+whole GPU alone for the same reason: a one-block row of that tile reads 0.7
 percent of the declared peak, and that is a fact about one block.
 
 **The statistic.** Each row is the minimum of three windows, and each window
@@ -96,14 +96,14 @@ reports 0 bad elements of up to 49,152. Each query tile holds a different
 operand, so a warpgroup that reads another tile of the query region fails
 there, and so does a wrong stage offset, a wrong ring, or a missing barrier.
 
-The shipped tile also passed its own device gate on the same card. The card job
+The shipped tile also passed its own device gate on the same GPU. The GPU job
 printed `gemm gpu test: device NVIDIA H100 80GB HBM3, compute capability 9.0`
 and then `gemm gpu test: ok`, over the whole `GemmParams` contract and every
 schedule of the sweep.
 
 ## 4. Where the shipped tile stands, measured in this session
 
-The same card, the same binary, `--schedule all`. The best schedule was
+The same GPU, the same binary, `--schedule all`. The best schedule was
 `128x128x32` on all six rows. Both paths do the same arithmetic, so the fraction
 is the column the plan's gate reads.
 
@@ -148,8 +148,8 @@ phase 2 must not depend on a library:
 memory and writes none, so it measures the instruction and the shared-memory
 descriptor path only. A real mainloop adds the copy, the barrier, the pipeline,
 and the epilogue, and each of those is a cost this probe does not carry. The
-`grid` row says what a full card of instructions can reach; it does not say what
-a full card of a mainloop will reach.
+`grid` row says what a full GPU of instructions can reach; it does not say what
+a full GPU of a mainloop will reach.
 
 ### 5.1 The one form the value operand can read
 
@@ -190,21 +190,21 @@ context down with an out-of-range address on an SM.
 3. **`sm_90a` is a new architecture string for this tree.** WGMMA is
    architecture conditional, and every device configuration in `.bazelrc` emits
    `sm_90`. The probe carries a tripwire that refuses to compile below `sm_90a`,
-   and the card job builds it inside the container with the tree's builder and
+   and the GPU job builds it inside the container with the tree's builder and
    that one architecture. No other target and no other job changed its
    architecture.
 
 ## 7. What was not done, and why
 
 Phases 1 to 5 are not implemented. The plan-sized estimate for them is four to
-ten months of one GPU engineer with a card in the loop. The honest statement is
+ten months of one GPU engineer with a GPU in the loop. The honest statement is
 that no single session produces them. What this session did produce is the phase
 0 decision point, its harness, and the two legs the later gates need.
 
 | Phase | State |
 |---|---|
 | 0, the ceiling probe | Done, measured, gate passed |
-| 0b, the staged ladder of section 10 | Done, measured. Two warpgroups that share one ring of staged key tiles raise the staged row from 295.4 to 642.0 TFLOP/s, which is 64.9 percent of the card peak. The copies stop being the limit at the deepest geometry, and the shared issue path of the copies and the products becomes it |
+| 0b, the staged ladder of section 10 | Done, measured. Two warpgroups that share one ring of staged key tiles raise the staged row from 295.4 to 642.0 TFLOP/s, which is 64.9 percent of the GPU peak. The copies stop being the limit at the deepest geometry, and the shared issue path of the copies and the products becomes it |
 | 1, the `mma.sync` mainloop | Not started. It needs its own emulator mapping for `ldmatrix` and `mma.sync`, a four-to-six stage pipeline, dynamic shared memory, and the epilogue rewrite |
 | 2, the WGMMA mainloop | Not started. Section 2 says the ceiling allows it. Section 6 row 3 says the architecture work is ready for it |
 | 3, the fp32 tile for Turing | Not started |
@@ -220,20 +220,20 @@ products, and the epilogue. Section 10 states how much of it each one holds.
 Every command runs through the tree's entry point.
 
 ```bash
-# The emulator, on the CPU of this host. No card and no queue.
+# The emulator, on the CPU of this host. No GPU and no queue.
 tools/nanochat test //tools/cuda_sim/emu:gemm_wgmma_emu_test
 tools/nanochat test --profile h100 --suite gemm --config=bf16
 tools/nanochat test //backends/cuda/gemm:all
 
-# The card, through the Modal H100 leg (tools/modal/app.py). `all` states both
+# The GPU, through the Modal H100 leg (tools/modal/app.py). `all` states both
 # row sets, and the staged ladder of section 10 rides the h1 set.
-modal run tools/modal/app.py::card_job --name wgmma_bench \
+modal run tools/modal/app.py::gpu_job --name wgmma_bench \
   --argv '["--rows","all","--json"]'
-modal run tools/modal/app.py::card_job --name gemm_check
-modal run tools/modal/app.py::card_job --name gemm_bench \
+modal run tools/modal/app.py::gpu_job --name gemm_check
+modal run tools/modal/app.py::gpu_job --name gemm_bench \
   --argv '["--rows","production","--json"]'
 
-# The probe alone, on a host that has a Hopper card.
+# The probe alone, on a host that has a Hopper GPU.
 tools/nanochat build //dev/kernels:wgmma_bench
 ```
 
@@ -243,7 +243,7 @@ tools/nanochat build //dev/kernels:wgmma_bench
   states three. The `gemm_bf16` entry records a three percent run-to-run spread
   on the same binary, and the three ladder runs differ by 0.7 percent at most.
 - The per-SM share divides the declared peak by the SM count. It does not read
-  the clock of this card during the run, and a boost-clock change moves both rows
+  the clock of this GPU during the run, and a boost-clock change moves both rows
   together.
 - The element check covers the resident 8-atom tile. It fixes the operand form
   the instruction reads, and it does not prove each element of the staged rows.
@@ -288,7 +288,7 @@ of every warpgroup, and the threads of the block stage it and copy the key tile
 together. No instruction changed, and no layout changed: the descriptor, the
 interleaved form, and the copy path are the ones section 6 records.
 
-**The rows.** Three runs of one command, the card of section 2, the statistic of
+**The rows.** Three runs of one command, the GPU of section 2, the statistic of
 section 2. The cap of a row is the copy rate of its own store order times its
 arithmetic, and that copy rate is 2.36 TB/s for the `k`-block-first order and
 2.44 for the row-first order, both measured in these runs. Each row below is the
@@ -315,7 +315,7 @@ the cap of that row, because a cap is the intensity times the copy rate.
 `Compute used` is the rate over the declared 989 TFLOP/s.
 
 **The reference for the copy share is the measured copy rate of the path, and not
-a declared peak bandwidth.** A share of the card's 3.35 TB/s memory peak would
+a declared peak bandwidth.** A share of the GPU's 3.35 TB/s memory peak would
 state a smaller number and answer a different question, which is how much of the
 memory system a row touches. This column answers how much of the copy path a row
 uses, so a row at 1.0 has the path exactly saturated and no arithmetic can rise

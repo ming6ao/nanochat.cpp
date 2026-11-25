@@ -15,7 +15,7 @@
 // The two paths are two rows of one report, so a reader takes the graph's
 // advantage from two rows of the same shape. The timing is the shared protocol
 // without a flush, because one step reads weights that no flush of the
-// second-level cache can displace from a card's memory, and the report is the
+// second-level cache can displace from a GPU's memory, and the report is the
 // shared writer (`nanochat/bench.h`). The two paths are cross-checked for
 // numerical agreement, and a mismatch fails the run.
 //
@@ -754,7 +754,7 @@ int main(int argc, char** argv) {
   // must agree as a set. The drift of the logits is *recorded* and not bounded:
   // a logit near zero makes a relative bound meaningless, and an absolute bound
   // would state a number two different attention implementations happen to meet
-  // on one card. This file checked a 1e-3 relative bound on every logit for as
+  // on one GPU. This file checked a 1e-3 relative bound on every logit for as
   // long as its rows came from the T4 leg, where the build is fp32 and both
   // arms take the same decomposition.
   const std::vector<float> graph_logits = FromStorage(m.logits.Download());

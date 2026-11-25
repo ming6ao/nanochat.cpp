@@ -28,11 +28,11 @@
 // registered staging region of the block and refuse a read outside it, and the
 // descriptor encoder refuses a leading or stride offset that the fourteen-bit
 // field cannot hold or that is not a multiple of sixteen bytes. Two of the
-// three defects the probe found on a card fail here instead.
+// three defects the probe found on a GPU fail here instead.
 //
 // **What it does not check.** Every asynchronous step completes at the point of
 // issue. A missing fence, a missing wait, and a transaction count that does not
-// match the copy are invisible. A card run still decides those.
+// match the copy are invisible. A GPU run still decides those.
 
 // --- The descriptor ---------------------------------------------------------
 
@@ -125,7 +125,7 @@ inline float Bf16ToFloat(std::uint16_t bits) {
 
 //: One element of a staged tile, through a descriptor, bounds-checked against
 //: the region the descriptor named. A read outside that region is the defect
-//: the probe found on a card, and it stops here with the figures a reader
+//: the probe found on a GPU, and it stops here with the figures a reader
 //: needs.
 inline float OperandElement(const MatrixDescriptor& descriptor, int mn, int k) {
   const DecodedDescriptor decoded = DecodeDescriptor(descriptor);
@@ -215,7 +215,7 @@ inline void DeclareSharedOperand(const void* base, std::size_t bytes) {
 //: states the two offsets the orientation implies. This arm therefore takes the
 //: orientation from the flags and not from the descriptor, so a body that
 //: states one without the other reads the wrong bytes here as well as on a
-//: card.
+//: GPU.
 template <int KeyWidth, Major kMajorA = Major::kK, Major kMajorB = Major::kK>
 inline void ScoreAtom(MatrixDescriptor query, MatrixDescriptor key, float* d,
                       bool accumulate) {

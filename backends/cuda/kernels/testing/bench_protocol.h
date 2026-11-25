@@ -12,7 +12,7 @@
 // the minimum of three rounds and a single sample.
 //
 // **The rate.** The rate is the necessary work over the elapsed time, in
-// GFLOP/s. `BenchReport` turns it into the share of the card's declared peak,
+// GFLOP/s. `BenchReport` turns it into the share of the GPU's declared peak,
 // so `mfu` is the one share a reader compares. A benchmark therefore states a
 // FLOP count and a call, and it divides by no peak by hand.
 //
@@ -305,7 +305,7 @@ inline void AddTiming(BenchReport* report, const BenchRow& base,
 }
 
 // The flush policy of one row, from the row's own traffic and the report's
-// bandwidth. A card the report does not hold states no bandwidth, and the
+// bandwidth. A GPU the report does not hold states no bandwidth, and the
 // row's traffic then decides: a call that moves less than one flush is cheaper
 // than the flush, so the flush runs once before the window.
 inline FlushPolicy RowPolicy(const BenchReport& report, const Harness& harness,

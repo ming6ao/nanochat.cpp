@@ -50,7 +50,7 @@ double g_worst_error = 0.0;
 
 // `NANOCHAT_SIM_PROFILE` is set when the simulator interposes the runtime, and
 // the mock answers the queries below with fabricated values on purpose: 0 for
-// cooperative-launch support and 1 block per multiprocessor. No per-card
+// cooperative-launch support and 1 block per multiprocessor. No per-GPU
 // quantity is therefore pinned, and the launch itself is attempted only where
 // the device says it can run one.
 bool Simulated() {
@@ -227,7 +227,7 @@ void CheckLaunchSurface() {
   if (simulated) {
     std::printf(
         "cuda_runtime: NOTE simulated device; the mock answers 1 active block "
-        "per SM, and no per-card quantity is pinned\n");
+        "per SM, and no per-GPU quantity is pinned\n");
   }
 
   const int multiprocessors = MultiprocessorCount();

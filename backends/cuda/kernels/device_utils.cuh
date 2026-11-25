@@ -39,7 +39,7 @@ constexpr int kMaxBlockThreads = 1024;
 // that lines up with it. A warp that moves one group per thread transfers 512
 // bytes per instruction instead of 64, which is what the element-wise families
 // needed: as one value per thread they moved a quarter of the bandwidth the
-// card's own memset reaches. `kFloatPerVector` is how many fp32 groups cover
+// GPU's own memset reaches. `kFloatPerVector` is how many fp32 groups cover
 // one parameter vector, so a kernel that mixes an fp32 state with a
 // `ComputeType` copy walks both streams with one index.
 constexpr int kVectorBytes = 16;
@@ -74,7 +74,7 @@ inline bool VectorReady(long long count,
 }
 
 // The blocks one vector kernel launches: one per `threads` vectors, capped so a
-// small tensor does not ask for a grid the card cannot fill.
+// small tensor does not ask for a grid the GPU cannot fill.
 inline int VectorGrid(long long vectors, int threads) {
   const long long blocks = (vectors + threads - 1) / threads;
   constexpr long long kMaxBlocks = 4096;

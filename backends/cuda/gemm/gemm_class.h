@@ -2,12 +2,12 @@
 #define NANOCHAT_BACKENDS_CUDA_GEMM_GEMM_CLASS_H_
 
 // The performance class of a GEMM call, and the rule that refuses a call whose
-// shape cannot use the card.
+// shape cannot use the GPU.
 //
 // `JudgeWgmma` answers "can the body take this call". This header answers the
 // second question the seam must answer before it dispatches: "is this call
-// worth the card at all". A call of the body's structural class whose shape
-// caps its own rate far below the card is unsupported, and it stops at the host
+// worth the GPU at all". A call of the body's structural class whose shape
+// caps its own rate far below the GPU is unsupported, and it stops at the host
 // with the one change that clears it. That is the same discipline `JudgeWgmma`
 // already applies: a call the tree cannot serve well is not quietly served
 // slowly.
@@ -17,12 +17,12 @@
 // 1. `kPipelineDepth`: the contraction axis is shallower than two staged
 //    slices. One slice fills a pipeline and drains it, so there is no steady k
 //    loop to overlap the fill with. This is a property of the schedule and not
-//    a measurement, so it holds on every card.
+//    a measurement, so it holds on every GPU.
 // 2. `kLaunchBound`: the call's whole arithmetic, at the declared peak, costs
 //    less than `kLaunchMultiple` launches. The dispatch then dominates and the
 //    reported rate would be a launch measurement.
 // 3. `kStoreExposed`: the call's roofline bound is below `kIntensityShare` of
-//    the card, because it stores far more bytes than it reuses operands. The
+//    the GPU, because it stores far more bytes than it reuses operands. The
 //  bound is `min(peak, intensity * bandwidth)`, where the intensity is the
 //    necessary work over the bytes the call must move once.
 //
@@ -37,7 +37,7 @@
 // the tree has never measured.
 //
 // Precision free and device free: the budget is three numbers a caller passes
-// in, so a host test checks every rule with no card and no driver.
+// in, so a host test checks every rule with no GPU and no driver.
 
 #include <cstddef>
 #include <string>
@@ -159,7 +159,7 @@ struct GemmClassReport {
 // same derivation the closed list of `dispatch.h` uses. `rows` is the product a
 // caller states, `batch * seq`, because `Config` holds no batch. Pure, so a
 // training command can print the answer before its first step, and a test can
-// check it with no card.
+// check it with no GPU.
 GemmClassReport CheckConfigGemmClass(const Config& model, int rows,
                                      const GemmClassBudget& budget);
 

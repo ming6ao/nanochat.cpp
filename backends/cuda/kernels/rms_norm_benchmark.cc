@@ -2,13 +2,13 @@
 // row of the report, at a tiny attention shape and at a medium training shape.
 //
 // The family is memory bound, so a row states the traffic of one call and the
-// report writes its byte rate and its share of the card's memory peak. A row
+// report writes its byte rate and its share of the GPU's memory peak. A row
 // whose traffic is small against one launch reports the dispatch cost and not a
 // rate, and the byte rate that sits beside it is what says so.
 //
 // The timing is the shared protocol and the report is the shared writer
 // (`backends/cuda/kernels/testing/bench_protocol.h`). Correctness is not
-// checked here: `//backends/cuda/kernels:rms_norm_gpu_test` is the card's gate.
+// checked here: `//backends/cuda/kernels:rms_norm_gpu_test` is the GPU's gate.
 //
 //   tools/nanochat bench -- <rms_norm_benchmark binary> [--json]
 //
@@ -82,7 +82,7 @@ int main(int argc, char** argv) {
 
   BenchReport report;
   // The rows are memory bound, so the share a reader needs is the one against
-  // the card's memory peak. One call states both denominators.
+  // the GPU's memory peak. One call states both denominators.
   report.UseDevicePeak(BenchDeviceName());
 
   Harness harness(options);

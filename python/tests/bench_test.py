@@ -3,7 +3,7 @@
 Two facts are checked here. The registry states one entry per benchmark binary,
 and each entry names the build inputs its target refuses to be built without. The
 merge joins per-binary documents into one and refuses two documents that disagree
-on the card or the precision.
+on the GPU or the precision.
 
 Hermetic: no build, no device, and no queue. ``_bench_build_argv`` is arithmetic
 over the registry.
@@ -84,7 +84,7 @@ def test_merge_prefixes_the_source() -> None:
                          "pointwise_bench:pointwise:x"]
 
 
-def test_merge_refuses_two_cards() -> None:
+def test_merge_refuses_two_gpus() -> None:
     with tempfile.TemporaryDirectory() as temporary:
         directory = Path(temporary)
         first = _write(directory, "a",
@@ -97,7 +97,7 @@ def test_merge_refuses_two_cards() -> None:
         except cli.Failure:
             assert not out.exists(), "a refused merge writes no document"
             return
-        raise AssertionError("two cards were merged")
+        raise AssertionError("two GPUs were merged")
 
 
 def test_bench_argv_default_is_the_file_bench_benchmark() -> None:

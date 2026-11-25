@@ -1,7 +1,7 @@
 # Notebooks
 
 Three pipeline notebooks run the model pipeline on a Kaggle session with two
-T4 cards. Each notebook performs its own setup, so any one notebook runs alone
+T4 GPUs. Each notebook performs its own setup, so any one notebook runs alone
 in a fresh session. The shared code lives in `session.py` and
 `hub_checkpoint.py`.
 

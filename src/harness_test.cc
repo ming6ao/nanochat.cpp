@@ -106,18 +106,18 @@ void TestMfu() {
   ExpectNear(nanochat::EstimateDecodeFlops(config, 8), 49248.0, 1e-6,
              "EstimateDecodeFlops");
 
-  // One declared rate per card. An H100 NVL resolves to the `h100` declaration,
+  // One declared rate per GPU. An H100 NVL resolves to the `h100` declaration,
   // because the tree declares no NVL entry, so the reference line and the
-  // roofline report divide by the same number on that card. A sub-SKU with its
+  // roofline report divide by the same number on that GPU. A sub-SKU with its
   // own rate needs its own `devices[]` entry.
   ExpectNear(nanochat::PeakFlopsForDevice("NVIDIA H100 NVL"), 989e12, 1.0,
              "PeakFlops H100 NVL reads the h100 declaration");
   ExpectNear(nanochat::PeakFlopsForDevice("NVIDIA T4"), 8.1e12, 1.0,
              "PeakFlops T4 reads the t4 declaration");
-  // A card with no declaration has no rate: the tree declares none of these,
+  // A GPU with no declaration has no rate: the tree declares none of these,
   // and a second table of plausible numbers is what the declaration replaced.
   ExpectNear(nanochat::PeakFlopsForDevice("NVIDIA B200"), 0.0, 1e-9,
-             "PeakFlops for an undeclared card reads 0");
+             "PeakFlops for an undeclared GPU reads 0");
   ExpectNear(nanochat::PeakFlopsForDevice("unknown device"), 0.0, 1e-9,
              "PeakFlops unknown");
   ExpectNear(nanochat::PeakFlopsForDevice(""), 0.0, 1e-9, "PeakFlops empty");

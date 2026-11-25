@@ -28,7 +28,7 @@ tools/nanochat bench -- <benchmark>       # T3-style micro-benchmark under the b
 | `build_config_test.cc` | CPU smoke test for the precision config and the sandbox guard. |
 | `muon_fused_gemm.h`, `muon_fused_gemm.cuh`, `muon_fused_gemm.cu` | Muon fusion prototype (Phase 1): the device-side batched fp32 GEMM of one Polar Express iteration, all five operand forms. |
 | `muon_fused_gemm_test.cc` | Five-form correctness of the prototype against the seam GEMM (cuBLAS), including the wide-branch side selector. |
-| `wgmma_bench.cu` | Phase 0 of [docs/kernels.md](../../docs/kernels.md) Part 3 and Phase H1 of [docs/attention.md](../../docs/attention.md) Part 8, in one binary: the `wgmma:` ceiling rows of the warpgroup rate on a resident tile, the accumulator, operand, and register maps of `wgmma.mma_async.m64n128k16` checked one element at a time, and the `attention-wgmma:` rows of a staged key tile. The staged rows sweep the arithmetic that one staged byte buys: the warpgroups of one block, the query tiles of each, and the width of the key tile, over two copy orders and two source windows, beside a copy-only row and the depth of the ring. It also carries the `attention-flash:` rows of the H2 prototype, which check their product against the sequence reference for both a dense and a causal boundary tile, and price the serialized score-softmax-value chain twice: with no copy path, and behind a ring of key tiles and a ring of value tiles, beside the copy rows of both rings at both depths. `--rows phase0|h1|flash|all` selects a row set, and `--shapes` prints the shape space without a card. Needs `sm_90a`. |
+| `wgmma_bench.cu` | Phase 0 of [docs/kernels.md](../../docs/kernels.md) Part 3 and Phase H1 of [docs/attention.md](../../docs/attention.md) Part 8, in one binary: the `wgmma:` ceiling rows of the warpgroup rate on a resident tile, the accumulator, operand, and register maps of `wgmma.mma_async.m64n128k16` checked one element at a time, and the `attention-wgmma:` rows of a staged key tile. The staged rows sweep the arithmetic that one staged byte buys: the warpgroups of one block, the query tiles of each, and the width of the key tile, over two copy orders and two source windows, beside a copy-only row and the depth of the ring. It also carries the `attention-flash:` rows of the H2 prototype, which check their product against the sequence reference for both a dense and a causal boundary tile, and price the serialized score-softmax-value chain twice: with no copy path, and behind a ring of key tiles and a ring of value tiles, beside the copy rows of both rings at both depths. `--rows phase0|h1|flash|all` selects a row set, and `--shapes` prints the shape space without a GPU. Needs `sm_90a`. |
 
 
 ## Conventions
@@ -52,7 +52,7 @@ of two arms is the ratio of two rows of the same shape. "decomposed" is
 "seam fused" is the shipped `kernels::QkPrepForward`/`Backward` (2 launches);
 "combined fused" is the dev/kernels prototype (1 launch over q and k).
 
-The rows were measured on a card the tree no longer supports, so they are
+The rows were measured on a GPU the tree no longer supports, so they are
 removed. The conclusions they carried are:
 
 - The combined fusion buys most on the launch-bound tiny shape, in both
@@ -91,7 +91,7 @@ the same step captured on a private stream as `cuBLAS + CUDA Graphs`. The two
 paths are two rows of one report, timed through the shared protocol with no
 flush, and the row states the FLOP and the traffic of one step, so a reader
 takes the graph's advantage and its distance from the memory peak from the
-document. The rows were measured on a card the tree no longer supports, so they
+document. The rows were measured on a GPU the tree no longer supports, so they
 are removed. The conclusion they carried is a speedup of about a tenth for the
 graph path, with the graph path numerically identical to the eager seam path
 (max abs logit error `0`).
@@ -106,7 +106,7 @@ the baseline is reported here.
 **The H100 run found three defects, and all three are fixed.** The first run of
 this path on a compute capability 9.0 part reported `an illegal memory access was
 encountered` at `cudaStreamBeginCapture`, before a row was measured. `modal run
-tools/modal/app.py::card_job --name decode_sanitize` names an address and an
+tools/modal/app.py::gpu_job --name decode_sanitize` names an address and an
 allocation, and the three defects were:
 
 1. **The mirror stated the wrong operand width.** `DevGemm` passed
@@ -157,8 +157,8 @@ tools/nanochat profile --json --out /tmp/attention-window.json
 ```
 
 The command runs the shipped `attention_benchmark`. The rows were measured on a
-card the tree no longer supports, so they are removed, and a rerun on a supported
-card is required before a promotion claim.
+GPU the tree no longer supports, so they are removed, and a rerun on a supported
+GPU is required before a promotion claim.
 
 **Gate verdict: PASS at the time of the promotion.** The windowed forward beat
 the frozen dense baseline on the same shape. The mixed-pattern forward beat the
@@ -178,9 +178,9 @@ five dependent launches: `A = X^T X` (or `X X^T`), `A2 = A A`, the elementwise
 the three products and fold both elementwise passes into their neighbours, with
 a grid barrier between the stages.
 
-The rows below were measured on a card the tree no longer supports, so the
+The rows below were measured on a GPU the tree no longer supports, so the
 numbers are removed. The commands and the method are still correct, and a rerun
-on a supported card is required before a claim.
+on a supported GPU is required before a claim.
 
 ### Phase 0: the launch and elementwise share of the step
 
@@ -263,7 +263,7 @@ to the gate, but only because that product is bandwidth-bound and cuBLAS is weak
 on it too.
 
 **Decision: do not promote the fused GEMM.** The section 3 inequality is
-negative on the measured card. The fusion could win at most the launch gaps it
+negative on the measured GPU. The fusion could win at most the launch gaps it
 removes, plus the elementwise passes folded into the neighbouring GEMM
 epilogues. The hand GEMM gives back more than that on every large group, so the
 loss is an order of magnitude larger than the win.
@@ -284,14 +284,14 @@ Hopper mainloop can hold the cuBLAS rate on the six rows that matter. Phase 0
 before that work asks one narrower question: how fast can one warpgroup issue
 the warpgroup matrix multiply-accumulate from a resident shared-memory tile? If
 one warpgroup cannot hold the per-SM rate, no mainloop built on it can hold the
-card rate, and the campaign stops without writing one.
+GPU rate, and the campaign stops without writing one.
 [docs/attention.md](../../docs/attention.md) Part 8 then asks what the attention
 tile needs from the same instruction: the operand form it reads, the map of its
 accumulator and register operands, and the rate it holds when the key tile is
 staged by a copy path.
 
 One file answers both: `wgmma_bench.cu` absorbed the Phase 0 ceiling
-probe, so there is one build and one card job pair instead of two. It uses three
+probe, so there is one build and one GPU job pair instead of two. It uses three
 hand-written pieces and no library:
 
 - the shared-memory matrix descriptor, encoded from the sixteen-byte fields the
@@ -306,16 +306,16 @@ before it reports a rate, so a descriptor that reads the wrong element fails the
 check instead of producing a number. It then reports three resident rows. Eight
 atoms per pass, which is the head width, on one block and on one block per SM,
 are the H1 rows of Part 8. Four atoms per pass on two blocks per SM is the Phase
-0 row of Part 3. The two prefixes keep the two card jobs apart.
+0 row of Part 3. The two prefixes keep the two GPU jobs apart.
 
-**The Phase 0 row is the card, and the card is the gate.** The declared peak is
+**The Phase 0 row is the GPU, and the GPU is the gate.** The declared peak is
 989 TFLOP/s over 132 multiprocessors (`backends/cuda/caps.json`), so the gate
-reads the recorded peak against the card, not against one multiprocessor. The
+reads the recorded peak against the GPU, not against one multiprocessor. The
 `wgmma:grid` row states it: two warpgroups on every multiprocessor. A separate
-one-block row was retired, because a card at its declared peak leaves no headroom
+one-block row was retired, because a GPU at its declared peak leaves no headroom
 that a single-block fraction could report. The H1 set followed it: its
 `attention-wgmma:resident` row states the full grid alone, because a one-block
-row of that tile reads 0.7 percent of the card, which is a number about one block
+row of that tile reads 0.7 percent of the GPU, which is a number about one block
 and not about the instruction.
 
 WGMMA is architecture conditional and the tree's device configurations emit
@@ -345,11 +345,11 @@ both` states the middle window instead or beside it.
 tools/nanochat build //dev/kernels:wgmma_bench
 ```
 
-On a card the host cannot reach, one Modal card job builds and runs it, and that
+On a GPU the host cannot reach, one Modal GPU job builds and runs it, and that
 one job states every row set in one `nanochat.bench.v3` document:
 
 ```bash
-modal run tools/modal/app.py::card_job --name wgmma_bench \
+modal run tools/modal/app.py::gpu_job --name wgmma_bench \
   --argv '["--rows","all","--json"]'
 ```
 
@@ -379,7 +379,7 @@ tools/nanochat run t0-cpu -- ./bazel-bin/dev/kernels/wgmma_bench --shapes
 ```
 
 `--shapes --json` writes the same table as a `nanochat.bench.v3` document with
-no rows, one extra a field, so a script reads the space without a card.
+no rows, one extra a field, so a script reads the space without a GPU.
 
 The three `cand:` rows are shapes the file does not instantiate yet. The
 register identity of the table states them: one fp32 accumulator of `query_rows`
@@ -405,7 +405,7 @@ Three rows state it, and this list is the gate of the axis:
 
 | Row | What it states |
 |---|---|
-| `attention-wgmma:resident_narrow` | The ceiling of `m64n64k16` on a resident tile, one warpgroup a block over the card |
+| `attention-wgmma:resident_narrow` | The ceiling of `m64n64k16` on a resident tile, one warpgroup a block over the GPU |
 | `attention-wgmma:copies keys=64` | The copy rate of the narrow ring, which is the cap of the row below |
 | `attention-wgmma:staged keys=64 warpgroups=2 query_tiles=4` | The rate of the narrow shape |
 

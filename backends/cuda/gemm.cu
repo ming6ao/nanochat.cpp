@@ -60,7 +60,7 @@ void CheckCublas(cublasStatus_t status, const char* what) {
 
 cublasHandle_t Handle() {
   // One handle per device thread: a cuBLAS handle binds to the current device,
-  // so a shared handle would target the wrong card in a multi-device process.
+  // so a shared handle would target the wrong GPU in a multi-device process.
   thread_local cublasHandle_t handle = nullptr;
   if (handle == nullptr) {
     CheckCublas(cublasCreate(&handle), "cublasCreate");
@@ -132,14 +132,14 @@ struct LtPlan {
 };
 
 // The candidate count the one-time autotune compares, and the iterations it
-// times each candidate over. The query answers the same list on every card, so
-// the tune is a property of the shape and the card, not of a step.
+// times each candidate over. The query answers the same list on every GPU, so
+// the tune is a property of the shape and the GPU, not of a step.
 constexpr int kMaxCandidates = 8;
 constexpr int kTuneWarmup = 2;
 constexpr int kTuneIters = 3;
 
 // One plan cache per device thread: a descriptor and an algorithm bind to a
-// device, so a shared cache would target the wrong card. The cache outlives the
+// device, so a shared cache would target the wrong GPU. The cache outlives the
 // thread on purpose, like the two handles above: destroying a cuBLAS object
 // during static destruction needs a live context.
 using PlanCache = std::map<PlanKey, LtPlan>;
@@ -590,7 +590,7 @@ void GemmScaledFp8(GemmMode mode, const ScaledGemmParams& params,
   if (params.fast_accum) {
     // Fast accumulation is an Ada feature. Hopper supports the scaled fp8 GEMM
     // but not this descriptor attribute, and `cublasLt` answers status 7 for it
-    // there. On any other card `CheckCublas` would abort from a device thread,
+    // there. On any other GPU `CheckCublas` would abort from a device thread,
     // so the unsupported case exits with a message instead. The capability is a
     // per-device fact, so ask once per device thread, like `Handle` above.
     static thread_local const bool kFastAccumSupported = [] {

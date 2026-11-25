@@ -269,7 +269,7 @@ Caps GetCaps() {
   // silicon reports)` rather than as a union of everything, because the two
   // sides have different authority. A declaration may not *grant* a precision
   // bit: a profile written for the fastest member of a family must not make a
-  // card without bf16 units claim bf16 (spec/capability_bits.md section 4). And
+  // GPU without bf16 units claim bf16 (spec/capability_bits.md section 4). And
   // a declaration may not *withhold* one either, because this backend's
   // correctness does not depend on the caps.json derivation having run: the
   // silicon's precision is a fact `cudaDeviceProp` answers on its own.

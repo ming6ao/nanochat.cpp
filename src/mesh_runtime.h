@@ -22,7 +22,7 @@
 // The runtime is the C++ core of the client. The Python `MeshRuntime` and the
 // C application binary interface call into it; `//src:mesh_runtime_test`
 // covers the CPU path and `//src:runtime_gpu_test` covers two device threads on
-// one card.
+// one GPU.
 
 namespace nanochat {
 

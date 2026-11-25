@@ -8,7 +8,7 @@
 // from `backends/cuda`, and hidden from the frozen seam.
 //
 // One arm, the scalar reference, runs on the host and on the device. It decodes
-// through `nanochat/fp8.h` and accumulates in fp32, so a card below `sm_89`
+// through `nanochat/fp8.h` and accumulates in fp32, so a GPU below `sm_89`
 // still computes the right answer. The `mma.sync.aligned.m16n8k32` arm for
 // `sm_89` and newer belongs to the fp8 kernel campaign, where a device test can
 // check it.

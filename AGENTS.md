@@ -12,9 +12,9 @@ This file is about process.
 > for you. Run `tools/nanochat help`; see [docs/sandbox.md](docs/sandbox.md)
 > and [docs/testing.md](docs/testing.md). Executables refuse to start outside it.
 
-The host: one **WSL2** machine with 12 vCPU and 7.8 GiB of memory. Its card is
-below `sm_75`, so the tree no longer supports that card: the CPU backend and the
-simulator run here, and a device gate needs a Turing card or newer on this host
+The host: one **WSL2** machine with 12 vCPU and 7.8 GiB of memory. Its GPU is
+below `sm_75`, so the tree no longer supports that GPU: the CPU backend and the
+simulator run here, and a device gate needs a Turing GPU or newer on this host
 or on another one. The driver is 536.99, and CUDA is 12.0. The project pins
 Bazel 9.2.0 in `.bazelversion` and runs it through Bazelisk. The host has no
 cmake, ninja, or clang. CUPTI is **not** available under WSL2, so Nsight/perf
@@ -83,7 +83,7 @@ stay architect-owned, and additive changes are preferred.
 A bring-up may not edit a frozen header, a shared build file, or another
 package without a contract extension first; that is the rejection list of
 [docs/model-bringup.md](docs/model-bringup.md). The device axis is
-closed: no new backend is planned, so the two cards the tree runs on are the
+closed: no new backend is planned, so the two GPUs the tree runs on are the
 two it will run on.
 
 ---
@@ -144,7 +144,7 @@ finite-difference checks, oracle parity, and formatting — lives in
 
 There is **one GPU** and **one host**. Two failure modes are worth avoiding.
 The first is several agents launching training jobs or benchmarks at once. That
-thrashes the one card and invalidates timings. The second is a runaway test
+thrashes the one GPU and invalidates timings. The second is a runaway test
 that exhausts host RAM or CPU.
 
 The process-launch boundary handles both, through `python/nanochat_cpp/sandbox.py` (limits) and

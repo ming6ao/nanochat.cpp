@@ -8,7 +8,7 @@
 //
 // The benchmark times the model forward only. It does not read a data shard.
 // It does not run the training forward. So the benchmark stays small. It also
-// fits the card at shapes where the training workspace does not.
+// fits the GPU at shapes where the training workspace does not.
 //
 // Run through the entry point:
 //

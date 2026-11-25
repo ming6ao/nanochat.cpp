@@ -454,7 +454,7 @@ def _test_argv(argv: list[str]) -> list[str]:
             die(f"test: unknown device '{device}' ({' '.join(declared)})")
         if gpu or "cuda" in config_names:
             die("test: --profile runs the reference backend, so it takes no "
-                "--gpu and no --config=cuda; a card run reads the card")
+                "--gpu and no --config=cuda; a GPU run reads the GPU")
     if engine and "sim" not in config_names:
         configs.append("--config=sim")
     if not targets:
@@ -508,10 +508,10 @@ def _take_net_flag(argv: list[str]) -> tuple[str | None, list[str]]:
 def cmd_test(argv: list[str], ctx: Context) -> int:
     """Run the tests, inside the session slice when there is one.
 
-    A ``--profile`` run answers as one declared card, so the device backend is
-    compiled for that card first: the default build compiles the oldest
+    A ``--profile`` run answers as one declared GPU, so the device backend is
+    compiled for that GPU first: the default build compiles the oldest
     supported architecture, and the instantiation a simulated run answers as
-    would otherwise never be built on a host with no card.
+    would otherwise never be built on a host with no GPU.
 
     The build phase of a test run compiles, so it belongs in the same memory
     boundary as a build. The network stays on the host unless ``--net deny`` is
@@ -560,7 +560,7 @@ def _device_compile_argv(argv: list[str]) -> list[str] | None:
 
     ``None`` when no profile is named. The label links the whole device backend,
     so every kernel compiles for the declared architecture and precision, and a
-    broken Hopper-only path fails here instead of on a card.
+    broken Hopper-only path fails here instead of on a GPU.
     """
     device = _profile_of(argv)
     if device is None or "--no-compile" in argv:
@@ -1001,8 +1001,8 @@ def _nvidia_smi_indices() -> str:
 
 
 #: One named benchmark: the label, the binary under ``bazel-bin``, the build
-#: inputs its target needs, and the card it needs. The name is the one
-#: ``tools/modal/app.py`` spells in ``CARD_JOBS``, so a local run and a Modal run
+#: inputs its target needs, and the GPU it needs. The name is the one
+#: ``tools/modal/app.py`` spells in ``GPU_JOBS``, so a local run and a Modal run
 #: name a benchmark one way.
 @dataclass(frozen=True)
 class Benchmark:
@@ -1013,8 +1013,8 @@ class Benchmark:
     precision: str | None = None
     #: The architecture the build needs, or ``None`` for the session's own.
     arch: str | None = None
-    #: The card the rows need, in words, for the message a skip prints.
-    card: str = "any CUDA card"
+    #: The GPU the rows need, in words, for the message a skip prints.
+    gpu: str = "any CUDA GPU"
 
 
 #: The benchmarks ``tools/nanochat bench`` can name. One entry per binary, and
@@ -1025,7 +1025,7 @@ BENCHMARKS = {
         "//backends/cuda/kernels:attention_benchmark",
         "backends/cuda/kernels/attention_benchmark",
         precision="bf16", arch="sm_90",
-        card="a Hopper card: the tile is sm_90a code"),
+        gpu="a Hopper GPU: the tile is sm_90a code"),
     "muon_bench": Benchmark(
         "//backends/cuda/kernels:muon_benchmark",
         "backends/cuda/kernels/muon_benchmark"),
@@ -1041,7 +1041,7 @@ BENCHMARKS = {
     "gemm_bench": Benchmark(
         "//backends/cuda/gemm:gemm_benchmark",
         "backends/cuda/gemm/gemm_benchmark",
-        precision="bf16", arch="sm_90", card="a card with a warpgroup product"),
+        precision="bf16", arch="sm_90", gpu="a GPU with a warpgroup product"),
     "qk_prep_bench": Benchmark(
         "//dev/kernels:qk_prep_bench", "dev/kernels/qk_prep_bench"),
     # The name is the app's job name; the binary keeps its own file name.
@@ -1050,7 +1050,7 @@ BENCHMARKS = {
         "//dev/kernels:decode_fused_bench", "dev/kernels/decode_fused_bench"),
     "wgmma_bench": Benchmark(
         "//dev/kernels:wgmma_bench", "dev/kernels/wgmma_bench",
-        precision="bf16", arch="sm_90", card="a Hopper card"),
+        precision="bf16", arch="sm_90", gpu="a Hopper GPU"),
 }
 
 
@@ -1099,12 +1099,12 @@ def cmd_bench(argv: list[str], ctx: Context) -> int:
     ``t3-bench`` profile, and the caller names it. ``bench <name>`` builds the
     label the entry states with the inputs its target needs, so the architecture
     and the precision of a bf16-only or sm_90a-only arm are not a reader's
-    problem. ``bench all`` runs every entry the card can take and says why it
+    problem. ``bench all`` runs every entry the GPU can take and says why it
     skipped the others.
 
     ``--out DIR`` writes one document per binary, and ``--merge PATH`` writes one
     document whose rows name their source. A merge refuses two documents that
-    disagree on the card or the precision, because a merged document states one
+    disagree on the GPU or the precision, because a merged document states one
     device and half its rows would not have run on it.
     """
     out_dir = ""
@@ -1174,7 +1174,7 @@ def _bench_merge(documents: list[tuple[str, str]], out_path: str) -> int:
     The four identity keys are shared by design, so one document cannot tell two
     arms apart by identity alone. The merge therefore prefixes the row name with
     the binary that measured it, and a reader joins on the prefix. A document
-    that disagrees with another on the card, the precision, or a stated
+    that disagrees with another on the GPU, the precision, or a stated
     denominator is refused instead of merged.
     """
     reports = []

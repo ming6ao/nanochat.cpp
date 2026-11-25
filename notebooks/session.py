@@ -198,8 +198,8 @@ def clone_and_build(repo_url=kaggle_setup.DEFAULT_REPO_URL,
     default of :func:`setup`.
 
     ``base`` becomes ``NANOCHAT_BASE_DIR`` and defaults to the staging root of
-    the run host. ``devices`` is the number of cards the notebook needs. A
-    remote run host runs the job on its own card set, so it needs none.
+    the run host. ``devices`` is the number of GPUs the notebook needs. A
+    remote run host runs the job on its own GPU set, so it needs none.
     """
     if secrets is None:
         secrets = load_secrets()

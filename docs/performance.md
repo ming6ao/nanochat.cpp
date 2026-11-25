@@ -5,9 +5,9 @@ to run the optimization loop that follows a measurement, and what the CPU
 backend measured. The general method is in the `performance-investigation`
 skill. Part 1 is the loop. Part 2 is the CPU backend record.
 
-The host is one WSL2 machine whose card is below `sm_75`, so the tree no longer
+The host is one WSL2 machine whose GPU is below `sm_75`, so the tree no longer
 supports it and no device number here came from this host any more. A device
-measurement needs a Turing card or newer, on this host or on another one. CUPTI
+measurement needs a Turing GPU or newer, on this host or on another one. CUPTI
 is not available under WSL2. Kernel counters need native Linux.
 
 ## 1. Measure through the entry point
@@ -21,7 +21,7 @@ directly.
 - `tools/nanochat bench <name>` builds and submits one named benchmark under the
   `t3-bench` profile. The name is the one `tools/modal/app.py` spells, and the
   command states the build inputs the target needs, so an `sm_90a` or bf16-only
-  arm is not a reader's problem. `bench all` runs every one the card takes.
+  arm is not a reader's problem. `bench all` runs every one the GPU takes.
   `--out DIR` keeps one document per binary, and `--merge PATH` joins them.
 - `tools/nanochat bench -- <binary> ...` runs any binary under the `t3-bench`
   profile, for a measurement the registry does not name.
@@ -66,8 +66,8 @@ costs, what an elementwise pass costs, and what the arithmetic it displaces
 costs in a hand-written kernel. The Muon optimizer stage is the worked example
 (`docs/kernels.md` Part 1 section 3 has the arithmetic of the bet).
 
-The recorded rows for this stage were measured on a card the tree no longer
-supports, so they are removed. Measure them again on a supported card before you
+The recorded rows for this stage were measured on a GPU the tree no longer
+supports, so they are removed. Measure them again on a supported GPU before you
 cite a number. The commands and the shape are still correct:
 
 ```bash
@@ -174,10 +174,10 @@ Follow `backends/cuda/kernels/README.md`. Use
 - `BenchReport::SetRowIdentity` states the family and the phase that every later
   row inherits. State a family the model states, or the kernel's own.
 - `BenchReport::UseDevicePeak` states the two denominators of every row: the
-  running card's declared rate at a precision, and its declared peak bandwidth.
+  running GPU's declared rate at a precision, and its declared peak bandwidth.
   One call, and no benchmark names a device or a table.
 - `BenchReport::SetPeakFlops` and `SetPeakBandwidth` state a denominator by
-  hand, for a card the table does not hold.
+  hand, for a GPU the table does not hold.
 - `BenchReport::Print` prints a table. It writes JSON to `options.out` when
   set.
 - A memory-bound family states `row.bytes` and no rate. The report then writes
@@ -368,21 +368,21 @@ _Absorbed from the former `profile-guided-optimization.md`. Its section numbers
 are unchanged, so a reference to a section of that document resolves to the
 same number here._
 
-One stage runs on one card, one iteration produces a pair of measurements, and
+One stage runs on one GPU, one iteration produces a pair of measurements, and
 the pair decides the next guess. The Python surface owns `pgo.py` and the Modal
 functions, the Harness owns the stage loggers, and the architect owns this
 document and the skill.
 
-This document specifies a loop that measures one stage on one card, reads a CUDA
+This document specifies a loop that measures one stage on one GPU, reads a CUDA
 activity trace, and lands the two largest optimizations that the trace supports.
 
 ### 1. Goal
 
-Two facts start the loop. Before the gradient norm moved to the device, the card
+Two facts start the loop. Before the gradient norm moved to the device, the GPU
 was idle for 81 percent of a base step on the H100, so that step was not
 arithmetic bound. The record is `profiles/h100-base-20step/REPORT.md`, a local
 artifact.
-CUPTI does not initialise on the local card under WSL2 and it does initialise in
+CUPTI does not initialise on the local GPU under WSL2 and it does initialise in
 the Modal container, so the trace must come from the container
 (performance.md section 5).
 
@@ -392,7 +392,7 @@ for the two Modal legs and gates G2 and G3.
 
 One command runs one loop for one target. A target is a stage and a device: the
 stage is `base`, `sft`, `rl`, or `eval`, and the device is `h100` or `t4`. One
-run uses one card on Modal.
+run uses one GPU on Modal.
 
 The loop does five things. It runs the stage for 50 steps or 3 minutes,
 whichever ends first, and it collects a Nsight Systems trace of that run. It
@@ -432,7 +432,7 @@ bar.
 | `cublas_api_sum` | Not a report name in 2023.4.4, and the database holds no cuBLAS table. A host question needs `--sample=cpu --backtrace=fp` |
 | The profiler itself | It adds about 28 percent to the step time. Score on the untraced run only |
 | `add_local_dir` | It hashes the tree, so each patch invalidates the image. A disk cache Volume is required for this loop to be affordable |
-| CUPTI on the local card | Not available under WSL2. Every trace comes from the container |
+| CUPTI on the local GPU | Not available under WSL2. Every trace comes from the container |
 | A Volume inside an image build | Modal attaches a Volume to a function, not to an image, so `--disk_cache` cannot reach a build inside an image. Row PGO.5 is therefore a run-time cache and not an image cache, and the build moved to the container for that reason |
 | `--sample` in 2023.4.4 | Valid, and it needs `--backtrace` to name a function. The default trace takes no sample |
 | A stage that needs a warm start | `sft`, `rl`, and `eval` run here on a fresh model. The trace measures a throughput, and the shapes do not change |
@@ -809,7 +809,7 @@ prerequisite.
 - A search over hyperparameters, batch sizes, or model shapes. The job file, the
   corpus, the seed, and the shape stay fixed across iterations, so the numbers
   stay comparable.
-- Multi-device targets. One card, one stage, one Modal container.
+- Multi-device targets. One GPU, one stage, one Modal container.
 - Local GPU measurement. CUPTI does not work there.
 - Automatic commits. The loop stops at a reviewed working tree.
 - A scheduler for several loops at once. Two loops for two targets may run in

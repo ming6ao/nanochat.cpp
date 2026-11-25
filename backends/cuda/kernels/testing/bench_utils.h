@@ -12,7 +12,7 @@
 //  the backend kernels use (`backends/cuda/device.h`). Ordering is therefore
 //     guaranteed without an explicit stream handle, so timing measures device
 //     time and not host dispatch time.
-//   * `BenchDeviceName`, which reads the card from the seam, and the
+//   * `BenchDeviceName`, which reads the GPU from the seam, and the
 //     `UseDevicePeak` overload that names it. A benchmark then states its
 //     denominator without carrying a device name of its own.
 //
@@ -43,7 +43,7 @@ using BenchReport = nanochat::BenchReport;
 // through `Harness`.
 using Timing = nanochat::Timing;
 
-// The name of the card the process runs on, as the seam reports it. An empty
+// The name of the GPU the process runs on, as the seam reports it. An empty
 // string means the backend named no device.
 inline std::string BenchDeviceName() {
   const Caps caps = kernels::GetCaps();
@@ -51,7 +51,7 @@ inline std::string BenchDeviceName() {
                                      : std::string();
 }
 
-// States the denominator from the card the process runs on. It is the one-arg
+// States the denominator from the GPU the process runs on. It is the one-arg
 // form of `BenchReport::UseDevicePeak`, and it is what a benchmark calls when
 // it does not name a device itself.
 inline double UseDevicePeak(BenchReport* report,

@@ -1,7 +1,7 @@
-// src/runtime_gpu_test.cc -- two device threads that share one card.
+// src/runtime_gpu_test.cc -- two device threads that share one GPU.
 //
 // The gate: the mesh runtime builds two model replicas on two threads that
-// share one physical card. The threads bind with `SelectDevice`, and the
+// share one physical GPU. The threads bind with `SelectDevice`, and the
 // backend state is thread-local, so the two replicas must stay equal after a
 // step. A broken device binding or shared backend scratch shows a parameter
 // mismatch. The collective stages the gradients through the kernel seam, so the
@@ -134,7 +134,7 @@ int main() {
     single.TrainStep(tokens.data(), targets.data());
   }
 
-  // Two replicas on the same card: the in-process collective across two device
+  // Two replicas on the same GPU: the in-process collective across two device
   // contexts.
   const MeshSpec mesh = MeshSpec::Data(std::vector<int>{index, index});
   MeshRuntime pair(mesh, config);

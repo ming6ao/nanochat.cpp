@@ -577,7 +577,7 @@ far below it. This is a container and integer-width difference only.
 
 **Status:** `open`. The reference shards documents by rank, reduces the
 gradients with an all-reduce, and makes the ranks agree on `inf` and `nan`
-handling. `nanochat.cpp` runs one process. The project now targets two T4 cards
+handling. `nanochat.cpp` runs one process. The project now targets two T4 GPUs
 in a Kaggle Notebook, so data parallel training enters the scope. The design is
 in [distributed.md](distributed.md).
 
@@ -603,7 +603,7 @@ epoch until the checkpoint stores the document index (P4).
 
 The reference compiles the model and the fused optimizer steps. Where Triton
 is missing the project disables it (`TORCH_COMPILE_DISABLE=1`; Triton needs
-SM 70+). On a card that runs it, it would fuse elementwise work and change host
+SM 70+). On a GPU that runs it, it would fuse elementwise work and change host
 dispatch cost, not the mathematics, so it is not a parity item here.
 
 ### E5 — Distributed evaluation

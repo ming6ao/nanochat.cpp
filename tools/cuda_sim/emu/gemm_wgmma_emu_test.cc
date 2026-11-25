@@ -14,7 +14,7 @@
 //
 // What it does not cover is stated: the emulation completes every asynchronous
 // step at the point of issue, so a missing wait and a missing fence are
-// invisible here. Only a card run can catch those.
+// invisible here. Only a GPU run can catch those.
 //
 // CPU only, so it carries the `sim` tag and rides the default loop.
 
@@ -257,7 +257,7 @@ int main() {
       {"tn beta fp32 128x256x64", 128, 256, 64, true, false, true, 1.0f, 0.5f});
 
   // The split over the contraction axis. The rule splits a call whose tiles
-  // leave the card idle, and the emulation stands for one multiprocessor, so
+  // leave the GPU idle, and the emulation stands for one multiprocessor, so
   // the count comes from the variable a measurement also names. One tile over
   // two, then over four, covers the partial plane and the reduction pass.
   // A split of a grid with more than one tile: the plane index crosses tiles.

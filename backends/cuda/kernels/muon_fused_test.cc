@@ -29,7 +29,7 @@
 //     exactly that many elements with a sentinel tail behind them, so a phase
 //     that wrote past the end would show up as a changed sentinel;
 //   * a forced `cudaErrorCooperativeLaunchTooLarge` -- the persistent grid
-//     inflated past what the card can keep resident -- falls back to the phase
+//     inflated past what the GPU can keep resident -- falls back to the phase
 //     driver and produces the phase driver's answer.
 //
 // A bf16 build keeps the multi-launch cuBLAS path for every group, so the fused
@@ -311,7 +311,7 @@ void CheckWorkspace(int num_params, int rows, int cols) {
 }
 
 // A cooperative launch the device refuses -- the persistent grid inflated past
-// what the card keeps resident -- has to fall back to the phase driver, and the
+// what the GPU keeps resident -- has to fall back to the phase driver, and the
 // answer has to be the phase driver's.
 void CheckCooperativeFallback(int num_params, int rows, int cols) {
   const int total = num_params * rows * cols;

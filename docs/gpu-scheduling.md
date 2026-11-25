@@ -427,24 +427,24 @@ provider, and section 5 states which column says so.
 
 ### 4.1 The local queue
 
-The target of sections 2 and 3. It selects the card from the host's pool,
+The target of sections 2 and 3. It selects the GPU from the host's pool,
 serializes every job, and records each one. It is the only target that states
 the fields of section 1 in one place.
 
 ### 4.2 Modal
 
-`tools/modal/app.py` deploys one function for each card job. `@_job(leg,
+`tools/modal/app.py` deploys one function for each GPU job. `@_job(leg,
 timeout)` sets the keywords: the image, `cpu`, `gpu`, `timeout`, and
-`max_containers=1`. A function therefore cannot deploy on another card, and one
+`max_containers=1`. A function therefore cannot deploy on another GPU, and one
 function never runs twice at once.
 
 The legs are records, not flags:
 
-| Leg | Card | Architecture | Precision | In the chain |
+| Leg | GPU | Architecture | Precision | In the chain |
 |---|---|---|---|---|
 | `t4` | T4 | `sm_75` | fp32 | yes, first |
 | `h100` | H100 | `sm_90` | bf16 | yes, second |
-| `h100-fp8` | H100 | `sm_90` | fp8 | no: a warm function and no card job |
+| `h100-fp8` | H100 | `sm_90` | fp8 | no: a warm function and no GPU job |
 
 The container sets `NANOCHAT_SANDBOX_BACKEND` to `none`, so nothing applies a
 profile inside it. `tools/nanochat bench` then runs the binary in place. The
@@ -458,7 +458,7 @@ report file that section 6 asks for.
 
 `notebooks/colab_pipeline.ipynb` and `notebooks/colab_setup.py`. The runtime is
 chosen in the notebook, the sandbox backend is `none`, and the session is the
-schedule: one notebook, one card. The artifacts stay in the notebook
+schedule: one notebook, one GPU. The artifacts stay in the notebook
 filesystem, or they travel to the Hub through `notebooks/hub_checkpoint.py`.
 
 There is no job record, no queue, and no timeout beyond the session's own.
@@ -480,20 +480,20 @@ target changes a cell here.
 | In the tree | yes | yes | yes | yes |
 | Unit of work | a job row | one function call | one notebook session | one notebook session |
 | Arbitrates concurrency | one worker, FIFO | `max_containers=1` for one function | the session | the session |
-| Chooses the card | the host's pool, whole pool today | the leg | the runtime type | the runtime type |
+| Chooses the GPU | the host's pool, whole pool today | the leg | the runtime type | the runtime type |
 | Enforces a budget | the profile, through `sandbox.py` | `cpu`, the timeout, the image | the provider's | the provider's |
 | Cancels | `gpuq cancel`, then SIGTERM and SIGKILL | the provider | the notebook | the notebook |
 | Returns a report file | yes, on this host | no: a returned string | the notebook filesystem | the notebook filesystem |
 | Appears in `gpuq list` | yes | no | no | no |
 | Appears in `/tmp/nanochat-gpu.log` | yes | no | no | no |
-| States a device name for the roofline | yes, from the host | no: the leg names the card | no | no |
+| States a device name for the roofline | yes, from the host | no: the leg names the GPU | no | no |
 
 ## 6. What a remote target must satisfy
 
 A path becomes a target when it meets five conditions. Until then this document
 describes it as an execution path, and the matrix says what it cannot do.
 
-1. It records the card in the roofline spelling, such as `h100` or `t4`, so a
+1. It records the GPU in the roofline spelling, such as `h100` or `t4`, so a
    report joins the device table of `backends/cuda/caps.json`.
 2. It returns the report as a file, not as log text, so `tools/nanochat attain`
    reads a `nanochat.bench.v3` document.
@@ -501,7 +501,7 @@ describes it as an execution path, and the matrix says what it cannot do.
    replaces.
 4. It reports a cancellation, so a caller learns that a job stopped.
 5. It writes one record that the local log can list, so one command answers
-   "what is running on which card" across every target.
+   "what is running on which GPU" across every target.
 
 Conditions 1, 2, and 5 are the work of the remote legs. Condition 3 is a
 sentence in each function. Condition 4 is a provider call.
@@ -555,7 +555,7 @@ Non-goals:
 Open gaps, in the order that section 6 asks for them:
 
 1. No remote target returns a report file, so no remote row joins a baseline.
-2. No remote target states the card in the roofline spelling.
+2. No remote target states the GPU in the roofline spelling.
 3. `gpuq list` sees local jobs only.
 4. No target enforces the budgets of two targets alike, so a rate measured on
    one is not a rate on another. Record the device, as

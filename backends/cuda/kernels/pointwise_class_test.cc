@@ -1,7 +1,7 @@
 // The gate of the pointwise class (pointwise_class.hsection 1).
 //
 // The rule is arithmetic over a pass's count and two rates, so it is checkable
-// with no card. The budget below is the H100 entry of
+// with no GPU. The budget below is the H100 entry of
 // `backends/cuda/caps.json`: 3.35 TB/s of memory and a 3 us launch, so one
 // launch moves 10.05 MB.
 //

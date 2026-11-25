@@ -69,7 +69,7 @@ def devices() -> tuple[Device, ...]:
     """Every local accelerator, in ordinal order.
 
     On the reference backend this is one CPU device. On the CUDA backend it is
-    every visible card. The call loads the shared library and reads the device
+    every visible GPU. The call loads the shared library and reads the device
     table; it does not create a device context in the calling thread.
     """
     library = _lib.load()

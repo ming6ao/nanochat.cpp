@@ -5,8 +5,8 @@
 //
 // The tile is the whole design in one struct. It states the block's output
 // box, the depth of one k slice, and the depth of the copy pipeline, and every
-// other count below is derived, so a schedule that asks for a window the card
-// cannot hold fails this header's host test and not a card run.
+// other count below is derived, so a schedule that asks for a window the GPU
+// cannot hold fails this header's host test and not a GPU run.
 //
 // **One warpgroup owns sixty-four rows and the whole two hundred and fifty-six
 // columns.** The product is `wgmma.mma_async.sync.aligned.m64n256k16`, so one
@@ -176,7 +176,7 @@ constexpr int TotalSharedBytes(ScheduleT s, bool split) {
 }
 
 //: The most blocks one output tile is split over. A split buys blocks and pays
-//: a reduction, so a shape that fills the card is never split.
+//: a reduction, so a shape that fills the GPU is never split.
 inline constexpr int kMaxSplit = 8;
 
 //: Accumulator slots a thread holds: the instruction's rows and columns over
@@ -194,9 +194,9 @@ inline constexpr int kProducerRegisters = 32;
 //
 // A block owns one output tile and the whole contraction axis, so the grid is
 // the tile count and nothing else. A tile holds 128 by 256 of C, which fills
-// one multiprocessor, so a call with fewer tiles than the card has
-// multiprocessors leaves part of the card idle. `linear:wgrad:kv` is 25 tiles
-// on a card of 132 blocks and reads 0.136 of the peak, and the ceiling for that
+// one multiprocessor, so a call with fewer tiles than the GPU has
+// multiprocessors leaves part of the GPU idle. `linear:wgrad:kv` is 25 tiles
+// on a GPU of 132 blocks and reads 0.136 of the peak, and the ceiling for that
 // schedule is 25/132.
 //
 // The answer is the split: blocks of one tile take a range of the contraction
@@ -204,7 +204,7 @@ inline constexpr int kProducerRegisters = 32;
 // the whole grid inside one wave, and it never exceeds what the axis holds.
 
 //: The blocks of one tile a call takes. `tiles` is the tile count, `resident`
-//: the blocks the card holds, and `slices` the contraction axis over the staged
+//: the blocks the GPU holds, and `slices` the contraction axis over the staged
 //: slice width, so one split holds at least one slice.
 //:
 //: **The count divides, and it does not round up.** A count that rounds up
@@ -226,7 +226,7 @@ constexpr int SplitFor(int tiles, int resident, int slices) {
 }
 
 static_assert(SplitFor(640, 132, 20) == 1,
-              "a shape that fills the card is not split");
+              "a shape that fills the GPU is not split");
 static_assert(SplitFor(25, 132, 256) == 5,
               "twenty-five tiles split five ways, which is one wave of "
               "a hundred and twenty-five blocks");

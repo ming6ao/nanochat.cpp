@@ -14,7 +14,7 @@
 // the two offsets the orientation implies, and the instruction's last two
 // immediates state the orientation itself. A body that states one without the
 // other reads the wrong bytes and returns a wrong answer, which is what the
-// first card run of the two mn-major forms did (Part 3 section 4, risk 1). So
+// first GPU run of the two mn-major forms did (Part 3 section 4, risk 1). So
 // `ScoreAtom` takes the two orientations as template parameters and passes them
 // to the instruction, and the emulation reads them from there.
 //
@@ -38,12 +38,12 @@
 // fields the device encodes: the sixteen-byte address unit, the fourteen-bit
 // fields, and the layout type. Every read it makes is bounds-checked against
 // the staged region its descriptor named. The probe of
-// `dev/kernels/wgmma_bench.cu` found three defects on a card, and every one was
+// `dev/kernels/wgmma_bench.cu` found three defects on a GPU, and every one was
 // addressing; two of them fail on the CPU through this header.
 //
 // **What the emulation does not check.** It completes every asynchronous step
 // at the point of issue, so a missing fence, a missing wait, and a missing
-// transaction count are invisible here. The parking rule against that is a card
+// transaction count are invisible here. The parking rule against that is a GPU
 // run, andstates it.
 
 #include <cstddef>

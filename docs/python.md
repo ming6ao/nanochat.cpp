@@ -777,7 +777,7 @@ treats a build or lint failure as a hard failure, then scores the
 scored goal needs no network. The code editor applies a patch, builds and tests
 it, restores the previous revision on failure, and records the failed patch as a
 negative sample. The lifecycle manager owns the GPU tenure and frees the model
-with `nanochat_model_free` before it releases the card. The registry holds the
+with `nanochat_model_free` before it releases the GPU. The registry holds the
 version graph, marks one version current, and restores the parent when a metric
 does not improve. The Hub transport publishes the container through the `hf`
 command line interface. The safety gate checks every action against a short rule
@@ -798,9 +798,9 @@ teacher when a checkpoint stays within 5 percent of the teacher pass rate over 2
 consecutive held-out tasks with no escalation. The teacher returns only for a
 new task type.
 
-**GPU tenure.** There is one card, so the work is serial. Reasoning and training
+**GPU tenure.** There is one GPU, so the work is serial. Reasoning and training
 both hold it, an evaluation holds it briefly, and a teacher call uses only the
-network. The reason model and the training job therefore cannot share the card,
+network. The reason model and the training job therefore cannot share the GPU,
 so the unload step is mandatory.
 
 | Failure | Response |

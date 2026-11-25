@@ -2,15 +2,15 @@
 //
 // `JudgeWgmma` states the eight conditions a call must hold and six refusal
 // names, and it is precision free and device free, so every one of them is
-// checkable with no card. That matters for the two the device gate cannot
-// reach: a call the judge refuses stops the host, so a case that reached a card
+// checkable with no GPU. That matters for the two the device gate cannot
+// reach: a call the judge refuses stops the host, so a case that reached a GPU
 // would end the run instead of failing a check.
 //
 // This file holds the refusal side. `dispatch_test` holds the accept side: it
 // states that the body takes every Linear row of the closed list, which is what
 // keeps cuBLAS off those calls.
 //
-// The rule is also what the benchmark reads before it spends card time on a
+// The rule is also what the benchmark reads before it spends GPU time on a
 // row, and what `bench_shapes` prunes its measurement rows with, so a rule
 // change shows up here and not in a sweep.
 //
@@ -200,7 +200,7 @@ void CheckTheDeviceIsRefused() {
   const char* kCase = "a device below the floor";
   Expect(Judge(ResolveGemm(Forward(), /*fp32_c=*/false), /*device_ok=*/false) ==
              WgmmaRefusal::kDevice,
-         "a card below sm_90a is refused", kCase);
+         "a GPU below sm_90a is refused", kCase);
   Expect(std::string(WgmmaRefusalName(WgmmaRefusal::kDevice)) == "device",
          "the device refusal names itself", kCase);
 }

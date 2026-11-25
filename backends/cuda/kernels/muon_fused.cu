@@ -13,7 +13,7 @@
 //
 //   * the phase driver launches one grid per phase execution, sized for that
 //  phase. It is the simulator's path (the emulator runs blocks one at a
-//     time, so a grid barrier there would deadlock), the fallback for a card
+//     time, so a grid barrier there would deadlock), the fallback for a GPU
 //     without a cooperative launch, and the bisection tool a phase gate uses;
 //   * the cooperative driver launches one grid for the whole group and puts a
 //     grid barrier between the executions. The grid is the resident-block query
@@ -1336,7 +1336,7 @@ FusedPlan MakePlan(const MuonParams& params, const float* stacked_grads,
 }
 
 // The one line a refused cooperative launch is allowed. A refusal is the
-// expected answer on a card whose grid the fused kernel cannot fill, so the
+// expected answer on a GPU whose grid the fused kernel cannot fill, so the
 // launch site stays silent, the fallback reports it once, and a training loop
 // does not print it every step.
 void LogCooperativeFallback(CooperativeLaunchOutcome outcome) {
@@ -1350,7 +1350,7 @@ void LogCooperativeFallback(CooperativeLaunchOutcome outcome) {
 }
 
 // One phase execution per launch, each grid sized for its phase. This is the
-// simulator's path, the fallback for a card without a cooperative launch, and
+// simulator's path, the fallback for a GPU without a cooperative launch, and
 // the phase-bisection tool: a phase gate reads one launch's cost at a time.
 void RunPhaseDriver(FusedPlan plan) {
   const int executions = MuonFusedExecutions(plan.ns_steps);

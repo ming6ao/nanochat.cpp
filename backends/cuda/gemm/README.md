@@ -35,7 +35,7 @@ device, the emulation, and a host pass from one interface.
 ## 2. The warpgroup body
 
 `docs/kernels.md` Part 3 section 4 is the plan and the record. This section states
-what the package holds, what the body takes, and what a card read.
+what the package holds, what the body takes, and what a GPU read.
 
 **The files.** `wgmma_tile.h` states the schedule and every count derived from
 it. `gemm_wgmma.cu` states the body: one k loop, one pipeline, one epilogue, and
@@ -66,8 +66,8 @@ resident blocks, and the contraction axis.
 
 | Mode | Grid | Store | Selects when |
 |---|---|---|---|
-| Direct | 132 blocks, a strided walk over the tiles | C | the tiles leave fewer waves than the card can fill in one |
-| Tile split | one tile a block, the axis split between them | partial planes | the tiles leave the card idle |
+| Direct | 132 blocks, a strided walk over the tiles | C | the tiles leave fewer waves than the GPU can fill in one |
+| Tile split | one tile a block, the axis split between them | partial planes | the tiles leave the GPU idle |
 
 A third mode was built and refused: a balanced partition of the flattened (tile,
 slice) space. It reaches 1.52 waves where the walk pays two. It loses more to the
@@ -86,7 +86,7 @@ blocks across the whole tile space. The group's panels then leave the cache
 The orientation is stated twice: the descriptor states the two offsets, and the
 instruction's last two immediates state the orientation. A body that states one
 without the other reads the wrong bytes and returns a wrong answer, which is what
-the first card run of the two mn-major forms did.
+the first GPU run of the two mn-major forms did.
 
 **The eight conditions, and the six names.** `JudgeWgmma` in `gemm_shape.h`
 states them. The names are what the stop prints and what the benchmark's column
@@ -104,7 +104,7 @@ spells.
 **A refused shape stops.** The seam returns void, so the failure is a stop and
 not a status. `StopOnWgmmaRefusal` prints the shape, the condition, and the
 correction, and it exits. It runs before a map is built and before a launch, so a
-refused shape costs no card time. The benchmark asks the same judge first, so a
+refused shape costs no GPU time. The benchmark asks the same judge first, so a
 sweep reports the refusal and continues.
 
 **The gates, and what each one read.**
@@ -113,19 +113,19 @@ sweep reports the refusal and continues.
 tools/nanochat build --config=hopper //backends/cuda/gemm:gemm_wgmma
 cuobjdump -sass bazel-bin/backends/cuda/gemm/gemm_wgmma.pic.o
 tools/nanochat test //tools/cuda_sim/emu:gemm_wgmma_emu_test
-modal run tools/modal/app.py::card_job --name gemm_check
-modal run tools/modal/app.py::card_job --name gemm_bench \
+modal run tools/modal/app.py::gpu_job --name gemm_check
+modal run tools/modal/app.py::gpu_job --name gemm_bench \
   --argv '["--rows","production","--arms","cublas,wgmma","--rounds","9","--json"]'
 ```
 
-The first three need no card. The disassembly reads three k loops with no `LDL`,
+The first three need no GPU. The disassembly reads three k loops with no `LDL`,
 no `STL`, and no stack frame. The emulated leg runs the real source against a
 host reference in double, over the three forms, both stores, a k tail, and a
 ragged column panel.
 
-**The card read.** The device gate passed every case on an H100 80GB HBM3. The
+**The GPU read.** The device gate passed every case on an H100 80GB HBM3. The
 sweep reads 0.279 to 0.986 of cuBLAS over the 15 served rows, at 0.136 to 0.803
-of the card peak, and the `gemm_wgmma` entry of `docs/baselines.json` holds the
+of the GPU peak, and the `gemm_wgmma` entry of `docs/baselines.json` holds the
 rows. The body is the shipped answer and not a promoted candidate: a shipped
 call of its class runs on it.
 
@@ -152,7 +152,7 @@ its store lies over the window. It keeps four stages.
 
 **The walk and the split.** A block walks several tiles, so the fill is paid once
 a call. A tile's last store drains under the next tile's products. `SplitFor`
-states the split over the contraction axis: a call whose tiles leave the card
+states the split over the contraction axis: a call whose tiles leave the GPU
 idle takes several blocks a tile, each over a range of the axis. `WgmmaReduceKernel`
 then sums the partial planes in fp32. `NANOCHAT_WGMMA_SPLIT` names the count for a
 measurement or a gate, and the rule states it otherwise.
@@ -163,7 +163,7 @@ and 2.60 TB/s on the two rows that split. Four blocks a tile and a scalar a lane
 read it at 593 GB/s, which held 41 percent of `linear:wgrad:kv`. The trace and
 the two changes are in
 [../../../docs/kernels.md](../../../docs/kernels.md) Part 3 section 6.2, and
-`gemm_profile` is the card job that measured them.
+`gemm_profile` is the GPU job that measured them.
 ## 3. The gates
 
 | Gate | Command |
@@ -189,7 +189,7 @@ emulator's `__pipeline_wait_prior` is a no-op, so one call carries that risk.
 The device gate runs on an NVIDIA H100 80GB HBM3 at `sm_90a` and bf16. On Modal:
 
 ```bash
-modal run tools/modal/app.py::card_job --name gemm_check
+modal run tools/modal/app.py::gpu_job --name gemm_check
 ```
 
 **A precision build is a selection, not a flag in a source.** The body source

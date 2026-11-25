@@ -48,9 +48,10 @@
 // would hang, because such a spin never reaches the scheduler that detects a
 // deadlock. No family in the tree does that.
 //
-// Not covered by the first cut: `extern __shared__` dynamic shared memory,
-// texture and surface objects, and `__constant__` arrays. Attention and the
-// ResFormer value gate use `extern __shared__`, so they are outside it.
+// `extern __shared__` needs one rewrite and not a mapping: the build rule of an
+// emulated source turns `extern __shared__ T name[];` into a pointer to the
+// block's dynamic buffer. Texture and surface objects and `__constant__` arrays
+// are not covered.
 //
 // This header is emulator-only: it is reachable from `tools/cuda_sim/emu/**`
 // and from the emulated-kernel build, never from a production target.
@@ -493,7 +494,7 @@ inline void NamedBarrierSync(int id, int count) {
 //   * Every read a mapped instruction makes is bounds-checked against the
 //     region its descriptor named. The three defects the WGMMA probe found were
 //     all addressing, and the first of them walked four times past the end of
-//     its operand; this check fails that read on the CPU, before a card run.
+//     its operand; this check fails that read on the CPU, before a GPU run.
 
 struct SharedRegion {
   std::uint32_t token = 0;     // the region's first byte in the shared space

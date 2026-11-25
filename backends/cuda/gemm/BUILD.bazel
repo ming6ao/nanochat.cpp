@@ -69,7 +69,7 @@ cc_library(
 
 # The measurement rows of the sweep (docs/kernels.md Part 3 section 6). Host
 # only: a row states extents and every other quantity is derived, so
-# `bench_shapes_test` checks the list and its arithmetic with no card.
+# `bench_shapes_test` checks the list and its arithmetic with no GPU.
 cc_library(
     name = "bench_shapes",
     srcs = ["bench_shapes.cc"],
@@ -83,9 +83,9 @@ cc_library(
 )
 
 # The performance class of a call: the rule that refuses a shape whose own rate
-# cap is far below the card (docs/kernels.md Part 3 section 6). Host only and
+# cap is far below the GPU (docs/kernels.md Part 3 section 6). Host only and
 # pure: the budget is three numbers, so `gemm_class_test` states every rule with
-# no card. `//src:device_profile` is the same leaf the CPU backend and the CUDA
+# no GPU. `//src:device_profile` is the same leaf the CPU backend and the CUDA
 # `:device` target link, so the profile lookup and this rule read one table.
 cc_library(
     name = "gemm_class",
@@ -118,7 +118,7 @@ cc_test(
 
 # The row list's gate: the list matches the shapes `muon.cu` issues and the
 # Linear calls `src/ops.cc` issues, and it re-checks the seam's default rules
-# and the warpgroup judge, which has no other gate off a card.
+# and the warpgroup judge, which has no other gate off a GPU.
 cc_test(
     name = "dispatch_test",
     srcs = ["dispatch_test.cc"],
@@ -134,8 +134,8 @@ cc_test(
 )
 
 # The warpgroup judge's gate (docs/kernels.md Part 3 section 4). Precision
-# free and device free, so the six refusal names are checked with no card; a
-# refused call stops the host, so a card run could not check them.
+# free and device free, so the six refusal names are checked with no GPU; a
+# refused call stops the host, so a GPU run could not check them.
 cc_test(
     name = "gemm_shape_test",
     srcs = ["gemm_shape_test.cc"],
@@ -159,7 +159,7 @@ cc_test(
 # The device gate of the mainloop: cuBLAS is the reference, because both sides
 # accumulate bf16 products in fp32 and only the order differs. It drives the
 # launchers and not the seam, because a named arm is what the seam answers in a
-# measurement. Needs a card and a bf16 build. An fp32 build compiles the
+# measurement. Needs a GPU and a bf16 build. An fp32 build compiles the
 # stand-in `main` instead, so the label stays in every test list.
 cc_test(
     name = "gemm_gpu_test",
@@ -180,7 +180,7 @@ cc_test(
 )
 
 # The rate gate: one row per shape, once per arm through the shipped `Gemm` and
-# the `NANOCHAT_GEMM_LIB` switch. Needs a card and a bf16 build, so it is a
+# the `NANOCHAT_GEMM_LIB` switch. Needs a GPU and a bf16 build, so it is a
 # benchmark and not a test. It takes the same fp32 stand-in as the gate above.
 #
 # The target states `archs = ["sm_90a"]` for itself, as `wgmma_bench` does, so a

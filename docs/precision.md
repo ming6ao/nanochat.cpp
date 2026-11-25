@@ -55,7 +55,7 @@ fp16 is the only format with a small exponent range.
 - On Turing, fp16 is the only accelerated format and there is no bf16. The fp16
   peak is 65 TFLOP/s against 8.1 TFLOP/s in fp32.
 
-One card gains from fp16: the Turing T4. The gain costs a second compute type, a
+One GPU gains from fp16: the Turing T4. The gain costs a second compute type, a
 second storage tag, a loss-scaling project, an emulator header, and a second
 test leg. The bf16 path replaces that build and needs no loss scaling. The
 PyTorch reference makes the same choice and uses fp32 on pre-Ampere hardware
@@ -522,7 +522,7 @@ The first six checks need no GPU.
 5. The graph check, `//tests:fp8_graph_test`, which runs the layer set, the
    operand formats, and the fp32 state on the CPU backend.
 6. `tools/nanochat test --profile h100 --suite all`, which validates every
-   call shape and the `cublasLt` symbols without a card.
+   call shape and the `cublasLt` symbols without a GPU.
 7. One H100 run of `--config=fp8` on the depth-24 shape, with the step time and
    the loss in [baselines.json](baselines.json).
 

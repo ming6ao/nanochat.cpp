@@ -1,13 +1,16 @@
 # Emulation engine
 
 The emulation engine runs the device code of `nanochat.cpp` on a host computer,
-and it answers as the device that a declaration file names. It is one of three
-backends that answer as a device: the CPU backend, the emulation engine, and the
-API interposer. The CPU backend is the reference, and it arbitrates every value.
+and it answers as the device that a declaration file names. Three things answer
+as a named device: the CPU backend, the emulation engine, and the API
+interposer. Two of them are backends, and the interposer is a prover. The CPU
+backend is the reference, and it arbitrates every value.
 
-The CUDA backend targets Hopper and newer. The declaration holds one row, the
-H100. The development host has no Hopper device, so the emulation engine is the
-only way to check a Hopper build on it.
+The CUDA backend builds for Turing and newer, and one device comes from one
+declaration row. `backends/cuda/caps.json` holds two rows, the H100 and the T4.
+The T4 is still in the list, and its withdrawal is a version change of its own.
+The development host has no Hopper device, so the emulation engine is the only
+way to check a Hopper build on it.
 
 The engine proves the device arithmetic, the addressing, and the staging. It
 proves no rate and no ordering, and it never replaces the CPU backend.
@@ -28,7 +31,9 @@ rates, and the capability bits the device honours. The resolver reads the row
 and returns it as `Caps`, so one device is described in one place.
 
 Two facts cannot come from a row: the device index, and whether a vendor library
-serves a matrix multiply. A backend states both.
+serves a matrix multiply. A backend states both. The emulated backend states
+them in `tools/cuda_sim/emu/emu_caps.cc`: index 0, and no vendor library,
+because its matrix multiplies delegate to the CPU backend.
 
 A backend is compiled for the architecture it targets. This command builds every
 device source and stops:
@@ -86,10 +91,10 @@ Plan BuildPlan(const PlanRequest& request, std::string* why_not);
 
 Four rules make it worth its own file. It is pure, so a test builds a plan for a
 fabricated capability mask and a backend can be proved under the emulation tier
-before it exists. `Model::Create` is its one caller. `tools/nanochat doctor`
-calls it directly with a probe spec, so a user sees the plan before the model
-loads. And it never mutates a device: it answers a question, and something else
-acts on the answer.
+before it exists. Two callers use it: `Model::Create`, and `//src:plan_main`,
+which `tools/nanochat doctor` runs with a probe spec, so a user sees the plan
+before the model loads. And it never mutates a device: it answers a question,
+and something else acts on the answer.
 
 ## 2. The three backends
 
@@ -118,8 +123,8 @@ seam.
 ## 3. The API interposer
 
 The interposer is a shared library that exports the CUDA runtime and cuBLAS
-symbols. `tools/nanochat test --profile` sets `LD_PRELOAD` to it, so the dynamic
-linker binds the calls of `device.cu`, `gemm.cu`, and every launch stub to it.
+symbols. `tests/cuda_sim_preload_test.sh` preloads it, so the dynamic linker
+binds the calls of `device.cu`, `gemm.cu`, and every launch stub to it.
 
 The interposer serves host memory from `malloc` and `free`. It maps
 `cudaMemcpy` to `memcpy` and `cudaMemset` to `memset`. It never calls the real
@@ -139,7 +144,7 @@ because the registration hooks pass it back.
 
 ### 3.1 The symbols it exports
 
-| Family | Symbols | In production |
+| Family | Symbols | A production binary reaches it |
 |---|---|---|
 | Memory | `cudaMalloc`, `cudaFree`, `cudaMemcpy`, `cudaMemset` | yes |
 | Device | `cudaGetDevice`, `cudaGetDeviceCount`, `cudaSetDevice`, `cudaGetDeviceProperties_v2`, `cudaGetErrorString`, `cudaGetLastError`, `cudaDeviceSynchronize` | yes |
@@ -147,7 +152,7 @@ because the registration hooks pass it back.
 | Cooperative | `cudaLaunchCooperativeKernel`, `cudaDeviceGetAttribute`, `cudaOccupancyMaxActiveBlocksPerMultiprocessor` | yes |
 | cuBLAS | `cublasCreate_v2`, `cublasSgemm_v2`, `cublasGemmEx`, `cublasGemmStridedBatchedEx`, `cublasGetStatusString` | yes |
 | cuBLASLt | `cublasLtCreate`, `cublasLtDestroy`, `cublasLtMatmul`, and its descriptor, layout, preference, heuristic, and status entry points | yes |
-| Streams, events, graphs | `cudaStreamCreate`, `cudaEventCreate`, `cudaGraphInstantiate`, and their families | reserved |
+| Streams, events, graphs | `cudaStreamCreate`, `cudaEventCreate`, `cudaGraphInstantiate`, and their families | no, reserved for a later path |
 
 `check_symbols.py` reads the version script as the required set. It compares the
 mock with the undefined symbols of a real CUDA binary, and it fails on a missing
@@ -214,7 +219,9 @@ driver, and no GPU.
    cooperative fiber on the launching thread, because the threads share the
    block memory and meet at a barrier. They do not need to run in parallel.
 4. **Blocks run one at a time,** in `(z, y, x)` order. A block that cannot
-   release a barrier stops with a diagnostic, and it does not hang.
+   release a barrier stops with a diagnostic, and it does not hang. A thread
+   that spins on a flag another thread writes never returns to the scheduler,
+   so that form does hang. No family in the tree writes it.
 5. **The engine defers nothing.** Every asynchronous step completes where it is
    written. A commit, a staged copy, and a barrier wait have no later finish.
 
@@ -263,6 +270,11 @@ The staged-region check is the highest value in this table. A GPU reads past a
 staged region in silence, and the engine stops with the descriptor, the layout,
 the row, and the region.
 
+One test covers five of the seven rows. `//tools/cuda_sim/emu:hopper_emu_test`
+runs the warpgroup product, the descriptor, the tiled copy, the `mbarrier`, and
+the staged region. The named barrier and the register budget have their host arm
+and no case.
+
 ### 4.4 What it resolves instead of emulating
 
 A matrix multiply inside a device source is not emulated. The emulated library
@@ -272,7 +284,7 @@ sits in the same binary.
 | Call | In the emulated build |
 |---|---|
 | `Gemm`, `GemmWgrad` | the CPU backend |
-| `GemmScaledFp8` | no device source calls it |
+| `GemmScaledFp8` | the CPU backend: its one device body is in `gemm.cu`, which is not compiled here |
 | `Alloc`, `Free`, `Memcpy`, `Memset` | the host runtime of the engine |
 
 The engine holds no vendor math library, and no device source needs a stand-in.
@@ -340,9 +352,11 @@ unrounds, and the accumulator stays fp32.
 
 ### 6.3 The scaled GEMM
 
-`GemmScaledFp8` runs through `cublasLtMatmul` on the GPU. The interposer of
-section 3 proves its call shape, and the CPU backend computes its only numeric
-answer. The fp8 layer set is the eligible matrix multiplies of
+`GemmScaledFp8` runs through `cublasLtMatmul` on the GPU, and the fp8 tier is
+withdrawn: a call reaches that arm only when the run names it through
+`NANOCHAT_GEMM_FP8`. The interposer of section 3 proves the call shape, and the
+CPU backend computes its only numeric answer. The fp8 layer set is the eligible
+matrix multiplies of
 [precision.md](precision.md), and `src/fp8_policy.h` states the rule.
 
 The declaration states the fp8 support and the fp8 rate:
@@ -358,14 +372,17 @@ support rejects an fp8 build at startup.
 
 ### 6.4 The numeric trace
 
-One fixture carries a section for each precision. Three legs read it: the CPU
-backend, the emulation engine, and the GPU.
+One fixture carries a section for each precision. Two legs read it, and neither
+needs a GPU.
 
-| Leg | Comparison | Needs a GPU |
-|---|---|---|
-| CPU backend, fp8 | Exact against the fp8 section | no |
-| Emulation engine, fp8 | Exact against the fp8 section | no |
-| Card, fp8 | Exact against the fp8 section, on the discrete records | yes |
+| Leg | Comparison |
+|---|---|
+| CPU backend, fp8 | Exact against the fp8 section |
+| Emulation engine, fp8 | Exact against the fp8 section |
+
+The GPU leg is retired with the chain's, and for the same reason: the pointwise
+floor ends a run whose narrowest pointwise pass moves less than one launch of
+traffic, and this trace is pinned to the shape of its committed golden.
 
 The trace compares the fp8 discrete results byte for byte, so it carries no
 numeric row. The floating-point bounds are the fp8 parity bounds of
@@ -379,7 +396,8 @@ stay exact, because a greedy step is a comparison and not an accumulation.
 2. One rounding function serves the CPU backend and the engine.
 3. The interposer proves the call shape and computes nothing.
 4. The engine never replaces the CPU backend.
-5. The fp8 leg needs a GPU for the final numeric proof.
+5. The fp8 leg has no GPU leg, so the CPU backend and the engine are its
+   whole proof.
 6. The collective operand stays fp32.
 
 ## 7. Running it
@@ -405,8 +423,10 @@ tools/nanochat test --profile h100 --suite fp8 --config=fp8
 tools/nanochat test --profile h100 --suite gemm
 ```
 
-`--profile` sets `NANOCHAT_SIM_PROFILE`, which names the declaration row. The
-api suite additionally supplies `LD_PRELOAD` and the log path, so it runs alone.
+`--profile` names the declaration row and sets `NANOCHAT_SIM_PROFILE`, and every
+suite answers as that device: the reference backend reads the row, and the
+emulated unit reads it through the same resolver. The api suite adds `LD_PRELOAD`
+and the log path through its own wrapper, so it runs alone.
 
 ## 8. Status
 
@@ -415,9 +435,9 @@ These are the facts of today.
 
 | Part | What the tree holds | What it does not hold |
 |---|---|---|
-| The declaration | the `cpu` row and the `h100` row | a row for the emulated part, which is a fixed answer in `emu_caps.cc` |
-| The resolver | one answer from one row, and three bodies that call it | one caller: the `cpu` body still branches on `NANOCHAT_SIMULATOR` |
-| The library policy | `Caps::has_cublas`, set by the resolver | the split into a backend field |
+| The declaration | three rows: `cpu`, `h100`, and `t4` | the T4 row, which a version change withdraws |
+| The resolver | one answer from one row, called by the reference backend, the CUDA backend, and the emulated unit | nothing |
+| The library policy | `Caps::has_cublas`, set by the resolver, and cleared by the emulated unit | one field per backend: under `--config=sim` the reference backend still reports the resolver's value |
 | The CPU backend | every seam entry, and the fused RmsNorm pair | nothing |
 | The API interposer | the runtime, the cuBLAS, and the cuBLASLt families | a numeric answer |
 | The emulation engine | a test library, beside the CPU backend | the seam: no target answers it under `kernels::` |
@@ -437,6 +457,7 @@ check of its device code.
 |---|---|---|
 | The per-lane layout of a tile | the engine holds the slots a lane owns, so the values are right and the ownership is not proven | a GPU |
 | A missing fence or a weak wait | no asynchronous step is deferred | a GPU |
+| A spin wait on another thread's flag | the engine runs one fiber at a time, so a spin never yields to the scheduler | review, and a GPU |
 | Registers, occupancy, bank conflicts, rate | the host has no such property | a GPU, and [performance.md](performance.md) |
 | The call shape of a vendor library | the interposer records and does not compute | a GPU |
 | A functional PTX interpreter | it is a large external dependency, and it does not target this toolkit | not a goal |

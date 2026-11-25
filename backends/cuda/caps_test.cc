@@ -259,7 +259,7 @@ int main(int argc, char** argv) {
   }
 
   // --- the mask's precision bits are the silicon's -------------------------
-  // // A declaration may not grant a precision bit the card lacks
+  // // A declaration may not grant a precision bit the GPU lacks
   // (spec/capability_bits.md section 4): the four precision bits are a fact the
   // runtime answers, and the test recomputes them from the reported compute
   // capability rather than from the file.

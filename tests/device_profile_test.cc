@@ -158,10 +158,10 @@ void TestJoinKey() {
   ExpectTrue(nanochat::FindDeviceProfile("") == nullptr,
              "the empty name has no profile");
   // A vendor spelling that contains one declared key resolves to it, so a run
-  // reports a card the table holds.
+  // reports a GPU the table holds.
   ExpectTrue(nanochat::FindDeviceProfile("NVIDIA H100 80GB HBM3") ==
                  nanochat::FindDeviceProfile("h100"),
-             "a card's marketing name resolves to its declared row");
+             "a GPU's marketing name resolves to its declared row");
 }
 
 void TestUnknownDeviceRefusal() {
@@ -191,8 +191,8 @@ void TestMfuConsistency() {
   for (const DeviceProfile* profile : nanochat::AllDeviceProfiles()) {
     const std::string name = profile->name;
     // The reference rate is declared, and `PeakFlopsForDevice` reads the
-    // declaration. These three checks are what keeps a card's reference rate
-    // from drifting away from the card's other rates: the reference rate must
+    // declaration. These three checks are what keeps a GPU's reference rate
+    // from drifting away from the GPU's other rates: the reference rate must
     // equal one of the declared rates, and it must be the rate the documented
     // rule selects.
     const ReferenceCandidate candidate = MfuReference(*profile);
@@ -234,7 +234,7 @@ void TestMfuConsistency() {
     }
     seen.push_back(profile->name);
   }
-  ExpectTrue(seen.size() >= 2, "the table covers the declared cards");
+  ExpectTrue(seen.size() >= 2, "the table covers the declared GPUs");
 }
 
 void TestLimitTable() {

@@ -446,8 +446,8 @@ py_test(
 # chain's device leg is **retired**, and the pointwise floor of
 # `include/nanochat/pointwise_class.h` is why. `src/ops.cc` ends a run whose
 # narrowest pointwise pass moves less than one launch of traffic, so a run on a
-# card needs `rows * hidden` of at least 2.51 million. This target ran the
-# `demo` profile -- 64 rows of hidden 64 -- on a card, and the committed corpus
+# GPU needs `rows * hidden` of at least 2.51 million. This target ran the
+# `demo` profile -- 64 rows of hidden 64 -- on a GPU, and the committed corpus
 # holds 119 tokens, so no batch can reach the floor.records the retirement and
 # what covers the device path instead.
 

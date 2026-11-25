@@ -104,10 +104,10 @@ JOB_TRAIN = "train"
 JOB_PIPELINE = "pipeline"
 JOB_KINDS = (JOB_TRAIN, JOB_PIPELINE)
 
-#: The two cards the app deploys as separate legs (design section 9, rows 3
-#: and 7). A leg is a whole chain on one card: its own image, its own build of
+#: The two GPUs the app deploys as separate legs (design section 9, rows 3
+#: and 7). A leg is a whole chain on one GPU: its own image, its own build of
 #: ``libnanochat_shared.so``, and therefore its own function name. ``t4`` is
-#: the free Colab and Kaggle card and keeps the bare names, so a call that
+#: the free Colab and Kaggle GPU and keeps the bare names, so a call that
 #: names neither leg nor function reaches ``train``; ``h100`` carries the
 #: suffix.
 LEG_T4 = "t4"
@@ -246,7 +246,7 @@ class JobPlan:
 class Target:
     """One run host.
 
-    ``needs_local_devices`` tells the session whether to check a card count.
+    ``needs_local_devices`` tells the session whether to check a GPU count.
     ``cache_root`` is the staging root for the data. ``run_root`` is the local
     root that maps to the host root. ``prepare`` builds the plan of one job.
     """
@@ -254,7 +254,7 @@ class Target:
     #: The name a caller passes as ``target``.
     name = ""
 
-    #: True when the host runs the job on a local card.
+    #: True when the host runs the job on a local GPU.
     needs_local_devices = True
 
     def cache_root(self) -> Path:
@@ -292,13 +292,13 @@ class LocalTarget(Target):
 
 
 class ModalTarget(Target):
-    """A Modal function runs the job on a remote card.
+    """A Modal function runs the job on a remote GPU.
 
     The path map is built per run, because the remote root is a fixed mount
     point and the local root depends on the notebook.
 
-    ``leg`` names the card the app deployed: :data:`LEG_T4`, the free Colab and
-    Kaggle card, or :data:`LEG_H100`. A leg is its own image and its own build,
+    ``leg`` names the GPU the app deployed: :data:`LEG_T4`, the free Colab and
+    Kaggle GPU, or :data:`LEG_H100`. A leg is its own image and its own build,
     so it is its own pair of functions. ``job_kind`` names the shape of the job
     it runs: :data:`JOB_TRAIN` for one stage, whose run directory is
     ``output.out_dir``, and :data:`JOB_PIPELINE` for the whole chain, whose run
@@ -306,7 +306,7 @@ class ModalTarget(Target):
 
     ``function`` is the Modal function to spawn. It defaults to the name that
     :data:`FUNCTIONS` holds for the ``(leg, job_kind)`` pair, so a notebook
-    selects a card and a job shape and the function name follows; a caller
+    selects a GPU and a job shape and the function name follows; a caller
     passes it explicitly only for a name the table does not hold. A leg changes
     the function name and nothing else: both legs mount the runs Volume at the
     same root, so one path map serves both.

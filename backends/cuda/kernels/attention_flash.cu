@@ -1032,8 +1032,8 @@ bool UseRowDot(const ComputeType* out, RowDotChoice choice) {
 // Whether this device takes the family for this shape. The shape conditions
 // are in `attention_dispatch.h`; this adds the two device answers: tensor
 // cores, and the opt-in shared-memory budget the query-gradient kernel
-// requests. A card whose limit is below that budget keeps the cuBLAS path
-// instead of failing the launch, which is what an `sm_86` card would do.
+// requests. A GPU whose limit is below that budget keeps the cuBLAS path
+// instead of failing the launch, which is what an `sm_86` GPU would do.
 bool UseFusedAttentionBackward(const AttentionParams& p) {
   static const bool ready = [] {
     const Caps caps = GetCaps();

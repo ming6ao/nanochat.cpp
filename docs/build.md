@@ -129,14 +129,14 @@ from the tracked Bazel configuration, so no row drifts from the build.
 | `--config=hopper` | `sm_90` | `bf16` | `cuda` | off |
 <!-- END GENERATED: build-configurations -->
 
-The `sim` column says what answers for the card. `sim` compiles the
+The `sim` column says what answers for the GPU. `sim` compiles the
 capability override, so `GetCaps()` reads the device profile table named by
 `NANOCHAT_SIM_PROFILE` instead of reading the host. Every value is still
 computed by the reference loops, so the engine changes capabilities and never
 numerics.
 
 `sim` belongs to the reference backend alone: the override lives in that backend,
-and a CUDA build links the card instead, so `--config=cuda --config=sim` reaches
+and a CUDA build links the GPU instead, so `--config=cuda --config=sim` reaches
 no target and changes nothing. Device code runs under the emulator, which
 interposes the runtime.
 
@@ -154,29 +154,29 @@ device pass ignores it. A newer toolkit reports that fact as a warning, and
 
 `cuda` and `hopper` differ in scope, and not in kind. `cuda` selects the
 backend alone, so the architecture and the precision stay at their defaults and
-the build serves the oldest card at fp32. `hopper` is a complete device build
+the build serves the oldest GPU at fp32. `hopper` is a complete device build
 (the backend, `sm_90`, and bf16), and it is the choice for a check that needs a
-card.
+GPU.
 
 The commands a task usually wants are these.
 
 | Task | Command |
 |---|---|
 | the whole tree, to run the tests | `tools/nanochat build` |
-| a real Hopper card | `tools/nanochat build --config=hopper` |
-| a simulated device, with no card | `tools/nanochat test --profile h100` |
-| bf16 on an Ampere card | `tools/nanochat build --config=cuda --config=bf16 --@rules_cuda//cuda:archs=sm_80` |
+| a real Hopper GPU | `tools/nanochat build --config=hopper` |
+| a simulated device, with no GPU | `tools/nanochat test --profile h100` |
+| bf16 on an Ampere GPU | `tools/nanochat build --config=cuda --config=bf16 --@rules_cuda//cuda:archs=sm_80` |
 
 Two things about the table are easy to miss.
 
 - **A precision needs an architecture that has it.** `--config=bf16` alone
-  leaves the oldest architecture in place, and a bf16 build on a card without
+  leaves the oldest architecture in place, and a bf16 build on a GPU without
   bf16 fails at model creation, with the device name in the message.
 - **No configuration selects the collective or the warning level.** The native
   ring is the one implementation and it is the default, and a warning is always
   an error, so `--config=cuda` is the whole backend choice.
 
-The architecture is the oldest card the tree supports. An older card is not a
+The architecture is the oldest GPU the tree supports. An older GPU is not a
 target, so a binary built here holds no code for one.
 
 `tools/nanochat build` and `tools/nanochat test --profile` answer different
@@ -185,8 +185,8 @@ stops. A profiled run starts from a device declaration. It reads the
 architecture and the precision of that device, compiles the device code for it,
 and then runs a suite under the profile the device names.
 `//backends/cuda:device_compile` carries the compile: it links the whole device
-backend, so every kernel is built for the declared card even on a host with no
-card. A bf16 device build reaches the hand GEMM's warpgroup body, which compiles
+backend, so every kernel is built for the declared GPU even on a host with no
+GPU. A bf16 device build reaches the hand GEMM's warpgroup body, which compiles
 in about twenty seconds, so `--no-compile` no longer saves a long action.
 
 ## Resource bounds
@@ -284,7 +284,7 @@ A backend is selected at build and link time.
 | Backend | Implements | Notes |
 |---|---|---|
 | the CPU backend | every function of the seam, with plain loops | the reference, the correctness baseline, and the fixture producer; the math library and the host thread runtime |
-| the CUDA backend | every function of the seam; cuBLAS for GEMM | fp32 on the oldest card, bf16 on newer cards; no cuDNN, no vendor collective |
+| the CUDA backend | every function of the seam; cuBLAS for GEMM | fp32 on the oldest GPU, bf16 on newer GPUs; no cuDNN, no vendor collective |
 
 A backend is also the unit of the **library policy**. The policy names the seam
 entries that the backend serves itself. It also names the entries that the
@@ -304,8 +304,8 @@ selects the source, or the code reads the build's compute type. No source tests
 the numeric define; the one header that defines the value is the only file that
 may branch on it.
 
-- The oldest card and the CPU compute in fp32.
-- Ampere and newer cards compute in bf16.
+- The oldest GPU and the CPU compute in fp32.
+- Ampere and newer GPUs compute in bf16.
 - The fp8 compute type computes in bf16 and quantizes the eligible matrix
   multiplications.
 - The persistent state stays fp32 in every build, so the parameter gradient is
@@ -318,20 +318,20 @@ precision policy, the fp8 tier, and the accuracy bounds are in
 
 ### Devices
 
-A card is a row of a backend declaration file, and that file is the single
+A GPU is a row of a backend declaration file, and that file is the single
 device declaration of the tree. The resolver and the planner both derive their
 rows from those files, so a device bring-up adds a file and no header row. The
 capability bit names come from the capability vocabulary.
 
 The declaration is the device axis, and a host is a row of it. `cpu` sits
-beside the cards, and the emulated part is a row of its own rather than a fixed
+beside the GPUs, and the emulated part is a row of its own rather than a fixed
 answer in code.
 
-Two cards serve the tree today: a Hopper training card and the oldest supported
-Turing card. The Turing card has fp32 arithmetic, tensor-core instructions, and
+Two GPUs serve the tree today: a Hopper training GPU and the oldest supported
+Turing GPU. The Turing GPU has fp32 arithmetic, tensor-core instructions, and
 no bf16 arithmetic. Hopper adds bf16 arithmetic. A device declares only the
 precision and the capability bits that its silicon honors, because a
-declaration may not grant what the card lacks. The planner and the roofline
+declaration may not grant what the GPU lacks. The planner and the roofline
 report refuse a device that has no row, and they name it.
 
 ### Adding a backend
@@ -471,13 +471,13 @@ accepts it.
 
 **Tensor cores in the attention kernel.** The attention kernel computes fp32
 statistics with an online softmax and does not use tensor cores. A tensor-core
-variant is the largest available gain on a small card. It belongs in the
+variant is the largest available gain on a small GPU. It belongs in the
 unpromoted prototype area first, and it must beat the current kernel at the
 training shape on a real measurement.
 
-**Two cards from one notebook.** A notebook host provides two cards. Two
-independent jobs, one per card, need no change. Data-parallel training over
-both cards needs the device mesh and the gradient seam of
+**Two GPUs from one notebook.** A notebook host provides two GPUs. Two
+independent jobs, one per GPU, need no change. Data-parallel training over
+both GPUs needs the device mesh and the gradient seam of
 [distributed.md](distributed.md).
 
 **An image with no toolkit.** The container currently holds the source tree,
@@ -561,7 +561,7 @@ Turing leg inside a container.
 volume took 19.1 seconds and the first read after the warm function took 101.9
 seconds, beside 3.4 seconds from a local disk. The volume's latency per file is
 the cost. One package layer above the source tree cost 215 and 63 seconds of
-installation for a profiler that a card job never runs.
+installation for a profiler that a GPU job never runs.
 
 ### 2026-11-08 — three device compiles, and the kernel stopped one
 

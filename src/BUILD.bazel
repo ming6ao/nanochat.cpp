@@ -24,7 +24,7 @@ exports_files([
 # on `nanochat/tensor.h`, so the CPU reference backend can link it to answer
 # `GetCaps` under `--config=sim` without gaining a dependency on the workflow
 # layer. `PeakFlopsForDevice` in `train.cc` reads a row's `reference_peak_flops`
-# through this library, so a card's rate is declared once;
+# through this library, so a GPU's rate is declared once;
 # `//tests:device_profile_test` holds it there.
 cc_library(
     name = "device_profile",
@@ -32,7 +32,9 @@ cc_library(
         "device_profile.cc",
     ],
     copts = nanochat_copts(),
-    defines = precision_defines(),
+    # Local: `tensor.h` stops a build that names no precision, so every consumer
+    # states one, and a propagated copy would only risk a redefinition.
+    local_defines = precision_defines(),
     # The declarations the table is derived from. They are `data` rather than a
     # compiled-in row, so a device bring-up adds a `devices[]` entry in one of
     # these files and no row anywhere in `src/` or in a header. `data` on a
@@ -59,7 +61,9 @@ cc_library(
     srcs = ["json.cc"],
     hdrs = ["json.h"],
     copts = nanochat_copts(),
-    defines = precision_defines(),
+    # Local: `tensor.h` stops a build that names no precision, so every consumer
+    # states one, and a propagated copy would only risk a redefinition.
+    local_defines = precision_defines(),
     deps = [
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
@@ -77,7 +81,8 @@ cc_library(
     srcs = ["capability_names.cc"],
     hdrs = ["capability_names.h"],
     copts = nanochat_copts(),
-    defines = precision_defines(),
+    # Local, for the reason `:json` states.
+    local_defines = precision_defines(),
     deps = ["//include/nanochat:nanochat"],
 )
 
@@ -157,7 +162,7 @@ cc_test(
 )
 
 # The benchmark report's optional row keys. It reads its own document back as
-# text, so it needs no device and no card: the writer is a header.
+# text, so it needs no device and no GPU: the writer is a header.
 cc_test(
     name = "bench_test",
     srcs = ["bench_test.cc"],
@@ -730,7 +735,7 @@ cc_test(
 )
 
 # CUDA flavor of the mesh runtime (Part 3phase 3): two device threads that share
-# one card. This proves the thread-local backend state and the per-thread device
+# one GPU. This proves the thread-local backend state and the per-thread device
 # binding, and it needs one accelerator only. The `gpu` tag keeps it out of the
 # default CPU test loop; `//src:mesh_runtime_test` above remains the CPU proof.
 cc_test(

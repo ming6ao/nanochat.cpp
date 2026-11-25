@@ -83,7 +83,7 @@ enum class MuonFusedDriver {
   // it does not or when the launch is refused. What `MuonUpdate` asks for.
   kAuto,
   // One launch per phase execution. The simulator's path, the fallback for a
-  // card without a cooperative launch, and the phase-bisection tool.
+  // GPU without a cooperative launch, and the phase-bisection tool.
   kPhase,
   // One launch for the whole group, with a grid barrier between executions, and
   // the phase driver as the fallback.

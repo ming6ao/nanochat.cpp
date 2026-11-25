@@ -239,7 +239,7 @@ subset separately, mirroring the post-training loop's logging.
 
 `EvalBpb` measures bits per byte with a forward pass only. It must skip the
 activation buffers that the backward pass reads, or the arena does not fit the
-card. Grad mode is the equivalent of `torch.no_grad()`. The implementation is
+GPU. Grad mode is the equivalent of `torch.no_grad()`. The implementation is
 in `src/model.cc`, `src/eval.cc`, and `src/grad_mode_test.cc`.
 
 ### 1. Purpose
@@ -275,7 +275,7 @@ The arena contains three groups:
 | Backward and global scratch | `dx_*`, `g_a_`, `g_b_`, `block_scratch_` | `33 * R * hidden` |
 
 Here `R` is `batch * seq`. For `R = 32768`, `hidden = 768`, `L = 12`, and
-`padded_vocab = 32768`, the total is about 36 GB in fp32. No supported card
+`padded_vocab = 32768`, the total is about 36 GB in fp32. No supported GPU
 holds it.
 
 ### 3. Mechanism

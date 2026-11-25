@@ -35,7 +35,7 @@ __all__ = [
     "Topology",
     "answer",
     "best_batch",
-    "card_bytes",
+    "gpu_bytes",
     "flops_per_token",
     "frontier",
     "hardware",
@@ -198,7 +198,7 @@ class Topology:
         return (1.0 - self.overlap) * full
 
 
-#: The Kaggle two-T4 group. The cards share a host and have no NVLink.
+#: The Kaggle two-T4 group. The GPUs share a host and have no NVLink.
 KAGGLE_T4X2 = Topology(world_size=2, interconnect="pcie3")
 
 
@@ -390,7 +390,7 @@ def memory_breakdown(spec: ModelSpec, batch: int,
     }
 
 
-def card_bytes(spec: ModelSpec, batch: int, precision: str) -> int:
+def gpu_bytes(spec: ModelSpec, batch: int, precision: str) -> int:
     """The total memory one device needs for training at ``batch``."""
     return sum(memory_breakdown(spec, batch, precision).values())
 
@@ -469,7 +469,7 @@ def best_batch(spec: ModelSpec, hw: Hardware, precision: str,
     budget = hw.budget_bytes()
     best = 0
     for batch in range(1, max_batch + 1):
-        if card_bytes(spec, batch, precision) <= budget:
+        if gpu_bytes(spec, batch, precision) <= budget:
             best = batch
         else:
             break
@@ -518,7 +518,7 @@ def _candidate(spec: ModelSpec, batch: int, hw: Hardware, topo: Topology,
     return Candidate(
         spec=spec, precision=precision, batch=batch,
         params=counts["total"],
-        bytes=card_bytes(spec, batch, precision),
+        bytes=gpu_bytes(spec, batch, precision),
         tokens_per_second=tokens_per_second(spec, batch, hw, topo, precision),
         efficiency=scaling_efficiency(spec, batch, hw, topo, precision),
         sync_fraction=(sync / compute) if compute > 0 else 0.0,
@@ -588,7 +588,7 @@ def _row_dict(row: Candidate, name: str) -> dict:
         "batch": row.batch,
         "rows": row.rows,
         "params": row.params,
-        "card_bytes": row.bytes,
+        "gpu_bytes": row.bytes,
         "card_gib": round(row.gib, 2),
         "tokens_per_second": row.tokens_per_second,
         "scaling_efficiency": round(row.efficiency, 3),
@@ -640,7 +640,7 @@ def answer(hw: Hardware, topo: Topology, precision: str = "fp32",
     }
 
 
-#: The balanced fit for the two Kaggle T4 cards at fp32.
+#: The balanced fit for the two Kaggle T4 GPUs at fp32.
 BEST_FIT_T4 = ModelSpec(layers=16, hidden=1024, heads=8, kv_heads=4, seq=4096)
 
 

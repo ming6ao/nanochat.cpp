@@ -10,7 +10,7 @@
 // purposes that read a rate are `PeakFlopsForDevice` (the reference MFU line,
 // from `reference_peak_flops`) and `PeakFlopsForCompute` (the project MFU line,
 // from the declared rate at a precision); both read a row here through
-// `PeakFlopsFor`, so one card has one number per purpose and per precision.
+// `PeakFlopsFor`, so one GPU has one number per purpose and per precision.
 // `//tests:device_profile_test` enforces it.
 //
 // Two views come out of the same parse, and `include/nanochat/device_profile.h`
@@ -284,7 +284,7 @@ const DerivedTable& Table() {
       table.names.push_back(device.name);
     }
     // Ordered by descending capability, which is what the header promises: the
-    // newest compute capability first, and the faster card first within one.
+    // newest compute capability first, and the faster GPU first within one.
     std::sort(
         table.names.begin(), table.names.end(),
         [&declared](const std::string& a, const std::string& b) {

@@ -62,7 +62,7 @@ Two rules govern `features`:
    only where the E4M3/E5M2 tensor core exists (sm_89 and later, Hopper 9.0).
    The primitive tier, the two stateful entries, and the three registered
    override bits appear on every entry, because they are promises about this
-   backend's code and not about a card. `spec/capability_bits.md` §4: a device
+   backend's code and not about a GPU. `spec/capability_bits.md` §4: a device
    that offers no fp8 path declares neither fp8 bit.
 
 ## The capability mask
@@ -79,7 +79,7 @@ mask = (caps.json-derived profile entry, minus its precision bits)
   (`stateful_adamw`, `stateful_muon`) and override (`override_*`) bits.
 - The **silicon** supplies the precision bits (`fp32` always, `bf16` from
   sm_80, the fp8 pair from sm_89 when the fp8 path is built), because a profile
-  written for the fastest member of a family must not make a card without bf16
+  written for the fastest member of a family must not make a GPU without bf16
   units claim bf16.
 - `supports_fp32`, `supports_bf16`, `supports_fp8` and `Supports(DType)` are
   read back off the mask, so the two spellings of one answer cannot disagree.

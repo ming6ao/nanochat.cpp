@@ -153,7 +153,7 @@ constexpr int kAtomStepMn = 2 * 8 * kSwizzleBytes;
 constexpr int kTileElements = kDefault.tile_m * kDefault.tile_n;
 
 //: The blocks one tile's reduction takes. A pass with one block a tile has the
-//: same problem the split answers: a grid of twenty-five blocks leaves the card
+//: same problem the split answers: a grid of twenty-five blocks leaves the GPU
 //: idle. Sixteen blocks a tile turn a hundred and twenty-eight rows into
 //: sixteen ranges of eight.
 //:
@@ -352,7 +352,7 @@ struct alignas(8) ColumnPair {
 //:
 //: A row-major walk hands each block its own A panel and its own B panel, and
 //: the resident blocks then share nothing: the steady state is the memory
-//: system and not the tensor cores, which is what the card read
+//: system and not the tensor cores, which is what the GPU read
 //: So the walk groups the grid into panels
 //: of `group_m` rows by `group_n` columns of tiles and walks the columns of
 //: groups first. A group is about one wave of blocks, so its panels are read
@@ -1086,8 +1086,8 @@ bool LaunchTyped(OperandForm form, const ResolvedGemm& gemm,
   const int padded_m = (grid_m + group_m - 1) / group_m * group_m;
   const int grid = padded_m * grid_n;
 
-  // The split over the contraction axis. A call whose tiles fill the card takes
-  // one block a tile and writes C. A call that leaves the card partly idle
+  // The split over the contraction axis. A call whose tiles fill the GPU takes
+  // one block a tile and writes C. A call that leaves the GPU partly idle
   // takes several blocks a tile, each over a range of the contraction axis, and
   // writes a partial plane that the reduction pass sums.
   const int slices = (gemm.k + kDefault.k_slice - 1) / kDefault.k_slice;
@@ -1158,7 +1158,7 @@ bool LaunchTyped(OperandForm form, const ResolvedGemm& gemm,
 //:
 //: **Read once.** `GetCaps` asks the driver for the device's properties, and
 //: that question costs milliseconds: a launcher that asks it on every call pays
-//: a fixed cost larger than most of the products it serves. The first card run
+//: a fixed cost larger than most of the products it serves. The first GPU run
 //: of the sweep read 3.46 ms a call for that reason, which is why this is a
 //: static and not a call.
 bool DeviceCanRun() {

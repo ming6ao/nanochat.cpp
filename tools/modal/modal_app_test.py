@@ -3,7 +3,7 @@
 The test imports the app with a stub Modal SDK, so it needs no SDK, no account,
 and no network. It gates what a client cannot see:
 
-- the two legs of ``docs/post-training.md`` section 7 -- one card, one
+- the two legs of ``docs/post-training.md`` section 7 -- one GPU, one
   architecture, one precision, and the flag triple each build passes;
 - one image per leg, so a T4 container declares ``sm_75`` at fp32 and an H100
   container declares ``sm_90`` at bf16;
@@ -184,69 +184,69 @@ class AppTest(unittest.TestCase):
     def test_the_demo_is_a_local_entry_point(self) -> None:
         _module, sdk = _load_app(with_sdk=True)
         self.assertEqual(sdk.local_entrypoints,
-                         ["card_job", "warm_cache", "profile_stage",
+                         ["gpu_job", "warm_cache", "profile_stage",
                           "measure_stage", "profile_demo", "pipeline_demo"])
 
     def test_the_warm_entry_point_covers_every_leg(self) -> None:
-        # A leg with no warm function pays its cold build inside a card job,
+        # A leg with no warm function pays its cold build inside a GPU job,
         # which is the case this entry point exists to avoid.
         self.assertEqual(sorted(self.app.WARM_FUNCTIONS),
                          sorted(self.app.LEGS))
         for name, function in self.app.WARM_FUNCTIONS.items():
             self.assertTrue(callable(function), name)
 
-    def test_the_card_job_table_names_the_gates_and_the_probe(self) -> None:
+    def test_the_gpu_job_table_names_the_gates_and_the_probe(self) -> None:
         # One entrypoint serves the gates and benchmarks of the two tensor-core
         # families, and the WGMMA probe of docs/kernels.md Part 3 phase 0 and
         # docs/attention.md Part 8 phase H1. The table is the list a caller can
         # spell, and each row holds the Function the image built.
         module, _sdk = _load_app(with_sdk=True)
-        self.assertEqual(sorted(module.CARD_JOBS),
+        self.assertEqual(sorted(module.GPU_JOBS),
                          ["attention_bench", "attention_check",
                           "attention_hopper_check", "decode_bench",
                           "decode_sanitize", "gemm_bench",
                           "gemm_check", "gemm_profile", "grad_norm_bench",
                           "muon_bench", "pointwise_bench", "qk_prep_bench",
                           "rms_norm_bench", "wgmma_bench"])
-        self.assertEqual(module.CARD_JOBS["pointwise_bench"].job.__name__,
+        self.assertEqual(module.GPU_JOBS["pointwise_bench"].job.__name__,
                          "bench_pointwise_h100")
-        self.assertEqual(module.CARD_JOBS["gemm_check"].job.__name__,
+        self.assertEqual(module.GPU_JOBS["gemm_check"].job.__name__,
                          "check_gemm_h100")
-        self.assertEqual(module.CARD_JOBS["gemm_bench"].job.__name__,
+        self.assertEqual(module.GPU_JOBS["gemm_bench"].job.__name__,
                          "bench_gemm_h100")
-        self.assertEqual(module.CARD_JOBS["muon_bench"].job.__name__,
+        self.assertEqual(module.GPU_JOBS["muon_bench"].job.__name__,
                          "bench_h100")
-        self.assertEqual(module.CARD_JOBS["attention_check"].job.__name__,
+        self.assertEqual(module.GPU_JOBS["attention_check"].job.__name__,
                          "check_attention_h100")
-        self.assertEqual(module.CARD_JOBS["attention_bench"].job.__name__,
+        self.assertEqual(module.GPU_JOBS["attention_bench"].job.__name__,
                          "bench_attention_h100")
         self.assertEqual(
-            module.CARD_JOBS["attention_hopper_check"].job.__name__,
+            module.GPU_JOBS["attention_hopper_check"].job.__name__,
             "check_attention_hopper_h100")
-        self.assertEqual(module.CARD_JOBS["wgmma_bench"].job.__name__,
+        self.assertEqual(module.GPU_JOBS["wgmma_bench"].job.__name__,
                          "bench_wgmma_h100")
         # The two row sets of the one binary are one job, and the job takes the
         # probe's own `--rows`, so a gate reads its own rows from one run.
-        self.assertNotIn("wgmma_probe", module.CARD_JOBS)
-        self.assertNotIn("attention_wgmma", module.CARD_JOBS)
+        self.assertNotIn("wgmma_probe", module.GPU_JOBS)
+        self.assertNotIn("attention_wgmma", module.GPU_JOBS)
         for name in ("gemm_bench", "attention_bench", "pointwise_bench",
                      "wgmma_bench", "gemm_profile", "muon_bench",
                      "rms_norm_bench", "grad_norm_bench", "qk_prep_bench",
                      "decode_bench"):
-            self.assertTrue(module.CARD_JOBS[name].takes_argv)
+            self.assertTrue(module.GPU_JOBS[name].takes_argv)
         for name in ("gemm_check", "attention_check",
                      "attention_hopper_check"):
-            self.assertFalse(module.CARD_JOBS[name].takes_argv)
+            self.assertFalse(module.GPU_JOBS[name].takes_argv)
 
-    def test_every_named_benchmark_is_a_card_job(self) -> None:
+    def test_every_named_benchmark_is_a_gpu_job(self) -> None:
         # `tools/nanochat bench <name>` states that the name is the one this app
         # spells, and a baseline records the command it was measured with. An
         # entry the table does not hold is therefore a number no reader can
         # reproduce (docs/performance.md section 1).
         from nanochat_cpp import cli
 
-        missing = sorted(set(cli.BENCHMARKS) - set(self.app.CARD_JOBS))
-        self.assertEqual(missing, [], "named benchmarks with no card job")
+        missing = sorted(set(cli.BENCHMARKS) - set(self.app.GPU_JOBS))
+        self.assertEqual(missing, [], "named benchmarks with no GPU job")
 
     def test_the_gemm_benchmark_runs_on_the_bf16_image(self) -> None:
         # The report's `host.precision` is a fact of the library that ran, so the
@@ -256,17 +256,17 @@ class AppTest(unittest.TestCase):
         self.assertIs(calls["bench_gemm_h100"]["image"],
                       module.image_for(module.H100))
 
-    def test_the_card_job_lists_its_names_and_refuses_an_unknown_one(self) -> None:
+    def test_the_gpu_job_lists_its_names_and_refuses_an_unknown_one(self) -> None:
         module, _sdk = _load_app(with_sdk=True)
         listed = io.StringIO()
         with mock.patch("sys.stdout", listed):
-            module.card_job("")
-        for name in module.CARD_JOBS:
+            module.gpu_job("")
+        for name in module.GPU_JOBS:
             self.assertIn(name, listed.getvalue())
         refused = io.StringIO()
         with mock.patch("sys.stderr", refused):
             with self.assertRaises(SystemExit) as raised:
-                module.card_job("no_such_job")
+                module.gpu_job("no_such_job")
         self.assertEqual(raised.exception.code, 2)
         self.assertIn("no_such_job", refused.getvalue())
 
@@ -313,15 +313,15 @@ class LegTest(unittest.TestCase):
         import target
 
         # The client names the two legs the chain deploys. The app holds one more
-        # image, the fp8 leg, which one card job names and no run picks up.
+        # image, the fp8 leg, which one GPU job names and no run picks up.
         self.assertEqual(sorted(self.app.LEGS),
                          sorted([*target.LEGS, "h100-fp8"]))
         self.assertEqual(tuple(leg.name for leg in self.app.LEG_ORDER),
                          (target.LEG_T4, target.LEG_H100))
 
-    def test_the_fp8_leg_is_one_card_at_sm_90_in_fp8(self) -> None:
+    def test_the_fp8_leg_is_one_gpu_at_sm_90_in_fp8(self) -> None:
         leg = self.app.H100_FP8
-        self.assertEqual((leg.name, leg.card, leg.count),
+        self.assertEqual((leg.name, leg.gpu, leg.count),
                          ("h100-fp8", "H100", 1))
         self.assertEqual((leg.arch, leg.precision), ("sm_90", "fp8"))
         self.assertEqual(leg.capability, "9.0")
@@ -338,15 +338,15 @@ class LegTest(unittest.TestCase):
         self.assertIs(self.app.LEG_ORDER[0], self.app.T4)
         self.assertIs(self.app.LEG_ORDER[1], self.app.H100)
 
-    def test_the_t4_leg_is_one_card_at_sm_75_in_fp32(self) -> None:
+    def test_the_t4_leg_is_one_gpu_at_sm_75_in_fp32(self) -> None:
         leg = self.app.T4
-        self.assertEqual((leg.name, leg.card, leg.count), ("t4", "T4", 1))
+        self.assertEqual((leg.name, leg.gpu, leg.count), ("t4", "T4", 1))
         self.assertEqual((leg.arch, leg.precision), ("sm_75", "fp32"))
         self.assertEqual(leg.capability, "7.5")
 
-    def test_the_h100_leg_is_one_card_at_sm_90_in_bf16(self) -> None:
+    def test_the_h100_leg_is_one_gpu_at_sm_90_in_bf16(self) -> None:
         leg = self.app.H100
-        self.assertEqual((leg.name, leg.card, leg.count), ("h100", "H100", 1))
+        self.assertEqual((leg.name, leg.gpu, leg.count), ("h100", "H100", 1))
         self.assertEqual((leg.arch, leg.precision), ("sm_90", "bf16"))
         self.assertEqual(leg.capability, "9.0")
 
@@ -385,8 +385,8 @@ class LegTest(unittest.TestCase):
         self.assertEqual(self.app.gpu_request("A100-80GB", 4), "A100-80GB:4")
         self.assertEqual(self.app.gpu_request("T4", 1), "T4")
 
-    def test_the_roofline_device_is_the_card_of_the_leg(self) -> None:
-        # The device limit table is keyed by the card in lower case.
+    def test_the_roofline_device_is_the_gpu_of_the_leg(self) -> None:
+        # The device limit table is keyed by the GPU in lower case.
         self.assertEqual(self.app.T4.device, "t4")
         self.assertEqual(self.app.H100.device, "h100")
 
@@ -494,7 +494,7 @@ class ImageTest(unittest.TestCase):
     def test_the_profiler_layer_sits_below_the_tree(self) -> None:
         # A layer above the tree copy is rebuilt by every source change, and the
         # profiler is a 335 MB apt install: one file cost 215 and 63 seconds on
-        # 2026-11-10, for a profiler a card job never runs.
+        # 2026-11-10, for a profiler a GPU job never runs.
         text = _source()
         self.assertNotIn("image_for(leg).run_commands", text)
         self.assertIn("_build_image(leg, profile=True)", text)
@@ -673,7 +673,7 @@ class ImageTest(unittest.TestCase):
 
     def test_no_chain_leg_builds_an_fp8_training_path(self) -> None:
         # Decision P3 of docs/post-training.md section 4. The fp8 image exists
-        # for one card job, which times a benchmark and trains nothing, so the
+        # for one GPU job, which times a benchmark and trains nothing, so the
         # rule is about LEG_ORDER and not about the file.
         for leg in self.app.LEG_ORDER:
             self.assertNotEqual(leg.precision, "fp8", leg.name)
@@ -690,8 +690,8 @@ class ImageTest(unittest.TestCase):
             self.assertNotIn(gone, text)
 
 
-class CheckCardsTest(unittest.TestCase):
-    """The card guard: the leg, the container, and the job must agree."""
+class CheckGpusTest(unittest.TestCase):
+    """The GPU guard: the leg, the container, and the job must agree."""
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -704,49 +704,49 @@ class CheckCardsTest(unittest.TestCase):
     def job(self, replicas: int) -> str:
         return json.dumps({"mesh": {"count": replicas}})
 
-    def test_one_replica_on_one_card_passes(self) -> None:
-        self.app._check_cards(self.app.T4, self.job(1))
+    def test_one_replica_on_one_gpu_passes(self) -> None:
+        self.app._check_gpus(self.app.T4, self.job(1))
 
     def test_the_h100_leg_checks_sm_90(self) -> None:
         self.app._device_capability = lambda: "9.0"
-        self.app._check_cards(self.app.H100, self.job(1))
+        self.app._check_gpus(self.app.H100, self.job(1))
 
-    def test_a_t4_container_rejects_an_h100_card(self) -> None:
+    def test_a_t4_container_rejects_an_h100_gpu(self) -> None:
         # A mismatched deployment stops before the chain starts (section 7).
         self.app._device_capability = lambda: "9.0"
         with self.assertRaises(RuntimeError) as caught:
-            self.app._check_cards(self.app.T4, self.job(1))
+            self.app._check_gpus(self.app.T4, self.job(1))
         self.assertIn("the t4 image is built for sm_75", str(caught.exception))
         self.assertIn("deploy an image", str(caught.exception))
 
-    def test_an_h100_container_rejects_a_t4_card(self) -> None:
+    def test_an_h100_container_rejects_a_t4_gpu(self) -> None:
         with self.assertRaises(RuntimeError) as caught:
-            self.app._check_cards(self.app.H100, self.job(1))
+            self.app._check_gpus(self.app.H100, self.job(1))
         self.assertIn("the h100 image is built for sm_90",
                       str(caught.exception))
 
     def test_a_count_that_disagrees_with_the_leg_stops(self) -> None:
         self.app._device_count = lambda: 4
         with self.assertRaises(RuntimeError) as caught:
-            self.app._check_cards(self.app.T4, self.job(4))
+            self.app._check_gpus(self.app.T4, self.job(4))
         self.assertIn("deploy the leg with its own count",
                       str(caught.exception))
 
     def test_a_job_that_disagrees_with_the_count_stops(self) -> None:
         with self.assertRaises(RuntimeError) as caught:
-            self.app._check_cards(self.app.T4, self.job(4))
+            self.app._check_gpus(self.app.T4, self.job(4))
         self.assertIn("world_size 1", str(caught.exception))
 
     def test_a_job_without_a_mesh_is_the_leg_count(self) -> None:
         # A pipeline job declares no mesh: the chain runs one replica of each
         # stage (docs/post-training.md B11), so the leg's count governs.
-        self.app._check_cards(self.app.T4, json.dumps({"run_id": "demo",
+        self.app._check_gpus(self.app.T4, json.dumps({"run_id": "demo",
                                                        "profile": "demo"}))
 
     def test_a_wrong_architecture_stops_a_pipeline_job(self) -> None:
         self.app._device_capability = lambda: "8.0"
         with self.assertRaises(RuntimeError) as caught:
-            self.app._check_cards(self.app.H100, json.dumps({"run_id": "demo"}))
+            self.app._check_gpus(self.app.H100, json.dumps({"run_id": "demo"}))
         self.assertIn("deploy an image", str(caught.exception))
 
 
@@ -1083,9 +1083,9 @@ class PipelineTest(_RemoteFixture):
         self.run_once()
         self.assertEqual(self.commits, [True])
 
-    def test_the_card_check_runs_on_the_rewritten_job(self) -> None:
+    def test_the_gpu_check_runs_on_the_rewritten_job(self) -> None:
         seen = []
-        with mock.patch.object(self.app, "_check_cards",
+        with mock.patch.object(self.app, "_check_gpus",
                                lambda leg, job_json: seen.append((leg,
                                                                   job_json))):
             self.run_once()
@@ -1096,14 +1096,14 @@ class PipelineTest(_RemoteFixture):
 
     def test_the_h100_function_checks_the_h100_leg(self) -> None:
         seen = []
-        with mock.patch.object(self.app, "_check_cards",
+        with mock.patch.object(self.app, "_check_gpus",
                                lambda leg, job_json: seen.append(leg)):
             self.run_once(name="pipeline_h100")
         self.assertIs(seen[0], self.app.H100)
 
-    def test_one_chain_at_a_time_on_one_card(self) -> None:
+    def test_one_chain_at_a_time_on_one_gpu(self) -> None:
         # Another chain at the same time would fight for the Volume and the
-        # card, so the function keeps the `train` limit (section 6.3).
+        # GPU, so the function keeps the `train` limit (section 6.3).
         for name, leg in (("pipeline", "T4"), ("pipeline_h100", "H100"),
                           ("train", "T4"), ("train_h100", "H100")):
             keywords = self.call(name)
@@ -1626,7 +1626,7 @@ class DocumentTest(unittest.TestCase):
         self.assertEqual(self.app.gate_failures(document), [])
 
     def test_a_single_leg_run_answers_the_gates_it_can(self) -> None:
-        # A throughput run on one card asks for one container and has no G2 to
+        # A throughput run on one GPU asks for one container and has no G2 to
         # answer, because the gate compares the two legs (section 8).
         document = self.app.demo_document({"h100": self.answer()},
                                           legs=(self.app.H100,))
@@ -1666,7 +1666,7 @@ class DocumentTest(unittest.TestCase):
 
     def test_the_leg_summary_names_the_leg_and_its_report(self) -> None:
         summary = self.app.demo_document(self.answers())["legs"]["h100"]
-        self.assertEqual((summary["leg"], summary["card"],
+        self.assertEqual((summary["leg"], summary["gpu"],
                           summary["precision"]), ("h100", "H100", "bf16"))
         self.assertEqual(summary["arch"], "sm_90")
         self.assertEqual(summary["host"]["precision"], "bf16")

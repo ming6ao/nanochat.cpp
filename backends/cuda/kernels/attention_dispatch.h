@@ -8,7 +8,7 @@
 //
 // Three paths exist, and one of them is the baseline:
 //   1. the Hopper forward tile, the warpgroup product with both operand rings
-//  filled by the copy engine, on a card of compute capability 9.0;
+//  filled by the copy engine, on a GPU of compute capability 9.0;
 //   2. the fp32 fused tile, on a build whose matmuls have no tensor cores to
 //  lose to;
 //   3. the cuBLAS decomposition, for every other shape, and the baseline every

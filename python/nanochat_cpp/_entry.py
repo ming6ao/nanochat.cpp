@@ -43,7 +43,7 @@ COMMANDS = (
         "                             `--no-compile` skips the device compile",
         "                             that a profiled run performs first",
         "                             declared device (backends/*/caps.json): it",
-        "                             compiles the device backend for that card,",
+        "                             compiles the device backend for that GPU,",
         "                             then selects the reference engine and",
         "                             passes the profile. Suites: api correctness",
         "                             fp8-fast gemm kernel profile all (default",
@@ -99,7 +99,7 @@ COMMANDS = (
     Command("bench", (
         "  bench <name>|<all>|-- <cmd...>",
         "                             build and run a named benchmark in the",
-        "                             queue; `all` runs every one the card takes;",
+        "                             queue; `all` runs every one the GPU takes;",
         "                             `-- <cmd...>` runs a binary the caller",
         "                             names. --out DIR keeps one document per",
         "                             binary, --merge PATH joins them",

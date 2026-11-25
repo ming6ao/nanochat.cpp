@@ -1,7 +1,7 @@
 // The rate report of the pointwise family.
 //
 // A pointwise pass is memory bound by construction, so the number a reader
-// needs is its byte rate and its share of the card's memory peak, not its share
+// needs is its byte rate and its share of the GPU's memory peak, not its share
 // of the arithmetic peak. This binary states both, one row per code and count,
 // and it states the family's class beside them (`pointwise_class.h`), so a
 // recorded row and the rule that refuses a small pass are read from one
@@ -10,7 +10,7 @@
 // **One family, one resource.** The rows are the shapes the model issues: the
 // MLP activation and the residual add at two production row counts, and one toy
 // count that the class refuses. A row states `bytes`, so the report writes its
-// byte rate and its share of the card's memory peak beside its share of the
+// byte rate and its share of the GPU's memory peak beside its share of the
 // arithmetic peak (`nanochat/bench.h`), and the console repeats the rate and
 // the class the family's rule gives it. The baseline entry quotes the report.
 //
@@ -18,7 +18,7 @@
 // the second-level cache flushed before every call, its cost measured and
 // removed, and the minimum and median of the rounds
 // (`backends/cuda/kernels/testing/bench_protocol.h`). Correctness is not
-// checked here: `//backends/cuda/kernels:pointwise_gpu_test` is the card's
+// checked here: `//backends/cuda/kernels:pointwise_gpu_test` is the GPU's
 // gate, and a benchmark that re-checked would duplicate it.
 //
 
@@ -113,7 +113,7 @@ int IterationsFor(double bytes, const Budget& budget) {
   return static_cast<int>(count);
 }
 
-// The share of the card's memory peak one measured call reached.
+// The share of the GPU's memory peak one measured call reached.
 double ShareOfMemoryPeak(double bytes, double ms, const Budget& budget) {
   if (!(ms > 0.0) || !(budget.bandwidth_bytes_per_second > 0.0)) return 0.0;
   return bytes / (ms * 1e6) / budget.bandwidth_bytes_per_second;

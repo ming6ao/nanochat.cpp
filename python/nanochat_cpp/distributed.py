@@ -1,8 +1,8 @@
-"""Two-card data-parallel launch for the Kaggle notebook.
+"""Two-GPU data-parallel launch for the Kaggle notebook.
 
 One :class:`DistributedPlan` holds the run. :func:`command_for` builds the
 ``nanochat_cli train`` argument list for one rank. :func:`launch` calls
-``tools/nanochat dist``, which starts one process per card under one queue
+``tools/nanochat dist``, which starts one process per GPU under one queue
 job, waits, and returns one :class:`RankResult` per rank.
 
 The gradient sync is the native collective
@@ -64,7 +64,7 @@ class DistributedError(RuntimeError):
 
 @dataclass(frozen=True)
 class DistributedPlan:
-    """The inputs of one two-card run.
+    """The inputs of one two-GPU run.
 
     ``batch`` is the number of sequences in one micro-batch. One rank consumes
     ``batch * grad_accum`` sequences per step. The global batch is
@@ -128,7 +128,7 @@ class RankResult:
 
 @dataclass
 class DistributedResult:
-    """The outcome of one two-card run."""
+    """The outcome of one two-GPU run."""
 
     out_dir: Path
     ranks: tuple[RankResult, ...] = ()
@@ -251,7 +251,7 @@ def parse_log(path: str | Path) -> list[dict]:
 def launch(plan: DistributedPlan, root: str | Path = ".",
            extra_env: dict | None = None,
            timeout: float | None = None) -> DistributedResult:
-    """Start one process per card through ``tools/nanochat dist``.
+    """Start one process per GPU through ``tools/nanochat dist``.
 
     The shell launcher submits one queue job for the group, sets the
     ``NANOCHAT_*`` rank variables, and expands ``{rank}`` in the command. It
@@ -274,7 +274,7 @@ def launch(plan: DistributedPlan, root: str | Path = ".",
 def launch_live(plan: DistributedPlan, root: str | Path = ".",
                 extra_env: dict | None = None,
                 timeout: float | None = None) -> "LiveRun":
-    """Start one process per card and return a pollable :class:`LiveRun`.
+    """Start one process per GPU and return a pollable :class:`LiveRun`.
 
     This is :func:`launch` without the block. Call :meth:`LiveRun.wait` to
     collect the final :class:`DistributedResult`; the parsed records are
@@ -299,7 +299,7 @@ def launch_live(plan: DistributedPlan, root: str | Path = ".",
 
 
 class LiveRun:
-    """A running two-card launch that the caller can poll.
+    """A running two-GPU launch that the caller can poll.
 
     ``launch_live`` returns this handle as soon as the launcher starts. The
     caller reads the per-rank structured logs while the run continues. The

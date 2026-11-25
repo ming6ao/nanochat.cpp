@@ -125,7 +125,7 @@ double PeakFlopsForDevice(const std::string& device_name) {
   // The reference rate is declared, not tabulated here. Each device entry in
   // `backends/<name>/caps.json` states the rate its reference recipe's Model
   // FLOPs Utilization line divides by and the precision that rate is quoted at
-  // (`reference_peak_flops`, `reference_precision`), so a card has one
+  // (`reference_peak_flops`, `reference_precision`), so a GPU has one
   // reference rate in one file. A device with no declaration has no rate: the
   // Model FLOPs Utilization line then reads 0 rather than a plausible number
   // from a second table.
@@ -767,7 +767,7 @@ float TrainLoop::Run() {
                     std::to_string(gate.cases) + " cases)");
       if (gate.skipped > 0) {
         // A skip is not a pass: name what the device could not be asked, so a
-        // green run on a pre-Ada card does not read as full coverage.
+        // green run on a pre-Ada GPU does not read as full coverage.
         logger_->Info("hardware correctness gate skipped " +
                       std::to_string(gate.skipped) +
                       " cases: " + gate.skipped_reason);

@@ -35,7 +35,7 @@
 //    may compare against it.
 //
 // Precision free and device free: the budget is two numbers, so a host test
-// checks the rule with no card and no driver.
+// checks the rule with no GPU and no driver.
 
 #include <cmath>
 #include <cstdio>
@@ -224,7 +224,7 @@ inline std::string Message(PointwiseOp op, const PointwiseParams& params,
   char head[512];
   std::snprintf(head, sizeof(head),
                 "unsupported pointwise pass: %s over %lld elements is %s.\n"
-                "  the pass moves %.2f MB and one launch of this card moves "
+                "  the pass moves %.2f MB and one launch of this GPU moves "
                 "%.2f MB.\n"
                 "  at %.2f TB/s it costs %.3f us, which is %.2f launches of "
                 "traffic.\n",
@@ -259,7 +259,7 @@ inline std::string Message(PointwiseOp op, const PointwiseParams& params,
     } else {
       out +=
           "fuse this pass into the GEMM that produces its operand.\n"
-          "  no element count clears the floor on this card.";
+          "  no element count clears the floor on this GPU.";
     }
   } else {
     out += "the pass is supported.";

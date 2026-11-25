@@ -57,7 +57,7 @@ MODAL = os.environ.get("NANOCHAT_MODAL", "modal")
 #: trains nothing: its throughput is measurable and its trace is useful.
 STAGES = ("base", "sft", "rl", "eval")
 
-#: The devices a target may name. One card each, on Modal.
+#: The devices a target may name. One GPU each, on Modal.
 DEVICES = ("h100", "t4")
 
 #: The status page one target carries. It is a rendering of the state, so a
@@ -555,7 +555,7 @@ def signatures(step: Mapping, api_rows: Iterable[Mapping]) -> list[dict]:
 
     tiny = [kernel for kernel in step["kernels"]
             if "32x32" in kernel["name"] or "16x16" in kernel["name"]]
-    add("tiny_gemm_tile", "a GEMM runs a tile far below the card's shape",
+    add("tiny_gemm_tile", "a GEMM runs a tile far below the GPU's shape",
         sum(kernel["device_ms"] for kernel in tiny),
         {"kernels": sum(kernel["count"] for kernel in tiny),
          "names": [kernel["name"] for kernel in tiny[:3]]},

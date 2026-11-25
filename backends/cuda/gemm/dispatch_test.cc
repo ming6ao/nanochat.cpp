@@ -5,9 +5,9 @@
 // throughput shape is one row.
 //
 // It also re-checks the seam's default rules, because `ResolveGemm` and
-// `GemmImpl` must agree and only one of the two runs on a card, and it checks
+// `GemmImpl` must agree and only one of the two runs on a GPU, and it checks
 // the Hopper mainloop's own rule and the fp8 arm's, which have no other gate
-// off a card.
+// off a GPU.
 //
 // CPU only: no device, no driver, no toolkit.
 

@@ -87,7 +87,7 @@ bool ParsePrecision(std::string_view name, nanochat::ComputePrecision* out) {
 constexpr char kProgram[] = "roofline";
 
 int RunRoofline(int argc, char** argv) {
-  // The default describes the model the card trains, not the smallest model the
+  // The default describes the model the GPU trains, not the smallest model the
   // tree can hold: a report at 8 layers of 768 wide describes a step no run
   // takes. One helper serves the command and the test, so the shape a report
   // states and the shape a test pins cannot drift.

@@ -48,9 +48,9 @@ struct DeviceProfile {
   bool supports_bf16 = false;
   // The rate the *reference* recipe's Model FLOPs Utilization line divides, and
   // the precision it is quoted at. It is a separate field from the three rates
-  // above because the reference counts at one precision per card while the
+  // above because the reference counts at one precision per GPU while the
   // estimator assigns a precision per operation. Declaring it here keeps a
-  // card's reference rate in the same file as its other rates, so
+  // GPU's reference rate in the same file as its other rates, so
   // `PeakFlopsForDevice` reads one number instead of holding a second table.
   double reference_peak_flops = 0.0;
   BuildPrecision reference_precision = BuildPrecision::kFp32;
@@ -109,8 +109,8 @@ Caps CapsFromProfile(const DeviceProfile& profile);
 // The dense peak FLOP/s `profile` declares at `precision`, or 0 when the device
 // has no path at that precision. It is the one rate accessor in the tree: the
 // benchmark's Model FLOPs Utilization share, the training log's Model FLOPs
-// Utilization line, and the roofline estimator all reach a card's rate through
-// it, so one card has one number per precision. The precision type is
+// Utilization line, and the roofline estimator all reach a GPU's rate through
+// it, so one GPU has one number per precision. The precision type is
 // `BuildPrecision` from `nanochat/tensor.h`, which is the tree's single
 // precision vocabulary; `ComputePrecision` in `nanochat/mfu.h` is an alias for
 // it.

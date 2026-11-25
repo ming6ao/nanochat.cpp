@@ -68,10 +68,10 @@ A Turing build passes `--config=cuda --@rules_cuda//cuda:archs=sm_75`, because
 Turing has no bf16 and the T4 runs fp32 ([precision.md](precision.md)). The tree
 keeps no named Turing config: the build helper emits the flags.
 
-The `hopper` config selects the bf16 CUDA build for a Hopper card, `sm_90`. It
+The `hopper` config selects the bf16 CUDA build for a Hopper GPU, `sm_90`. It
 is the hand-run form of the same build the chain's H100 leg runs. A simulated
 build adds the engine: `--config=hopper --config=sim` answers from the device
-profile table instead of the card ([build.md](build.md#backends-precision-and-devices)).
+profile table instead of the GPU ([build.md](build.md#backends-precision-and-devices)).
 It is a hand-run shorthand only: `_build._build_command` still emits its explicit flag triple,
 `--config=cuda --define=precision=<p> --@rules_cuda//cuda:archs=<a>`, and never
 a named config, so the H100 leg and a hand run are the same build.
@@ -114,8 +114,8 @@ Design and procedure for `nanochat.cpp` and `pi` on a Kaggle Notebook. Sections
 | Property | Value |
 |---|---|
 | Environment | container, no systemd |
-| GPU | two T4 cards, sm_75 |
-| GPU memory | 16 GiB per card |
+| GPU | two T4 GPUs, sm_75 |
+| GPU memory | 16 GiB per GPU |
 | CUDA | the image toolkit, version 12.x |
 | CPU and RAM | the notebook plan quota |
 | Working directory | `/kaggle/working`, writable |
@@ -370,19 +370,19 @@ A Kaggle session ends at the time limit. The container and its processes stop.
 - Do not print the environment. The token enters the model context.
 - Rotate the token after a shared session.
 
-### 6.8 Two T4 cards
+### 6.8 Two T4 GPUs
 
-The model is single-device. One job uses one card. Two cards give two options.
+The model is single-device. One job uses one GPU. Two GPUs give two options.
 
 Option A: two independent jobs. Run one job on device 0 and one on device 1.
 The queue runs one job at a time, so this option needs stage Q6 of
 gpu-scheduling.md: one job per free device subset.
 
-Option B: data-parallel training. One process owns each card. The processes
+Option B: data-parallel training. One process owns each GPU. The processes
 all-reduce their gradients with the native ring, then each process steps its
 optimizer.
 The design is in [python.md](python.md) section 10. Start it only after
-the single-card path is fast.
+the single-GPU path is fast.
 
 ### 6.9 Limits and risks
 
@@ -417,7 +417,7 @@ of the Kaggle host is section 6 above, and the H100 node is section 8.
 
 ## 8. The H100 node run book
 
-A run book for one depth-24 pretraining run on eight H100 cards. It states the memory plan, the batch plan, the data plan, the launch, the
+A run book for one depth-24 pretraining run on eight H100 GPUs. It states the memory plan, the batch plan, the data plan, the launch, the
 acceptance criteria, and the record to keep. The designs it depends on are
 precision.md, [attention.md](attention.md),
 [performance-model.md](performance-model.md), and
@@ -425,7 +425,7 @@ precision.md, [attention.md](attention.md),
 
 ### 8.1 Goal
 
-Train one depth-24 model on eight H100 cards, and compare the result and the
+Train one depth-24 model on eight H100 GPUs, and compare the result and the
 step time against the reference.
 
 The reference is the nanochat leaderboard entry for commit `a825e63`: a depth-24
@@ -436,7 +436,7 @@ model with fp8 training, a token-to-parameter ratio of 8, and an average of
 
 | Item | Value |
 |---|---|
-| Accelerator | 8 H100 SXM cards, 80 GiB each |
+| Accelerator | 8 H100 SXM GPUs, 80 GiB each |
 | Interconnect | NVLink 4.0 with NVSwitch, one node |
 | Host toolkit | CUDA 12.0 or newer; record the exact version |
 | Collective | The native ring with the NVLink transport |
@@ -455,7 +455,7 @@ Record the `nvlink` view of the node with `nvidia-smi topo -m`. The
 
 ### 8.3 The memory plan
 
-Every number below is for depth 24, sequence 2048, batch 16 per card, and the
+Every number below is for depth 24, sequence 2048, batch 16 per GPU, and the
 value embeddings on. The source is the model-fit engine, which mirrors
 `BuildTrainWorkspace` in `src/model.cc` and `NanochatOptimizer::Build` in
 `src/optim.cc`.
@@ -473,8 +473,8 @@ Two points are load bearing:
 1. **The dense attention scratch is not in the arena.** The cuBLAS attention
    forward allocates a cached `[batch, heads, seq, kv_len]` buffer through
    `Alloc`. At this shape the request is three matrices, which is 4.5 GiB in
-   bf16. The arena model does not count it. Size the card from the total row.
-2. **The bf16 total leaves about 1 GiB of margin.** The card budget is 80 GiB
+   bf16. The arena model does not count it. Size the GPU from the total row.
+2. **The bf16 total leaves about 1 GiB of margin.** The GPU budget is 80 GiB
    minus a reserve of about 1.5 GiB for the CUDA context and the library
    workspaces. A bf16 run at batch 16 fits, and only just. Measure the free
    memory after the first step, before a long run.
@@ -493,8 +493,8 @@ reference result.
 | Quantity | Value |
 |---|---|
 | Sequence length | 2048 |
-| Device batch per card | 16 |
-| Cards | 8 |
+| Device batch per GPU | 16 |
+| GPUs | 8 |
 | Tokens per forward | 262,144 |
 | Total batch | 1,048,576 |
 | Gradient accumulation | 4 |
@@ -579,7 +579,7 @@ Before the run:
    host memory, the process count, and the wall clock. It does not bound the
    device memory.
 2. Confirm the aggregate ceiling in `tools/sandbox/nanochat.slice`.
-3. Treat the eight cards as one resource. Submit one queue job for the whole
+3. Treat the eight GPUs as one resource. Submit one queue job for the whole
    group, as `tools/nanochat dist` does.
 4. Confirm that `tools/nanochat doctor` reports the device, the sandbox, and the
    lock state.

@@ -402,7 +402,7 @@ to bases at or under a just-removed directory, `--sizes` to report bytes, and
   mount or network namespace hides the bus and the launch fails.
 - A user namespace gives no `systemd-run --scope` of its own. Create the scope
   outside, then enter the namespaces inside the scope.
-- GPU VRAM is not a cgroup resource. A CUDA OOM still takes the card; VRAM
+- GPU VRAM is not a cgroup resource. A CUDA OOM still takes the GPU; VRAM
   budgeting stays with the broker's single-job rule and tiny-shape convention.
 - Profile on native Linux: CUPTI is unavailable under WSL2.
 
@@ -464,7 +464,7 @@ cgroup v2 and user namespaces, and a container runtime would be a new
 third-party dependency and an image to maintain for no isolation we need.
 
 A container per session is also the wrong size for this host. One image plus
-one Bazel server per session exceeds 7.8 GiB before a compile starts. The card
+one Bazel server per session exceeds 7.8 GiB before a compile starts. The GPU
 is below `sm_75`, so no session can own part of the device in any case.
 
 The tree uses the kernel primitives directly: `systemd-run` for the cgroup,
@@ -705,7 +705,7 @@ job in a profile scope.
 
 This is the one place where a session stays less privileged than the host, and
 it is the main design error to avoid. Two namespaces cannot share one device
-safely here, and the card is below `sm_75` in any case. One device, one owner,
+safely here, and the GPU is below `sm_75` in any case. One device, one owner,
 one record in `/tmp/nanochat-gpu.log`.
 
 ### 7. Lifecycle and observability

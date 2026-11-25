@@ -116,7 +116,7 @@ cc_library(
     defines = precision_defines(),
     deps = [
         "//include/nanochat:nanochat",
-        # The card's declared memory rate and launch cost, so one budget serves
+        # The GPU's declared memory rate and launch cost, so one budget serves
         # the rule, the graph's refusal, and the rate report.
         "//src:device_profile",
     ],
@@ -265,7 +265,7 @@ cuda_library(
     ],
     copts = nanochat_cuda_copts() + [
         # Every body of the tile sits behind `__CUDA_ARCH__ >= 800`, so a build
-        # for an older card drops the tile and its helpers and constants become
+        # for an older GPU drops the tile and its helpers and constants become
         # dead by design. `-Werror` turns nvcc's "declared but never referenced"
         # into a failure; this one target suppresses that diagnosis. Such a
         # build still fails honestly at model creation, where the message names
@@ -349,7 +349,7 @@ cc_library(
 
 # The device check of the Hopper tile: the forward of the four masks and both
 # query layouts against `seqref::AttentionForward`, one element at a time, plus
-# the tail tile, the grouped-query heads, and the two paths a card can take.
+# the tail tile, the grouped-query heads, and the two paths a GPU can take.
 #
 # The target states `archs = ["sm_90a"]` for itself, as the tile does, because
 # it links the tile. It carries `gpu` and `manual`, so the default loop skips it
@@ -794,7 +794,7 @@ cc_test(
 
 # One benchmark per family, named for the family it measures, so a reader of a
 # file name knows its subject. Every row states its byte rate and its share of
-# the card's memory peak, and every row is timed through the shared protocol, so
+# the GPU's memory peak, and every row is timed through the shared protocol, so
 # a row here joins a row of `pointwise_benchmark` (`docs/performance.md` section
 # 3.3). A family whose rows are the whole step of one op rather than a row of
 # the model lives in `dev/kernels/`.
@@ -832,7 +832,7 @@ cuda_binary(
 )
 
 # The pointwise family's rate report (docs/kernels.md Part 4 section 1). It states
-# the byte rate of each production pass, the share of the card's memory peak it
+# the byte rate of each production pass, the share of the GPU's memory peak it
 # reaches, and the class the family's rule gives it, so a recorded row and the
 # rule that refuses a small pass come from one session.
 cuda_binary(

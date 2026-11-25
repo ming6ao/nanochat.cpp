@@ -187,7 +187,7 @@ The save-for-backward workspace described here replaces an autograd engine; see
 ### Recompute (designed, not implemented)
 
 The training arena is about 36 GB at `d12_s1024`, batch 32, fp32, and the
-smallest supported card holds 16 GB. The layer activations are about 24 GB (`L * 20 * R * hidden`),
+smallest supported GPU holds 16 GB. The layer activations are about 24 GB (`L * 20 * R * hidden`),
 the classifier buffers about 8.6 GB, and the scratch about 3.3 GB.
 
 `BuildTrainWorkspace` gives every layer its own `ops::BlockActivations` set, and
@@ -396,7 +396,7 @@ orthogonalisation alone is 16.7 percent. The two optimizer rows do not move with
 the sequence length, because the Muon arithmetic reads the parameter stack
 alone.
 
-One measured run of `--profile big --muon` on one H100 SXM card at bf16,
+One measured run of `--profile big --muon` on one H100 SXM GPU at bf16,
 revision `e47f71c`:
 
 | Row | Per step |
