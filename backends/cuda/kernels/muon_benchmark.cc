@@ -167,7 +167,7 @@ void RunSync(const BenchOptions& options, BenchReport* report, bool verbose) {
                              device),
       "cudaDevAttrCooperativeLaunch");
   // The resident grid: the whole grid a persistent fused kernel may launch, and
-  // the grid a cooperative launch may use.
+  // the only grid a cooperative launch may use, so one barrier row states it.
   int resident_per_sm = 0;
   nanochat::cuda_backend::CheckCuda(
       cudaOccupancyMaxActiveBlocksPerMultiprocessor(
@@ -229,22 +229,6 @@ void RunSync(const BenchOptions& options, BenchReport* report, bool verbose) {
                  std::to_string(kBarriersPerLaunch) + " barriers",
              3, &coop_many, coop(resident, kBarriersPerLaunch));
   const double barrier_us = (coop_many - coop_zero) / kBarriersPerLaunch;
-
-  // The same barrier at the largest grid a cooperative launch may use, when
-  // that is larger than the probe's own residency.
-  if (resident > resident_per_sm) {
-    double other_zero = 0.0;
-    double other_many = 0.0;
-    const int wide_coop = resident_per_sm * sm_count;
-    AddSyncRow(report, &timer, options, "sync:barrier:max",
-               std::to_string(wide_coop) + " blocks x " +
-                   std::to_string(kBarriersPerLaunch) + " barriers",
-               3, &other_many, coop(wide_coop, kBarriersPerLaunch));
-    AddSyncRow(report, &timer, options, "launch:coop:max",
-               std::to_string(wide_coop) + " blocks, 0 barriers", 3,
-               &other_zero, coop(wide_coop, 0));
-    (void)other_zero;
-  }
 
   // The trade of one Polar Express iteration: five launches at a full batched
   // grid, against one launch at the resident grid plus three barriers.
