@@ -16,7 +16,6 @@
 //
 // CPU only: no device, no driver, no toolkit.
 
-#include <cstdint>
 #include <cstdio>
 #include <string>
 

@@ -48,8 +48,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
-#include <iterator>
-#include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -58,7 +56,6 @@
 
 #include "nanochat/checkpoint_metadata.h"
 #include "nanochat/data.h"
-#include "nanochat/model.h"
 #include "src/sft_shard.h"
 #include "tests/oracle_fixture.h"
 #include "tests/param_stage.h"

@@ -27,7 +27,6 @@
 #include <iostream>
 #include <string>
 #include <string_view>
-#include <type_traits>
 #include <vector>
 
 #include "absl/status/status.h"

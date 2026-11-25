@@ -43,7 +43,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
-#include <cstdint>
 
 #include <cuda_runtime.h>
 

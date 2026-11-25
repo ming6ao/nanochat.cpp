@@ -12,7 +12,6 @@
 //   3. a parameter-only checkpoint stays loadable, carries no optimizer-state
 //      records, and leaves the moments at zero.
 
-#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -27,7 +26,6 @@
 #include "nanochat/model.h"
 #include "nanochat/optim.h"
 #include "nanochat/scheduler.h"
-#include "nanochat/tensor.h"
 #include "src/train.h"
 
 namespace {

@@ -6,8 +6,6 @@
 #include <cstdint>
 #include <cstdio>
 #include <string>
-#include <utility>
-#include <vector>
 
 #include "src/parquet/thrift.h"
 

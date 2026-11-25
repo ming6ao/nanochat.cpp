@@ -5,7 +5,6 @@
 // second kernel. See docs/testing.md.
 
 #include <cstdio>
-#include <utility>
 #include <vector>
 
 #include "backends/cuda/kernels/testing/gpu_test_utils.h"

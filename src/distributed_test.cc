@@ -26,7 +26,6 @@
 #include "nanochat/dataloader.h"
 #include "nanochat/sandbox.h"
 #include "src/distributed.h"
-#include "src/ops.h"
 
 namespace {
 

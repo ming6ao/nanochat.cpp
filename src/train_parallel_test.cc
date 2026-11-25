@@ -30,7 +30,6 @@
 #include "nanochat/sandbox.h"
 #include "nanochat/scheduler.h"
 #include "nanochat/tensor.h"
-#include "nanochat/tokenizer.h"
 #include "src/data_cursor.h"
 #include "src/distributed.h"
 #include "src/ops.h"

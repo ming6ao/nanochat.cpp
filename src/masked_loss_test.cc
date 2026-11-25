@@ -22,7 +22,6 @@
 
 #include "nanochat/kernels.h"
 #include "nanochat/model.h"
-#include "nanochat/tensor.h"
 #include "src/model_impl.h"
 
 namespace {

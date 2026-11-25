@@ -23,7 +23,6 @@
 //
 // See backends/cuda/kernels/README.md and docs/performance.md.
 
-#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <string>

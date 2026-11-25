@@ -12,7 +12,6 @@
 //
 // CPU only: no device, no driver, no toolkit.
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>

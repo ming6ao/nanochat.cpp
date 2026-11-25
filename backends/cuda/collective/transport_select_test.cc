@@ -3,8 +3,6 @@
 // section 13, T0 row 2). It checks the pure rule and the mixed group that
 // `RingTransports::Connect` builds.
 
-#include <array>
-#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <memory>

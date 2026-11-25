@@ -19,13 +19,11 @@
 // skipping the run, because a silent skip would report a pass for a kernel that
 // never ran.
 
-#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
 #include <vector>
 
-#include "backends/cuda/kernels/attention_dispatch.h"
 #include "backends/cuda/kernels/attention_hopper.h"
 #include "backends/cuda/kernels/testing/gpu_test_utils.h"
 #include "backends/cuda/kernels/testing/sequence_ref.h"

@@ -25,7 +25,6 @@
 #include <utility>
 #include <vector>
 
-#include "src/ops.h"
 #include "src/rendezvous.h"
 
 namespace nanochat {

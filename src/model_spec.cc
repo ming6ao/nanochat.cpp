@@ -25,13 +25,10 @@
 #include "nanochat/model_spec.h"
 
 #include <cmath>
-#include <fstream>
-#include <iterator>
 #include <string>
 #include <vector>
 
 #include "absl/status/status.h"
-#include "nanochat/kernels.h"
 #include "src/capability_names.h"
 #include "src/json.h"
 

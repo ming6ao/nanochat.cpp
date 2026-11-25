@@ -20,12 +20,10 @@
 #include <cstdint>
 #include <cstdio>
 #include <string>
-#include <type_traits>
 #include <vector>
 
 #include "nanochat/kernels.h"
 #include "nanochat/model.h"
-#include "src/model_impl.h"
 
 namespace {
 

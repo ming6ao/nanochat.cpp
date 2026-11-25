@@ -10,7 +10,6 @@
 // docs/model.md.
 
 #include <cmath>
-#include <cstdint>
 
 #include <cuda_runtime.h>
 

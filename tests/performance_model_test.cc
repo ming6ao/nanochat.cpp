@@ -19,7 +19,6 @@
 
 #include <cmath>
 #include <cstdarg>
-#include <cstdint>
 #include <cstdio>
 #include <string>
 #include <vector>

@@ -32,7 +32,6 @@
 #include "nanochat/model_spec.h"
 #include "nanochat/plan.h"
 #include "nanochat/tensor.h"
-#include "src/capability_names.h"
 #include "src/plan_internal.h"
 
 namespace {

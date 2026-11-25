@@ -15,11 +15,9 @@
 #include <sstream>
 #include <string>
 #include <string_view>
-#include <utility>
 #include <vector>
 
 #include "nanochat/model.h"
-#include "nanochat/sampler.h"
 #include "nanochat/tokenizer.h"
 #include "src/cli.h"
 #include "src/command.h"

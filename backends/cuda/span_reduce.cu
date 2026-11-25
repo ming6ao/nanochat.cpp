@@ -36,8 +36,6 @@
 //
 // See docs/kernels.md ("Reductions") and spec/capability_bits.md bit 9.
 
-#include <cstdint>
-
 #include <cuda_runtime.h>
 
 #include "backends/cuda/device.h"

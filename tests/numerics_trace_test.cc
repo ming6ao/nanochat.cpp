@@ -21,7 +21,6 @@
 // `tools/dump_fixtures.py numerics` for the generator and
 // `tests/numerics_trace.h` for the record format.
 
-#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>

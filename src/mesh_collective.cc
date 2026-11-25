@@ -7,7 +7,6 @@
 #include <cstddef>
 
 #include "nanochat/kernels.h"
-#include "src/ops.h"
 
 namespace nanochat {
 namespace {

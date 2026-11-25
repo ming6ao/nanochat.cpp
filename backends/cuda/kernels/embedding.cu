@@ -12,8 +12,6 @@
 //
 // See docs/kernels.md and docs/model.md.
 
-#include <cstddef>
-
 #include <cuda_runtime.h>
 
 #include "backends/cuda/device.h"

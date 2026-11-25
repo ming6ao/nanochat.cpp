@@ -19,7 +19,6 @@
 #include "nanochat/sandbox.h"
 #include "nanochat/tensor.h"
 #include "src/mesh_runtime.h"
-#include "src/ops.h"
 #include "src/train.h"
 
 namespace {

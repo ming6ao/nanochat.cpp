@@ -17,7 +17,6 @@
 
 #include <cstdlib>
 #include <string>
-#include <utility>
 #include <vector>
 
 #include "backends/cuda/gemm/linear_shape.h"

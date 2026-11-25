@@ -29,7 +29,6 @@
 #include <string>
 #include <vector>
 
-#include "backends/cuda/gemm/gemm_shape.h"
 #include "nanochat/kernels.h"
 #include "nanochat/tensor.h"
 #include "tools/cuda_sim/emu/emu_kernels.h"
