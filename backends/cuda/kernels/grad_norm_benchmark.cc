@@ -88,8 +88,11 @@ int main(int argc, char** argv) {
   harness.Init();
 
   Rng rng;
-  BenchSpan(&report, &harness, &rng, 1 << 16, 200);
-  BenchSpan(&report, &harness, &rng, 1 << 20, 50);
+  // Two spans of a parameter group. A span under one launch of traffic reports
+  // the dispatch and not a rate, and the floor on an H100 is about 10 MB, so
+  // the counts below are the smallest that state a rate at all.
+  BenchSpan(&report, &harness, &rng, 1 << 22, 100);
+  BenchSpan(&report, &harness, &rng, 1 << 24, 50);
 
   report.SetExtraInt("flush_bytes",
                      static_cast<long long>(harness.flush_bytes()));

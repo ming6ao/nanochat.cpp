@@ -40,31 +40,11 @@ using nanochat::dev::ToStorage;
 
 constexpr char kUsage[] = "usage: qk_prep_bench [options]";
 
-// The traffic of one forward call: `q` and `k` are read and written in place,
-// and both rope tables are read.
-double ForwardBytes(const QkPrepParams& p) {
-  const int half = p.head_dim / 2;
-  const double q_count =
-      static_cast<double>(p.batch) * p.seq * p.num_heads * p.head_dim;
-  const double k_count =
-      static_cast<double>(p.batch) * p.seq * p.num_kv_heads * p.head_dim;
-  return 4.0 * (q_count + k_count) * sizeof(ComputeType) +
-         4.0 * p.seq * half * sizeof(float);
-}
-
-// The traffic of one backward call: the two gradients are read, `q` and `k` are
-// read and overwritten with their gradients, and both tables are read.
-double BackwardBytes(const QkPrepParams& p) {
-  const int half = p.head_dim / 2;
-  const double q_count =
-      static_cast<double>(p.batch) * p.seq * p.num_heads * p.head_dim;
-  const double k_count =
-      static_cast<double>(p.batch) * p.seq * p.num_kv_heads * p.head_dim;
-  return 6.0 * (q_count + k_count) * sizeof(ComputeType) +
-         4.0 * p.seq * half * sizeof(float);
-}
-
-// One arm of one shape, as one row of the report.
+// One arm of one shape, as one row of the report. The row states no traffic:
+// the three arms move different numbers of buffers, so no one byte count is the
+// denominator of all three, and a count that is too high reports a share of the
+// memory peak above 100 percent. The family's question is the ratio of the
+// arms, and `ms` states it.
 template <typename Fn>
 void Measure(BenchReport* report, Harness* harness, const char* phase,
              const std::string& name, const char* shape, double bytes,
@@ -109,20 +89,19 @@ void BenchShape(BenchReport* report, Harness* harness, const QkPrepParams& p,
   DevBuf<ComputeType> k_out(k_count);
   DevBuf<float> q_rstd(q_rows);
   DevBuf<float> k_rstd(k_rows);
-  const double fwd_bytes = ForwardBytes(p);
   Measure(report, harness, "forward", "qk_prep:decomposed:" + name, shape,
-          fwd_bytes, iters, [&] {
+          /*bytes=*/0.0, iters, [&] {
             nanochat::dev::QkPrepDecomposedForward(
                 p, dcos.ptr, dsin.ptr, q.ptr, k.ptr, q_normed.ptr, k_normed.ptr,
                 q_out.ptr, k_out.ptr, q_rstd.ptr, k_rstd.ptr);
           });
-  Measure(report, harness, "forward", "qk_prep:seam:" + name, shape, fwd_bytes,
-          iters, [&] {
+  Measure(report, harness, "forward", "qk_prep:seam:" + name, shape,
+          /*bytes=*/0.0, iters, [&] {
             nanochat::kernels::QkPrepForward(p, dcos.ptr, dsin.ptr, q.ptr,
                                              k.ptr);
           });
-  Measure(report, harness, "forward", "qk_prep:fused:" + name, shape, fwd_bytes,
-          iters, [&] {
+  Measure(report, harness, "forward", "qk_prep:fused:" + name, shape,
+          /*bytes=*/0.0, iters, [&] {
             nanochat::dev::QkPrepFusedForward(p, dcos.ptr, dsin.ptr, q.ptr,
                                               k.ptr);
           });
@@ -136,21 +115,20 @@ void BenchShape(BenchReport* report, Harness* harness, const QkPrepParams& p,
   DevBuf<ComputeType> scratch_k(k_count);
   DevBuf<ComputeType> grad_q(q_count);
   DevBuf<ComputeType> grad_k(k_count);
-  const double bwd_bytes = BackwardBytes(p);
   Measure(report, harness, "backward", "qk_prep:decomposed:" + name, shape,
-          bwd_bytes, iters, [&] {
+          /*bytes=*/0.0, iters, [&] {
             nanochat::dev::QkPrepDecomposedBackward(
                 p, dcos.ptr, dsin.ptr, dq.ptr, dk.ptr, q_pre.ptr, k_pre.ptr,
                 q_rstd.ptr, k_rstd.ptr, scratch_q.ptr, scratch_k.ptr,
                 grad_q.ptr, grad_k.ptr);
           });
-  Measure(report, harness, "backward", "qk_prep:seam:" + name, shape, bwd_bytes,
-          iters, [&] {
+  Measure(report, harness, "backward", "qk_prep:seam:" + name, shape,
+          /*bytes=*/0.0, iters, [&] {
             nanochat::kernels::QkPrepBackward(p, dcos.ptr, dsin.ptr, dq.ptr,
                                               dk.ptr, q_pre.ptr, k_pre.ptr);
           });
   Measure(report, harness, "backward", "qk_prep:fused:" + name, shape,
-          bwd_bytes, iters, [&] {
+          /*bytes=*/0.0, iters, [&] {
             nanochat::dev::QkPrepFusedBackward(p, dcos.ptr, dsin.ptr, dq.ptr,
                                                dk.ptr, q_pre.ptr, k_pre.ptr);
           });

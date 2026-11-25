@@ -103,6 +103,13 @@ the seam itself would need a backend stream change (follow-up). The whole-model
 persistent megakernel is a Turing-and-newer (`sm_75` and up) experiment, so only
 the baseline is reported here.
 
+**The prototype has no card job, and this is why.** On an H100 80GB HBM3 the
+graph path reports `an illegal memory access was encountered` at
+`cudaStreamBeginCapture`, before a row is measured, and the process then fails in
+`cudaFree`. The rows of the section were measured on a T4, so the failure is the
+first run of this path on a compute capability 9.0 part. It is not fixed here and
+`tools/modal/app.py` states no job for the target until it is.
+
 ## Attention window promotion results (Phase C)
 
 The campaign promotes the windowed forward only. The dispatch predicate lives

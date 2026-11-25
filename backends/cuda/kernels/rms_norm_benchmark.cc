@@ -88,8 +88,12 @@ int main(int argc, char** argv) {
   harness.Init();
 
   Rng rng;
-  BenchShape(&report, &harness, &rng, 16, 4, 200);     // tiny attention shape
-  BenchShape(&report, &harness, &rng, 4096, 768, 50);  // medium training shape
+  // The residual stream of the two profiles the tree measures. A shape under
+  // one launch of traffic reports the dispatch and not a rate, so the rows are
+  // the two widths a step actually feeds: `h100`'s 4096 rows of 768, and
+  // `big`'s 16384 rows of 1280.
+  BenchShape(&report, &harness, &rng, 4096, 768, 50);
+  BenchShape(&report, &harness, &rng, 16384, 1280, 20);
 
   report.SetExtraInt("flush_bytes",
                      static_cast<long long>(harness.flush_bytes()));

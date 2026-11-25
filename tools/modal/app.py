@@ -233,6 +233,9 @@ POINTWISE_BENCH_BIN = _bazel_bin(POINTWISE_BENCH_TARGET)
 #: The three family benchmarks below the ridge point, and the QkPrep fusion
 #: boundary. Each states its rows through the shared protocol, so one job per
 #: family is one document of one workload (docs/performance.md section 3.3).
+#: The decode prototype has a target in the image because the rows exist, but no
+#: card job: on an H100 its CUDA graph capture reports an illegal memory access
+#: before any row is measured (dev/kernels/README.md, the batch-1 section).
 RMS_NORM_BENCH_TARGET = "//backends/cuda/kernels:rms_norm_benchmark"
 RMS_NORM_BENCH_BIN = _bazel_bin(RMS_NORM_BENCH_TARGET)
 GRAD_NORM_BENCH_TARGET = "//backends/cuda/kernels:grad_norm_benchmark"
@@ -1422,13 +1425,6 @@ def bench_qk_prep_h100(argv_json: str = "[]") -> str:
     """
     return _run_in_image(["tools/nanochat", "bench", "--", QK_PREP_BENCH_BIN],
                          argv_json, ("qk_prep:",))
-
-
-@_job(H100, 1800)
-def bench_decode_h100(argv_json: str = "[]") -> str:
-    """Time the two batch-1 decode paths on the H100 leg."""
-    return _run_in_image(["tools/nanochat", "bench", "--", DECODE_BENCH_BIN],
-                         argv_json, ("decode:",))
 
 
 def prototype_probe(target: str, binary: str, argv_json: str = "[]") -> str:
@@ -3005,8 +3001,6 @@ CARD_JOBS = {
                                takes_argv=True),
     "qk_prep_bench": CardJob(bench_qk_prep_h100,
                              "the three QkPrep arms", takes_argv=True),
-    "decode_bench": CardJob(bench_decode_h100,
-                            "the two batch-1 decode paths", takes_argv=True),
     "wgmma_bench": CardJob(
         bench_wgmma_h100,
         "the WGMMA probe: the Part 3 ceiling rows, the Part 8 H1 rows, and the "
