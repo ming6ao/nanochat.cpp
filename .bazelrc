@@ -1,10 +1,10 @@
-# nanochat.cpp — Bazel configuration. See docs/build.md.
+# nanochat.cpp — Bazel configuration.
 #
 # Layering:
 #   * toolchain: the C++ standard here; the host compiler is host-local;
 #   * arch:      Turing sm_75 is the default, and --config=hopper selects
 #                Hopper for a hand run;
-#   * precision: fp32 or bf16 (docs/precision.md), selected by a build define;
+#   * precision: fp32 or bf16, selected by a build define;
 #   * resources: cap the Bazel server and per-server action fan-out so several
 #                agent worktrees cannot exhaust the small shared host.
 # Named configs are additive. `sim` is a reference-backend choice and does not
@@ -13,13 +13,12 @@
 
 # --- Toolchain --------------------------------------------------------------
 #
-# The host CUDA toolkit is the Debian/Ubuntu package: nvcc lives in /usr/bin
-# (a wrapper around /usr/lib/nvidia-cuda-toolkit), headers in /usr/include, and
+# The host CUDA toolkit is the Debian/Ubuntu package: nvcc lives in /usr/bin (a
+# wrapper around /usr/lib/nvidia-cuda-toolkit), headers in /usr/include, and
 # libraries in /usr/lib/x86_64-linux-gnu. CUDA 12.0's host_config rejects the
 # distribution default gcc 13, so the workstation pins gcc-12. That pin is
 # host-specific and lives in `.bazelrc.local` (see `.bazelrc.wsl`). The tracked
 # file sets no compiler, so a host with a supported default builds unchanged.
-# See docs/host-portability.md.
 
 # C++20 everywhere (CONTRIBUTING.md). rules_cuda forwards the C++ fragment's
 # options to the nvcc host pass.
@@ -37,37 +36,34 @@ build --@rules_cuda//cuda:archs=sm_75
 # The selector is a build-time define; there is no runtime dtype dispatch.
 build --define=precision=fp32
 build:bf16 --define=precision=bf16
-# The fp8 tier computes in bf16 and quantizes the eligible matmuls
-# (docs/precision.md Part 1, sections 3 and 6). Put it after a device config so
-# the later `--define` wins: `--config=hopper --config=fp8`.
+# The fp8 tier computes in bf16 and quantizes the eligible matmuls. Put it after
+# a device config so the later `--define` wins: `--config=hopper --config=fp8`.
 build:fp8 --define=precision=fp8
 
 # --- Backend ----------------------------------------------------------------
 #
-# `src/**` links the reference CPU backend by default; `--config=cuda` links
-# the CUDA backend for GPU oracle parity and the Turing port. The selection is
-# a build/link decision only -- the workflow sources are compiled once. See
-# docs/build.md.
+# `src/**` links the reference CPU backend by default; `--config=cuda` links the
+# CUDA backend for GPU oracle parity and the Turing port. The selection is a
+# build/link decision only -- the workflow sources are compiled once.
 #
 # `--define=backend=cpu` is the default and needs no named config; the Python
-# API documents it for the host-only shared library:
-# tools/nanochat build //bindings:nanochat_shared. See docs/python.md.
+# API documents it for the host-only shared library: tools/nanochat build
+# //bindings:nanochat_shared.
 build --define=backend=cpu
 build:cuda --define=backend=cuda
 
 # --- Collective -------------------------------------------------------------
-# The native ring collective is the one implementation (docs/distributed.md).
-# It is the default, so no named config selects it and no configuration can
-# choose another one.
+# The native ring collective is the one implementation. It is the default, so no
+# named config selects it and no configuration can choose another one.
 build --define=collective=native
 
 # --- Simulator ---------------------------------------------------------------
 #
-# The simulator tier (docs/simulator.md sections 4.1 and 10). `sim` selects the
-# reference engine: the CPU backend compiles in the capability override and
-# answers `GetCaps()` from `NANOCHAT_SIM_PROFILE` through the device profile
-# table, while every value is still computed by the reference loops. The
-# precision is orthogonal:
+# The simulator tier. `sim`
+# selects the reference engine: the CPU backend compiles in the capability
+# override and answers `GetCaps()` from `NANOCHAT_SIM_PROFILE` through the
+# device profile table, while every value is still computed by the reference
+# loops. The precision is orthogonal:
 #   tools/nanochat test //tests:sim_numerics_test --config=sim \
 #       --test_env=NANOCHAT_SIM_PROFILE=h100
 #
@@ -82,12 +78,12 @@ build:sim --define=simulator=1
 # --- Host targets -----------------------------------------------------------
 #
 # `hopper` is the one device configuration: a real Hopper card at bf16, which is
-# what the chain's `world_size=1` expects (docs/post-training.md section 3). It
-# does not turn the simulator on, so a check that needs a card chooses it, and a
-# report read without a card adds `sim`. `hopper` is a hand-run shorthand only:
-# the build helper `_build._build_command` still emits its explicit flag triple,
-# `--config=cuda --define=precision=<p> --@rules_cuda//cuda:archs=<a>`, and never
-# a named config, so the Modal H100 leg is the same build either way.
+# what the chain's `world_size=1` expects. It does not turn the simulator on, so
+# a check that needs a card chooses it, and a report read without a card adds
+# `sim`. `hopper` is a hand-run shorthand only: the build helper
+# `_build._build_command` still emits its explicit flag triple,
+# `--config=cuda --define=precision=<p> --@rules_cuda//cuda:archs=<a>`, and
+# never a named config, so the Modal H100 leg is the same build either way.
 build:hopper --@rules_cuda//cuda:archs=sm_90
 build:hopper --define=precision=bf16
 build:hopper --define=backend=cuda
@@ -101,8 +97,8 @@ build:hopper --define=backend=cuda
 # whole machine, so N worktrees multiply the memory budget by N. That is what
 # exhausted host memory on 2026-10-01. Cap the server heap, let it exit when
 # idle, let the kernel stop it under pressure, and bound each server's action
-# fan-out. `tools/nanochat build`/`test` additionally serialize builds under
-# one lock, so only one server compiles at a time. See docs/sandbox.md.
+# fan-out. `tools/nanochat build` /`test` additionally serialize builds under
+# one lock, so only one server compiles at a time.
 startup --host_jvm_args=-Xmx1500m
 startup --max_idle_secs=600
 startup --shutdown_on_low_sys_mem
@@ -122,21 +118,19 @@ test --test_env=HOME
 test --test_env=XDG_RUNTIME_DIR
 test --test_env=DBUS_SESSION_BUS_ADDRESS
 # The sandbox backend choice and the GPU device set must reach the test wrapper
-# and the test process. See docs/host-portability.md.
+# and the test process.
 test --test_env=NANOCHAT_SANDBOX_BACKEND
 test --test_env=NANOCHAT_GPU_DEVICES
 # The CUDA driver (libcuda.so.1) lives in the driver mount, not the toolkit, and
 # Bazel vendors only libcudart/libcublas into the test runfiles. Without the
-# client's LD_LIBRARY_PATH the test action cannot dlopen libcuda, so the
-# runtime reports CUDA_ERROR_INSUFFICIENT_DRIVER ("CUDA driver version is
-# insufficient for CUDA runtime version") even though the driver is new enough.
-# See docs/host-portability.md.
+# client's LD_LIBRARY_PATH the test action cannot dlopen libcuda, so the runtime
+# reports CUDA_ERROR_INSUFFICIENT_DRIVER ("CUDA driver version is insufficient
+# for CUDA runtime version") even though the driver is new enough.
 test --test_env=LD_LIBRARY_PATH
-# The simulator profile name reaches the test process (docs/simulator.md
-# section 10). `tools/nanochat test --profile <name>` sets it per invocation
-# through `--test_env=NANOCHAT_SIM_PROFILE=<name>`; forwarding it here means a
-# manual `tools/nanochat test --config=sim <target>` picks up the caller's
-# profile.
+# The simulator profile name reaches the test process.
+# `tools/nanochat test --profile <name>` sets it per invocation through
+# `--test_env=NANOCHAT_SIM_PROFILE=<name>`; forwarding it here means a manual
+# `tools/nanochat test --config=sim <target>` picks up the caller's profile.
 test --test_env=NANOCHAT_SIM_PROFILE
 
 # --- Host-local overrides ---------------------------------------------------

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The symbol gate for the S0 API interposer (docs/simulator.md, invariant 6).
+"""The symbol gate for the S0 API interposer, invariant 6.
 
 The gate reads the version script as the required set and compares it against
 two things:
@@ -26,9 +26,6 @@ With no binary arguments only the mock is checked. The mock's path is
 
 Exit status: 0 when the gate passes, 1 when a required symbol is missing, and 2
 for a missing input.
-
-See docs/simulator.md sections 5.2 and 12.2, docs/testing.md, and
-docs/simulator.md.
 """
 
 from __future__ import annotations

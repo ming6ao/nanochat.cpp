@@ -1,7 +1,7 @@
 """T0: the observable contract of ``tools/nanochat``.
 
 Pin the behavior that the language move must not change
-(``docs/python.md`` section 7, P2). The suite runs the real
+ (`` section 7, P2). The suite runs the real
 entry script and the real sandbox launcher, so it is hermetic but not a fake:
 it needs no library, no Bazel run, no GPU, and no network.
 
@@ -28,10 +28,10 @@ from pathlib import Path
 
 from nanochat_cpp import _entry, cli, toolchain
 
-#: The frozen ``doctor --json`` keys, in the order ``cli.DOCTOR_KEYS`` uses.
-#: The tuple is append-only: ``plan`` is the device-and-graph plan that
-#: ``//src:plan_main`` reports (``docs/model-and-device-bringup.md`` section 9
-#: rule 6), so it took the last slot and moved no other key.
+#: The frozen ``doctor --json`` keys, in the order ``cli.DOCTOR_KEYS`` uses. The
+#: tuple is append-only: ``plan`` is the device-and-graph plan that
+#: ``//src:plan_main`` reports (`` section 9 rule 6), so it took the last slot
+#: and moved no other key.
 DOCTOR_KEYS = (
     "repo", "revision", "branch", "nvcc", "bazel", "gpu", "gpu_procs",
     "sandbox", "sandbox_backend", "gpu_queue", "sim", "plan",
@@ -102,7 +102,7 @@ class ContractTest(unittest.TestCase):
         cls.env["NANOCHAT_GPU_LOG"] = str(cls.work / "gpu.log")
         # Keep the session records out of the real host state too: a session in
         # this worktree would route a build through the session slice, and this
-        # suite must not need cgroup v2 (docs/sandbox.md Part 2).
+        # suite must not need cgroup v2 (the enclave).
         cls.env["NANOCHAT_SESSION_DIR"] = str(cls.work / "sessions")
 
     @classmethod

@@ -32,7 +32,7 @@ the environment variable names, the ``/tmp/nanochat-sandbox.log`` line formats,
 the exit codes, the ``NANOCHAT_SANDBOX`` sentinel, and the option interface
 ``[--profile NAME|--profile=NAME] [--backend auto|systemd|none] [--no-slice]
 [--session NAME] [--] <cmd...>``. ``--session`` is additive: it puts the scope
-in an agent session slice. See ``docs/sandbox.md`` Part 2.
+in an agent session slice.
 
 The module imports only the Python standard library.
 
@@ -68,7 +68,7 @@ DEFAULT_PROFILE = "t0-cpu"
 
 #: The slice name prefix of an agent session. Systemd reads the dash hierarchy,
 #: so ``nanochat-agent-x.slice`` sits under ``nanochat.slice`` and the aggregate
-#: ceiling still applies. See ``docs/sandbox.md`` Part 2.
+#: ceiling still applies.
 SESSION_SLICE_PREFIX = "nanochat-agent-"
 
 #: The environment variable that names the live session, and the ones that

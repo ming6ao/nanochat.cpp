@@ -1,4 +1,4 @@
-# tools/cuda_sim/ -- the S0 simulator (docs/simulator.md).
+# tools/cuda_sim/ -- the S0 simulator.
 #
 # `:cuda_sim_interposer` is the API interposer: a shared library that exports
 # the CUDA runtime, the cuBLAS entry points, and the fat-binary hooks, records
@@ -43,8 +43,7 @@ cc_library(
     copts = nanochat_copts(),
     deps = [
         "//include/nanochat:nanochat",
-        # The capability table the launch, shared-memory, and cuBLAS rules read
-        # (docs/simulator.md section 7).
+        # The capability table the launch, shared-memory, and cuBLAS rules read.
         "//src:device_profile",
         ":cuda_device_prop_prefix",
     ],

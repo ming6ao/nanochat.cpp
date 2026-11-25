@@ -1,4 +1,4 @@
-"""The command table for the host tool (docs/python.md section 6).
+"""The command table for the host tool.
 
 This module is the single source of truth for the ``tools/nanochat`` command
 list and for its help text. ``python/nanochat_cpp/cli.py`` renders the usage
@@ -47,8 +47,7 @@ COMMANDS = (
         "                             then selects the reference engine and",
         "                             passes the profile. Suites: api correctness",
         "                             fp8-fast gemm kernel profile all (default",
-        "                             all, as //tests:sim_all). See",
-        "                             docs/simulator.md",
+        "                             all, as //tests:sim_all).",
     )),
     Command("check", (
         "  check [--gpu]              build, then CPU tests (and GPU tests with --gpu)",
@@ -62,19 +61,17 @@ COMMANDS = (
     Command("prune", (
         "  prune [--apply] [--worktree DIR]",
         "                             reap orphaned Bazel output bases (dry run by",
-        "                             default); see docs/sandbox.md",
+        "                             default)",
     )),
     Command("gpuq", (
         "  gpuq <action> [opts]       the GPU job queue: submit, list, status, wait,",
-        "                             logs, cancel, start, stop, prune; see",
-        "                             docs/sandbox.md",
+        "                             logs, cancel, start, stop, prune",
     )),
     Command("session", (
         "  session <action> [opts]    the agent session scope: start, status, stop;",
         "                             options: --id NAME --net host|deny",
         "                             --agent NAME --architect; a build in a",
-        "                             session worktree runs inside the boundary;",
-        "                             see docs/sandbox.md Part 2",
+        "                             session worktree runs inside the boundary",
     )),
     Command("run", (
         "  run <profile> -- <cmd...>  run a command under a sandbox profile; a GPU",
@@ -83,13 +80,12 @@ COMMANDS = (
     Command("dist", (
         "  dist [opts] -- <cmd...>    one process per rank; one queue job for the",
         "                             group; sets the NANOCHAT_* rank variables and",
-        "                             expands a `{rank}` token in the command. See",
-        "                             docs/distributed.md",
+        "                             expands a `{rank}` token in the command",
     )),
     Command("client", (
         "  client [opts] -- <cmd...>  one client process; one queue job for the full",
         "                             device set; the client sees all local devices as",
-        "                             one mesh. See docs/distributed.md",
+        "                             one mesh",
     )),
     Command("train", (
         "  train -- <cmd...>          alias for: run train -- <cmd...>",
@@ -113,14 +109,11 @@ COMMANDS = (
     )),
     Command("roofline", (
         "  roofline [opts]            build + run the performance model (roofline bound)",
-        "                             CPU only, no GPU queue; see",
-        "                             docs/performance-model.md",
+        "                             CPU only, no GPU queue",
     )),
     Command("attain", (
         "  attain --bench FILE --roofline FILE [--json|--markdown]",
-        "                             join a bound with a measurement; the",
-        "                             attainment record of",
-        "                             docs/performance-model.md section 10",
+        "                             join a bound with a measurement",
     )),
     Command("devices", (
         "  devices [--json]           list the declared device names",
@@ -128,8 +121,7 @@ COMMANDS = (
     )),
     Command("pgo", (
         "  pgo <action> [opts]        the profile-guided optimization loop:",
-        "                             measure, trace, analyze, compare, status;",
-        "                             see docs/performance.md",
+        "                             measure, trace, analyze, compare, status",
     )),
     Command("doctor", (
         "  doctor [--json]            print environment, device, sandbox, and queue state",

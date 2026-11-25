@@ -1,15 +1,15 @@
 # Root package for nanochat.cpp.
 #
 # This file is the aggregation point for the per-directory BUILD files: the
-# precision config_settings that every select() consumes live here, and
-# :all_tests rolls up each package's `test_suite(name = "all")`. The canonical
-# recursive target is `bazel build //...` / `bazel test //...`; :all_tests is
-# the explicit alias for it. Per-directory packages load their CUDA rules and
-# common options from //:nanochat.bzl. See docs/build.md.
+# precision config_settings that every select consumes live here, and:all_tests
+# rolls up each package's `test_suite(name = "all")`. The canonical recursive
+# target is `bazel build //.` / `bazel test //.`;:all_tests is the explicit
+# alias for it. Per-directory packages load their CUDA rules and common options
+# from //:nanochat.bzl.
 
 package(default_visibility = ["//visibility:public"])
 
-# Precision selection (docs/precision.md). See .bazelrc.
+# Precision selection. See.bazelrc.
 config_setting(
     name = "fp32",
     define_values = {"precision": "fp32"},
@@ -21,15 +21,15 @@ config_setting(
 )
 
 # The fp8 tier: an fp8 build computes in bf16 and quantizes the eligible
-# matmuls (docs/precision.md Part 1, section 3.1).
+# matmuls.
 config_setting(
     name = "fp8",
     define_values = {"precision": "fp8"},
 )
 
-# Backend selection (docs/build.md). `--backend=cpu` links the reference
-# backend; `--backend=cuda` links the CUDA backend. `src/**` selects between
-# them, so the shared workflow compiles once and links against either.
+# Backend selection. `--backend=cpu` links the reference backend;
+# `--backend=cuda` links the CUDA backend. `src/**` selects between them, so the
+# shared workflow compiles once and links against either.
 config_setting(
     name = "backend_cpu",
     define_values = {"backend": "cpu"},
@@ -40,10 +40,10 @@ config_setting(
     define_values = {"backend": "cuda"},
 )
 
-# Simulator selection (docs/simulator.md sections 4.1 and 8). `--config=sim` sets
-# `--define=simulator=1`; the reference CPU backend then answers `GetCaps()`
-# from `NANOCHAT_SIM_PROFILE` through the device profile table instead of
-# reporting the host. It changes capabilities, never numerics.
+# Simulator selection. `--config=sim` sets `--define=simulator=1`; the reference
+# CPU backend then answers `GetCaps` from `NANOCHAT_SIM_PROFILE` through the
+# device profile table instead of reporting the host. It changes capabilities,
+# never numerics.
 config_setting(
     name = "sim",
     define_values = {"simulator": "1"},
@@ -60,10 +60,10 @@ config_setting(
 # are wired into `//src:all` and `//tests:all` by their owning packages, so they
 # are aggregated here without the root graph referencing a target that does not
 # exist yet. A genuinely new package (a new directory with its own BUILD file)
-# is the only case that would add a label to this list. The two example
-# packages and the model package are that case: each is a new directory, so
-# each `//examples/<x>:all` and `//models/<name>:all` rides here next to the
-# package suites below (docs/examples.md, docs/model-and-device-bringup.md).
+# is the only case that would add a label to this list. The two example packages
+# and the model package are that case: each is a new directory, so each
+# `//examples/<x>:all` and `//models/<name>:all` rides here next to the package
+# suites below.
 test_suite(
     name = "all_tests",
     tests = [

@@ -1,6 +1,5 @@
 #!/bin/sh
-# The interposition path of the S0 simulator (docs/simulator.md sections 5.1,
-# 5.2, and 12.2).
+# The interposition path of the S0 simulator.
 #
 # `//tests:cuda_sim_preload_payload` links the real CUDA backend, so the calls
 # bind to the mock only when this wrapper supplies three things:

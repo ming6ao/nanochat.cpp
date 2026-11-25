@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """The session supervisor: one namespace per session, one command at a time.
 
-Stage S3 of ``docs/sandbox.md`` Part 2. The supervisor is a long-lived process
-that owns the session's user, mount, and network namespaces, and runs each
-command as a child. Containment then comes from process inheritance, so no
+Stage S3 of the session enclave. The supervisor is a
+long-lived process that owns the session's user, mount, and network
+namespaces, and runs each command as a child. Containment then comes from process inheritance, so no
 command needs a new namespace.
 
 Two roles live here:
@@ -25,7 +25,7 @@ a denied build reuses the same Bazel server and costs no server start.
 
 There is no process namespace. A process namespace made ``systemd-run --user
 --scope`` fail with ``Failed to connect to bus`` on this host, and every test
-action needs that scope (measured 2026-11-11, ``docs/sandbox.md`` section 17).
+action needs that scope (measured 2026-11-11).
 Orphan teardown comes from the slice instead: stopping it kills every process
 in it, whether or not that process called ``setsid``.
 

@@ -1,5 +1,5 @@
 # backends/cpu/ — the reference implementation of every kernel, used as the
-# oracle-on-CPU path and as the correctness baseline. See docs/build.md.
+# oracle-on-CPU path and as the correctness baseline.
 
 load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
 load("//:nanochat.bzl", "nanochat_copts", "precision_defines")
@@ -7,13 +7,12 @@ load("//:nanochat.bzl", "nanochat_copts", "precision_defines")
 package(default_visibility = ["//visibility:public"])
 
 # The reference declaration of this device: the six utilities, the arithmetic
-# primitives (both reductions included), the two stateful entries, both attention
-# variants at one tile size, and the capability bits it offers
+# primitives (both reductions included), the two stateful entries, both
+# attention variants at one tile size, and the capability bits it offers
 # (spec/capability_bits.md). Exported as a file so the device-profile derivation
 # (`src/device_profile.cc`) and `//backends/cpu:caps_test` read the same bytes
 # rather than a second hand-written copy. It declares no fused-override bit, so
-# the planner resolves every composition to the composition path here
-# (docs/model-and-device-bringup.md section 7.4).
+# the planner resolves every composition to the composition path here.
 filegroup(
     name = "caps_json",
     srcs = ["caps.json"],
@@ -36,19 +35,19 @@ cc_library(
 
 # The CPU backend: every symbol in nanochat/kernels.h as a naive loop. The
 # precision (fp32 / fp16) is a build-time define, so the library is built once
-# per `--config` and vendored into whichever executable links it.
-# OpenMP parallelises the reference loops on the host. docs/build.md allows
-# OpenMP as a CPU dependency. The flag must appear in both `copts` and
-# `linkopts`: the compiler needs it to parse the pragmas, and the linker needs
-# it to resolve the runtime (`libgomp`). No extra Bazel dependency is required.
+# per `--config` and vendored into whichever executable links it. OpenMP
+# parallelises the reference loops on the host. allows OpenMP as a CPU
+# dependency. The flag must appear in both `copts` and `linkopts`: the compiler
+# needs it to parse the pragmas, and the linker needs it to resolve the runtime
+# (`libgomp`). No extra Bazel dependency is required.
 cc_library(
     name = "cpu",
     srcs = ["kernels.cc"],
     copts = nanochat_copts() + ["-fopenmp"],
     linkopts = ["-fopenmp"],
-    # `--config=sim` (docs/simulator.md section 4.1) compiles the capability
-    # override into the reference backend. The define is scoped to this target
-    # so the rest of the tree is unaffected by a simulated run.
+    # `--config=sim` compiles the capability override into the reference
+    # backend. The define is scoped to this target so the rest of the tree is
+    # unaffected by a simulated run.
     defines = precision_defines() + select({
         "//:sim": ["NANOCHAT_SIMULATOR"],
         "//conditions:default": [],
@@ -56,8 +55,8 @@ cc_library(
     deps = [
         "//include/nanochat:nanochat",
         # The device profile table the override reads. It is a leaf library, so
-        # this does not point a backend at the workflow layer
-        # (docs/build.md, dependency invariants).
+        # this does not point a backend at the workflow layer (dependency
+        # invariants).
         "//src:device_profile",
     ],
 )

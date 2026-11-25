@@ -1,13 +1,12 @@
-# python/ — the single Python surface: the compute layer (`api`), the
-# planning layer (`plan`), the chat evaluation (`chat`), and the orchestration
-# layer (`toolchain`). See docs/python.md. Nothing here is a runtime dependency
-# of the C++ code.
+# python/ — the single Python surface: the compute layer (`api`), the planning
+# layer (`plan`), the chat evaluation (`chat`), and the orchestration layer
+# (`toolchain`). Nothing here is a runtime dependency of the C++ code.
 #
 # The package imports only the Python standard library, so the tests run on the
 # registered local `python3` toolchain and need no third-party wheel. Every
 # third-party import has one home: `nanochat_cpp_bridge`, the second import
-# package of the one distribution declared in pyproject.toml
-# (``docs/build.md``, the Python distribution).
+# package of the one distribution declared in pyproject.toml (``, the Python
+# distribution).
 
 load("@rules_python//python:defs.bzl", "py_library", "py_test")
 
@@ -125,16 +124,15 @@ py_test(
     size = "small",
 )
 
-# T0: the reference-checkpoint name, dtype, container, metadata, and path
-# logic. The test reads two files: the committed version 0 fixture
+# T0: the reference-checkpoint name, dtype, container, metadata, and path logic.
+# The test reads two files: the committed version 0 fixture
 # `//tests:checkpoint_v0_fixture` (`tests/data/checkpoint_v0.ckpt`, the pinned
 # bytes a Hub artifact already carries) and `//bindings:nanochat_shared`, whose
 # C writer fills the metadata. The version 1 file is written at test time into a
-# temporary directory, so no second fixture is committed here
-# (docs/checkpoint-format.md sections 9 and 10). The torch
-# half of the conversion lives in `nanochat_cpp_bridge.torch_checkpoint`, so
-# the test depends on the adapter library; it drives the builder with fake
-# tensors and still needs no torch.
+# temporary directory, so no second fixture is committed here. The torch half of
+# the conversion lives in `nanochat_cpp_bridge.torch_checkpoint`, so the test
+# depends on the adapter library; it drives the builder with fake tensors and
+# still needs no torch.
 py_test(
     name = "checkpoint_test",
     srcs = ["tests/checkpoint_test.py"],
@@ -193,13 +191,12 @@ py_test(
     size = "small",
 )
 
-# T0: the R1 (P4) data parity gate the docs cite, `docs/parity.md`
-# section 7 phase C.1 and `docs/parity.md`: the reference render, pack, and
-# mixture order reproduced from the committed pack fixture
-# (`//tests:sft_pack_fixture`, `tests/data/sft_pack_fixture.bin`). It reads
-# that one file and rebuilds the fixture tokenizer from the fixture's own
-# `pieces` table, so it needs no library, no torch, no network, and no GPU --
-# only the runfiles carry the bytes.
+# T0: the R1 (P4) data parity gate the docs cite,phase C.1 and: the reference
+# render, pack, and mixture order reproduced from the committed pack fixture
+# (`//tests:sft_pack_fixture`, `tests/data/sft_pack_fixture.bin`). It reads that
+# one file and rebuilds the fixture tokenizer from the fixture's own `pieces`
+# table, so it needs no library, no torch, no network, and no GPU -- only the
+# runfiles carry the bytes.
 py_test(
     name = "sft_data_parity_test",
     srcs = ["tests/sft_data_parity_test.py"],
@@ -219,11 +216,10 @@ py_test(
 )
 
 # T0: the one-job chain -- base, then SFT, then RL -- at the `demo` profile.
-# This is the integration gate of `docs/post-training.md` Part 2, section 7: the chain
-# runs the real stage executables over the committed fixture corpus, so the
-# runfiles carry the shared library, `//src:nanochat_cli`, the
-# parquet document set, and the NCTOKEN1 tokenizer artifact. About 5 s at the
-# demo shape, so it stays in the default T0 loop.
+# This is the integration gate: the chain runs the real stage executables over
+# the committed fixture corpus, so the runfiles carry the shared library,
+# `//src:nanochat_cli`, the parquet document set, and the NCTOKEN1 tokenizer
+# artifact. About 5 s at the demo shape, so it stays in the default T0 loop.
 py_test(
     name = "pipeline_test",
     srcs = ["tests/pipeline_test.py"],
@@ -247,9 +243,8 @@ py_test(
     size = "small",
 )
 
-# T0: the attainment join (docs/performance-model.md section 10). Hermetic and
-# arithmetic only: two JSON documents and no device, so it rides the same fast
-# loop as the rest of the CPU tests.
+# T0: the attainment join. Hermetic and arithmetic only: two JSON documents and
+# no device, so it rides the same fast loop as the rest of the CPU tests.
 py_test(
     name = "attain_test",
     srcs = ["tests/attain_test.py"],
@@ -257,8 +252,8 @@ py_test(
     size = "small",
 )
 
-# T0: the declared device set has one source (docs/simulator.md section 7). The
-# test reads the real `backends/*/caps.json`, so the runfiles carry them.
+# T0: the declared device set has one source. The test reads the real
+# `backends/*/caps.json`, so the runfiles carry them.
 py_test(
     name = "devices_test",
     srcs = ["tests/devices_test.py"],
@@ -272,7 +267,7 @@ py_test(
 
 # T0: the deterministic half of the optimization loop. Hermetic: a synthetic
 # pair of nsys CSV reports, so no GPU, no Modal account, and no large artifact
-# (docs/performance.md row PGO.1).
+# (row PGO.1).
 py_test(
     name = "pgo_test",
     srcs = ["tests/pgo_test.py"],
@@ -290,7 +285,7 @@ py_test(
 
 # T0: the Bazel output-base reaper, moved out of shell. Hermetic: a synthetic
 # output user root and a fake live server, so it needs no GPU and never touches
-# the real `~/.cache/bazel`. See docs/sandbox.md.
+# the real `~/.cache/bazel`.
 py_test(
     name = "prune_test",
     srcs = ["tests/prune_test.py"],
@@ -298,10 +293,10 @@ py_test(
     size = "small",
 )
 
-# T0: the session supervisor, stage S3 of docs/sandbox.md Part 2. Hermetic: a
-# temporary Unix socket and a real child process, so it needs no namespace and
-# no cgroup. It covers the wire protocol, the streaming, the exit codes, and
-# the unit that holds one namespace per session.
+# T0: the session supervisor, stage S3 ofHermetic: a temporary Unix socket and a
+# real child process, so it needs no namespace and no cgroup. It covers the wire
+# protocol, the streaming, the exit codes, and the unit that holds one namespace
+# per session.
 py_test(
     name = "supervisor_test",
     srcs = ["tests/supervisor_test.py"],
@@ -309,11 +304,10 @@ py_test(
     size = "small",
 )
 
-# T0: the agent session scope, stage S1 of docs/sandbox.md Part 2. Hermetic: a
-# temporary record directory, a mocked `systemctl`, and a mocked Bazel server
-# probe, so it needs no cgroup v2 and no Bazel run. It covers the slice name,
-# the record round trip, the `--session` scope arguments, and the build
-# placement read-back.
+# T0: the agent session scope, stage S1 ofHermetic: a temporary record
+# directory, a mocked `systemctl`, and a mocked Bazel server probe, so it needs
+# no cgroup v2 and no Bazel run. It covers the slice name, the record round
+# trip, the `--session` scope arguments, and the build placement read-back.
 py_test(
     name = "session_test",
     srcs = ["tests/session_test.py"],
@@ -321,10 +315,10 @@ py_test(
     size = "small",
 )
 
-# T0: the observable contract of `tools/nanochat` before the language move
-# (docs/post-training.md Part 3). It runs the real entry
-# script and the real sandbox launcher, so the runfiles carry both. A fake
-# `bazelisk` on PATH keeps the startup lookup happy without a Bazel run.
+# T0: the observable contract of `tools/nanochat` before the language move. It
+# runs the real entry script and the real sandbox launcher, so the runfiles
+# carry both. A fake `bazelisk` on PATH keeps the startup lookup happy without a
+# Bazel run.
 py_test(
     name = "contract_test",
     srcs = ["tests/contract_test.py"],
@@ -337,10 +331,9 @@ py_test(
     size = "small",
 )
 
-# T0: the resource sandbox launcher and the limit verifier. The launcher runs
-# as `--run_under` for every CPU test action, so this suite covers the trust
-# path. Hermetic and CPU-only: it reads the profile table and runs the `none`
-# backend. See docs/sandbox.md.
+# T0: the resource sandbox launcher and the limit verifier. The launcher runs as
+# `--run_under` for every CPU test action, so this suite covers the trust path.
+# Hermetic and CPU-only: it reads the profile table and runs the `none` backend.
 py_test(
     name = "sandbox_test",
     srcs = ["tests/sandbox_test.py"],
@@ -349,7 +342,7 @@ py_test(
 )
 
 # T0: the style gate. Hermetic and CPU-only: a fake `clang-format` on PATH and
-# one file per violation. See docs/testing.md.
+# one file per violation.
 py_test(
     name = "lint_test",
     srcs = ["tests/lint_test.py"],
@@ -360,7 +353,6 @@ py_test(
 # T0: the symbol gate for the S0 API interposer. Hermetic and CPU-only: fake
 # `nm` and `readelf` on PATH feed it canned output. The real mock is checked by
 # `//tools/cuda_sim:check_symbols_e2e_test`, whose suite is `//tests:sim_api`.
-# See docs/simulator.md.
 py_test(
     name = "cuda_sim_symbols_test",
     srcs = ["tests/cuda_sim_symbols_test.py"],
@@ -368,9 +360,9 @@ py_test(
     size = "small",
 )
 
-# T0: the GPU job queue store, worker, and state machine. Hermetic and
-# CPU-only: a temporary queue directory, a fake `nvidia-smi`, and a fake
-# `python/nanochat_cpp/sandbox.py`. See docs/sandbox.md.
+# T0: the GPU job queue store, worker, and state machine. Hermetic and CPU-only:
+# a temporary queue directory, a fake `nvidia-smi`, and a fake
+# `python/nanochat_cpp/sandbox.py`.
 py_test(
     name = "gpu_queue_test",
     srcs = ["tests/gpu_queue_test.py"],
@@ -380,7 +372,7 @@ py_test(
 
 # T0: the distributed launch plan, the launcher JSON summary, and the log
 # parser. Hermetic: a fake `tools/nanochat`, so it needs no library, no Bazel,
-# and no GPU. See docs/distributed.md Part 1, section 6.
+# and no GPU.
 py_test(
     name = "distributed_test",
     srcs = ["tests/distributed_test.py"],
@@ -450,21 +442,19 @@ py_test(
 # `pipeline_test`, one source for the two targets, with `NANOCHAT_CPP_BACKEND`
 # set so the ctypes core loads the CUDA library. `tools/nanochat test --gpu`
 # builds it under `--config=cuda` and selects it by the `gpu` tag; the `-gpu`
-# filter of the CPU loop keeps the same source out of the default run
-# (`docs/post-training.md` Part 2, section 7).
-# The chain's device leg is **retired**, and the pointwise floor of
+# filter of the CPU loop keeps the same source out of the default run. The
+# chain's device leg is **retired**, and the pointwise floor of
 # `include/nanochat/pointwise_class.h` is why. `src/ops.cc` ends a run whose
 # narrowest pointwise pass moves less than one launch of traffic, so a run on a
 # card needs `rows * hidden` of at least 2.51 million. This target ran the
 # `demo` profile -- 64 rows of hidden 64 -- on a card, and the committed corpus
-# holds 119 tokens, so no batch can reach the floor. `docs/post-training.md`
-# Part 2, section 7 records the retirement and what covers the device path
-# instead.
+# holds 119 tokens, so no batch can reach the floor.records the retirement and
+# what covers the device path instead.
 
 # T0: the device mesh and the placement language for the single-client
-# multi-device runtime (docs/distributed.md Part 3, sections 5.1 to 5.4). It
-# loads the shared library for `devices()` and checks the rank-1 rule, the axis
-# name, and the placement set. CPU only; no GPU and no broker.
+# multi-device runtime. It loads the shared library for `devices` and checks the
+# rank-1 rule, the axis name, and the placement set. CPU only; no GPU and no
+# broker.
 py_test(
     name = "mesh_test",
     srcs = ["tests/mesh_test.py"],
@@ -473,10 +463,9 @@ py_test(
     size = "small",
 )
 
-# T0: the single-client multi-device runtime client
-# (docs/distributed.md Part 3, sections 10 and 16). Two and four replicas
-# that split one global batch equal one replica on the whole batch. The test
-# uses a simulated CPU mesh, so it needs no GPU and no broker.
+# T0: the single-client multi-device runtime client. Two and four replicas that
+# split one global batch equal one replica on the whole batch. The test uses a
+# simulated CPU mesh, so it needs no GPU and no broker.
 py_test(
     name = "runtime_test",
     srcs = ["tests/runtime_test.py"],
@@ -485,11 +474,9 @@ py_test(
     size = "small",
 )
 
-# T0: the Python client of the C++ mesh training driver
-# (docs/distributed.md Part 3, section 10.1, docs/distributed.md
-# section 6.6). One driver call runs a two-step job and writes the record and
-# the summary. The runfiles carry the shared library, the parquet document set,
-# and the tokenizer artifact.
+# T0: the Python client of the C++ mesh training driver. One driver call runs a
+# two-step job and writes the record and the summary. The runfiles carry the
+# shared library, the parquet document set, and the tokenizer artifact.
 py_test(
     name = "mesh_train_test",
     srcs = ["tests/mesh_train_test.py"],
@@ -502,9 +489,8 @@ py_test(
     size = "small",
 )
 
-# T0: the client entry point re-enters `tools/nanochat client`
-# (docs/distributed.md Part 3, section 14). Hermetic: a recording tool, so it
-# needs no library, no Bazel, and no GPU.
+# T0: the client entry point re-enters `tools/nanochat client`. Hermetic: a
+# recording tool, so it needs no library, no Bazel, and no GPU.
 py_test(
     name = "run_test",
     srcs = ["tests/run_test.py"],
@@ -512,9 +498,9 @@ py_test(
     size = "small",
 )
 
-# The five boundary gates of docs/build.md, the Python distribution. A
-# boundary that no test reads is a comment, so each gate is a self-contained
-# unittest module that needs no wheel, no library, and no network.
+# The five boundary gates, the Python distribution. A boundary that no test
+# reads is a comment, so each gate is a self-contained unittest module that
+# needs no wheel, no library, and no network.
 
 # T0: G1 runs the core import in a fresh `python3 -I -S` subprocess, so the
 # runfiles carry the sources that subprocess imports from the tree.
@@ -544,9 +530,9 @@ py_test(
     size = "small",
 )
 
-# T0: G4 reads every model manifest and fails on a record with no producer
-# (docs/build.md, the parity seam). The model's `files` label is the data, so
-# the gate sees the same bytes the model package publishes.
+# T0: G4 reads every model manifest and fails on a record with no producer (the
+# parity seam). The model's `files` label is the data, so the gate sees the same
+# bytes the model package publishes.
 py_test(
     name = "gate_provenance_test",
     srcs = ["tests/gate_provenance_test.py"],

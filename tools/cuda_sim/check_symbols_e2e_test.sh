@@ -1,6 +1,5 @@
 #!/bin/sh
-# The symbol gate of the S0 API interposer, end to end (docs/simulator.md,
-# invariant 6).
+# The symbol gate of the S0 API interposer, end to end.
 #
 # `//python:cuda_sim_symbols_test` proves the parser against fake `nm` and
 # `readelf`. This wrapper proves the gate on the artefacts the build produces:

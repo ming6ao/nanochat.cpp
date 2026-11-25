@@ -1,4 +1,4 @@
-# GNU version script for the S0 API interposer (docs/simulator.md section 5.1).
+# GNU version script for the S0 API interposer.
 #
 # The script does two jobs. It pins the exported set -- everything else in the
 # library stays private -- and it names the version nodes the binary under test
@@ -30,11 +30,11 @@ libcudart.so.12 {
     # Launch and the fat-binary hooks the loader calls.
     cudaLaunchKernel;
     cudaFuncSetAttribute;
-    # The fused Muon build's three queries and its cooperative launch
-    # (docs/muon-fused-kernel.md section 8). A fused build asks for all three
-    # even when it takes the phase driver, so a mock that does not export them
-    # fails this gate. The mock answers 0 for `cudaDevAttrCooperativeLaunch`
-    # and 1 for the occupancy query, so a simulated run takes the phase loop.
+    # The fused Muon build's three queries and its cooperative launch. A fused
+    # build asks for all three even when it takes the phase driver, so a mock
+    # that does not export them fails this gate. The mock answers 0 for
+    # `cudaDevAttrCooperativeLaunch` and 1 for the occupancy query, so a
+    # simulated run takes the phase loop.
     cudaLaunchCooperativeKernel;
     cudaDeviceGetAttribute;
     cudaOccupancyMaxActiveBlocksPerMultiprocessor;
@@ -77,8 +77,8 @@ libcublas.so.12 {
     cublasSetStream;
 };
 
-# The scaled fp8 path calls cublasLt, not cublasGemmEx
-# (docs/precision.md Part 1, section 5.2, docs/simulator.md Part 7, section 5).
+# The scaled fp8 path calls cublasLt, not cublasGemmEx The scaled fp8 path calls
+# cublasLt, not cublasGemmEx.
 libcublasLt.so.12 {
   global:
     cublasLtCreate;

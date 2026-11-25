@@ -4,8 +4,7 @@
 command table,
 the argument assembly, the Bazel wiring, the build lock, and the sandbox and
 queue routing live here. The resource launcher is
-``python/nanochat_cpp/sandbox.py``. See ``docs/python.md``
-and ``docs/sandbox.md``.
+``python/nanochat_cpp/sandbox.py``.
 
 The observable contract is frozen (decision 4 of the plan): the environment
 variable names, the two log paths and their line formats, the exit codes, the
@@ -20,8 +19,7 @@ a key is added at the end, never renamed, reordered, or dropped, because both
 the text printer and the typed client read it in order.
 
 The ``plan`` value is the device-and-graph plan that ``//src:plan_main`` prints
-for the probe spec (``docs/model-and-device-bringup.md`` section 9 rule 6 and
-section 9.1 rule 3): the user sees which implementation each composition
+for the probe spec: the user sees which implementation each composition
 resolved to on this host, before a model loads, without reading source. It is
 an object with ``available``, ``reason``, ``ok``, ``spec``, ``graph``,
 ``device_index``, ``choices``, ``gaps``, and ``why_not``. ``choices`` holds one
@@ -243,7 +241,7 @@ def cmd_build(argv: list[str], ctx: Context) -> int:
     The Bazel client starts a server and exits, and the server keeps compiling.
     A cgroup keeps that server because membership follows the fork, so the
     build enters the session. A server outside every cgroup exhausted host
-    memory on 2026-10-01; see ``docs/sandbox.md`` ``### Builds``.
+    memory on 2026-10-01.
     """
     bazel_argv = _build_argv(argv)
     net, bazel_argv = _take_net_flag(bazel_argv)
@@ -1248,7 +1246,7 @@ def cmd_roofline(argv: list[str], ctx: Context) -> int:
 
 
 def cmd_attain(argv: list[str], ctx: Context) -> int:
-    """Join a bound with a measurement (docs/performance-model.md section 10).
+    """Join a bound with a measurement.
 
     The record is derived, not transcribed: the two reports the model and the
     benchmark already write carry the identity keys a join needs, so this
@@ -1261,7 +1259,7 @@ def cmd_attain(argv: list[str], ctx: Context) -> int:
 
 
 def cmd_devices(argv: list[str], ctx: Context) -> int:
-    """Print the declared device names (docs/simulator.md section 7)."""
+    """Print the declared device names."""
     del ctx
     names = declared_device_names()
     if argv[:1] == ["--json"]:
@@ -1277,7 +1275,7 @@ def _tempdir(prefix: str) -> str:
 
 
 def cmd_pgo(argv: list[str], ctx: Context) -> int:
-    """The profile-guided loop (docs/performance.md).
+    """The profile-guided loop.
 
     The loop is Python and the host tool is Python, so the command forwards to
     the module instead of starting a process. The Modal SDK is the one thing the
@@ -1560,9 +1558,8 @@ def declared_devices() -> dict:
     The declaration is the one source of the device set: a simulated run, a
     roofline report, and a benchmark all name a device this mapping holds.
     Reading it here keeps the command line from carrying a second copy that
-    drifts from the declarations, which is what a hard-coded tuple did
-    (docs/simulator.md section 7). The mapping keeps the file order, so the
-    `devices` report is stable.
+    drifts from the declarations, which is what a hard-coded tuple did.
+    The mapping keeps the file order, so the `devices` report is stable.
     """
     import json
     found: dict = {}

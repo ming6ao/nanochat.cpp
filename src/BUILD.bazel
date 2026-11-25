@@ -1,6 +1,5 @@
-# src/ — backend-agnostic workflow, model, optimizer, harness, CLI. Targets
-# land here in P0 (model skeleton) and P2 (workflow, optimizer, harness). See
-# docs/build.md.
+# src/ — backend-agnostic workflow, model, optimizer, harness, CLI. Targets land
+# here in P0 (model skeleton) and P2 (workflow, optimizer, harness).
 
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 load("//:nanochat.bzl", "nanochat_copts", "precision_defines")
@@ -12,21 +11,21 @@ package(default_visibility = ["//visibility:public"])
 # `capability_names.h` against `spec/capability_bits.md` and
 # `include/nanochat/tensor.h`, and the block kinds of `spec/block_kinds.md`
 # against the spellings `model_spec.cc` accepts; `tools/doc_facts.py --check`
-# compares the subcommand table of `docs/build.md` against `commands.cc`. A Bazel
-# test sees only its runfiles, so the file needs a label to travel as `data`;
-# the export adds a label and no copy.
+# compares the subcommand table of against `commands.cc`. A Bazel test sees only
+# its runfiles, so the file needs a label to travel as `data`; the export adds a
+# label and no copy.
 exports_files([
     "capability_names.h",
     "commands.cc",
     "model_spec.cc",
 ])
 
-# The device capability table the simulator reads (docs/simulator.md section 7).
-# It is a leaf: it depends only on `nanochat/tensor.h`, so the CPU reference
-# backend can link it to answer `GetCaps()` under `--config=sim` without
-# gaining a dependency on the workflow layer. `PeakFlopsForDevice` in
-# `train.cc` reads a row's `reference_peak_flops` through this library, so a
-# card's rate is declared once; `//tests:device_profile_test` holds it there.
+# The device capability table the simulator reads. It is a leaf: it depends only
+# on `nanochat/tensor.h`, so the CPU reference backend can link it to answer
+# `GetCaps` under `--config=sim` without gaining a dependency on the workflow
+# layer. `PeakFlopsForDevice` in `train.cc` reads a row's `reference_peak_flops`
+# through this library, so a card's rate is declared once;
+# `//tests:device_profile_test` holds it there.
 cc_library(
     name = "device_profile",
     srcs = [
@@ -54,8 +53,7 @@ cc_library(
 # The small strict JSON reader the two data files of this campaign are read with
 # (`models/<name>/spec.json`, `backends/<name>/caps.json`). It reports an
 # `absl::Status` and needs nothing beyond the status library, so any layer may
-# use it without reaching above the seam (docs/build.md, dependency
-# invariants).
+# use it without reaching above the seam (dependency invariants).
 cc_library(
     name = "json",
     srcs = ["json.cc"],
@@ -123,10 +121,10 @@ cc_library(
     }),
 )
 
-# The plan as a report, before a model loads: `tools/nanochat doctor` runs this so
-# a user proves which implementation each composition resolved to, and why the
-# ones that lost were declined (docs/model-and-device-bringup.md section 9.1 rule
-# 3). It reads the public headers only and builds no graph.
+# The plan as a report, before a model loads: `tools/nanochat doctor` runs this
+# so a user proves which implementation each composition resolved, and why the
+# ones that lost were declined (section 9.1 rule 3). It reads the public headers
+# only and builds no graph.
 cc_binary(
     name = "plan_main",
     srcs = ["plan_main.cc"],
@@ -192,9 +190,8 @@ cc_test(
     size = "small",
 )
 
-# The vendor-free gradient-sync seam (docs/distributed.md section 4).
-# The host reference and the native collective share this header, so neither
-# backend depends on the other.
+# The vendor-free gradient-sync seam. The host reference and the native
+# collective share this header, so neither backend depends on the other.
 cc_library(
     name = "distributed_seam",
     hdrs = ["distributed.h"],
@@ -203,10 +200,10 @@ cc_library(
     deps = ["//include/nanochat:nanochat"],
 )
 
-# The field visitor of the checkpoint metadata block
-# (docs/checkpoint-format.md section 6). It is a leaf like `record_file`: the
-# standard library and the public headers only, so no kernel and no backend
-# links it, and a second container reader could reuse it unchanged.
+# The field visitor of the checkpoint metadata block. It is a leaf like
+# `record_file`: the standard library and the public headers only, so no kernel
+# and no backend links it, and a second container reader could reuse it
+# unchanged.
 cc_library(
     name = "fields",
     srcs = ["fields.cc"],
@@ -215,18 +212,17 @@ cc_library(
     deps = ["//include/nanochat:nanochat"],
 )
 
-# The run metadata block as a serializable struct: the `VisitConfig` field
-# order and the enum range checks of `nanochat/checkpoint_metadata.h`
-# (docs/checkpoint-format.md sections 5.3 and 9). Host-only,
-# and it lists no `Config` field of its own, so the visitor stays the one place
-# the config's word stream is written (open decision O4).
+# The run metadata block as a serializable struct: the `VisitConfig` field order
+# and the enum range checks of `nanochat/checkpoint_metadata.h`. Host-only, and
+# it lists no `Config` field of its own, so the visitor stays the one place the
+# config's word stream is written (open decision O4).
 cc_library(
     name = "checkpoint_metadata",
     srcs = ["checkpoint_metadata.cc"],
     hdrs = [
-        # The `Recipe` block's usability rule (design decision D7 of
-        # docs/parity.md): the check the SFT driver runs on the recipe
-        # it inherited, beside the word stream that reads it.
+        # The `Recipe` block's usability rule (design decision D7): the check
+        # the SFT driver runs on the recipe it inherited, beside the word stream
+        # that reads it.
         "recipe.h",
     ],
     copts = nanochat_copts(),
@@ -237,10 +233,9 @@ cc_library(
     ],
 )
 
-# The vendor-free control plane shared by every gradient-sync backend
-# (docs/distributed.md Part 2, section 4). POSIX sockets only; no vendor
-# header, so the `src` layer stays vendor-free
-# (docs/build.md, dependency invariants).
+# The vendor-free control plane shared by every gradient-sync backend. POSIX
+# sockets only; no vendor header, so the `src` layer stays vendor-free
+# (dependency invariants).
 cc_library(
     name = "rendezvous",
     srcs = ["rendezvous.cc"],
@@ -253,9 +248,8 @@ cc_library(
     ],
 )
 
-# The host reference for the gradient-sync seam
-# (docs/distributed.md section 5). It defines `CreateGradientSync` for
-# the CPU backend. A CUDA build gets that symbol from
+# The host reference for the gradient-sync seam. It defines `CreateGradientSync`
+# for the CPU backend. A CUDA build gets that symbol from
 # `//backends/cuda/collective:native_sync`.
 cc_library(
     name = "distributed_host",
@@ -342,11 +336,11 @@ cc_library(
     ],
     copts = nanochat_copts(),
     defines = precision_defines(),
-    # Backend selection is a build/link choice (docs/build.md): the same
-    # workflow sources link the reference CPU backend by default or the CUDA
-    # backend under `--config=cuda`. The gradient-sync factory follows the same
-    # choice: the host reference on the CPU and the native ring on the GPU.
-    # There is no host-reference fallback on the CUDA path.
+    # Backend selection is a build/link choice: the same workflow sources link
+    # the reference CPU backend by default or the CUDA backend under
+    # `--config=cuda`. The gradient-sync factory follows the same choice: the
+    # host reference on the CPU and the native ring on the GPU. There is no
+    # host-reference fallback on the CUDA path.
     deps = select({
         "//:backend_cuda": [
             "//backends/cuda:all_kernels",
@@ -365,29 +359,28 @@ cc_library(
         ":model_spec",
         ":plan",
         # `data.cc` reads and writes the metadata block through the field
-        # visitor (docs/checkpoint-format.md section 5).
+        # visitor.
         ":fields",
         # `train.cc` reads the device capability table for the precision-aware
-        # MFU peak (docs/precision.md).
+        # MFU peak.
         ":device_profile",
         # `eval.cc` decodes the generated rows through the tokenizer stream
         # decoder, so the workflow library links the host tokenizer.
         "//src/tokenizer:tokenizer",
         # `train.cc` builds a document-mode loader from the native parquet
-        # reader (docs/data.md), so the workflow links it too.
+        # reader, so the workflow links it too.
         "//src/parquet:parquet",
         # `mesh_train.cc` and `sft_shard.cc` read the `NCSFT001` shard through
-        # the shared record file (docs/distributed.md Part 1, section 6.2).
+        # the shared record file.
         ":record_file",
         "//include/nanochat:nanochat",
     ],
 )
 
-# The reinforcement-learning optimizer step (docs/post-training.md Part 1, section 4,
-# docs/distributed.md Part 1, section 5.7). One library so the divisor lives in one
-# place and the file-driven `rl_step` binary, the persistent worker, and the C
-# ABI all share `RlStep` instead of copying it. It links the public headers and
-# the workflow (for `Model`/`Optimizer`), so it adds no vendor dependency.
+# The reinforcement-learning optimizer step. One library so the divisor lives in
+# one place and the file-driven `rl_step` binary, the persistent worker, and the
+# C ABI all share `RlStep` instead of copying it. It links the public headers
+# and the workflow (for `Model`/`Optimizer`), so it adds no vendor dependency.
 cc_library(
     name = "rl",
     srcs = ["rl.cc"],
@@ -400,11 +393,10 @@ cc_library(
     ],
 )
 
-# The shared little-endian typed-record file (docs/post-training.md section
-# 4, docs/distributed.md Part 1, section 6.2). One layout backs the oracle fixture,
-# the RL fixture, the evaluation fixture, the tokenizer fixture, and the numeric
-# trace, so a test and a production binary read the same records. It is a leaf:
-# the standard library only.
+# The shared little-endian typed-record file. One layout backs the oracle
+# fixture, the RL fixture, the evaluation fixture, the tokenizer fixture, and
+# the numeric trace, so a test and a production binary read the same records. It
+# is a leaf: the standard library only.
 cc_library(
     name = "record_file",
     srcs = ["record_file.cc"],
@@ -418,12 +410,11 @@ cc_library(
     ],
 )
 
-# The `NANOORC1` RL fixture (docs/post-training.md Part 1, section 4). It is the shared
-# record file under the RL magic. The persistent worker reads its configuration
-# and initial parameters from the same fixture the file-driven `rl_step` binary
-# consumes, so the worker has a fixture-driven smoke mode that needs no bridge.
-# It is dependency-free, so a production binary can link it without depending
-# on `//tests`.
+# The `NANOORC1` RL fixture. It is the shared record file under the RL magic.
+# The persistent worker reads its configuration and initial parameters from the
+# same fixture the file-driven `rl_step` binary consumes, so the worker has a
+# fixture-driven smoke mode that needs no bridge. It is dependency-free, so a
+# production binary can link it without depending on `//tests`.
 cc_library(
     name = "rl_fixture",
     hdrs = ["rl_fixture.h"],
@@ -437,8 +428,7 @@ cc_library(
     ],
 )
 
-# The persistent reinforcement-learning worker and its pipe protocol
-# (docs/post-training.md Part 1, section 4, docs/distributed.md Part 1, section 6.4). It holds
+# The persistent reinforcement-learning worker and its pipe protocol. It holds
 # the model and the optimizer across messages and reaches the shared `RlStep`
 # through `//src:rl`.
 cc_library(
@@ -455,7 +445,7 @@ cc_library(
 )
 
 # Model oracle parity: loads the committed CPU fixture and compares the model's
-# forward logits, loss, and every parameter gradient. See docs/testing.md.
+# forward logits, loss, and every parameter gradient.
 cc_test(
     name = "model_oracle_test",
     srcs = ["model_oracle_test.cc"],
@@ -581,7 +571,7 @@ cc_test(
 
 # Optimizer grouping and schedules: the setup_optimizer AdamW/Muon parameter
 # groups, the moments, the global gradient clip, and the learning-rate /
-# momentum / weight-decay schedules. See docs/model.md.
+# momentum / weight-decay schedules.
 cc_test(
     name = "optim_test",
     srcs = ["optim_test.cc"],
@@ -609,11 +599,10 @@ cc_test(
     size = "small",
 )
 
-# The field visitor (docs/checkpoint-format.md section 6):
-# the upstream suite of `gemma.cpp` `io/fields_test.cc` -- round trip, new code
-# with old data, old code with new data, an invalid float, an invalid string,
-# back-to-back writes, the vector cap, and enum validity. It is host-only and
-# links no backend, so it runs on every configuration.
+# The field visitor: the upstream suite of `gemma.cpp` `io/fields_test.cc` --
+# round trip, new code with old data, old code with new data, an invalid float,
+# an invalid string, back-to-back writes, the vector cap, and enum validity. It
+# is host-only and links no backend, so it runs on every configuration.
 cc_test(
     name = "fields_test",
     srcs = ["fields_test.cc"],
@@ -627,11 +616,11 @@ cc_test(
     size = "small",
 )
 
-# ScoreBatch (docs/eval.md section 3.2): the NLL/argmax shape contract, the
-# masking of a row's final position and its padding, agreement with a hand-built
-# ForwardLoss over the same shifted targets, and the focused-logit extraction at
-# a requested position and token-id set. CPU only; the fixture accessors stage
-# through the kernel seam so the same source could build against CUDA.
+# ScoreBatch: the NLL/argmax shape contract, the masking of a row's final
+# position and its padding, agreement with a hand-built ForwardLoss over the
+# same shifted targets, and the focused-logit extraction at a requested position
+# and token-id set. CPU only; the fixture accessors stage through the kernel
+# seam so the same source could build against CUDA.
 cc_test(
     name = "eval_test",
     srcs = ["eval_test.cc"],
@@ -644,9 +633,9 @@ cc_test(
     size = "small",
 )
 
-# Grad mode (docs/eval.md): the forward-only path reproduces the training
-# forward row for row, the classifier tiling path agrees, and the evaluation
-# arena is much smaller than the training arena. CPU only.
+# Grad mode: the forward-only path reproduces the training forward row for row,
+# the classifier tiling path agrees, and the evaluation arena is much smaller
+# than the training arena. CPU only.
 cc_test(
     name = "grad_mode_test",
     srcs = ["grad_mode_test.cc"],
@@ -692,9 +681,9 @@ cc_test(
     size = "small",
 )
 
-# The device mesh for the single-client multi-device runtime
-# (docs/distributed.md Part 3, sections 5 and 7): the data-mesh construction,
-# the rank-1 rule, the axis name, and the backend device enumeration. CPU only.
+# The device mesh for the single-client multi-device runtime: the data-mesh
+# construction, the rank-1 rule, the axis name, and the backend device
+# enumeration. CPU only.
 cc_test(
     name = "mesh_test",
     srcs = ["mesh_test.cc"],
@@ -707,10 +696,10 @@ cc_test(
     size = "small",
 )
 
-# The single-client multi-device runtime (docs/distributed.md Part 3
-# sections 10 and 16): two and four replicas that split one global batch and
-# reduce with the in-process collective equal one replica on the whole batch,
-# and the replicas of one runtime stay byte-identical. CPU only.
+# The single-client multi-device runtime: two and four replicas that split one
+# global batch and reduce with the in-process collective equal one replica on
+# the whole batch, and the replicas of one runtime stay byte-identical. CPU
+# only.
 cc_test(
     name = "mesh_runtime_test",
     srcs = ["mesh_runtime_test.cc"],
@@ -723,9 +712,8 @@ cc_test(
     size = "small",
 )
 
-# The mesh training driver (docs/distributed.md Part 3, section 10.1): the
-# step loop, the metric record, the summary, the resume, and the injected
-# batch. CPU only.
+# The mesh training driver: the step loop, the metric record, the summary, the
+# resume, and the injected batch. CPU only.
 cc_test(
     name = "mesh_train_test",
     srcs = ["mesh_train_test.cc"],
@@ -741,11 +729,10 @@ cc_test(
     size = "small",
 )
 
-# CUDA flavor of the mesh runtime (docs/distributed.md Part 3, section 14
-# phase 3): two device threads that share one card. This proves the thread-local
-# backend state and the per-thread device binding, and it needs one accelerator
-# only. The `gpu` tag keeps it out of the default CPU test loop;
-# `//src:mesh_runtime_test` above remains the CPU proof.
+# CUDA flavor of the mesh runtime (Part 3phase 3): two device threads that share
+# one card. This proves the thread-local backend state and the per-thread device
+# binding, and it needs one accelerator only. The `gpu` tag keeps it out of the
+# default CPU test loop; `//src:mesh_runtime_test` above remains the CPU proof.
 cc_test(
     name = "runtime_gpu_test",
     srcs = ["runtime_gpu_test.cc"],
@@ -759,10 +746,9 @@ cc_test(
     tags = ["gpu"],
 )
 
-# Distributed gradient sync (docs/distributed.md sections 4 and 7): two
-# CPU processes reduce over loopback TCP and match an independently computed
-# sum, and the stride document sharding partitions the document stream. CPU
-# only; no GPU and no broker.
+# Distributed gradient sync: two CPU processes reduce over loopback TCP and
+# match an independently computed sum, and the stride document sharding
+# partitions the document stream. CPU only; no GPU and no broker.
 cc_test(
     name = "distributed_test",
     srcs = ["distributed_test.cc"],
@@ -775,10 +761,9 @@ cc_test(
     size = "small",
 )
 
-# Data parallel training on the CPU backend (docs/distributed.md section
-# 12): two ranks that split one batch equal one rank on the whole batch, and two
-# `TrainLoop`s at rank 0 and rank 1 agree on the parameters after one step. CPU
-# only.
+# Data parallel training on the CPU backend: two ranks that split one batch
+# equal one rank on the whole batch, and two `TrainLoop`s at rank 0 and rank 1
+# agree on the parameters after one step. CPU only.
 cc_test(
     name = "train_parallel_test",
     srcs = ["train_parallel_test.cc"],
@@ -792,10 +777,10 @@ cc_test(
     size = "small",
 )
 
-# Masked loss and the weighted backward (docs/post-training.md section 2): the
-# forward mean divides by the valid-target count, an ignored target carries a
-# zero per-row loss, `BackwardWeighted` shares the valid-count divisor, and a
-# row weight of 0 matches an ignored target. CPU only.
+# Masked loss and the weighted backward: the forward mean divides by the
+# valid-target count, an ignored target carries a zero per-row loss,
+# `BackwardWeighted` shares the valid-count divisor, and a row weight of 0
+# matches an ignored target. CPU only.
 cc_test(
     name = "masked_loss_test",
     srcs = ["masked_loss_test.cc"],
@@ -808,10 +793,10 @@ cc_test(
     size = "small",
 )
 
-# Optimizer-state records in the checkpoint container (docs/post-training.md
-# section 7): a save-and-reload test that continues a run, checks the loss
-# curve is continuous, compares the AdamW moments and Muon buffers byte for
-# byte, and keeps a parameter-only file loadable with zero moments. CPU only.
+# Optimizer-state records in the checkpoint container: a save-and-reload test
+# that continues a run, checks the loss curve is continuous, compares the AdamW
+# moments and Muon buffers byte for byte, and keeps a parameter-only file
+# loadable with zero moments. CPU only.
 cc_test(
     name = "optimizer_state_test",
     srcs = ["optimizer_state_test.cc"],
@@ -824,9 +809,9 @@ cc_test(
     size = "small",
 )
 
-# The one stage command binary (docs/build.md). `train_main` and the other old
-# names are thin aliases of a subcommand, so the flag parser, the sandbox
-# guard, and the help text exist once.
+# The one stage command binary. `train_main` and the other old names are thin
+# aliases of a subcommand, so the flag parser, the sandbox guard, and the help
+# text exist once.
 cc_binary(
     name = "nanochat_cli",
     srcs = ["nanochat_cli.cc"],
@@ -838,7 +823,7 @@ cc_binary(
 )
 
 # The tiny CLI helpers shared by the entry points, and the one flag parser of
-# `nanochat_cli` (docs/build.md).
+# `nanochat_cli`.
 cc_library(
     name = "cli",
     srcs = ["cli.cc"],

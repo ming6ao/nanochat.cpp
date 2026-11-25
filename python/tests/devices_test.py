@@ -1,4 +1,4 @@
-"""The declared device set has one source (docs/simulator.md section 7).
+"""The declared device set has one source.
 
 The command line used to carry its own tuple of device names beside the
 declarations, so adding a device meant editing three files and remembering two

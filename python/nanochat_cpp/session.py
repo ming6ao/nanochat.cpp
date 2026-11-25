@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """The agent session: one record, one slice, one network, one read-back.
 
-Stages S1 and S2 of ``docs/sandbox.md`` Part 2. A session is four things: a
-name, a record file, a systemd user slice called
+Stages S1 and S2 of the session enclave. A session is
+four things: a name, a record file, a systemd user slice called
 ``nanochat-agent-<id>.slice``, and a network setting. Systemd nests that slice
 under ``nanochat.slice`` by the slice name hierarchy, so the aggregate ceiling
 in ``tools/sandbox/nanochat.slice`` still applies.
@@ -15,8 +15,7 @@ Four rules hold, and each one answers a failure:
 - **The build enters the slice.** ``tools/nanochat build`` reads the record for
   its worktree and starts Bazel inside the slice. The Bazel client detaches a
   server that outlives it, and a cgroup keeps that server because membership
-  follows the fork. That is the mechanism ``docs/sandbox.md`` ``### Builds``
-  describes.
+  follows the fork.
 - **The build enters a private network namespace**, unless the session names
   ``host``. A build that cannot fetch is a build whose inputs are all
   committed. `netprep` in ``sandbox.py`` refuses to run when any interface
@@ -460,7 +459,7 @@ def start_supervisor(session_id: str, values: dict, net: str,
 
     The supervisor owns the user, mount, and network namespaces of the session.
     There is no process namespace: it breaks the systemd bus, and every test
-    action needs that bus for its own scope (`docs/sandbox.md` section 17).
+    action needs that bus for its own scope.
     """
     identifier = normalize_id(session_id)
     ready = read_ready(identifier)
@@ -663,8 +662,7 @@ def check_placement(session_id: str, net: str = NET_DENY,
         print(f"session: {session_id}: build server is outside the session "
               "slice")
         print(f"session: {session_id}: it runs in {cgroup}")
-        print("session: the memory ceiling did not cover this build; see "
-              "docs/sandbox.md ### Builds")
+        print("session: the memory ceiling did not cover this build")
         print("session: the command itself ran; the placement is the failure")
         return 1
     if net != NET_DENY:
@@ -677,15 +675,13 @@ def check_placement(session_id: str, net: str = NET_DENY,
                   "network namespace")
             print(f"session: {session_id}: it has {theirs or 'unknown'}, "
                   f"the session has {netns}")
-            print("session: this build could fetch; see docs/sandbox.md "
-                  "section 19")
+            print("session: this build could fetch")
             print("session: the command itself ran; the placement is the "
                   "failure")
             return 1
     elif net_is_private(pid) is False:
         print(f"session: {session_id}: build server shares the host network")
-        print("session: this build could fetch; see docs/sandbox.md "
-              "section 19")
+        print("session: this build could fetch")
         print("session: a fetch needs: tools/nanochat build --net host ...")
         print("session: the command itself ran; the placement is the failure")
         return 1

@@ -1,5 +1,4 @@
-# tools/cuda_sim/emu/ -- the device-code emulation engine
-# (docs/simulator.md section 9).
+# tools/cuda_sim/emu/ -- the device-code emulation engine.
 #
 # The engine compiles the real `backends/cuda/kernels/*.cu` sources with the
 # host compiler. This package supplies the stubbed CUDA headers, the
@@ -33,7 +32,7 @@ cc_library(
         "math_constants.h",
         # The warp-level matrix multiply-accumulate interface. A tensor-core
         # kernel includes `<mma.h>`, and this stub is what the host pass
-        # resolves it to (docs/simulator.md section 9).
+        # resolves it.
         "mma.h",
         "//backends/cuda:device.h",
         # `attention.cu` includes the dispatch predicates and the two answers of
@@ -46,7 +45,7 @@ cc_library(
         "//backends/cuda/kernels:attention_flash.h",
         "//backends/cuda/kernels:device_utils.cuh",
         # The four Hopper mechanisms. Its emulation arm is what the `sim` test
-        # beside it runs (docs/simulator.md section 9.2).
+        # beside it runs.
         "//backends/cuda/kernels:hopper_ops.cuh",
         "//backends/cuda/kernels:mma_ops.cuh",
         "//backends/cuda/kernels:muon_fused.h",
@@ -81,11 +80,10 @@ genrule(
     cmd = "cp $< $@",
 )
 
-# The macro-based emulator cannot express `extern __shared__ T name[];`, because
-# `__shared__` maps to `static`. The executed-source rewrite turns the one
-# declaration into a pointer to the block's dynamic shared buffer
-# (docs/simulator.md Part 7, section 6.2). The device source itself does not
-# change; only this copy does.
+# The macro-based emulator cannot express `extern __shared__ T name[];`,
+# because `__shared__` maps to `static`. The executed-source rewrite turns the
+# one declaration into a pointer to the block's dynamic shared buffer. The
+# device source itself does not change; only this copy does.
 genrule(
     name = "value_gate_emulated_source",
     srcs = ["//backends/cuda/kernels:value_gate.cu"],
@@ -100,13 +98,12 @@ genrule(
     cmd = "sed -E 's/extern __shared__ +([A-Za-z_][A-Za-z0-9_]*) +([A-Za-z_][A-Za-z0-9_]*)\\[\\];/\\1* \\2 = static_cast<\\1*>(::nanochat::emu::DynamicShared());/' $< > $@",
 )
 
-# The fused Muon path (docs/kernels.md). A plain copy: the kernel
-# declares its two GEMM tile stages and its two reduction scratch arrays as
-# static `__shared__`, which the mapping in `cuda_emu.h` already covers, so no
-# `extern __shared__` rewrite is needed here. The driver selection inside the
-# source then does what section 8 describes: the emulator answers 0 for
-# `cudaDevAttrCooperativeLaunch`, so the emulated build takes the phase driver,
-# one launch per phase execution.
+# The fused Muon path. A plain copy: the kernel declares its two GEMM tile
+# stages and its two reduction scratch arrays as static `__shared__`, which the
+# mapping in `cuda_emu.h` already covers, so no `extern __shared__` rewrite is
+# needed here. The driver selection inside the source then does what section 8
+# describes: the emulator answers 0 for `cudaDevAttrCooperativeLaunch`, so the
+# emulated build takes the phase driver, one launch per phase execution.
 genrule(
     name = "muon_fused_emulated_source",
     srcs = ["//backends/cuda/kernels:muon_fused.cu"],
@@ -181,18 +178,22 @@ cc_library(
         # whether they cover the shape and then launches one. The emulator maps
         # the tiled copy and the warpgroup product for addressing and not for a
         # rate, so it links both stand-ins, which answer false and launch
-        # nothing (docs/simulator.md section 9.2). They are compiled at the
-        # workspace precision, which is what this library compiles at too.
+        # `attention.cu` asks the Hopper tile and the flash family's backward
+        # whether they cover the shape and then launches one. The emulator maps
+        # the tiled copy and the warpgroup product for addressing and not for a
+        # rate, so it links both stand-ins, which answer false and launch
+        # nothing. They are compiled at the workspace precision, which is what
+        # this library compiles at too.
         "//backends/cuda/kernels:attention_flash_absent",
         "//backends/cuda/kernels:attention_hopper_absent",
         "//include/nanochat:nanochat",
     ],
 )
 
-# The acceptance check for the tensor-core vocabulary this package adds
-# (docs/simulator.md section 9): the four `wmma` calls over the
-# four operand layouts through the block runtime, a ragged leading dimension, an
-# accumulator read back, the bf16 conversions, and the asynchronous copy.
+# The acceptance check for the tensor-core vocabulary this package adds: the
+# four `wmma` calls over the four operand layouts through the block runtime, a
+# ragged leading dimension, an accumulator read back, the bf16 conversions, and
+# the asynchronous copy.
 #
 # A kernel source and this test see the same include line: `-Itools/cuda_sim/emu`
 # puts the stubs first, and `-include emu_prelude.h` supplies the launch
@@ -225,10 +226,10 @@ cc_test(
     tags = ["sim"],
 )
 
-# The capability answer of the emulated part (docs/simulator.md section 9). A
-# Hopper kernel asks the backend whether the device can run its instruction, and
-# the emulation stands for one Hopper part, so the emulated unit links this
-# answer and `//backends/cpu`'s answer is not in the same binary.
+# The capability answer of the emulated part. A Hopper kernel asks the backend
+# whether the device can run its instruction, and the emulation stands for one
+# Hopper part, so the emulated unit links this answer and `//backends/cpu` 's
+# answer is not in the same binary.
 cc_library(
     name = "emulated_caps",
     srcs = ["emu_caps.cc"],
@@ -237,10 +238,9 @@ cc_library(
     deps = ["//include/nanochat:nanochat"],
 )
 
-# The warpgroup GEMM tile (docs/kernels.md section 10.5). Its window is the
-# dynamic one, so the same executed-source rewrite the attention and value-gate
-# sources take turns the `extern __shared__` declaration into a pointer at the
-# block's buffer (docs/simulator.md Part 7, section 6.2).
+# The warpgroup GEMM tile. Its window is the dynamic one, so the same
+# executed-source rewrite the attention and value-gate sources take turns the
+# `extern __shared__` declaration into a pointer at the block's buffer.
 genrule(
     name = "gemm_wgmma_emulated_source",
     srcs = ["//backends/cuda/gemm:gemm_wgmma.cu"],
@@ -298,9 +298,9 @@ cc_test(
     tags = ["sim"],
 )
 
-# The acceptance check for the four Hopper mechanisms
-# (docs/simulator.md section 9.2): the warpgroup matrix multiply-accumulate over
-# the interleaved and the swizzled operand forms and both key widths, the value
+# The acceptance check for the four Hopper mechanisms The acceptance check for
+# the four Hopper mechanisms: the warpgroup matrix multiply-accumulate over the
+# interleaved and the swizzled operand forms and both key widths, the value
 # product whose first operand is in registers, the `mbarrier` handoff between a
 # producer thread and a consumer warpgroup, the refusal of a descriptor that
 # reads past its staged region, the encoder's own refusals, and the two lane

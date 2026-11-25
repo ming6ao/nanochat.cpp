@@ -6,7 +6,7 @@ mock library are involved. The real end-to-end proof is
 `//tools/cuda_sim:check_symbols_e2e_test`, which builds the mock and runs the
 gate three ways, including the negative self-test.
 
-See docs/simulator.md and docs/testing.md.
+md.
 """
 
 from __future__ import annotations

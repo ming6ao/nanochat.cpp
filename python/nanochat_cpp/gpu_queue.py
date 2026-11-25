@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The GPU job queue for nanochat.cpp (docs/sandbox.md).
+"""The GPU job queue for nanochat.cpp.
 
 One worker process owns the GPU. A client submits a job, and the worker runs
 the jobs in first-in, first-out order. A SQLite database holds the job records
@@ -436,7 +436,7 @@ def retire_stale_workers(conn: sqlite3.Connection) -> list[int]:
     A stale lease with a live process is the one state that lets two workers
     run at once. The client stops the orphan, and any job it owned, before it
     starts a replacement. The queue then repairs itself instead of splitting
-    (docs/sandbox.md Part 1, section 5).
+
     """
     cutoff = _now_ns() - int(LEASE_SEC * 1e9)
     stale = [row for row in conn.execute("SELECT * FROM workers").fetchall()
@@ -837,7 +837,7 @@ def wait_and_follow(conn: sqlite3.Connection, base: Path, job_id: str,
     """Block until the job is terminal, follow the logs, return its code.
 
     A queued job with no live worker means the worker died. Start a new worker
-    so the queue does not stall (docs/sandbox.md Part 1, section 4.1).
+    so the queue does not stall.
     """
     out_offset = 0
     err_offset = 0
@@ -1097,7 +1097,7 @@ def build_parser() -> argparse.ArgumentParser:
     """The argument parser for every action."""
     parser = argparse.ArgumentParser(
         prog="tools/nanochat gpuq",
-        description="The nanochat GPU job queue (docs/sandbox.md).")
+        description="The nanochat GPU job queue.")
     sub = parser.add_subparsers(dest="action", required=True)
 
     def add(name: str, help_text: str) -> argparse.ArgumentParser:

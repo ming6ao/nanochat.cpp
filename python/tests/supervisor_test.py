@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""T0: the session supervisor, stage S3 of ``docs/sandbox.md`` Part 2.
+"""T0: the session supervisor, stage S3 of the enclave.
 
 The suite is hermetic and CPU-only. It exercises the real wire protocol over a
 temporary Unix socket, with a real child process, and it never creates a

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""T0: the agent session scope, stages S1 and S2 of ``docs/sandbox.md`` Part 2.
+"""T0: the agent session scope, stages S1 and S2 of the enclave.
 
 The suite is hermetic and CPU-only. It needs no systemd, no Bazel, and no GPU:
 ``systemctl`` and the Bazel server probe are mocked, and the record directory is
