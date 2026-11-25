@@ -336,9 +336,13 @@ class BenchReport {
   }
 
   // Appends a row whose fields the caller states in full. It is the form a
-  // benchmark uses when its rows belong to more than one family.
+  // benchmark uses when its rows belong to more than one family. A field the
+  // row leaves empty is inherited from `SetRowIdentity`, exactly as the other
+  // `Add` inherits it, so a row states its name and its time and no more.
   void Add(const BenchRow& row) {
     BenchRow copy = row;
+    if (copy.family.empty()) copy.family = family_;
+    if (copy.phase.empty()) copy.phase = phase_;
     if (copy.precision.empty()) copy.precision = precision_;
     copy.mfu = MfuOf(copy.gflops, peak_flops_);
     copy.memory_share = MemoryShareOf(copy.bytes, copy.ms, peak_bandwidth_);

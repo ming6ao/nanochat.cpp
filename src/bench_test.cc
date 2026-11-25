@@ -75,6 +75,26 @@ void TestMedianRowCarriesThem() {
 
 // A row that states its traffic states a byte rate and a share of the memory
 // peak. Both keys are additive inside `nanochat.bench.v3`.
+// A row that states no identity inherits the report's, exactly as the form that
+// states a name and a time does. Without it a row of a family benchmark loses
+// the keys a join reads.
+void TestIdentityIsInherited() {
+  nanochat::BenchReport report;
+  report.SetRowIdentity("muon_orthogonalisation", "optimizer");
+  nanochat::BenchRow row;
+  row.name = "muon:step";
+  row.shape = "5 groups";
+  row.ms = 1.0;
+  report.Add(row);
+  const std::string text = report.Json();
+  Check(HasKey(text, "family"), "the family is inherited");
+  Check(HasKey(text, "phase"), "the phase is inherited");
+  Check(text.find("\"family\":\"muon_orthogonalisation\"") != std::string::npos,
+        "the inherited family is the identity's");
+  Check(text.find("\"phase\":\"optimizer\"") != std::string::npos,
+        "the inherited phase is the identity's");
+}
+
 void TestTrafficKeysAreOptional() {
   nanochat::BenchReport report;
   report.Add("rmsnorm:r=4096:d=768", "R=4096 D=768", 0.25, 0.0);
@@ -180,6 +200,7 @@ int main() {
   TestKeysAreOptional();
   TestKeysAreWritten();
   TestMedianRowCarriesThem();
+  TestIdentityIsInherited();
   TestTrafficKeysAreOptional();
   TestTrafficKeysAreWritten();
   TestTrafficWithoutABandwidth();
