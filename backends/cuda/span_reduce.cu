@@ -1,5 +1,5 @@
 // CUDA SpanReduce: the device-wide ragged reduction of the primitive tier
-// (`include/nanochat/kernels.h`, seam 2, spec/decisions.md D-001).
+// (`include/nanochat/kernels.h`, seam 2, docs/decisions.md D-001).
 //
 // One scalar out of a *ragged* list: `num_spans` segments whose lengths differ,
 // where the segment pointers and the lengths both live in device memory, so the

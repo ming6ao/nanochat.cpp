@@ -27,7 +27,7 @@ filegroup(
 )
 
 # The one place a capability *name* meets a capability *bit*: the table that
-# maps the `spec/capability_bits.md` vocabulary onto the `kFeature*` constants in
+# maps the `docs/capability_bits.md` vocabulary onto the `kFeature*` constants in
 # `nanochat/tensor.h`, with a compile-time distinctness check and a run-time
 # check that fails loudly on a name with no mapping. Host-only, so the runtime,
 # the caps test, and the override registrations share it.
@@ -73,7 +73,7 @@ cuda_library(
 # purpose: a per-segment scan and a device-wide ragged reduction are different
 # algorithms with different correctness risks, and a device may run them on
 # different units (docs/model-bringup.md section 7.2,
-# spec/decisions.md D-001).
+# docs/decisions.md D-001).
 cuda_library(
     name = "row_reduce",
     srcs = ["row_reduce.cu"],

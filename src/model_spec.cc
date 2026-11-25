@@ -7,14 +7,14 @@
 //   * The field set is closed. An unknown key at any level is an error naming
 //     the key, because a spec is a description of what a model *is*, and a
 //     field the reader does not implement is a meaning the graph would silently
-//  not run (`spec/versions.md` section 3.1).
+//  not run (`docs/versions.md` section 3.1).
 //   * `spec_version` is exact. A file that declares a version this reader does
 //     not implement is rejected by number instead of half-parsed, so a newer
 //     package cannot be read as an older one.
 //   * A block kind is closed in both directions. A kind name that does not
 //     appear in the header's vocabulary is rejected with its name; it is never
 //     rounded to the nearest kind the reader knows
-//  (`spec/block_kinds.md` section 1).
+//  (`docs/block_kinds.md` section 1).
 //
 // `ModelSpecToConfig` then derives the runtime struct. `Config` stays the
 // derived struct: it keeps `head_dim()`, `mlp_dim()`, `window_left()` and
@@ -208,7 +208,7 @@ bool NeedEnum(const json::Value& object, const char* where, const char* name,
 // Each table is one row per enum value: the JSON spelling, the enum value. The
 // spellings are the ones `models/nanochat-default/spec.json` uses, which are
 // the header's enum names (`include/nanochat/model_spec.h`).
-// `spec/block_kinds.md` spells some of them differently (`gqa_self_attention`,
+// `docs/block_kinds.md` spells some of them differently (`gqa_self_attention`,
 // `full`/`sliding`, `plain_residual`/`value_gated_residual`); the header is the
 // field-list authority this reader implements, and the mismatch is recorded in
 // that package's README and in this campaign's node report. An unknown spelling
@@ -316,13 +316,13 @@ bool ParseRequires(const json::Value& value, ModelSpec* spec,
       return Fail(error,
                   "requires names " + Quote(name) +
                       ", which is not in the capability vocabulary this "
-                      "build defines (spec/capability_bits.md section 3)");
+                      "build defines (docs/capability_bits.md section 3)");
     }
     if (IsOverrideCapability(bit)) {
       return Fail(error, "requires names the override bit " + Quote(name) +
                              "; a model states what its semantics need, and an "
                              "implementation choice is not a semantic "
-                             "(spec/capability_bits.md section 3)");
+                             "(docs/capability_bits.md section 3)");
     }
     mask |= bit;
   }

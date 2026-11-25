@@ -66,8 +66,10 @@ REGIONS = {
 #: The directory whose documents hold prose as well as structure.
 PROSE_DIR = "docs"
 
-#: The directories whose documents hold headings and links.
-STRUCTURE_DIRS = ("docs", "spec")
+#: The directories whose documents hold headings and links. The contract
+#: vocabulary lives in ``docs/`` beside the reference that cites it, so one
+#: directory holds every document and one label carries them all.
+STRUCTURE_DIRS = ("docs",)
 
 #: The documents outside those directories that hold links into them.
 LINK_ONLY = ("README.md", "AGENTS.md", "CONTRIBUTING.md")

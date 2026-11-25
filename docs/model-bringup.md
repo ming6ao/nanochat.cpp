@@ -29,7 +29,7 @@ which stay below this document.
 | Party | Owns | Varies by |
 |---|---|---|
 | Model | `models/<name>/**` | architecture, block kinds, dtype policy |
-| Contract | `include/nanochat/*.h`, `spec/**`, this document | version numbers and capability bits |
+| Contract | `include/nanochat/*.h`, `docs/**`, this document | version numbers and capability bits |
 
 The contract party exists so the model never negotiates with a backend. A
 model declares requirements as capability bits. A backend declares support in
@@ -103,12 +103,12 @@ The split:
 | Policy | Default dtype per region, and the numeric contract version |
 
 The field list is closed. It grows only by a version bump in
-`spec/versions.md`, and a new field needs a stated meaning that the existing
+`docs/versions.md`, and a new field needs a stated meaning that the existing
 blocks cannot express. This is the guard against drift toward the graph
 Intermediate Representation that `README.md` What this is not rejects.
 
 The block list is the topological part. A block kind is a named meaning, not a
-code path: `spec/block_kinds.md` defines what each kind computes, and the
+code path: `docs/block_kinds.md` defines what each kind computes, and the
 model package that needs the kind holds the implementation.
 
 ### One definition of semantics
@@ -161,8 +161,8 @@ Four independent version numbers, one per contract:
 
 | Contract | Version lives in | Bumped when |
 |---|---|---|
-| Spec format | `spec/versions.md` and `spec.json` | A field appears or a meaning changes |
-| Capability vocabulary | `spec/capability_bits.md` | A bit appears or a bit is retired |
+| Spec format | `docs/versions.md` and `spec.json` | A field appears or a meaning changes |
+| Capability vocabulary | `docs/capability_bits.md` | A bit appears or a bit is retired |
 | Kernel seam | `include/nanochat/kernels.h` header comment | An entry point appears, changes, or retires |
 | Fixture format | `tests/oracle_fixture.h` | The record layout changes |
 
@@ -187,7 +187,7 @@ comparison and the reference trace run on the CPU.
 A contract extension is the one legitimate exception. When a change moves
 every model, the commit declares the affected rows in the matrix and states
 the reason. The contract owner reviews it and records it in
-`spec/versions.md`. Without the exception the gate either blocks every
+`docs/versions.md`. Without the exception the gate either blocks every
 contract change or gets ignored.
 
 ## The conformance matrix
@@ -219,7 +219,7 @@ non-interference](#cross-package-non-interference).
 ## The model checklist
 
 1. Write `models/<name>/spec.json`.
-2. Confirm that the required block kinds exist in `spec/block_kinds.md`. A
+2. Confirm that the required block kinds exist in `docs/block_kinds.md`. A
    missing kind is a contract addition, not a private implementation.
 3. Generate fixtures through the fixture generator. The generator is
    Oracle-owned, so it gains a `--model` selector once, and a model owner then

@@ -2,7 +2,7 @@
 // and no device code, so a host test, the runtime, and the caps declaration
 // check all link the same implementation.
 //
-// See backends/cuda/caps_names.h and spec/capability_bits.md section 2.
+// See backends/cuda/caps_names.h and docs/capability_bits.md section 2.
 
 #include "backends/cuda/caps_names.h"
 
@@ -45,7 +45,7 @@ void RequireNamedBits(std::uint64_t mask, const char* what) {
   if (unnamed == 0) return;
   std::fprintf(stderr,
                "fatal: the capability mask from %s carries bit(s) that "
-               "spec/capability_bits.md version 1 does not name:",
+               "docs/capability_bits.md version 1 does not name:",
                what != nullptr ? what : "(unspecified)");
   for (int i = 0; i < 64; ++i) {
     const std::uint64_t bit = std::uint64_t{1} << i;
@@ -57,7 +57,7 @@ void RequireNamedBits(std::uint64_t mask, const char* what) {
                "cannot read and a user cannot look up. Either the declaration "
                "names a bit this build does not define (fix caps.json), or "
                "include/nanochat/tensor.h grew a constant without a "
-               "vocabulary row (fix spec/capability_bits.md and "
+               "vocabulary row (fix docs/capability_bits.md and "
                "backends/cuda/caps_names.h together).\n");
   std::exit(1);
 }

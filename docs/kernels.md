@@ -269,7 +269,7 @@ arm left the tree in this revision, so the body is the one device path.
 1. **A refusal replaces the fallback inside the class.** cuBLAS keeps no call of
    the class, and it keeps every call outside it.
 2. **The fp8 tier is refused and withdrawn** in
-   [../spec/versions.md](../spec/versions.md), because its arm is parked and the
+   [versions.md](versions.md), because its arm is parked and the
    library leaves. The k-split, which stream-K also supplies, is the backlog item
    of the rows that under-fill the GPU ([the walk that pays the fill once](#the-walk-that-pays-the-fill-once)).
 3. **The device floor is `sm_90a`,** so the T4 leaves the supported list.
@@ -407,7 +407,7 @@ sample are 1.96 ms of it, and all three are launch cost.
 callers are three sites in `src/ops.cc` and one in `src/hw_gate.cc`. The
 vendor fp8 arm held the tier's only device instantiation, and it left the tree
 with the rest of the vendor mainloop. The tier is therefore refused on the
-host and withdrawn in ../spec/versions.md. Unparking one fp8 forward
+host and withdrawn in versions.md. Unparking one fp8 forward
 instantiation stays possible, and it is two more kernels and a 92-second
 target, which is the cost this plan exists to avoid.
 
@@ -415,7 +415,7 @@ target, which is the cost this plan exists to avoid.
 the host check refuses every other device. The T4 leaves the supported list,
 which withdraws the fp32 tile and its two GPU gates. No tree claims a device
 it cannot serve. A withdrawal is a version change, so it belongs to
-../spec/versions.md and to the device declaration in
+versions.md and to the device declaration in
 `backends/cuda/caps.json`. An architecture above `sm_90a` needs its own target
 and its own matrix instruction, so each one is a separate bring-up and this
 plan covers none of them.
@@ -603,10 +603,10 @@ next session starts where this one stopped.
    runs on the body, or the launcher stops with its shape and its condition.
 4. **The fp8 tier is withdrawn.** `GemmScaledFp8` stops unless a run names an
    arm, `M` and the two GPU jobs state theirs, and
-   ../spec/versions.md records the withdrawal. The
+   versions.md records the withdrawal. The
    storage format and the quantizer stay: only the tier's route is gone.
 5. **The T4 still owes its withdrawal.** That change is a version of its own:
-   `backends/cuda/caps.json` and ../spec/versions.md
+   `backends/cuda/caps.json` and versions.md
    state it, and the T4 leg of `tools/modal/app.py` and the roofline rows of
    [performance-model.md](performance-model.md) move with it in one change.
 6. **The library edge stays while the class has an outside.** `bazel query
@@ -629,7 +629,7 @@ Two rows still owe their change.
 
 | File | Change | Owner |
 |---|---|---|
-| `backends/cuda/caps.json`, ../spec/versions.md | The T4 leaves the device list, and the fp32 and fp8 tiers retire with their devices and arms | Runtime, architect |
+| `backends/cuda/caps.json`, versions.md | The T4 leaves the device list, and the fp32 and fp8 tiers retire with their devices and arms | Runtime, architect |
 | `tools/modal/app.py` | The two fp32 GPU jobs retire with the device | Python surface |
 
 The Muon product and the fp8 refusal were prerequisites and not conveniences.

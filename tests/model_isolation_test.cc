@@ -35,7 +35,7 @@
 // A fixture is keyed by its model package (`FixtureSet`): its records are
 // reached as `(model, file, record)` and never by shape alone, because two
 // models may share every shape and mean different arithmetic
-// (`spec/versions.md` section 3.3).
+// (`docs/versions.md` section 3.3).
 //
 // Run with `tools/nanochat test //tests:model_isolation_test`.
 

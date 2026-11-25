@@ -24,7 +24,7 @@ anchors name the file and the line.
 | Harness | `src/train.cc` 1,248, `src/data.cc`, `src/eval.cc`, `src/cli.h` 129, `src/nanochat_cli.cc`, `src/commands.cc`, 9 `*_command.cc` | — | `TrainLoop`, `Checkpointer`, `EvaluatePackedRows`, 139 flag branches | Harness |
 | C ABI | `include/nanochat/capi.h` 633, `bindings/nanochat_capi.cc` 1,647 | 2,280 | 68 functions, 25 struct typedefs, 3 enum typedefs | Python surface |
 | Python surface | `python/nanochat_cpp/` (28 submodules), `python/tests/` | — | 45 exported names, 2 doors (in-process and process) | Python surface |
-| Data and model definition | `include/nanochat/{data,dataloader,tokenizer,scheduler,mesh}.h`, `src/tokenizer/`, `src/parquet/`, `src/model_spec.cc`, `models/*/spec.json`, `spec/*.md` | — | 2 `DocumentSource` virtuals, 8 `Tokenizer` virtuals, 6 spec functions | Data pipeline, Contract |
+| Data and model definition | `include/nanochat/{data,dataloader,tokenizer,scheduler,mesh}.h`, `src/tokenizer/`, `src/parquet/`, `src/model_spec.cc`, `models/*/spec.json`, `docs/*.md` | — | 2 `DocumentSource` virtuals, 8 `Tokenizer` virtuals, 6 spec functions | Data pipeline, Contract |
 | Process boundary | `tools/nanochat`, `python/nanochat_cpp/{cli,sandbox,gpu_queue}.py`, `tools/sandbox/profiles.json` | — | 22 subcommands, 8 profiles | Architect |
 
 ---
@@ -123,7 +123,7 @@ adds six more hand-written closed lists: the vocabulary, the reference
 features, the utilities, the pointwise codes, the reduce operations, and the
 composition families.
 
-The two lists do not match one to one. `spec/capability_bits.md` lists 15 bits
+The two lists do not match one to one. `docs/capability_bits.md` lists 15 bits
 and `tensor.h` declares 15 constants, but `override_value_gate` has no
 constant and `kFeatureFusedAttention` has no vocabulary row. All three tables
 therefore carry 14 rows. The backend list `kBackendNames` at
@@ -258,7 +258,7 @@ Each finding states what is not simple, and the evidence for it.
 | F6 | Three error conventions share one stack. | seam silent, headers use `bool` plus string, ABI uses a status |
 | F7 | Resolved in step 1. The capability mask had two producers and a fallback, and the reference backend reported zero. | `backends/cpu/kernels.cc:182-213` now reads `DeclaredFeatureMask("cpu")`; the `src/plan.cc` fallback is gone |
 | F8 | The capability vocabulary exists three times, six more closed lists are hand-written in one test, and the backend list is hardcoded. | 3 name tables; `backends/cpu/caps_test.cc:59-123`; `src/device_profile.cc:53` |
-| F9 | One bit carries three names, and the header spelling describes a folding the seam does not perform. | `spec/capability_bits.md:80,210`, `tensor.h:266`, `src/capability_names.h:86` |
+| F9 | One bit carries three names, and the header spelling describes a folding the seam does not perform. | `docs/capability_bits.md:80,210`, `tensor.h:266`, `src/capability_names.h:86` |
 | F10 | Flag parsing is duplicated across 10 binaries, and defaults disagree. | 139 flag branches, 10 loops, 10 `Usage()` copies |
 | F11 | The training step is written three times. | `model.cc:1312`, `train.cc:1049`, `sft_command.cc:520-540` |
 | F12 | `model.cc` is the factory, the spec validator, and the plan entry point. | `model.cc:546-608`; two `Create` overloads |
@@ -266,7 +266,7 @@ Each finding states what is not simple, and the evidence for it.
 | F14 | The performance model lives in three places. | `mfu.h` declares, `train.cc:158-360` implements, `performance_model.cc:359` calls |
 | F15 | Python re-implements one C++ wire format. | `data.py` (`NCTOKEN1`) |
 | F16 | Two distribution drivers behave differently on resume. | `train.cc:850-944` has a cursor sidecar; `mesh_train.cc` has none |
-| F17 | `spec/block_kinds.md` names kinds that `model_spec.h` does not declare. | documented in `models/nanochat-default/README.md` |
+| F17 | `docs/block_kinds.md` names kinds that `model_spec.h` does not declare. | documented in `models/nanochat-default/README.md` |
 | F18 | Resolved in step 3. The multi-process resume counted the epoch twice and dropped the restored buffer, so a resume at epoch 1 or later skipped the documents that were packed but not consumed. | `src/train.cc` passed `start_on_creation = resume_state_.epoch` and then called `Reset()` once per stored epoch; the new test in `//src:train_parallel_test` failed three ways before the fix |
 
 ---
@@ -302,7 +302,7 @@ the choice is a link decision.
 This item revises `kernels.h:13-19`, which states that the version lives in
 the preamble because one backend implements the header as one contract.
 Per-family versions are a different contract model. Write decision D-010 in
-`spec/decisions.md` before any header changes. The fallback mechanism has one
+`docs/decisions.md` before any header changes. The fallback mechanism has one
 precedent today, the weak symbol at `src/plan.cc:403`.
 
 Benefit: a new backend starts with one family, not with 30 symbols. The
@@ -342,7 +342,7 @@ exercises them.
 ### R4a. Generate where the row is data, check where it is prose  (cost small, risk low)
 
 `src/capability_names.h` carries a hand-written `consequence` sentence on
-every row, and `spec/capability_bits.md` does not supply it. A generator
+every row, and `docs/capability_bits.md` does not supply it. A generator
 therefore cannot own that table. Split the work by content.
 
 Emit: `backends/cpu/caps_names.h`, `backends/cuda/caps_names.h`, the six
@@ -383,7 +383,7 @@ This was the second frozen-header edit of step 1, so the operator reviewed it.
 F9 was a vocabulary drift, not a missing seam operand. `RmsNormForward` is
 already the single-kernel replacement, and `src/ops.cc:694` calls it whenever
 the bit is on. Three names described one bit: `override_rms_norm` in
-`spec/capability_bits.md:80`, `kFeatureOverrideRmsNorm` in the same prose, and
+`docs/capability_bits.md:80`, `kFeatureOverrideRmsNorm` in the same prose, and
 `kFeatureFusedResidualRmsNorm` in `tensor.h`.
 
 As built: the vocabulary spelling is primary for all three rows, so
@@ -569,7 +569,7 @@ design.
 
 ### R14. Add one seam inventory check  (cost small, risk low)
 
-Add one test with two halves. The first half fails when `spec/block_kinds.md`
+Add one test with two halves. The first half fails when `docs/block_kinds.md`
 names a kind that `src/model_spec.cc` does not accept. It depends on nothing,
 so it can go first. The second half fails when a `caps.json` `primitives[]`
 entry has no seam symbol. It consumes the parse from R4a, so it must follow
@@ -603,7 +603,7 @@ The rule to write down: one fact has one layer and one spelling. A detected
 fact overrides a declared one. Allow a derived spelling only at an ABI
 boundary, and it must read the layer below it.
 
-Put that rule in `spec/capability_bits.md` as one short section. Add a comment
+Put that rule in `docs/capability_bits.md` as one short section. Add a comment
 block on `Caps` that names the three kinds and states that `Caps` is the
 agreed set after detection overrides declaration. The header edit is
 comment-only, and it still needs the architect.
@@ -700,7 +700,7 @@ fact the plan did not know.
 1. `backends/cuda/caps_names.cc` holds only lookup functions, so it gets no
 generated region.
 2. `src/model_spec.cc` accepts `none` for the position field, and
-   `spec/block_kinds.md` [component APIs](#component-apis) has no row for it. The alias table records it
+   `docs/block_kinds.md` [component APIs](#component-apis) has no row for it. The alias table records it
    as the absence value with a comment, so the check passes and the gap stays
    visible.
 3. The seam tier table classifies all 30 symbols, because a new seam symbol
@@ -724,7 +724,7 @@ stash-and-rerun proved the same failure sets both times.
 
 The change touches five build files outside `tools/`, and every edit is
 additive: `include/nanochat/BUILD.bazel`, `src/BUILD.bazel`,
-`backends/cpu/BUILD.bazel` if needed, a new `spec/BUILD.bazel` with
+`backends/cpu/BUILD.bazel` if needed, a new `docs/BUILD.bazel` with
 `exports_files` only, and `tools/BUILD.bazel`. A reviewer needs that list,
 because `AGENTS.md` [component inventory](#component-inventory) gives each
 file a different owner.
@@ -815,7 +815,7 @@ away.
 - The oracle fixtures stay committed, so a GPU test needs no PyTorch.
 - The primitive tier stays a contract promise: `primitive_tier_complete` in
   `tensor.h:255` and the 16-entry bring-up in `docs/kernels.md:92`.
-- The four contract numbers in `spec/versions.md` stay independent.
+- The four contract numbers in `docs/versions.md` stay independent.
 - A declared capability never overrides a detected one. The reverse direction is
   the only legal one, and it is what `PrecisionFeatureBits` does.
 

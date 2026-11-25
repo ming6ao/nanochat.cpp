@@ -2,7 +2,7 @@
 //
 // `caps.json` is data, so nothing in it can be a compile error and nothing in
 // it can be caught by the compiler. This test is the gate instead: every bit it
-// declares is a name from `spec/capability_bits.md` section 3 **and** resolves
+// declares is a name from `docs/capability_bits.md` section 3 **and** resolves
 // to a `kFeature*` constant in the frozen `include/nanochat/tensor.h` through
 // `caps_names.h`, the declaration carries no fused-override bit (the
 // section 7.4 consequence: on this backend the planner resolves every
@@ -92,8 +92,8 @@ bool Contains(const std::vector<std::string>& list, const std::string& name) {
   return false;
 }
 
-// The vocabulary of `spec/capability_bits.md` section 3, in declaration order.
-// The test carries the list because `spec/` is prose and the backend may not
+// The vocabulary of `docs/capability_bits.md` section 3, in declaration order.
+// The test carries the list because `docs/` is prose and the backend may not
 // reach into it.
 // BEGIN GENERATED (tools/contract_vocabulary.py --write)
 // clang-format off
@@ -154,7 +154,7 @@ const char* const kUtilities[] = {
 // clang-format on
 // END GENERATED (tools/contract_vocabulary.py --write)
 
-// The nine op codes of `spec/pointwise_ops.md` section 3.
+// The nine op codes of `docs/pointwise_ops.md` section 3.
 // BEGIN GENERATED (tools/contract_vocabulary.py --write)
 // clang-format off
 const char* const kPointwiseCodes[] = {
@@ -204,7 +204,7 @@ void CheckBits(const std::vector<std::string>& features) {
     }
     Check(known, "feature is a vocabulary name: " + feature);
     // The name has to reach a `kFeature*` constant in the frozen header. A
-    // string with no constant is the silent lie `spec/capability_bits.md`
+    // string with no constant is the silent lie `docs/capability_bits.md`
     // section 2 forbids: the planner would never see the bit.
     const std::uint64_t bit =
         nanochat::cpu_backend::CapabilityBitForName(feature.c_str());
@@ -318,7 +318,7 @@ int main() {
   const std::string text = ReadFile(path);
 
   // The declaration's own identity and the two contract versions it belongs to
-  // (spec/versions.md section 2): capability vocabulary 1 and kernel seam 2.
+  // (docs/versions.md section 2): capability vocabulary 1 and kernel seam 2.
   // The file format is shared with every other backend's `caps.json`, so one
   // derivation reads all of them.
   Check(text.find("\"format\": \"nanochat.caps/1\"") != std::string::npos,

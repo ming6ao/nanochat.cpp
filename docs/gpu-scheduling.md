@@ -539,7 +539,7 @@ sentence in each function. Condition 4 is a provider call.
     execution path, and [the capability matrix](#the-capability-matrix) states what it cannot do.
 13. [the capability matrix](#the-capability-matrix) is the one statement of each target's guarantees. No comment in
     the code cites a document, so a change here reaches no source file. A
-    comment cites a symbol, a test target, or a `spec/` name.
+    comment cites a symbol, a test target, or a `docs/` name.
 
 ## Non-goals and open gaps
 

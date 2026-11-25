@@ -47,7 +47,7 @@ using cuda_kernels::ToComputeDev;
 // The forward's pair rotation, with every float operation rounded to nearest.
 // The composition is the `kRotatePair` pointwise code, whose definition is
 // `alpha * (x1 * c + x2 * s)` and `alpha * (-x1 * s + x2 * c)` with every
-// multiply and the add rounded separately (spec/pointwise_ops.md section 3.2).
+// multiply and the add rounded separately (docs/pointwise_ops.md section 3.2).
 // nvcc contracts `x1 * c + x2 * s` into an FMA by default, which leaves one
 // product unrounded, and that alone puts the fused forward an ulp from the
 // composition at every pair. The ulp is not cosmetic: AdamW's

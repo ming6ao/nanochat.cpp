@@ -3,7 +3,7 @@
 
 // The one place a capability *name* meets a capability *bit* in this backend.
 //
-// `spec/capability_bits.md` section 2 states the naming rule: the vocabulary
+// `docs/capability_bits.md` section 2 states the naming rule: the vocabulary
 // name is the JSON string in `caps.json`, and the C++ constant in
 // `include/nanochat/tensor.h` is `kFeature` + upper camel case of the same
 // name. The two lists are written by different owners, and a one-character
@@ -28,7 +28,7 @@ namespace cuda_backend {
 // One row of the capability vocabulary this backend can spell.
 //
 //   `name`      the vocabulary spelling, verbatim from
-//               `spec/capability_bits.md` section 3 and from the JSON in
+//               `docs/capability_bits.md` section 3 and from the JSON in
 //               `backends/cuda/caps.json`. Nothing else may be used as a
 //               string: no alias, no abbreviation.
 //   `bit`       the `kFeature*` constant from `include/nanochat/tensor.h`.
@@ -54,7 +54,7 @@ struct CapabilityNameEntry {
 // `include/nanochat/tensor.h` has no constant for it, and a name declared here
 // without a constant would be a promise the planner can never see: the bit
 // would never be set, so a registered override behind it would be dead code
-// that looks live (`spec/capability_bits.md` section 5 explicitly forbids
+// that looks live (`docs/capability_bits.md` section 5 explicitly forbids
 // registering an override under a bit that does not exist). The row returns
 // with the one-line header addition `kFeatureOverrideValueGate`; nothing else
 // in this file changes when it does.
@@ -107,7 +107,7 @@ inline constexpr CapabilityNameEntry kCapabilityNames[] = {
 // one the vocabulary rule produces.
 //
 // `kFeatureFusedAttention` is a divergence in the other direction: the header
-// declares the bit and `spec/capability_bits.md` version 1 has no name for it,
+// declares the bit and `docs/capability_bits.md` version 1 has no name for it,
 // so no caps file may declare it and this backend registers no `attention`
 // override. It is deliberately absent from the table above; the check below
 // fails loudly if it ever reaches a device mask.
@@ -146,12 +146,12 @@ constexpr bool CapabilityNamesAreDistinct() {
 static_assert(CapabilityNamesAreDistinct(),
               "backends/cuda/caps_names.h maps two vocabulary names to one "
               "capability bit, or maps a name to a zero or multi-bit constant. "
-              "A duplicated row is the silent lie spec/capability_bits.md "
+              "A duplicated row is the silent lie docs/capability_bits.md "
               "section 2 describes: fix the row, do not drop it.");
 
 // Parses a vocabulary name. Returns false when the name is not in the table:
 // an unknown name is an error, never rounded to the nearest known one
-// (`spec/versions.md` section 3.1, "a reader must be able to see the name and
+// (`docs/versions.md` section 3.1, "a reader must be able to see the name and
 // refuse it by name"). `out` is left untouched on failure.
 bool ParseCapabilityName(const char* name, std::uint64_t* out);
 

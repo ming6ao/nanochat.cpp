@@ -619,7 +619,7 @@ void TestPointwise() {
        {PointwiseOp::kScale, PointwiseOp::kScaleAdd, PointwiseOp::kGateMul,
         PointwiseOp::kReluSquare, PointwiseOp::kSoftcap}) {
     // The parameter block replaces the former scalar argument list
-    // (spec/pointwise_ops.md section 2): alpha carries the scale or the cap and
+    // (docs/pointwise_ops.md section 2): alpha carries the scale or the cap and
     // beta the second multiplier, per code.
     PointwiseParams p;
     p.op = op;
@@ -655,7 +655,7 @@ void TestPointwise() {
   }
 }
 
-// --- The pointwise accuracy bounds (spec/pointwise_ops.md section 4) ---------
+// --- The pointwise accuracy bounds (docs/pointwise_ops.md section 4) ---------
 //
 // Every op code carries one declared absolute bound per element, asserted over
 // a stated operand envelope. The gates below assert that bound and never bit
@@ -686,7 +686,7 @@ double ReferencePointwise(PointwiseOp op, double a, double b, double alpha,
       return std::log(a);
     case PointwiseOp::kRowScale:
       // No alpha: the code's field list is `row_width` alone
-      // (spec/pointwise_ops.md section 3).
+      // (docs/pointwise_ops.md section 3).
       return a * b;
     case PointwiseOp::kAffine:
       return alpha * (a - beta);
@@ -694,7 +694,7 @@ double ReferencePointwise(PointwiseOp op, double a, double b, double alpha,
       return 1.0 / (1.0 + std::exp(-a));
     case PointwiseOp::kRotatePair:
       // Not a single-element code: it reads the pair partner and a table entry
-      // (spec/pointwise_ops.md section 3.2), so the bound is asserted by
+      // (docs/pointwise_ops.md section 3.2), so the bound is asserted by
       // TestPointwiseRotateBound instead.
       return 0.0;
   }
@@ -779,7 +779,7 @@ void TestPointwiseLogBound() {
 }
 
 // kGateMul: out = sigmoid(a) * b, declared bound 4e-6 over abs(a) <= 40 and
-// abs(b) <= 8, so the gate is in (0, 1) (spec/pointwise_ops.md section 4). The
+// abs(b) <= 8, so the gate is in (0, 1) (docs/pointwise_ops.md section 4). The
 // bound is the gate even though `include/nanochat/kernels.h` groups the code
 // with the bit-exact ones: the sigmoid is a transcendental, a device's
 // approximate sigmoid and a host `std::exp` are both correct, and a bound
@@ -804,7 +804,7 @@ void TestPointwiseGateMulBound() {
 }
 
 // kRowScale: out[r, c] = a[r] * b[r, c], declared bound 8e-6 over abs(a) <= 4
-// per row scalar and abs(b) <= 8 (spec/pointwise_ops.md sections 3.1 and 4).
+// per row scalar and abs(b) <= 8 (docs/pointwise_ops.md sections 3.1 and 4).
 // The point of the code is that `a` holds `rows` values rather than `rows *
 // width`, so the broadcast costs no buffer: that is the shape asserted here,
 // together with the aliased call, the declared errors on a bad width, and the
@@ -852,7 +852,7 @@ void TestPointwiseRowScale() {
     CheckClose(U(stale_out[i]), U(out[i]), 1e-6, "kRowScale ignores alpha");
   }
 
-  // `out` may alias `b` (spec/pointwise_ops.md section 2), and the residual
+  // `out` may alias `b` (docs/pointwise_ops.md section 2), and the residual
   // accumulation relies on it: the same call through one buffer must give the
   // same answer.
   std::vector<ComputeType> aliased = b;
@@ -861,7 +861,7 @@ void TestPointwiseRowScale() {
     CheckClose(U(aliased[i]), U(out[i]), 1e-6, "kRowScale aliased out");
   }
 
-  // `row_width == 0` is a declared error (spec/pointwise_ops.md section 3.1),
+  // `row_width == 0` is a declared error (docs/pointwise_ops.md section 3.1),
   // and so is a width that does not divide the count or exceeds it. The seam
   // has no error return, so the rejection is a message and no write: the buffer
   // must come back untouched rather than holding a plausible wrong row.
@@ -907,7 +907,7 @@ void TestPointwiseRowScale() {
 }
 
 // kAffine: out = alpha * (a - beta), declared bound 8e-6 over abs(alpha) <= 4,
-// abs(a) <= 8 and abs(beta) <= 8 (spec/pointwise_ops.md sections 3 and 4). The
+// abs(a) <= 8 and abs(beta) <= 8 (docs/pointwise_ops.md sections 3 and 4). The
 // code is what replaced the constant vectors a composition used to upload for
 // `x + eps`, `x - max` and `1 - x`, so the three forms those call sites use are
 // the ones asserted here, including the device-resident `beta` form.
@@ -960,7 +960,7 @@ void TestPointwiseAffine() {
 }
 
 // kSigmoid: out = sigmoid(a), declared bound 4e-6 over abs(a) <= 40
-// (spec/pointwise_ops.md sections 3 and 4). It replaced the unit vector the
+// (docs/pointwise_ops.md sections 3 and 4). It replaced the unit vector the
 // value gate uploaded so `kGateMul` could compute a bare sigmoid.
 void TestPointwiseSigmoid() {
   Rng rng;
@@ -994,7 +994,7 @@ void TestPointwiseSigmoid() {
   }
 }
 
-// kRotatePair: the half-split pair rotation of spec/pointwise_ops.md section
+// kRotatePair: the half-split pair rotation of docs/pointwise_ops.md section
 // 3.2, declared bound 1e-5. The shape is the tier's: batch 2, seq 8, 2 heads,
 // head width 4, so 32 head rows over a 16-entry table. The forward, the
 // transposed backward, the in-place alias the composition relies on, the
@@ -1046,7 +1046,7 @@ void TestPointwiseRotatePair() {
     }
   }
 
-  // `out` may alias `a` (spec/pointwise_ops.md section 2): one thread owns both
+  // `out` may alias `a` (docs/pointwise_ops.md section 2): one thread owns both
   // elements of a pair, which is what makes the in-place call the composition
   // performs safe.
   std::vector<ComputeType> aliased = a;
@@ -1915,7 +1915,7 @@ int main() {
     TestAttentionWindow();
     TestPointwise();
     // The declared per-code bounds are absolute values at the granularity of
-    // the fp32 build (spec/pointwise_ops.md section 4), and a bf16 store adds
+    // the fp32 build (docs/pointwise_ops.md section 4), and a bf16 store adds
     // about three decimal digits of its own, so this gate is the fp32 one.
     TestPointwiseExpBound();
     TestPointwiseRsqrtBound();

@@ -17,9 +17,9 @@ Related material:
 - [capability_bits.md](capability_bits.md) — the bits a kind may require.
 - [pointwise_ops.md](pointwise_ops.md) — the accuracy bound of the op codes a
   kind's composition is built from.
-- [../docs/model.md](../docs/model.md) — the five graphs, the workspace, and
+- [model.md](model.md) — the five graphs, the workspace, and
   the slot names as they exist in the tree today.
-- [../docs/kernels.md](../docs/kernels.md) — the primitive inventory. This file
+- [kernels.md](kernels.md) — the primitive inventory. This file
   refers to entry points by family name and does not restate the inventory.
 
 ## The block entry

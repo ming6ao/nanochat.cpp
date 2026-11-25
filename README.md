@@ -284,7 +284,7 @@ PYTHONPATH=python tools/nanochat eval -- \
 
 A model is a package under `models/`, described by `spec.json`. A device is a
 package under `backends/`, declared by `caps.json`. Both declare against the
-shared vocabulary in `spec/`, and the planner resolves them. The flagship
+shared vocabulary in `docs/`, and the planner resolves them. The flagship
 model is `models/nanochat-default/`. `backends/cpu/caps.json` declares the
 reference device, and `backends/cuda/caps.json` declares the served devices.
 
@@ -301,7 +301,7 @@ src/                model, workflow, optimizer, training harness, tokenizer,
 backends/cpu/       reference implementation of every kernel
 backends/cuda/      CUDA kernels, cuBLAS GEMM, per-family tests, benchmarks
 models/             one package per model
-spec/               the contract vocabulary
+docs/               the contract vocabulary
 tests/              oracle fixtures, parity tests, and the numeric trace
 examples/           the two smallest programs that use the public API
 bindings/           the C ABI for the Python surface

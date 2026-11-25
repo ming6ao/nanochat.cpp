@@ -31,8 +31,8 @@ through the integrator.
 | Workstream | Owns | Depends on |
 |---|---|---|
 | **Architect / Integrator** | `include/nanochat/*.h`, `MODULE.bazel`, `.bazelrc`, top-level `BUILD` files, `tools/nanochat`, `python/nanochat_cpp/cli.py`, `python/nanochat_cpp/_entry.py`, `README.md`, `AGENTS.md`, `CONTRIBUTING.md`, `docs/**` | — |
-| **Contract** (the architect) | `spec/**`, the frozen headers below, and this document | — |
-| **Model owners** (one per model) | `models/<name>/**` | `spec/**`, the frozen headers |
+| **Contract** (the architect) | `docs/versions.md`, `docs/capability_bits.md`, `docs/block_kinds.md`, `docs/pointwise_ops.md`, `docs/decisions.md`, `docs/api-surface.md`, the frozen headers below, and this document | — |
+| **Model owners** (one per model) | `models/<name>/**` | `docs/**`, the frozen headers |
 | **Runtime** | `include/nanochat/tensor.h`, `src/tensor.cc`, `backends/cpu/` (`caps.json` is the device's single declaration; no header row is added per device) | frozen `kernels.h` |
 | **Oracle** | `tools/dump_*.py`, `tests/`, `tests/data/*.bin` | frozen `tensor.h` |
 | **Kernel agents** (one per family) | `backends/cuda/kernels/<family>.cu` + `<family>_test.cc` + `<family>_benchmark.cc` in the same directory | frozen `kernels.h` |

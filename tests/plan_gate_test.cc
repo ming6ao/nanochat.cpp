@@ -14,11 +14,11 @@
 //      resolves to the composition path, because the reference declaration
 //  (`backends/cpu/caps.json`) offers no `override_*` bit: with no fused
 //      family declared, the composition is what runs
-//  (`spec/capability_bits.md` section 3, bits 1 to 15).
+//  (`docs/capability_bits.md` section 3, bits 1 to 15).
 //   2. A mask missing a bit the model requires is **rejected**, and the message
 //      carries both the missing bit's vocabulary name and the consequence in
 //      the model's own terms - never "unsupported device"
-//  (`spec/capability_bits.md` section 4).
+//  (`docs/capability_bits.md` section 4).
 //   3. A mask that satisfies the model's `requires` but lacks a bit one
 //      composition needs leaves that composition **unplaced**, and the gap
 //      names the composition, the missing bit, and the consequence. A rejection

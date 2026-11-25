@@ -9,7 +9,7 @@
 // The one place a capability *name* meets a capability *bit* above the kernel
 // seam.
 //
-// `spec/capability_bits.md` section 2 states the naming rule: the vocabulary
+// `docs/capability_bits.md` section 2 states the naming rule: the vocabulary
 // name is the string a `caps.json` and a model's `requires` carry, and the C++
 // constant lives in `include/nanochat/tensor.h`. A backend owns its own copy of
 // the mapping (`backends/<name>/caps_names.h`, backend-internal, checked by
@@ -40,14 +40,14 @@ struct CapabilityNameEntry {
   std::uint64_t bit;     // the kFeature* constant
   const char* constant;  // the header spelling, for diagnostics only
   // The consequence of the model requiring this bit on a device that does not
-  // declare it, in the model's own terms (`spec/capability_bits.md` section 4).
+  // declare it, in the model's own terms (`docs/capability_bits.md` section 4).
   // A rejection names the missing bit and this sentence, and never says
   // "unsupported device".
   const char* consequence;
 };
 
 // The fourteen bits this build can spell, in the order
-// `spec/capability_bits.md` section 3 lists them.
+// `docs/capability_bits.md` section 3 lists them.
 inline constexpr CapabilityNameEntry kCapabilityNames[] = {
     {"gqa", kFeatureGqa, "kFeatureGqa",
      "group-query attention has no group mapping, so a block whose key/value "
@@ -107,7 +107,7 @@ std::uint64_t AllNamedCapabilityBits();
 
 // Parses a vocabulary name. Returns false for a name this build does not
 // define, and never rounds an unknown name to a known one
-// (`spec/versions.md` section 3.1). `*out` is untouched on failure.
+// (`docs/versions.md` section 3.1). `*out` is untouched on failure.
 bool ParseCapabilityName(const std::string& name, std::uint64_t* out);
 
 // The vocabulary name of `bit`, or null when the bit has no name.
@@ -123,7 +123,7 @@ const char* CapabilityConsequence(std::uint64_t bit);
 
 // True when `bit` is one of the override bits: a model never requires one,
 // because an implementation choice is not a semantic
-// (`spec/capability_bits.md` section 3).
+// (`docs/capability_bits.md` section 3).
 bool IsOverrideCapability(std::uint64_t bit);
 
 // True when `bit` is one of the stateful training bits.

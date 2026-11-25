@@ -64,28 +64,28 @@ behaves today.
 |---|---|
 | [baselines.json](baselines.json) | The measured baselines: the attention and GEMM families, `pointwise_bf16`, `cpu_train`, and `cpu_gemm`. Each entry names the command that produced it and the revision. Update an entry only with a real run, and keep `validated_on` naming the device that measured it. A GPU the tree no longer supports contributes no entry |
 
-## The contract vocabulary, `spec/`
+## The contract vocabulary
 
-This directory is the architect-owned reference: it says what the tree does.
-[`../spec/`](../spec/) beside it holds the *vocabulary* — the names the two
-axes declare against, and the authority a declaration is reviewed by. Where a
-name matters, the document here links into `spec/` instead of copying the
-table. A second copy of a closed list is the drift that
+Six documents hold the *vocabulary*: the names the two axes declare against,
+and the authority a declaration is reviewed by. They sit here with the rest,
+because a reader needs one directory and a generator needs one label. Where a
+name matters, another document links to the table instead of copying it, and a
+second copy of a closed list is the drift that
 [model-bringup.md](model-bringup.md) warns about.
 
 | File | Contents |
 |---|---|
-| [../spec/versions.md](../spec/versions.md) | The four contract versions and the rules that move them: additions are free, a removal needs a deprecation release, a meaning change needs a new name |
-| [../spec/capability_bits.md](../spec/capability_bits.md) | The fifteen capability bits, their meanings, their obligations, and the one spelling rule |
-| [../spec/block_kinds.md](../spec/block_kinds.md) | The block kinds, what each computes, the saved slots its backward reads, and the workspace-sharing rule |
-| [../spec/pointwise_ops.md](../spec/pointwise_ops.md) | The pointwise op codes and the declared accuracy bound of each |
-| [../spec/decisions.md](../spec/decisions.md) | The nine decision records D-001 to D-009 that the bring-up document cites |
-| [../spec/api-surface.md](../spec/api-surface.md) | The API of each component at HEAD, the smaller API proposed for each one, and the review rows `R1` to `R20` that the code and the generators cite |
+| [versions.md](versions.md) | The four contract versions and the rules that move them: additions are free, a removal needs a deprecation release, a meaning change needs a new name |
+| [capability_bits.md](capability_bits.md) | The fifteen capability bits, their meanings, their obligations, and the one spelling rule |
+| [block_kinds.md](block_kinds.md) | The block kinds, what each computes, the saved slots its backward reads, and the workspace-sharing rule |
+| [pointwise_ops.md](pointwise_ops.md) | The pointwise op codes and the declared accuracy bound of each |
+| [decisions.md](decisions.md) | The nine decision records D-001 to D-009 that the bring-up document cites |
+| [api-surface.md](api-surface.md) | The API of each component at HEAD, the smaller API proposed for each one, and the review rows `R1` to `R20` that the code and the generators cite |
 
-Where each is read from: the tier table is [kernels.md](kernels.md), not here
-and not in `spec/`; the block kinds and their slots are
+Where each is read from: the tier table is [kernels.md](kernels.md), not here;
+the block kinds and their slots are
 [model.md](model.md) § The model description and
-[../spec/block_kinds.md](../spec/block_kinds.md); the matrix is
+[block_kinds.md](block_kinds.md); the matrix is
 [conformance-matrix.md](conformance-matrix.md).
 
 ## What a document states

@@ -27,7 +27,7 @@
 // the composition's arithmetic, which is the same code the CPU oracle runs
 // (`backends/cuda/kernels/testing/row_ref.h`, `sequence_ref.h`); the value-gate
 // composition has no shared reference, so it is written out below from the kind
-// definition in `spec/block_kinds.md`.
+// definition in `docs/block_kinds.md`.
 //
 // The second half of this file is the registration cross-check. It reads
 // `RegisteredFusedOverrides` and holds the table below and the registrations to
@@ -262,7 +262,7 @@ void TraceClassifier(const char* name) {
 // value_gate: the ResFormer gate on the value rows
 // ---------------------------------------------------------------------------
 //
-// Composition (spec/block_kinds.md, `value_gated_residual`): the dot of the
+// Composition (docs/block_kinds.md, `value_gated_residual`): the dot of the
 // leading `G` channels of the hidden row with the gate weights, `kGateMul` for
 // the sigmoid, `kScale` for the gate factor `m`, and the per-head broadcast of
 // the gate over the value rows. Fused family:
@@ -400,7 +400,7 @@ void TraceValueGate(const char* name) {
 // ---------------------------------------------------------------------------
 //
 // Composition: `SpanReduce` across several spans. There is no fused *override*
-// bit for it in vocabulary 1 (`spec/capability_bits.md` section 5), so nothing
+// bit for it in vocabulary 1 (`docs/capability_bits.md` section 5), so nothing
 // is registered -- but the trace comparison lives here all the same, so that
 // the day the family is removed the composition's answer is already the pinned
 // one.
@@ -475,7 +475,7 @@ constexpr TraceCoverage kCoverage[] = {
      "no constant for override_value_gate (vocabulary bit 15) in "
      "include/nanochat/tensor.h; the registration lands with that constant"},
     {"grad_norm", "grad_norm", false,
-     "vocabulary 1 has no override_grad_norm bit (spec/capability_bits.md "
+     "vocabulary 1 has no override_grad_norm bit (docs/capability_bits.md "
      "section 5); no registration is legal"},
 };
 

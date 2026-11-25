@@ -60,7 +60,7 @@ resolution:      rejected: the bf16 bit is absent
 2. **Precision is declared like anything else.** A device that offers no fp8
    path declares neither `fp8_storage` nor `fp8_gemm`, and the model either
    runs the dense path or fails with a named gap.
-3. **The bits are named in `spec/capability_bits.md`.** One table holds the
+3. **The bits are named in `docs/capability_bits.md`.** One table holds the
    name, the meaning, the numeric obligation, and the owning layer.
 4. **The resolution happens once, when the planner builds the plan.** The plan
    names the implementation of each composition, and the fallbacks it declined.

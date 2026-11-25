@@ -7,12 +7,12 @@ contract that governs the thing they disagree about.
 
 This file is the authority for the numbers and for the rules that move them.
 The design is
-[docs/model-bringup.md](../docs/model-bringup.md);
+[docs/model-bringup.md](model-bringup.md);
 this file records the values and the change log, and it is where a contract
 extension is written down.
 
-`spec/` holds prose and data and no code. The entry-point inventory lives in
-[docs/kernels.md](../docs/kernels.md) and is not restated here or in any other
+`docs/` holds prose and data and no code. The entry-point inventory lives in
+[docs/kernels.md](kernels.md) and is not restated here or in any other
 file in this directory: this directory names contracts, `docs/` describes the
 tree.
 
@@ -25,14 +25,14 @@ Related material:
 - [pointwise_ops.md](pointwise_ops.md) — the op-code table and the declared
   accuracy bounds, part of the kernel seam contract.
 - [decisions.md](decisions.md) — why each of these numbers moved or did not.
-- [../docs/checkpoint-format.md](../docs/checkpoint-format.md) — the
+- [checkpoint-format.md](checkpoint-format.md) — the
   `NCHKPT01` reader policy this file copies.
 
 ## The four contracts
 
 | Contract | The version word lives in | Authority for the values | What it covers |
 |---|---|---|---|
-| Spec format | `spec_version` in `models/<name>/spec.json`; the field list is [docs/model-bringup.md](../docs/model-bringup.md) | this file | The closed `ModelSpec` field list, the block kind names of [block_kinds.md](block_kinds.md), and the meaning of each field |
+| Spec format | `spec_version` in `models/<name>/spec.json`; the field list is [docs/model-bringup.md](model-bringup.md) | this file | The closed `ModelSpec` field list, the block kind names of [block_kinds.md](block_kinds.md), and the meaning of each field |
 | Capability vocabulary | [capability_bits.md](capability_bits.md) (the version row at the top of that file) | this file | The bit names the two axes declare and negotiate. The numeric bit *values* live in `include/nanochat/tensor.h` and are not a contract: a program never carries them across a build |
 | Kernel seam | The header comment preamble of `include/nanochat/kernels.h` | this file | The entry points, their parameter blocks, the closed `PointwiseOp` code list, and the declared accuracy bound per code in [pointwise_ops.md](pointwise_ops.md) |
 | Fixture format | The `version` word of the record header, written through `src/record_file.h` and read by `tests/oracle_fixture.h` | this file | The record encoding (name, dtype, shape, payload), the record header layout, and the meaning of a record name. It does not cover the set of magic words: a magic names a container, and the version word describes the bytes inside one container |
@@ -56,7 +56,7 @@ vocabularies meet only through [capability_bits.md](capability_bits.md).
 
 Seam 3 adds three op codes to the closed `PointwiseOp` list and three fields
 to `PointwiseParams`. It adds no entry point, so the required bring-up cost
-does not change (see [docs/model-bringup.md](../docs/model-bringup.md)).
+does not change (see [docs/model-bringup.md](model-bringup.md)).
 
 - **`kAffine`.** `out = alpha * (a - beta)`. It replaces the per-call
   `ConstantVector` upload, which was the only way a composition could add a
@@ -68,7 +68,7 @@ does not change (see [docs/model-bringup.md](../docs/model-bringup.md)).
   `qk_prep` composition, which staged the whole activation in each direction
   through a synchronous copy.
 
-The reason is [docs/kernels.md](../docs/model-bringup.md):
+The reason is [docs/kernels.md](model-bringup.md):
 when a composition needs an operation the primitive set lacks, the answer is
 the missing primitive and not a host leg. The measured cost of the host legs
 is in [pointwise_ops.md](pointwise_ops.md) [a removal needs one deprecation
@@ -98,14 +98,14 @@ op codes, and the accuracy-bound obligation of
 seam 0 entry points is a seam-0 backend and must not claim seam 1. Nothing in
 the tree declares seam 0 after this campaign, so the acceptance set is stated
 for the benefit of an out-of-tree backend and of a downstream fork, exactly as
-[docs/checkpoint-format.md](../docs/checkpoint-format.md) keeps accepting
+[docs/checkpoint-format.md](checkpoint-format.md) keeps accepting
 `NCHKPT01` version 0 after every in-tree writer moved to version 1.
 
 ### Seam 4: the loss sum, and the smear coefficient
 
 Seam 4 adds one entry point and changes one field's type. Both close the last
 blocking host traffic of a training step
-([docs/kernels.md](../docs/kernels.md)).
+([docs/kernels.md](kernels.md)).
 
 - **`SumFp32`.** `out = scale * sum(src[0..n))`, or `out += scale * sum` when
   `accumulate`, accumulated in double. Its operand is `float` in every build, so
@@ -123,7 +123,7 @@ seam-3 backend still resolves, and one without `SumFp32` fails to link.
 ## The rules
 
 Four rules govern every one of the four contracts. They are the rules of
-[docs/model-bringup.md](../docs/model-bringup.md)
+[docs/model-bringup.md](model-bringup.md)
 written out for a reviewer to cite.
 
 ### Additions are free
@@ -199,7 +199,7 @@ Two consequences worth stating because reviewers ask:
 - A loosening of an accuracy bound or of a tolerance is a detectable change, so
   it rises the version of the contract that owns it, and a tolerance loosening
   additionally needs the contract-owner review of
-  [docs/model-bringup.md](../docs/model-bringup.md).
+  [docs/model-bringup.md](model-bringup.md).
   A loosening that moves no version number and cites no review is the
   self-certification the isolation gate exists to prevent.
 - A tightening of an accuracy bound is free (rule 3.1) and still rises the
@@ -209,7 +209,7 @@ Two consequences worth stating because reviewers ask:
 
 ## The precedent: `NCHKPT01`
 
-[docs/checkpoint-format.md](../docs/checkpoint-format.md) already runs this
+[docs/checkpoint-format.md](checkpoint-format.md) already runs this
 policy on a real container, and every one of the four contracts above copies
 it:
 
@@ -240,7 +240,7 @@ Three properties carry over unchanged:
 ## Change log
 
 One row per version movement. A row names the phase of
-[docs/model-bringup.md](../docs/model-bringup.md), the
+[docs/model-bringup.md](model-bringup.md), the
 contract, the movement, the change, and the decision record in
 [decisions.md](decisions.md) that justifies it. A movement with no record is a
 movement that was not reviewed.
@@ -262,8 +262,8 @@ would tell a backend author to do two migrations where there is one.
 ## What this file does not do
 
 - It does not list entry points. That inventory is
-  [docs/kernels.md](../docs/kernels.md); a second copy here is the drift
-  [docs/model-bringup.md](../docs/model-bringup.md)
+  [docs/kernels.md](kernels.md); a second copy here is the drift
+  [docs/model-bringup.md](model-bringup.md)
   warns about.
 - It does not hold the bit meanings. Those are in
   [capability_bits.md](capability_bits.md), one table per bit, because a bit's

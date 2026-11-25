@@ -42,7 +42,7 @@
 //
 //   * the **format version** the bytes were written under. The reader accepts
 //     the current version and, once one has been written, the previous one, the
-//     `NCHKPT01` policy of `spec/versions.md` sections 2 and 5. Writers write
+//     `NCHKPT01` policy of `docs/versions.md` sections 2 and 5. Writers write
 //     the current version only; there is no compatibility writer and no
 //     version-selecting flag. This campaign writes no new fixture byte, so the
 //     acceptance set is still `{1}` and the previous number is the `0` sentinel
@@ -55,7 +55,7 @@
 //     model package, so no caller can resolve a fixture from a shape, a
 //     record count, or a dtype: two models may share every shape and declare
 //     different arithmetic, so a shape is not an identity
-//  (`spec/versions.md` section 3.3).
+//  (`docs/versions.md` section 3.3).
 
 namespace nanochat {
 namespace oracle {
@@ -67,12 +67,12 @@ namespace oracle {
 // The record-file version this reader accepts as the current one. It is the
 // writer's `kRecordFileVersion` from `src/record_file.h`; the two constants are
 // separate on purpose, because that header owns the layout and this header owns
-// the acceptance set a *reader* applies to it (`spec/versions.md` section 1,
+// the acceptance set a *reader* applies to it (`docs/versions.md` section 1,
 // the fixture-format row).
 inline constexpr std::uint32_t kFixtureFormatVersion = 1;
 
 // The previous version accepted beside the current one. `0` is the sentinel
-// `spec/versions.md` section 2 records for fixture format 1: version 1 is the
+// `docs/versions.md` section 2 records for fixture format 1: version 1 is the
 // only number ever written, so there is no earlier version to accept and the
 // acceptance set is exactly `{1}`. A bump sets this to the old current value
 // and the set becomes `{2, 1}`; a removal one release later moves it again.
@@ -93,12 +93,12 @@ inline std::vector<std::uint32_t> AcceptedFixtureFormatVersions() {
 // error rather than a reader that accepts what nothing writes.
 static_assert(kFixtureFormatVersion == nanochat::kRecordFileVersion,
               "the fixture-format reader accepts the record-file writer's "
-              "current version (spec/versions.md section 2)");
+              "current version (docs/versions.md section 2)");
 
 // True when `version` is in the acceptance set. Writes a refusal that names the
 // version and the set this reader is written against, so an unknown number is
 // refused by number rather than rounded to the current one
-// (`spec/versions.md` section 3.1). `*error` is cleared on success.
+// (`docs/versions.md` section 3.1). `*error` is cleared on success.
 inline bool AcceptFixtureVersion(std::uint32_t version,
                                  std::string* error = nullptr) {
   if (error != nullptr) error->clear();
@@ -114,7 +114,7 @@ inline bool AcceptFixtureVersion(std::uint32_t version,
     *error = "fixture format version " + std::to_string(version) +
              " is not in this reader's acceptance set {" + set +
              "}; a reader accepts the current version and the previous one "
-             "(spec/versions.md section 2)";
+             "(docs/versions.md section 2)";
   }
   return false;
 }
@@ -403,7 +403,7 @@ inline std::string FindModelFixturesDirectory(const std::string& model) {
 // that file. There is deliberately no overload that takes a shape, a dtype, a
 // record count, or a lone record name: a fixture is never keyed by shape alone,
 // because two models can share every shape and mean different arithmetic
-// (`spec/versions.md` section 3.3). The model name travels into every Fixture
+// (`docs/versions.md` section 3.3). The model name travels into every Fixture
 // this set loads, so a failing comparison names the model and the file.
 //
 // The set caches each file it reads, so a test that compares two records of the

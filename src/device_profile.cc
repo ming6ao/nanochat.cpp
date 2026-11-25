@@ -428,7 +428,7 @@ Caps CapsFromProfile(const DeviceProfile& profile) {
   caps.device_name = profile.name;
   // The mechanism mask comes from the same declaration the profile does, so a
   // simulated device reports the bits its caps file names rather than a second
-  // hand-written list (`spec/capability_bits.md` section 1).
+  // hand-written list (`docs/capability_bits.md` section 1).
   caps.feature_mask = DeclaredFeatureMask(profile.name);
   return caps;
 }

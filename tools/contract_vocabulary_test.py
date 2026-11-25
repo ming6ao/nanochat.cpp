@@ -1,13 +1,13 @@
 """T0: the capability vocabulary is generated where it is data, checked where
 it is prose.
 
-``spec/api-surface.md`` R4a splits the capability tables by content, and
+``docs/api-surface.md`` R4a splits the capability tables by content, and
 ``tools/contract_vocabulary.py`` is the one script that does both halves:
 ``--write`` rewrites the rows that hold nothing but a name, a bit, and a
 position, and ``--check`` compares the rows that also carry hand-written prose.
 
 This suite runs ``--check`` against the committed tree, which must agree with
-``spec/capability_bits.md`` section 3 and ``include/nanochat/tensor.h``, and
+``docs/capability_bits.md`` section 3 and ``include/nanochat/tensor.h``, and
 then against mutated copies, which must fail with the file and the row named.
 The script travels in the runfiles through ``//tools:contract_vocabulary`` and
 the files it reads travel as ``data``, so the test compares exactly the bytes a
@@ -33,8 +33,8 @@ TOOL = "tools/contract_vocabulary.py"
 #: copy exactly these, so a copy is a working tree for the check and a write
 #: into it cannot reach the checkout.
 CHECKED_FILES = (
-    "spec/capability_bits.md",
-    "spec/block_kinds.md",
+    "docs/capability_bits.md",
+    "docs/block_kinds.md",
     "include/nanochat/tensor.h",
     "include/nanochat/kernels.h",
     "src/capability_names.h",
@@ -55,7 +55,7 @@ def _runfiles_root() -> Path:
     candidates.append(Path(__file__).resolve().parents[1])
     for candidate in candidates:
         if ((candidate / TOOL).is_file()
-                and (candidate / "spec/capability_bits.md").is_file()):
+                and (candidate / "docs/capability_bits.md").is_file()):
             return candidate
     tried = ", ".join(str(candidate) for candidate in candidates)
     raise AssertionError(f"no runfiles root carries {TOOL}: tried {tried}")
@@ -123,7 +123,7 @@ class ContractVocabularyTest(unittest.TestCase):
             text = path.read_text(encoding="utf-8")
             # The header gives `fp32` bit 5 and `bf16` bit 4. Swapping the two
             # constants keeps every name in place and moves the values, which is
-            # the failure mode spec/capability_bits.md section 2 calls a silent
+            # the failure mode docs/capability_bits.md section 2 calls a silent
             # lie.
             mutated = text.replace('{"fp32", kFeatureFp32, "kFeatureFp32",',
                                    '{"fp32", kFeatureBf16, "kFeatureBf16",', 1)
@@ -177,7 +177,7 @@ class ContractVocabularyTest(unittest.TestCase):
             root = self.copy_tree(Path(tmp))
             # A kind row with no reader spelling and no alias row: the failure a
             # model package hits when it names a kind the spec promised.
-            self.mutate(root, "spec/block_kinds.md",
+            self.mutate(root, "docs/block_kinds.md",
                         "| `relu2_mlp` |",
                         "| `geglu_mlp` |")
             result = self.run_tool(root)
@@ -185,7 +185,7 @@ class ContractVocabularyTest(unittest.TestCase):
                                 "a kind the reader does not accept must not "
                                 "pass")
             self.assertIn("geglu_mlp", result.stderr)
-            self.assertIn("spec/block_kinds.md", result.stderr)
+            self.assertIn("docs/block_kinds.md", result.stderr)
 
     def test_a_reader_spelling_with_no_prose_row_fails(self) -> None:
         with tempfile.TemporaryDirectory(prefix="nanochat-vocabulary-") as tmp:

@@ -19,7 +19,7 @@ Related material:
   the bits a kind requires.
 - [decisions.md](decisions.md) — D-001, D-002, and D-003 are the decisions this
   table is downstream of.
-- [../docs/kernels.md](../docs/kernels.md) — the entry-point inventory the
+- [kernels.md](kernels.md) — the entry-point inventory the
   `primitive_tier_complete` bit refers to. This file does not restate it.
 
 ## The four places a bit name appears
@@ -159,7 +159,7 @@ constant of the flagship model. The contract does not know the model (Rule 1).
 |---|---|
 | **Name** | `fp8_storage` — `Caps::kFeatureFp8Storage` |
 | **Meaning** | The device can quantize a tensor to one byte per element with one tensorwise scale and report the dequantization value: `QuantizeFp8` with E4M3 for forward operands and E5M2 for backward operands |
-| **Numeric obligation** | The rounding is the shared header `include/nanochat/fp8.h`, so the device and the CPU emulator agree **exactly** and not within a tolerance (`docs/testing.md`, [The shared rounding header](../docs/testing.md#the-shared-rounding-header): share the rule, not the implementation). The amax floor applies, because an all-zero tensor would otherwise produce an infinite scale. The declared dequantization value is the reciprocal of the scale the quantizer chose. The quantization bytes match the emulator bit for bit |
+| **Numeric obligation** | The rounding is the shared header `include/nanochat/fp8.h`, so the device and the CPU emulator agree **exactly** and not within a tolerance (`docs/testing.md`, [The shared rounding header](testing.md#the-shared-rounding-header): share the rule, not the implementation). The amax floor applies, because an all-zero tensor would otherwise produce an infinite scale. The declared dequantization value is the reciprocal of the scale the quantizer chose. The quantization bytes match the emulator bit for bit |
 | **Owning layer** | Backend — `QuantizeFp8`, the optional half of the fp8 pair |
 | **Declared by** | device `caps.json`; model `requires` only when the model's numeric contract is an fp8 contract |
 
@@ -178,7 +178,7 @@ constant of the flagship model. The contract does not know the model (Rule 1).
 | | |
 |---|---|
 | **Name** | `primitive_tier_complete` — `Caps::kFeaturePrimitiveTierComplete` |
-| **Meaning** | The device supplies every required primitive of §7.2 of `docs/model-bringup.md` — the six utilities, both GEMM entries, both reductions, the pointwise family with every op code, gather and scatter-add, and causal group-query attention in both the full and the sliding variant at one tile size. The inventory is [docs/kernels.md](../docs/kernels.md); this file does not restate it |
+| **Meaning** | The device supplies every required primitive of §7.2 of `docs/model-bringup.md` — the six utilities, both GEMM entries, both reductions, the pointwise family with every op code, gather and scatter-add, and causal group-query attention in both the full and the sliding variant at one tile size. The inventory is [docs/kernels.md](kernels.md); this file does not restate it |
 | **Numeric obligation** | Every primitive passes its own correctness test at the tier the device claims (`T0 CPU`, `S0 simulator`, or `T1 GPU correctness`), and the composition tier built over those primitives passes the five graphs of `docs/model.md`. A device that omits one required primitive declares **no** bit of this name: the tier is complete or it is absent, and there is no partial claim. Its absence is a named plan rejection, because no plan can be built at all — the planner cannot resolve a composition to a primitive it does not have |
 | **Owning layer** | Backend, and the planner that reads it |
 | **Declared by** | device `caps.json` |

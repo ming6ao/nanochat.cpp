@@ -20,7 +20,7 @@ Related material:
   these codes, and the slots they declare.
 - [decisions.md](decisions.md) — D-006, which settles the absolute-per-code form
   of the bound below.
-- [../docs/kernels.md](../docs/kernels.md) — the tier the family sits in. This
+- [kernels.md](kernels.md) — the tier the family sits in. This
   file does not restate the inventory.
 
 ## Why the enum stays closed

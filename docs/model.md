@@ -42,7 +42,7 @@ How the tree works without an engine:
   norm, the softmax statistics `(m, l)` for attention, and the pre-activation
   for the pointwise family. The slot set is static. The slots are in
   [Workspace and memory](#workspace-and-memory) and
-  [../spec/block_kinds.md](../spec/block_kinds.md).
+  [block_kinds.md](block_kinds.md).
 - **`Model::Backward()`** is a hand-written sequence of kernel backward calls in
   reverse order. The graph is the code.
 - **A macro or a template covers a trivial pointwise forward and backward pair
@@ -83,7 +83,7 @@ and nothing else.
 The ordered block list is the topological part of the description. A **block
 kind is a named meaning, not a code path**: it says what a position computes
 and nothing about which function runs there. The names, the arithmetic, the
-closed list, and the sharing rules are ../spec/block_kinds.md, which is the
+closed list, and the sharing rules are block_kinds.md, which is the
 authority and is not restated here. What follows is the inventory the tree
 actually parses (`src/model_spec.cc` holds the accepted strings) with the
 slots each backward reads, because the slot set is what the workspace is sized

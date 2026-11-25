@@ -1,5 +1,5 @@
 // The one place an `InferenceView` is built from a concrete model
-// (spec/api-surface.md R9). The builder lives here because this is the
+// (docs/api-surface.md R9). The builder lives here because this is the
 // translation unit that also sees `TrainModel`, which is what lets
 // `generate.cc` read the weights without including `src/model_impl.h`.
 

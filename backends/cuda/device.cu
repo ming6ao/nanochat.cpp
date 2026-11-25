@@ -54,7 +54,7 @@ namespace {
 
 // The fp8 path this backend ships: `QuantizeFp8` (kernels/fp8.cu) and
 // `GemmScaledFp8` (gemm.cu's cublasLt branch) are compiled into every CUDA
-// build, unconditionally. `spec/capability_bits.md` section 4: a device that
+// build, unconditionally. `docs/capability_bits.md` section 4: a device that
 // offers no fp8 path declares neither fp8 bit, so the pair below can only be
 // offered when this is true. It is a build fact and not a device fact, which is
 // why it lives here and not in `cudaDeviceProp`.
@@ -248,7 +248,7 @@ Caps GetCaps() {
   caps.total_memory_bytes = static_cast<std::size_t>(props.totalGlobalMem);
   // A fact about the part, not a promise the backend makes: tensor cores
   // arrive with Volta (sm_70) and the flag stays a boolean
-  // (spec/capability_bits.md section 5, "a boolean that is a fact stays a
+  // (docs/capability_bits.md section 5, "a boolean that is a fact stays a
   // boolean").
   caps.has_tensor_cores = props.major >= 7;
 
@@ -269,7 +269,7 @@ Caps GetCaps() {
   // silicon reports)` rather than as a union of everything, because the two
   // sides have different authority. A declaration may not *grant* a precision
   // bit: a profile written for the fastest member of a family must not make a
-  // GPU without bf16 units claim bf16 (spec/capability_bits.md section 4). And
+  // GPU without bf16 units claim bf16 (docs/capability_bits.md section 4). And
   // a declaration may not *withhold* one either, because this backend's
   // correctness does not depend on the caps.json derivation having run: the
   // silicon's precision is a fact `cudaDeviceProp` answers on its own.
@@ -282,7 +282,7 @@ Caps GetCaps() {
 
   // Fail loudly at the first capability report when a bit arrives that no
   // vocabulary name maps to. A silent unknown bit is the run-time lie
-  // spec/capability_bits.md section 2 warns about: the planner would read a
+  // docs/capability_bits.md section 2 warns about: the planner would read a
   // promise nobody can look up, and the user would be told the wrong
   // implementation ran.
   cuda_backend::RequireNamedBits(mask, "caps.json / the device profile");
@@ -292,7 +292,7 @@ Caps GetCaps() {
   // they are read off the mask rather than recomputed from the part: a caller
   // that asks `supports_bf16` and a caller that asks `HasFeature(kFeatureBf16)`
   // cannot disagree. `supports_fp8` is the tensor-core path, which is the pair
-  // (`fp8_gemm` implies `fp8_storage`, spec/capability_bits.md bit 8), so it
+  // (`fp8_gemm` implies `fp8_storage`, docs/capability_bits.md bit 8), so it
   // asks for both.
   caps.supports_fp32 = (mask & kFeatureFp32) != 0;
   caps.supports_bf16 = (mask & kFeatureBf16) != 0;

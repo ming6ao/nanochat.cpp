@@ -23,7 +23,7 @@ Shape, one object per device this backend supports:
 | Field | Meaning |
 |---|---|
 | `format`, `capability_vocabulary` | `nanochat.caps/1`, and the
-  `spec/versions.md` vocabulary number the `features` strings speak |
+  `docs/versions.md` vocabulary number the `features` strings speak |
 | `backend`, `vendor` | the axis and the silicon vendor |
 | `devices[]` | one entry per target, keyed by `name` — the lowercased join key
   `FindDeviceProfile` and `PeakFlopsForDevice` match |
@@ -44,7 +44,7 @@ Shape, one object per device this backend supports:
   query rows per block — the "one tile size" the tier requires |
 | `devices[].stateful` | the two stateful entries |
 | `devices[].features` | the capability bits this backend honours **on that
-  device**, as `spec/capability_bits.md` lexical names, one string per bit |
+  device**, as `docs/capability_bits.md` lexical names, one string per bit |
 
 Two rules govern `features`:
 
@@ -62,7 +62,7 @@ Two rules govern `features`:
    only where the E4M3/E5M2 tensor core exists (sm_89 and later, Hopper 9.0).
    The primitive tier, the two stateful entries, and the three registered
    override bits appear on every entry, because they are promises about this
-   backend's code and not about a GPU. `spec/capability_bits.md` §4: a device
+   backend's code and not about a GPU. `docs/capability_bits.md` §4: a device
    that offers no fp8 path declares neither fp8 bit.
 
 ## The capability mask
@@ -84,7 +84,7 @@ mask = (caps.json-derived profile entry, minus its precision bits)
 - `supports_fp32`, `supports_bf16`, `supports_fp8` and `Supports(DType)` are
   read back off the mask, so the two spellings of one answer cannot disagree.
   `has_tensor_cores` stays a plain boolean: it is a fact about the part, not a
-  promise the backend makes (`spec/capability_bits.md` §5).
+  promise the backend makes (`docs/capability_bits.md` §5).
 
 Until the caps.json derivation has regenerated `src/device_profile.cc`, the
 profile entries carry no mask, so the mask holds only the silicon's precision
@@ -115,7 +115,7 @@ exactly that.
 The two reductions are separate translation units on purpose: a per-segment
 scan and a device-wide ragged reduction are different algorithms with different
 correctness risks, and a device may run them on different units
-(`docs/kernels.md`, `spec/decisions.md` D-001).
+(`docs/kernels.md`, `docs/decisions.md` D-001).
 
 `caps.json` is exported as the filegroup `//backends/cuda:caps_json`, the same
 label name `//backends/cpu` uses, for the derivation and for `caps_gpu_test`.
@@ -176,10 +176,10 @@ Two are not, and the reason is the vocabulary rather than the code:
 - `value_gate` — vocabulary bit 15 is `override_value_gate` and
   `include/nanochat/tensor.h` has no constant for it, so no device could ever set
   the bit and the registration would be dead code that looks live
-  (`spec/capability_bits.md` §5). The follow-up is one header constant plus one
+  (`docs/capability_bits.md` §5). The follow-up is one header constant plus one
   row in `caps_names.h`.
 - `grad_norm` — vocabulary 1 has no override bit at all: `GradNorm` is a
-  composition with no fused counterpart (`docs/model-bringup.md`, `spec/capability_bits.md` §5).
+  composition with no fused counterpart (`docs/model-bringup.md`, `docs/capability_bits.md` §5).
 
 `attention` is not registered either: `kFeatureFusedAttention` exists in the
 header (the v2 candidate of the

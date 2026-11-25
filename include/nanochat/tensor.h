@@ -230,7 +230,7 @@ inline constexpr std::size_t kComputeTypeSize = DTypeTraits<ComputeType>::size;
 // and a device answers through its own `backends/<name>/caps.json` (see
 // nanochat/device_profile.h), so adding a model or a device adds no bit here.
 //
-// The names below are the authority for the *values*; spec/capability_bits.md
+// The names below are the authority for the *values*; docs/capability_bits.md
 // holds the identical names for the prose and for the caps files. The list is
 // closed: a consumer that tests a bit that does not exist should fail to
 // compile rather than read a silent false.
@@ -270,7 +270,7 @@ inline constexpr std::uint64_t kFeatureMuon = CapabilityBit(10);
 // fused family (nanochat/plan.h). Each bit is set only when that family exists
 // *and* passed its gate; the plan reads it to decide whether the override
 // competes with the primitive implementation. Three of the four spell the
-// vocabulary name of `spec/capability_bits.md` section 3; the fourth,
+// vocabulary name of `docs/capability_bits.md` section 3; the fourth,
 // `kFeatureFusedAttention`, has no vocabulary row, so it keeps its own
 // spelling.
 //

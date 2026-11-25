@@ -40,7 +40,7 @@ void ReportCudaError(cudaError_t status, const char* what);
 // ---------------------------------------------------------------------------
 //
 // `Caps::feature_mask` is filled from exactly two sources and no third one
-// (section 9 rule 1, `spec/capability_bits.md` section 1): the
+// (section 9 rule 1, `docs/capability_bits.md` section 1): the
 // caps.json-derived profile entry for the device the runtime reports, and the
 // precision facts the silicon itself reports. Both helpers below are exposed so
 // a test can compare `GetCaps` against the two inputs it claims to read instead

@@ -151,7 +151,7 @@ std::int64_t CountValidTargets(const int* targets, std::int64_t rows) {
 // at the end of the scope that owns it.
 // One pointwise call with the parameter block spelled out. The family replaced
 // its scalar argument list with `PointwiseParams` for the row broadcast and the
-// transcendental codes (spec/pointwise_ops.md section 2), so the graph reads
+// transcendental codes (docs/pointwise_ops.md section 2), so the graph reads
 // one field per meaning instead of a positional argument.
 void Pw(PointwiseOp op, int count, const ComputeType* a, const ComputeType* b,
         ComputeType* out, float alpha = 1.0f, float beta = 0.0f) {
@@ -406,7 +406,7 @@ int TrainModel::BlockWindowLeft(int layer) const {
 
 // Both public entry points delegate to the factory in `model_factory.cc`, which
 // owns the shared validation, the spec lookup, the plan, and the plan log line
-// (spec/api-surface.md R8). This file keeps the graph.
+// (docs/api-surface.md R8). This file keeps the graph.
 std::unique_ptr<Model> Model::Create(const Config& config, std::string* error) {
   return CreateTrainModel(config, SpecSource::kConfigOnly, nullptr, error);
 }
@@ -965,7 +965,7 @@ void TrainModel::RunForward(const int* tokens, const int* targets, int batch,
 
   // The classifier composition, not the fused family: the loss is built from
   // `Pointwise`, `RowReduce` and the per-row `Embedding` gather
-  // (spec/block_kinds.md section 4: the composition tier is the definition).
+  // (docs/block_kinds.md section 4: the composition tier is the definition).
   ops::ClassifierShape classifier;
   classifier.vocab_size = vocab;
   classifier.padded_vocab_size = padded_vocab;

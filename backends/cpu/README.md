@@ -29,7 +29,7 @@ The library target is `//backends/cpu:cpu`.
 against. JSON holds no comments, so the reasoning lives here.
 
 **The format is shared.** The file carries `"format": "nanochat.caps/1"`, the
-capability vocabulary number (`spec/versions.md`), and a `devices` array with one
+capability vocabulary number (`docs/versions.md`), and a `devices` array with one
 entry, so the same derivation in `src/device_profile.cc` reads every backend's
 file. The entry's field names mirror `include/nanochat/device_profile.h` one for
 one; the performance fields are zero because a host device has no launch cost, no
@@ -40,7 +40,7 @@ HBM rate and no tensor cores, and `is_device` is false for the same reason.
 reductions (`row_reduce`, `span_reduce`) and both attention variants at one tile
 size, the twelve pointwise op codes, the four combine ops, the two stateful entries
 (`adamw`, `muon`), and the capability bits in the spelling of
-`spec/capability_bits.md` — nine of the fifteen:
+`docs/capability_bits.md` — nine of the fifteen:
 
 ```text
 gqa  rope  sliding_window  value_gate
@@ -66,7 +66,7 @@ because they resolve and pass their gate; the `features` list, not the entry-poi
 list, is the promise the planner reads.
 
 **The strings are the spec's; the mapping to the frozen header is explicit.**
-`spec/capability_bits.md` section 2 makes the vocabulary name the JSON string and
+`docs/capability_bits.md` section 2 makes the vocabulary name the JSON string and
 `kFeature` + upper camel case the header constant, mechanically. The two lists
 drift, so `caps_names.h` holds the mapping as data - one row per name, carrying
 the `kFeature*` constant `include/nanochat/tensor.h` actually defines - and
@@ -99,7 +99,7 @@ that stops needing the symbol. The declaration already says what the planner wil
 choose, so the removal changes no plan and no trace — the compositions that
 replace them are checked against them by `TestRmsNormComposition` in
 `kernels_test.cc` at the committed tolerance. `GradNorm` and `ScalarDot` are
-compositions with no fused counterpart (`spec/capability_bits.md` section 5) and
+compositions with no fused counterpart (`docs/capability_bits.md` section 5) and
 stay entry points until `src/` rebuilds them over `SpanReduce`.
 
 **`attention.tile_rows`.** The reference has no key tiling: one query row scans
@@ -117,21 +117,21 @@ to know (Rule 1, section 4 of the bring-up document).
 against the code rather than against an argument:
 
 1. `caps.json` declares only bits that map to a constant in the frozen
-   `include/nanochat/tensor.h`, spelled exactly as `spec/capability_bits.md`
+   `include/nanochat/tensor.h`, spelled exactly as `docs/capability_bits.md`
    spells them. The mapping is `caps_names.h`; an unmapped name is a hard failure
    in `caps_test.cc`. `override_value_gate` is omitted because no constant exists
    for it, and no `override_grad_norm` exists to declare.
 2. The header's constant names win over the mechanical rule where they drift
    (`kFeatureAdamW`, `kFeatureMuon`, and the `kFeatureFused*` rows). No alias is
    added to either side.
-3. `kRowScale` follows `spec/pointwise_ops.md`: `a` is the per-row scalars, `b` is
+3. `kRowScale` follows `docs/pointwise_ops.md`: `a` is the per-row scalars, `b` is
    dense, `alpha` is not read, and a width of zero is a declared error.
 4. `kGateMul` is gated by its `4e-6` bound and not by bit equality, although
    `include/nanochat/kernels.h` lists it among the bit-exact codes.
 5. No fused override is registered: not `value_gate`, not `grad_norm`, not
    `attention`. This directory has no registration path at all, and
    `include/nanochat/tensor.h` is frozen for the campaign, so neither the header
-   nor `spec/` is edited from here.
+   nor `docs/` is edited from here.
 
 ## The primitive tier
 
@@ -144,7 +144,7 @@ hidden allocation, and the span list is read where the caller put it.
 
 **The pointwise block (D-003).** `PointwiseForward`/`PointwiseBackward` take a
 `PointwiseParams` block and cover all twelve codes. `kRowScale` is the row
-broadcast, and it follows `spec/pointwise_ops.md` section 3.1 exactly: `a` holds
+broadcast, and it follows `docs/pointwise_ops.md` section 3.1 exactly: `a` holds
 the `count / row_width` per-row scalars, `b` and `out` hold `count` values,
 `out[r, c] = a[r] * b[r, c]`, and the code reads no scalar of the parameter block
 - `row_width` is its whole field list, so a stale `alpha` or `beta` cannot move
@@ -154,14 +154,14 @@ plus `db[i] = dy[i] * a[i / row_width]`.
 
 **`kRowScale`'s declared errors.** `row_width == 0`, a width larger than the
 count, and a count that is not a multiple of the width are declared errors
-(`spec/pointwise_ops.md` section 3.1), because a wrong width silently reads the
+(`docs/pointwise_ops.md` section 3.1), because a wrong width silently reads the
 wrong row and every number downstream still looks plausible. The seam has no
 error return, so this backend writes nothing and prints one line naming the count
 and the width; a loud no-op beats a plausible wrong answer, and the caller-side
 rejection belongs to the composition tier.
 
 **The accuracy bounds.** Every code is gated against the absolute per-element
-bound of `spec/pointwise_ops.md` section 4 over the envelope stated there, never
+bound of `docs/pointwise_ops.md` section 4 over the envelope stated there, never
 by bit equality: a device `expf` and a host `std::exp` are both correct and
 disagree in the last place. `kernels_test.cc` has one bound test per new code
 (`TestPointwiseExpBound`, `TestPointwiseRsqrtBound`, `TestPointwiseLogBound`,
@@ -216,7 +216,7 @@ forbids.
 Three details of the pointwise family are settled the spec's way here and
 recorded in the same place:
 
-- `spec/pointwise_ops.md` section 3.1 says `kRowScale`'s `a` holds `count /
+- `docs/pointwise_ops.md` section 3.1 says `kRowScale`'s `a` holds `count /
   row_width` per-row scalars and `b` holds `count` values. The comment on
   `PointwiseOp::kRowScale` (`include/nanochat/kernels.h:76`) and the block comment
   at lines 278 to 286 state the opposite roles
@@ -230,7 +230,7 @@ recorded in the same place:
   is not asserted, it is simply not read.
 - A `row_width` that is zero on a `kRowScale` call, one larger than the count, or
   one that does not divide the count, is a declared error in
-  `spec/pointwise_ops.md` section 3.1. The seam has no error channel, so the call
+  `docs/pointwise_ops.md` section 3.1. The seam has no error channel, so the call
   prints one line naming the count and the width and writes nothing (see above);
   `include/nanochat/kernels.h:282`'s "0 means count" reading is superseded by the
   spec here.

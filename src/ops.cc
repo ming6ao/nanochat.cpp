@@ -1,8 +1,8 @@
 // Reusable graph pieces shared by the training graph and the inference graphs.
-// This file is the *composition tier* (`spec/block_kinds.md` section 4): every
+// This file is the *composition tier* (`docs/block_kinds.md` section 4): every
 // named piece below is written over the primitives of the kernel seam - `Gemm`,
 // `RowReduce`, `SpanReduce`, `Pointwise` (with all twelve codes of
-// `spec/pointwise_ops.md`, among them kAffine, kSigmoid and the kRotatePair
+// `docs/pointwise_ops.md`, among them kAffine, kSigmoid and the kRotatePair
 // rotation) and `Embedding` - so a device that supplies the primitive tier can
 // run the whole graph, and a backend's fused family is an optimization behind
 // an `override_*` capability bit rather than a second implementation the tree
@@ -10,7 +10,7 @@
 // rotary leg, the norm's epsilon and the value gate's unit operand all have a
 // code.6 asks. Two consequences are worth knowing while reading. * A
 // composition declares its saved slots and its backward reads only those
-// (`spec/block_kinds.md` section 3). The slots are the caller's buffers, so a
+// (`docs/block_kinds.md` section 3). The slots are the caller's buffers, so a
 // fused override and this composition can share one workspace: `rstd`,
 // `q_pre`/`k_pre`, `pre_act`, `ve_values`/`ve_gate` and `attn_stats` are all
 // named on the way. * `Attention` is the documented exception: its iteration
@@ -70,7 +70,7 @@ void RefusePointwiseBelowTheFloor(const PointwiseParams& params,
 // The value of a scalar argument whose host copy is the one to check. A
 // coefficient the caller keeps on device (`ScalarArg::dev`, docs/scalar-
 // arguments.md) is read by the kernel, so reading it here would be the host
-// round trip `spec/api-surface.md` R3 rules out; that case passes unchecked. It
+// round trip `docs/api-surface.md` R3 rules out; that case passes unchecked. It
 // exists only in a debug build, where the checks below are the only callers.
 #ifndef NDEBUG
 bool FiniteArg(ScalarArg arg) {
@@ -211,7 +211,7 @@ void PwBack(PointwiseOp op, int count, const ComputeType* a,
 // An elementwise product: `kRowScale` with a row width of one, which is the
 // whole-buffer case of the broadcast (every element is its own row). The
 // primitive set has no dedicated multiply code because this is its degenerate
-// form (`spec/pointwise_ops.md` section 3.1).
+// form (`docs/pointwise_ops.md` section 3.1).
 void Mul(const ComputeType* a, const ComputeType* b, ComputeType* out,
          int count) {
   Pw(PointwiseOp::kRowScale, count, a, b, out, 1.0f, 0.0f, /*row_width=*/1);
@@ -930,10 +930,10 @@ void QkPrepBackward(int batch, int seq, int num_heads, int num_kv_heads,
 }
 
 // ---------------------------------------------------------------------------
-// Attention: the documented exception (`spec/block_kinds.md` section 2). Its
+// Attention: the documented exception (`docs/block_kinds.md` section 2). Its
 // iteration space is T x T, no composition of the other primitives reproduces
 // its tiling without materializing a T x T tensor, so the primitive is called
-// directly. See `spec/decisions.md` D-008.
+// directly. See `docs/decisions.md` D-008.
 // ---------------------------------------------------------------------------
 
 namespace {
@@ -1048,7 +1048,7 @@ void ValueGateForward(std::int64_t rows, int hidden, int num_kv_heads,
   }
   // gate = 3 * sigmoid(pre): `kSigmoid` is the bare sigmoid, and the gate
   // factor `m` is the following `kScale` rather than a third meaning for a
-  // code's alpha (`spec/pointwise_ops.md` section 3).
+  // code's alpha (`docs/pointwise_ops.md` section 3).
   Pw(PointwiseOp::kSigmoid, n * num_kv_heads, pre.compute(), nullptr, gate_out);
   Pw(PointwiseOp::kScale, n * num_kv_heads, gate_out, nullptr, gate_out, 3.0f);
 }
@@ -1162,7 +1162,7 @@ void MlpBackward(const ComputeType* h, const ComputeType* c_fc,
   LinearDgrad(dout, c_proj, dact, rows, mlp_dim, hidden, false, fp8);
   // `relu^2`'s backward needs the sign and the value of the pre-activation, so
   // `act` is derivable from the declared `pre_act` slot and is not declared
-  // (`spec/block_kinds.md` section 2).
+  // (`docs/block_kinds.md` section 2).
   PwBack(PointwiseOp::kReluSquare, static_cast<int>(rows * mlp_dim), pre_act,
          nullptr, dact, dpre, nullptr);
   LinearWgrad(h, dpre, c_fc_grad, rows, hidden, mlp_dim, fp8);

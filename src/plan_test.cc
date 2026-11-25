@@ -8,11 +8,11 @@
 //   1. A complete reference mask builds a plan under T0 CPU. Every composition
 //      resolves to the composition path, because the reference declaration
 //      offers no `override_*` bit: with no fused family declared, the
-//  composition is what runs (`spec/capability_bits.md` section 3, bit 12).
+//  composition is what runs (`docs/capability_bits.md` section 3, bit 12).
 //   2. A mask missing a bit the model requires is rejected, and the message
 //      carries **both** the missing bit's vocabulary name and the consequence
 //      in the model's own terms - never "unsupported device"
-//  (`spec/capability_bits.md` section 4).
+//  (`docs/capability_bits.md` section 4).
 //   3. A mask that declares an override bit resolves that composition to the
 //      fused family and records the composition as a declined fallback, so the
 //      report explains the choice whether the resolution succeeded or not.

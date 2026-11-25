@@ -527,7 +527,7 @@ void GemmScaledFp8(GemmMode mode, const ScaledGemmParams& params,
                  "one yet\n");
     std::exit(1);
   }
-  // **The fp8 tier is withdrawn** (Part 3 section 4 and../spec/versions.md).
+  // **The fp8 tier is withdrawn** (Part 3 section 4 and../docs/versions.md).
   // Its arm is parked, its arm's one winning row is a small shape, and no
   // shipped call reaches here: `src/ops.cc` issues one only when `Fp8Eligible`
   // and `NANOCHAT_GEMM_FP8` both hold. A run that names no mode stops instead
@@ -538,7 +538,7 @@ void GemmScaledFp8(GemmMode mode, const ScaledGemmParams& params,
     std::fprintf(stderr,
                  "fatal: the scaled fp8 tier is withdrawn in this revision "
                  "(m=%d n=%d k=%d batch=%d).\n"
-                 "  spec/versions.md records the withdrawal.\n"
+                 "  docs/versions.md records the withdrawal.\n"
                  "  a measurement names its arm: NANOCHAT_GEMM_FP8=cublas.\n",
                  params.m, params.n, params.k, params.batch_count);
     std::exit(1);

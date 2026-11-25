@@ -113,7 +113,7 @@ struct MeshTrainConfig {
   // A resume continues the token stream from the data cursor beside the
   // checkpoint. A missing or unreadable cursor replays the consumed batches
   // from the start of the stream, which is the same rule the multi-process
-  // driver follows (spec/api-surface.md R13).
+  // driver follows (docs/api-surface.md R13).
   bool resume = false;
 
   // The MFU inputs. A zero `flops_per_token` selects `EstimateFlopsPerToken`; a

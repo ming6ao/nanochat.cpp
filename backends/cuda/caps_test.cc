@@ -3,7 +3,7 @@
 // reads.
 //
 // This is the test that makes `caps.json` the single source instead of a
-// second, decorative list (section 6, spec/capability_bits.md section 1). It
+// second, decorative list (section 6, docs/capability_bits.md section 1). It
 // holds three things together:
 //
 //   1. Every bit string in the file names a capability the header defines. A
@@ -161,7 +161,7 @@ std::uint64_t BitsForNames(const std::vector<std::string>& names,
     if (!nanochat::cuda_backend::ParseCapabilityName(name.c_str(), &bit)) {
       Fail("the device \"" + device + "\" declares the capability name \"" +
            name +
-           "\", which spec/capability_bits.md version 1 does not define (or "
+           "\", which docs/capability_bits.md version 1 does not define (or "
            "which has no constant in include/nanochat/tensor.h). A name with "
            "no mapping is an error, never a dropped row.");
       continue;
@@ -196,7 +196,7 @@ int main(int argc, char** argv) {
   if (text.find("\"capability_vocabulary\": 1") == std::string::npos) {
     Fail(
         "caps.json does not declare capability vocabulary 1 "
-        "(spec/versions.md section 2: a backend declares the vocabulary it "
+        "(docs/versions.md section 2: a backend declares the vocabulary it "
         "speaks)");
   }
   if (text.find("\"backend\": \"cuda\"") == std::string::npos) {
@@ -233,7 +233,7 @@ int main(int argc, char** argv) {
               BitNames(caps.feature_mask).c_str());
 
   // The three booleans and `Supports(DType)` are one answer spelled twice
-  // (`spec/capability_bits.md` section 1); they may not disagree with the mask.
+  // (`docs/capability_bits.md` section 1); they may not disagree with the mask.
   auto expect_bool = [&](bool value, const char* what, std::uint64_t bit) {
     const bool from_mask = (caps.feature_mask & bit) != 0;
     if (value != from_mask) {
@@ -260,7 +260,7 @@ int main(int argc, char** argv) {
 
   // --- the mask's precision bits are the silicon's -------------------------
   // // A declaration may not grant a precision bit the GPU lacks
-  // (spec/capability_bits.md section 4): the four precision bits are a fact the
+  // (docs/capability_bits.md section 4): the four precision bits are a fact the
   // runtime answers, and the test recomputes them from the reported compute
   // capability rather than from the file.
   const std::uint64_t precision_bits =
@@ -341,7 +341,7 @@ int main(int argc, char** argv) {
   // --- a claimed override must be a registered override ------------------- //
   // A device that claims an `override_*` bit while the backend registers no
   // family behind it sends the planner looking for an implementation that is
-  // not there, which is the dead-code asymmetry `spec/capability_bits.md`
+  // not there, which is the dead-code asymmetry `docs/capability_bits.md`
   // section 5 describes from the other side.
   int registration_count = 0;
   const FusedOverride* registrations =

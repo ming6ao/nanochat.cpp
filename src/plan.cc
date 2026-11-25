@@ -1,7 +1,7 @@
 // The device-and-graph plan: `include/nanochat/plan.h`.
 //
 // The plan is where a model and a device meet, and it is the *only* place they
-// meet (`spec/decisions.md` D-005). It is pure: it reads the `ModelSpec`, the
+// meet (`docs/decisions.md` D-005). It is pure: it reads the `ModelSpec`, the
 // graph kind, the device's capability answer and the backend's registration
 // table, and it touches nothing else. It allocates no device memory, launches
 // no kernel, warms no cache, and mutates no global state, so a bring-up check
@@ -11,7 +11,7 @@
 // Three rules shape every decision below.
 //
 //   1. A composition is the definition and an override is an optimization
-//  (`spec/capability_bits.md` section 3, bits 12 to 15). So the composition
+//  (`docs/capability_bits.md` section 3, bits 12 to 15). So the composition
 //      path is always placeable when the primitive tier is complete, and a
 //      fused family wins only when the device declares its `override_*` bit and
 //      the spec's policy allows one. The losing candidate is recorded, because
@@ -20,7 +20,7 @@
 //      succeeded or failed.
 //   2. A rejection names the missing bit by its vocabulary spelling and states
 //      the consequence in the model's own terms
-//  (`spec/capability_bits.md` section 4). It never says "unsupported
+//  (`docs/capability_bits.md` section 4). It never says "unsupported
 //      device": a device that lacks one bit is conformant for every other bit,
 //      and that sentence hides which promise is missing.
 //   3. The plan never changes the graph. It chooses an implementation for
@@ -162,7 +162,7 @@ const FusedOverride* FindRegistration(const FusedOverride* registrations,
   return nullptr;
 }
 
-// The four-line rejection block of `spec/capability_bits.md` section 4. One
+// The four-line rejection block of `docs/capability_bits.md` section 4. One
 // consequence line per missing bit, so a reader learns every promise that is
 // missing in the model's own terms.
 std::string RejectionText(const ModelSpec& spec, const Caps& device,

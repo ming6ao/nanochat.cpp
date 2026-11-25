@@ -2,8 +2,8 @@
 """Generate the capability rows that are data, and check the rows that are
 prose.
 
-``spec/api-surface.md`` R4a splits the capability vocabulary by *content*.
-``spec/capability_bits.md`` section 3 is the authority for the fifteen names and
+``docs/api-surface.md`` R4a splits the capability vocabulary by *content*.
+``docs/capability_bits.md`` section 3 is the authority for the fifteen names and
 their order, and ``include/nanochat/tensor.h`` is the authority for the values.
 A table that holds nothing but a name, a bit and a position is therefore
 derived, and a table that also carries a hand-written sentence is not:
@@ -25,9 +25,9 @@ bytes between the markers and touches nothing else; running it twice leaves the
 tree unchanged.
 
 The same ``--check`` also runs the two seam inventory checks of
-``spec/api-surface.md`` R14, because they consume the same parse:
+``docs/api-surface.md`` R14, because they consume the same parse:
 
-* **kind half** -- ``spec/block_kinds.md`` section 2 names a kind that
+* **kind half** -- ``docs/block_kinds.md`` section 2 names a kind that
   ``src/model_spec.cc`` does not accept, or ``src/model_spec.cc`` accepts a
   spelling that has no prose row. The reader is the field-list authority
   (``include/nanochat/model_spec.h``), so the divergences are an explicit alias
@@ -63,7 +63,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 #: The prose authority for the fifteen names and their order.
-SPEC_BITS = "spec/capability_bits.md"
+SPEC_BITS = "docs/capability_bits.md"
 
 #: The authority for the values: one `kFeature*` constant per bit.
 TENSOR_H = "include/nanochat/tensor.h"
@@ -71,8 +71,8 @@ TENSOR_H = "include/nanochat/tensor.h"
 #: The authority for the seam inventory the six closed lists are read from.
 KERNELS_H = "include/nanochat/kernels.h"
 
-#: The prose authority for the block kinds (`spec/api-surface.md` R14).
-SPEC_KINDS = "spec/block_kinds.md"
+#: The prose authority for the block kinds (`docs/api-surface.md` R14).
+SPEC_KINDS = "docs/block_kinds.md"
 
 #: The reader whose closed block-entry vocabularies the kind half compares.
 MODEL_SPEC_CC = "src/model_spec.cc"
@@ -100,7 +100,7 @@ FORMAT_ON = "// clang-format on"
 
 #: The header spellings that differ from the mechanical rule
 #: (`kFeature` + upper camel case of the vocabulary name).
-#: `spec/capability_bits.md` section 2 states the rule;
+#: `docs/capability_bits.md` section 2 states the rule;
 #: `include/nanochat/tensor.h` spells these two differently, so the row records
 #: what the header says. Keyed by vocabulary name, valued by the header's
 #: constant.
@@ -112,7 +112,7 @@ HEADER_SPELLINGS = {
 }
 
 #: The group whose bits a model never requires and the reference backend never
-#: offers (`spec/capability_bits.md` section 3, "Declared by": an override
+#: offers (`docs/capability_bits.md` section 3, "Declared by": an override
 #: bit is device-only). The reference feature set excludes it.
 OVERRIDE_GROUP = "Override"
 
@@ -126,9 +126,9 @@ FP8_PAIR = ("fp8_storage", "fp8_gemm")
 UTILITY_SECTION = "Device / memory"
 
 #: The reader's closed block-entry vocabularies, one per group of
-#: `spec/block_kinds.md` section 1. `kDTypeRows` is deliberately absent: a
+#: `docs/block_kinds.md` section 1. `kDTypeRows` is deliberately absent: a
 #: per-block dtype policy is a field of the entry, not a kind
-#: (`spec/block_kinds.md` section 6).
+#: (`docs/block_kinds.md` section 6).
 READER_KIND_TABLES = (
     "kNormRows",
     "kAttentionRows",
@@ -138,7 +138,7 @@ READER_KIND_TABLES = (
     "kResidualRows",
 )
 
-#: `src/model_spec.cc` accepts these spellings; `spec/block_kinds.md` section 2
+#: `src/model_spec.cc` accepts these spellings; `docs/block_kinds.md` section 2
 #: names the kind each one stands for, or `None` when it names no kind at all.
 #: One row per divergence, with the reason on the row: the reader is the
 #: field-list authority (`include/nanochat/model_spec.h`), so the mapping is
@@ -190,7 +190,7 @@ KIND_ALIASES: dict[str, tuple[str | None, str]] = {
 
 #: The tier of every symbol in `include/nanochat/kernels.h`, keyed by symbol.
 #: The tier names are the tree's own (`docs/kernels.md` "Kernel tiers",
-#: `spec/capability_bits.md` section 5), and they say which declaration owns the
+#: `docs/capability_bits.md` section 5), and they say which declaration owns the
 #: symbol: `utilities` and `primitives` and `stateful` are the three `caps.json`
 #: arrays, `override` is a fused single-kernel replacement of a composition,
 #: gated by an `override_*` bit, and `composition` is a composition with no
@@ -224,7 +224,7 @@ SEAM_TIERS: dict[str, tuple[str, str]] = {
     "AdamWUpdate": ("stateful", "the `stateful_adamw` bit"),
     "MuonUpdate": ("stateful", "the `stateful_muon` bit"),
     # The four compositions a backend may serve with one fused kernel, one
-    # `override_*` bit each (spec/capability_bits.md bits 12 to 15).
+    # `override_*` bit each (docs/capability_bits.md bits 12 to 15).
     "RmsNormForward": ("override", "the `override_rms_norm` family"),
     "RmsNormBackward": ("override", "the `override_rms_norm` family"),
     "QkPrepForward": ("override", "the `override_qk_prep` family"),
@@ -232,9 +232,9 @@ SEAM_TIERS: dict[str, tuple[str, str]] = {
     "ClassifierForward": ("override", "the `override_classifier` family"),
     "ClassifierBackward": ("override", "the `override_classifier` family"),
     "ValueGateForward": ("override", "a composition with no override bit "
-                                       "yet (spec/capability_bits.md 5)"),
+                                       "yet (docs/capability_bits.md 5)"),
     "ValueGateBackward": ("override", "a composition with no override bit "
-                                        "yet (spec/capability_bits.md 5)"),
+                                        "yet (docs/capability_bits.md 5)"),
     # The two compositions with no fused counterpart and no bit.
     "GradNorm": ("composition", "built from SpanReduce"),
     "ScalarDot": ("composition", "built from SpanReduce"),
@@ -253,7 +253,7 @@ PRIMITIVE_FAMILIES = {
 
 @dataclass(frozen=True)
 class CapabilityRow:
-    """One row of `spec/capability_bits.md` section 3, joined to the header."""
+    """One row of `docs/capability_bits.md` section 3, joined to the header."""
 
     position: int  # the spec's row number, 1-based: the order column
     name: str  # the vocabulary spelling
@@ -280,7 +280,7 @@ def _line_of(text: str, offset: int) -> int:
 
 
 def mechanical_constant(name: str) -> str:
-    """`kFeature` + upper camel case of `name` (`spec/capability_bits.md` 2)."""
+    """`kFeature` + upper camel case of `name` (`docs/capability_bits.md` 2)."""
     return "kFeature" + "".join(part[:1].upper() + part[1:]
                                 for part in name.split("_") if part)
 
@@ -296,7 +296,7 @@ def snake_case(name: str) -> str:
 
 
 def parse_vocabulary(text: str) -> list[tuple[int, str, str]]:
-    """The `| # | Name | Group |` rows of `spec/capability_bits.md` section 3.
+    """The `| # | Name | Group |` rows of `docs/capability_bits.md` section 3.
 
     Returns `(position, name, group)` in the order the spec lists them, which is
     the order every generated table carries.
@@ -305,7 +305,7 @@ def parse_vocabulary(text: str) -> list[tuple[int, str, str]]:
     in_section = False
     for line in text.splitlines():
         if line.startswith("## "):
-            in_section = line.startswith("## 3. The bits")
+            in_section = line.startswith("## The bits")
             continue
         if not in_section or not line.startswith("|"):
             continue
@@ -340,7 +340,7 @@ def capability_rows(root: Path) -> list[CapabilityRow]:
     A vocabulary name whose constant the header does not define yields a row
     with `constant` and `bit` unset; no table here can carry it, because a name
     with no constant is a promise the planner can never see
-    (`spec/capability_bits.md` section 5).
+    (`docs/capability_bits.md` section 5).
     """
     vocabulary = parse_vocabulary(_read(root, SPEC_BITS))
     constants = parse_header_constants(_read(root, TENSOR_H))
@@ -398,7 +398,7 @@ def parse_enum(text: str, name: str) -> list[str]:
 
 
 def parse_prose_kinds(text: str) -> dict[str, str]:
-    """The kind rows of `spec/block_kinds.md` section 2, as kind -> group.
+    """The kind rows of `docs/block_kinds.md` section 2, as kind -> group.
 
     Each `### Group` heading introduces a table whose first column is the kind
     name. A kind is a meaning, so the group is carried beside it: it is what a
@@ -409,7 +409,7 @@ def parse_prose_kinds(text: str) -> dict[str, str]:
     group = ""
     for line in text.splitlines():
         if line.startswith("## "):
-            in_section = line.startswith("## 2. The kinds")
+            in_section = line.startswith("## The kinds")
             group = ""
             continue
         if not in_section:
@@ -433,7 +433,7 @@ def parse_reader_kinds(text: str) -> dict[str, list[str]]:
 
     Returns `table -> spellings` in declaration order, for the six tables a
     block entry names a kind in. The dtype policy table is not one of them
-    (`spec/block_kinds.md` section 6).
+    (`docs/block_kinds.md` section 6).
     """
     tables: dict[str, list[str]] = {}
     for name in READER_KIND_TABLES:
@@ -623,14 +623,14 @@ def check_capability_names(root: Path,
         if index >= len(expected):
             mismatches.append(Mismatch(
                 where, f"row {index + 1} is `{match.group(1)}`, which "
-                       f"spec/capability_bits.md section 3 has no constant "
+                       f"docs/capability_bits.md section 3 has no constant "
                        f"for"))
             continue
         row = expected[index]
         if match.group(1) != row.name:
             mismatches.append(Mismatch(
                 where, f"row {index + 1} is `{match.group(1)}` but "
-                       f"spec/capability_bits.md section 3 puts "
+                       f"docs/capability_bits.md section 3 puts "
                        f"`{row.name}` there"))
         if match.group(2) != row.constant:
             mismatches.append(Mismatch(
@@ -654,7 +654,7 @@ def check_capability_names(root: Path,
     if len(found) < len(expected):
         mismatches.append(Mismatch(
             CAPABILITY_NAMES_H,
-            f"{len(found)} rows, but spec/capability_bits.md section 3 and "
+            f"{len(found)} rows, but docs/capability_bits.md section 3 and "
             f"include/nanochat/tensor.h define {len(expected)}"))
     return mismatches
 
@@ -691,7 +691,7 @@ def check_caps_json(root: Path, rows: list[CapabilityRow]) -> list[Mismatch]:
                 if feature not in order:
                     mismatches.append(Mismatch(
                         where, f"{row} is not a name in "
-                               f"spec/capability_bits.md section 3"))
+                               f"docs/capability_bits.md section 3"))
                     continue
                 if bits.get(feature) is None:
                     mismatches.append(Mismatch(
@@ -706,7 +706,7 @@ def check_caps_json(root: Path, rows: list[CapabilityRow]) -> list[Mismatch]:
 
 
 def check_block_kinds(root: Path) -> list[Mismatch]:
-    """`spec/block_kinds.md` section 2 against the spellings the reader accepts.
+    """`docs/block_kinds.md` section 2 against the spellings the reader accepts.
 
     Both directions fail: a kind the prose names and the reader does not accept
     is a model package that cannot load, and a spelling the reader accepts with

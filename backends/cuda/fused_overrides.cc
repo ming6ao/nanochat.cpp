@@ -19,24 +19,24 @@
 // This backend implements five fused families, and registers three of them.
 // The other two are blocked on the capability vocabulary, not on the code:
 //
-//   * `value_gate` -- `spec/capability_bits.md` bit 15 is
+//   * `value_gate` -- `docs/capability_bits.md` bit 15 is
 //     `override_value_gate`, and `include/nanochat/tensor.h` has no constant
 //     for it. A registration under a bit that no header constant spells would
 //     never be set in any `feature_mask`, so the planner would never resolve
-//     it: dead code that looks live, which `spec/capability_bits.md` section 5
+//     it: dead code that looks live, which `docs/capability_bits.md` section 5
 //     forbids. The one-line follow-up is `kFeatureOverrideValueGate` in the
 //     header plus one row in `backends/cuda/caps_names.h`; the trace test
 //     already covers the family.
 //   * `grad_norm` -- vocabulary 1 has no override bit at all: `GradNorm` is a
 //     composition with no fused counterpart in the partition, and
-//     `spec/capability_bits.md` section 5 names it explicitly. Nothing is
+//     `docs/capability_bits.md` section 5 names it explicitly. Nothing is
 //     registered here, and the family keeps its trace comparison against the
 //     composition all the same, so a later removal has the gate section 7.6
 //     requires.
 //
 // `attention` is deliberately unregistered too: `include/nanochat/tensor.h`
 // declares `kFeatureFusedAttention` (the v2 candidate of the fusion rule)
-// and `spec/capability_bits.md` version 1 gives it no name, so no device could
+// and `docs/capability_bits.md` version 1 gives it no name, so no device could
 // declare it and no caps file here does.
 //
 // md.
@@ -78,7 +78,7 @@ constexpr int kFusedOverrideCount =
 // vocabulary name maps to is a fatal error rather than a registration the
 // planner silently skips, because that bit can never be set in any
 // `feature_mask` and the entry would be dead code that looks live
-// (`spec/capability_bits.md` section 5). The bit is spelled in the message so a
+// (`docs/capability_bits.md` section 5). The bit is spelled in the message so a
 // reviewer can look it up.
 //
 // Membership of `composition` in `nanochat/plan.h`'s closed `CompositionKind`
@@ -107,7 +107,7 @@ void VerifyRegistrationsOnce() {
       std::fprintf(
           stderr,
           "fatal: fused override %d (family \"%s\") is gated on a "
-          "capability bit that spec/capability_bits.md version 1 does "
+          "capability bit that docs/capability_bits.md version 1 does "
           "not name (backends/cuda/caps_names.h has no row for it), so "
           "no device can set it and the plan would never resolve the "
           "entry\n",

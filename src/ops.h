@@ -151,7 +151,7 @@ void AttentionBackward(const AttentionShape& shape, const ComputeType* q,
 // writes `v = gate * ve` into the value rows, and the caller accumulates the
 // value projection on top of it, so the addition costs no second full-size
 // buffer. The gate is a saved slot: the backward reads it rather than
-// recomputing it (`spec/block_kinds.md` section 2), so a fused override that
+// recomputing it (`docs/block_kinds.md` section 2), so a fused override that
 // saves a differently-rounded gate fails the same fixture.
 // ---------------------------------------------------------------------------
 
@@ -278,7 +278,7 @@ bool ClassifierBackward(const ClassifierShape& shape, const ComputeType* logits,
 // build, so one call serves both precisions and no gradient span leaves the
 // device.
 //
-// `spec/capability_bits.md` section 5 records that `grad_norm` has no override
+// `docs/capability_bits.md` section 5 records that `grad_norm` has no override
 // bit, so this call is the implementation and no fused family stands behind it.
 //
 // `grads` and `counts` are device arrays of `num_spans` entries.

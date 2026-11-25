@@ -9,7 +9,7 @@ package(default_visibility = ["//visibility:public"])
 # The reference declaration of this device: the six utilities, the arithmetic
 # primitives (both reductions included), the two stateful entries, both
 # attention variants at one tile size, and the capability bits it offers
-# (spec/capability_bits.md). Exported as a file so the device-profile derivation
+# (docs/capability_bits.md). Exported as a file so the device-profile derivation
 # (`src/device_profile.cc`) and `//backends/cpu:caps_test` read the same bytes
 # rather than a second hand-written copy. It declares no fused-override bit, so
 # the planner resolves every composition to the composition path here.
@@ -18,7 +18,7 @@ filegroup(
     srcs = ["caps.json"],
 )
 
-# The string-to-constant table of `spec/capability_bits.md` section 2: one row per
+# The string-to-constant table of `docs/capability_bits.md` section 2: one row per
 # vocabulary name, carrying the `kFeature*` constant the frozen
 # `include/nanochat/tensor.h` actually defines. `caps_test` checks the
 # declaration against it, so a declared name with no constant fails loudly
@@ -84,7 +84,7 @@ cc_test(
 )
 
 # The declaration's own gate: caps.json is data, so this test is what keeps it
-# honest. It reads its bits against the vocabulary of spec/capability_bits.md and
+# honest. It reads its bits against the vocabulary of docs/capability_bits.md and
 # fails on any fused-override bit, which is the section 7.4 consequence stated as
 # data.
 cc_test(

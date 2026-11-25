@@ -7,7 +7,7 @@ and a new device team reads nine records instead of reconstructing an argument
 from the design document.
 
 The records below belong to
-[docs/model-bringup.md](../docs/model-bringup.md) and the contract. They
+[docs/model-bringup.md](model-bringup.md) and the contract. They
 are the vocabulary's memory: every version rise in
 [versions.md](versions.md) cites one, and every meaning in
 [capability_bits.md](capability_bits.md), [block_kinds.md](block_kinds.md),
@@ -172,7 +172,7 @@ file](#how-to-use-this-file); the bounds are its §4.
   container's problem and it is out of scope ([the nine records at a glance](#the-nine-records-at-a-glance)).
 - `exp`, `tanh`, and `rsqrt` are not bit-exact across devices, so without a
   declared bound a device's fast `expf` shifts the loss and the tolerance gate
-  blames the wrong layer (§7.7 decision 4). `docs/testing.md`, [The shared rounding header](../docs/testing.md#the-shared-rounding-header) is
+  blames the wrong layer (§7.7 decision 4). `docs/testing.md`, [The shared rounding header](testing.md#the-shared-rounding-header) is
   the precedent: share the rule, not the implementation.
 - `alpha` and `beta` already carry three meanings across five codes, and the row
   broadcast needs a width, so the scalar argument list has to become a block

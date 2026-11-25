@@ -83,7 +83,7 @@ inline ComputeType ToCompute(float v) { return ToComputeT(v); }
 
 inline float Sigmoid(float x) { return 1.0f / (1.0f + std::exp(-x)); }
 
-// The `kRowScale` guard (spec/pointwise_ops.md section 3.1). A width of 0, a
+// The `kRowScale` guard (docs/pointwise_ops.md section 3.1). A width of 0, a
 // width larger than the count, and a count that is not a multiple of it are
 // declared errors, because a wrong width silently reads the wrong row and every
 // number downstream still looks plausible. The seam has no error return, so the
@@ -102,7 +102,7 @@ inline void RejectRowScaleWidth(const char* entry, int count, int row_width) {
                entry, count, row_width);
 }
 
-// The `kRotatePair` guard (spec/pointwise_ops.md section 3.2). The head width
+// The `kRotatePair` guard (docs/pointwise_ops.md section 3.2). The head width
 // must be even and must tile the count, and the head rows must tile the table
 // positions, because a wrong `heads` or `seq` reads the wrong table position
 // for every row and the activation still looks plausible. Same contract as the
@@ -228,7 +228,7 @@ Caps GetCaps() {
   caps.has_tensor_cores = false;
   // The mechanism bits are the ones `backends/cpu/caps.json` declares for the
   // `cpu` entry, read through the leaf `nanochat/device_profile.h`. The
-  // declaration is the single source (`spec/capability_bits.md` section 1), so
+  // declaration is the single source (`docs/capability_bits.md` section 1), so
   // this backend reports the nine bits it promises rather than a second
   // hand-written list. A declaration that cannot be found - a bare binary
   // outside the runfiles tree - leaves the mask at zero, which claims nothing
@@ -1110,11 +1110,11 @@ void AttentionBackward(const AttentionParams& params, const ComputeType* q,
 // ---------------------------------------------------------------------------
 //
 // One loop over the flat element count and one `switch` arm per code
-// (spec/pointwise_ops.md). The switch has no `default` arm on purpose: the enum
+// (docs/pointwise_ops.md). The switch has no `default` arm on purpose: the enum
 // is closed, so a code this file forgets is a compile error rather than a
 // silent fallthrough.
 //
-// `kRowScale` is the row broadcast (D-002, spec/pointwise_ops.md section 3.1):
+// `kRowScale` is the row broadcast (D-002, docs/pointwise_ops.md section 3.1):
 // `a` holds one scalar per row and `b`/`out` hold `count` values, so
 // `out[r, c] = a[r] * b[r, c]` needs no materialized `rows x width` operand, no
 // second pass, and no workspace slot that grows with the sequence length. It is
@@ -1244,7 +1244,7 @@ void PointwiseBackward(const PointwiseParams& params, const ComputeType* a,
     }
     const int rows = n / row_width;
     // `da[r] = sum_c dy[r, c] * b[r, c]` is the per-row reduction of
-    // spec/pointwise_ops.md section 3.1. It runs as a loop over the row the
+    // docs/pointwise_ops.md section 3.1. It runs as a loop over the row the
     // caller already gave us, so the forward's broadcast costs no allocation
     // here either.
     if (da != nullptr) {
@@ -1274,7 +1274,7 @@ void PointwiseBackward(const PointwiseParams& params, const ComputeType* a,
     }
     if (da == nullptr) return;
     // The transposed rotation: the rotation is linear, so the backward reads
-    // `dy` and never `a` (spec/pointwise_ops.md section 3.2).
+    // `dy` and never `a` (docs/pointwise_ops.md section 3.2).
     const int width = params.row_width;
     const int half = width / 2;
     const int rows = n / width;
@@ -1330,7 +1330,7 @@ void PointwiseBackward(const PointwiseParams& params, const ComputeType* a,
         // d/da exp(a) = exp(a), recomputed from `a`. The contract says the
         // backward reads its operands and never `out`, so a fused override and
         // a composition can share one workspace
-        // (spec/pointwise_ops.md section 2).
+        // (docs/pointwise_ops.md section 2).
         if (da != nullptr) da[i] = ToCompute(dyv * std::exp(av));
         break;
       case PointwiseOp::kRsqrt: {

@@ -1,4 +1,4 @@
-// The reference backend's capability report (`spec/api-surface.md` R4b).
+// The reference backend's capability report (`docs/api-surface.md` R4b).
 //
 // Two facts, and they are coupled. `kernels::GetCaps()` answers with the nine
 // bits `backends/cpu/caps.json` declares for the `cpu` entry, read through
@@ -35,7 +35,7 @@ int BitCount(std::uint64_t mask) {
 }
 
 // The reference feature set the vocabulary implies: every named bit except the
-// four overrides and the fp8 pair. `spec/capability_bits.md` section 3 makes an
+// four overrides and the fp8 pair. `docs/capability_bits.md` section 3 makes an
 // override bit device-only, and `backends/cpu/caps.json` declares no fp8 bit,
 // because its fp8 emulation is the oracle a GPU's fp8 bits are measured against
 // rather than a mechanism this device offers.
