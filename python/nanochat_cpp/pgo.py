@@ -596,6 +596,22 @@ def _api_counts(rows: Iterable[Mapping], limit: int) -> list[dict]:
     return parsed[:limit]
 
 
+def _load_trace(trace_dir) -> tuple[list, list, Path | None]:
+    """The events of one trace, and the API report a signature reads.
+
+    A trace without a device report is a fault here, so every reader of a
+    trace fails with one message.
+    """
+    gpu_path = _report_path(trace_dir, "timeline_cuda_gpu_trace.csv")
+    api_path = _report_path(trace_dir, "timeline_cuda_api_trace.csv")
+    kernels = _events(_iter_rows(gpu_path)) if gpu_path else []
+    api = _events(_iter_rows(api_path)) if api_path else []
+    if not kernels:
+        raise PgoError(f"no GPU kernels in {trace_dir}: the report is missing "
+                       "timeline_cuda_gpu_trace.csv")
+    return kernels, api, api_path
+
+
 def analyze_trace(trace_dir, *, stage: str = "base", device: str = "h100",
                   steps: int = DEFAULT_TRACE_STEPS,
                   step_index: int = 6,
@@ -607,13 +623,7 @@ def analyze_trace(trace_dir, *, stage: str = "base", device: str = "h100",
     trace for context, one steady step for the ceilings, and the signature table
     that the ranking sorts.
     """
-    gpu_path = _report_path(trace_dir, "timeline_cuda_gpu_trace.csv")
-    api_path = _report_path(trace_dir, "timeline_cuda_api_trace.csv")
-    kernels = _events(_iter_rows(gpu_path)) if gpu_path else []
-    api = _events(_iter_rows(api_path)) if api_path else []
-    if not kernels:
-        raise PgoError(f"no GPU kernels in {trace_dir}: the report is missing "
-                       "timeline_cuda_gpu_trace.csv")
+    kernels, api, api_path = _load_trace(trace_dir)
     span = max(event["end"] for event in api + kernels) - kernels[0]["start"]
     busy = _union_ns(kernels)
     buckets: dict = {}
@@ -655,12 +665,7 @@ def chrome_trace(trace_dir, out) -> Path:
     idle stretch on the device shows the call the host was inside at the time.
     This is the same format ``torch.profiler`` emits.
     """
-    gpu_path = _report_path(trace_dir, "timeline_cuda_gpu_trace.csv")
-    api_path = _report_path(trace_dir, "timeline_cuda_api_trace.csv")
-    kernels = _events(_iter_rows(gpu_path)) if gpu_path else []
-    api = _events(_iter_rows(api_path)) if api_path else []
-    if not kernels:
-        raise PgoError(f"no GPU kernels in {trace_dir}")
+    kernels, api, _api_path = _load_trace(trace_dir)
     origin = min(event["start"] for event in kernels + api)
     entries = []
     for event in kernels:
@@ -911,9 +916,14 @@ def load_loop(path) -> dict:
 
 def save_loop(loop: Mapping, path) -> Path:
     """Write a loop document where the next session reads it."""
+    return _write(path, loop)
+
+
+def _write(path, document) -> Path:
+    """Write one JSON document and return its path."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(loop, indent=1, sort_keys=True) + "\n",
+    path.write_text(json.dumps(document, indent=1, sort_keys=True) + "\n",
                     encoding="utf-8")
     return path
 
@@ -1214,25 +1224,35 @@ def last_json(text: str) -> dict:
     raise PgoError("no JSON document in the command output")
 
 
+def _modal_command(entrypoint: str, *, stage: str, device: str, run_id: str,
+                   job_path, steps: int, seconds: int,
+                   extra: Sequence[str] = ()) -> list[str]:
+    """The ``modal run`` line of one loop entry point."""
+    return [MODAL, "run", f"tools/modal/app.py::{entrypoint}",
+            "--stage", str(stage), "--device", str(device),
+            "--run-id", str(run_id), "--job", str(job_path),
+            "--steps", str(int(steps)), "--seconds", str(int(seconds)),
+            *extra]
+
+
 def trace_command(*, stage: str, device: str, run_id: str, job_path,
                   steps: int, seconds: int, domains: str = "cuda,osrt",
                   sample: str = "none") -> list[str]:
     """The ``modal run`` line that collects one trace."""
-    return [MODAL, "run", "tools/modal/app.py::profile_stage",
-            "--stage", str(stage), "--device", str(device),
-            "--run-id", str(run_id), "--job", str(job_path),
-            "--steps", str(int(steps)), "--seconds", str(int(seconds)),
-            "--domains", str(domains), "--sample", str(sample)]
+    return _modal_command("profile_stage", stage=stage, device=device,
+                          run_id=run_id, job_path=job_path, steps=steps,
+                          seconds=seconds,
+                          extra=("--domains", str(domains),
+                                 "--sample", str(sample)))
 
 
 def measure_command(*, stage: str, device: str, run_id: str, job_path,
                     steps: int, seconds: int, runs: int) -> list[str]:
     """The ``modal run`` line that measures one point, untraced."""
-    return [MODAL, "run", "tools/modal/app.py::measure_stage",
-            "--stage", str(stage), "--device", str(device),
-            "--run-id", str(run_id), "--job", str(job_path),
-            "--steps", str(int(steps)), "--seconds", str(int(seconds)),
-            "--runs", str(int(runs))]
+    return _modal_command("measure_stage", stage=stage, device=device,
+                          run_id=run_id, job_path=job_path, steps=steps,
+                          seconds=seconds,
+                          extra=("--runs", str(int(runs))))
 
 
 def fetch_commands(*, stage: str, run_id: str, destination) -> list[list[str]]:
@@ -1271,12 +1291,17 @@ def _target(options) -> tuple[dict, Path]:
     return load_loop(folder / "loop.json"), folder
 
 
-def _write(path, document) -> Path:
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(document, indent=1, sort_keys=True) + "\n",
-                    encoding="utf-8")
-    return path
+def _job_path(options, loop: Mapping) -> str:
+    """The job file of one trace or measurement."""
+    job_path = loop.get("job") or options.job
+    if not job_path:
+        raise PgoError("the loop names no job file; run `pgo init --job`")
+    return str(job_path)
+
+
+def _emit(document: Mapping) -> None:
+    """Print one answer document in the form the loop's callers read."""
+    print(json.dumps(document, indent=1, sort_keys=True))
 
 
 def _cmd_init(options) -> int:
@@ -1302,10 +1327,9 @@ def _cmd_init(options) -> int:
                     seconds=options.seconds, runs=options.runs)
     save_loop(loop, loop_path)
     report = write_report(folder, loop)
-    print(json.dumps({"loop": str(loop_path), "target": loop["target"],
-                      "job": job_copy, "report": str(report),
-                      "next": next_action(loop, folder)},
-                     indent=1, sort_keys=True))
+    _emit({"loop": str(loop_path), "target": loop["target"],
+           "job": job_copy, "report": str(report),
+           "next": next_action(loop, folder)})
     return 0
 
 
@@ -1326,9 +1350,7 @@ def _run_id(loop: Mapping, point: str = "") -> str:
 def _cmd_trace(options) -> int:
     loop, folder = _target(options)
     current = iteration_dir(folder, int(loop["iteration"]))
-    job_path = loop.get("job") or options.job
-    if not job_path:
-        raise PgoError("the loop names no job file; run `pgo init --job`")
+    job_path = _job_path(options, loop)
     run_id = _run_id(loop)
     argv = trace_command(stage=loop["target"]["stage"],
                          device=loop["target"]["device"], run_id=run_id,
@@ -1346,10 +1368,8 @@ def _cmd_trace(options) -> int:
         _run(fetch)
     loop["last_trace"] = {"run_id": run_id, "dir": str(destination)}
     save_loop(loop, folder / "loop.json")
-    print(json.dumps({"trace": str(destination),
-                      "files": sorted(path.name for path in
-                                      destination.iterdir())},
-                     indent=1, sort_keys=True))
+    _emit({"trace": str(destination),
+           "files": sorted(path.name for path in destination.iterdir())})
     return 0
 
 
@@ -1364,9 +1384,7 @@ def _cmd_measure(options) -> int:
             f"iteration {int(loop['iteration'])} has no before point; an after "
             "point compares against one. Finish the iteration, or start a new "
             "target with `pgo init --force`")
-    job_path = loop.get("job") or options.job
-    if not job_path:
-        raise PgoError("the loop names no job file; run `pgo init --job`")
+    job_path = _job_path(options, loop)
     run_id = _run_id(loop, point)
     argv = measure_command(stage=loop["target"]["stage"],
                            device=loop["target"]["device"], run_id=run_id,
@@ -1398,14 +1416,12 @@ def _cmd_measure(options) -> int:
         clean=_tree_clean()))
     save_loop(loop, folder / "loop.json")
     report = write_report(folder, loop, latest_analysis(folder, loop))
-    print(json.dumps({"measurement": str(path),
-                      "report": str(report),
-                      "value": measurement["value"],
-                      "metric": measurement["metric"]["name"],
-                      "step_ms": measurement["step_ms"],
-                      "tokens_per_second": measurement.get("tokens_per_second"),
-                      "mfu": measurement.get("mfu")},
-                     indent=1, sort_keys=True))
+    _emit({"measurement": str(path), "report": str(report),
+           "value": measurement["value"],
+           "metric": measurement["metric"]["name"],
+           "step_ms": measurement["step_ms"],
+           "tokens_per_second": measurement.get("tokens_per_second"),
+           "mfu": measurement.get("mfu")})
     return 0
 
 
@@ -1440,15 +1456,13 @@ def _cmd_analyze(options) -> int:
                         "rank": analysis["rank"]}
     save_loop(loop, folder / "loop.json")
     report = write_report(folder, loop, analysis)
-    print(json.dumps({"analysis": str(path), "chrome": str(trace_json),
-                      "report": str(report),
-                      "step_wall_ms": analysis["step"]["wall_ms"],
-                      "device_busy_percent":
-                          analysis["step"]["device_busy_percent"],
-                      "signatures": [{"id": row["id"],
-                                      "ceiling": row["ceiling"]}
-                                     for row in analysis["signatures"]],
-                      "rank": analysis["rank"]}, indent=1, sort_keys=True))
+    _emit({"analysis": str(path), "chrome": str(trace_json),
+           "report": str(report),
+           "step_wall_ms": analysis["step"]["wall_ms"],
+           "device_busy_percent": analysis["step"]["device_busy_percent"],
+           "signatures": [{"id": row["id"], "ceiling": row["ceiling"]}
+                          for row in analysis["signatures"]],
+           "rank": analysis["rank"]})
     return 0
 
 
@@ -1456,11 +1470,9 @@ def _cmd_report(options) -> int:
     loop, folder = _target(options)
     analysis = latest_analysis(folder, loop)
     path = write_report(folder, loop, analysis)
-    print(json.dumps({"report": str(path),
-                      "measurements": len(loop.get("measurements") or ()),
-                      "breakdown": bool((analysis.get("step") or {})
-                                        .get("kernels"))},
-                     indent=1, sort_keys=True))
+    _emit({"report": str(path),
+           "measurements": len(loop.get("measurements") or ()),
+           "breakdown": bool((analysis.get("step") or {}).get("kernels"))})
     return 0
 
 
@@ -1485,22 +1497,20 @@ def _cmd_compare(options) -> int:
                          "after_value": verdict["after"],
                          "measurement": after})
     save_loop(loop, folder / "loop.json")
-    print(json.dumps({"verdict": str(path), "decision": verdict["decision"],
-                      "gain": verdict["gain"], "reason": verdict["reason"],
-                      "next": next_action(loop, folder)},
-                     indent=1, sort_keys=True))
+    _emit({"verdict": str(path), "decision": verdict["decision"],
+           "gain": verdict["gain"], "reason": verdict["reason"],
+           "next": next_action(loop, folder)})
     return 0
 
 
 def _cmd_status(options) -> int:
     loop, folder = _target(options)
-    print(json.dumps({"target": loop["target"],
-                      "iteration": loop["iteration"],
-                      "max_iterations": loop["max_iterations"],
-                      "baseline": loop.get("baseline"),
-                      "history": loop["history"],
-                      "next": next_action(loop, folder)},
-                     indent=1, sort_keys=True))
+    _emit({"target": loop["target"],
+           "iteration": loop["iteration"],
+           "max_iterations": loop["max_iterations"],
+           "baseline": loop.get("baseline"),
+           "history": loop["history"],
+           "next": next_action(loop, folder)})
     return 0
 
 
@@ -1512,19 +1522,20 @@ def _parser() -> argparse.ArgumentParser:
     #: ``--root`` reads before or after the subcommand. The subcommand copy
     #: suppresses its default, so it never overwrites the value the top-level
     #: option already parsed.
-    common = argparse.ArgumentParser(add_help=False)
-    common.add_argument("--root", default=argparse.SUPPRESS,
-                        help="the directory that holds one folder per target")
-    common.add_argument("--name", default=argparse.SUPPRESS,
-                        help="the folder of one target, such as "
-                             "nanochat-d20-base-h100; the default is "
-                             "<stage>-<device>")
-    parser.add_argument("--root", default="profiles/pgo",
-                        help="the directory that holds one folder per target")
-    parser.add_argument("--name", default="",
-                        help="the folder of one target, such as "
-                             "nanochat-d20-base-h100; the default is "
-                             "<stage>-<device>")
+    def folder_arguments(target, root, name):
+        """The folder options, shared by the parser and every subcommand."""
+        target.add_argument("--root", default=root,
+                            help="the directory that holds one folder per "
+                                 "target")
+        target.add_argument("--name", default=name,
+                            help="the folder of one target, such as "
+                                 "nanochat-d20-base-h100; the default is "
+                                 "<stage>-<device>")
+        return target
+
+    common = folder_arguments(argparse.ArgumentParser(add_help=False),
+                              argparse.SUPPRESS, argparse.SUPPRESS)
+    folder_arguments(parser, "profiles/pgo", "")
     sub = parser.add_subparsers(dest="command", required=True)
 
     def target_arguments(cmd):
