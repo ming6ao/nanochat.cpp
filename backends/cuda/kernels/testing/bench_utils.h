@@ -24,7 +24,9 @@
 #include <cuda_runtime.h>
 
 #include <algorithm>
+#include <cstddef>
 #include <string>
+#include <vector>
 
 #include "nanochat/bench.h"
 #include "nanochat/kernels.h"
@@ -38,6 +40,10 @@ namespace dev {
 using BenchOptions = nanochat::BenchOptions;
 using BenchRow = nanochat::BenchRow;
 using BenchReport = nanochat::BenchReport;
+// The three statistics of one measurement, so a benchmark that times with
+// `EventTimer` states them through the same `AddTiming` as one that times
+// through `Harness`.
+using Timing = nanochat::Timing;
 
 // The name of the card the process runs on, as the seam reports it. An empty
 // string means the backend named no device.
@@ -69,22 +75,38 @@ class EventTimer {
   EventTimer(const EventTimer&) = delete;
   EventTimer& operator=(const EventTimer&) = delete;
 
-  // Time one callable and return the best mean milliseconds per call.
+  // Time one callable and return one sample per round, in milliseconds per
+  // call. It is the window `Harness` uses, without the flush, so a benchmark
+  // that needs no flush states the same three statistics.
   template <typename Fn>
-  double Time(Fn&& fn, const BenchOptions& opt) {
+  std::vector<double> Samples(Fn&& fn, const BenchOptions& opt) {
     for (int i = 0; i < opt.warmup; ++i) fn();
     kernels::Synchronize();
-    double best = 1e300;
-    for (int round = 0; round < opt.rounds; ++round) {
+    std::vector<double> samples;
+    samples.reserve(static_cast<std::size_t>(std::max(1, opt.rounds)));
+    for (int round = 0; round < std::max(1, opt.rounds); ++round) {
       cudaEventRecord(start_, nullptr);
-      for (int i = 0; i < opt.iters; ++i) fn();
+      for (int i = 0; i < std::max(1, opt.iters); ++i) fn();
       cudaEventRecord(end_, nullptr);
       cudaEventSynchronize(end_);
       float elapsed_ms = 0.0f;
       cudaEventElapsedTime(&elapsed_ms, start_, end_);
-      best = std::min(best, static_cast<double>(elapsed_ms) / opt.iters);
+      samples.push_back(static_cast<double>(elapsed_ms) /
+                        std::max(1, opt.iters));
     }
-    return best;
+    return samples;
+  }
+
+  // One measurement as the three statistics the report can state.
+  template <typename Fn>
+  Timing Measure(Fn&& fn, const BenchOptions& opt) {
+    return nanochat::Summarize(Samples(fn, opt), std::max(1, opt.iters));
+  }
+
+  // Time one callable and return the best mean milliseconds per call.
+  template <typename Fn>
+  double Time(Fn&& fn, const BenchOptions& opt) {
+    return Measure(fn, opt).min_ms;
   }
 
  private:

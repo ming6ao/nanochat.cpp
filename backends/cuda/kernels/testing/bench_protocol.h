@@ -42,13 +42,10 @@ namespace dev {
 
 // --- The timing protocol ----------------------------------------------------
 
-// One row's samples: the fastest window, the middle window, and the mean.
-struct Timing {
-  double min_ms = 0.0;
-  double median_ms = 0.0;
-  double mean_ms = 0.0;
-  int iters = 0;
-};
+// `Timing` and its summary live in `nanochat/bench.h`, so a timer that links no
+// CUDA runtime states the same three numbers.
+using nanochat::Summarize;
+using nanochat::Timing;
 
 // One event pair around one window of calls. A window holds the calls of one
 // round, so no host gap between two calls is charged to a measurement.
@@ -86,24 +83,6 @@ class WindowTimer {
   cudaEvent_t start_{};
   cudaEvent_t end_{};
 };
-
-// The minimum, the median, and the mean of one sample set.
-inline Timing Summarize(std::vector<double> samples, int iters) {
-  Timing timing;
-  timing.iters = iters;
-  if (samples.empty()) return timing;
-  std::sort(samples.begin(), samples.end());
-  timing.min_ms = samples.front();
-  timing.mean_ms = 0.0;
-  for (double sample : samples) timing.mean_ms += sample;
-  timing.mean_ms /= static_cast<double>(samples.size());
-  timing.median_ms = samples[samples.size() / 2];
-  if (samples.size() % 2 == 0) {
-    timing.median_ms =
-        0.5 * (samples[samples.size() / 2 - 1] + samples[samples.size() / 2]);
-  }
-  return timing;
-}
 
 // A buffer larger than the second-level cache, written before every timed call.
 // The write is outside the timed window, and its cost is measured separately so
@@ -177,6 +156,20 @@ inline const char* FlushPolicyName(FlushPolicy policy) {
 // microsecond flush is a subtraction, not a measurement of the flush.
 inline constexpr double kFlushDominatesFactor = 4.0;
 
+// The policy of one row, decided from the row's own roofline time: a call
+// whose ideal time is shorter than this row's flush is measured with the flush
+// once. Every benchmark takes this decision here, so one row of one binary and
+// one row of another are measured under the same rule. A zero `ideal_ms` means
+// the caller cannot state a roofline time, and the row keeps the cold policy.
+inline FlushPolicy RowFlushPolicy(double ideal_ms, double flush_ms,
+                                  bool flushing) {
+  if (!flushing || !(ideal_ms > 0.0) || !(flush_ms > 0.0)) {
+    return FlushPolicy::kPerCall;
+  }
+  return ideal_ms * kFlushDominatesFactor < flush_ms ? FlushPolicy::kOnce
+                                                     : FlushPolicy::kPerCall;
+}
+
 template <typename Fn>
 Timing TimeWithFlush(WindowTimer* timer, Fn&& call, int iters, int rounds,
                      int warmup, const Flusher* flusher, double flush_ms,
@@ -246,15 +239,22 @@ class Harness {
 
   // One measurement: `options_.iters` calls in each of `options_.rounds`
   // windows, after `options_.warmup` calls that are not timed. `policy` decides
-  // whether the flush runs before every call or once before the window.
+  // whether the flush runs before every call or once before the window. A
+  // non-zero `iters_override` is the iteration count of this row, for a
+  // benchmark whose rows need different counts to reach a stable window.
   template <typename Fn>
-  Timing Time(Fn&& call, FlushPolicy policy = FlushPolicy::kPerCall) {
-    return TimeWithFlush(&timer_, call, std::max(1, options_.iters),
-                         std::max(1, options_.rounds),
+  Timing Time(Fn&& call, FlushPolicy policy = FlushPolicy::kPerCall,
+              int iters_override = 0) {
+    const int iters =
+        std::max(1, iters_override > 0 ? iters_override : options_.iters);
+    return TimeWithFlush(&timer_, call, iters, std::max(1, options_.rounds),
                          std::max(0, options_.warmup),
                          flushing_ ? &flusher_ : nullptr, flush_ms_, policy);
   }
 
+  // True only after `Init` measured the cost of one flush, so a caller knows
+  // whether its rows carry the flush's cost or not.
+  bool flushing() const { return flushing_; }
   std::size_t flush_bytes() const { return flusher_.bytes(); }
   double flush_ms() const { return flush_ms_; }
 
@@ -277,24 +277,63 @@ inline double Gflops(double flops, double ms) {
   return 1e-9 * flops / (ms * 1e-3);
 }
 
-// One measurement as two rows: the minimum under the row's own name, and the
-// median beside it. The caller states the row in full, and that is the only
-// form, so identity, shape, and the call's own facts travel with both rows and
-// a reader takes the shape of the call from the report and not from the console
-// (docs/kernels.md Part 3 section 5.7). `BenchReport::Add` inherits the
-// precision and not the family, so a benchmark of one family states that family
-// here.
+// One measurement as the rows the report states. The caller states the row in
+// full, and that is the only form, so identity, shape, and the call's own facts
+// travel with every row. The statistic the report carries decides whether the
+// minimum, the median, or the pair is written, so a benchmark that states one
+// number per row writes one row.
+//
+// `BenchReport::Add` inherits the precision and not the family, so a benchmark
+// of one family states that family here.
 inline void AddTiming(BenchReport* report, const BenchRow& base,
                       const Timing& timing, double flops) {
+  const BenchStatistic statistic = report->statistic();
   BenchRow row = base;
-  row.ms = timing.min_ms;
-  row.gflops = Gflops(flops, timing.min_ms);
   row.iterations = timing.iters;
-  report->Add(row);
-  row.name = base.name + ":median";
-  row.ms = timing.median_ms;
-  row.gflops = Gflops(flops, timing.median_ms);
-  report->Add(row);
+  if (statistic == BenchStatistic::kMin || statistic == BenchStatistic::kBoth) {
+    row.ms = timing.min_ms;
+    row.gflops = Gflops(flops, timing.min_ms);
+    report->Add(row);
+  }
+  if (statistic == BenchStatistic::kMedian ||
+      statistic == BenchStatistic::kBoth) {
+    row.ms = timing.median_ms;
+    row.gflops = Gflops(flops, timing.median_ms);
+    // The pair is told apart by the name, so the companion says which window it
+    // states.
+    if (statistic == BenchStatistic::kBoth) row.name = base.name + ":median";
+    report->Add(row);
+  }
+}
+
+// The flush policy of one row, from the row's own traffic and the report's
+// bandwidth. A card the report does not hold states no bandwidth, and the
+// row's traffic then decides: a call that moves less than one flush is cheaper
+// than the flush, so the flush runs once before the window.
+inline FlushPolicy RowPolicy(const BenchReport& report, const Harness& harness,
+                             double bytes) {
+  double ideal_ms = 0.0;
+  if (report.peak_bandwidth() > 0.0) {
+    ideal_ms = bytes / report.peak_bandwidth() * 1e3;
+  }
+  if (!(ideal_ms > 0.0) && harness.flushing() &&
+      bytes < static_cast<double>(harness.flush_bytes())) {
+    return FlushPolicy::kOnce;
+  }
+  return RowFlushPolicy(ideal_ms, harness.flush_ms(), harness.flushing());
+}
+
+// One measured call, as the two rows the report states. `row` carries the
+// identity, the traffic, and the name; `flops` is the necessary count, or zero
+// for a row that states no rate. A memory-bound family therefore states its
+// traffic and nothing else, and this one call writes the byte rate, the share
+// of the memory peak, and the two statistics of the protocol.
+template <typename Fn>
+void MeasureRow(BenchReport* report, Harness* harness, BenchRow row,
+                double flops, int iters, Fn&& call) {
+  const FlushPolicy policy = RowPolicy(*report, *harness, row.bytes);
+  const Timing timing = harness->Time(call, policy, iters);
+  AddTiming(report, row, timing, flops);
 }
 
 }  // namespace dev
