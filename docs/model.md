@@ -185,7 +185,7 @@ Design points:
   the touched rows (targets the largest measured hotspot).
 
 The save-for-backward workspace described here replaces an autograd engine;
-see [No autograd engine](#no-autograd-engine).
+see [no autograd engine](#no-autograd-engine).
 
 ### Recompute (designed, not implemented)
 
@@ -298,7 +298,7 @@ Schedules (LR multiplier, Muon momentum, weight decay) live in `Scheduler`.
 batched cuBLAS GEMMs. A fused variant runs the whole stage as one
 phase-parameterised kernel behind the same entry point and is selected for no
 shape, so the batched cuBLAS path is what runs
-([kernels.md](kernels.md) Part 1).
+([the seam and its tiers](kernels.md#the-seam-and-its-four-tiers)).
 
 The kernels themselves are declared in kernels.md.
 
@@ -352,10 +352,12 @@ beta*C`, with `op(X) = Xᵀ` when the transpose flag is set.
 | No plan for the shape | `cublasGemmStridedBatchedEx` |
 
 One call goes before all four rows. A `bf16` build asks the warpgroup body of
-kernels.md Part 3 section 4 first. A call of the body's class runs
-on the body or stops at the host, and every other call falls through to the
-four rows above. The candidate arm of the vendor mainloop runs only when a
-measurement names it.
+kernels.md [The GEMM: the warpgroup body and
+cuBLAS](kernels.md#the-gemm-the-warpgroup-body-and-cublas) [Two kernel
+designs, and what landed](kernels.md#two-kernel-designs-and-what-landed)
+first. A call of the body's class runs on the body or stops at the host, and
+every other call falls through to the four rows above. The candidate arm of
+the vendor mainloop runs only when a measurement names it.
 
 Every Muon product takes the third row, because a group is a batched call. The
 plan is the part that matters:
@@ -423,7 +425,7 @@ Polar Express iteration adds 4.19 ms, of which 3.04 ms is its products and
 
 | Decision | Rule | Reason |
 |---|---|---|
-| D2 | Keep `kernels::Gemm`, on every device and in every build | The seam already reaches a tuned batched plan, and the measured hand GEMM reached 0.68 to 0.72 of the cuBLAS rate (kernels.md Part 1) |
+| D2 | Keep `kernels::Gemm`, on every device and in every build | The seam already reaches a tuned batched plan, and the measured hand GEMM reached 0.68 to 0.72 of the cuBLAS rate ([the seam and its tiers](kernels.md#the-seam-and-its-four-tiers)) |
 | D3 | Keep `kMuonFusedMaxElements` at 0 | The fused schedule is fp32 and loads `float4` quads, so it cannot run on the bf16 leg |
 | D4 | Remove the launch gaps with one CUDA Graph per `(group, ns_steps)` | It keeps cuBLAS and removes 0.70 ms of launch cost with no arithmetic change |
 | D5 | Merge stages inside a family, never across a whole-matrix statistic | One block size for sixteen phases costs 6 to 10 percent |

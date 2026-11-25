@@ -1,10 +1,10 @@
 # Attention
 
 Attention has two forward paths and two backward paths. The forward is the
-Hopper tile of [The Hopper path](#the-hopper-path) where the GPU and the shape
+Hopper tile of [the Hopper path](#the-hopper-path) where the GPU and the shape
 take it. Every other forward shape takes the batched cuBLAS decomposition,
 which is also the baseline every measurement of the tile compares against. The
-backward is the flash family's two kernels of [The flash
+backward is the flash family's two kernels of [the flash
 kernel](#the-flash-kernel) where the family covers the shape, and the batched
 decomposition otherwise.
 
@@ -85,7 +85,7 @@ The decision was **option B first, then option A behind a measurement gate**.
 Option B removes code and needs no new kernel: a non-fp32 build sends the
 windowed forward to the cuBLAS path, which already exists and already runs at
 the bf16 rate. Option C stays in the fp32 build, where the promoted tile wins.
-Option A is [The bf16 tensor-core tile](#the-bf16-tensor-core-tile), and its
+Option A is [the bf16 tensor-core tile](#the-bf16-tensor-core-tile), and its
 gate passed.
 
 ### The fp8 operands
@@ -117,12 +117,12 @@ score scale, because the exponential changes the range.
 
 ## The bf16 tensor-core tile
 
-**This part is a record.** The tile left the tree when the tile of [The Hopper path](#the-hopper-path) was
-promoted. That tile replaces it on every shape it covered, and a shape the
-tile refuses is cheaper batched. The code, its target, and its device case are
-gone. The reasoning and the measurements stay, because [The flash
-kernel](#the-flash-kernel) and [The Hopper path](#the-hopper-path) both argue
-against them.
+**This tile is a record.** The tile left the tree when the tile of [the Hopper
+path](#the-hopper-path) was promoted. That tile replaces it on every shape it
+covered, and a shape the tile refuses is cheaper batched. The code, its
+target, and its device case are gone. The reasoning and the measurements stay,
+because [the flash kernel](#the-flash-kernel) and [the Hopper
+path](#the-hopper-path) both argue against them.
 
 The bf16 tile runs the windowed forward on a GPU with
 tensor cores, and the dense cuBLAS forward keeps every other shape.
@@ -145,10 +145,10 @@ into time.
 
 Two further wins follow. The dense forward asks `CachedBuffer(0, 3 * matrix)`
 for its score, its probability, and its gradient scratch, which at this shape
-is 4.50 GiB in bf16. The tile asks for none, and [hosts.md](hosts.md) Part 1
-records a bf16 margin of about 1 GiB at batch 16, so the removal is a
-batch-size win as well as a time win. Second, the tile reads the model layout,
-so three transposes leave the path.
+is 4.50 GiB in bf16. The tile asks for none, and [the H100 node run
+book](hosts.md#the-h100-node-run-book) records a bf16 margin of about 1 GiB at
+batch 16, so the removal is a batch-size win as well as a time win. Second,
+the tile reads the model layout, so three transposes leave the path.
 
 ### Precision: H100 already runs bf16
 
@@ -156,8 +156,8 @@ so three transposes leave the path.
 |---|---|
 | `.bazelrc` `build:hopper` | `sm_90`, `precision=bf16`, `backend=cuda` |
 | `tools/modal/app.py`, the `H100` leg | GPU `H100`, architecture `sm_90`, precision `bf16` |
-| [precision.md](precision.md) section 4 | Ampere and newer compute in bf16 |
-| [hosts.md](hosts.md) Part 1 | the H100 node runs the demo chain at bf16 |
+| [precision.md](precision.md) [Policy per target](precision.md#policy-per-target) | Ampere and newer compute in bf16 |
+| the H100 node in [hosts.md](hosts.md) | the node runs the demo chain at bf16 |
 
 The tile adds no precision work. It adds one consumer of the bf16 build, and
 two rules keep that honest:
@@ -299,7 +299,7 @@ a device with tensor cores, the window, and head width 128. Both keep
 host-only, so `attention_test.cc` includes it and checks the same conditions
 without a GPU.
 
-`AttentionForward` selects the tile of [The Hopper path](#the-hopper-path),
+`AttentionForward` selects the tile of [the Hopper path](#the-hopper-path),
 then the fp32 tile, then cuBLAS. The seam keeps its two entries, and
 `include/nanochat/kernels.h` stays byte for byte.
 
@@ -353,16 +353,16 @@ head-major twin does not pay, and the dense twin is marginally faster.
 
 ## The flash kernel
 
-**The forward of this part is a record; the backward ships.** The family's
+**The forward of this family is a record; the backward ships.** The family's
 forward left the tree with the Hopper tile's promotion, for the same reason as
-Part 6's tile. The two backward kernels stay, because the tile of Part 8 is
+The bf16 tile's tile. The two backward kernels stay, because the tile of the Hopper path is
 forward only, and `FusedAttentionFlashCovers` now gates them and nothing else.
 
-Part 6 fuses the windowed forward. The tree still spends at least 52
+The bf16 tile fuses the windowed forward. The tree still spends at least 52
 milliseconds of attention in one step of the production shape. Two causes
 remain. The bf16 tile covers neither the backward nor the head-major query that
 the fused `qk_prep` writes, and the tile reaches 22.7 TFLOP/s, which is 2.3
-percent of the peak. This part designs one family for both passes, in the
+percent of the peak. The flash kernel designs one family for both passes, in the
 layouts that the model already holds.
 
 ### The measured defect
@@ -400,16 +400,16 @@ is the 220 transpose launches.
 |---|---|---|
 | F1 | One family for both passes | The softmax passes and the transposes serve only the cuBLAS decomposition |
 | F2 | Accept the head-major query, and keep the stream layout for k, v, out, dk and dv | The fused `qk_prep` already writes the query head-major, and one head's query rows are contiguous in that layout |
-| F3 | `mma.sync` m16n8k16 with fp32 accumulators, not `wmma` | The `wmma` fragment layout hides the row of a score element, which forces the fp32 scratch tile of Part 6, section 4.4, and 22.7 TFLOP/s |
+| F3 | `mma.sync` m16n8k16 with fp32 accumulators, not `wmma` | The `wmma` fragment layout hides the row of a score element, which forces the fp32 scratch tile of the bf16 tile, section 4.4, and 22.7 TFLOP/s |
 | F4 | Keep the probability operand in registers between the two products | Two adjacent 16 by 8 accumulators are the 16 by 16 A operand of the value product, so the scratch round trip leaves |
 | F5 | Two backward kernels, and no atomics | dQ is written once per query row, and dK with dV once per key row, so two runs agree bit for bit |
 | F6 | Recompute the score and the probability from the saved statistics | Two extra products per pair, against the score and probability matrices that the banded loop reads and writes |
-| F7 | Scores, statistics and accumulators in fp32; the probability operand in the compute type | The invariants of Part 5, section 4 do not move |
+| F7 | Scores, statistics and accumulators in fp32; the probability operand in the compute type | The invariants of the tensor-core decision, section 4 do not move |
 | F8 | No seam change before phase F3 | `AttentionParams` already carries the scale, the window, `kv_len`, `stats_row_stride` and `q_head_major` |
 
 ### The forward tile
 
-#### Schedule in the flash kernel
+#### The flash-kernel schedule
 
 | Item | Value | Reason |
 |---|---|---|
@@ -420,7 +420,7 @@ is the 220 transpose launches.
 | Blocks per streaming multiprocessor | 1 | 120 KiB of shared memory, and about 120 registers per thread |
 | Key and value stages | 2 | The copy of the next tile overlaps the arithmetic of the current one |
 
-#### Shared memory in the flash kernel
+#### The flash-kernel shared memory
 
 The row stride is the head width plus eight elements, which is 272 bytes and a
 multiple of sixteen.
@@ -448,7 +448,7 @@ operands and an fp32 accumulator. Each warp owns 16 query rows and the whole
 The score accumulator of a warp is a 16 by 64 tile in eight `m16n8` fragments.
 A row of that tile spans four lanes of a quad, so the row maximum, the row sum
 and the rescale factor need a shuffle over four lanes and no shared memory.
-That is the whole difference against Part 6, section 4.4: the tile reads and
+That is the whole difference against the bf16 tile, section 4.4: the tile reads and
 writes the row of a score in registers, so the fp32 scratch tile of 16,384
 bytes leaves the kernel.
 
@@ -467,9 +467,9 @@ padding of eight elements in a staged row is the only layout requirement: it
 keeps every segment aligned to sixteen bytes, and it puts the eight rows of one
 matrix on distinct banks, so no swizzle is needed.
 
-#### The key tile loop in the flash kernel
+#### The flash-kernel key tile loop
 
-The loop is the one of Part 6, [The key tile loop](#the-key-tile-loop), with three changes.
+The loop is the one of the bf16 tile, [the key tile loop](#the-key-tile-loop), with three changes.
 
 1. **Layout.** The query tile reads `[batch, heads, seq, dim]` when
    `q_head_major` is set, and `[batch, seq, heads, dim]` otherwise. One index
@@ -489,7 +489,7 @@ production shape, which is 1.25 for a window of 512.
 The fp8 build keeps the bf16 probability operand of a bf16 build, because the
 family rounds `P` in registers to the compute type and the compute type of an
 fp8 build is bf16. The scores stay fp32 and the accumulator stays fp32. The
-per-row E4M3 scale of Part 5, section 3 is not landed, and it is a later change
+per-row E4M3 scale of the tensor-core decision, section 3 is not landed, and it is a later change
 to the one packing step.
 
 ### The backward
@@ -522,7 +522,7 @@ output, so one element-wise pass states the dot and the query kernel walks its
 key tiles once; `NANOCHAT_ATTENTION_BWD=rowdot` takes that form, and
 `attention_bench --twin` times both in one run. It reads 1.17 times the two-pass
 backward at `d8_s512` and 1.21 times at `b4_s2048_h8_win512`. Section 9.6 of
-Part 8 states why that is measured and not promoted.
+The Hopper path states why that is measured and not promoted.
 
 #### The key and value kernel
 
@@ -587,7 +587,7 @@ which is 0.94 GiB of scratch at this shape, and the 9.93 ms of transposes. The
 two passes of section 4.1 are half of that extra work, and the seam change they
 wait on is the first thing phase F3 should retire.
 
-### Dispatch in the flash kernel
+### The flash-kernel dispatch
 
 One predicate replaces the two of `attention_dispatch.h` for a bf16 build.
 
@@ -599,7 +599,7 @@ bool FusedAttentionFlashCovers(const AttentionParams& p, bool tensor_cores) {
 }
 ```
 
-Three conditions change against Part 6, section 5.
+Three conditions change against the bf16 tile, section 5.
 
 1. The head-major query is accepted, because F2 reads it.
 2. A full-causal layer is accepted, because F1 keeps the window in the mask.
@@ -634,7 +634,7 @@ profile through `tools/modal/app.py::measure_stage`, at the protocol of
 [performance.md](performance.md) [Baselines](performance.md#baselines), and the row lands in
 `docs/baselines.json`.
 
-### Results in the flash kernel
+### The flash-kernel results
 
 One run of one binary: NVIDIA H100 80GB HBM3, `sm_90`, bf16, through the two
 GPU jobs `attention_check` and `attention_bench`. Every measured row is in the
@@ -652,7 +652,7 @@ alone.
 
 **Both rate gates missed.** The production row is `b4_s2048_h8_win512`.
 
-| Row | Family | The Part 6 path | Ratio | Gate | Verdict |
+| Row | Family | The the bf16 tile path | Ratio | Gate | Verdict |
 |---|---:|---:|---:|---:|---|
 | Forward, production | 47.3 TFLOP/s | 22.7 TFLOP/s | 2.08 | 200 | miss |
 | Backward, production | 27.3 TFLOP/s | 31.0 TFLOP/s | 0.88 | 150 | miss |
@@ -719,7 +719,7 @@ The reference is the Ampere path of flash-attention (`csrc/flash_attn/src`):
 The family takes three things from it.
 
 1. **The operand load.** `ldmatrix.x4` and `ldmatrix.x4.trans` replace the
-   scalar loaders of [The microkernel](#the-microkernel), which issued two to four loads and a merge
+   scalar loaders of [the microkernel](#the-microkernel), which issued two to four loads and a merge
    per fragment.
 2. **The base-two exponential.** The softmax scale carries `log2(e)`, so one
    fused multiply-add and one `exp2` serve each score. The mask writes the
@@ -735,7 +735,7 @@ Four differences against the reference remain, and each is a separate change.
 |---|---|---|
 | Warps and query rows | Four warps, 32 query rows each, at head width 128 | It needs two fragment sets per warp in all three kernels, and the reference measures 8 warps as 28 percent slower |
 | Key tile at head width 64 | 128 keys | It doubles the score registers, and the reference pairs it with four warps |
-| The row dot product | One element-wise kernel computes `sum(dO * O)` before the backward, so the query kernel runs one pass | The pass and the one-pass kernel have landed behind `NANOCHAT_ATTENTION_BWD`, and the row reads 1.17 to 1.21 times the two-pass form; [Give the backward the same tile](#give-the-backward-the-same-tile) of Part 8 states the gate it misses |
+| The row dot product | One element-wise kernel computes `sum(dO * O)` before the backward, so the query kernel runs one pass | The pass and the one-pass kernel have landed behind `NANOCHAT_ATTENTION_BWD`, and the row reads 1.17 to 1.21 times the two-pass form; [give the backward the same tile](#give-the-backward-the-same-tile) of the Hopper path states the gate it misses |
 | The output epilogue | Staged in shared memory, written in 16-byte stores | Small; the epilogue is one write per row |
 
 The shared tile keeps two barriers per key tile, which is the reference's
@@ -759,7 +759,7 @@ The numeric gate and the rate rows were measured on the H100 leg of
 | `attention_bwd:b4_s2048_h8_win512` | 1.10463 | 0.88387 | 1.25x | 34.1 | 3.4 percent |
 
 The rate is the necessary work over the time, so it understates the work the
-family issues. The tile quantum of [The key tile loop](#the-key-tile-loop) puts the production forward at
+family issues. The tile quantum of [the key tile loop](#the-key-tile-loop) puts the production forward at
 1.25 times that count, which is 89.7 TFLOP/s and 9.1 percent of the peak, and
 the backward issues nine products a pair where the accounting counts eight, so
 its issued rate is 47.8 TFLOP/s and 4.8 percent.
@@ -768,11 +768,11 @@ Both rate gates of section 6 still miss: the production forward reads 71.9
 TFLOP/s against the 200 of phase F1, and the backward 34.1 against the 150 of
 phase F2. The two remaining structural differences of the table above are the
 next candidates, and the products of the query kernel are the larger of them:
-its second pass is two of the nine. Part 8 answers both: the warpgroup path
+its second pass is two of the nine. The Hopper path answers both: the warpgroup path
 replaces the warp geometry, and its decision H6 adds the preprocess kernel that
 removes the second pass.
 
-**The flush exponential, measured on this path.** Part 8 states why `exp2f` is
+**The flush exponential, measured on this path.** The Hopper path states why `exp2f` is
 4 instructions here and why `ex2.approx.ftz.f32` states the same probability in
 1. The helper is `cuda_kernels::FastExp2`, and all four sites of this family call
 it: the forward probability, the rescale factor, and the probability of each
@@ -801,20 +801,21 @@ the test prints. The two revisions therefore agree where the test can see.
 
 ## The Hopper path
 
-This part is a plan with its gates. Part 7's family stays as the Ampere path,
-and it stays as the fallback for every shape and GPU this part does not reach.
+The Hopper path is a plan with its gates. The flash family stays as the Ampere path,
+and it stays as the fallback for every shape and GPU this path does not reach.
 
 ### The measured reason
 
-The ceiling probe of [kernels.md](kernels.md) Part 3 runs
+The ceiling probe of [the GEMM section](kernels.md#the-gemm-the-warpgroup-body-and-cublas)
+runs
 `wgmma.mma_async.m64n128k16` from a resident shared-memory tile on the H100 leg
 and reads 972.1 TFLOP/s on 264 blocks, which is 98.3 percent of the 989
-TFLOP/s that `backends/cuda/caps.json` declares. The warp-level tile of Part 7
+TFLOP/s that `backends/cuda/caps.json` declares. The warp-level tile of the flash kernel
 reads 89.7 TFLOP/s on the issued work of the production shape. No warp-level
 `mma.sync` kernel reaches the declared rate on this GPU, so the gap is the
 instruction and the schedule around it, not the arithmetic and not the library.
 
-### The decisions in the Hopper path
+### The decisions of the Hopper path
 
 | Decision | Choice |
 |---|---|
@@ -824,7 +825,7 @@ instruction and the schedule around it, not the arithmetic and not the library.
 | H4. Overlap | Two consumer warpgroups interleave, so one runs the softmax of a key tile while the other issues the score product of the next tile |
 | H5. The pair | A cluster of two CTAs. One multicast copy fills the key and value stage of both, and each CTA owns an adjacent 128-row query tile. The pair therefore reads half the key and value bytes of two independent blocks |
 | H6. The row dot | A preprocess kernel writes `sum(dO * O)` per row, as the reference does, so the query-gradient kernel keeps one pass and issues seven products a pair instead of nine. Section 4 states the seam change it needs |
-| H7. Coverage | The `mma.sync` family of Part 7 stays for a GPU below `sm_90` and as the fallback of section 7. The host reference that Part 7 section 7 measures against stays the one oracle for both paths |
+| H7. Coverage | The `mma.sync` family of the flash kernel stays for a GPU below `sm_90` and as the fallback of section 7. The host reference that the flash kernel's device test measures against stays the one oracle for both paths |
 
 ### The geometry
 
@@ -859,10 +860,10 @@ forward output, the device reference in
 seam.
 
 Acceptance is what lets phase H5 use one pass. The refusal would have left the
-two-pass query kernel of Part 7 section 4.1, which costs two of the nine products
+two-pass query kernel of the flash kernel section 4.1, which costs two of the nine products
 a pair, and the phase gate of section 6 states which one it measures.
 
-### The forward tile in the Hopper path
+### The Hopper forward tile
 
 One key tile, in order:
 
@@ -870,7 +871,7 @@ One key tile, in order:
 the stage that tile `t - 1` released, and arrives on that stage's barrier.
 2. The consumer waits the barrier of stage `t`, then issues the score product
 from the resident query tile and the staged key tile.
-3. It waits the product, applies the mask of Part 7 [The key tile loop](#the-key-tile-loop), computes the
+3. It waits the product, applies the mask of the flash kernel [the key tile loop](#the-key-tile-loop), computes the
 running maximum in base two, and writes the probability operand to registers.
 4. It issues the value product with that operand, rescales the output
 accumulator, and updates the row sum. The row reductions stay in the warpgroup:
@@ -962,22 +963,22 @@ The consequence is checked and not only argued. All 8,192 slots of a 64 by 128
 score tile have one accumulator slot and one register slot, no slot is repeated
 on either side, and the two name the same lane for every one of them. So the one
 cost of the probability operand is the bf16 rounding and the register move, and
-the shared round trip of Part 6, section 4.4 stays gone.
+the shared round trip of the bf16 tile, section 4.4 stays gone.
 
-### Phases and gates in the Hopper path
+### The Hopper phases and gates
 
 | Phase | Change | Gate |
 |---|---|---|
 | H1 | The prototype of the tile in `dev/kernels/`, as the probe of section 1 is: a resident query tile, copies of key and value, and the products with no softmax | The prototype reads 500 TFLOP/s or more with two query tiles per staged key tile, and the copy-only row states the bytes a second the copies sustain. **Measured: passed** at 755.4 TFLOP/s and 6.03 TB/s, from a binary that is not in the tree; the committed probe measures the same rows by sixteen-byte stores, at 295.4 TFLOP/s and 2.36 TB/s, and the Tensor Memory Accelerator path of H2b is what restores the recorded rate. The shared-ring rows below take the committed source to 643.1 TFLOP/s, at six query tiles behind one staged key tile |
-| H2 | The forward tile of Part 7's arithmetic: mask, base-two softmax, both products, one consumer warpgroup, staged by a 16-byte copy into the interleaved form | The family test passes at the bf16 tolerance of [testing.md](testing.md) on every case of Part 7 section 7; the forward row of `attention_benchmark` reads 200 TFLOP/s or more |
+| H2 | The forward tile of the flash kernel's arithmetic: mask, base-two softmax, both products, one consumer warpgroup, staged by a 16-byte copy into the interleaved form | The family test passes at the bf16 tolerance of [testing.md](testing.md) on every case of the flash kernel section 7; the forward row of `attention_benchmark` reads 200 TFLOP/s or more |
 | H2b | The copy path of decision H2 by the Tensor Memory Accelerator, which needs the 128-byte swizzle and descriptor layout type 1 rather than the interleaved form | A one-hot map and a laid-out reference pass on the staged path, and the rate matches the copy-free path within 15 percent at the intensity of two query tiles. **Partly measured, and neither half passes yet**: a rank-five map fills the interleaved form exactly, 0 bad of 8,192 words, at 1.051 TB/s, which is a thread's rate and not an engine's, because this form's innermost run is sixteen bytes; and the swizzled box that does reach the recorded 6.03 TB/s is not yet shown to be readable, since the key operand's sweep of 541 configurations lands three of six at best. The value tile is outside this gate: section 5's sweep finds no staging of it that reads, so the value ring stays a transposing pass |
 | H3 | Warp specialization and the overlap of decision H4 | The forward row reads 350 TFLOP/s or more; a trace shows the tensor pipe busy above 60 percent. **Measured: missed on the store path and met on the engine path.** The 384-thread store-path block reads 115.8 TFLOP/s, because the ring is thread work and the split takes threads from it; the same roles over an engine-fed swizzled ring read **381.0 TFLOP/s**, which clears the gate. The thirty-two checks of the store-path set pass, and the section below the H2 prototype states both numbers. No trace was run: the image holds no Nsight Compute |
 | H4 | The pair of decision H5 | The forward row reads 500 TFLOP/s or more; the key and value bytes of the pair are half of two independent blocks |
-| H5 | The query gradient with the preprocess kernel of decision H6 | The family test passes; the backward row reads 250 TFLOP/s or more. The row times both directions, so [The backward tile](#the-backward-tile) states the reading this takes |
+| H5 | The query gradient with the preprocess kernel of decision H6 | The family test passes; the backward row reads 250 TFLOP/s or more. The row times both directions, so [the backward tile](#the-backward-tile) states the reading this takes |
 | H6 | The key and value gradient | The family test passes; the backward row reads 300 TFLOP/s or more; no atomics and no softmax backward launch. Section 10 is the plan of both phases |
 | H7 | The dispatch, the stand-in, the documentation, and the baselines entry | `tools/nanochat lint`, the CPU tests, the family test on the GPU, and a baselines entry under a new name |
 
-A phase is reported and not promoted when it misses its gate, as in Part 7
+A phase is reported and not promoted when it misses its gate, as in the flash kernel
 section 6.
 
 **The tile has landed, and the comparison promotes it.**
@@ -1010,7 +1011,7 @@ The absolute gate of the phase, 200 TFLOP/s on the forward row, is unmet by both
 paths. Section 9.9 states why the absolute figure is the wrong question at this
 shape: a block of two key tiles states a floor and not a rate.
 
-The family forward and the bf16 tile of Parts 6 and 7 left the tree at this point.
+The family forward and the bf16 tile of the bf16 tile and the flash kernel left the tree at this point.
 The rows below are the measurement that removed them, and the current report
 states the tile beside the cuBLAS baseline in one document
 (`attention_bench --paths tile,cublas`).
@@ -1565,11 +1566,11 @@ consumer path spills 88 bytes a thread. The 256-thread block holds 224 and spill
 56. Neither spill shows in a rate, because no row of this set is bound by its
 consumers, and `setmaxnreg` is what lets the wider block launch at all.
 
-### Dispatch in the Hopper path
+### The Hopper dispatch
 
 Decisions H4 and H5 add a cluster of two to the predicate, so that one
 multicast copy fills the key and value stage of both blocks. No such path has
-landed: [Batch the grouped-query heads into one block](#batch-the-grouped-query-heads-into-one-block) is its plan, and the dispatch must keep the single-CTA path
+landed: [batch the grouped-query heads into one block](#batch-the-grouped-query-heads-into-one-block) is its plan, and the dispatch must keep the single-CTA path
 because a cluster can refuse to form.
 
 The path that has landed carries three conditions of its own.
@@ -1584,7 +1585,7 @@ question of this section stays with decisions H5 and H4.
 The two backward predicates stay one: a shape that the forward takes, the
 backward takes. That is why section 8 keeps the statistics layout unchanged.
 
-### Risks in the Hopper path
+### The Hopper risks
 
 - **The instruction is architecture conditional.** The file compiles at
   `sm_90a` only, so the default `//...` build and the emulation engine never
@@ -1637,7 +1638,7 @@ size, so the tile cannot reach the probe's rate.
 
 **State.** The shipped forward reads 71.9 TFLOP/s and the shipped backward 34.1,
 from the entry `attention_flash_ldmatrix` of [baselines.json](baselines.json).
-The probe rows of this part read 395.6 on the engine path and 978.9 from a
+The probe rows of the Hopper path read 395.6 on the engine path and 978.9 from a
 resident tile. So the GPU does not lose the arithmetic of this family at the
 instruction. It loses it in the path that stages the operands, and in the
 backward, which has no warpgroup tile.
@@ -1772,20 +1773,20 @@ tighter protocol of 50 iterations and 5 rounds:
 | `gqa_b2_t512_h8_kv2` | 0.3568 | 0.3281 | 1.087 | 6.0 | 6.6 |
 | `b4_s2048_h8_win512` | 0.8425 | 0.6955 | 1.211 | 35.8 | 43.3 |
 
-The device gate passes with both forms on every case of Part 7 section 7, and
+The device gate passes with both forms on every case of the flash kernel section 7, and
 the row-dot errors sit beside the two-pass ones: 0.0020 against 0.0015 on the
 query gradient of `window-d128-fwd-bwd`, and 0.0074 on the value gradient of both.
 
 **Why it is measured and not promoted.** `kRowDotPromoted` stays false for two
 reasons. The phase gate reads 250 TFLOP/s and this row reads 43.3, so the gain of
-the pass does not reach the gate on its own: the warpgroup tile of [The engine-fed warp-specialized tile](#the-engine-fed-warp-specialized-tile) is
+the pass does not reach the gate on its own: the warpgroup tile of [the engine-fed warp-specialized tile](#the-engine-fed-warp-specialized-tile) is
 the rest of the phase, and the pass is the part of it that does not depend on the
 tile. And the identity sums the same quantity in another order, from a two-byte
 forward output, so promotion owes the two strict rows a run:
 `//backends/cuda/kernels:sequence_oracle_gpu_test` at 1e-4 and
 `//tests:oracle_test` at 1e-3, neither of which the switch reaches today.
 
-**Gain.** The largest absolute step-time item, once the forward of [The engine-fed warp-specialized tile](#the-engine-fed-warp-specialized-tile)
+**Gain.** The largest absolute step-time item, once the forward of [the engine-fed warp-specialized tile](#the-engine-fed-warp-specialized-tile)
 lands.
 
 **Measure.** The backward row of `attention_benchmark`, against 150 TFLOP/s.
@@ -1854,12 +1855,12 @@ apart, which is what section 9 asked of a later session.
 
 ## The backward tile
 
-Phases H5 and H6 replace the two warp-level backward kernels of Part 7 with two
+Phases H5 and H6 replace the two warp-level backward kernels of the flash kernel with two
 warpgroup kernels, so that the backward stops costing eight times the forward.
 This section is the plan of that work: what each kernel owns, the geometry the
 register file allows, the products, the numerics, the steps, and the rows that
 bound each risk. Nothing of it has landed except the two prerequisites, the seam
-change of section 4 and the row-dot pass of [Give the backward the same tile](#give-the-backward-the-same-tile).
+change of section 4 and the row-dot pass of [give the backward the same tile](#give-the-backward-the-same-tile).
 
 ### What the plan is judged by
 
@@ -1871,7 +1872,7 @@ Section 6 states both gates on one row, and the benchmark times both kernels:
 | H6 | the family test passes; the backward row reads 300 TFLOP/s | As written |
 
 Two things about a rate gate of this family need stating before the work starts.
-First, [The floor of a block](#the-floor-of-a-block) bounds every tile of this file: on a production shape a block
+First, [the floor of a block](#the-floor-of-a-block) bounds every tile of this file: on a production shape a block
 owns two to sixteen key tiles, and the best tile in the tree reads 152.1 TFLOP/s
 on the sixteen-tile ladder row, against the 200 that section 6 asks of the
 forward. So a gate of 250 on the combined row may be out of reach at a production
@@ -1888,7 +1889,7 @@ One kernel per direction, so no element is written twice and no atomic is needed
 | the query gradient | 3 | One query block. Writes `dq` once, in the layout the caller's query uses |
 | the key and value gradient | 4 | One key block of one key-value head. Writes `dk` and `dv` once, and folds the query heads that read that key-value head into the same registers |
 
-The family issues nine products a pair, of which the row-dot form of [Give the backward the same tile](#give-the-backward-the-same-tile)
+The family issues nine products a pair, of which the row-dot form of [give the backward the same tile](#give-the-backward-the-same-tile)
 removes two. These two kernels issue seven, in the accounting that states eight.
 
 ### The products, and the symmetry that makes them readable
@@ -1897,7 +1898,7 @@ The key and value kernel **computes the score transposed**. Its rows are keys an
 its columns are queries, so the probability and the score gradient leave its
 accumulators in the orientation the two gradient products need. The consequence
 is that the whole backward needs no transposed operand, and the transposed
-read the dead ends of [Measured dead ends](#measured-dead-ends) refuse never happens.
+read the dead ends of [measured dead ends](#measured-dead-ends) refuse never happens.
 
 | Kernel | Product | A operand | B operand | Wrapper |
 |---|---|---|---|---|
@@ -1946,7 +1947,7 @@ until the register file allows two score accumulators of that width.
 
 ### The row dot, the statistics, and the mask
 
-The row dot comes from the pass of [Give the backward the same tile](#give-the-backward-the-same-tile), `dO . O` a query row, written
+The row dot comes from the pass of [give the backward the same tile](#give-the-backward-the-same-tile), `dO . O` a query row, written
 once before either kernel. The query kernel reads it a query row at a time. The
 key and value kernel reads it a query **column** at a time, because its rows are
 keys, so it stages three arrays of 64 floats for each query chunk: the row dot,
@@ -1976,15 +1977,15 @@ So the device test compares against `seqref::AttentionBackward` at 3e-2, and the
 two strict rows of 1e-4 and 1e-3 stay out of reach of this path until a decision
 moves them. **Decision B1.** The tile either carries the row dot and those two
 rows are re-measured against it, or the tile recomputes the dot in a first pass
-and pays the two products of [Give the backward the same tile](#give-the-backward-the-same-tile) back.
+and pays the two products of [give the backward the same tile](#give-the-backward-the-same-tile) back.
 
 ### The steps
 
 | Step | Change | Gate |
 |---|---|---|
-| B3 | The row-dot pass in its own device source, `attention_row_dot.cu` with one launcher and one scratch accessor. **Landed with the pass of [Give the backward the same tile](#give-the-backward-the-same-tile)**: the pass was written in its own source, so no second copy was ever made | Every existing gate stays green, which `attention_check` confirms on the GPU |
-| B4 | The prototype in `dev/kernels/`: the seven products of [The products, and the symmetry that makes them readable](#the-products-and-the-symmetry-that-makes-them-readable) as probe rows, over a staged key tile and a staged transposed value tile | The product-only geometry reads 500 TFLOP/s or more, which is what section 6 asked of the H1 prototype |
-| B5 | `attention_hopper_backward.cu` with the query-gradient kernel, its predicate and stand-in, the device test, and the benchmark rows | The family test passes at 3e-2 on every case of Part 7 section 7; the query row is measured and reported |
+| B3 | The row-dot pass in its own device source, `attention_row_dot.cu` with one launcher and one scratch accessor. **Landed with the pass of [give the backward the same tile](#give-the-backward-the-same-tile)**: the pass was written in its own source, so no second copy was ever made | Every existing gate stays green, which `attention_check` confirms on the GPU |
+| B4 | The prototype in `dev/kernels/`: the seven products of [the products, and the symmetry that makes them readable](#the-products-and-the-symmetry-that-makes-them-readable) as probe rows, over a staged key tile and a staged transposed value tile | The product-only geometry reads 500 TFLOP/s or more, which is what section 6 asked of the H1 prototype |
+| B5 | `attention_hopper_backward.cu` with the query-gradient kernel, its predicate and stand-in, the device test, and the benchmark rows | The family test passes at 3e-2 on every case of the flash kernel section 7; the query row is measured and reported |
 | B6 | The key and value kernel in the same source, on the transposed-score formulation | The family test passes; the combined backward row is measured and reported |
 | B7 | The dispatch default, this section, and the baselines entry | `tools/nanochat lint`, the CPU suite, the emulation gate, the GPU test, and `attention_bench` on the GPU |
 
@@ -1998,7 +1999,7 @@ one.
 |---|---|---|
 | Register pressure in the key and value kernel | 208 of 256 registers of tile at one consumer | A 32-query chunk puts it at 168, at the cost of a narrower score product |
 | The transposed value ring | The forward's own pass, 2.9 microseconds a tile | Two stages of 64-key tiles, or the output gradient as a register operand |
-| The floor of a block | 102.7 to 152.1 TFLOP/s on the ladder rows of [The floor of a block](#the-floor-of-a-block) | Report and do not promote, as H2 and H3 did |
+| The floor of a block | 102.7 to 152.1 TFLOP/s on the ladder rows of [the floor of a block](#the-floor-of-a-block) | Report and do not promote, as H2 and H3 did |
 | Query traffic under grouped-query attention | Four query heads share one key head at the production shape | Measure the intensity before the fold: the staged query bytes grow by the group size |
 | The row-dot identity | 0.0020 against 0.0015 at 3e-2 | Recompute the dot in a first pass |
 
@@ -2012,5 +2013,5 @@ promoted, and the family keeps the backward.
 - [performance-model.md](performance-model.md) — the bound that judges a tile.
 - [precision.md](precision.md) — the fp32 and bf16 policy.
 - [precision.md](precision.md) — the fp8 operand rules.
-- [hosts.md](hosts.md) Part 1 — the memory margin and the node plan.
+- [hosts.md](hosts.md#the-h100-node-run-book) — the memory margin and the node plan.
 - [emulation-engine.md](emulation-engine.md) — the emulation engine limits.

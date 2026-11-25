@@ -516,7 +516,7 @@ A measured phase is a device attribution, and it costs a queue drain. The
 harness therefore drains at a phase boundary only on a step that logs
 (`log_every`), so a run pays for the split once per `log_every` steps and
 never on the steps between. The record of a logged step is exact. kernels.md
-Part 2, [vectorized row kernels](kernels.md#vectorized-row-kernels) holds the
+[the vectorized row kernels](kernels.md#vectorized-row-kernels) holds the
 arithmetic and [the rate backlog](kernels.md#the-rate-backlog) holds the
 change.
 
@@ -536,7 +536,8 @@ join when they agree on every token they both state, so a bound that also
 names the layer count still meets a measured row that does not.
 
 One model row can cover several kernels, so a `norms_and_pointwise`
-measurement joins nothing (performance.md section 3).
+measurement joins nothing (performance.md [The debugging
+interface](performance.md#the-debugging-interface)).
 
 `tools/nanochat attain --bench FILE --roofline FILE` performs the join. It is
 the only place the two reports meet, and [the attainment
@@ -717,13 +718,14 @@ An aggregate row of the counter table is read from the sum of its member
 families, because one kernel is not the aggregate. The record states the
 summed time and its fraction of the bound. When the sum cannot show that it
 covers the bound, the record states the member that is missing or the
-shortfall instead of a fraction (performance.md section 3).
+shortfall instead of a fraction (performance.md [The debugging
+interface](performance.md#the-debugging-interface)).
 
 The record for the depth-24 shape:
 
 | Date | Revision | Device | Build | Precision | Configuration | Bound | Measured | Fraction | Validated on | Gap cause |
 |---|---|---|---|---|---|---|---|---|---|---|
-| — | reference `a825e63` | 8 x H100 | fp8 | fp8 | d24, batch 16, grad-accum 4, 5.84e9 tokens | 57 min | 99 min | 0.57 | reference PyTorch run | The reference run, not this tree (docs/hosts.md Part 1) |
+| — | reference `a825e63` | 8 x H100 | fp8 | fp8 | d24, batch 16, grad-accum 4, 5.84e9 tokens | 57 min | 99 min | 0.57 | reference PyTorch run | The reference run, not this tree ([the H100 node run book](hosts.md#the-h100-node-run-book)) |
 | — | this tree | 8 x H100 | fp8 | fp8 | d24, batch 16, grad-accum 4, 5.84e9 tokens | 56 min | pending | — | pending | The bound includes the row kernels and the two optimizer rows, from `tools/nanochat roofline --muon-ns-steps 5` |
 
 The record at the reference throughput shape of [the reference throughput
@@ -765,7 +767,8 @@ multiply, which is the optimistic end of the first cause, the model rate would
 be 48 percent. The measured rate is 23.66 percent, so about half of the step
 is still outside every row of the counter table. The trace places that half:
 it is the passes of the fourth cause, and not the host path of the third.
-Section 10.1 states the split.
+[The split at the throughput shape](#the-split-at-the-throughput-shape) states
+the split.
 
 ### The split at the throughput shape
 

@@ -66,9 +66,9 @@ model.
 
 ```text
 models/<name>/
-  spec.json                       the architecture description (see [The model description](#the-model-description))
+  spec.json                       the architecture description (see [the model description](#the-model-description))
   fixtures/                       numeric fixtures for this model
-  tolerances.json                 per-fixture tolerances (see [The conformance matrix](#the-conformance-matrix))
+  tolerances.json                 per-fixture tolerances (see [the conformance matrix](#the-conformance-matrix))
   block_kinds/                    optional; a block kind only this model needs
   BUILD.bazel                     exports the package label
 ```

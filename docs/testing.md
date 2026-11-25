@@ -95,7 +95,8 @@ the committed fp32 fixtures. The numeric trace covers fp32 only
 test](#the-numerics-integration-test), [reference
 configuration](#reference-configuration)). The simulated device reports the
 bf16 capability of its profile through `Caps::supports_bf16`
-([precision.md](precision.md) section 6).
+([precision.md](precision.md) [The bf16 compute
+path](precision.md#the-bf16-compute-path)).
 
 The native collective's host transport bounds its wait with a deadline and
 returns `kTimeout`. A rank that never issues the all-reduce is therefore
@@ -112,7 +113,8 @@ per-neighbor selection, including a mixed group.
 two GPUs. On a host without NVLink peer access the T1 test exercises the
 host-staged fallback. See
 [distributed.md](distributed.md) [Native collectives over NVLink and
-RDMA](distributed.md#native-collectives-over-nvlink-and-rdma), section 13.
+RDMA](distributed.md#native-collectives-over-nvlink-and-rdma), [The two-GPU
+Kaggle session](distributed.md#the-two-gpu-kaggle-session).
 
 The suite targets carry the `sim` tag. They are CPU-only and fast, so they
 stay in the default `tools/nanochat test` loop; the tag exists so a merge gate
@@ -458,8 +460,9 @@ cc_test(
 ## Correctness gates: the emulation tier and the Hopper startup check
 
 
-This part states the correctness gates for the emulation tier and the Hopper
-check. Parts 1 to 7 are in [emulation-engine.md](emulation-engine.md).
+This section states the correctness gates for the emulation tier and the
+Hopper check. The rest of the gate set is in
+[emulation-engine.md](emulation-engine.md).
 
 This document answers three questions:
 
@@ -512,7 +515,7 @@ tensor-core layout.
 
 ### Extend the tier
 
-This part follows phases P0 to P6 of
+This section follows phases P0 to P6 of
 emulation-engine.md. Each subsection names the
 deliverable and the gate.
 
@@ -560,7 +563,7 @@ independent direct scan, saturation, the infinity, the NaN, and the sign bit.
 
 Gate: the test passes. It passes today.
 
-#### The fp8 graph in the CPU backend
+#### The fp8 graph of the CPU backend
 
 Add the storage tags and the scaled GEMM seam
 (precision.md sections 3 and 5). Implement
@@ -616,8 +619,9 @@ uses the shared rounding header.
 Map `extern __shared__`. This mapping unblocks the value gate and the fused
 attention forward. Map `mma` to a scalar loop for one narrow case only. Record
 in attention.md [The bf16 tensor-core
-tile](attention.md#the-bf16-tensor-core-tile), section 6, that the tile still
-needs hardware.
+tile](attention.md#the-bf16-tensor-core-tile), [The bf16 tensor-core
+tile](attention.md#the-bf16-tensor-core-tile), that the tile still needs
+hardware.
 
 The tree holds it except the `mma` scalar loop. `cuda_fp8.h` maps the
 conversion intrinsics to `nanochat/fp8.h`. `cuda_emu.h` carries a per-block
@@ -631,13 +635,13 @@ CPU reference. It also asserts that the dynamic shared path ran.
 
 The `mma` scalar loop for fp8 stays open: that instruction needs hardware
 (attention.md [The bf16 tensor-core
-tile](attention.md#the-bf16-tensor-core-tile), section 6). `mma.h` itself is
-mapped, and `//tools/cuda_sim/emu:gemm_wgmma_emu_test` is the leg that uses
-it: it runs the bf16 warpgroup body of `backends/cuda/gemm/` through the block
-runtime over the three operand forms, both stores, a k tail, and a ragged
-column panel. It sits in its own target because the body is bf16 by
-construction and this test is fp32, and `tools/nanochat test --suite sim_gemm`
-runs it.
+tile](attention.md#the-bf16-tensor-core-tile), [The bf16 tensor-core
+tile](attention.md#the-bf16-tensor-core-tile)). `mma.h` itself is mapped, and
+`//tools/cuda_sim/emu:gemm_wgmma_emu_test` is the leg that uses it: it runs
+the bf16 warpgroup body of `backends/cuda/gemm/` through the block runtime
+over the three operand forms, both stores, a k tail, and a ragged column
+panel. It sits in its own target because the body is bf16 by construction and
+this test is fp32, and `tools/nanochat test --suite sim_gemm` runs it.
 
 Gate: the emulated cast, the value gate, and the attention forward match the
 CPU reference. All three hold today.
@@ -655,7 +659,7 @@ oracle and the training parity. The floating-point fp8 bound is
 [emulation-engine.md](emulation-engine.md#the-numeric-trace), applied by the
 fp8 parity tests, and not by this gate.
 
-The tie rule of testing.md [The numerics integration
+The tie rule of testing.md [the numerics integration
 test](#the-numerics-integration-test), [trace inputs](#trace-inputs) guards
 the fp32 leg. A bf16 or fp8 build has ties at the bf16 resolution. The test
 prints the margin and does not fail on it for a bf16 or fp8 build. The greedy

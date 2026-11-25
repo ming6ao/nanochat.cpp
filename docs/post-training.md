@@ -158,7 +158,7 @@ during the run. It uses best-fit packing for pretraining. The bridge owns the
 SFT renderer, the mixture, and the mask. The C++ packed-row loader owns the
 padding and the batching ([distributed.md](distributed.md) [Native collectives
 over NVLink and RDMA](distributed.md#native-collectives-over-nvlink-and-rdma),
-section 4). `DataLoader` does not know about chat data.
+[SFT](#sft)). `DataLoader` does not know about chat data.
 
 ### Loop
 
@@ -278,7 +278,7 @@ second landed with B3: the load path and the save path are separate arguments.
 
 - **A warm start carries the optimizer state** (design decision D11). The
   weights, the AdamW first and second moments, and the Muon buffers travel
-  together, as section 7 describes, and the driver reads the recipe from the
+  together, as [checkpoints and optimizer state](#checkpoints-and-optimizer-state) describes, and the driver reads the recipe from the
   checkpoint it loads. Clearing the moments would change the stage for every
   caller to simplify one test, and it would hide the one thing a warm start is
   for.
@@ -289,7 +289,7 @@ second landed with B3: the load path and the save path are separate arguments.
   because a save path must never become a load path: it made an RL stage
   overwrite the checkpoint it warm started from (blocker B3 of
   `docs/post-training.md`). A stage therefore needs both arguments whenever it
-  starts from its parent, and the chain of `docs/post-training.md` [Reinforcement learning in a notebook](#reinforcement-learning-in-a-notebook), section 9
+  starts from its parent, and the chain of `docs/post-training.md` [Reinforcement learning in a notebook](#reinforcement-learning-in-a-notebook), [invariants and non-goals](#invariants-and-non-goals)
   always passes them.
 
 A graded reward and the per-row seed mix of B4 are what make the advantage
@@ -406,10 +406,11 @@ three-stage chain of [the chain: one job file, three
 stages](#the-chain-one-job-file-three-stages) exist. The multi-prompt C ABI
 binding and the tool-forcing driver are not implemented.
 
-This part shows how to run reinforcement learning (RL) in a notebook. Section
-5 of this page and `docs/distributed.md` [The training seam between Python and
-C++](distributed.md#the-training-seam-between-python-and-c), section 6 hold
-the same design from the other side. [the chain: one job file, three
+This section shows how to run reinforcement learning (RL) in a notebook.
+Section 5 of this page and `docs/distributed.md` [The training seam between
+Python and C++](distributed.md#the-training-seam-between-python-and-c),
+[Training loop integration](distributed.md#training-loop-integration) hold the
+same design from the other side. [the chain: one job file, three
 stages](#the-chain-one-job-file-three-stages) gives the one-job chain that
 runs this call last, after base training and SFT.
 
@@ -822,7 +823,7 @@ two rows cannot form. An evaluator that is asked for two rows reports no bytes
 and returns infinity, which is why the module passes `batch=1` by hand: the
 default of `api.evaluate` is 8. A tenfold larger corpus would allow more
 batches, and that corpus needs a producer, which is a separate work item
-(post-training.md [The scale-up of that chain](#the-scale-up-of-that-chain),
+(post-training.md [the scale-up of that chain](#the-scale-up-of-that-chain),
 [the three hosts](#the-three-hosts)).
 
 The reward is a class with a `reward` method, which `_normalize_task` accepts,
@@ -877,8 +878,9 @@ NANOCHAT_CPP_BACKEND=cpu tools/nanochat train -- \
 One `train` scope, at 6 GB and 800 % CPU, covers all four stages. B5 keeps the
 stage children inside that scope: the entry point already skips its own scope
 under a sentinel, so a facade runs its child directly instead of re-entering
-the entry point, and nothing asks for a second profile (section 3, B5). The
-eval stage starts no child at all, so the scope covers whatever it reads.
+the entry point, and nothing asks for a second profile ([The chat data
+model](#the-chat-data-model), B5). The eval stage starts no child at all, so
+the scope covers whatever it reads.
 
 For the local GPU, run the same command with `NANOCHAT_CPP_BACKEND=cuda` under
 `tools/nanochat gpu --profile t1-gpu -- ...`. `tools/nanochat doctor` reports
@@ -1065,7 +1067,7 @@ A5 and A6 fail today. A4 passes today for the wrong reason. A3 and the argv
 that `nc.sft.run` builds are what prove the chain.
 
 A10 to A13 are the eval stage's gate, and they land with the stage
-(post-training.md [The scale-up of that chain](#the-scale-up-of-that-chain),
+(post-training.md [the scale-up of that chain](#the-scale-up-of-that-chain),
 [parity](#parity)). A10 reads the two bits-per-byte numbers and the sampled
 text out of the eval record, so an evaluator that reports no bytes, or a batch
 that cannot form, is a failure and not a quiet infinity. A11 compares the
@@ -1100,7 +1102,7 @@ Two targets, one source:
 A1 to A13 are the gate of one chain on one host. The two Modal legs need three
 more, and they live in `tools/modal/app.py` beside the comparison, not in the
 pipeline test: the entry point reads two reports and judges them
-(post-training.md [The scale-up of that chain](#the-scale-up-of-that-chain),
+(post-training.md [the scale-up of that chain](#the-scale-up-of-that-chain),
 [orchestration and the sandbox](#orchestration-and-the-sandbox)).
 
 | Gate | Claim | Check |
@@ -1126,7 +1128,7 @@ reader from reading either as a pass.
 ## The scale-up of that chain
 
 
-### Decisions in the scale-up of that chain
+### The scale-up decisions
 
 | # | Decision |
 |---|---|
@@ -1265,7 +1267,8 @@ producer is a separate work item, because the image installs the `hub` extra
 and not the `hfdata` extra that holds `pyarrow` (`python/pyproject.toml`).
 
 Chat accuracy stays out of this plan. `ChatEvaluator` reads Hub datasets
-(eval.md section 5), and no stage of this chain reads the Hub.
+(eval.md [Chat evaluation](eval.md#chat-evaluation)), and no stage of this
+chain reads the Hub.
 
 ### The Modal legs: T4 first, then H100 at bf16
 

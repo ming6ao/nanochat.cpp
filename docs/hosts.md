@@ -417,9 +417,10 @@ Start it only after the single-GPU path is fast.
 The chain runs on three hosts, and each one contributes what its runtime
 fixes. The stages, the per-host procedure, the gates, and the host block of a
 run's report are in [post-training.md](post-training.md) [One chain on three
-hosts](post-training.md#one-chain-on-three-hosts), section 6. The setup of the
-Kaggle host is [kaggle](#kaggle) above, and the H100 node is [the H100 node
-run book](#the-h100-node-run-book).
+hosts](post-training.md#one-chain-on-three-hosts), [Generation for
+rollouts](post-training.md#generation-for-rollouts). The setup of the Kaggle
+host is [kaggle](#kaggle) above, and the H100 node is [the H100 node run
+book](#the-h100-node-run-book).
 
 ## The H100 node run book
 

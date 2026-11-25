@@ -24,7 +24,8 @@ tools/nanochat train -- ./bazel-bin/src/nanochat_cli train \
 
 The checkpoint format is in [checkpoint-format.md](checkpoint-format.md).
 Known divergences from the reference are in [parity.md](parity.md). The chat
-template stays in the bridge ([post-training.md](post-training.md) section 9).
+template stays in the bridge ([post-training.md](post-training.md) [Invariants
+and non-goals](post-training.md#invariants-and-non-goals)).
 
 ## Scope
 

@@ -220,7 +220,8 @@ breaking change a caller of `nc.rl.run` must act on:
 remains optional for a caller that owns no shape. A stage that warm starts and
 saves must pass both arguments, which is what `nanochat_cpp.pipeline` does at
 every stage ([post-training.md](post-training.md) [Reinforcement learning in a
-notebook](post-training.md#reinforcement-learning-in-a-notebook), section 9).
+notebook](post-training.md#reinforcement-learning-in-a-notebook), [Invariants
+and non-goals](post-training.md#invariants-and-non-goals)).
 
 Both facades resolve their child with `_build.stage_binary`, in the order of
 [kaggle delivery](#kaggle-delivery), so a tree checkout, a runfiles tree, and
@@ -265,7 +266,7 @@ torch, so it stays in `plan.py`.
 Add one struct and one function to `include/nanochat/capi.h`:
 
 ```c
-// Model-derived planning inputs (docs/python.md [The C surface](#the-c-surface)). `total` counts
+// Model-derived planning inputs (docs/python.md [the C surface](#the-c-surface)). `total` counts
 // every allocated parameter, including the token and value embeddings.
 // `transformer_matrices` and `lm_head` mirror the reference
 // GPT.num_scaling_params().
@@ -422,14 +423,15 @@ and `ParamView.grad` are `TensorView` objects that read and write Python
 floats through the C surface, and `ParamView.grad` is `None` for a parameter
 without a gradient buffer. `Model.dtype` and `TensorView.dtype` report the
 build compute type: `bf16` or `fp32` for a value, and always `fp32` for a
-gradient ([precision.md](precision.md) section 5). A `bf16` value view decodes
-and encodes bfloat16 at the boundary, so a caller never sees a two-byte
-element.
+gradient ([precision.md](precision.md) [The storage
+rule](precision.md#the-storage-rule)). A `bf16` value view decodes and encodes
+bfloat16 at the boundary, so a caller never sees a two-byte element.
 
 `Model.bits_per_byte`-style comparisons against a committed reference fixture
 are fp32 gates. A bf16 build cannot reproduce an fp32 golden, so the fixture
 comparison is skipped in a bf16 build and the leg is recorded in the test
-output (precision.md section 6).
+output (precision.md [The bf16 compute
+path](precision.md#the-bf16-compute-path)).
 
 ## Chat evaluation
 
@@ -688,7 +690,7 @@ Steps 1 to 4 add the replacement. Steps 6 and 7 remove the old surface.
 | `python/tests/sft_test.py` | `sft.run` pins its argv, including `api.model_flags(config)`, with a fake toolchain. |
 | `python/tests/rl_test.py` | The RL worker argv and the message protocol, including `warm_start` as the load path. |
 | `python/tests/build_test.py` | `_build.stage_binary` over a fake tree, and the one `build_stages` command line. |
-| `python/tests/pipeline_test.py` | The base, SFT, and RL chain over the `demo` profile: assertions A1 to A9 of `docs/post-training.md` [One chain on three hosts](post-training.md#one-chain-on-three-hosts), section 7. |
+| `python/tests/pipeline_test.py` | The base, SFT, and RL chain over the `demo` profile: assertions A1 to A9 of `docs/post-training.md` [One chain on three hosts](post-training.md#one-chain-on-three-hosts), [Checkpoints and optimizer state](post-training.md#checkpoints-and-optimizer-state). |
 | `python/tests/toolchain_test.py` | The argv for every command, against a fake entry script. |
 | `python/tests/api_test.py` | The tokenizer handle guard, the two doors, and the closed-tokenizer error. |
 | `python/tests/core_test.py` | Unchanged. |
@@ -762,17 +764,17 @@ one exception: it runs for hours and blocks on human input, so it sets
 
 The controller never generates text. It selects an action.
 
-**The control loop.** One iteration is one step through `IDLE`, `PLAN`, `REASON`,
-`ACT`, `OBSERVE`, `VERIFY`, `REFLECT`, and then one of `STUCK`, `ESCALATE`,
-`WAIT_HUMAN`, `TRAIN`, `DEPLOY`, `DONE`, or `FAILED`. `ACT` runs the action
-under the sandbox, `WAIT_HUMAN` blocks durably so that a restart resumes the
-goal, and `TRAIN` unloads the reason model first. The controller enforces a
-budget of tokens, teacher calls, GPU seconds, and wall clock at each
-transition, and a spent budget parks the goal.
+**The control loop.** One iteration is one step through `IDLE`, `PLAN`,
+`REASON`, `ACT`, `OBSERVE`, `VERIFY`, `REFLECT`, and then one of `STUCK`,
+`ESCALATE`, `WAIT_HUMAN`, `TRAIN`, `DEPLOY`, `DONE`, or `FAILED`. `ACT` runs
+the action under the sandbox, `WAIT_HUMAN` blocks durably so that a restart
+resumes the goal, and `TRAIN` unloads the reason model first. The controller
+enforces a budget of tokens, teacher calls, GPU seconds, and wall clock at
+each transition, and a spent budget parks the goal.
 
-**The components.** The controller selects the state, enforces the budget, calls
-the safety gate, and writes one trajectory record per transition. The goal
-manager persists each goal with its budget and status. The policy has two
+**The components.** The controller selects the state, enforces the budget,
+calls the safety gate, and writes one trajectory record per transition. The
+goal manager persists each goal with its budget and status. The policy has two
 backends: `NanochatPolicy` loads a checkpoint through `api.py` on the local
 GPU, and `TeacherPolicy` calls one configurable remote model. Either returns a
 shell action, a code patch, a question, or a stop, and the executor runs it
@@ -804,16 +806,16 @@ answers, which has the highest value, and a negative set for a later
 preference method. A checkpoint version carries `version`, `parent`,
 `revision`, `dataset` (the training-set hash), `metrics`, and `hub_path`.
 
-**The teacher exit.** Each intervention is a labeled example, and each training
-round distills the teacher into the checkpoint. The loop drops the online
-teacher when a checkpoint stays within 5 percent of the teacher pass rate over
-20 consecutive held-out tasks with no escalation. The teacher returns only for
-a new task type.
+**The teacher exit.** Each intervention is a labeled example, and each
+training round distills the teacher into the checkpoint. The loop drops the
+online teacher when a checkpoint stays within 5 percent of the teacher pass
+rate over 20 consecutive held-out tasks with no escalation. The teacher
+returns only for a new task type.
 
-**GPU tenure.** There is one GPU, so the work is serial. Reasoning and training
-both hold it, an evaluation holds it briefly, and a teacher call uses only the
-network. The reason model and the training job therefore cannot share the GPU,
-so the unload step is mandatory.
+**GPU tenure.** There is one GPU, so the work is serial. Reasoning and
+training both hold it, an evaluation holds it briefly, and a teacher call uses
+only the network. The reason model and the training job therefore cannot share
+the GPU, so the unload step is mandatory.
 
 | Failure | Response |
 |---|---|
@@ -831,10 +833,10 @@ calls, one GPU hour, and six hours of wall clock by default. One action writes
 one immutable audit record. A stop file is checked at every transition, and
 `SIGINT` stops a blocked controller.
 
-**The layout.** One package `python/nanochat_cpp/evolve/` holds the modules named
-above, plus one tool, `tools/evolve`. The state lives outside the tree under
-`~/.cache/nanochat_cpp/evolve/`, and one goal is active at a time. The system
-adds no C++ kernel and no public C function; it reuses `toolchain.py`,
+**The layout.** One package `python/nanochat_cpp/evolve/` holds the modules
+named above, plus one tool, `tools/evolve`. The state lives outside the tree
+under `~/.cache/nanochat_cpp/evolve/`, and one goal is active at a time. The
+system adds no C++ kernel and no public C function; it reuses `toolchain.py`,
 `api.py`, `chat.py`, `sft.py`, `sft_data.py`, `rl.py`, `tasks.py`,
 `checkpoint.py`, the C ABI in `include/nanochat/capi.h`, the `tools/nanochat`
 entry point, and `notebooks/pi_agent.py`, which is the precedent for the

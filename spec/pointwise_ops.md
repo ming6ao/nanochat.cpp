@@ -111,8 +111,8 @@ how an enum loses its meaning.
 
 ### `kRowScale`: the row width, and why a code and not an entry point
 
-**What `row_width` means.** `row_width` is the number of elements in one row of
-the dense operand, so for the flat element index `i`:
+**What `row_width` means.** `row_width` is the number of elements in one row
+of the dense operand, so for the flat element index `i`:
 
 - the row is `r = i / row_width`,
 - the column is `c = i % row_width`,

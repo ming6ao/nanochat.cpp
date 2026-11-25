@@ -266,10 +266,11 @@ and a rollback. Three limits hold in every record.
 This tree fetches two archives: the ZSTD source that the native parquet reader
 compresses with, and the Abseil source that the host layer calls. It also
 fetched the NVIDIA CUTLASS headers for the Hopper GEMM mainloop, and that arm
-left the tree in this revision (`docs/kernels.md` Part 3 states the removal).
-The fetch, the `MODULE.bazel` repository rule, and the `@cutlass` dependency
-are gone. A device pass therefore compiles no vendor header, and the heaviest
-device object is the hand warpgroup body at nineteen seconds.
+left the tree in this revision (`docs/kernels.md` [The GEMM: the warpgroup
+body and cuBLAS](kernels.md#the-gemm-the-warpgroup-body-and-cublas) states the
+removal). The fetch, the `MODULE.bazel` repository rule, and the `@cutlass`
+dependency are gone. A device pass therefore compiles no vendor header, and
+the heaviest device object is the hand warpgroup body at nineteen seconds.
 
 A Hopper target still names its own architecture. The rule that compiles a
 CUDA target takes an architecture list, and that value replaces the
@@ -295,7 +296,8 @@ The design makes the field part of the backend answer. A declaration says what
 the silicon can do. A backend says how it serves the call.
 
 The emulation engine is a third implementation of the seam, and
-[emulation-engine.md](emulation-engine.md) [The three backends](emulation-engine.md#the-three-backends) states it as the `emu`
+[emulation-engine.md](emulation-engine.md) [The three
+backends](emulation-engine.md#the-three-backends) states it as the `emu`
 backend. Its section 3.1 marks what the tree does not hold yet.
 
 ### Precision
@@ -500,8 +502,8 @@ the commands below name targets that no longer exist. The record stays because
 the lesson is about one compiler process per body, and it is the reason the
 memory guard of `docs/sandbox.md` holds the values it holds.
 
-**Command.** `tools/nanochat build --jobs=1 //dev/cutlass/...`, three times, then
-`tools/nanochat build --jobs=1 //dev/cutlass:cutlass_probe`.
+**Command.** `tools/nanochat build --jobs=1 //dev/cutlass/...`, three times,
+then `tools/nanochat build --jobs=1 //dev/cutlass:cutlass_probe`.
 
 **Observed.** The one source `dev/cutlass/cutlass_probe.cu` held thirteen
 Hopper mainloop instantiations. The first run went beside the rest of the
@@ -520,35 +522,35 @@ processor. The scope read `memory.high` 3 GiB, `memory.max` 4 GiB, and
 stall. No run finished, and the guard is the memory of the host, not the
 flags: the same work at full processor time is minutes.
 
-**Cause.** Two sizes were wrong. One Hopper kernel body needs 3.0 GiB resident,
-the same at `-O0`, `-O1`, and `-O2`, so `-O1` never helped: the cost is
-template instantiation and PTX generation. The twelve bodies also sat in one
-translation unit, so one action held about nine minutes of work. The `build`
-profile allowed 3 GiB high, which is less than one body beside the Bazel
-server. The scope has no swap, so the compiler made no progress and did not
-fail either.
+**Cause.** Two sizes were wrong. One Hopper kernel body needs 3.0 GiB
+resident, the same at `-O0`, `-O1`, and `-O2`, so `-O1` never helped: the cost
+is template instantiation and PTX generation. The twelve bodies also sat in
+one translation unit, so one action held about nine minutes of work. The
+`build` profile allowed 3 GiB high, which is less than one body beside the
+Bazel server. The scope has no swap, so the compiler made no progress and did
+not fail either.
 
-**Fixed.** `dev/cutlass` compiles one entry per action, so one process holds one
-body (`dev/cutlass/README.md` section 7). The `build` profile carries 4 GiB
-high and 5 GiB max, which holds one body beside the server and stays under the
-6 GiB aggregate (`docs/sandbox.md`, `## Profiles`).
+**Fixed.** `dev/cutlass` compiles one entry per action, so one process holds
+one body (`dev/cutlass/README.md` section 7). The `build` profile carries 4
+GiB high and 5 GiB max, which holds one body beside the server and stays under
+the 6 GiB aggregate (`docs/sandbox.md`, `## Profiles`).
 
-**Verified.** Each compile runs at 97 percent of a processor. A cold build takes
-603 s at `--jobs=1`, from fourteen actions at about 43 s each, and a repeat build
-is one cached action. Two actions at once held 3.8 GiB and ran at 30 percent
-of a processor each, so the probe's targets are `manual`. A `//...` wildcard
-skips the probe, and its label builds it on purpose. The report and the object
-are unchanged, and `cuobjdump -sass -arch sm_90a` still counts 12 kernels and
-the instruction mix of `dev/cutlass/README.md` section 2.
+**Verified.** Each compile runs at 97 percent of a processor. A cold build
+takes 603 s at `--jobs=1`, from fourteen actions at about 43 s each, and a
+repeat build is one cached action. Two actions at once held 3.8 GiB and ran at
+30 percent of a processor each, so the probe's targets are `manual`. A `//...`
+wildcard skips the probe, and its label builds it on purpose. The report and
+the object are unchanged, and `cuobjdump -sass -arch sm_90a` still counts 12
+kernels and the instruction mix of `dev/cutlass/README.md` section 2.
 
 ### 2026-11-12 — a stalled build is not a slow build
 
-**Command.** `tools/nanochat build --jobs=4` over two device targets, beside two
-editor processes.
+**Command.** `tools/nanochat build --jobs=4` over two device targets, beside
+two editor processes.
 
-**Observed.** The two compiles held 3.5 GiB and the editors held 1.0 GiB, so the
-host of 7.8 GiB had 233 MiB free. One compiler process used 29.7 seconds of
-processor time in 1122 seconds of wall clock, with no error and no
+**Observed.** The two compiles held 3.5 GiB and the editors held 1.0 GiB, so
+the host of 7.8 GiB had 233 MiB free. One compiler process used 29.7 seconds
+of processor time in 1122 seconds of wall clock, with no error and no
 out-of-memory kill. A restart with one action took the memory pressure from 84
 percent to 3 percent and raised the available memory from 1.7 GiB to 5.2 GiB.
 A high stall share beside a low processor time means that the build waits on

@@ -91,8 +91,8 @@ entry point with modes, or two entry points?
 - Option 3 is the state the tree is in and it is what the tier exists to end: a
   device without the fused family cannot run the graph at all (§7.4).
 
-**Consequences.** `RowReduce` is the highest-risk line in the tier, because one
-descriptor serves three call sites with different combine ops and offsets;
+**Consequences.** `RowReduce` is the highest-risk line in the tier, because
+one descriptor serves three call sites with different combine ops and offsets;
 D-006 is the test that decides whether the descriptor's fields suffice.
 `SpanReduce` is the lower-risk line and no test decides it because nothing in
 the tree is ambiguous about a ragged list.
@@ -134,9 +134,9 @@ op code, or a materialized operand?
 - The backward is a per-row reduction (`da[r] = sum_c dy[r,c] * b[r,c]`), so it
   reuses the primitive D-001 added instead of growing the tier again.
 
-**Consequences.** `row_width` joins the parameter block, which is why the block
-replaces the scalar argument list (D-003). The two call sites and the full
-statement of the width's meaning are in
+**Consequences.** `row_width` joins the parameter block, which is why the
+block replaces the scalar argument list (D-003). The two call sites and the
+full statement of the width's meaning are in
 [pointwise_ops.md](pointwise_ops.md) §3.1.
 
 ---
@@ -172,7 +172,7 @@ file](#how-to-use-this-file); the bounds are its §4.
   container's problem and it is out of scope ([the nine records at a glance](#the-nine-records-at-a-glance)).
 - `exp`, `tanh`, and `rsqrt` are not bit-exact across devices, so without a
   declared bound a device's fast `expf` shifts the loss and the tolerance gate
-  blames the wrong layer (§7.7 decision 4). `docs/testing.md` Part 1, [The shared rounding header](../docs/testing.md#the-shared-rounding-header) is
+  blames the wrong layer (§7.7 decision 4). `docs/testing.md`, [The shared rounding header](../docs/testing.md#the-shared-rounding-header) is
   the precedent: share the rule, not the implementation.
 - `alpha` and `beta` already carry three meanings across five codes, and the row
   broadcast needs a width, so the scalar argument list has to become a block
@@ -180,8 +180,8 @@ file](#how-to-use-this-file); the bounds are its §4.
 - Option 3 is what the tier exists to avoid: it multiplies the entry-point count
   by the number of arithmetic legs, and every device would implement every leg.
 
-**Consequences.** The bound's *form* is left open and is D-007. The codes' names
-and the numeric values' non-contractual status are in
+**Consequences.** The bound's *form* is left open and is D-007. The codes'
+names and the numeric values' non-contractual status are in
 [pointwise_ops.md](pointwise_ops.md).
 
 ---
@@ -236,8 +236,8 @@ removed, its composition's backward must match the fused backward's trace at
 
 **Status:** Decided. **Phase:** P3.
 
-**Question.** A model declares requirements and a device declares support. Where
-do the two meet, and when?
+**Question.** A model declares requirements and a device declares support.
+Where do the two meet, and when?
 
 **Options.**
 
@@ -267,10 +267,10 @@ do the two meet, and when?
 - Option 3 cannot express "this device, this graph" and it puts a device name in
   a preprocessor condition, which Rule 1 forbids.
 
-**Consequences.** `include/nanochat/plan.h` and a pure `BuildPlan`; the rejection
-message names the missing bits and the consequence and never says "unsupported
-device"; a backend registers a fused family against a composition name and a
-capability bit, never against a graph.
+**Consequences.** `include/nanochat/plan.h` and a pure `BuildPlan`; the
+rejection message names the missing bits and the consequence and never says
+"unsupported device"; a backend registers a fused family against a composition
+name and a capability bit, never against a graph.
 
 ---
 
@@ -279,11 +279,11 @@ capability bit, never against a graph.
 **Status:** **Open.** **Phase:** P0. **Would bump:** nothing if the answer is
 "the declared fields suffice"; a second seam change if it is not.
 
-**Question.** D-001 fixed two entries. The remaining question is the per-segment
-descriptor itself: is one call carrying a combine op and an offset enough for
-all three call sites, or does a call site need a field the descriptor does not
-have — a per-segment output stride, a second operand, a mask, or a third entry
-point?
+**Question.** D-001 fixed two entries. The remaining question is the
+per-segment descriptor itself: is one call carrying a combine op and an offset
+enough for all three call sites, or does a call site need a field the
+descriptor does not have — a per-segment output stride, a second operand, a
+mask, or a third entry point?
 
 **Options.**
 
@@ -344,8 +344,8 @@ bound. In what form: units in the last place, or an absolute bound per code?
 [pointwise_ops.md](pointwise_ops.md) §4 with one bound and one envelope per
 code.
 
-**Evidence that will settle it.** The loss-curve comparison at the tolerance the
-tree already commits, `kLossRtol = 1e-5` in `tests/numerics_trace.h`:
+**Evidence that will settle it.** The loss-curve comparison at the tolerance
+the tree already commits, `kLossRtol = 1e-5` in `tests/numerics_trace.h`:
 substitute one device code's implementation for the reference one at a time
 and require the trace's `train_loss` and `train_grad_norm` records to stay
 inside per step.
@@ -369,9 +369,9 @@ operand envelope, and an envelope is a claim about the graph. The claim is
 checked: the trace asserts every operand stays inside its envelope and fails
 with the record name when it does not.
 
-**What happens with the answer.** If the comparison holds, the record closes with
-the table as written. If one substitution leaves `kLossRtol`, the answer is
-not "loosen the tolerance" (§11: a loosened tolerance turns the gate into
+**What happens with the answer.** If the comparison holds, the record closes
+with the table as written. If one substitution leaves `kLossRtol`, the answer
+is not "loosen the tolerance" (§11: a loosened tolerance turns the gate into
 self-certification) — it is either a tighter device implementation or a bound
 that says what is true, recorded here first.
 
@@ -381,8 +381,8 @@ that says what is true, recorded here first.
 
 **Status:** **Open.** **Phase:** P2.
 
-**Question.** §7.6 condition 2 exempts `Attention`, because its backward needs a
-`T x T` intermediate and it is already primitive. If a second composition
+**Question.** §7.6 condition 2 exempts `Attention`, because its backward needs
+a `T x T` intermediate and it is already primitive. If a second composition
 turns up whose backward needs the same pattern, does it become a second
 primitive?
 
@@ -394,7 +394,8 @@ primitive?
    composition.
 3. Keep the fused family for it, as an override with no composition behind it.
 
-**Working answer.** Option 1, with the rule stated as a rule and not as a list:
+**Working answer.** Option 1, with the rule stated as a rule and not as a
+list:
 
 > A composition whose backward needs a `T x T` intermediate is not a composition.
 > It is a primitive, because a `T x T` intermediate is a slot that grows with the
@@ -405,10 +406,10 @@ Option 1 is the answer to the question as asked. It does not *add* a primitive
 today: `Attention` is the only case, and it is already one. The answer is what
 will happen the first time a second case appears.
 
-**Evidence that will settle it.** Attempt every composition's backward over the
-P0 primitive set in a scratch branch and count the gaps (§7.6): a gap that is
-a `T x T` pattern is option 1's first real case; a gap that is anything else
-is D-004's missing primitive. Today the count of `T x T` gaps beyond
+**Evidence that will settle it.** Attempt every composition's backward over
+the P0 primitive set in a scratch branch and count the gaps (§7.6): a gap that
+is a `T x T` pattern is option 1's first real case; a gap that is anything
+else is D-004's missing primitive. Today the count of `T x T` gaps beyond
 `Attention` is zero, which is why no second primitive is added in this
 campaign.
 
@@ -425,9 +426,9 @@ override to match.
 
 **Status:** **Open.** **Phase:** P2.
 
-**Question.** A block kind is a named meaning ([block_kinds.md](block_kinds.md)).
-Does its implementation live in the model package that needs it, or in a
-shared package from the start?
+**Question.** A block kind is a named meaning
+([block_kinds.md](block_kinds.md)). Does its implementation live in the model
+package that needs it, or in a shared package from the start?
 
 **Options.**
 

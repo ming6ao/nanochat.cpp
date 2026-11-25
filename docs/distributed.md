@@ -19,7 +19,7 @@ tools/nanochat client --profile train --mesh 2 -- nanochat_cli train --layers 12
 
 Sections 1 to 13 cover the model, the loop, and the data. [The training seam
 between Python and C++](#the-training-seam-between-python-and-c) is the seam
-between Python and C++, [Native collectives over NVLink and
+between Python and C++, [native collectives over NVLink and
 RDMA](#native-collectives-over-nvlink-and-rdma) is the native collective, and
 [The single-client multi-device
 runtime](#the-single-client-multi-device-runtime) is the single-client
@@ -136,7 +136,7 @@ The seam also has an asynchronous form, `AllReduceSumAsync` and `Wait`. The
 host reference treats it as synchronous, so the CPU behavior does not change.
 The native ring runs the reduction on a side stream. It synchronizes at
 `Wait`, so the pack copy of the next bucket overlaps the reduction of the
-current one (section 6).
+current one ([Training loop integration](#training-loop-integration)).
 
 ## Training loop integration
 
@@ -439,11 +439,12 @@ exact resume.
 
 The host reference uses two processes on the CPU backend. This test needs no
 GPU. The ring schedule runs on the CPU with the memory transport. The T1 and
-T2 gates run on Kaggle, because the WSL2 host has one GPU (section 13).
+T2 gates run on Kaggle, because the WSL2 host has one GPU ([The two-GPU Kaggle
+session](#the-two-gpu-kaggle-session)).
 
 The per-step parameter equality of a two-rank run and a one-rank run needs the
-data split of section 7. Until then, the T2 gate is the validation loss on the
-fixed validation set.
+data split of [data sharding](#data-sharding). Until then, the T2 gate is the
+validation loss on the fixed validation set.
 
 ## The two-GPU Kaggle session
 
@@ -451,7 +452,7 @@ fixed validation set.
 use the single-client multi-device runtime, so one process owns both GPUs
 ([The single-client multi-device
 runtime](#the-single-client-multi-device-runtime)). The multi-process plan is
-section 10.
+[Launch](#launch).
 
 The steps are:
 
@@ -471,9 +472,10 @@ peer-to-peer fast path waits (section 10.1).
 ## The training seam between Python and C++
 
 
-This part states the boundary between the Python surface and the C++ training
-driver. [the mesh path uses one C++ driver](#the-mesh-path-uses-one-c-driver)
-extends the boundary to the mesh training driver.
+This section states the boundary between the Python surface and the C++
+training driver. [the mesh path uses one C++
+driver](#the-mesh-path-uses-one-c-driver) extends the boundary to the mesh
+training driver.
 
 `post-training.md` stays the design of record for the post-training
 features. This document is the authority for the Python and C++ boundary. It
@@ -747,7 +749,7 @@ The C interface carries data only. No callback from C++ into Python exists, as
   mode ([hosts.md](hosts.md)).
 - A preference-optimization method such as DPO.
 - A native chat template in the C++ model layer. The model stays
-  tokenizer-agnostic (post-training.md section 9).
+  tokenizer-agnostic (post-training.md [Invariants and non-goals](post-training.md#invariants-and-non-goals)).
 - A callback from C++ into Python. The C interface carries data only. The
   reinforcement-learning worker uses a message protocol instead.
 - Autograd. The graph stays fixed (model.md
@@ -822,7 +824,7 @@ transport to reach 8 ranks on one H100 node.
   fast path.
 - RDMA is the second transport. It serves a peer that NVLink cannot reach, or a
   future second node. One schedule runs on both transports.
-- The node has at least one RDMA adapter with GPUDirect RDMA. Section 11 records
+- The node has at least one RDMA adapter with GPUDirect RDMA. [Determinism and resume](#determinism-and-resume) records
   how to confirm this.
 - The reduction operand is single precision. The collective does not use fp16.
 
@@ -1137,8 +1139,9 @@ so the adapter enforces one.
 The collective reduces single precision only. `ComputeType` is `float`. The
 fp16 dtype branch is gone from the collective ([precision.md](precision.md)).
 
-precision.md section 6 defines the policy. Stage 1 removed fp16
-from the tree, so every reduction is fp32. The collective needs fp32 only.
+precision.md [The bf16 compute path](precision.md#the-bf16-compute-path)
+defines the policy. Stage 1 removed fp16 from the tree, so every reduction is
+fp32. The collective needs fp32 only.
 
 A rank group reduces in fp32 on every configuration, because the policy keeps
 the persistent state single precision (precision.md). The device
@@ -1228,7 +1231,7 @@ this page, python.md,
 [build.md](build.md#layers-and-the-one-seam), and
 [model-bringup.md](model-bringup.md).
 
-### Purpose in the single-client multi-device runtime
+### Purpose of the runtime
 
 This document gives a design for one client program that controls every local
 accelerator. The client sees all devices as one system. The user starts one
@@ -1243,7 +1246,7 @@ The design keeps two properties:
 The reference model is JAX on one host. The API shape follows
 `jax.devices()`, `Mesh`, `NamedSharding`, and `PartitionSpec`.
 
-### Scope in the single-client multi-device runtime
+### Scope of the runtime
 
 In scope:
 
@@ -1369,7 +1372,7 @@ supports a small placement set.
 The runtime rejects any other placement at construction time. The error names
 the supported set. Parameter sharding is tensor parallel. [scope in the
 single-client multi-device
-runtime](#scope-in-the-single-client-multi-device-runtime) puts that work out
+runtime](#scope-of-the-runtime) puts that work out
 of scope.
 
 #### The program
@@ -1532,7 +1535,8 @@ reuse it. The host path is correct first.
 8. The controller collects the per-device losses and returns the global mean.
 
 The global batch stays constant on any device count. Only the work per device
-changes. This matches `docs/distributed.md` section 3.
+changes. This matches `docs/distributed.md` [The reference and the
+mean](#the-reference-and-the-mean).
 
 #### The training driver owns the loop
 
@@ -1672,10 +1676,10 @@ records this decision.
   one-device run on the fixed set.
 
 [tests in the single-client multi-device
-runtime](#tests-in-the-single-client-multi-device-runtime) pins these
+runtime](#tests-of-the-runtime) pins these
 properties.
 
-### Tests in the single-client multi-device runtime
+### Tests of the runtime
 
 | Tier | Test | Gate |
 |---|---|---|
@@ -1704,7 +1708,7 @@ rank-N mesh is rejected at construction time.
 
 Reasons:
 
-- Tensor parallel and pipeline parallel stay out of scope ([scope in the single-client multi-device runtime](#scope-in-the-single-client-multi-device-runtime)).
+- Tensor parallel and pipeline parallel stay out of scope ([scope in the single-client multi-device runtime](#scope-of-the-runtime)).
 - The kernel seam has no device argument, so a second axis has no executor.
 - The current collective reduces one gradient group along one axis.
 
@@ -1764,7 +1768,7 @@ keeps the data choice, the tokenizer path, the MFU inputs, and the display.
 
 Reasons:
 
-- `docs/distributed.md` [Native collectives over NVLink and RDMA](#native-collectives-over-nvlink-and-rdma), [scope in the single-client multi-device runtime](#scope-in-the-single-client-multi-device-runtime) already fixes the split. C++ owns mechanism.
+- `docs/distributed.md` [Native collectives over NVLink and RDMA](#native-collectives-over-nvlink-and-rdma), [scope in the single-client multi-device runtime](#scope-of-the-runtime) already fixes the split. C++ owns mechanism.
   Python owns policy and data. [the in-process collective](#the-in-process-collective) of that document states the invariant.
 - `notebooks/mesh_train.py` rebuilds the harness layer. It repeats the step
   loop, the MFU, the log format, and the summary.

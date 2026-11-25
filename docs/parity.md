@@ -105,7 +105,8 @@ floor of `include/nanochat/pointwise_class.h` ends a run whose narrowest
 pointwise pass moves less than one launch of traffic, and this trace is pinned
 to the shape of the fixture, so a device run would need a new golden.
 `docs/testing.md` [The numerics integration
-test](testing.md#the-numerics-integration-test), [Commands and wall-clock budget](testing.md#commands-and-wall-clock-budget) states it.
+test](testing.md#the-numerics-integration-test), [Commands and wall-clock
+budget](testing.md#commands-and-wall-clock-budget) states it.
 
 The fixture holds the exact class only: configuration, inputs, token ids,
 masks, greedy identifiers, argmax, and valid-target counts. It carries one
@@ -183,8 +184,8 @@ sampled paths are:
 - The `ChatEvaluator` generative tasks (GSM8K, HumanEval): the configured
   temperature, top-k, and sample count.
 
-**Impact:** the sampled text differs from the reference, so GSM8K and HumanEval
-pass rates and sample outputs are not run-for-run comparable. The
+**Impact:** the sampled text differs from the reference, so GSM8K and
+HumanEval pass rates and sample outputs are not run-for-run comparable. The
 deterministic metrics (bpb, CORE, categorical chat) stay unaffected.
 
 The sampled stream is derived per row, per prompt, and per step:
@@ -224,8 +225,8 @@ samples its own python blocks. The bridge reads the reward from the final
 reference. The reference supplies exact arithmetic results. The MVP relies on
 the arithmetic of the model.
 
-**Evidence:** none yet. The RL parity fixture (`post-training.md` [rollout](post-training.md#rollout))
-is the gate.
+**Evidence:** none yet. The RL parity fixture (`post-training.md`
+[rollout](post-training.md#rollout)) is the gate.
 
 **Fix direction:** the streaming `chat_engine` protocol in `post-training.md`
 [data and shape](#data-and-shape). The bridge receives one token column at a
@@ -233,8 +234,8 @@ time, decodes python blocks, and sends the forced tokens back.
 
 ### P2 — File-driven RL step
 
-**Status:** `open`. The reference `scripts/chat_rl.py` generates a rollout with
-the current weights, computes the reward, and steps the optimizer in one
+**Status:** `open`. The reference `scripts/chat_rl.py` generates a rollout
+with the current weights, computes the reward, and steps the optimizer in one
 process. The nanochat.cpp correctness gate is the file-driven `rl_step`
 subcommand, which consumes a fixture. The run reads a recorded rollout and a
 recorded advantage, so the rollout lags the optimizer by one step. The
@@ -246,35 +247,36 @@ produced the rollout is one step behind the policy that takes the update.
 **Evidence:** the RL parity fixture is the gate (`post-training.md` section
 12). It is not in the tree yet.
 
-**Fix direction:** the persistent worker in `post-training.md` [orchestration and the sandbox](post-training.md#orchestration-and-the-sandbox). The
-worker holds the model and the optimizer and exchanges rollout and advantage
-messages with the bridge over pipes.
+**Fix direction:** the persistent worker in `post-training.md` [orchestration
+and the sandbox](post-training.md#orchestration-and-the-sandbox). The worker
+holds the model and the optimizer and exchanges rollout and advantage messages
+with the bridge over pipes.
 
 ### T3 — Stream decode of an incomplete UTF-8 sequence
 
-**Status:** `open`. `tiktoken` decodes each token by itself. A token that holds
-a partial UTF-8 sequence becomes one replacement character, U+FFFD, and the
-next token cannot repair it. nanochat.cpp's `Tokenizer::Decode` copies that
-behavior exactly, so a per-token consumer is bit-identical.
+**Status:** `open`. `tiktoken` decodes each token by itself. A token that
+holds a partial UTF-8 sequence becomes one replacement character, U+FFFD, and
+the next token cannot repair it. nanochat.cpp's `Tokenizer::Decode` copies
+that behavior exactly, so a per-token consumer is bit-identical.
 
 The generation path uses `TokenStreamDecoder` instead. `Push` holds an
 incomplete UTF-8 suffix until the next token completes it. `Flush` emits the
 held bytes with replacement at the end of a row. The 32768 vocabulary has 74
 merges with this property, for example the two bytes `\xe2\x80`.
 
-**Impact:** the streamed text of a sampled row can differ from the reference text
-when a row ends in the middle of a UTF-8 sequence. The deterministic metrics
-are unaffected: bits-per-byte tokenizes the bytes, and CORE and categorical
-chat scoring use token ids and logits. The sampled text is not a committed
-metric, the same position as E1.
+**Impact:** the streamed text of a sampled row can differ from the reference
+text when a row ends in the middle of a UTF-8 sequence. The deterministic
+metrics are unaffected: bits-per-byte tokenizes the bytes, and CORE and
+categorical chat scoring use token ids and logits. The sampled text is not a
+committed metric, the same position as E1.
 
-**Evidence:** `//src/tokenizer:tokenizer_parity_test` covers both modes. It checks `Decode`
-per token against the reference and checks that `Push` repairs a split
-sequence. The generate parity fixture is greedy and token-level, so it does
-not compare decoded text.
+**Evidence:** `//src/tokenizer:tokenizer_parity_test` covers both modes. It
+checks `Decode` per token against the reference and checks that `Push` repairs
+a split sequence. The generate parity fixture is greedy and token-level, so it
+does not compare decoded text.
 
-**Fix direction:** none required. Exact stream parity would mean re-emitting the
-stray U+FFFD for every partial token. The buffer is the documented local
+**Fix direction:** none required. Exact stream parity would mean re-emitting
+the stray U+FFFD for every partial token. The buffer is the documented local
 choice (`docs/data.md` [streaming decode](data.md#streaming-decode)). A
 consumer that needs exact reference text calls `Decode` per token.
 
@@ -366,8 +368,9 @@ released base
 or SFT checkpoint. The conversion re-lays the reference weight values into the
 container without recomputing them, so the model being evaluated is the
 reference model. The only arithmetic difference is the forward-pass rounding
-already tracked in D2 and D3; see [eval.md](eval.md) §6. A converted `d8`
-checkpoint reproduces the reference bits-per-byte within the T2 tolerance.
+already tracked in D2 and D3; see [eval.md](eval.md) [Checkpoints and the
+tokenizer](eval.md#checkpoints-and-the-tokenizer). A converted `d8` checkpoint
+reproduces the reference bits-per-byte within the T2 tolerance.
 
 ### E4 — CORE and chat scoring
 
@@ -385,7 +388,8 @@ centering, and the ChatCORE mean.
 
 Only the forward arithmetic differs, in the same floating-point-order sense as
 D2 and D3; each decision is the same function of the logits. See
-[eval.md](eval.md) [CORE](eval.md#core) and [pinned settings](#pinned-settings).
+[eval.md](eval.md) [CORE](eval.md#core) and [pinned
+settings](#pinned-settings).
 
 ### P3 — SFT base checkpoint provenance
 
@@ -401,9 +405,8 @@ prerequisite.
 **Impact:** none. The SFT start is the reference start.
 
 **Evidence:** E3 and `//src:optimizer_state_test`. The SFT loop is in the tree
-(`src/sft_command.cc`, `post-training.md` section 4), and `P5` pins the warm
-start
-against the reference.
+(`src/sft_command.cc`, `post-training.md` [SFT](post-training.md#sft)), and
+`P5` pins the warm start against the reference.
 
 ### P4 — SFT data parity
 
@@ -570,8 +573,8 @@ match the fixture. The port is equivalent, not merely close.
 
 The reference saves the tokenizer as a `pickle` plus a `torch` byte-length
 tensor. nanochat.cpp defines the little-endian `NCTOKEN1` container
-([data.md](data.md) section 5). The artifact needs neither `tiktoken`
-nor `torch` to load.
+([data.md](data.md) [Artifact format](data.md#artifact-format)). The artifact
+needs neither `tiktoken` nor `torch` to load.
 
 The byte content is the same. The loader derives the token bytes from the
 ordered merge pairs. The native trainer writes the pairs in the reference rank

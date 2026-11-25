@@ -295,8 +295,8 @@ and it kills the process group on a cancel request or a timeout.
 transaction. A signal is a negative `exit_code`, the value Python returns.
 Then it reads the next queued job.
 
-**Cancel and stop.** Cancellation is a request and not a job state, so it is not
-a column.
+**Cancel and stop.** Cancellation is a request and not a job state, so it is
+not a column.
 
 - `gpuq cancel <id>` creates `<base>/logs/<id>.cancel` for a running job, or
   sets `state='cancelled'` for a queued job.
@@ -426,7 +426,7 @@ column says so.
 
 ## The targets
 
-### The local queue in the targets
+### The local queue as a target
 
 The target of sections 2 and 3. It selects the GPU from the host's pool,
 serializes every job, and records each one. It is the only target that states

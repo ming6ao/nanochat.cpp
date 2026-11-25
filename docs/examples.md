@@ -87,10 +87,11 @@ records:
 ```
 
 It is executable documentation for the metadata work: the printed block is the
-field list of [checkpoint-format.md](checkpoint-format.md) [The metadata section](checkpoint-format.md#the-metadata-section), in the
-same order, with the stage mapping of open decision O3. `TEST_TMPDIR` is set
-under `tools/nanochat test`, so the write stays inside the sandbox; the file
-is removed before exit either way.
+field list of [checkpoint-format.md](checkpoint-format.md) [The metadata
+section](checkpoint-format.md#the-metadata-section), in the same order, with
+the stage mapping of open decision O3. `TEST_TMPDIR` is set under
+`tools/nanochat test`, so the write stays inside the sandbox; the file is
+removed before exit either way.
 
 ## Design decisions
 

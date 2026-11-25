@@ -55,8 +55,8 @@ measured with the flush once before the window. A subtraction of two large
 numbers would otherwise be the measurement. Every benchmark takes that
 decision here, so one rule covers every row of the tree.
 
-**One row, one number.** `AddTiming` writes the statistic the report carries. The
-default is the minimum, which is the number a rate gate reads, and a run
+**One row, one number.** `AddTiming` writes the statistic the report carries.
+The default is the minimum, which is the number a rate gate reads, and a run
 states the median or both with `--statistic`. A row therefore costs one
 number, and a report that compares two settings is twice as short as one that
 stated the pair.
@@ -67,7 +67,7 @@ The protocol above applied to a stage: before a campaign fuses an optimizer
 stage into one kernel, it measures three things separately -- what the
 dispatch costs, what an elementwise pass costs, and what the arithmetic it
 displaces costs in a hand-written kernel. The Muon optimizer stage is the
-worked example (`docs/kernels.md` Part 1 [the GEMM: the warpgroup body and
+worked example (`docs/kernels.md` [the GEMM: the warpgroup body and
 cuBLAS](kernels.md#the-gemm-the-warpgroup-body-and-cublas) has the arithmetic
 of the bet).
 
@@ -81,8 +81,8 @@ tools/nanochat bench muon_bench -- --parts stage --sizes h100 --muon --json
 tools/nanochat bench muon_bench -- --parts stage --sizes big --muon --json
 ```
 
-**Dispatch.** Time an empty launch at one block, at the resident grid, and at a
-full batched-GEMM grid. Then time a cooperative launch of the resident grid
+**Dispatch.** Time an empty launch at one block, at the resident grid, and at
+a full batched-GEMM grid. Then time a cooperative launch of the resident grid
 and one cooperative grid barrier at two grid sizes. The conclusion from the
 removed rows is that a launch of a full batched grid costs about one order of
 magnitude more than a grid barrier. One fused iteration therefore removes
@@ -90,10 +90,10 @@ launch gaps that are a rounding error against the elementwise passes it also
 removes. That is the measurement that decided where the rest of the effort
 went.
 
-**The elementwise passes, as a share of the step.** Three existing rows give the
-share with no new kernel. `polar:<shape>:step` is the loop's fifteen batched
-GEMMs alone, `muon:<shape>:step` at `ns=0` is the rest of the optimizer phase,
-and `muon:<shape>:step` at `ns=5` is the whole step, so:
+**The elementwise passes, as a share of the step.** Three existing rows give
+the share with no new kernel. `polar:<shape>:step` is the loop's fifteen
+batched GEMMs alone, `muon:<shape>:step` at `ns=0` is the rest of the
+optimizer phase, and `muon:<shape>:step` at `ns=5` is the whole step, so:
 
 ```text
 loop                 = muon:step(ns=5) - muon:step(ns=0)
@@ -115,15 +115,15 @@ carries the same loss. The loss is therefore the cost of one block size for
 sixteen phases and not the cost of the folded passes, and the shipped path
 stays.
 
-**The hand GEMM, against cuBLAS.** The benchmark times the three products of one
-iteration -- `A`, `A·A`, and `prod` -- as hand GEMM and as `kernels::Gemm`, at
-the two groups the campaign reports. The removed rows show the hand GEMM below
-the cuBLAS rate, by a small margin on the largest group and a large one on the
-targeted group. The targeted group missed the 85 percent gate. The one group
-that met the gate met it because cuBLAS is weak there, not because the hand
-kernel is fast. A rate gate against cuBLAS is therefore a poor selector on its
-own. The end-to-end `muon_fused:` row against the `muon:` row is the
-measurement that decides.
+**The hand GEMM, against cuBLAS.** The benchmark times the three products of
+one iteration -- `A`, `A·A`, and `prod` -- as hand GEMM and as
+`kernels::Gemm`, at the two groups the campaign reports. The removed rows show
+the hand GEMM below the cuBLAS rate, by a small margin on the largest group
+and a large one on the targeted group. The targeted group missed the 85
+percent gate. The one group that met the gate met it because cuBLAS is weak
+there, not because the hand kernel is fast. A rate gate against cuBLAS is
+therefore a poor selector on its own. The end-to-end `muon_fused:` row against
+the `muon:` row is the measurement that decides.
 
 ## The debugging interface
 
@@ -280,8 +280,8 @@ aggregate would read the whole step against one pass, a fraction far above
 clip row, and it prices a decode step with `EstimateDecodeFlops` and not with
 a row. A family that matches no model row is reported unjoined.
 
-**An aggregate row is compared against the sum of its members.** `AGGREGATES` in
-`python/nanochat_cpp/attain.py` states the member families of an aggregate
+**An aggregate row is compared against the sum of its members.** `AGGREGATES`
+in `python/nanochat_cpp/attain.py` states the member families of an aggregate
 row, and `attain` sums their rows of the same phase and precision. The sum is
 the aggregate's own unit, so one bound meets one measurement. A group states a
 fraction only when every member is present once and the summed traffic is the
@@ -474,7 +474,7 @@ The orchestrator runs phases 0, 1, 2, 6, and 7 as scripts, so a number in the
 state file never comes from a language model. Phases 3, 4, and 5 are the three
 agent roles of [the scheduling graph](#the-scheduling-graph).
 
-#### The measurement protocol in the profile-guided optimization loop
+#### The measurement protocol of the loop
 
 The trace window and the scored window are different, on purpose:
 
@@ -793,7 +793,7 @@ calls either way, and each call costs about 3 microseconds to instrument. The
 overhead therefore follows the call count, so a faster step carries a larger
 multiple. Nothing in the loop compares a traced millisecond with a measured
 one, which is why [the measurement protocol in the profile-guided optimization
-loop](#the-measurement-protocol-in-the-profile-guided-optimization-loop)
+loop](#the-measurement-protocol-of-the-loop)
 holds.
 
 `iter-01/ideas.json` records the candidate the pair did not take. Both
@@ -801,9 +801,10 @@ holds.
 whole activation. They own the 25 ms stall of the trace, and their ceiling is
 0.2726. A device path needs a new seam entry or a new `PointwiseOp` code. Such
 a change edits `include/nanochat/kernels.h`, a frozen header, so the architect
-must approve it before iteration 2 takes it. [kernels.md](kernels.md) Part 2
-carries the related design, which removes the two per-layer scalar readbacks
-without touching the Smear path.
+must approve it before iteration 2 takes it. [kernels.md](kernels.md) [the two
+kernel designs](kernels.md#two-kernel-designs-and-what-landed) carries the
+related design, which removes the two per-layer scalar readbacks without
+touching the Smear path.
 
 ### Cost and wall clock
 
