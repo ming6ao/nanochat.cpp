@@ -90,6 +90,7 @@ starts.
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import hashlib
 import json
@@ -175,13 +176,13 @@ ROOFLINE_TARGET = CLI_TARGET
 TOKENIZER_TARGET = "//src/tokenizer:tok_train_main"
 TOKENIZER_BIN = f"{REPO_ROOT}/bazel-bin/src/tokenizer/tok_train_main"
 
-#: The Bazel label of the single-device trainer, and its binary. The chain runs
-#: the mesh trainer, which reports one number per step. This one reports the
-#: phase split: data, forward, backward, sync, and optimizer. A step that sits
-#: far from its roofline bound is attributed with it, on the card that ran it,
-#: because the split is the only thing that says which phase to fix.
-TRAIN_TARGET = CLI_TARGET
+#: The binary of the single-device trainer: the one program the stage binary
+#: names. The chain runs the mesh trainer, which reports one number per step.
+#: This one reports the phase split: data, forward, backward, sync, and
+#: optimizer. A step that sits far from its roofline bound is attributed with
+#: it, on the card that ran it, because the split names the phase to fix.
 TRAIN_BIN = f"{REPO_ROOT}/bazel-bin/src/nanochat_cli"
+
 
 def _bazel_bin(target: str) -> str:
     """The path one target label takes inside the container build."""
@@ -464,6 +465,11 @@ runs = modal.Volume.from_name(RUNS_VOLUME, create_if_missing=True)
 weights = modal.Volume.from_name(WEIGHTS_VOLUME, create_if_missing=True)
 build_cache = modal.Volume.from_name(CACHE_VOLUME, create_if_missing=True)
 
+#: The mounts of a function: the run directory every leg writes, and the
+#: weights a train function reads. A function mounts only what it uses.
+RUN_VOLUMES = {REMOTE_ROOT: runs}
+CHAIN_VOLUMES = {REMOTE_ROOT: runs, WEIGHTS_ROOT: weights}
+
 
 def _ensure_build() -> str:
     """Build the leg's targets in this container, and return the cache path.
@@ -530,6 +536,27 @@ def _function(**kwargs):
         return app.function(volumes=volumes, **kwargs)(wrapper)
 
     return decorate
+
+
+def _job(leg: Leg, timeout: int, *, image=None, cards: bool = True,
+         volumes: Mapping | None = None, secrets: bool = False):
+    """The ``_function`` keywords of one job on one leg.
+
+    The keywords hold the card, the CPU budget, the timeout, and the
+    one-container limit. A job therefore cannot deploy on another card.
+    ``cards`` False is a job with no device: a build warms a cache, and a
+    corpus download compiles nothing.
+    """
+    keywords = {"image": image_for(leg) if image is None else image,
+                "cpu": CPU_CORES, "timeout": int(timeout),
+                "max_containers": 1}
+    if cards:
+        keywords["gpu"] = leg.gpu
+    if volumes:
+        keywords["volumes"] = dict(volumes)
+    if secrets:
+        keywords["secrets"] = _secrets()
+    return _function(**keywords)
 
 
 def image_env(leg: Leg) -> dict:
@@ -905,6 +932,63 @@ def _commit_loop(volume, stop: threading.Event, seconds: float) -> None:
         volume.commit()
 
 
+@contextlib.contextmanager
+def _committed(volume):
+    """Commit ``volume`` while the body runs, and once at its end.
+
+    A container that exits without a commit throws its records away. Every
+    function that writes a Volume runs under this guard.
+    """
+    stop = threading.Event()
+    keeper = threading.Thread(target=_commit_loop,
+                              args=(volume, stop, COMMIT_SECONDS), daemon=True)
+    keeper.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        volume.commit()
+
+
+def _freeze_job(job: dict, run_id) -> tuple[Path, Path]:
+    """Write one job document into its run directory and return both paths.
+
+    Every function freezes its job first. The Volume then holds the document
+    that the run read, and a reader reproduces the run from it.
+    """
+    run_dir = Path(REMOTE_ROOT) / str(run_id)
+    run_dir.mkdir(parents=True, exist_ok=True)
+    job_path = run_dir / "job.json"
+    job_path.write_text(json.dumps(job, sort_keys=True) + "\n",
+                        encoding="utf-8")
+    return run_dir, job_path
+
+
+def _log_tail(path, lines: int = 20) -> str:
+    """The last lines of one log file, for a failure message."""
+    path = Path(path)
+    if not path.is_file():
+        return ""
+    return "\n".join(path.read_text(encoding="utf-8").splitlines()[-lines:])
+
+
+def _run_logged(command, env, log_path, what: str):
+    """Run one command into its own log file and raise when it fails.
+
+    The output streams to the file and is not captured, so the operator reads
+    a failing action while it runs. ``what`` names the program in the error.
+    """
+    log_path = Path(log_path)
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    with log_path.open("w", encoding="utf-8") as log:
+        result = subprocess.run(command, env=env, stdout=log,
+                                stderr=subprocess.STDOUT, check=False)
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"the {what} exited {result.returncode}:\n{_log_tail(log_path)}")
+    return result
+
+
 def _secrets() -> list:
     """The Secret that holds ``HF_TOKEN``. Absence blocks a publish only."""
     try:
@@ -1045,7 +1129,7 @@ def _publish(job_json: str, run_dir: Path, publish_json: str,
             "record": record}
 
 
-@_function(image=image_for(T4), gpu=T4.gpu, cpu=CPU_CORES, timeout=1800)
+@_job(T4, 1800)
 def doctor() -> str:
     """Report the device, the architecture, and the sandbox of the worker.
 
@@ -1064,20 +1148,19 @@ def doctor() -> str:
 WARM_TIMEOUT_SECONDS = 60 * 60
 
 
-@_function(image=image_for(T4), cpu=CPU_CORES, timeout=WARM_TIMEOUT_SECONDS)
+@_job(T4, WARM_TIMEOUT_SECONDS, cards=False)
 def warm_t4() -> str:
     """Build the T4 leg into the cache Volume and return the cache path."""
     return os.environ.get("NANOCHAT_BAZEL_CACHE", "")
 
 
-@_function(image=image_for(H100), cpu=CPU_CORES, timeout=WARM_TIMEOUT_SECONDS)
+@_job(H100, WARM_TIMEOUT_SECONDS, cards=False)
 def warm_h100() -> str:
     """Build the H100 leg into the cache Volume and return the cache path."""
     return os.environ.get("NANOCHAT_BAZEL_CACHE", "")
 
 
-@_function(image=image_for(H100_FP8), cpu=CPU_CORES,
-           timeout=WARM_TIMEOUT_SECONDS)
+@_job(H100_FP8, WARM_TIMEOUT_SECONDS, cards=False)
 def warm_h100_fp8() -> str:
     """Build the fp8 leg into the cache Volume and return the cache path."""
     return os.environ.get("NANOCHAT_BAZEL_CACHE", "")
@@ -1118,31 +1201,14 @@ def _train_on(leg: Leg, job_json: str, run_id: str, publish_json: str = "",
                       token=os.environ.get("HF_TOKEN"))
     job_json = json.dumps(job, sort_keys=True)
     _check_cards(leg, job_json)
-    run_dir = Path(REMOTE_ROOT) / run_id
-    run_dir.mkdir(parents=True, exist_ok=True)
-    job_path = run_dir / "job.json"
-    job_path.write_text(job_json + "\n", encoding="utf-8")
+    run_dir, job_path = _freeze_job(job, run_id)
 
-    stop = threading.Event()
-    keeper = threading.Thread(target=_commit_loop,
-                              args=(runs, stop, COMMIT_SECONDS), daemon=True)
-    keeper.start()
-    log_path = run_dir / "worker.log"
-    try:
-        with log_path.open("w", encoding="utf-8") as log:
-            result = subprocess.run(
-                ["tools/nanochat", "client", "--profile", "train", "--",
-                 sys.executable, "notebooks/mesh_worker.py", str(job_path)],
-                env=worker_env(source), stdout=log, stderr=subprocess.STDOUT,
-                check=False)
-    finally:
-        stop.set()
-        runs.commit()
+    with _committed(runs):
+        _run_logged(
+            ["tools/nanochat", "client", "--profile", "train", "--",
+             sys.executable, "notebooks/mesh_worker.py", str(job_path)],
+            worker_env(source), run_dir / "worker.log", "worker")
 
-    if result.returncode != 0:
-        tail = "\n".join(
-            log_path.read_text(encoding="utf-8").splitlines()[-20:])
-        raise RuntimeError(f"the worker exited {result.returncode}:\n{tail}")
     summary_path = run_dir / "summary.json"
     summary = (json.loads(summary_path.read_text(encoding="utf-8"))
                if summary_path.is_file() else {})
@@ -1153,15 +1219,7 @@ def _train_on(leg: Leg, job_json: str, run_id: str, publish_json: str = "",
                       sort_keys=True)
 
 
-@_function(
-    image=image_for(T4),
-    gpu=T4.gpu,
-    cpu=CPU_CORES,
-    volumes={REMOTE_ROOT: runs, WEIGHTS_ROOT: weights},
-    secrets=_secrets(),
-    timeout=TIMEOUT_SECONDS,
-    max_containers=1,
-)
+@_job(T4, TIMEOUT_SECONDS, volumes=CHAIN_VOLUMES, secrets=True)
 def train(job_json: str, run_id: str, publish_json: str = "",
           stage_json: str = "") -> str:
     """Run one job file on the T4 leg and return the run result.
@@ -1174,15 +1232,7 @@ def train(job_json: str, run_id: str, publish_json: str = "",
     return _train_on(T4, job_json, run_id, publish_json, stage_json)
 
 
-@_function(
-    image=image_for(H100),
-    gpu=H100.gpu,
-    cpu=CPU_CORES,
-    volumes={REMOTE_ROOT: runs, WEIGHTS_ROOT: weights},
-    secrets=_secrets(),
-    timeout=TIMEOUT_SECONDS,
-    max_containers=1,
-)
+@_job(H100, TIMEOUT_SECONDS, volumes=CHAIN_VOLUMES, secrets=True)
 def train_h100(job_json: str, run_id: str, publish_json: str = "",
                stage_json: str = "") -> str:
     """Run one job file on the H100 leg and return the run result.
@@ -1194,7 +1244,8 @@ def train_h100(job_json: str, run_id: str, publish_json: str = "",
     return _train_on(H100, job_json, run_id, publish_json, stage_json)
 
 
-def _run_in_image(command: list, argv_json: str, row_prefixes: tuple) -> str:
+def _run_in_image(command: list, argv_json: str = "[]",
+                  row_prefixes: tuple = ()) -> str:
     """Run one in-image command and return its answer as one JSON document.
 
     ``argv_json`` is a JSON list of extra arguments for the program, so a caller
@@ -1215,13 +1266,7 @@ def _run_in_image(command: list, argv_json: str, row_prefixes: tuple) -> str:
                       sort_keys=True)
 
 
-@_function(
-    image=image_for(H100),
-    gpu=H100.gpu,
-    cpu=CPU_CORES,
-    timeout=TIMEOUT_SECONDS,
-    max_containers=1,
-)
+@_job(H100, TIMEOUT_SECONDS)
 def bench_h100(argv_json: str = "[]") -> str:
     """Time the Muon benchmark on the H100 leg and return what it printed.
 
@@ -1240,13 +1285,7 @@ def bench_h100(argv_json: str = "[]") -> str:
                          argv_json, ("polar:", "muon:"))
 
 
-@_function(
-    image=image_for(H100),
-    gpu=H100.gpu,
-    cpu=CPU_CORES,
-    timeout=1800,
-    max_containers=1,
-)
+@_job(H100, 1800)
 def check_attention_h100() -> str:
     """Run the attention family test on the H100 leg and return its output.
 
@@ -1258,16 +1297,10 @@ def check_attention_h100() -> str:
     runs in place.
     """
     return _run_in_image(["tools/nanochat", "run", "t1-gpu", "--",
-                          ATTENTION_TEST_BIN], "[]", ())
+                          ATTENTION_TEST_BIN])
 
 
-@_function(
-    image=image_for(H100),
-    gpu=H100.gpu,
-    cpu=CPU_CORES,
-    timeout=3600,
-    max_containers=1,
-)
+@_job(H100, 3600)
 def check_attention_hopper_h100() -> str:
     """Build and run the Hopper forward tile's device check on the H100 leg.
 
@@ -1284,13 +1317,7 @@ def check_attention_hopper_h100() -> str:
     return prototype_probe(ATTENTION_HOPPER_TEST_TARGET, ATTENTION_HOPPER_TEST_BIN)
 
 
-@_function(
-    image=image_for(H100),
-    gpu=H100.gpu,
-    cpu=CPU_CORES,
-    timeout=3600,
-    max_containers=1,
-)
+@_job(H100, 3600)
 def bench_attention_hopper_h100(argv_json: str = "[]") -> str:
     """Build and run the Hopper forward tile's rate report on the H100 leg.
 
@@ -1308,13 +1335,7 @@ def bench_attention_hopper_h100(argv_json: str = "[]") -> str:
                            ATTENTION_HOPPER_BENCH_BIN, argv_json)
 
 
-@_function(
-    image=image_for(H100),
-    gpu=H100.gpu,
-    cpu=CPU_CORES,
-    timeout=1800,
-    max_containers=1,
-)
+@_job(H100, 1800)
 def bench_attention_h100(argv_json: str = "[]") -> str:
     """Time the attention benchmark on the H100 leg and return what it printed.
 
@@ -1331,13 +1352,7 @@ def bench_attention_h100(argv_json: str = "[]") -> str:
                           ATTENTION_BENCH_BIN], argv_json, ("attention:",))
 
 
-@_function(
-    image=image_for(H100),
-    gpu=H100.gpu,
-    cpu=CPU_CORES,
-    timeout=1800,
-    max_containers=1,
-)
+@_job(H100, 1800)
 def check_gemm_h100() -> str:
     """Run the GEMM device gate on the H100 leg.
 
@@ -1349,16 +1364,10 @@ def check_gemm_h100() -> str:
     because both mainloops are compiled only in a bf16 build.
     """
     return _run_in_image(["tools/nanochat", "run", "t1-gpu", "--",
-                          GEMM_TEST_BIN], "[]", ())
+                          GEMM_TEST_BIN])
 
 
-@_function(
-    image=image_for(H100),
-    gpu=H100.gpu,
-    cpu=CPU_CORES,
-    timeout=1800,
-    max_containers=1,
-)
+@_job(H100, 1800)
 def bench_gemm_h100(argv_json: str = "[]") -> str:
     """Time every GEMM arm against cuBLAS on the H100 leg.
 
@@ -1375,13 +1384,7 @@ def bench_gemm_h100(argv_json: str = "[]") -> str:
                          argv_json, ("gemm:",))
 
 
-@_function(
-    image=image_for(H100),
-    gpu=H100.gpu,
-    cpu=CPU_CORES,
-    timeout=1800,
-    max_containers=1,
-)
+@_job(H100, 1800)
 def bench_pointwise_h100(argv_json: str = "[]") -> str:
     """Time the pointwise family at the model's own counts on the H100 leg.
 
@@ -1418,16 +1421,10 @@ def prototype_probe(target: str, binary: str, argv_json: str = "[]") -> str:
                            "tail": process_tail(build, lines=20)},
                           sort_keys=True)
     return _run_in_image(["tools/nanochat", "run", "t1-gpu", "--", binary],
-                         argv_json, ())
+                         argv_json)
 
 
-@_function(
-    image=image_for(H100),
-    gpu=H100.gpu,
-    cpu=CPU_CORES,
-    timeout=3600,
-    max_containers=1,
-)
+@_job(H100, 3600)
 def bench_wgmma_h100(argv_json: str = "[]") -> str:
     """Build and run the WGMMA probe on the H100 leg, every row set.
 
@@ -1666,34 +1663,15 @@ def _pipeline_on(leg: Leg, job_json: str, run_id: str, stage_json: str = "",
               "starts each stage from the one before it", file=sys.stderr)
     job = json.loads(job_json)
     job["out_root"] = str(Path(REMOTE_ROOT) / str(run_id))
-    job_json = json.dumps(job, sort_keys=True)
-    _check_cards(leg, job_json)
-    run_dir = Path(REMOTE_ROOT) / str(run_id)
-    run_dir.mkdir(parents=True, exist_ok=True)
-    job_path = run_dir / "job.json"
-    job_path.write_text(job_json + "\n", encoding="utf-8")
+    _check_cards(leg, json.dumps(job, sort_keys=True))
+    run_dir, job_path = _freeze_job(job, run_id)
 
-    stop = threading.Event()
-    keeper = threading.Thread(target=_commit_loop,
-                              args=(runs, stop, COMMIT_SECONDS), daemon=True)
-    keeper.start()
-    log_path = run_dir / "worker.log"
-    try:
-        with log_path.open("w", encoding="utf-8") as log:
-            result = subprocess.run(
-                ["tools/nanochat", "client", "--profile", "train", "--",
-                 sys.executable, "-m", "nanochat_cpp.pipeline",
-                 str(job_path)],
-                env=worker_env(source), stdout=log, stderr=subprocess.STDOUT,
-                check=False)
-    finally:
-        stop.set()
-        runs.commit()
+    with _committed(runs):
+        _run_logged(
+            ["tools/nanochat", "client", "--profile", "train", "--",
+             sys.executable, "-m", "nanochat_cpp.pipeline", str(job_path)],
+            worker_env(source), run_dir / "worker.log", "chain")
 
-    if result.returncode != 0:
-        tail = "\n".join(
-            log_path.read_text(encoding="utf-8").splitlines()[-20:])
-        raise RuntimeError(f"the chain exited {result.returncode}:\n{tail}")
     folder = chain_dir(run_dir, job)
     # A missing report raises here, before the publish. A zero exit with no
     # delivery is a failed gate, not an empty success.
@@ -1712,15 +1690,7 @@ def _pipeline_on(leg: Leg, job_json: str, run_id: str, stage_json: str = "",
                       sort_keys=True)
 
 
-@_function(
-    image=image_for(T4),
-    gpu=T4.gpu,
-    cpu=CPU_CORES,
-    volumes={REMOTE_ROOT: runs},
-    secrets=_secrets(),
-    timeout=TIMEOUT_SECONDS,
-    max_containers=1,
-)
+@_job(T4, TIMEOUT_SECONDS, volumes=RUN_VOLUMES, secrets=True)
 def pipeline(job_json: str, run_id: str, stage_json: str = "",
              publish_json: str = "") -> str:
     """Run the whole chain on the T4 leg and return its report.
@@ -1732,15 +1702,7 @@ def pipeline(job_json: str, run_id: str, stage_json: str = "",
     return _pipeline_on(T4, job_json, run_id, stage_json, publish_json)
 
 
-@_function(
-    image=image_for(H100),
-    gpu=H100.gpu,
-    cpu=CPU_CORES,
-    volumes={REMOTE_ROOT: runs},
-    secrets=_secrets(),
-    timeout=TIMEOUT_SECONDS,
-    max_containers=1,
-)
+@_job(H100, TIMEOUT_SECONDS, volumes=RUN_VOLUMES, secrets=True)
 def pipeline_h100(job_json: str, run_id: str, stage_json: str = "",
                   publish_json: str = "") -> str:
     """Run the whole chain on the H100 leg and return its report.
@@ -1869,14 +1831,7 @@ def process_tail(result, lines: int = 5) -> str:
     return " | ".join(kept)
 
 
-@_function(
-    image=image_for(H100),
-    cpu=CPU_CORES,
-    volumes={REMOTE_ROOT: runs},
-    secrets=_secrets(),
-    timeout=TIMEOUT_SECONDS,
-    max_containers=1,
-)
+@_job(H100, TIMEOUT_SECONDS, cards=False, volumes=RUN_VOLUMES, secrets=True)
 def corpus(job_json: str, urls_json: str, name: str = "h100",
            vocab_size: int = 0, max_chars: int = TOKENIZER_CHARS) -> str:
     """Download a parquet corpus to the Volume and train its tokenizer.
@@ -1981,15 +1936,7 @@ def step_split_argv(job: Mapping, corpus: Mapping, steps: int = 6) -> list:
             "--checkpoint", f"{REMOTE_ROOT}/split/checkpoint.ckpt"]
 
 
-@_function(
-    image=image_for(H100),
-    gpu=H100.gpu,
-    cpu=CPU_CORES,
-    volumes={REMOTE_ROOT: runs},
-    secrets=_secrets(),
-    timeout=TIMEOUT_SECONDS,
-    max_containers=1,
-)
+@_job(H100, TIMEOUT_SECONDS, volumes=RUN_VOLUMES, secrets=True)
 def step_split(job_json: str, corpus_json: str, steps: int = 6) -> str:
     """Run one short training on the H100 and return its phase split.
 
@@ -2188,17 +2135,17 @@ def _profile_in_image(command: list, argv_json: str, stem: str,
     report = trace.with_suffix(".nsys-rep")
     log_path = trace.with_suffix(".log")
     env = worker_env(package_source())
-    runs = {}
+    status = {}
     with log_path.open("w", encoding="utf-8") as log:
-        runs["profile"] = _run_step(nsys_argv(trace, full, domains, sample),
-                                    env, log)
+        status["profile"] = _run_step(nsys_argv(trace, full, domains, sample),
+                                       env, log)
         if report.is_file():
             for name in NSYS_KERNEL_REPORTS:
-                runs[name] = _run_step(
+                status[name] = _run_step(
                     nsys_stats_argv(report, trace, (name,)), env, log)
     answer = {
         "command": full,
-        "status": int(runs.get("profile", 1)),
+        "status": int(status.get("profile", 1)),
         "report_bytes": report.stat().st_size if report.is_file() else 0,
         "reports": {name: _csv_rows(trace.parent / f"{trace.name}_{name}.csv",
                                     limit=40)
@@ -2209,13 +2156,7 @@ def _profile_in_image(command: list, argv_json: str, stem: str,
     return json.dumps(answer, sort_keys=True)
 
 
-@_function(
-    image=profile_image_for(H100),
-    gpu=H100.gpu,
-    cpu=CPU_CORES,
-    timeout=1800,
-    max_containers=1,
-)
+@_job(H100, 1800, image=profile_image_for(H100))
 def profile_gemm_h100(argv_json: str = "[]") -> str:
     """Profile the hand GEMM benchmark with Nsight Systems on the H100 leg.
 
@@ -2233,15 +2174,8 @@ def profile_gemm_h100(argv_json: str = "[]") -> str:
                              argv_json, "gemm_profile")
 
 
-@_function(
-    image=profile_image_for(H100),
-    gpu=H100.gpu,
-    cpu=CPU_CORES,
-    volumes={REMOTE_ROOT: runs},
-    secrets=_secrets(),
-    timeout=TIMEOUT_SECONDS,
-    max_containers=1,
-)
+@_job(H100, TIMEOUT_SECONDS, image=profile_image_for(H100),
+      volumes=RUN_VOLUMES, secrets=True)
 def profile_h100(job_json: str, run_id: str, steps: int = 20,
                  domains: str = NSYS_TRACE_DOMAINS,
                  sample: str = NSYS_SAMPLE) -> str:
@@ -2265,20 +2199,12 @@ def profile_h100(job_json: str, run_id: str, steps: int = 20,
     job = json.loads(job_json)
     job["out_root"] = str(Path(REMOTE_ROOT) / str(run_id))
     job["base_steps"] = int(steps)
-    job_json = json.dumps(job, sort_keys=True)
-    _check_cards(H100, job_json)
-    run_dir = Path(REMOTE_ROOT) / str(run_id)
+    _check_cards(H100, json.dumps(job, sort_keys=True))
+    run_dir, job_path = _freeze_job(job, run_id)
     trace_dir = run_dir / PROFILE_DIRNAME
     trace_dir.mkdir(parents=True, exist_ok=True)
-    job_path = run_dir / "job.json"
-    job_path.write_text(job_json + "\n", encoding="utf-8")
     report = trace_dir / "base.nsys-rep"
     env = worker_env(source)
-
-    stop = threading.Event()
-    keeper = threading.Thread(target=_commit_loop,
-                              args=(runs, stop, COMMIT_SECONDS), daemon=True)
-    keeper.start()
     log_path = run_dir / "profile.log"
     driver_path = run_dir / "profile_driver.py"
     driver_path.write_text(BASE_STAGE_DRIVER, encoding="utf-8")
@@ -2288,7 +2214,7 @@ def profile_h100(job_json: str, run_id: str, steps: int = 20,
     sums = list(NSYS_SUM_REPORTS)
     if "cublas" in str(domains):
         sums.append("cublas_api_sum")
-    try:
+    with _committed(runs):
         with log_path.open("w", encoding="utf-8") as log:
             status["profile"] = _run_step(
                 nsys_argv(trace_dir / "base", driver, domains, sample),
@@ -2302,9 +2228,6 @@ def profile_h100(job_json: str, run_id: str, steps: int = 20,
                 status["traces"] = _run_step(
                     nsys_stats_argv(report, trace_dir / "timeline",
                                     NSYS_TRACE_REPORTS), env, log)
-    finally:
-        stop.set()
-        runs.commit()
 
     files = []
     for path in sorted(trace_dir.iterdir()):
@@ -2484,14 +2407,10 @@ def _timeout_run(argv, env, log, seconds: int) -> int:
         return -int(time.monotonic() - started)
 
 
-def _pgo_paths(job: dict, run_id: str, leg: Leg, stage: str, steps: int):
+def _pgo_paths(job: dict, run_id: str):
     """The run directory, the job file it froze, and the driver it runs."""
     job["out_root"] = str(Path(REMOTE_ROOT) / str(run_id))
-    run_dir = Path(REMOTE_ROOT) / str(run_id)
-    run_dir.mkdir(parents=True, exist_ok=True)
-    job_path = run_dir / "job.json"
-    job_path.write_text(json.dumps(job, sort_keys=True) + "\n",
-                        encoding="utf-8")
+    run_dir, job_path = _freeze_job(job, run_id)
     driver_path = run_dir / "pgo_driver.py"
     driver_path.write_text(PGO_DRIVER, encoding="utf-8")
     return run_dir, job_path, driver_path
@@ -2511,7 +2430,7 @@ def _trace_on(leg: Leg, stage: str, job_json: str, run_id: str,
     source = package_source()
     job = json.loads(job_json)
     _check_cards(leg, json.dumps(job, sort_keys=True))
-    run_dir, job_path, driver_path = _pgo_paths(job, run_id, leg, stage, steps)
+    run_dir, job_path, driver_path = _pgo_paths(job, run_id)
     trace_dir = run_dir / PROFILE_DIRNAME
     trace_dir.mkdir(parents=True, exist_ok=True)
     report = trace_dir / f"{stage}.nsys-rep"
@@ -2521,11 +2440,7 @@ def _trace_on(leg: Leg, stage: str, job_json: str, run_id: str,
     sums = list(NSYS_SUM_REPORTS)
     if "cublas" in str(domains):
         sums.append("cublas_api_sum")
-    stop = threading.Event()
-    keeper = threading.Thread(target=_commit_loop,
-                              args=(runs, stop, COMMIT_SECONDS), daemon=True)
-    keeper.start()
-    try:
+    with _committed(runs):
         with log_path.open("w", encoding="utf-8") as log:
             status["profile"] = _timeout_run(
                 nsys_argv(trace_dir / stage,
@@ -2539,9 +2454,6 @@ def _trace_on(leg: Leg, stage: str, job_json: str, run_id: str,
                 status["traces"] = _run_step(
                     nsys_stats_argv(report, trace_dir / "timeline",
                                     NSYS_TRACE_REPORTS), env, log)
-    finally:
-        stop.set()
-        runs.commit()
     files = [{"name": path.name, "bytes": path.stat().st_size}
              for path in sorted(trace_dir.iterdir())]
     answer = {"leg": leg.name, "stage": stage, "steps": int(steps),
@@ -2574,11 +2486,7 @@ def _measure_on(leg: Leg, stage: str, job_json: str, run_id: str,
     run_dir.mkdir(parents=True, exist_ok=True)
     log_path = run_dir / "measure.log"
     results = []
-    stop = threading.Event()
-    keeper = threading.Thread(target=_commit_loop,
-                              args=(runs, stop, COMMIT_SECONDS), daemon=True)
-    keeper.start()
-    try:
+    with _committed(runs):
         with log_path.open("w", encoding="utf-8") as log:
             for index in range(max(1, int(times))):
                 job = dict(base_job)
@@ -2595,9 +2503,6 @@ def _measure_on(leg: Leg, stage: str, job_json: str, run_id: str,
                     log_path.read_text(encoding="utf-8"))
                 results.append({"run": index, "status": int(code),
                                 **(answer or {})})
-    finally:
-        stop.set()
-        runs.commit()
     document = {"leg": leg.name, "stage": stage, "steps": int(steps),
                 "seconds": int(seconds), "source": source,
                 "run_dir": str(run_dir), "runs": results,
@@ -2621,15 +2526,8 @@ def _last_json_block(text: str):
     return None
 
 
-@_function(
-    image=profile_image_for(H100),
-    gpu=H100.gpu,
-    cpu=CPU_CORES,
-    volumes={REMOTE_ROOT: runs},
-    secrets=_secrets(),
-    timeout=TIMEOUT_SECONDS,
-    max_containers=1,
-)
+@_job(H100, TIMEOUT_SECONDS, image=profile_image_for(H100),
+      volumes=RUN_VOLUMES, secrets=True)
 def profile_stage_h100(stage: str, job_json: str, run_id: str, steps: int = 50,
                        seconds: int = 180, domains: str = NSYS_TRACE_DOMAINS,
                        sample: str = NSYS_SAMPLE) -> str:
@@ -2638,15 +2536,8 @@ def profile_stage_h100(stage: str, job_json: str, run_id: str, steps: int = 50,
                      sample)
 
 
-@_function(
-    image=profile_image_for(T4),
-    gpu=T4.gpu,
-    cpu=CPU_CORES,
-    volumes={REMOTE_ROOT: runs},
-    secrets=_secrets(),
-    timeout=TIMEOUT_SECONDS,
-    max_containers=1,
-)
+@_job(T4, TIMEOUT_SECONDS, image=profile_image_for(T4),
+      volumes=RUN_VOLUMES, secrets=True)
 def profile_stage_t4(stage: str, job_json: str, run_id: str, steps: int = 50,
                      seconds: int = 180, domains: str = NSYS_TRACE_DOMAINS,
                      sample: str = NSYS_SAMPLE) -> str:
@@ -2655,15 +2546,8 @@ def profile_stage_t4(stage: str, job_json: str, run_id: str, steps: int = 50,
                      sample)
 
 
-@_function(
-    image=profile_image_for(H100),
-    gpu=H100.gpu,
-    cpu=CPU_CORES,
-    volumes={REMOTE_ROOT: runs},
-    secrets=_secrets(),
-    timeout=TIMEOUT_SECONDS,
-    max_containers=1,
-)
+@_job(H100, TIMEOUT_SECONDS, image=profile_image_for(H100),
+      volumes=RUN_VOLUMES, secrets=True)
 def measure_stage_h100(stage: str, job_json: str, run_id: str,
                        steps: int = 50, seconds: int = 180,
                        times: int = 2) -> str:
@@ -2675,15 +2559,8 @@ def measure_stage_h100(stage: str, job_json: str, run_id: str,
     return _measure_on(H100, stage, job_json, run_id, steps, seconds, times)
 
 
-@_function(
-    image=profile_image_for(T4),
-    gpu=T4.gpu,
-    cpu=CPU_CORES,
-    volumes={REMOTE_ROOT: runs},
-    secrets=_secrets(),
-    timeout=TIMEOUT_SECONDS,
-    max_containers=1,
-)
+@_job(T4, TIMEOUT_SECONDS, image=profile_image_for(T4),
+      volumes=RUN_VOLUMES, secrets=True)
 def measure_stage_t4(stage: str, job_json: str, run_id: str,
                      steps: int = 50, seconds: int = 180,
                      times: int = 2) -> str:
@@ -3299,19 +3176,11 @@ def pipeline_demo(job: str = "", run_id: str = DEMO_RUN_ID,
     exits non-zero when any gate fails (section 7 and section 8).
     """
     if bench:
-        answer = json.loads(bench_h100.remote(bench))
-        print(json.dumps(answer, indent=1, sort_keys=True))
-        if int(answer.get("status") or 0) != 0:
-            print("modal: the benchmark did not finish", file=sys.stderr)
-            raise SystemExit(1)
+        _print_answer(bench_h100.remote(bench), "the benchmark")
         return
     if split_job:
-        answer = json.loads(step_split.remote(split_job, split_corpus,
-                                              int(split_steps)))
-        print(json.dumps(answer, indent=1, sort_keys=True))
-        if int(answer.get("status") or 0) != 0:
-            print("modal: the trainer did not finish", file=sys.stderr)
-            raise SystemExit(1)
+        _print_answer(step_split.remote(split_job, split_corpus,
+                                        int(split_steps)), "the trainer")
         return
     payload = (json.loads(Path(job).read_text(encoding="utf-8")) if job
                else demo_job())
