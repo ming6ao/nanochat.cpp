@@ -815,6 +815,7 @@ int main(int argc, char** argv) {
   nanochat::BenchRow eager_row;
   eager_row.name = "decode:eager";
   eager_row.shape = shape;
+  // The model states no decode row: `EstimateDecodeFlops` prices a step.
   eager_row.family = "decode";
   eager_row.phase = "forward";
   eager_row.bytes = bytes;

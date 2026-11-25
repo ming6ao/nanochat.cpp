@@ -128,6 +128,95 @@ class FractionRuleTest(unittest.TestCase):
         self.assertAlmostEqual(row["measured_work_ratio"], 1.996)
 
 
+class GroupTest(unittest.TestCase):
+    """An aggregate row is compared against the sum of its members."""
+
+    def aggregate_bound(self, ms=10.0, stated_bytes=100.0, phase="forward"):
+        return {"name": "norms_and_pointwise",
+                "family": "norms_and_pointwise", "phase": phase,
+                "precision": "fp32", "shape": "B=8 T=512", "ms": ms,
+                "bytes": stated_bytes, "work_ratio": 1.0,
+                "limit": "memory"}
+
+    def member(self, family, ms=5.0, stated_bytes=25.0, phase="forward"):
+        row = {"name": f"{family}_row", "family": family, "phase": phase,
+               "precision": "fp32", "shape": "B=8 T=512", "ms": ms}
+        if stated_bytes is not None:
+            row["bytes"] = stated_bytes
+        return row
+
+    def members(self, **kwargs):
+        return [self.member(family, **kwargs) for family in
+                attain.AGGREGATES["norms_and_pointwise"]]
+
+    def test_a_complete_group_sums_its_members_and_divides_the_bound(self):
+        record = attain.summarize(roofline([self.aggregate_bound()]),
+                                  bench(self.members()))
+        group = record["groups"][0]
+        self.assertAlmostEqual(group["measured_ms"], 20.0)
+        self.assertAlmostEqual(group["fraction"], 0.5)
+        self.assertEqual(group["note"], "")
+        self.assertIn("norms_and_pointwise", attain.markdown_rows(record))
+
+    def test_a_missing_member_states_no_fraction(self):
+        # A sum of a part of the bound is not the bound.
+        rows = [self.member("rms_norm"), self.member("pointwise"),
+                self.member("qk_prep")]
+        group = attain.summarize(roofline([self.aggregate_bound()]),
+                                 bench(rows))["groups"][0]
+        self.assertIsNone(group["fraction"])
+        self.assertIn("value_gate", group["note"])
+
+    def test_a_traffic_shortfall_states_no_fraction(self):
+        group = attain.summarize(
+            roofline([self.aggregate_bound()]),
+            bench(self.members(stated_bytes=10.0)))["groups"][0]
+        self.assertIsNone(group["fraction"])
+        self.assertIn("40", group["note"])
+        self.assertIn("100", group["note"])
+
+    def test_two_rows_of_one_member_states_no_fraction(self):
+        rows = self.members() + [self.member("rms_norm")]
+        group = attain.summarize(roofline([self.aggregate_bound()]),
+                                 bench(rows))["groups"][0]
+        self.assertIsNone(group["fraction"])
+        self.assertIn("2 rows", group["note"])
+
+    def test_a_member_that_states_no_traffic_blocks_the_fraction(self):
+        # Without the traffic the coverage cannot be shown, and a check that
+        # cannot be shown is not a pass.
+        rows = self.members(stated_bytes=25.0)
+        rows[-1]["bytes"] = None
+        del rows[-1]["bytes"]
+        group = attain.summarize(roofline([self.aggregate_bound()]),
+                                 bench(rows))["groups"][0]
+        self.assertIsNone(group["fraction"])
+        self.assertIn("unchecked", group["note"])
+
+    def test_a_row_of_the_other_phase_is_not_summed(self):
+        rows = self.members() + [self.member("rms_norm", ms=500.0,
+                                             phase="backward")]
+        group = attain.summarize(roofline([self.aggregate_bound()]),
+                                 bench(rows))["groups"][0]
+        self.assertAlmostEqual(group["measured_ms"], 20.0)
+        self.assertAlmostEqual(group["fraction"], 0.5)
+
+    def test_a_bound_that_states_no_traffic_blocks_the_fraction(self):
+        bound = self.aggregate_bound()
+        del bound["bytes"]
+        group = attain.summarize(roofline([bound]),
+                                 bench(self.members()))["groups"][0]
+        self.assertIsNone(group["fraction"])
+        self.assertIn("unchecked", group["note"])
+
+    def test_the_table_names_each_member_once(self):
+        seen = [family for members in attain.AGGREGATES.values()
+                for family in members]
+        self.assertEqual(len(seen), len(set(seen)), "a member of two groups")
+        for aggregate in attain.AGGREGATES:
+            self.assertNotIn(aggregate, seen, "a group is its own member")
+
+
 class ValidatedOnTest(unittest.TestCase):
     def test_the_validating_device_is_the_measuring_card(self):
         record = attain.summarize(roofline([bound_row()], device="h100"),

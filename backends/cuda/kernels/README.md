@@ -171,6 +171,10 @@ above a group's element count is the whole promotion.
   writes the byte rate and the share of the card's memory peak beside the row.
   A family below the ridge point states no rate at all, and then the byte rate
   is the only denominator its row has.
+- **A benchmark states the kernel it times.** `family` is a join key for
+  `tools/nanochat attain`. The model prices several kernels in one
+  `norms_and_pointwise` row, so those kernels keep their own family names
+  (`docs/performance.md` section 3).
 - **Name the workloads and the paths, not the rows.** `--shapes` names the
   workload list and `--paths` names the implementation measured on it, so one
   run states one candidate beside its baseline. `rows` is the report's word for a

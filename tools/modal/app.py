@@ -1354,11 +1354,10 @@ def check_gemm_h100() -> str:
     """Run the GEMM device gate on the H100 leg.
 
     The image built the test from the same source and the same flags as the
-    libraries, so this measures both device mainloops of ``backends/cuda/gemm/``
-    against cuBLAS on the card they target: the contract cases of
-    ``docs/kernels.md`` section 11 for the vendor mainloop, and the cases of
-    section 10.5 for the warpgroup body. A T4 image would refuse the run,
-    because both mainloops are compiled only in a bf16 build.
+    libraries, so this measures the warpgroup body of ``backends/cuda/gemm/``
+    against cuBLAS on the card it targets: the cases of ``docs/kernels.md``
+    section 10.5. A T4 image would refuse the run, because the body is compiled
+    only in a bf16 build.
     """
     return _run_in_image(["tools/nanochat", "run", "t1-gpu", "--",
                           GEMM_TEST_BIN])
@@ -3041,16 +3040,15 @@ def card_job(name: str = "", argv: str = "[]") -> None:
         modal run tools/modal/app.py::card_job --name gemm_check
         modal run tools/modal/app.py::card_job --name gemm_bench \\
             --argv '["--rows","production","--json"]'
-        modal run tools/modal/app.py::card_job --name gemm_bench_fp8 \\
-            --argv '["--rows","production","--json"]'
 
     One entrypoint serves the gates and benchmarks, because the wrapper is the
     whole point and it is the same for all of them: print the answer and turn a
     non-zero status into a failed run. A ``modal run`` of a Function target does
     neither. ``argv`` is a JSON list of the job's own arguments, for the jobs
     that report a document, and a name the table does not hold is refused with
-    the list. Each job names its own leg's image, so ``gemm_bench_fp8`` runs the
-    build at fp8 and every other job runs the bf16 one.
+    the list. Every job runs the bf16 image of the H100 leg. The ``h100-fp8``
+    leg holds a warm function and no card job, because the arm the fp8 job
+    measured left the tree (``docs/post-training.md`` section 4.2).
     """
     if not name:
         print("card jobs: " + ", ".join(CARD_JOBS))

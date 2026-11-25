@@ -238,6 +238,16 @@ class AppTest(unittest.TestCase):
                      "attention_hopper_check"):
             self.assertFalse(module.CARD_JOBS[name].takes_argv)
 
+    def test_every_named_benchmark_is_a_card_job(self) -> None:
+        # `tools/nanochat bench <name>` states that the name is the one this app
+        # spells, and a baseline records the command it was measured with. An
+        # entry the table does not hold is therefore a number no reader can
+        # reproduce (docs/performance.md section 1).
+        from nanochat_cpp import cli
+
+        missing = sorted(set(cli.BENCHMARKS) - set(self.app.CARD_JOBS))
+        self.assertEqual(missing, [], "named benchmarks with no card job")
+
     def test_the_gemm_benchmark_runs_on_the_bf16_image(self) -> None:
         # The report's `host.precision` is a fact of the library that ran, so the
         # one GEMM job runs on the bf16 image.

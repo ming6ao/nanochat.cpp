@@ -171,6 +171,8 @@ Follow `backends/cuda/kernels/README.md`. Use
   `MeasureRow` runs one measurement through `AddTiming`. A memory-bound family
   calls `MeasureRow` and states nothing else.
 - `BenchReport::Add` collects a row.
+- `BenchReport::SetRowIdentity` states the family and the phase that every later
+  row inherits. State a family the model states, or the kernel's own.
 - `BenchReport::UseDevicePeak` states the two denominators of every row: the
   running card's declared rate at a precision, and its declared peak bandwidth.
   One call, and no benchmark names a device or a table.
@@ -255,6 +257,25 @@ tools/nanochat attain --bench bench.json --roofline roof.json
 `attain` prints the fraction of the bound each family reached, the binding
 limit, and the gap. Its output is the attainment record of
 [performance-model.md](performance-model.md) section 10.
+
+**A family is a join key, so a pair joins only work both sides state.** A
+per-kernel benchmark states the kernel it times. One model row can cover several
+kernels: `norms_and_pointwise` prices the norms, the pointwise steps, the QkPrep,
+and the value gate in one traffic count. No single-kernel row states that count,
+so each reads `no bound row`. A kernel renamed to the aggregate would read the
+whole step against one pass, a fraction far above 1.0.
+
+`grad_norm` and `decode` join nothing for the same reason: the model states no
+clip row, and it prices a decode step with `EstimateDecodeFlops` and not with a
+row. A family that matches no model row is reported unjoined.
+
+**An aggregate row is compared against the sum of its members.** `AGGREGATES` in
+`python/nanochat_cpp/attain.py` states the member families of an aggregate row,
+and `attain` sums their rows of the same phase and precision. The sum is the
+aggregate's own unit, so one bound meets one measurement. A group states a
+fraction only when every member is present once and the summed traffic is the
+bound's traffic within one percent. Otherwise it states the member that is
+missing, or how far the traffic falls short, and it states no fraction.
 
 ## 4. Root-cause checklist
 

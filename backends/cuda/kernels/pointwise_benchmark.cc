@@ -213,6 +213,7 @@ int main(int argc, char** argv) {
     base.name =
         std::string("pointwise:") + PointwiseOpName(row.op) + ":" + row.shape;
     base.shape = row.shape;
+    // The kernel's family: the model prices this pass in its aggregate row.
     base.family = "pointwise";
     base.phase = row.phase;
     // The traffic travels with the row, so the report states the byte rate and

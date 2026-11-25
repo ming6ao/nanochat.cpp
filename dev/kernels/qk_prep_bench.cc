@@ -52,6 +52,7 @@ void Measure(BenchReport* report, Harness* harness, const char* phase,
   nanochat::BenchRow row;
   row.name = name;
   row.shape = shape;
+  // The kernel's family: the model prices the QkPrep in its aggregate row.
   row.family = "qk_prep";
   row.phase = phase;
   row.bytes = bytes;

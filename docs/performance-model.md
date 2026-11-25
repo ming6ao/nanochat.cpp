@@ -527,6 +527,9 @@ sides, and `work_ratio`. `gflops` and `mfu` join the same way. Two shapes join
 when they agree on every token they both state, so a bound that also names the
 layer count still meets a measured row that does not.
 
+One model row can cover several kernels, so a `norms_and_pointwise` measurement
+joins nothing ([performance.md](performance.md) section 3).
+
 `tools/nanochat attain --bench FILE --roofline FILE` performs the join. It is
 the only place the two reports meet, and section 10 defines the record it
 writes.
@@ -697,6 +700,12 @@ Two rules come out of the join and are enforced by it:
    about another, and the model cannot time a card it cannot run on. Each row
    therefore names the device that tested it, and the join states plainly when
    the bound and the measurement name different cards.
+
+An aggregate row of the counter table is read from the sum of its member
+families, because one kernel is not the aggregate. The record states the summed
+time and its fraction of the bound. When the sum cannot show that it covers the
+bound, the record states the member that is missing or the shortfall instead of
+a fraction ([performance.md](performance.md) section 3).
 
 The record for the depth-24 shape:
 

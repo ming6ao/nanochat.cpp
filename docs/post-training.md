@@ -1144,11 +1144,17 @@ the GEMM sweep at fp8, and no chain leg can serve it. A report's
 `host.precision` is a fact of the library that ran, so a bf16 image cannot
 measure an fp8 build and label the result honestly.
 
-The app therefore holds one more image, `h100-fp8`, and one more card job,
-`gemm_bench_fp8`. The image is in `LEGS`, because a lookup by name must reach it.
-It is not in `LEG_ORDER`, so no run of the chain ever picks it up. P3 keeps its
-rule: the two chain legs stay at fp32 and bf16, and the fp8 image times a
-benchmark and trains nothing.
+The app therefore holds one more image, `h100-fp8`. The image is in `LEGS`,
+because a lookup by name must reach it. It is not in `LEG_ORDER`, so no run of
+the chain ever picks it up. P3 keeps its rule: the two chain legs stay at fp32
+and bf16, and the fp8 image trains nothing.
+
+The image holds a warm function and no card job. The job it held,
+`gemm_bench_fp8`, measured the fp8 column against the CUTLASS arm, and that arm
+left the tree ([kernels.md](kernels.md) Part 3 section 3).
+`gemm_benchmark` links the cuBLAS and warpgroup arms at bf16, so no binary this
+tree builds states an fp8 row. The fp8 campaign returns to the image when a
+kernel states one.
 
 The build helper gained `fp8` in `SUPPORTED_PRECISIONS` for the same reason. It
 passes the leg's precision through the one builder, so the image states

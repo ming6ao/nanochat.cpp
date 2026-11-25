@@ -21,6 +21,11 @@ Two rules come from the model document and are enforced here:
   benchmark ran on. When that differs from the device the bound was computed
   for, the row says so, because a bound for one card says nothing about another
   (`docs/performance-model.md` section 10).
+
+An aggregate row of the counter table is compared against the sum of its member
+families and never against one kernel. `AGGREGATES` states the members, and a
+group states a fraction only when every member is present and the members'
+traffic covers the bound's traffic.
 """
 
 import json
@@ -31,6 +36,23 @@ BENCH_SCHEMA = "nanochat.bench.v3"
 # The four keys a joined row carries. A row that states none of them takes part
 # in no join, so a benchmark that names no family still reports its time.
 IDENTITY_KEYS = ("family", "phase", "precision", "shape")
+
+# The aggregate rows of the counter table, and the measured families that cover
+# one. `src/performance_model.cc` prices a whole group of row kernels in one
+# traffic count, so a per-kernel row joins nothing: the bound covers every row
+# pass of the step and one kernel is one pass. This table is the single statement
+# of the members, and `group_records` sums them, so the comparison is made in the
+# aggregate's own unit. The traffic sum is the check on the table: a member left
+# out shows up as a shortfall (docs/performance.md section 3).
+AGGREGATES = {
+    "norms_and_pointwise": ("rms_norm", "pointwise", "qk_prep",
+                            "value_gate"),
+}
+
+# The band the summed member traffic must fall in, as a share of the aggregate
+# row's traffic. One side computes the bound and the other states the bytes of
+# the kernels it ran, so the two agree within rounding and not to the last digit.
+GROUP_COVERAGE = (0.99, 1.01)
 
 
 def _load(path: str, expected: str) -> dict:
@@ -164,8 +186,13 @@ def summarize(bound_report: dict, measured_report: dict) -> dict:
     joined = join(bound_report, measured_report)
     rows = [attainment_row(item, bound_device, measured_device)
             for item in joined]
+    # The aggregate rows come after the measured ones, because a group is a sum
+    # of rows that are already there and never replaces one.
+    groups = group_records(bound_report, measured_report, measured_device)
     matched = [row for row in rows if row["fraction"] is not None]
-    worst = min(matched, key=lambda row: row["fraction"]) if matched else None
+    fractions = matched + [group for group in groups
+                           if group["fraction"] is not None]
+    worst = min(fractions, key=lambda row: row["fraction"]) if fractions else None
     return {
         "schema": "nanochat.attainment.v1",
         "bound_device": bound_device,
@@ -175,10 +202,112 @@ def summarize(bound_report: dict, measured_report: dict) -> dict:
         # The device that validates the record is the one the benchmark ran on.
         "validated_on": measured_device,
         "rows": rows,
+        "groups": groups,
+        # The count is over the measured rows and not over the groups, so a
+        # field of version 1 keeps the meaning it had before groups existed.
         "unbound_rows": len(rows) - len(matched),
         "worst_family": worst["family"] if worst else "",
         "worst_fraction": worst["fraction"] if worst else None,
     }
+
+
+def _member_rows(measured_report: dict, family: str, phase: str,
+                 precision: str) -> list[dict]:
+    """The rows of one member family at one phase and one precision."""
+    rows = []
+    for row in measured_report.get("rows", []):
+        if row.get("family") != family:
+            continue
+        if row.get("phase") and row.get("phase") != phase:
+            continue
+        if row.get("precision") and row.get("precision") != precision:
+            continue
+        rows.append(row)
+    return rows
+
+
+def _group_record(bound: dict, members: tuple, measured_report: dict,
+                  measured_device: str) -> dict:
+    """One aggregate row, from the sum of the rows that are its members."""
+    family = bound.get("family", "")
+    phase = bound.get("phase", "")
+    precision = bound.get("precision", "")
+    record = {
+        "family": family,
+        "phase": phase,
+        "precision": precision,
+        "shape": bound.get("shape", ""),
+        "members": list(members),
+        "measured_ms": 0.0,
+        "measured_gflops": 0.0,
+        # The members state different work ratios against different kernels, so
+        # a sum would be a number the counter table never predicted.
+        "measured_work_ratio": 0.0,
+        "measured_mfu": 0.0,
+        "bound_ms": float(bound.get("ms", 0.0)),
+        "bound_work_ratio": float(bound.get("work_ratio", 0.0)),
+        "limit": bound.get("limit", ""),
+        "validated_on": measured_device,
+        "fraction": None,
+    }
+    notes = []
+    counted_bytes = 0.0
+    every_row_states_bytes = True
+    counted_rows = 0
+    families = {row.get("family") for row in measured_report.get("rows", [])}
+    for member in members:
+        rows = _member_rows(measured_report, member, phase, precision)
+        if not rows:
+            if member in families:
+                notes.append(f"'{member}' states no {phase or 'measured'} row")
+            else:
+                notes.append(f"no measured family named '{member}'")
+            continue
+        if len(rows) > 1:
+            notes.append(f"the member family '{member}' states {len(rows)} "
+                         "rows and the group needs one")
+            continue
+        counted_rows += 1
+        record["measured_ms"] += float(rows[0].get("ms", 0.0))
+        if rows[0].get("bytes") is None:
+            every_row_states_bytes = False
+        else:
+            counted_bytes += float(rows[0]["bytes"])
+    # The traffic is the check that the members are the bound's own work. A sum
+    # of a part of the bound is not the bound, so a group that cannot show
+    # coverage states no fraction. A sum of nothing states no coverage either:
+    # the missing-member notes are the reason.
+    bound_bytes = float(bound.get("bytes", 0.0))
+    if not counted_rows:
+        pass
+    elif not every_row_states_bytes:
+        notes.append("a member row states no traffic, so the coverage is "
+                     "unchecked")
+    elif not bound_bytes > 0.0:
+        notes.append("the bound states no traffic, so the coverage is unchecked")
+    else:
+        coverage = counted_bytes / bound_bytes
+        if not GROUP_COVERAGE[0] <= coverage <= GROUP_COVERAGE[1]:
+            notes.append(f"the members move {counted_bytes:.0f} bytes and the "
+                         f"bound states {bound_bytes:.0f}, {coverage:.2f} of it")
+    if not notes and record["measured_ms"] > 0.0 and record["bound_ms"] > 0.0:
+        # Unclamped, as a measured row's fraction is.
+        record["fraction"] = record["bound_ms"] / record["measured_ms"]
+    record["note"] = "; ".join(notes)
+    return record
+
+
+def group_records(bound_report: dict, measured_report: dict,
+                  measured_device: str = "") -> list[dict]:
+    """One record per aggregate bound row, from the sum of its members."""
+    records = []
+    for bound in bound_report.get("rows", []):
+        members = AGGREGATES.get(bound.get("family", ""))
+        if not members:
+            continue
+        records.append(_group_record(bound, members, measured_report,
+                                     measured_device))
+    return records
 
 
 def _format_ms(value) -> str:
@@ -200,7 +329,7 @@ def markdown_rows(record: dict) -> str:
         "| Fraction | Issue/need | Limit | Validated on | Gap cause |",
         "|---|---|---|---|---:|---:|---:|---:|---|---|---|",
     ]
-    for row in record["rows"]:
+    for row in record["rows"] + (record.get("groups") or []):
         lines.append(
             "| {family} | {phase} | {precision} | {shape} | {bound} | {measured} "
             "| {fraction} | {ratio} | {limit} | {device} | {note} |".format(
@@ -231,6 +360,12 @@ def _text(record: dict) -> str:
         lines.append(
             f"unjoined     : {record['unbound_rows']} measured row(s) have no "
             "bound row")
+    groups = record.get("groups") or []
+    if groups:
+        summed = sum(1 for group in groups if group["fraction"] is not None)
+        lines.append(
+            f"grouped      : {summed} of {len(groups)} aggregate row(s) "
+            "summed from their members")
     if record["worst_fraction"] is not None:
         lines.append(
             f"worst family : {record['worst_family']} at "

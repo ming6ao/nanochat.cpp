@@ -57,6 +57,7 @@ void BenchSpan(BenchReport* report, Harness* harness, Rng* rng, int n,
   std::snprintf(fields, sizeof(fields), "n=%d", n);
   BenchRow row;
   row.name = std::string("grad_norm:") + fields;
+  // The model states no clip row; its optimizer row is the state pass.
   row.family = "grad_norm";
   row.phase = "optimizer";
   row.bytes = bytes;

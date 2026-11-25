@@ -58,6 +58,7 @@ void BenchShape(BenchReport* report, Harness* harness, Rng* rng, int rows,
   std::snprintf(fields, sizeof(fields), "r=%d:d=%d", rows, dim);
   BenchRow row;
   row.name = std::string("rms_norm:") + fields;
+  // The kernel's family: the model prices the norm in its aggregate row.
   row.family = "rms_norm";
   row.phase = "forward";
   row.bytes = bytes;
