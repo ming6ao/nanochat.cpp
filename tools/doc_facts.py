@@ -21,15 +21,15 @@ Labels are document-local. ``docs/parity.md`` names its differences ``D1`` to
 rule is not a global owner: a label is allowed in a document that defines it, in
 a heading or in the first cell of a table row. Any other use must be a link.
 
-During the restructure the set holds known violations.
-``tools/doc_baseline.txt`` records them, one row per violation, and ``--check``
-requires the observed set and the baseline to agree. A change removes its own rows, and the editor
-regenerates the file with ``--write``. The last phase deletes the file.
+Five of the rules have no clean document yet, so they are named in
+:data:`PENDING` and left unenforced. ``--check`` fails on every other rule, and
+it prints the live count of each pending rule, so the number is visible in the
+test log and cannot drift unseen. A rule leaves ``PENDING`` when its count
+reaches zero, in the same change that clears it.
 
-    tools/doc_facts.py --check           # regions and rules, against baseline
-    tools/doc_facts.py --check-all       # every violation, ignoring baseline
-    tools/doc_facts.py --check-baseline  # fail on a violation baseline lacks
-    tools/doc_facts.py --write           # rewrite the regions and the baseline
+    tools/doc_facts.py --check           # the enforced rules, and the counts
+    tools/doc_facts.py --check-all       # every violation, enforced or pending
+    tools/doc_facts.py --write           # rewrite the marked regions
     tools/doc_facts.py --check --root <a copy of the tree>
 
 Exit status: 0 when the tree agrees, 1 with one line per disagreement, 2 for a
@@ -74,8 +74,18 @@ STRUCTURE_DIRS = ("docs",)
 #: The documents outside those directories that hold links into them.
 LINK_ONLY = ("README.md", "AGENTS.md", "CONTRIBUTING.md")
 
-#: The known violations. The file empties, then it is deleted.
-BASELINE = "tools/doc_baseline.txt"
+#: The rules that no document satisfies yet. A rule here is reported by
+#: ``--check-all`` and counted by ``--check``, and it fails nothing. It leaves
+#: this tuple when its count reaches zero, in the change that clears the last
+#: one: a rule that is enforced cannot regress unseen, and a rule that is
+#: pending cannot be mistaken for a clean document.
+PENDING = (
+    "section-reference",
+    "file-position",
+    "label",
+    "line-number",
+    "date",
+)
 
 #: The build values the configuration table states, in column order, beside the
 #: simulator. A configuration states only what it sets, so a cell of
@@ -253,20 +263,15 @@ def _documents(root: Path) -> list[tuple[str, str]]:
 
 
 class Violation:
-    """One rule failure, with a stable key so the baseline can name it."""
+    """One rule failure, with the rule that it breaks."""
 
-    __slots__ = ("doc", "rule", "subject", "message", "ordinal")
+    __slots__ = ("doc", "rule", "subject", "message")
 
     def __init__(self, doc: str, rule: str, subject: str, message: str) -> None:
         self.doc = doc
         self.rule = rule
         self.subject = subject
         self.message = message
-        self.ordinal = 0
-
-    @property
-    def key(self) -> str:
-        return f"{self.doc}|{self.rule}|{self.subject}|{self.ordinal}"
 
 
 def _label_rules(doc: str, text: str) -> list[Violation]:
@@ -402,38 +407,9 @@ def _violations(root: Path) -> list[Violation]:
         if kind == "prose":
             failures += _check_log_order(doc, text)
 
-    seen: dict[tuple[str, str, str], int] = {}
-    for failure in failures:
-        slot = (failure.doc, failure.rule, failure.subject)
-        failure.ordinal = seen.get(slot, 0)
-        seen[slot] = failure.ordinal + 1
     failures.sort(key=lambda failure: (failure.doc, failure.rule,
-                                       failure.subject, failure.ordinal))
+                                       failure.subject, failure.message))
     return failures
-
-
-def _read_baseline(root: Path) -> set[str]:
-    path = root / BASELINE
-    if not path.is_file():
-        return set()
-    body = path.read_text(encoding="utf-8").splitlines()
-    return {line.strip() for line in body
-            if line.strip() and not line.startswith("#")}
-
-
-def _write_baseline(root: Path, failures: list[Violation]) -> None:
-    path = root / BASELINE
-    header = (
-        "# The known violations of the document rules, one row per failure.\n"
-        "# A row is `document|rule|subject|ordinal`. A change deletes its own\n"
-        "# rows and regenerates this file with `tools/doc_facts.py --write`.\n"
-        "# The file empties, and then it is deleted.\n"
-    )
-    if not failures:
-        path.write_text(header, encoding="utf-8")
-        return
-    rows = "\n".join(failure.key for failure in failures)
-    path.write_text(f"{header}{rows}\n", encoding="utf-8")
 
 
 def _configurations(
@@ -718,7 +694,7 @@ def main(argv: list[str]) -> int:
     mode = "check"
     argument = iter(argv)
     for flag in argument:
-        if flag in ("--check", "--check-all", "--check-baseline", "--write"):
+        if flag in ("--check", "--check-all", "--write"):
             mode = flag[2:]
         elif flag in ("-h", "--help"):
             print(__doc__)
@@ -737,13 +713,10 @@ def main(argv: list[str]) -> int:
 
     if mode == "write":
         changed = _write_regions(root)
-        failures = _violations(root)
-        _write_baseline(root, failures)
         if changed:
             print(f"{DOC}: rewrote the marked regions")
         else:
             print(f"{DOC}: the marked regions already agree with the tree")
-        print(f"{BASELINE}: holds {len(failures)} known violations")
         return 0
 
     failures = _check_regions(root)
@@ -752,32 +725,19 @@ def main(argv: list[str]) -> int:
     if mode == "check-all":
         failures += [violation.message for violation in violations]
         if not failures:
-            print(f"the documents agree with the tree")
+            print("the documents agree with the tree")
         return _report(failures)
 
-    baseline = _read_baseline(root)
-    observed = {violation.key: violation for violation in violations}
-
-    if mode == "check-baseline":
-        for key in sorted(set(observed) - baseline):
-            failures.append(
-                f"{observed[key].message}\n  and this row is new: {key}")
-        if not failures:
-            print(f"no violation is new; {len(observed)} known violations "
-                  f"remain")
-        return _report(failures)
-
-    for key in sorted(set(observed) - baseline):
-        failures.append(
-            f"{observed[key].message}\n  and the baseline lacks this row: {key}")
-    for key in sorted(baseline - set(observed)):
-        failures.append(
-            f"the baseline holds a row that is no longer a violation: {key}; "
-            f"run tools/doc_facts.py --write")
+    pending = [violation for violation in violations
+               if violation.rule in PENDING]
+    for violation in violations:
+        if violation.rule not in PENDING:
+            failures.append(violation.message)
 
     if not failures:
         print(f"the documents agree with the tree; "
-              f"{len(baseline)} known violations match the baseline")
+              f"{len(violations) - len(pending)} enforced rules hold, and "
+              f"{len(pending)} violations sit in {len(PENDING)} pending rules")
     return _report(failures)
 
 

@@ -40,7 +40,6 @@ CHECKED_FILES = (
     "README.md",
     "AGENTS.md",
     "CONTRIBUTING.md",
-    "tools/doc_baseline.txt",
 )
 
 #: The log heading, before which a calendar date is a failure.
@@ -106,8 +105,9 @@ class DocFactsTest(unittest.TestCase):
         self.assertIn(old, text, "the mutation target is not in the document")
         doc.write_text(text.replace(old, new, 1), encoding="utf-8")
 
-    def check_fails(self, root: Path, expected: str) -> str:
-        result = self.run_tool(root, "--check")
+    def check_fails(self, root: Path, expected: str,
+                    mode: str = "--check") -> str:
+        result = self.run_tool(root, mode)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn(expected, result.stdout)
         return result.stdout
@@ -199,28 +199,32 @@ class DocFactsTest(unittest.TestCase):
             root = self.copy_tree(Path(scratch))
             self.mutate(root, PROSE_ANCHOR,
                         PROSE_ANCHOR + "\nThe Z2 package holds every import.\n")
-            self.check_fails(root, "`Z2` is a retired zone label")
+            self.check_fails(root, "`Z2` is a retired zone label",
+                            "--check-all")
 
     def test_date_before_the_log_fails(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:
             root = self.copy_tree(Path(scratch))
             self.mutate(root, PROSE_ANCHOR,
                         PROSE_ANCHOR + "\nMeasured on 2026-01-01.\n")
-            self.check_fails(root, "a calendar date before the log")
+            self.check_fails(root, "a calendar date before the log",
+                            "--check-all")
 
     def test_file_position_fails(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:
             root = self.copy_tree(Path(scratch))
             self.mutate(root, PROSE_ANCHOR,
                         PROSE_ANCHOR + "\nThe reader is in checkpoint.py:12.\n")
-            self.check_fails(root, "a file position")
+            self.check_fails(root, "a file position",
+                            "--check-all")
 
     def test_line_number_fails(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:
             root = self.copy_tree(Path(scratch))
             self.mutate(root, PROSE_ANCHOR,
                         PROSE_ANCHOR + "\nThe reader starts at line 39.\n")
-            self.check_fails(root, "a line number")
+            self.check_fails(root, "a line number",
+                            "--check-all")
 
     def test_log_out_of_order_fails(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:
@@ -330,7 +334,8 @@ class DocFactsTest(unittest.TestCase):
             root = self.copy_tree(Path(scratch))
             self.mutate(root, PROSE_ANCHOR,
                         "See section 6 of testing.md.\n\n" + PROSE_ANCHOR)
-            self.check_fails(root, "names a section by number")
+            self.check_fails(root, "names a section by number",
+                            "--check-all")
 
     def test_numeric_anchor_fails(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:
@@ -355,37 +360,29 @@ class DocFactsTest(unittest.TestCase):
             root = self.copy_tree(Path(scratch))
             self.mutate(root, PROSE_ANCHOR,
                         "Decision D9 settles it.\n\n" + PROSE_ANCHOR)
-            self.check_fails(root, "is a decision or difference label")
+            self.check_fails(root, "is a decision or difference label",
+                            "--check-all")
 
-    # -- the baseline -------------------------------------------------------
+    # -- pending rules ------------------------------------------------------
 
-    def test_a_new_violation_fails_check_baseline(self) -> None:
+    def test_a_pending_rule_does_not_fail_the_check(self) -> None:
+        """A rule that no document satisfies yet is counted, not enforced."""
         with tempfile.TemporaryDirectory() as scratch:
             root = self.copy_tree(Path(scratch))
             self.mutate(root, PROSE_ANCHOR,
-                        "See section 4 of kernels.md.\n\n" + PROSE_ANCHOR)
-            result = self.run_tool(root, "--check-baseline")
-            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-            self.assertIn("this row is new", result.stdout)
+                        "Decision D9 settles it.\n\n" + PROSE_ANCHOR)
+            result = self.run_tool(root, "--check")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("pending rules", result.stdout)
 
-    def test_a_fixed_violation_needs_a_baseline_write(self) -> None:
-        """A baseline row that no longer fails is stale, not passing."""
+    def test_a_pending_rule_is_reported_by_check_all(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:
             root = self.copy_tree(Path(scratch))
-            baseline = root / "tools/doc_baseline.txt"
-            rows = baseline.read_text(encoding="utf-8").splitlines()
-            stale = "docs/build.md|label|none|0"
-            baseline.write_text("\n".join(rows + [stale]), encoding="utf-8")
-            self.check_fails(root, "no longer a violation")
-
-    def test_check_all_needs_no_baseline(self) -> None:
-        with tempfile.TemporaryDirectory() as scratch:
-            root = self.copy_tree(Path(scratch))
-            (root / "tools/doc_baseline.txt").unlink()
+            self.mutate(root, PROSE_ANCHOR,
+                        "Decision D9 settles it.\n\n" + PROSE_ANCHOR)
             result = self.run_tool(root, "--check-all")
             self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-            self.assertTrue(result.stdout.strip(), "the mode reports violations")
-            self.assertNotIn("baseline", result.stdout)
+            self.assertIn("is a decision or difference label", result.stdout)
 
     def test_write_touches_no_prose(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:

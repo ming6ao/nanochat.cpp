@@ -216,7 +216,6 @@ py_test(
     srcs = ["doc_facts_test.py"],
     data = [
         ":doc_facts",
-        "doc_baseline.txt",
         "//:.bazelrc",
         "//:AGENTS.md",
         "//:CONTRIBUTING.md",
