@@ -12,3 +12,10 @@
 # Python bytecode caches from the tool and test scripts.
 __pycache__/
 *.pyc
+
+# The editor language server's symbol index. It is rebuilt from the source, and
+# it is specific to one host. clangd writes it under .cache/clangd/index.
+/.cache/
+# The editor's compile database. tools/clangd/refresh_compile_commands.py
+# regenerates it from Bazel's analysis lines after a BUILD.bazel change.
+/compile_commands.json
