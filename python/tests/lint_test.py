@@ -26,7 +26,7 @@ exit {code}
 
 
 class LintTest(unittest.TestCase):
-    """The five text checks, the formatter call, and the exit codes."""
+    """The text checks, the formatter call, and the exit codes."""
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -141,15 +141,66 @@ class LintTest(unittest.TestCase):
 
     def test_every_check_reports_in_one_run(self) -> None:
         source = self.write_source(
-            "all.cc",
+            "src/json.h",
             'using namespace std;\n#include "tensor.h"\nint n = (int)v;\n'
             "// caf\u00e9\n"
             "#if NANOCHAT_PRECISION != 0\n"
-            "#endif\n")
-        status, _, err = self.run_lint(source)
+            "#endif\n"
+            "bool Parse(const char* text, std::string* error);\n"
+            '#include "gloop/base/fprint.h"\n')
+        # The Abseil include is legal in `src/`, so the run needs a file that may
+        # not carry one.
+        public_header = self.write_source(
+            "include/nanochat/data.h", '#include "absl/status/status.h"\n')
+        status, _, err = self.run_lint(source, public_header)
         self.assertEqual(status, 1)
         for message, _ in lint.CHECKS:
             self.assertIn(message, err)
+
+    # -- the status vocabulary --------------------------------------------
+
+    def test_a_host_source_may_include_abseil(self) -> None:
+        source = self.write_source(
+            "src/reader.cc", '#include "absl/status/status.h"\n')
+        status, _, err = self.run_lint(source)
+        self.assertEqual(status, 0, err)
+
+    def test_a_public_header_may_not_include_abseil(self) -> None:
+        source = self.write_source(
+            "include/nanochat/data.h", '#include "absl/status/status.h"\n')
+        status, _, err = self.run_lint(source)
+        self.assertEqual(status, 1)
+        self.assertIn("Abseil include outside the host sources", err)
+        self.assertIn(f"{source}:1:", err)
+
+    def test_a_device_source_may_not_include_abseil(self) -> None:
+        source = self.write_source(
+            "src/kernels/pointwise.cu", '#include "absl/status/status.h"\n')
+        status, _, err = self.run_lint(source)
+        self.assertEqual(status, 1)
+        self.assertIn("Abseil include outside the host sources", err)
+
+    def test_an_error_parameter_in_a_migrated_file_fails(self) -> None:
+        source = self.write_source(
+            "src/json.h", "bool Parse(const char* text, std::string* error);\n")
+        status, _, err = self.run_lint(source)
+        self.assertEqual(status, 1)
+        self.assertIn("migrated file", err)
+
+    def test_an_error_parameter_elsewhere_passes(self) -> None:
+        source = self.write_source(
+            "src/legacy.cc",
+            "bool Parse(const char* text, std::string* error);\n")
+        status, _, err = self.run_lint(source)
+        self.assertEqual(status, 0, err)
+
+    def test_a_gloop_include_fails(self) -> None:
+        source = self.write_source(
+            "src/base.cc", '#include "gloop/enforce_gloop_support.h"\n')
+        status, _, err = self.run_lint(source)
+        self.assertEqual(status, 1)
+        self.assertIn("gloop include", err)
+        self.assertIn(f"{source}:1:", err)
 
     # -- the formatter ----------------------------------------------------
 

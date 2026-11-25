@@ -29,8 +29,9 @@ std::string Offset(int offset, const std::string& what) {
 
 class Reader {
  public:
-  Reader(const std::string& text, std::string* error)
-      : text_(text), error_(error) {}
+  explicit Reader(const std::string& text) : text_(text) {}
+
+  const absl::Status& status() const { return status_; }
 
   bool Read(Value* out) {
     SkipWhitespace();
@@ -45,7 +46,7 @@ class Reader {
 
  private:
   bool Fail(const std::string& what) {
-    if (error_ != nullptr) *error_ = Offset(static_cast<int>(pos_), what);
+    status_ = absl::InvalidArgumentError(Offset(static_cast<int>(pos_), what));
     return false;
   }
 
@@ -284,7 +285,7 @@ class Reader {
   }
 
   const std::string& text_;
-  std::string* error_;
+  absl::Status status_;
   std::size_t pos_ = 0;
 };
 
@@ -326,33 +327,26 @@ const char* Value::KindName() const {
   return "unknown";
 }
 
-bool Parse(const std::string& text, Value* out, std::string* error) {
-  if (error != nullptr) error->clear();
-  if (out == nullptr) {
-    if (error != nullptr) *error = "no output value";
-    return false;
-  }
+absl::Status Parse(const std::string& text, Value* out) {
+  if (out == nullptr) return absl::InvalidArgumentError("no output value");
   Value parsed;
-  Reader reader(text, error);
-  if (!reader.Read(&parsed)) return false;
+  Reader reader(text);
+  if (!reader.Read(&parsed)) return reader.status();
   *out = std::move(parsed);
-  return true;
+  return absl::Status();
 }
 
-bool ParseFile(const std::string& path, Value* out, std::string* error) {
+absl::Status ParseFile(const std::string& path, Value* out) {
   std::ifstream in(path);
-  if (!in.good()) {
-    if (error != nullptr) *error = "cannot read " + path;
-    return false;
-  }
+  if (!in.good()) return absl::FailedPreconditionError("cannot read " + path);
   const std::string text((std::istreambuf_iterator<char>(in)),
                          std::istreambuf_iterator<char>());
-  std::string why;
-  if (!Parse(text, out, &why)) {
-    if (error != nullptr) *error = path + ": " + why;
-    return false;
+  const absl::Status status = Parse(text, out);
+  if (!status.ok()) {
+    return absl::InvalidArgumentError(path + ": " +
+                                      std::string(status.message()));
   }
-  return true;
+  return absl::Status();
 }
 
 }  // namespace json

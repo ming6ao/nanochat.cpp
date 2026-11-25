@@ -56,6 +56,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/status/status.h"
 #include "nanochat/model_spec.h"
 #include "src/json.h"
 #include "tests/oracle_fixture.h"
@@ -201,9 +202,9 @@ const std::vector<Value>& WantArray(const Value& object, const char* key,
 
 Value ParseJsonFile(const std::string& path) {
   Value value;
-  std::string error;
-  if (!nanochat::json::ParseFile(path, &value, &error)) {
-    throw std::runtime_error(path + ": " + error);
+  const absl::Status status = nanochat::json::ParseFile(path, &value);
+  if (!status.ok()) {
+    throw std::runtime_error(path + ": " + std::string(status.message()));
   }
   return value;
 }

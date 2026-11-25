@@ -313,8 +313,10 @@ int RunSft(int argc, char** argv) {
   // sequence length, which the SFT mix uses verbatim.
   nanochat::SftShard shard;
   std::string shard_error;
-  if (!nanochat::LoadSftShard(rows_path, &shard, &shard_error)) {
-    std::fprintf(stderr, "sft_main: %s\n", shard_error.c_str());
+  const absl::Status shard_status = nanochat::LoadSftShard(rows_path, &shard);
+  if (!shard_status.ok()) {
+    std::fprintf(stderr, "sft_main: %s\n",
+                 std::string(shard_status.message()).c_str());
     return 2;
   }
   // The shard owns the sequence length (section 5.1: the row capacity is
@@ -398,8 +400,11 @@ int RunSft(int argc, char** argv) {
   bool have_val = false;
   if (!val_rows_path.empty()) {
     std::string val_error;
-    if (!nanochat::LoadSftShard(val_rows_path, &val_shard, &val_error)) {
-      std::fprintf(stderr, "sft_main: %s\n", val_error.c_str());
+    const absl::Status val_status =
+        nanochat::LoadSftShard(val_rows_path, &val_shard);
+    if (!val_status.ok()) {
+      std::fprintf(stderr, "sft_main: %s\n",
+                   std::string(val_status.message()).c_str());
       return 2;
     }
     if (val_shard.seq != shard_seq) {

@@ -51,7 +51,6 @@ New here? Start with [../README.md](../README.md) for the quickstart, then
 | Document | Contents |
 |---|---|
 | [host-portability.md](host-portability.md) | Toolchain, optional sandbox, devices, Kaggle, and the pipeline chain on three hosts. Part 1: the H100 node run book |
-| [clang-cuda.md](clang-cuda.md) | The design for a clang-native CUDA build: the two clang paths, the clang and CUDA version pairing, the byte-exact parity cost, the six phases with their gates, the risks, and the rollback |
 | [dependency-admission.md](dependency-admission.md) | How the tree admits a third-party dependency: the five facts a proposal needs, the admitted set, and the first record, the Abseil 20260817.0 pin with its graph cost, its boundary rule, its gates, and its rollback |
 | [sandbox.md](sandbox.md) | Execution sandbox and host resource governance. Part 1: the GPU job queue |
 

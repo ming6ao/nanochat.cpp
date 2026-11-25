@@ -214,8 +214,8 @@ void ParsePageHeaderFields(CompactReader* reader, PageHeader* out) {
 
 }  // namespace
 
-bool ParseFileMetaData(const std::uint8_t* data, std::size_t size,
-                       FileMetaData* out, std::string* error) {
+absl::Status ParseFileMetaData(const std::uint8_t* data, std::size_t size,
+                               FileMetaData* out) {
   CompactReader reader(data, size);
   ParseStructFields(&reader, [&](int field_id, CompactType type) {
     switch (field_id) {
@@ -259,24 +259,17 @@ bool ParseFileMetaData(const std::uint8_t* data, std::size_t size,
         break;
     }
   });
-  if (!reader.ok()) {
-    if (error != nullptr) *error = reader.error();
-    return false;
-  }
-  return true;
+  if (!reader.ok()) return absl::InvalidArgumentError(reader.error());
+  return absl::Status();
 }
 
-bool ParsePageHeader(const std::uint8_t* data, std::size_t size,
-                     std::size_t* consumed, PageHeader* out,
-                     std::string* error) {
+absl::Status ParsePageHeader(const std::uint8_t* data, std::size_t size,
+                             std::size_t* consumed, PageHeader* out) {
   CompactReader reader(data, size);
   ParsePageHeaderFields(&reader, out);
-  if (!reader.ok()) {
-    if (error != nullptr) *error = reader.error();
-    return false;
-  }
+  if (!reader.ok()) return absl::InvalidArgumentError(reader.error());
   if (consumed != nullptr) *consumed = reader.position();
-  return true;
+  return absl::Status();
 }
 
 }  // namespace parquet

@@ -11,9 +11,10 @@ module(
 )
 
 # rules_cc is declared directly because Bazel 9 removed the native cc_*
-# autoloads; the version matches the minimum Bazel 9 resolves transitively
-# (protobuf 33.4 pulls rules_cc 0.2.17).
-bazel_dep(name = "rules_cc", version = "0.2.17")
+# autoloads. The version follows the highest request in the module graph:
+# abseil-cpp 20260817.0 requests rules_cc 0.2.22, and version selection takes
+# the highest request.
+bazel_dep(name = "rules_cc", version = "0.2.22")
 
 # Shell rules for the tools/ host tests. Bazel 8 removed the native sh_* rules
 # and Bazel 9 removed the remaining autoloads, so declare the rule set directly,
@@ -29,6 +30,14 @@ bazel_dep(name = "rules_python", version = "1.7.0")
 # only decompressor the native reader needs (docs/data.md). The
 # module comes from the Bazel Central Registry; the target is @zstd//:zstd.
 bazel_dep(name = "zstd", version = "1.5.7")
+
+# The status vocabulary of the host layer (docs/dependency-admission.md). The
+# host sources and their tests include it directly, and no dependency name
+# reaches a frozen header, the kernel seam, a device pass, or the C ABI. The
+# version is the August 2026 long-term-support release on the Bazel Central
+# Registry. The graph also selects the release's own dependencies; the record in
+# docs/dependency-admission.md states the cost of each one.
+bazel_dep(name = "abseil-cpp", version = "20260817.0")
 
 # CUDA kernel rules (cuda_library / cuda_binary / cuda_test) plus the
 # local-toolkit toolchain. The Debian/Ubuntu toolkit is detected in place, so

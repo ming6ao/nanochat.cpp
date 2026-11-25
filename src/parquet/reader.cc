@@ -15,6 +15,8 @@
 
 #include <zstd.h>
 
+#include "absl/status/status.h"
+#include "absl/status/statusor.h"
 #include "src/parquet/format.h"
 #include "src/parquet/levels.h"
 
@@ -30,9 +32,8 @@ std::uint32_t ReadLE32(const std::uint8_t* data) {
          (static_cast<std::uint32_t>(data[3]) << 24);
 }
 
-bool Fail(std::string* error, const std::string& message) {
-  if (error != nullptr) *error = message;
-  return false;
+absl::Status Fail(const std::string& message) {
+  return absl::InvalidArgumentError(message);
 }
 
 bool HasGlob(const std::string& path) {
@@ -40,8 +41,8 @@ bool HasGlob(const std::string& path) {
 }
 
 // Expands the globs and orders every file by name, then removes a duplicate.
-bool ExpandPaths(const std::vector<std::string>& inputs,
-                 std::vector<std::string>* files, std::string* error) {
+absl::Status ExpandPaths(const std::vector<std::string>& inputs,
+                         std::vector<std::string>* files) {
   for (const std::string& input : inputs) {
     if (input.empty()) continue;
     if (!HasGlob(input)) {
@@ -57,7 +58,7 @@ bool ExpandPaths(const std::vector<std::string>& inputs,
     }
     if (status != 0) {
       globfree(&result);
-      return Fail(error, "parquet reader: bad glob: " + input);
+      return Fail("parquet reader: bad glob: " + input);
     }
     for (std::size_t i = 0; i < result.gl_pathc; ++i) {
       files->emplace_back(result.gl_pathv[i]);
@@ -66,32 +67,31 @@ bool ExpandPaths(const std::vector<std::string>& inputs,
   }
   std::sort(files->begin(), files->end());
   files->erase(std::unique(files->begin(), files->end()), files->end());
-  return true;
+  return absl::Status();
 }
 
 // Reads the footer and parses the compact-encoded `FileMetaData`.
-bool ReadFooter(const std::string& path, parquet::FileMetaData* meta,
-                std::string* error) {
+absl::Status ReadFooter(const std::string& path, parquet::FileMetaData* meta) {
   std::ifstream in(path, std::ios::binary);
-  if (!in) return Fail(error, "parquet reader: cannot open " + path);
+  if (!in) return Fail("parquet reader: cannot open " + path);
   in.seekg(0, std::ios::end);
   const std::streamoff size = in.tellg();
   if (size < 12) {
-    return Fail(error, "parquet reader: file is too small: " + path);
+    return Fail("parquet reader: file is too small: " + path);
   }
   in.seekg(size - 8, std::ios::beg);
   std::uint8_t trailer[8];
   in.read(reinterpret_cast<char*>(trailer), sizeof(trailer));
   if (in.gcount() != static_cast<std::streamsize>(sizeof(trailer))) {
-    return Fail(error, "parquet reader: truncated file trailer: " + path);
+    return Fail("parquet reader: truncated file trailer: " + path);
   }
   if (std::memcmp(trailer + 4, kParquetMagic, 4) != 0) {
-    return Fail(error, "parquet reader: missing PAR1 magic: " + path);
+    return Fail("parquet reader: missing PAR1 magic: " + path);
   }
   const std::uint32_t footer_length = ReadLE32(trailer);
   if (footer_length == 0 ||
       static_cast<std::streamoff>(footer_length) > size - 12) {
-    return Fail(error, "parquet reader: bad footer length: " + path);
+    return Fail("parquet reader: bad footer length: " + path);
   }
   std::vector<std::uint8_t> footer(footer_length);
   in.seekg(size - 8 - static_cast<std::streamoff>(footer_length),
@@ -99,70 +99,66 @@ bool ReadFooter(const std::string& path, parquet::FileMetaData* meta,
   in.read(reinterpret_cast<char*>(footer.data()),
           static_cast<std::streamsize>(footer.size()));
   if (in.gcount() != static_cast<std::streamsize>(footer.size())) {
-    return Fail(error, "parquet reader: truncated footer: " + path);
+    return Fail("parquet reader: truncated footer: " + path);
   }
-  return parquet::ParseFileMetaData(footer.data(), footer.size(), meta, error);
+  return parquet::ParseFileMetaData(footer.data(), footer.size(), meta);
 }
 
 // Checks the exact shape the reader supports: one flat OPTIONAL BYTE_ARRAY
 // leaf with the requested name.
-bool ValidateSchema(const parquet::FileMetaData& meta,
-                    const std::string& text_column, const std::string& path,
-                    std::string* error) {
+absl::Status ValidateSchema(const parquet::FileMetaData& meta,
+                            const std::string& text_column,
+                            const std::string& path) {
   if (meta.schema.size() != 2) {
-    return Fail(
-        error,
-        "parquet reader: only a one-column flat schema is supported: " + path);
+    return Fail("parquet reader: only a one-column flat schema is supported: " +
+                path);
   }
   if (meta.schema[0].num_children != 1) {
-    return Fail(error, "parquet reader: expected one column: " + path);
+    return Fail("parquet reader: expected one column: " + path);
   }
   const parquet::SchemaElement& leaf = meta.schema[1];
   if (leaf.name != text_column) {
-    return Fail(
-        error, "parquet reader: missing column '" + text_column + "': " + path);
+    return Fail("parquet reader: missing column '" + text_column +
+                "': " + path);
   }
   if (!leaf.has_type ||
       leaf.type != static_cast<int>(parquet::Type::kByteArray)) {
-    return Fail(error,
-                "parquet reader: the text column is not BYTE_ARRAY: " + path);
+    return Fail("parquet reader: the text column is not BYTE_ARRAY: " + path);
   }
   if (!leaf.has_repetition ||
       (leaf.repetition != static_cast<int>(parquet::Repetition::kOptional) &&
        leaf.repetition != static_cast<int>(parquet::Repetition::kRequired))) {
-    return Fail(
-        error, "parquet reader: the text column must not be repeated: " + path);
+    return Fail("parquet reader: the text column must not be repeated: " +
+                path);
   }
   if (leaf.num_children != 0) {
-    return Fail(error,
-                "parquet reader: nested columns are not supported: " + path);
+    return Fail("parquet reader: nested columns are not supported: " + path);
   }
-  return true;
+  return absl::Status();
 }
 
 // Reads one column chunk and appends its documents to `pending`. The chunk
 // must be a single ZSTD `DATA_PAGE` v1 sequence with PLAIN values and RLE
 // definition levels.
-bool ReadRowGroup(std::ifstream* in, const parquet::RowGroup& row_group,
-                  int max_definition_level, const std::string& path,
-                  std::deque<std::string>* pending, std::string* error) {
+absl::Status ReadRowGroup(std::ifstream* in, const parquet::RowGroup& row_group,
+                          int max_definition_level, const std::string& path,
+                          std::deque<std::string>* pending) {
   if (row_group.columns.size() != 1) {
-    return Fail(error, "parquet reader: expected one column chunk: " + path);
+    return Fail("parquet reader: expected one column chunk: " + path);
   }
   const parquet::ColumnChunk& chunk = row_group.columns[0];
   if (!chunk.has_meta_data) {
-    return Fail(error, "parquet reader: missing column metadata: " + path);
+    return Fail("parquet reader: missing column metadata: " + path);
   }
   const parquet::ColumnMetaData& meta = chunk.meta_data;
   if (meta.codec != static_cast<int>(parquet::Codec::kZstd)) {
-    return Fail(error, "parquet reader: only ZSTD is supported: " + path);
+    return Fail("parquet reader: only ZSTD is supported: " + path);
   }
   if (meta.has_dictionary_page_offset) {
-    return Fail(error,
-                "parquet reader: dictionary pages are not supported: " + path);
+    return Fail("parquet reader: dictionary pages are not supported: " + path);
   }
   if (!meta.has_data_page_offset || meta.total_compressed_size <= 0) {
-    return Fail(error, "parquet reader: missing data pages: " + path);
+    return Fail("parquet reader: missing data pages: " + path);
   }
 
   std::vector<std::uint8_t> raw(
@@ -172,7 +168,7 @@ bool ReadRowGroup(std::ifstream* in, const parquet::RowGroup& row_group,
   in->read(reinterpret_cast<char*>(raw.data()),
            static_cast<std::streamsize>(raw.size()));
   if (in->gcount() != static_cast<std::streamsize>(raw.size())) {
-    return Fail(error, "parquet reader: truncated column chunk: " + path);
+    return Fail("parquet reader: truncated column chunk: " + path);
   }
 
   std::vector<std::uint8_t> page;
@@ -181,20 +177,18 @@ bool ReadRowGroup(std::ifstream* in, const parquet::RowGroup& row_group,
   std::int64_t values_read = 0;
   while (values_read < meta.num_values) {
     if (position >= raw.size()) {
-      return Fail(error, "parquet reader: ran out of pages: " + path);
+      return Fail("parquet reader: ran out of pages: " + path);
     }
     parquet::PageHeader header;
     std::size_t header_size = 0;
-    if (!parquet::ParsePageHeader(raw.data() + position, raw.size() - position,
-                                  &header_size, &header, error)) {
-      return false;
-    }
+    const absl::Status header_status = parquet::ParsePageHeader(
+        raw.data() + position, raw.size() - position, &header_size, &header);
+    if (!header_status.ok()) return header_status;
     if (header.type != static_cast<int>(parquet::PageType::kDataPage)) {
-      return Fail(error,
-                  "parquet reader: only DATA_PAGE v1 is supported: " + path);
+      return Fail("parquet reader: only DATA_PAGE v1 is supported: " + path);
     }
     if (!header.has_data_page_header) {
-      return Fail(error, "parquet reader: missing data page header: " + path);
+      return Fail("parquet reader: missing data page header: " + path);
     }
     if (header.data_page_header.encoding !=
             static_cast<int>(parquet::Encoding::kPlain) ||
@@ -202,64 +196,61 @@ bool ReadRowGroup(std::ifstream* in, const parquet::RowGroup& row_group,
             static_cast<int>(parquet::Encoding::kRle) ||
         header.data_page_header.repetition_level_encoding !=
             static_cast<int>(parquet::Encoding::kRle)) {
-      return Fail(error, "parquet reader: unsupported page encoding: " + path);
+      return Fail("parquet reader: unsupported page encoding: " + path);
     }
     const std::size_t body = position + header_size;
     const std::size_t compressed =
         static_cast<std::size_t>(header.compressed_page_size);
     if (body + compressed > raw.size()) {
-      return Fail(error, "parquet reader: truncated page body: " + path);
+      return Fail("parquet reader: truncated page body: " + path);
     }
 
     page.resize(static_cast<std::size_t>(header.uncompressed_page_size));
     const std::size_t produced = ZSTD_decompress(page.data(), page.size(),
                                                  raw.data() + body, compressed);
     if (ZSTD_isError(produced)) {
-      return Fail(error, std::string("parquet reader: zstd: ") +
-                             ZSTD_getErrorName(produced));
+      return Fail(std::string("parquet reader: zstd: ") +
+                  ZSTD_getErrorName(produced));
     }
     if (produced != page.size()) {
-      return Fail(error, "parquet reader: zstd size mismatch: " + path);
+      return Fail("parquet reader: zstd size mismatch: " + path);
     }
 
     const int page_values = header.data_page_header.num_values;
     if (page_values < 0) {
-      return Fail(error, "parquet reader: negative value count: " + path);
+      return Fail("parquet reader: negative value count: " + path);
     }
     std::size_t cursor = 0;
     levels.clear();
     if (max_definition_level > 0) {
       if (cursor + 4 > page.size()) {
-        return Fail(error, "parquet reader: truncated level length: " + path);
+        return Fail("parquet reader: truncated level length: " + path);
       }
       const std::uint32_t level_bytes = ReadLE32(page.data() + cursor);
       cursor += 4;
       if (cursor + level_bytes > page.size()) {
-        return Fail(error, "parquet reader: truncated levels: " + path);
+        return Fail("parquet reader: truncated levels: " + path);
       }
-      if (!parquet::DecodeRleBitPacked(page.data() + cursor, level_bytes,
-                                       /*bit_width=*/1,
-                                       static_cast<std::size_t>(page_values),
-                                       &levels, error)) {
-        return false;
-      }
+      const absl::Status levels_status = parquet::DecodeRleBitPacked(
+          page.data() + cursor, level_bytes, /*bit_width=*/1,
+          static_cast<std::size_t>(page_values), &levels);
+      if (!levels_status.ok()) return levels_status;
       cursor += level_bytes;
     }
 
     for (int i = 0; i < page_values; ++i) {
       if (max_definition_level > 0 &&
           levels[static_cast<std::size_t>(i)] == 0) {
-        return Fail(
-            error,
-            "parquet reader: null text values are not supported: " + path);
+        return Fail("parquet reader: null text values are not supported: " +
+                    path);
       }
       if (cursor + 4 > page.size()) {
-        return Fail(error, "parquet reader: truncated value length: " + path);
+        return Fail("parquet reader: truncated value length: " + path);
       }
       const std::uint32_t length = ReadLE32(page.data() + cursor);
       cursor += 4;
       if (cursor + length > page.size()) {
-        return Fail(error, "parquet reader: truncated value: " + path);
+        return Fail("parquet reader: truncated value: " + path);
       }
       pending->emplace_back(reinterpret_cast<const char*>(page.data() + cursor),
                             length);
@@ -269,9 +260,9 @@ bool ReadRowGroup(std::ifstream* in, const parquet::RowGroup& row_group,
     position = body + compressed;
   }
   if (values_read != meta.num_values) {
-    return Fail(error, "parquet reader: value count mismatch: " + path);
+    return Fail("parquet reader: value count mismatch: " + path);
   }
-  return true;
+  return absl::Status();
 }
 
 }  // namespace
@@ -291,9 +282,9 @@ struct ParquetReader::Impl {
   std::size_t batch_size = 256;
 
   // Reads row groups until `pending` holds documents or the input ends.
-  // Returns false at the end of the input or on an error. `error` stays empty
-  // at the end of the input.
-  bool Fill(std::string* error) {
+  // Returns true when `pending` gained documents, false at the end of the
+  // input, and a status when a read failed.
+  absl::StatusOr<bool> Fill() {
     if (!pending.empty()) return true;
     while (file_index < files.size()) {
       File& file = files[file_index];
@@ -304,10 +295,9 @@ struct ParquetReader::Impl {
       const parquet::RowGroup& row_group =
           file.meta.row_groups[file.next_row_group];
       ++file.next_row_group;
-      if (!ReadRowGroup(&file.in, row_group, file.max_definition_level,
-                        file.path, &pending, error)) {
-        return false;
-      }
+      const absl::Status status = ReadRowGroup(
+          &file.in, row_group, file.max_definition_level, file.path, &pending);
+      if (!status.ok()) return status;
       if (!pending.empty()) return true;
     }
     return false;
@@ -317,21 +307,19 @@ struct ParquetReader::Impl {
 ParquetReader::ParquetReader() = default;
 ParquetReader::~ParquetReader() = default;
 
-std::unique_ptr<ParquetReader> ParquetReader::Open(const Options& options,
-                                                   std::string* error) {
+absl::StatusOr<std::unique_ptr<ParquetReader>> ParquetReader::Open(
+    const Options& options) {
   if (options.files.empty()) {
-    Fail(error, "parquet reader: no input files");
-    return nullptr;
+    return Fail("parquet reader: no input files");
   }
   if (options.text_column.empty()) {
-    Fail(error, "parquet reader: empty text column");
-    return nullptr;
+    return Fail("parquet reader: empty text column");
   }
   std::vector<std::string> paths;
-  if (!ExpandPaths(options.files, &paths, error)) return nullptr;
+  const absl::Status expanded = ExpandPaths(options.files, &paths);
+  if (!expanded.ok()) return expanded;
   if (paths.empty()) {
-    Fail(error, "parquet reader: no input files matched");
-    return nullptr;
+    return Fail("parquet reader: no input files matched");
   }
 
   // `ParquetReader` has a private constructor, so `std::make_unique` cannot
@@ -343,10 +331,11 @@ std::unique_ptr<ParquetReader> ParquetReader::Open(const Options& options,
   for (const std::string& path : paths) {
     Impl::File file;
     file.path = path;
-    if (!ReadFooter(path, &file.meta, error)) return nullptr;
-    if (!ValidateSchema(file.meta, options.text_column, path, error)) {
-      return nullptr;
-    }
+    const absl::Status footer_status = ReadFooter(path, &file.meta);
+    if (!footer_status.ok()) return footer_status;
+    const absl::Status schema_status =
+        ValidateSchema(file.meta, options.text_column, path);
+    if (!schema_status.ok()) return schema_status;
     file.max_definition_level =
         file.meta.schema[1].repetition ==
                 static_cast<int>(parquet::Repetition::kOptional)
@@ -354,8 +343,7 @@ std::unique_ptr<ParquetReader> ParquetReader::Open(const Options& options,
             : 0;
     file.in.open(path, std::ios::binary);
     if (!file.in) {
-      Fail(error, "parquet reader: cannot open " + path);
-      return nullptr;
+      return Fail("parquet reader: cannot open " + path);
     }
     reader->impl_->files.push_back(std::move(file));
   }
@@ -371,12 +359,14 @@ bool ParquetReader::Next(std::vector<std::string>* documents,
 
   while (documents->size() < impl_->batch_size) {
     if (impl_->pending.empty()) {
-      if (!impl_->Fill(error)) {
-        // The input ended, or a read failed. On a failure, discard the
-        // partial batch and report the error.
-        if (error != nullptr && !error->empty()) return false;
-        break;
+      const absl::StatusOr<bool> filled = impl_->Fill();
+      if (!filled.ok()) {
+        // A read failed: discard the partial batch and report the reason.
+        if (error != nullptr) *error = filled.status().message();
+        return false;
       }
+      // The input ended.
+      if (!*filled) break;
     }
     documents->push_back(std::move(impl_->pending.front()));
     impl_->pending.pop_front();
@@ -391,7 +381,13 @@ std::unique_ptr<DocumentSource> OpenParquetSource(
   options.files = files;
   options.text_column = text_column;
   options.batch_size = batch_size;
-  return ParquetReader::Open(options, error);
+  absl::StatusOr<std::unique_ptr<ParquetReader>> opened =
+      ParquetReader::Open(options);
+  if (!opened.ok()) {
+    if (error != nullptr) *error = opened.status().message();
+    return nullptr;
+  }
+  return std::move(opened).value();
 }
 
 }  // namespace nanochat

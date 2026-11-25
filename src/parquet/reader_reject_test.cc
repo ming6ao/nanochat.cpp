@@ -54,11 +54,11 @@ void ExpectReject(const std::string& path, const std::string& name) {
   nanochat::ParquetReader::Options options;
   options.files = {path};
   std::string error;
-  std::unique_ptr<nanochat::ParquetReader> reader =
-      nanochat::ParquetReader::Open(options, &error);
-  if (reader != nullptr) {
+  const absl::StatusOr<std::unique_ptr<nanochat::ParquetReader>> opened =
+      nanochat::ParquetReader::Open(options);
+  if (opened.ok()) {
     Fail(name + ": Open accepted a bad file");
-  } else if (error.empty()) {
+  } else if (opened.status().message().empty()) {
     Fail(name + ": Open did not report an error");
   }
 }
@@ -71,10 +71,11 @@ void CheckValid(const std::vector<std::uint8_t>& base) {
   }
   nanochat::ParquetReader::Options options;
   options.files = {path};
-  std::string error;
-  std::unique_ptr<nanochat::ParquetReader> reader =
-      nanochat::ParquetReader::Open(options, &error);
-  if (reader == nullptr) Fail("valid: " + error);
+  const absl::StatusOr<std::unique_ptr<nanochat::ParquetReader>> opened =
+      nanochat::ParquetReader::Open(options);
+  if (!opened.ok()) {
+    Fail("valid: " + std::string(opened.status().message()));
+  }
 }
 
 void CheckBadMagic(const std::vector<std::uint8_t>& base) {

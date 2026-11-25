@@ -6,6 +6,8 @@
 #include <string>
 #include <vector>
 
+#include "absl/status/status.h"
+#include "absl/status/statusor.h"
 #include "nanochat/dataloader.h"
 
 // Reads the text column of a parquet dataset (docs/data.md). The
@@ -29,10 +31,10 @@ class ParquetReader : public DocumentSource {
     std::size_t batch_size = 256;
   };
 
-  // Opens the dataset. Returns null and sets `error` on a bad file, a bad
-  // schema, or an unsupported feature.
-  static std::unique_ptr<ParquetReader> Open(const Options& options,
-                                             std::string* error);
+  // Opens the dataset. A bad file, a bad schema, or an unsupported feature is
+  // an invalid-argument status.
+  [[nodiscard]] static absl::StatusOr<std::unique_ptr<ParquetReader>> Open(
+      const Options& options);
   ~ParquetReader();
 
   ParquetReader(const ParquetReader&) = delete;
@@ -53,6 +55,9 @@ class ParquetReader : public DocumentSource {
 // Opens the parquet dataset as a `DocumentSource`. Returns null and sets
 // `error` on failure. This is the factory body for `DataLoader` document mode,
 // so `train_main` and `eval_main` do not build the reader options themselves.
+// The signature is the `DocumentSourceFactory` shape of
+// `nanochat/dataloader.h`, so the status of `ParquetReader::Open` is bridged
+// here and nowhere else.
 std::unique_ptr<DocumentSource> OpenParquetSource(
     const std::vector<std::string>& files, const std::string& text_column,
     std::size_t batch_size, std::string* error);

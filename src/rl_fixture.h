@@ -35,19 +35,19 @@ constexpr Dtype kUInt8 = RecordDType::kUInt8;
 // The 8-byte magic of the RL fixture.
 inline constexpr const char* kMagic = "NANOORC1";
 
-// Reads every record of `path`; returns false with a message in `*error` on a
-// missing file, a bad magic, or a malformed record.
-inline bool LoadRecords(const std::string& path, std::vector<Record>* records,
-                        std::string* error) {
-  return LoadRecordFile(path, {kMagic}, records, error);
+// Reads every record of `path`. A missing file, a bad magic, or a malformed
+// record is an invalid-argument status, and a read that cannot complete is a
+// failure status.
+[[nodiscard]] inline absl::Status LoadRecords(const std::string& path,
+                                              std::vector<Record>* records) {
+  return LoadRecordFile(path, {kMagic}, records);
 }
 
 // Writes `records` as one record file; used by the worker's optional smoke
 // result file.
-inline bool SaveRecords(const std::string& path,
-                        const std::vector<Record>& records,
-                        std::string* error) {
-  return SaveRecordFile(path, kMagic, records, error);
+[[nodiscard]] inline absl::Status SaveRecords(
+    const std::string& path, const std::vector<Record>& records) {
+  return SaveRecordFile(path, kMagic, records);
 }
 
 using nanochat::FindRecord;
@@ -75,29 +75,27 @@ inline Record MakeFloat32(const std::string& name,
 }
 
 // Scalar and vector readers that validate the dtype and the extent.
-inline bool ScalarInt(const std::vector<Record>& records,
-                      const std::string& name, std::int32_t* out,
-                      std::string* error) {
-  return ReadRecordInt(records, name, out, error);
+[[nodiscard]] inline absl::Status ScalarInt(const std::vector<Record>& records,
+                                            const std::string& name,
+                                            std::int32_t* out) {
+  return ReadRecordInt(records, name, out);
 }
 
-inline bool ScalarFloat(const std::vector<Record>& records,
-                        const std::string& name, float* out,
-                        std::string* error) {
-  return ReadRecordFloat(records, name, out, error);
+[[nodiscard]] inline absl::Status ScalarFloat(
+    const std::vector<Record>& records, const std::string& name, float* out) {
+  return ReadRecordFloat(records, name, out);
 }
 
-inline bool ReadInt32Vector(const std::vector<Record>& records,
-                            const std::string& name, std::int64_t expected,
-                            std::vector<std::int32_t>* out,
-                            std::string* error) {
-  return ReadRecordInt32Vector(records, name, expected, out, error);
+[[nodiscard]] inline absl::Status ReadInt32Vector(
+    const std::vector<Record>& records, const std::string& name,
+    std::int64_t expected, std::vector<std::int32_t>* out) {
+  return ReadRecordInt32Vector(records, name, expected, out);
 }
 
-inline bool ReadFloat32Vector(const std::vector<Record>& records,
-                              const std::string& name, std::int64_t expected,
-                              std::vector<float>* out, std::string* error) {
-  return ReadRecordFloat32Vector(records, name, expected, out, error);
+[[nodiscard]] inline absl::Status ReadFloat32Vector(
+    const std::vector<Record>& records, const std::string& name,
+    std::int64_t expected, std::vector<float>* out) {
+  return ReadRecordFloat32Vector(records, name, expected, out);
 }
 
 }  // namespace rl_fixture

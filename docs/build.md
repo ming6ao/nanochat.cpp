@@ -74,10 +74,12 @@ workflow above the seam compiles once and links against either backend.
 The build graph enforces five rules.
 
 1. **The workflow reaches down only.** Source above the seam includes
-   `nanochat/**` and no vendor header. One host package may include the
-   host-only compression header, and the native parquet reader is the only user
-   of it. The model, the kernels, and the training runtime never link a
-   database library.
+   `nanochat/**` and no vendor header, with two named exceptions. One host
+   package may include the host-only compression header, and the native parquet
+   reader is its only user. A source under `src/` may include the status
+   header, and a header under `include/nanochat/` may not, so the public
+   surface stays free of a vendor name. The model, the kernels, and the
+   training runtime never link a database library.
 2. **A backend reaches down only.** Source under `backends/` includes the
    kernel header and the tensor header, and nothing else that carries model
    knowledge. A kernel knows nothing about the model. Two leaf headers are the
@@ -178,7 +180,7 @@ target, so a binary built here holds no code for one.
 
 `tools/nanochat build` and `tools/nanochat test --profile` answer different
 questions. `build` compiles the targets you name, with the flags you pass, and
-stops. A profiled run starts from a device declaration: it reads the
+stops. A profiled run starts from a device declaration. It reads the
 architecture and the precision of that device, compiles the device code for it,
 and then runs a suite under the profile the device names.
 `//backends/cuda:device_compile` carries the compile: it links the whole device
@@ -233,26 +235,39 @@ and no namespace, so a long build wants a hand scope.
 
 ## Third-party code
 
-The tree has three third-party dependencies, and only one of them reaches a
-shipped binary.
+The tree has three third-party dependencies, and two of them reach a shipped
+binary.
 
 | Dependency | Kind | Cost to the binary |
 |---|---|---|
 | the CUDA runtime and cuBLAS | linked library | none at build time, and the vendor runtime at run time |
 | the host compression library | linked library, host tools only | one link edge in the native parquet reader |
+| the status library | header plus library, host side alone | one link edge in each host target that carries a status value |
 
-The CPU build links the math library and the host thread runtime. Neither
-backend links cuDNN or a vendor collective: the native ring needs no vendor
-library.
+The CPU build links the math library, the host thread runtime, and the status
+library across the host sources. Neither backend links cuDNN or a vendor
+collective: the native ring needs no vendor library.
+
+### A new dependency needs a record
+
+A fourth dependency needs a record in
+[dependency-admission.md](dependency-admission.md) before review. The record
+states five facts: an owner, the cost to a binary, a boundary rule, a gate, and
+a rollback. Three limits hold in every record.
+
+1. No dependency reaches a frozen header, the kernel seam, or a device pass.
+2. No dependency type crosses the C ABI in `include/nanochat/capi.h`.
+3. No example package includes the headers of a dependency.
 
 ### The vendor tree is not a dependency
 
-This tree fetches one archive, the ZSTD source the native parquet reader
-compresses with. It also fetched the NVIDIA CUTLASS headers for the Hopper GEMM
-mainloop, and that arm left the tree in this revision (`docs/kernels.md` Part 3
-states the removal): the fetch, the `MODULE.bazel` repository rule, and the
-`@cutlass` dependency are gone. A build therefore compiles no vendor header, and
-the heaviest device object is the hand warpgroup body at nineteen seconds.
+This tree fetches two archives: the ZSTD source that the native parquet reader
+compresses with, and the Abseil source that the host layer calls. It also fetched
+the NVIDIA CUTLASS headers for the Hopper GEMM mainloop, and that arm left the
+tree in this revision (`docs/kernels.md` Part 3 states the removal). The fetch,
+the `MODULE.bazel` repository rule, and the `@cutlass` dependency are gone. A
+device pass therefore compiles no vendor header, and the heaviest device object
+is the hand warpgroup body at nineteen seconds.
 
 A Hopper target still names its own architecture. The rule that compiles a CUDA
 target takes an architecture list, and that value replaces the command-line
@@ -324,7 +339,7 @@ every boundary at no third-party cost.
 
 | Boundary | May import | Counted dependencies |
 |---|---|---|
-| the C++ core | the C runtime and the vendor runtime | three to five libraries |
+| the C++ core | the C runtime, the vendor runtime, and the status library | three to five libraries |
 | the Python core | the standard library, and the C++ core through the C ABI | zero packages |
 | the adapters | the standard library, the Python core, and the adapter extras | one to six packages |
 | the hosts | any boundary | per host |
@@ -493,8 +508,8 @@ the same work at full processor time is minutes.
 the same at `-O0`, `-O1`, and `-O2`, so `-O1` never helped: the cost is template
 instantiation and PTX generation. The twelve bodies also sat in one translation
 unit, so one action held about nine minutes of work. The `build` profile allowed
-3 GiB high, which is less than one body beside the Bazel server, and the scope
-has no swap, so the compiler made no progress and did not fail either.
+3 GiB high, which is less than one body beside the Bazel server. The scope has
+no swap, so the compiler made no progress and did not fail either.
 
 **Fixed.** `dev/cutlass` compiles one entry per action, so one process holds one
 body (`dev/cutlass/README.md` section 7). The `build` profile carries 4 GiB high
@@ -504,7 +519,7 @@ aggregate (`docs/sandbox.md`, `## Profiles`).
 **Verified.** Each compile runs at 97 percent of a processor. A cold build takes
 603 s at `--jobs=1`, from fourteen actions at about 43 s each, and a repeat build
 is one cached action. Two actions at once held 3.8 GiB and ran at 30 percent of a
-processor each, so the probe's targets are `manual`: a `//...` wildcard skips the
+processor each, so the probe's targets are `manual`. A `//...` wildcard skips the
 probe, and its label builds it on purpose. The report and the object are
 unchanged, and `cuobjdump -sass -arch sm_90a` still counts 12 kernels and the
 instruction mix of `dev/cutlass/README.md` section 2.
@@ -529,8 +544,8 @@ Turing leg inside a container.
 
 **Observed.** The build had 190 actions and read 133 disk cache hits. A warm
 volume took 19.1 seconds and the first read after the warm function took 101.9
-seconds, beside 3.4 seconds from a local disk, so the volume's latency per file
-is the cost. One package layer above the source tree cost 215 and 63 seconds of
+seconds, beside 3.4 seconds from a local disk. The volume's latency per file is
+the cost. One package layer above the source tree cost 215 and 63 seconds of
 installation for a profiler that a card job never runs.
 
 ### 2026-11-08 — three device compiles, and the kernel stopped one

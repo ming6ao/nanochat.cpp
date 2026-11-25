@@ -423,8 +423,8 @@ The reader matches `pyarrow` byte for byte on three real ClimbMix shards: count
   threads and keep them inside the `train` sandbox profile.
 - **Determinism.** The encoder is deterministic. The packer needs a fixed
   tie-break and one consumer.
-- **ZSTD is the one host dependency.** It links the parquet package only, so the
-  model and the kernels stay vendor-free.
+- **ZSTD is the one host dependency of the reader.** It links the parquet package
+  only, so the model and the kernels stay vendor-free.
 
 ## Part 1. The native parquet reader
 
@@ -494,9 +494,9 @@ class ParquetReader {
 documents. The reader selects the text column, orders the rows by file name and
 row number, and preserves the dataset order. A small batch size bounds memory.
 
-The reader rejects each unsupported feature with its own error and its own test:
-another codec, a dictionary page, `DATA_PAGE_V2`, a nested column, more than one
-leaf, a null value, and another value encoding.
+The reader rejects each unsupported feature with its own error and its own test.
+The list is another codec, a dictionary page, `DATA_PAGE_V2`, a nested column,
+more than one leaf, a null value, and another value encoding.
 
 ### 5. What a new dataset needs
 

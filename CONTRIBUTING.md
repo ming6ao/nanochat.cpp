@@ -25,13 +25,18 @@ contributor.
 | Constants | `kPascalCase` | `kSoftcap`, `kRopeBase` |
 | Enum values | `kPascalCase` | `DType::kFp32` |
 | Device kernels | `PascalCaseKernel` | `__global__ void RmsNormKernel(...)` |
-| Macros | `NANOCHAT_*` | `NANOCHAT_CUDA_CHECK(x)`, `NANOCHAT_CHECK(cond)` |
+| Macros | `NANOCHAT_*` | `NANOCHAT_CHECK_KERNEL_PARAMS(family, cond)` |
 | Guards | `NANOCHAT_PATH_FILE_H_` (or `#pragma once`) | `NANOCHAT_KERNELS_H_` |
-| Errors | no exceptions; fail fast | `NANOCHAT_CHECK(cond) << "msg"` |
+| Errors | no exceptions; fail fast | `absl::Status`, or `bool` plus `std::string* error` at a frozen header |
 
-CUDA builds use `-fno-exceptions`. Prefer `std::span`, `constexpr`,
-`[[nodiscard]]`, `std::unique_ptr`. No third-party header-only libraries unless
-they ship with the CUDA toolkit.
+The tree sets no exception flag today, and no source throws. Write a callee so
+that it reports a failure and returns it, because a device build can drop
+exceptions. Prefer `std::span`, `constexpr`, `[[nodiscard]]`, `std::unique_ptr`.
+
+A new third-party dependency needs an admission record in
+[docs/dependency-admission.md](docs/dependency-admission.md) before review. No
+dependency reaches a frozen header, the kernel seam, a device pass, or the C
+ABI.
 
 Run `tools/nanochat lint` before a commit. It runs `clang-format` in check mode
 plus the text checks: no using-directive, project-relative includes, no C-style
@@ -52,6 +57,8 @@ directly; the entry point is what applies the sandbox. See
 
 - The backend seam is [docs/kernels.md](docs/kernels.md). Adding hardware means
   a new `backends/<x>/`; see [docs/build.md](docs/build.md).
+- A third-party dependency is
+  [docs/dependency-admission.md](docs/dependency-admission.md).
 - The public model API and the five graphs are [docs/model.md](docs/model.md).
 - An example under `examples/` includes only `include/nanochat/**` and the
   `src/*.h` headers that carry a stability note. No vendor header, and no
@@ -68,7 +75,8 @@ directly; the entry point is what applies the sandbox. See
 ## Reviewing a model or device bring-up
 
 A bring-up adds a directory, `models/<name>/` or `backends/<name>/`, and edits
-nothing else. Reject the change, unless a contract extension lands first, if it
-edits a frozen header, a shared source file, a shared build file, or another
-package for one model or one device. The authority and the full list are §13 of
+nothing else. Reject the change if it edits a frozen header, a shared source
+file, a shared build file, or another package for one model or one device.
+Accept it only if a contract extension lands first. The authority and the full
+list are §13 of
 [docs/model-and-device-bringup.md](docs/model-and-device-bringup.md).

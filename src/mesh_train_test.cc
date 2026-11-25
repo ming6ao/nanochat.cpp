@@ -17,6 +17,7 @@
 #include <string>
 #include <vector>
 
+#include "absl/status/status.h"
 #include "nanochat/config.h"
 #include "nanochat/dataloader.h"
 #include "nanochat/mesh.h"
@@ -494,9 +495,10 @@ void TestDriverRunsPackedRows() {
   std::vector<nanochat::Record> records;
   records.push_back(nanochat::MakeInt32Record("tokens", shape, flat_tokens));
   records.push_back(nanochat::MakeInt32Record("targets", shape, flat_targets));
-  std::string error;
-  if (!nanochat::SaveRecordFile(shard_path, "NCSFT001", records, &error)) {
-    Fail("SaveRecordFile failed: " + error);
+  const absl::Status status =
+      nanochat::SaveRecordFile(shard_path, "NCSFT001", records);
+  if (!status.ok()) {
+    Fail("SaveRecordFile failed: " + std::string(status.message()));
     return;
   }
 

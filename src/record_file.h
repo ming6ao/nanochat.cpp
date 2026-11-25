@@ -6,6 +6,8 @@
 #include <string>
 #include <vector>
 
+#include "absl/status/status.h"
+
 // The little-endian typed-record file. One layout backs the CPU oracle
 // fixture, the evaluation fixture, the tokenizer fixture, the numeric trace,
 // and the RL fixture. Python writes each file and this reader owns the layout,
@@ -51,21 +53,23 @@ struct Record {
 };
 
 // Parses a record file already in memory. `magics` lists the accepted 8-byte
-// magics. Returns false and writes a reason to `*error`.
-bool ParseRecordFile(const std::vector<std::uint8_t>& bytes,
-                     const std::vector<std::string>& magics,
-                     std::vector<Record>* records, std::string* error);
+// magics. It returns an invalid-argument status with a one-line reason when the
+// bytes are not a record file.
+[[nodiscard]] absl::Status ParseRecordFile(
+    const std::vector<std::uint8_t>& bytes,
+    const std::vector<std::string>& magics, std::vector<Record>* records);
 
-// Reads a record file from `path`. Returns false and writes a reason to
-// `*error`.
-bool LoadRecordFile(const std::string& path,
-                    const std::vector<std::string>& magics,
-                    std::vector<Record>* records, std::string* error);
+// Reads a record file from `path`. A missing or unreadable file is a failure
+// status, and the message names the path.
+[[nodiscard]] absl::Status LoadRecordFile(
+    const std::string& path, const std::vector<std::string>& magics,
+    std::vector<Record>* records);
 
-// Writes `records` to `path` under `magic`. Returns false and writes a reason
-// to `*error`.
-bool SaveRecordFile(const std::string& path, const std::string& magic,
-                    const std::vector<Record>& records, std::string* error);
+// Writes `records` to `path` under `magic`. A write that cannot complete is a
+// failure status, and the message names the path.
+[[nodiscard]] absl::Status SaveRecordFile(const std::string& path,
+                                          const std::string& magic,
+                                          const std::vector<Record>& records);
 
 // Finds one record by name, or null.
 const Record* FindRecord(const std::vector<Record>& records,
@@ -83,18 +87,19 @@ Record MakeFloat32Record(const std::string& name,
                          std::vector<std::uint64_t> shape,
                          const std::vector<float>& values);
 
-// Validating readers. Each returns false and writes a reason to `*error` on a
-// missing record, a bad dtype, or a bad size.
-bool ReadRecordInt(const std::vector<Record>& records, const std::string& name,
-                   std::int32_t* out, std::string* error);
-bool ReadRecordFloat(const std::vector<Record>& records,
-                     const std::string& name, float* out, std::string* error);
-bool ReadRecordInt32Vector(const std::vector<Record>& records,
-                           const std::string& name, std::int64_t expected,
-                           std::vector<std::int32_t>* out, std::string* error);
-bool ReadRecordFloat32Vector(const std::vector<Record>& records,
-                             const std::string& name, std::int64_t expected,
-                             std::vector<float>* out, std::string* error);
+// Validating readers. Each returns an invalid-argument status on a missing
+// record, a bad dtype, or a bad size.
+[[nodiscard]] absl::Status ReadRecordInt(const std::vector<Record>& records,
+                                         const std::string& name,
+                                         std::int32_t* out);
+[[nodiscard]] absl::Status ReadRecordFloat(const std::vector<Record>& records,
+                                           const std::string& name, float* out);
+[[nodiscard]] absl::Status ReadRecordInt32Vector(
+    const std::vector<Record>& records, const std::string& name,
+    std::int64_t expected, std::vector<std::int32_t>* out);
+[[nodiscard]] absl::Status ReadRecordFloat32Vector(
+    const std::vector<Record>& records, const std::string& name,
+    std::int64_t expected, std::vector<float>* out);
 
 }  // namespace nanochat
 

@@ -36,6 +36,8 @@ cc_library(
     deps = [
         "//include/nanochat:nanochat",
         "//src:record_file",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
     ],
 )
 
@@ -309,6 +311,9 @@ cc_test(
         # The pack fixture is JSON: one strict reader, the same one that reads
         # `spec.json` and `caps.json`.
         "//src:json",
+        # A parse reports a status, and the test reads its message.
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
     ],
     size = "small",
 )
@@ -629,6 +634,8 @@ cc_test(
         # The declarations are JSON, so the test parses them with the same
         # reader the derivation uses instead of a second hand-rolled scanner.
         "//src:json",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
     ],
     size = "small",
     tags = ["sim"],
@@ -691,6 +698,8 @@ cc_test(
         "//src:model_spec",
         # tolerances.json and the manifest are JSON: one reader for both.
         "//src:json",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
     ],
     size = "small",
 )

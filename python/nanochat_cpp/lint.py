@@ -8,7 +8,11 @@ checks that clang-format cannot make:
 - every project include is project-relative,
 - no C-style cast,
 - no non-ASCII character,
-- no preprocessor test of the build precision.
+- no preprocessor test of the build precision,
+- no Abseil include outside the host sources and their tests,
+- no `std::string* error` parameter in a file that has moved to the status
+  vocabulary,
+- no `gloop` include.
 
     tools/nanochat lint           # every tracked C++ source
     tools/nanochat lint a.cc b.h  # the named files
@@ -29,9 +33,10 @@ __all__ = ["main"]
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-#: The include prefixes that resolve from the repository root.
+#: The include prefixes that resolve from the repository root. `absl/` is the
+#: one vendor prefix, and the host sources are its only users.
 INCLUDE_PREFIXES = ("nanochat/", "backends/", "src/", "include/", "tools/",
-                    "tests/", "dev/")
+                    "tests/", "dev/", "absl/")
 
 #: The tracked source patterns, in the order ``git ls-files`` receives them.
 SOURCE_PATTERNS = ("*.h", "*.cc", "*.cu", "*.cuh")
@@ -41,6 +46,50 @@ BARE_INCLUDE = re.compile(r'^#include "')
 C_STYLE_CAST = re.compile(
     r"\((int|float|double|char|unsigned|long|size_t|std::[a-z_0-9]+)\)"
     r"[A-Za-z_0-9(]")
+
+#: The Abseil include of the host layer (docs/dependency-admission.md section
+#: 4.4). It is allowed in the host sources and their tests, and nowhere else: a
+#: frozen header, the backend seam, a device pass, and the C ABI stay free of a
+#: vendor name.
+ABSL_INCLUDE = re.compile(r'^\s*#\s*include\s*[<"](absl/)')
+ABSL_INCLUDE_PREFIXES = ("src/", "tests/")
+ABSL_INCLUDE_DEVICE = (".cu", ".cuh")
+
+
+def _under(path: str, prefixes: tuple[str, ...]) -> bool:
+    """True when `path` sits under one of `prefixes`."""
+    normalized = path.replace("\\", "/")
+    return any(normalized.startswith(prefix) or f"/{prefix}" in normalized
+               for prefix in prefixes)
+
+#: The files that have moved to the status vocabulary, and therefore hold no
+#: `std::string* error` parameter. The list grows with the migration; a file on
+#: it may not go back. `docs/dependency-admission.md` section 4.5 states the
+#: order. A file leaves the boolean channel only when its last such parameter
+#: goes.
+STATUS_MIGRATED = (
+    "src/json.h",
+    "src/json.cc",
+    "src/record_file.h",
+    "src/record_file.cc",
+    "src/parquet/format.h",
+    "src/parquet/format.cc",
+    "src/parquet/levels.h",
+    "src/parquet/levels.cc",
+    "src/rl_fixture.h",
+    "src/rl_worker_command.cc",
+    "src/rl_step_command.cc",
+    "src/sft_shard.h",
+    "src/sft_shard.cc",
+)
+
+ERROR_PARAM = re.compile(r"std::string\s*\*\s*error\b")
+
+#: A header of the library that stops a build with `#error` unless the compiler
+#: is Clang 21 or later. The tree has no clang, and the toolkit pins `gcc-12`
+#: (docs/dependency-admission.md section 4.3). Nothing in the pinned Abseil
+#: release includes it, and this check stops the day that changes.
+GLOOP_INCLUDE = re.compile(r'^\s*#\s*include\s*[<"](gloop/)')
 
 #: A directive that tests the build precision. The precision is a property of
 #: the configuration, so a whole source is selected in `BUILD.bazel`
@@ -60,6 +109,12 @@ CHECKS = (
     ("non-ASCII character", "ascii"),
     ("precision preprocessor guard; select the source in BUILD.bazel or use "
      "if constexpr (kComputeIsBf16)", "precision"),
+    ("Abseil include outside the host sources; it belongs in src/ and tests/ "
+     "alone", "absl"),
+    ("std::string* error in a migrated file; return absl::Status instead",
+     "errorparam"),
+    ("gloop include; the header stops a build under gcc (docs/dependency-"
+     "admission.md section 4.3)", "gloop"),
 )
 
 
@@ -107,6 +162,14 @@ def scan(path: str) -> dict[str, list[str]]:
         if PRECISION_GUARD.search(line) and not path.endswith(
                 PRECISION_GUARD_OWNERS):
             hits["precision"].append(where)
+        if ABSL_INCLUDE.match(line) and not (
+                _under(path, ABSL_INCLUDE_PREFIXES) and
+                not path.endswith(ABSL_INCLUDE_DEVICE)):
+            hits["absl"].append(where)
+        if ERROR_PARAM.search(line) and path.endswith(STATUS_MIGRATED):
+            hits["errorparam"].append(where)
+        if GLOOP_INCLUDE.match(line):
+            hits["gloop"].append(where)
     return hits
 
 

@@ -92,21 +92,18 @@ std::int64_t Record::numel() const {
   return total;
 }
 
-bool ParseRecordFile(const std::vector<std::uint8_t>& bytes,
-                     const std::vector<std::string>& magics,
-                     std::vector<Record>* records, std::string* error) {
+absl::Status ParseRecordFile(const std::vector<std::uint8_t>& bytes,
+                             const std::vector<std::string>& magics,
+                             std::vector<Record>* records) {
   if (bytes.size() < 16) {
-    *error = "truncated record file header";
-    return false;
+    return absl::InvalidArgumentError("truncated record file header");
   }
   if (!CheckMagic(bytes, magics)) {
-    *error = "bad record file magic";
-    return false;
+    return absl::InvalidArgumentError("bad record file magic");
   }
   const std::uint32_t version = ReadU32(bytes.data() + 8);
   if (version != kRecordFileVersion) {
-    *error = "unsupported record file version";
-    return false;
+    return absl::InvalidArgumentError("unsupported record file version");
   }
   const std::uint32_t count = ReadU32(bytes.data() + 12);
 
@@ -115,14 +112,12 @@ bool ParseRecordFile(const std::vector<std::uint8_t>& bytes,
   std::size_t offset = 16;
   for (std::uint32_t i = 0; i < count; ++i) {
     if (offset + 2 > bytes.size()) {
-      *error = "truncated record name length";
-      return false;
+      return absl::InvalidArgumentError("truncated record name length");
     }
     const std::uint16_t name_len = ReadU16(bytes.data() + offset);
     offset += 2;
     if (offset + name_len + 2 > bytes.size()) {
-      *error = "truncated record name";
-      return false;
+      return absl::InvalidArgumentError("truncated record name");
     }
     Record record;
     record.name.assign(reinterpret_cast<const char*>(bytes.data() + offset),
@@ -133,27 +128,24 @@ bool ParseRecordFile(const std::vector<std::uint8_t>& bytes,
     offset += 2;
     const std::size_t elem = RecordElemSize(record.dtype);
     if (elem == 0 || rank > kMaxRank) {
-      *error = "malformed record " + record.name;
-      return false;
+      return absl::InvalidArgumentError("malformed record " + record.name);
     }
     record.shape.reserve(rank);
     for (std::uint8_t d = 0; d < rank; ++d) {
       if (offset + 8 > bytes.size()) {
-        *error = "truncated record shape";
-        return false;
+        return absl::InvalidArgumentError("truncated record shape");
       }
       record.shape.push_back(ReadU64(bytes.data() + offset));
       offset += 8;
     }
     const std::int64_t numel = record.numel();
     if (numel < 0) {
-      *error = "negative record extent";
-      return false;
+      return absl::InvalidArgumentError("negative record extent");
     }
     const std::size_t payload = static_cast<std::size_t>(numel) * elem;
     if (offset + payload > bytes.size()) {
-      *error = "truncated record payload for " + record.name;
-      return false;
+      return absl::InvalidArgumentError("truncated record payload for " +
+                                        record.name);
     }
     record.data.assign(
         bytes.begin() + static_cast<std::ptrdiff_t>(offset),
@@ -162,30 +154,27 @@ bool ParseRecordFile(const std::vector<std::uint8_t>& bytes,
     records->push_back(std::move(record));
   }
   if (offset != bytes.size()) {
-    *error = "trailing bytes after the record file";
-    return false;
+    return absl::InvalidArgumentError("trailing bytes after the record file");
   }
-  return true;
+  return absl::Status();
 }
 
-bool LoadRecordFile(const std::string& path,
-                    const std::vector<std::string>& magics,
-                    std::vector<Record>* records, std::string* error) {
+absl::Status LoadRecordFile(const std::string& path,
+                            const std::vector<std::string>& magics,
+                            std::vector<Record>* records) {
   std::ifstream file(path, std::ios::binary);
   if (!file) {
-    *error = "cannot open the record file " + path;
-    return false;
+    return absl::FailedPreconditionError("cannot open the record file " + path);
   }
   const std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(file)),
                                         std::istreambuf_iterator<char>());
-  return ParseRecordFile(bytes, magics, records, error);
+  return ParseRecordFile(bytes, magics, records);
 }
 
-bool SaveRecordFile(const std::string& path, const std::string& magic,
-                    const std::vector<Record>& records, std::string* error) {
+absl::Status SaveRecordFile(const std::string& path, const std::string& magic,
+                            const std::vector<Record>& records) {
   if (magic.size() != 8) {
-    *error = "the record file magic must be 8 bytes";
-    return false;
+    return absl::InvalidArgumentError("the record file magic must be 8 bytes");
   }
   std::vector<std::uint8_t> bytes;
   bytes.insert(bytes.end(), magic.begin(), magic.end());
@@ -193,14 +182,13 @@ bool SaveRecordFile(const std::string& path, const std::string& magic,
   AppendU32(&bytes, static_cast<std::uint32_t>(records.size()));
   for (const Record& record : records) {
     if (record.name.size() > 0xffff || record.shape.size() > kMaxRank) {
-      *error = "record too large to serialise";
-      return false;
+      return absl::InvalidArgumentError("record too large to serialise");
     }
     const std::size_t elem = RecordElemSize(record.dtype);
     if (elem == 0 ||
         record.data.size() != static_cast<std::size_t>(record.numel()) * elem) {
-      *error = "record " + record.name + " has a payload of the wrong size";
-      return false;
+      return absl::InvalidArgumentError("record " + record.name +
+                                        " has a payload of the wrong size");
     }
     AppendU16(&bytes, static_cast<std::uint16_t>(record.name.size()));
     bytes.insert(bytes.end(), record.name.begin(), record.name.end());
@@ -211,16 +199,15 @@ bool SaveRecordFile(const std::string& path, const std::string& magic,
   }
   std::ofstream file(path, std::ios::binary | std::ios::trunc);
   if (!file) {
-    *error = "cannot write the record file " + path;
-    return false;
+    return absl::FailedPreconditionError("cannot write the record file " +
+                                         path);
   }
   file.write(reinterpret_cast<const char*>(bytes.data()),
              static_cast<std::streamsize>(bytes.size()));
   if (!file) {
-    *error = "write failed for " + path;
-    return false;
+    return absl::FailedPreconditionError("write failed for " + path);
   }
-  return true;
+  return absl::Status();
 }
 
 const Record* FindRecord(const std::vector<Record>& records,
@@ -269,62 +256,64 @@ Record MakeFloat32Record(const std::string& name,
   return MakeRecord(name, RecordDType::kFp32, std::move(shape), payload);
 }
 
-bool ReadRecordInt(const std::vector<Record>& records, const std::string& name,
-                   std::int32_t* out, std::string* error) {
+absl::Status ReadRecordInt(const std::vector<Record>& records,
+                           const std::string& name, std::int32_t* out) {
   const Record* record = FindRecord(records, name);
   if (record == nullptr || record->dtype != RecordDType::kInt32 ||
       record->numel() != 1) {
-    *error = "missing or malformed int record '" + name + "'";
-    return false;
+    return absl::InvalidArgumentError("missing or malformed int record '" +
+                                      name + "'");
   }
   *out = RecordIntAt(*record, 0);
-  return true;
+  return absl::Status();
 }
 
-bool ReadRecordFloat(const std::vector<Record>& records,
-                     const std::string& name, float* out, std::string* error) {
+absl::Status ReadRecordFloat(const std::vector<Record>& records,
+                             const std::string& name, float* out) {
   const Record* record = FindRecord(records, name);
   if (record == nullptr || record->dtype != RecordDType::kFp32 ||
       record->numel() != 1) {
-    *error = "missing or malformed float record '" + name + "'";
-    return false;
+    return absl::InvalidArgumentError("missing or malformed float record '" +
+                                      name + "'");
   }
   *out = RecordFloatAt(*record, 0);
-  return true;
+  return absl::Status();
 }
 
-bool ReadRecordInt32Vector(const std::vector<Record>& records,
-                           const std::string& name, std::int64_t expected,
-                           std::vector<std::int32_t>* out, std::string* error) {
+absl::Status ReadRecordInt32Vector(const std::vector<Record>& records,
+                                   const std::string& name,
+                                   std::int64_t expected,
+                                   std::vector<std::int32_t>* out) {
   const Record* record = FindRecord(records, name);
   if (record == nullptr || record->dtype != RecordDType::kInt32 ||
       record->numel() != expected) {
-    *error = "record '" + name + "' has the wrong dtype or shape";
-    return false;
+    return absl::InvalidArgumentError("record '" + name +
+                                      "' has the wrong dtype or shape");
   }
   out->resize(static_cast<std::size_t>(expected));
   for (std::int64_t i = 0; i < expected; ++i) {
     (*out)[static_cast<std::size_t>(i)] =
         RecordIntAt(*record, static_cast<std::size_t>(i));
   }
-  return true;
+  return absl::Status();
 }
 
-bool ReadRecordFloat32Vector(const std::vector<Record>& records,
-                             const std::string& name, std::int64_t expected,
-                             std::vector<float>* out, std::string* error) {
+absl::Status ReadRecordFloat32Vector(const std::vector<Record>& records,
+                                     const std::string& name,
+                                     std::int64_t expected,
+                                     std::vector<float>* out) {
   const Record* record = FindRecord(records, name);
   if (record == nullptr || record->dtype != RecordDType::kFp32 ||
       record->numel() != expected) {
-    *error = "record '" + name + "' has the wrong dtype or shape";
-    return false;
+    return absl::InvalidArgumentError("record '" + name +
+                                      "' has the wrong dtype or shape");
   }
   out->resize(static_cast<std::size_t>(expected));
   for (std::int64_t i = 0; i < expected; ++i) {
     (*out)[static_cast<std::size_t>(i)] =
         RecordFloatAt(*record, static_cast<std::size_t>(i));
   }
-  return true;
+  return absl::Status();
 }
 
 }  // namespace nanochat

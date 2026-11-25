@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/status/status.h"
 #include "src/record_file.h"
 
 // Reader for the CPU oracle fixture, `tests/data/debug_state.bin`, produced
@@ -274,12 +275,11 @@ class Fixture {
       fixture.format_version_ = version;
     }
     std::vector<Record> records;
-    std::string error;
-    if (!ParseRecordFile(bytes,
-                         {"NANOORC1", "NANOEVL1", "NANOTOK1", "NANONUM1"},
-                         &records, &error)) {
-      throw std::runtime_error("oracle: " + error + " (" + origin.Describe() +
-                               ")");
+    const absl::Status status = ParseRecordFile(
+        bytes, {"NANOORC1", "NANOEVL1", "NANOTOK1", "NANONUM1"}, &records);
+    if (!status.ok()) {
+      throw std::runtime_error("oracle: " + std::string(status.message()) +
+                               " (" + origin.Describe() + ")");
     }
     fixture.payloads_.reserve(records.size());
     for (Record& record : records) {

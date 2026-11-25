@@ -158,12 +158,14 @@ int main(int argc, char** argv) {
     options.files = parquet_files;
     options.text_column = text_column;
     std::string error;
-    std::unique_ptr<nanochat::ParquetReader> reader =
-        nanochat::ParquetReader::Open(options, &error);
-    if (reader == nullptr) {
-      std::fprintf(stderr, "tok_train_main: %s\n", error.c_str());
+    absl::StatusOr<std::unique_ptr<nanochat::ParquetReader>> opened =
+        nanochat::ParquetReader::Open(options);
+    if (!opened.ok()) {
+      std::fprintf(stderr, "tok_train_main: %s\n",
+                   std::string(opened.status().message()).c_str());
       return 1;
     }
+    std::unique_ptr<nanochat::ParquetReader> reader = std::move(opened).value();
     std::vector<std::string> batch;
     while (!done && reader->Next(&batch, &error)) {
       for (const std::string& document : batch) {

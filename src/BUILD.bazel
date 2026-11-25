@@ -52,15 +52,20 @@ cc_library(
 )
 
 # The small strict JSON reader the two data files of this campaign are read with
-# (`models/<name>/spec.json`, `backends/<name>/caps.json`). Standard library only,
-# so any layer may use it without reaching above the seam
-# (docs/build.md, dependency invariants).
+# (`models/<name>/spec.json`, `backends/<name>/caps.json`). It reports an
+# `absl::Status` and needs nothing beyond the status library, so any layer may
+# use it without reaching above the seam (docs/build.md, dependency
+# invariants).
 cc_library(
     name = "json",
     srcs = ["json.cc"],
     hdrs = ["json.h"],
     copts = nanochat_copts(),
     defines = precision_defines(),
+    deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+    ],
 )
 
 # The capability vocabulary above the seam: the vocabulary spelling of every bit,
@@ -89,6 +94,8 @@ cc_library(
     deps = [
         ":capability_names",
         ":json",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
         "//include/nanochat:nanochat",
     ],
 )
@@ -404,7 +411,11 @@ cc_library(
     hdrs = ["record_file.h"],
     copts = nanochat_copts(),
     defines = precision_defines(),
-    deps = ["//include/nanochat:nanochat"],
+    deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        "//include/nanochat:nanochat",
+    ],
 )
 
 # The `NANOORC1` RL fixture (docs/post-training.md Part 1, section 4). It is the shared
@@ -420,6 +431,8 @@ cc_library(
     defines = precision_defines(),
     deps = [
         ":record_file",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
         "//include/nanochat:nanochat",
     ],
 )
@@ -720,6 +733,8 @@ cc_test(
     defines = precision_defines(),
     deps = [
         ":model",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
         "//src/tokenizer:tokenizer",
         "//include/nanochat:nanochat",
     ],
@@ -935,6 +950,8 @@ cc_library(
         ":cli",
         ":command_hdr",
         ":model",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
         ":rl_fixture",
         ":rl_worker_lib",
         "//include/nanochat:nanochat",
@@ -950,6 +967,8 @@ cc_library(
         ":cli",
         ":command_hdr",
         ":model",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
         ":rl",
         ":rl_fixture",
         "//include/nanochat:nanochat",

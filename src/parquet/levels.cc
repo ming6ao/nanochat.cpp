@@ -9,11 +9,6 @@ namespace nanochat {
 namespace parquet {
 namespace {
 
-bool Fail(std::string* error, const std::string& message) {
-  if (error != nullptr) *error = message;
-  return false;
-}
-
 // Reads one unsigned LEB128 varint. Returns false on a short or overlong
 // buffer.
 bool ReadVarint(const std::uint8_t* data, std::size_t size, std::size_t* pos,
@@ -34,18 +29,18 @@ bool ReadVarint(const std::uint8_t* data, std::size_t size, std::size_t* pos,
 
 }  // namespace
 
-bool DecodeRleBitPacked(const std::uint8_t* data, std::size_t size,
-                        int bit_width, std::size_t count,
-                        std::vector<std::uint32_t>* out, std::string* error) {
-  if (out == nullptr) return Fail(error, "levels: null output");
+absl::Status DecodeRleBitPacked(const std::uint8_t* data, std::size_t size,
+                                int bit_width, std::size_t count,
+                                std::vector<std::uint32_t>* out) {
+  if (out == nullptr) return absl::InvalidArgumentError("levels: null output");
   if (bit_width < 0 || bit_width > 32) {
-    return Fail(error, "levels: bad bit width");
+    return absl::InvalidArgumentError("levels: bad bit width");
   }
   out->reserve(count);
-  if (count == 0) return true;
+  if (count == 0) return absl::Status();
   if (bit_width == 0) {
     out->assign(count, 0u);
-    return true;
+    return absl::Status();
   }
 
   const std::uint32_t mask =
@@ -57,13 +52,13 @@ bool DecodeRleBitPacked(const std::uint8_t* data, std::size_t size,
   while (produced < count) {
     std::uint64_t header = 0;
     if (!ReadVarint(data, size, &pos, &header)) {
-      return Fail(error, "levels: truncated run header");
+      return absl::InvalidArgumentError("levels: truncated run header");
     }
     if ((header & 1u) == 0) {
       // A repeated run: `header >> 1` copies of one value.
       const std::uint64_t run = header >> 1;
       if (pos + byte_width > size) {
-        return Fail(error, "levels: truncated repeated run");
+        return absl::InvalidArgumentError("levels: truncated repeated run");
       }
       std::uint32_t value = 0;
       for (std::size_t i = 0; i < byte_width; ++i) {
@@ -82,7 +77,7 @@ bool DecodeRleBitPacked(const std::uint8_t* data, std::size_t size,
       const std::size_t bytes =
           static_cast<std::size_t>((values * bit_width + 7) / 8);
       if (pos + bytes > size) {
-        return Fail(error, "levels: truncated bit-packed run");
+        return absl::InvalidArgumentError("levels: truncated bit-packed run");
       }
       for (std::uint64_t i = 0; i < values && produced < count; ++i) {
         std::uint32_t raw = 0;
@@ -92,7 +87,8 @@ bool DecodeRleBitPacked(const std::uint8_t* data, std::size_t size,
           const std::size_t byte = pos + static_cast<std::size_t>(bit / 8);
           const int shift = static_cast<int>(bit % 8);
           if (byte >= size) {
-            return Fail(error, "levels: truncated bit-packed value");
+            return absl::InvalidArgumentError(
+                "levels: truncated bit-packed value");
           }
           raw |= static_cast<std::uint32_t>((data[byte] >> shift) & 1u) << b;
         }
@@ -102,7 +98,7 @@ bool DecodeRleBitPacked(const std::uint8_t* data, std::size_t size,
       pos += bytes;
     }
   }
-  return true;
+  return absl::Status();
 }
 
 }  // namespace parquet

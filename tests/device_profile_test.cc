@@ -41,6 +41,7 @@
 #include <string>
 #include <vector>
 
+#include "absl/status/status.h"
 #include "nanochat/device_profile.h"
 #include "nanochat/mfu.h"
 #include "nanochat/sandbox.h"
@@ -427,9 +428,9 @@ bool ReadDeclaredEntries(const char* backend, std::vector<DeclaredEntry>* out) {
     return false;
   }
   nanochat::json::Value root;
-  std::string error;
-  if (!nanochat::json::ParseFile(path, &root, &error)) {
-    Fail(path + " does not parse: " + error);
+  const absl::Status status = nanochat::json::ParseFile(path, &root);
+  if (!status.ok()) {
+    Fail(path + " does not parse: " + std::string(status.message()));
     return false;
   }
   const nanochat::json::Value* devices = root.Find("devices");

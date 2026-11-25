@@ -30,6 +30,8 @@
 #include <type_traits>
 #include <vector>
 
+#include "absl/status/status.h"
+#include "absl/status/statusor.h"
 #include "nanochat/kernels.h"
 #include "nanochat/model.h"
 #include "nanochat/optim.h"
@@ -79,23 +81,23 @@ double L2Norm(const ComputeType* data, std::int64_t count) {
   return std::sqrt(sum);
 }
 
-Config ConfigFromFixture(const std::vector<rf::Record>& records,
-                         std::string* error) {
+absl::StatusOr<Config> ConfigFromFixture(
+    const std::vector<rf::Record>& records) {
   Config config;
   std::int32_t value = 0;
-  auto int_field = [&](const char* name, int* out) -> bool {
-    if (!rf::ScalarInt(records, name, &value, error)) return false;
-    *out = static_cast<int>(value);
-    return true;
+  const std::pair<const char*, int*> fields[] = {
+      {"config/layers", &config.num_layers},
+      {"config/heads", &config.num_heads},
+      {"config/kv_heads", &config.num_kv_heads},
+      {"config/embd", &config.hidden_dim},
+      {"config/seq", &config.seq_len},
+      {"config/vocab", &config.vocab_size},
+      {"config/padded_vocab", &config.padded_vocab_size},
   };
-  if (!int_field("config/layers", &config.num_layers) ||
-      !int_field("config/heads", &config.num_heads) ||
-      !int_field("config/kv_heads", &config.num_kv_heads) ||
-      !int_field("config/embd", &config.hidden_dim) ||
-      !int_field("config/seq", &config.seq_len) ||
-      !int_field("config/vocab", &config.vocab_size) ||
-      !int_field("config/padded_vocab", &config.padded_vocab_size)) {
-    return config;
+  for (const std::pair<const char*, int*>& field : fields) {
+    const absl::Status status = rf::ScalarInt(records, field.first, &value);
+    if (!status.ok()) return status;
+    *field.second = static_cast<int>(value);
   }
   config.rope_base = 100000.0f;
   const rf::Record* pattern = rf::FindRecord(records, "config/window_pattern");
@@ -106,76 +108,71 @@ Config ConfigFromFixture(const std::vector<rf::Record>& records,
   return config;
 }
 
-OptimizerConfig OptimizerFromFixture(const std::vector<rf::Record>& records,
-                                     std::string* error) {
+absl::StatusOr<OptimizerConfig> OptimizerFromFixture(
+    const std::vector<rf::Record>& records) {
   OptimizerConfig opt;
-  if (!rf::ScalarFloat(records, "config/opt/unembedding_lr",
-                       &opt.unembedding_lr, error) ||
-      !rf::ScalarFloat(records, "config/opt/embedding_lr", &opt.embedding_lr,
-                       error) ||
-      !rf::ScalarFloat(records, "config/opt/matrix_lr", &opt.matrix_lr,
-                       error) ||
-      !rf::ScalarFloat(records, "config/opt/scalar_lr", &opt.scalar_lr,
-                       error) ||
-      !rf::ScalarFloat(records, "config/opt/weight_decay", &opt.weight_decay,
-                       error) ||
-      !rf::ScalarFloat(records, "config/opt/clip", &opt.clip, error) ||
-      !rf::ScalarFloat(records, "config/opt/adam_eps", &opt.adam_eps, error) ||
-      !rf::ScalarFloat(records, "config/opt/muon_beta2", &opt.muon_beta2,
-                       error)) {
-    return opt;
+  const std::pair<const char*, float*> fields[] = {
+      {"config/opt/unembedding_lr", &opt.unembedding_lr},
+      {"config/opt/embedding_lr", &opt.embedding_lr},
+      {"config/opt/matrix_lr", &opt.matrix_lr},
+      {"config/opt/scalar_lr", &opt.scalar_lr},
+      {"config/opt/weight_decay", &opt.weight_decay},
+      {"config/opt/clip", &opt.clip},
+      {"config/opt/adam_eps", &opt.adam_eps},
+      {"config/opt/muon_beta2", &opt.muon_beta2},
+  };
+  for (const std::pair<const char*, float*>& field : fields) {
+    const absl::Status status =
+        rf::ScalarFloat(records, field.first, field.second);
+    if (!status.ok()) return status;
   }
   std::int32_t ns_steps = 0;
-  if (!rf::ScalarInt(records, "config/opt/muon_ns_steps", &ns_steps, error)) {
-    return opt;
-  }
+  const absl::Status status =
+      rf::ScalarInt(records, "config/opt/muon_ns_steps", &ns_steps);
+  if (!status.ok()) return status;
   opt.muon_ns_steps = static_cast<int>(ns_steps);
   return opt;
 }
 
-SchedulerConfig SchedulerFromFixture(const std::vector<rf::Record>& records,
-                                     std::string* error) {
+absl::StatusOr<SchedulerConfig> SchedulerFromFixture(
+    const std::vector<rf::Record>& records) {
   SchedulerConfig sched;
   std::int32_t int_value = 0;
-  if (!rf::ScalarInt(records, "config/sched/num_iterations", &int_value,
-                     error)) {
-    return sched;
-  }
+  absl::Status status =
+      rf::ScalarInt(records, "config/sched/num_iterations", &int_value);
+  if (!status.ok()) return status;
   sched.num_iterations = static_cast<int>(int_value);
-  if (!rf::ScalarInt(records, "config/sched/warmup_steps", &int_value, error)) {
-    return sched;
-  }
+  status = rf::ScalarInt(records, "config/sched/warmup_steps", &int_value);
+  if (!status.ok()) return status;
   sched.warmup_steps = static_cast<int>(int_value);
-  if (!rf::ScalarFloat(records, "config/sched/warmdown_ratio",
-                       &sched.warmdown_ratio, error) ||
-      !rf::ScalarFloat(records, "config/sched/final_lr_frac",
-                       &sched.final_lr_frac, error) ||
-      !rf::ScalarFloat(records, "config/sched/weight_decay_base",
-                       &sched.weight_decay_base, error) ||
-      !rf::ScalarFloat(records, "config/sched/muon_momentum_warmup_steps",
-                       &sched.muon_momentum_warmup_steps, error) ||
-      !rf::ScalarFloat(records, "config/sched/muon_momentum_start",
-                       &sched.muon_momentum_start, error) ||
-      !rf::ScalarFloat(records, "config/sched/muon_momentum_peak",
-                       &sched.muon_momentum_peak, error) ||
-      !rf::ScalarFloat(records, "config/sched/muon_momentum_final",
-                       &sched.muon_momentum_final, error)) {
-    return sched;
+  const std::pair<const char*, float*> fields[] = {
+      {"config/sched/warmdown_ratio", &sched.warmdown_ratio},
+      {"config/sched/final_lr_frac", &sched.final_lr_frac},
+      {"config/sched/weight_decay_base", &sched.weight_decay_base},
+      {"config/sched/muon_momentum_warmup_steps",
+       &sched.muon_momentum_warmup_steps},
+      {"config/sched/muon_momentum_start", &sched.muon_momentum_start},
+      {"config/sched/muon_momentum_peak", &sched.muon_momentum_peak},
+      {"config/sched/muon_momentum_final", &sched.muon_momentum_final},
+  };
+  for (const std::pair<const char*, float*>& field : fields) {
+    status = rf::ScalarFloat(records, field.first, field.second);
+    if (!status.ok()) return status;
   }
   return sched;
 }
 
 // Loads `param/<name>` into every model parameter. The names match PyTorch's
 // `named_parameters()` (proven by the oracle test).
-bool LoadParameters(const std::vector<rf::Record>& records, Model* model,
-                    std::string* error) {
+absl::Status LoadParameters(const std::vector<rf::Record>& records,
+                            Model* model) {
   for (const ParamView& view : model->params()) {
     const std::string name = std::string("param/") + view.name;
     const rf::Record* source = rf::FindRecord(records, name);
     if (source == nullptr || source->dtype != rf::kFp32 ||
         source->numel() != view.count) {
-      *error = "missing or malformed parameter record '" + name + "'";
-      return false;
+      return absl::InvalidArgumentError(
+          "missing or malformed parameter record '" + name + "'");
     }
     std::vector<float> host(static_cast<std::size_t>(view.count));
     for (std::int64_t i = 0; i < view.count; ++i) {
@@ -190,7 +187,7 @@ bool LoadParameters(const std::vector<rf::Record>& records, Model* model,
         CopyDir::kHostToDevice);
   }
   model->SyncCompute();
-  return true;
+  return absl::Status();
 }
 
 constexpr char kUsage[] =
@@ -237,13 +234,25 @@ int SmokeRun(RlWorker* worker, const std::vector<rf::Record>& records,
     std::vector<std::int32_t> tokens_i32;
     std::vector<std::int32_t> targets_i32;
     std::vector<float> advantages;
-    if (!rf::ReadInt32Vector(records, prefix + "tokens", rows, &tokens_i32,
-                             &error) ||
-        !rf::ReadInt32Vector(records, prefix + "targets", rows, &targets_i32,
-                             &error) ||
-        !rf::ReadFloat32Vector(records, prefix + "advantages", rows,
-                               &advantages, &error)) {
-      std::fprintf(stderr, "rl_worker: %s\n", error.c_str());
+    const absl::Status tokens_status =
+        rf::ReadInt32Vector(records, prefix + "tokens", rows, &tokens_i32);
+    if (!tokens_status.ok()) {
+      std::fprintf(stderr, "rl_worker: %s\n",
+                   std::string(tokens_status.message()).c_str());
+      return 1;
+    }
+    const absl::Status targets_status =
+        rf::ReadInt32Vector(records, prefix + "targets", rows, &targets_i32);
+    if (!targets_status.ok()) {
+      std::fprintf(stderr, "rl_worker: %s\n",
+                   std::string(targets_status.message()).c_str());
+      return 1;
+    }
+    const absl::Status advantages_status = rf::ReadFloat32Vector(
+        records, prefix + "advantages", rows, &advantages);
+    if (!advantages_status.ok()) {
+      std::fprintf(stderr, "rl_worker: %s\n",
+                   std::string(advantages_status.message()).c_str());
       return 1;
     }
     const std::vector<int> tokens(tokens_i32.begin(), tokens_i32.end());
@@ -272,9 +281,13 @@ int SmokeRun(RlWorker* worker, const std::vector<rf::Record>& records,
                 static_cast<double>(result.grad_norm), result.valid_targets);
   }
 
-  if (!out_path.empty() && !rf::SaveRecords(out_path, output, &error)) {
-    std::fprintf(stderr, "rl_worker: %s\n", error.c_str());
-    return 1;
+  if (!out_path.empty()) {
+    const absl::Status saved = rf::SaveRecords(out_path, output);
+    if (!saved.ok()) {
+      std::fprintf(stderr, "rl_worker: %s\n",
+                   std::string(saved.message()).c_str());
+      return 1;
+    }
   }
   return 0;
 }
@@ -344,55 +357,77 @@ int RunRlWorker(int argc, char** argv) {
   int examples_per_rank = 1;
   if (!fixture_path.empty()) {
     std::string error;
-    if (!rf::LoadRecords(fixture_path, &records, &error)) {
-      std::fprintf(stderr, "rl_worker: %s\n", error.c_str());
+    if (const absl::Status status = rf::LoadRecords(fixture_path, &records);
+        !status.ok()) {
+      std::fprintf(stderr, "rl_worker: %s\n",
+                   std::string(status.message()).c_str());
       return 1;
     }
     std::int32_t version = 0;
-    if (!rf::ScalarInt(records, "config/version", &version, &error) ||
-        version != 1) {
+    const absl::Status version_status =
+        rf::ScalarInt(records, "config/version", &version);
+    if (!version_status.ok() || version != 1) {
       std::fprintf(stderr, "rl_worker: unsupported fixture version\n");
       return 1;
     }
-    model_config = ConfigFromFixture(records, &error);
-    if (!error.empty()) {
-      std::fprintf(stderr, "rl_worker: %s\n", error.c_str());
+    const absl::StatusOr<Config> parsed_config = ConfigFromFixture(records);
+    if (!parsed_config.ok()) {
+      std::fprintf(stderr, "rl_worker: %s\n",
+                   std::string(parsed_config.status().message()).c_str());
       return 1;
     }
-    optimizer_config = OptimizerFromFixture(records, &error);
-    if (!error.empty()) {
-      std::fprintf(stderr, "rl_worker: %s\n", error.c_str());
+    model_config = *parsed_config;
+    const absl::StatusOr<OptimizerConfig> parsed_optimizer =
+        OptimizerFromFixture(records);
+    if (!parsed_optimizer.ok()) {
+      std::fprintf(stderr, "rl_worker: %s\n",
+                   std::string(parsed_optimizer.status().message()).c_str());
       return 1;
     }
-    scheduler_config = SchedulerFromFixture(records, &error);
-    if (!error.empty()) {
-      std::fprintf(stderr, "rl_worker: %s\n", error.c_str());
+    optimizer_config = *parsed_optimizer;
+    const absl::StatusOr<SchedulerConfig> parsed_scheduler =
+        SchedulerFromFixture(records);
+    if (!parsed_scheduler.ok()) {
+      std::fprintf(stderr, "rl_worker: %s\n",
+                   std::string(parsed_scheduler.status().message()).c_str());
       return 1;
     }
+    scheduler_config = *parsed_scheduler;
     std::int32_t value = 0;
-    if (!rf::ScalarInt(records, "config/batch", &value, &error)) {
-      std::fprintf(stderr, "rl_worker: %s\n", error.c_str());
+    if (const absl::Status status =
+            rf::ScalarInt(records, "config/batch", &value);
+        !status.ok()) {
+      std::fprintf(stderr, "rl_worker: %s\n",
+                   std::string(status.message()).c_str());
       return 1;
     }
     batch = static_cast<int>(value);
-    if (!rf::ScalarInt(records, "config/seq", &value, &error)) {
-      std::fprintf(stderr, "rl_worker: %s\n", error.c_str());
+    if (const absl::Status status =
+            rf::ScalarInt(records, "config/seq", &value);
+        !status.ok()) {
+      std::fprintf(stderr, "rl_worker: %s\n",
+                   std::string(status.message()).c_str());
       return 1;
     }
     seq = static_cast<int>(value);
-    if (!rf::ScalarInt(records, "config/steps", &value, &error)) {
-      std::fprintf(stderr, "rl_worker: %s\n", error.c_str());
+    if (const absl::Status status =
+            rf::ScalarInt(records, "config/steps", &value);
+        !status.ok()) {
+      std::fprintf(stderr, "rl_worker: %s\n",
+                   std::string(status.message()).c_str());
       return 1;
     }
     fixture_steps = static_cast<int>(value);
-    if (!rf::ScalarInt(records, "config/num_passes", &value, &error) ||
-        value <= 0) {
+    const absl::Status passes_status =
+        rf::ScalarInt(records, "config/num_passes", &value);
+    if (!passes_status.ok() || value <= 0) {
       std::fprintf(stderr, "rl_worker: bad config/num_passes\n");
       return 1;
     }
     num_passes = static_cast<int>(value);
-    if (!rf::ScalarInt(records, "config/examples_per_rank", &value, &error) ||
-        value <= 0) {
+    const absl::Status ranks_status =
+        rf::ScalarInt(records, "config/examples_per_rank", &value);
+    if (!ranks_status.ok() || value <= 0) {
       std::fprintf(stderr, "rl_worker: bad config/examples_per_rank\n");
       return 1;
     }
@@ -412,8 +447,10 @@ int RunRlWorker(int argc, char** argv) {
 
   if (!fixture_path.empty()) {
     std::string error;
-    if (!LoadParameters(records, worker.model(), &error)) {
-      std::fprintf(stderr, "rl_worker: %s\n", error.c_str());
+    const absl::Status loaded = LoadParameters(records, worker.model());
+    if (!loaded.ok()) {
+      std::fprintf(stderr, "rl_worker: %s\n",
+                   std::string(loaded.message()).c_str());
       return 1;
     }
   }

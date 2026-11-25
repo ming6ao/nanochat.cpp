@@ -41,6 +41,7 @@
 #include <string>
 #include <vector>
 
+#include "absl/status/status.h"
 #include "nanochat/data.h"
 #include "src/json.h"
 #include "src/sft_shard.h"
@@ -449,8 +450,9 @@ void CheckLoopFixture(const std::string& path) {
 void CheckShard(const std::string& path, const Fixture& step_fixture) {
   nanochat::SftShard shard;
   std::string error;
-  if (!nanochat::LoadSftShard(path, &shard, &error)) {
-    Fail("sft_rows_fixture: " + error);
+  const absl::Status shard_status = nanochat::LoadSftShard(path, &shard);
+  if (!shard_status.ok()) {
+    Fail("sft_rows_fixture: " + std::string(shard_status.message()));
     return;
   }
   Check(shard.rows == 4, Format("shard rows %d, want 4", shard.rows));
@@ -586,10 +588,10 @@ void CheckPackFixture(const std::string& path) {
   Check(version == 1, Format("sft_pack_fixture: version %u", version));
 
   nanochat::json::Value root;
-  std::string error;
   const std::string text(raw.begin() + 12, raw.end());
-  if (!nanochat::json::Parse(text, &root, &error)) {
-    Fail("sft_pack_fixture: " + error);
+  const absl::Status status = nanochat::json::Parse(text, &root);
+  if (!status.ok()) {
+    Fail("sft_pack_fixture: " + std::string(status.message()));
     return;
   }
   if (!root.is_object()) {

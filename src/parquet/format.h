@@ -6,6 +6,8 @@
 #include <string>
 #include <vector>
 
+#include "absl/status/status.h"
+
 // Parquet metadata structs and their Thrift compact parsers
 // (docs/data.md). Only the fields the reader uses are kept; the
 // parser skips every other field.
@@ -125,14 +127,16 @@ struct PageHeader {
 };
 
 // Parses a `FileMetaData` struct from a compact-encoded buffer.
-bool ParseFileMetaData(const std::uint8_t* data, std::size_t size,
-                       FileMetaData* out, std::string* error);
+[[nodiscard]] absl::Status ParseFileMetaData(const std::uint8_t* data,
+                                             std::size_t size,
+                                             FileMetaData* out);
 
 // Parses one `PageHeader` from a compact-encoded buffer. Sets `*consumed` to
 // the header size in bytes.
-bool ParsePageHeader(const std::uint8_t* data, std::size_t size,
-                     std::size_t* consumed, PageHeader* out,
-                     std::string* error);
+[[nodiscard]] absl::Status ParsePageHeader(const std::uint8_t* data,
+                                           std::size_t size,
+                                           std::size_t* consumed,
+                                           PageHeader* out);
 
 }  // namespace parquet
 }  // namespace nanochat

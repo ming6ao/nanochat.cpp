@@ -187,8 +187,10 @@ void Run(const std::string& loop_path, const std::string& step_path,
   // The shard the loop consumed, and the widths the fixture claims for it.
   nanochat::SftShard shard;
   std::string shard_error;
-  if (!nanochat::LoadSftShard(shard_path, &shard, &shard_error)) {
-    throw std::runtime_error("cannot read the packed shard: " + shard_error);
+  const absl::Status shard_status = nanochat::LoadSftShard(shard_path, &shard);
+  if (!shard_status.ok()) {
+    throw std::runtime_error("cannot read the packed shard: " +
+                             std::string(shard_status.message()));
   }
   if (shard.rows != rows) {
     Fail(Format("config/rows %d, the shard holds %d rows", rows, shard.rows));

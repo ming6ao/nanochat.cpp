@@ -187,7 +187,7 @@ void ReadDeclaration(const char* backend, std::vector<DeclaredDevice>* out) {
   const std::string path = LocateCaps(backend);
   if (path.empty()) return;
   json::Value root;
-  if (!json::ParseFile(path, &root, nullptr)) return;
+  if (!json::ParseFile(path, &root).ok()) return;
   if (!root.is_object()) return;
   int vocabulary = 0;
   const json::Value* version = root.Find("capability_vocabulary");

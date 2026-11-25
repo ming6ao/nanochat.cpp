@@ -205,8 +205,10 @@ MeshTrainDriver::MeshTrainDriver(MeshTrainConfig config)
   // attention window.
   if (!config_.packed_rows_path.empty()) {
     std::string shard_error;
-    if (!LoadSftShard(config_.packed_rows_path, &shard_, &shard_error)) {
-      throw std::runtime_error(shard_error);
+    const absl::Status shard_status =
+        LoadSftShard(config_.packed_rows_path, &shard_);
+    if (!shard_status.ok()) {
+      throw std::runtime_error(std::string(shard_status.message()));
     }
     row_count_ = shard_.rows;
     if (config_.seq <= 0) config_.seq = shard_.seq;

@@ -25,6 +25,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/status/status.h"
 #include "nanochat/model.h"
 #include "src/cli.h"
 #include "src/command.h"
@@ -109,8 +110,11 @@ int RunScore(int argc, char** argv) {
 
   std::vector<Record> records;
   std::string error;
-  if (!LoadRecordFile(fixture_path, {"NANOEVL1"}, &records, &error)) {
-    std::fprintf(stderr, "score_main: %s\n", error.c_str());
+  const absl::Status loaded =
+      LoadRecordFile(fixture_path, {"NANOEVL1"}, &records);
+  if (!loaded.ok()) {
+    std::fprintf(stderr, "score_main: %s\n",
+                 std::string(loaded.message()).c_str());
     return 1;
   }
 
@@ -277,8 +281,10 @@ int RunScore(int argc, char** argv) {
       "result/focus_logits",
       {static_cast<std::uint64_t>(focus_logits_out.size())}, focus_logits_out));
 
-  if (!SaveRecordFile(out_path, "NANOEVL1", output, &error)) {
-    std::fprintf(stderr, "score_main: %s\n", error.c_str());
+  const absl::Status saved = SaveRecordFile(out_path, "NANOEVL1", output);
+  if (!saved.ok()) {
+    std::fprintf(stderr, "score_main: %s\n",
+                 std::string(saved.message()).c_str());
     return 1;
   }
   std::printf("score_main: scored %d x %d, wrote %s\n", batch, seq,

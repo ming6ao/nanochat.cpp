@@ -30,6 +30,7 @@
 #include <string>
 #include <vector>
 
+#include "absl/status/status.h"
 #include "nanochat/kernels.h"
 #include "src/capability_names.h"
 #include "src/json.h"
@@ -501,7 +502,12 @@ bool ParseModelSpec(const std::string& path, ModelSpec* out,
   if (out == nullptr) return Fail(error, "no output spec");
 
   json::Value root;
-  if (!json::ParseFile(path, &root, error)) return false;
+  const absl::Status parsed = json::ParseFile(path, &root);
+  if (!parsed.ok()) {
+    // The public signature is frozen, so the status is converted here.
+    if (error != nullptr) *error = parsed.message();
+    return false;
+  }
   const char* where = "spec";
   if (!WantObject(root, where, error)) return false;
 

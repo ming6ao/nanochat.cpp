@@ -35,6 +35,8 @@
 #include <utility>
 #include <vector>
 
+#include "absl/status/status.h"
+#include "absl/status/statusor.h"
 #include "nanochat/kernels.h"
 #include "nanochat/model.h"
 #include "nanochat/optim.h"
@@ -102,23 +104,22 @@ double L2Norm(const ComputeType* data, std::int64_t count) {
   return std::sqrt(sum);
 }
 
-Config ConfigFromFixture(const std::vector<Record>& records,
-                         std::string* error) {
+absl::StatusOr<Config> ConfigFromFixture(const std::vector<Record>& records) {
   Config config;
   std::int32_t value = 0;
-  auto int_field = [&](const char* name, int* out) -> bool {
-    if (!ScalarInt(records, name, &value, error)) return false;
-    *out = static_cast<int>(value);
-    return true;
+  const std::pair<const char*, int*> fields[] = {
+      {"config/layers", &config.num_layers},
+      {"config/heads", &config.num_heads},
+      {"config/kv_heads", &config.num_kv_heads},
+      {"config/embd", &config.hidden_dim},
+      {"config/seq", &config.seq_len},
+      {"config/vocab", &config.vocab_size},
+      {"config/padded_vocab", &config.padded_vocab_size},
   };
-  if (!int_field("config/layers", &config.num_layers) ||
-      !int_field("config/heads", &config.num_heads) ||
-      !int_field("config/kv_heads", &config.num_kv_heads) ||
-      !int_field("config/embd", &config.hidden_dim) ||
-      !int_field("config/seq", &config.seq_len) ||
-      !int_field("config/vocab", &config.vocab_size) ||
-      !int_field("config/padded_vocab", &config.padded_vocab_size)) {
-    return config;
+  for (const std::pair<const char*, int*>& field : fields) {
+    const absl::Status status = ScalarInt(records, field.first, &value);
+    if (!status.ok()) return status;
+    *field.second = static_cast<int>(value);
   }
   config.rope_base = 100000.0f;
   const Record* pattern = FindRecord(records, "config/window_pattern");
@@ -129,72 +130,69 @@ Config ConfigFromFixture(const std::vector<Record>& records,
   return config;
 }
 
-OptimizerConfig OptimizerFromFixture(const std::vector<Record>& records,
-                                     std::string* error) {
+absl::StatusOr<OptimizerConfig> OptimizerFromFixture(
+    const std::vector<Record>& records) {
   OptimizerConfig opt;
-  if (!ScalarFloat(records, "config/opt/unembedding_lr", &opt.unembedding_lr,
-                   error) ||
-      !ScalarFloat(records, "config/opt/embedding_lr", &opt.embedding_lr,
-                   error) ||
-      !ScalarFloat(records, "config/opt/matrix_lr", &opt.matrix_lr, error) ||
-      !ScalarFloat(records, "config/opt/scalar_lr", &opt.scalar_lr, error) ||
-      !ScalarFloat(records, "config/opt/weight_decay", &opt.weight_decay,
-                   error) ||
-      !ScalarFloat(records, "config/opt/clip", &opt.clip, error) ||
-      !ScalarFloat(records, "config/opt/adam_eps", &opt.adam_eps, error) ||
-      !ScalarFloat(records, "config/opt/muon_beta2", &opt.muon_beta2, error)) {
-    return opt;
+  const std::pair<const char*, float*> fields[] = {
+      {"config/opt/unembedding_lr", &opt.unembedding_lr},
+      {"config/opt/embedding_lr", &opt.embedding_lr},
+      {"config/opt/matrix_lr", &opt.matrix_lr},
+      {"config/opt/scalar_lr", &opt.scalar_lr},
+      {"config/opt/weight_decay", &opt.weight_decay},
+      {"config/opt/clip", &opt.clip},
+      {"config/opt/adam_eps", &opt.adam_eps},
+      {"config/opt/muon_beta2", &opt.muon_beta2},
+  };
+  for (const std::pair<const char*, float*>& field : fields) {
+    const absl::Status status = ScalarFloat(records, field.first, field.second);
+    if (!status.ok()) return status;
   }
   std::int32_t ns_steps = 0;
-  if (!ScalarInt(records, "config/opt/muon_ns_steps", &ns_steps, error)) {
-    return opt;
-  }
+  const absl::Status status =
+      ScalarInt(records, "config/opt/muon_ns_steps", &ns_steps);
+  if (!status.ok()) return status;
   opt.muon_ns_steps = static_cast<int>(ns_steps);
   return opt;
 }
 
-SchedulerConfig SchedulerFromFixture(const std::vector<Record>& records,
-                                     std::string* error) {
+absl::StatusOr<SchedulerConfig> SchedulerFromFixture(
+    const std::vector<Record>& records) {
   SchedulerConfig sched;
   std::int32_t int_value = 0;
-  if (!ScalarInt(records, "config/sched/num_iterations", &int_value, error)) {
-    return sched;
-  }
+  absl::Status status =
+      ScalarInt(records, "config/sched/num_iterations", &int_value);
+  if (!status.ok()) return status;
   sched.num_iterations = static_cast<int>(int_value);
-  if (!ScalarInt(records, "config/sched/warmup_steps", &int_value, error)) {
-    return sched;
-  }
+  status = ScalarInt(records, "config/sched/warmup_steps", &int_value);
+  if (!status.ok()) return status;
   sched.warmup_steps = static_cast<int>(int_value);
-  if (!ScalarFloat(records, "config/sched/warmdown_ratio",
-                   &sched.warmdown_ratio, error) ||
-      !ScalarFloat(records, "config/sched/final_lr_frac", &sched.final_lr_frac,
-                   error) ||
-      !ScalarFloat(records, "config/sched/weight_decay_base",
-                   &sched.weight_decay_base, error) ||
-      !ScalarFloat(records, "config/sched/muon_momentum_warmup_steps",
-                   &sched.muon_momentum_warmup_steps, error) ||
-      !ScalarFloat(records, "config/sched/muon_momentum_start",
-                   &sched.muon_momentum_start, error) ||
-      !ScalarFloat(records, "config/sched/muon_momentum_peak",
-                   &sched.muon_momentum_peak, error) ||
-      !ScalarFloat(records, "config/sched/muon_momentum_final",
-                   &sched.muon_momentum_final, error)) {
-    return sched;
+  const std::pair<const char*, float*> fields[] = {
+      {"config/sched/warmdown_ratio", &sched.warmdown_ratio},
+      {"config/sched/final_lr_frac", &sched.final_lr_frac},
+      {"config/sched/weight_decay_base", &sched.weight_decay_base},
+      {"config/sched/muon_momentum_warmup_steps",
+       &sched.muon_momentum_warmup_steps},
+      {"config/sched/muon_momentum_start", &sched.muon_momentum_start},
+      {"config/sched/muon_momentum_peak", &sched.muon_momentum_peak},
+      {"config/sched/muon_momentum_final", &sched.muon_momentum_final},
+  };
+  for (const std::pair<const char*, float*>& field : fields) {
+    status = ScalarFloat(records, field.first, field.second);
+    if (!status.ok()) return status;
   }
   return sched;
 }
 
 // Loads `param/<name>` into every model parameter. The names match PyTorch's
 // `named_parameters()` (proven by the oracle test), so the mapping is direct.
-bool LoadParameters(const std::vector<Record>& records, Model* model,
-                    std::string* error) {
+absl::Status LoadParameters(const std::vector<Record>& records, Model* model) {
   for (const ParamView& view : model->params()) {
     const std::string name = std::string("param/") + view.name;
     const Record* source = FindRecord(records, name);
     if (source == nullptr || source->dtype != kFp32 ||
         source->numel() != view.count) {
-      *error = "missing or malformed parameter record '" + name + "'";
-      return false;
+      return absl::InvalidArgumentError(
+          "missing or malformed parameter record '" + name + "'");
     }
     std::vector<float> host(static_cast<std::size_t>(view.count));
     for (std::int64_t i = 0; i < view.count; ++i) {
@@ -209,7 +207,7 @@ bool LoadParameters(const std::vector<Record>& records, Model* model,
         CopyDir::kHostToDevice);
   }
   model->SyncCompute();
-  return true;
+  return absl::Status();
 }
 
 constexpr char kUsage[] =
@@ -245,32 +243,44 @@ int RunRlStep(int argc, char** argv) {
 
   std::vector<Record> records;
   std::string error;
-  if (!LoadRecords(fixture_path, &records, &error)) {
-    std::fprintf(stderr, "rl_step: %s\n", error.c_str());
+  if (const absl::Status status = LoadRecords(fixture_path, &records);
+      !status.ok()) {
+    std::fprintf(stderr, "rl_step: %s\n",
+                 std::string(status.message()).c_str());
     return 1;
   }
 
   std::int32_t version = 0;
-  if (!ScalarInt(records, "config/version", &version, &error) || version != 1) {
+  const absl::Status version_status =
+      ScalarInt(records, "config/version", &version);
+  if (!version_status.ok() || version != 1) {
     std::fprintf(stderr, "rl_step: unsupported fixture version\n");
     return 1;
   }
 
-  const Config config = ConfigFromFixture(records, &error);
-  if (!error.empty()) {
-    std::fprintf(stderr, "rl_step: %s\n", error.c_str());
+  const absl::StatusOr<Config> parsed_config = ConfigFromFixture(records);
+  if (!parsed_config.ok()) {
+    std::fprintf(stderr, "rl_step: %s\n",
+                 std::string(parsed_config.status().message()).c_str());
     return 1;
   }
-  const OptimizerConfig opt = OptimizerFromFixture(records, &error);
-  if (!error.empty()) {
-    std::fprintf(stderr, "rl_step: %s\n", error.c_str());
+  const Config config = *parsed_config;
+  const absl::StatusOr<OptimizerConfig> parsed_optimizer =
+      OptimizerFromFixture(records);
+  if (!parsed_optimizer.ok()) {
+    std::fprintf(stderr, "rl_step: %s\n",
+                 std::string(parsed_optimizer.status().message()).c_str());
     return 1;
   }
-  const SchedulerConfig sched = SchedulerFromFixture(records, &error);
-  if (!error.empty()) {
-    std::fprintf(stderr, "rl_step: %s\n", error.c_str());
+  const OptimizerConfig opt = *parsed_optimizer;
+  const absl::StatusOr<SchedulerConfig> parsed_scheduler =
+      SchedulerFromFixture(records);
+  if (!parsed_scheduler.ok()) {
+    std::fprintf(stderr, "rl_step: %s\n",
+                 std::string(parsed_scheduler.status().message()).c_str());
     return 1;
   }
+  const SchedulerConfig sched = *parsed_scheduler;
   const Scheduler scheduler(sched);
 
   std::int32_t batch = 0;
@@ -278,14 +288,20 @@ int RunRlStep(int argc, char** argv) {
   std::int32_t steps = 0;
   std::int32_t num_passes = 0;
   std::int32_t examples_per_rank = 0;
-  if (!ScalarInt(records, "config/batch", &batch, &error) ||
-      !ScalarInt(records, "config/seq", &seq, &error) ||
-      !ScalarInt(records, "config/steps", &steps, &error) ||
-      !ScalarInt(records, "config/num_passes", &num_passes, &error) ||
-      !ScalarInt(records, "config/examples_per_rank", &examples_per_rank,
-                 &error)) {
-    std::fprintf(stderr, "rl_step: %s\n", error.c_str());
-    return 1;
+  const std::pair<const char*, std::int32_t*> shape_fields[] = {
+      {"config/batch", &batch},
+      {"config/seq", &seq},
+      {"config/steps", &steps},
+      {"config/num_passes", &num_passes},
+      {"config/examples_per_rank", &examples_per_rank},
+  };
+  for (const std::pair<const char*, std::int32_t*>& field : shape_fields) {
+    const absl::Status status = ScalarInt(records, field.first, field.second);
+    if (!status.ok()) {
+      std::fprintf(stderr, "rl_step: %s\n",
+                   std::string(status.message()).c_str());
+      return 1;
+    }
   }
   if (batch <= 0 || seq <= 0 || steps <= 0 || num_passes <= 0 ||
       examples_per_rank <= 0) {
@@ -298,8 +314,10 @@ int RunRlStep(int argc, char** argv) {
     std::fprintf(stderr, "rl_step: cannot create the model\n");
     return 1;
   }
-  if (!LoadParameters(records, model.get(), &error)) {
-    std::fprintf(stderr, "rl_step: %s\n", error.c_str());
+  const absl::Status loaded = LoadParameters(records, model.get());
+  if (!loaded.ok()) {
+    std::fprintf(stderr, "rl_step: %s\n",
+                 std::string(loaded.message()).c_str());
     return 1;
   }
   std::unique_ptr<Optimizer> optimizer =
@@ -323,13 +341,25 @@ int RunRlStep(int argc, char** argv) {
     std::vector<std::int32_t> tokens_i32;
     std::vector<std::int32_t> targets_i32;
     std::vector<float> advantages;
-    if (!ReadInt32Vector(records, prefix + "tokens", rows, &tokens_i32,
-                         &error) ||
-        !ReadInt32Vector(records, prefix + "targets", rows, &targets_i32,
-                         &error) ||
-        !ReadFloat32Vector(records, prefix + "advantages", rows, &advantages,
-                           &error)) {
-      std::fprintf(stderr, "rl_step: %s\n", error.c_str());
+    const absl::Status tokens_status =
+        ReadInt32Vector(records, prefix + "tokens", rows, &tokens_i32);
+    if (!tokens_status.ok()) {
+      std::fprintf(stderr, "rl_step: %s\n",
+                   std::string(tokens_status.message()).c_str());
+      return 1;
+    }
+    const absl::Status targets_status =
+        ReadInt32Vector(records, prefix + "targets", rows, &targets_i32);
+    if (!targets_status.ok()) {
+      std::fprintf(stderr, "rl_step: %s\n",
+                   std::string(targets_status.message()).c_str());
+      return 1;
+    }
+    const absl::Status advantages_status =
+        ReadFloat32Vector(records, prefix + "advantages", rows, &advantages);
+    if (!advantages_status.ok()) {
+      std::fprintf(stderr, "rl_step: %s\n",
+                   std::string(advantages_status.message()).c_str());
       return 1;
     }
     const std::vector<int> tokens(tokens_i32.begin(), tokens_i32.end());
@@ -358,8 +388,9 @@ int RunRlStep(int argc, char** argv) {
                 static_cast<double>(optimizer->GradNorm()), valid);
   }
 
-  if (!SaveRecords(out_path, output, &error)) {
-    std::fprintf(stderr, "rl_step: %s\n", error.c_str());
+  if (const absl::Status status = SaveRecords(out_path, output); !status.ok()) {
+    std::fprintf(stderr, "rl_step: %s\n",
+                 std::string(status.message()).c_str());
     return 1;
   }
   std::printf("rl_step: ran %d step(s) over %d x %d, wrote %s\n", steps, batch,

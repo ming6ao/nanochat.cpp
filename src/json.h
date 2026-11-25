@@ -6,6 +6,8 @@
 #include <string>
 #include <vector>
 
+#include "absl/status/status.h"
+
 // A small, strict JSON reader: the standard library only, no network, no
 // schema. It exists so the two files this layer reads as data - a model's
 // `spec.json` and a backend's `caps.json` - are read by one parser instead of
@@ -84,15 +86,14 @@ class Value {
   std::map<std::string, Value> object_;
 };
 
-// Parses `text` into `*out`. Returns false and writes a one-line reason, with
-// the byte offset, to `*error` when that is not null. `*out` is only written on
-// success.
-bool Parse(const std::string& text, Value* out, std::string* error = nullptr);
+// Parses `text` into `*out`. It returns an invalid-argument status with a
+// one-line reason and the byte offset when the text is not JSON. `*out` is only
+// written on success.
+[[nodiscard]] absl::Status Parse(const std::string& text, Value* out);
 
-// Reads `path` and parses it. A missing or unreadable file is an error, and the
-// message names the path.
-bool ParseFile(const std::string& path, Value* out,
-               std::string* error = nullptr);
+// Reads `path` and parses it. A missing or unreadable file is a failure status,
+// and the message names the path.
+[[nodiscard]] absl::Status ParseFile(const std::string& path, Value* out);
 
 }  // namespace json
 }  // namespace nanochat

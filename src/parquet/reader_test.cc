@@ -42,9 +42,13 @@ bool ReadAll(const std::string& path, std::size_t batch_size,
   nanochat::ParquetReader::Options options;
   options.files = {path};
   options.batch_size = batch_size;
-  std::unique_ptr<nanochat::ParquetReader> reader =
-      nanochat::ParquetReader::Open(options, error);
-  if (reader == nullptr) return false;
+  absl::StatusOr<std::unique_ptr<nanochat::ParquetReader>> opened =
+      nanochat::ParquetReader::Open(options);
+  if (!opened.ok()) {
+    if (error != nullptr) *error = opened.status().message();
+    return false;
+  }
+  std::unique_ptr<nanochat::ParquetReader> reader = std::move(opened).value();
   // The reader is a `DocumentSource`, so the loader can consume it directly.
   nanochat::DocumentSource* source = reader.get();
   std::vector<std::string> batch;
@@ -89,11 +93,11 @@ void CheckMissingColumn(const std::string& path) {
   options.files = {path};
   options.text_column = "missing_column";
   std::string error;
-  std::unique_ptr<nanochat::ParquetReader> reader =
-      nanochat::ParquetReader::Open(options, &error);
-  if (reader != nullptr) {
+  const absl::StatusOr<std::unique_ptr<nanochat::ParquetReader>> opened =
+      nanochat::ParquetReader::Open(options);
+  if (opened.ok()) {
     Fail("missing column: Open accepted the wrong column");
-  } else if (error.empty()) {
+  } else if (opened.status().message().empty()) {
     Fail("missing column: Open did not report an error");
   }
 }
@@ -102,11 +106,11 @@ void CheckMissingFile() {
   nanochat::ParquetReader::Options options;
   options.files = {"/nonexistent/nanochat/missing.parquet"};
   std::string error;
-  std::unique_ptr<nanochat::ParquetReader> reader =
-      nanochat::ParquetReader::Open(options, &error);
-  if (reader != nullptr) {
+  const absl::StatusOr<std::unique_ptr<nanochat::ParquetReader>> opened =
+      nanochat::ParquetReader::Open(options);
+  if (opened.ok()) {
     Fail("missing file: Open accepted a missing file");
-  } else if (error.empty()) {
+  } else if (opened.status().message().empty()) {
     Fail("missing file: Open did not report an error");
   }
 }

@@ -31,6 +31,10 @@ cc_library(
     copts = nanochat_copts(),
     deps = [
         "@zstd//:zstd",
+        # The metadata and level parsers report an `absl::Status`; the reader
+        # keeps the `bool` shape of the `DocumentSource` seam and converts it.
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
         "//include/nanochat:nanochat",
     ],
 )

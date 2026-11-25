@@ -1,13 +1,13 @@
 # Distributed and multi-device training
 
 Two or more devices train one model with data parallelism. The model has one
-seam for it, and the seam is small: every gradient is reachable through
+seam for it, and the seam is small. Every gradient is reachable through
 `ParamView`, so a collective needs the `grad` pointer and the `count` field and
 no change to a frozen header.
 
 This page states the seam, both implementations, the training-loop integration,
-the data sharding, the resume rule, and the two ways to run a group: one process
-per rank, or one process with a device mesh.
+the data sharding, and the resume rule. It also states the two ways to run a
+group: one process per rank, or one process with a device mesh.
 
 ```bash
 # One process per rank.
@@ -963,7 +963,7 @@ The helper carries both payloads.
 - The RDMA payload: the queue pair number, the global identifier or local
   identifier, the remote key, and the buffer addresses.
 
-The helper includes only POSIX sockets. The `src` layer stays vendor-free. The
+The helper includes only POSIX sockets. No vendor header reaches it. The
 backend links the helper. The host reference in `src/distributed.cc` uses the
 same helper.
 
