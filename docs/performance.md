@@ -335,8 +335,8 @@ states the tile beside the cuBLAS baseline, and `attention_ladder` states the
 floor diagnostics. `muon_stage_and_sync` states both parts of the optimizer step
 in one document. `gemm_wgmma_production` and `gemm_wgmma_measurement` state the
 hand body against cuBLAS. `pointwise_bf16`, `rms_norm_bf16`, `grad_norm_bf16`,
-and `qk_prep_bf16` state the four families below the ridge point and the fusion
-boundary. Each names the command that produced it, so a reader runs it again
+`qk_prep_bf16`, and `decode_bf16` state the four families below the ridge point,
+the fusion boundary, and the batch-1 decode step. Each names the command that produced it, so a reader runs it again
 instead of trusting a number.
 
 ---

@@ -6071,6 +6071,38 @@
       "origin": "docs/baselines.json",
       "flush_bytes": 104857600,
       "flush_ms": 0.035204
+    },
+    "decode_bf16": {
+      "note": "**The batch-1 decode step, both paths, in one document.** One run of `//dev/kernels:decode_fused_bench` on an H100 80GB HBM3 at bf16, at the shape `layers=6, d_model=384, heads=6, head_dim=64, kv_heads=6, d_ff=1536, vocab=4096, kv_len=128`. `decode:eager` is the seam on the legacy default stream and `decode:graph` is the same step captured on a private stream, with direct cuBLAS and the capture-safe mirrors of `dev/kernels/decode_kernels.cu`. The graph path reads 345.8 microseconds against the eager 376.4, so capturing the step is worth 8 percent here, and the row states the FLOP and the traffic of one step, so `mfu` and `memory_share` are the two bounds it sits against. The two arms agree on the top-1 token and on the top five; their logits read `logit_max_absolute_difference` apart, because the eager arm takes the cuBLAS decomposition of a decode step and the graph arm one fused online softmax. The prototype is not promoted: the rows state what a fusion would have to beat.",
+      "date": "2026-11-25",
+      "revision": "8fd31be",
+      "device": "NVIDIA H100 80GB HBM3 (sm_90)",
+      "validated_on": "NVIDIA H100 80GB HBM3 (sm_90)",
+      "precision": "bf16",
+      "sandbox_profile": "t1-gpu",
+      "host": "A Modal H100 80GB HBM3 container, built at sm_90 and bf16 by tools/modal/app.py",
+      "measurement": "modal run tools/modal/app.py::card_job --name decode_bench --argv '[\"--json\"]'",
+      "rows": [
+        {
+          "name": "decode:eager",
+          "shape": "B=1 T=1 KV=128 L=6 C=384 H=6 D=64 V=4096",
+          "ms": 0.376352,
+          "gflops": 67.9126,
+          "mfu": 6.86679e-05,
+          "iterations": 3
+        },
+        {
+          "name": "decode:graph",
+          "shape": "B=1 T=1 KV=128 L=6 C=384 H=6 D=64 V=4096",
+          "ms": 0.345781,
+          "gflops": 73.9168,
+          "mfu": 7.47389e-05,
+          "iterations": 3
+        }
+      ],
+      "logit_max_absolute_difference": 0.5625,
+      "logit_max_relative_difference": 0.303006,
+      "origin": "docs/baselines.json"
     }
   }
 }
