@@ -426,7 +426,7 @@ bool TryGemmWgmma(const GemmParams& params, const ComputeType* a,
   // answer: a form this build does not instantiate, a stride off the
   // sixteen-byte boundary, or a device below `sm_90a`. Nothing else computes
   // it, so it stops at the host with its shape and its condition. That is
-  // decision 4 ofsection 4, and it is what the named mode does for every
+  // decision 4 of section 4, and it is what the named mode does for every
   // refusal. The class is tested first, so a shape outside it keeps the library
   // whatever else it is: a form this build lacks is not the class's question
   // when the shape was never the class's to begin with.

@@ -26,7 +26,7 @@ namespace nanochat {
 namespace kernels {
 
 enum class GemmTileMode {
-  // The shipped answer: the hand warpgroup tile ofsection 4 takes every call
+  // The shipped answer: the hand warpgroup tile of section 4 takes every call
   // its judge accepts, and cuBLAS takes every other call. This is also the arm
   // the A/B measurement names, so an unset variable and
   // `NANOCHAT_GEMM_LIB=wgmma` are one run.
