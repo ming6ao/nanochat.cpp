@@ -5265,7 +5265,10 @@ int main(int argc, char** argv) {
       ok = ok && ring_ok;
     }
 
-    add_resident("attention-wgmma:resident", kAtoms, 1, 1);
+    // One row, at the full grid. A one-block row divided by the per-SM share of
+    // the peak states the same claim as the grid row and reads 0.7 percent of
+    // the card, which is a number about one block and not about the
+    // instruction, so the sweep states the grid alone.
     add_resident("attention-wgmma:resident", kAtoms, sm_count, 1);
     // The ceiling of the narrow instruction: the same one-warpgroup tile and
     // the same grid, over a key tile of half the width. The staged row divides

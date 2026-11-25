@@ -103,12 +103,34 @@ the seam itself would need a backend stream change (follow-up). The whole-model
 persistent megakernel is a Turing-and-newer (`sm_75` and up) experiment, so only
 the baseline is reported here.
 
-**The prototype has no card job, and this is why.** On an H100 80GB HBM3 the
-graph path reports `an illegal memory access was encountered` at
-`cudaStreamBeginCapture`, before a row is measured, and the process then fails in
-`cudaFree`. The rows of the section were measured on a T4, so the failure is the
-first run of this path on a compute capability 9.0 part. It is not fixed here and
-`tools/modal/app.py` states no job for the target until it is.
+**The H100 run found three defects, and all three are fixed.** The first run of
+this path on a compute capability 9.0 part reported `an illegal memory access was
+encountered` at `cudaStreamBeginCapture`, before a row was measured. `modal run
+tools/modal/app.py::card_job --name decode_sanitize` names an address and an
+allocation, and the three defects were:
+
+1. **The mirror stated the wrong operand width.** `DevGemm` passed
+   `CUDA_R_32F` to cuBLAS while the build's compute type is `Bf16`, so cuBLAS
+   read four bytes of every two-byte element. The rows of this section came from
+   the T4 leg, where the build is fp32, which is why nothing caught it. The
+   mirror now states `nanochat::kComputeIsBf16`'s type, as `GemmImpl` does.
+2. **The eager arm gathered ids from a host pointer.** Its embed lambda passed
+   `&token` to `kernels::EmbeddingForward`, whose kernel reads `ids` from device
+   memory. Both arms now read the staged device buffer.
+3. **`QkPrep` rounded differently from the seam.** `--compare-ops` showed the
+   embedding, the RMSNorm, the GEMM and `QkPrep` bit-exact and then named the
+   op, so the mirror now states the seam's five rounding operations and the
+   round-before-rotate order that `QkPrepForwardKernel` pins.
+
+**The cross-check guards the decision and records the drift.** Three of the four
+kinds of call are bit-exact against the seam. The attention is not: a decode
+step's eager arm takes the cuBLAS decomposition and the graph arm one fused
+online softmax, so their sums round differently and six layers multiply that
+seed. The check therefore requires the top-1 token and the top-5 set to agree,
+and it records the logit drift as `logit_max_absolute_difference` and
+`logit_max_relative_difference` instead of bounding it. On an H100 the two arms
+pick token 2069 with the same top five, and the logits read 0.5625 apart, or 0.303
+relative.
 
 ## Attention window promotion results (Phase C)
 
@@ -291,9 +313,10 @@ are the H1 rows of Part 8. Four atoms per pass on two blocks per SM is the Phase
 reads the recorded peak against the card, not against one multiprocessor. The
 `wgmma:grid` row states it: two warpgroups on every multiprocessor. A separate
 one-block row was retired, because a card at its declared peak leaves no headroom
-that a single-block fraction could report. The one-warpgroup claim is still
-measured, by the `attention-wgmma:resident` row of the H1 set: one block over
-the eight-atom tile, beside the same kernel on the whole card.
+that a single-block fraction could report. The H1 set followed it: its
+`attention-wgmma:resident` row states the full grid alone, because a one-block
+row of that tile reads 0.7 percent of the card, which is a number about one block
+and not about the instruction.
 
 WGMMA is architecture conditional and the tree's device configurations emit
 `sm_90`, so the one target states `archs = ["sm_90a"]` for itself and no build

@@ -71,18 +71,34 @@ __device__ __forceinline__ void DecodeQkPrepRow(
   ComputeType* rowp = tensor + static_cast<std::size_t>(row) * dim;
 
   const float sum_sq = RowReduceSumSq(rowp, dim);
-  const float r = RsqrtScale(sum_sq, dim, params.eps);
+  // The seam's `rstd`, operation for operation. `QkPrepForwardKernel` of
+  // `backends/cuda/kernels/qk_prep.cu` pins each rounding so the value cannot
+  // move with the compiler's contraction choice, and `RsqrtScale` is the
+  // `rsqrt.approx` form it deliberately does not use. The mirror exists to
+  // reproduce that kernel's arithmetic on a capturable stream, so it states the
+  // same five operations.
+  const float inv_dim = 1.0f / static_cast<float>(dim);
+  const float r =
+      1.0f / std::sqrt(__fadd_rn(__fmul_rn(sum_sq, inv_dim), params.eps));
 
   const int t = (row / heads) % params.seq;
   const float* crow = cos + static_cast<std::size_t>(t) * half;
   const float* srow = sin + static_cast<std::size_t>(t) * half;
 
   for (int d = threadIdx.x; d < half; d += blockDim.x) {
-    float x1 = AsFloatDev(rowp[d]) * r;
-    float x2 = AsFloatDev(rowp[half + d]) * r;
-    RotatePairInPlace(x1, x2, crow[d], srow[d]);
-    rowp[d] = ToComputeDev(x1 * params.scale);
-    rowp[half + d] = ToComputeDev(x2 * params.scale);
+    // Round the normalized value to the compute type before the rotation, as
+    // the seam does: its RMSNorm writes a compute-type tensor and the rotation
+    // reads that one. Then rotate with the seam's rounded arithmetic, which
+    // `RotatePairInPlace` does not state: its plain expressions contract into
+    // multiply-adds.
+    float x1 = AsFloatDev(ToComputeDev(AsFloatDev(rowp[d]) * r));
+    float x2 = AsFloatDev(ToComputeDev(AsFloatDev(rowp[half + d]) * r));
+    const float c = crow[d];
+    const float s = srow[d];
+    const float rotated1 = __fadd_rn(__fmul_rn(x1, c), __fmul_rn(x2, s));
+    const float rotated2 = __fsub_rn(__fmul_rn(x2, c), __fmul_rn(x1, s));
+    rowp[d] = ToComputeDev(rotated1 * params.scale);
+    rowp[half + d] = ToComputeDev(rotated2 * params.scale);
   }
 }
 
