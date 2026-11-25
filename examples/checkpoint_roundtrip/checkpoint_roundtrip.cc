@@ -3,7 +3,7 @@
 // the record table. It proves the container works outside src/ through the
 // public headers alone, and it is executable documentation for the metadata
 // work, because it fills `CheckpointMetadata` through the same struct `Save`
-// takes rather than a shortcut (docs/examples.md, decisions E1-E6).
+// takes rather than a shortcut (decisions E1-E6).
 //
 // Run it with:
 //   tools/nanochat run t0-cpu --

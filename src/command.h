@@ -12,8 +12,8 @@
 // `argv[1]`.
 //
 // The old program names stay as thin aliases, `src/<name>_main.cc`, so every
-// existing label, path, and log line keeps working while the callers move over
-// (docs/build.md). See `src/nanochat_cli.cc` for the entry point.
+// existing label, path, and log line keeps working while the callers move over.
+// See `src/nanochat_cli.cc` for the entry point.
 //
 // `argv` stays a `char**` because `main` fixes it, and every handler signature
 // follows `main` so an alias can pass its argument list through unchanged. All

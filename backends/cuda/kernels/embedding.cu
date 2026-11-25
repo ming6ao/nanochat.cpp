@@ -10,7 +10,7 @@
 // backward calls sum. A duplicate id adds every occurrence through the atomic
 // scatter-add, so no zeroing pass is necessary.
 //
-// See docs/kernels.md and docs/model.md.
+// md.
 
 #include <cuda_runtime.h>
 
@@ -46,10 +46,10 @@ __global__ void EmbeddingForwardKernel(int tokens, int dim,
 }
 
 // The same gather, one aligned 16-byte vector per thread. The copy is the
-// scalar copy: a whole vector moves from one row of the table to one row of
-// the output, so no value is read or written in a different order. The row
-// must divide by the vector width and both pointers must be aligned, which the
-// entry point checks (docs/kernels.md Part 4 item 1).
+// scalar copy: a whole vector moves from one row of the table to one row of the
+// output, so no value is read or written in a different order. The row must
+// divide by the vector width and both pointers must be aligned, which the entry
+// point checks.
 __global__ void EmbeddingForwardVectorKernel(
     int tokens, int vectors_per_row, const int* __restrict__ ids,
     const ComputeVector* __restrict__ table, ComputeVector* __restrict__ out) {

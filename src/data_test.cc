@@ -3,10 +3,8 @@
 // Round-trips a temporary token shard (both uint16 and uint32 widths), checks
 // the `DataLoader` batch shape and the one-token targets shift, verifies the
 // `Checkpoint` container round-trips name/dtype/shape/payload, checks the
-// version 1 metadata block and the version 0 read path
-// (docs/checkpoint-format.md sections 5, 5.4, and 9), and
-// checks the `LoadTokenizer` contract (a valid artifact loads, a bad file
-// returns null).
+// version 1 metadata block and the version 0 read path, and checks the
+// `LoadTokenizer` contract (a valid artifact loads, a bad file returns null).
 
 #include <cstdint>
 #include <cstdio>
@@ -169,7 +167,7 @@ nanochat::Config TinyRunConfig() {
 }
 
 // The version 1 metadata block round-trips every field, and the file is a
-// version 1 container (docs/checkpoint-format.md sections 5, 5.4, and 9).
+// version 1 container.
 void TestCheckpointMetadata() {
   Checkpoint checkpoint;
   {
@@ -271,9 +269,9 @@ void TestEmptyMetadata() {
          "empty metadata: the config is not the default");
 }
 
-// A version 0 file carries no metadata section (docs/checkpoint-format.md
-// section 5.1). The reader reports the member initializers, and `DetectFormat`
-// names the version instead of the reader guessing from a bool.
+// A version 0 file carries no metadata section. The reader reports the member
+// initializers, and `DetectFormat` names the version instead of the reader
+// guessing from a bool.
 void TestVersionZeroContainer() {
   const std::string path = TempPath("checkpoint_v0_handwritten.ckpt");
   {
@@ -469,8 +467,7 @@ void TestDocumentLoader() {
 
 // The data-cursor sidecar's layout, pinned byte for byte. Both distribution
 // drivers write it through one unit, and checkpoints written before that unit
-// existed still resume, so the bytes may not drift
-// (spec/api-surface.md R13, docs/distributed.md section 11).
+// existed still resume, so the bytes may not drift (spec/api-surface.md R13).
 void TestDataCursorSidecar() {
   nanochat::DataLoaderState state;
   state.epoch = 2;
@@ -530,10 +527,9 @@ void TestDataCursorSidecar() {
       "a truncated sidecar must leave the cursor at the start of the stream");
 }
 
-// The data cursor resumes the exact document stream
-// (docs/distributed.md section 11). A loader consumes two batches and
-// records its cursor. A second loader, built with the sharded start that the
-// cursor implies, must produce the same third batch.
+// The data cursor resumes the exact document stream. A loader consumes two
+// batches and records its cursor. A second loader, built with the sharded start
+// that the cursor implies, must produce the same third batch.
 void TestShardedResume() {
   const std::string tokenizer_path = TempPath("data_resume_tokenizer.nctoken");
   const std::vector<std::pair<std::string, std::uint32_t>> specials = {

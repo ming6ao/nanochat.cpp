@@ -14,9 +14,8 @@
 // symbol, and one cooperative launch of it. It is `testonly` in
 // `BUILD.bazel` and nothing in `backends/cuda` links it.
 //
-// The quantities it carries are the design's, not this file's:
-// docs/kernels.md section 4 asks for 256 threads, a
-// `__launch_bounds__(256, 3)` register budget, and dynamic shared memory of
+// The quantities it carries are the design's, not this file's:asks for 256
+// threads, a `__launch_bounds__` register budget, and dynamic shared memory of
 // about 12 KB, and section 8 asks the device how many such blocks fit.
 
 #include <cstddef>

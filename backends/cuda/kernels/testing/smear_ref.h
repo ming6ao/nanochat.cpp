@@ -9,9 +9,9 @@
 // A row is `[channels, hidden)` of a `[rows, hidden]` activation, and a
 // sequence is `seq` consecutive rows:
 //
-//   gate[row] = lambda * sigmoid(dot(emb_norm[row, :channels], gate_w))
-//   x0[row]   = emb_norm[row] + gate[row] * emb_norm[row - 1]      (t > 0)
-//   x0[row]   = emb_norm[row]                                      (t == 0)
+//  gate[row] = lambda * sigmoid(dot(emb_norm[row,:channels], gate_w))
+//  x0[row] = emb_norm[row] + gate[row] * emb_norm[row - 1] (t > 0)
+//  x0[row] = emb_norm[row] (t == 0)
 //
 // This header is device-independent on purpose: the test compiles it for the
 // host, so the reference is the specification and not a second kernel.

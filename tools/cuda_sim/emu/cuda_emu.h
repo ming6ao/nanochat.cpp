@@ -2,7 +2,7 @@
 #define NANOCHAT_TOOLS_CUDA_SIM_EMU_CUDA_EMU_H_
 
 // Device-code emulation: the CUDA subset the kernel families use, mapped onto
-// the host (docs/simulator.md section 9).
+// the host.
 //
 // The engine compiles the *real* `backends/cuda/kernels/*.cu` sources with the
 // host compiler. This header supplies the device-language vocabulary they need
@@ -27,8 +27,8 @@
 //     the emulator aborts with a diagnostic rather than spinning. The abort
 //     only covers a block whose fibers yield; a kernel that spins on another
 //     thread's flag without yielding never returns to the scheduler and hangs
-//     (see the divergence note below).
-//   * Blocks run one at a time, in `(z, y, x)` order.
+//  (see the divergence note below).
+//  * Blocks run one at a time, in `(z, y, x)` order.
 //   * `__shared__` maps to a function-static array. Only one block is live at a
 //     time, and only the running host thread touches it, so the array is
 //     exactly the block's shared window.
@@ -97,12 +97,11 @@ enum cudaMemcpyKind {
 constexpr cudaError_t cudaSuccess = 0;
 constexpr cudaError_t cudaErrorInvalidValue = 1;
 
-// The two function attributes a tile asks for: the opt-in limit a launch above
-// 48 KiB needs, and the L1/shared split that keeps two such blocks resident.
-// The emulation has no budget to raise and no split to choose, so both calls
-// are accepted and have no effect, which keeps a device source that sets them
-// compilable here (docs/simulator.md section 9.2). The values are the vendor
-// ABI's.
+// The two function attributes a tile asks: the opt-in limit a launch above 48
+// KiB needs, and the L1/shared split that keeps two such blocks resident. The
+// emulation has no budget to raise and no split to choose, so both calls are
+// accepted and have no effect, which keeps a device source that sets them
+// compilable here. The values are the vendor ABI's.
 enum cudaFuncAttribute {
   cudaFuncAttributeMaxDynamicSharedMemorySize = 8,
   cudaFuncAttributePreferredSharedMemoryCarveout = 9,
@@ -114,9 +113,9 @@ inline cudaError_t cudaFuncSetAttribute(const void* /*func*/, int /*attribute*/,
 }
 
 // The attribute codes the fused Muon driver asks about, and the one error a
-// refused cooperative launch reports (docs/kernels.md section 8). The
-// values are the vendor ABI's, so the emulated build asks the same question a
-// device would and reads the same answer back.
+// refused cooperative launch reports. The values are the vendor ABI's, so the
+// emulated build asks the same question a device would and reads the same
+// answer back.
 enum cudaDeviceAttr {
   cudaDevAttrMultiProcessorCount = 16,
   cudaDevAttrCooperativeLaunch = 95,
@@ -188,7 +187,7 @@ inline float rsqrtf(float value) { return 1.0f / std::sqrt(value); }
 // `__shared__` maps to a function-static array; see the execution model above.
 // `extern __shared__` is a separate form: the executed-source rewrite of
 // `tools/cuda_sim/emu/BUILD.bazel` turns its declaration into a pointer at the
-// block's dynamic buffer (docs/simulator.md Part 7, section 6.2).
+// block's dynamic buffer.
 #define __shared__ static
 
 // The qualifiers a Hopper kernel states on a parameter and on a shared array.
@@ -284,7 +283,7 @@ struct BlockRuntime {
   char* shuffle = nullptr;
   // The block's dynamic shared memory, for an `extern __shared__` declaration.
   // The executed-source rewrite turns the declaration into a pointer to this
-  // buffer (docs/simulator.md Part 7, section 6.2).
+  // buffer.
   char* dynamic_shared = nullptr;
   int current = -1;  // the fiber that is running, or -1
   int cursor = 0;    // the scheduler's place in the thread list
@@ -722,11 +721,10 @@ struct LaunchStats {
   std::size_t max_dynamic_shared_bytes = 0;
 
   // The queries a fused build asks before it launches, and the one launch it
-  // may make instead of the phase loop (docs/kernels.md section 8).
-  // They are recorded beside the launch counters for the same reason a launch
-  // is: the engine reports what it was told, not only what it dispatched.
-  // `cooperative_launches` counts the cooperative launch records, which are
-  // already included in `launches`.
+  // may make instead of the phase loop. They are recorded beside the launch
+  // counters for the same reason a launch is: the engine reports what it was
+  // told, not only what it dispatched. `cooperative_launches` counts the
+  // cooperative launch records, which are already included in `launches`.
   std::int64_t device_attribute_queries = 0;
   std::int64_t occupancy_queries = 0;
   std::int64_t cooperative_launches = 0;

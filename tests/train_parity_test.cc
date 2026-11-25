@@ -7,7 +7,7 @@
 //
 //   * the post-step loss,
 //   * the global gradient norm of that step, and
-//   * the L2 norm of every parameter tensor (a compact trajectory checksum),
+//  * the L2 norm of every parameter tensor (a compact trajectory checksum),
 //
 // and, when present, the final parameter tensors.
 //

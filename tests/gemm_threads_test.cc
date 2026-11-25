@@ -10,8 +10,8 @@
 // This test pins the property. It runs the forward, input-gradient, and
 // weight-gradient GEMMs at one thread and at two, and compares the bytes.
 //
-// CPU only: tier S0. On a build without OpenMP the guard holds trivially.
-// docs/testing.md Part 2, section 6.2 owns the trace.
+// CPU only: tier S0. On a build without OpenMP the guard holds trivially.owns
+// the trace.
 
 #include <cmath>
 #include <cstdint>

@@ -12,8 +12,7 @@
 // whole graph participates, and verifies the analytic backward against a
 // central finite difference of the loss along several random directions over
 // every parameter. A directional derivative covers all gradient entries at
-// once, which keeps the check cheap on the tiny configuration. See
-// docs/testing.md, "Finite-difference checks".
+// once, which keeps the check cheap on the tiny configuration.
 
 #include <cmath>
 #include <cstdarg>
@@ -51,9 +50,8 @@ std::string Format(const char* fmt, ...) {
 inline float AsF32(ComputeType value) { return static_cast<float>(value); }
 
 // Writes fp32 host values into the parameter's fp32 master. The caller then
-// calls `Model::SyncCompute()` to rebuild the compute copy
-// (docs/precision.md section 5). In the fp32 build the master aliases the
-// compute copy, so the pair of calls is a plain write.
+// calls `Model::SyncCompute` to rebuild the compute copy. In the fp32 build the
+// master aliases the compute copy, so the pair of calls is a plain write.
 void StoreValues(const ParamView& view, const float* values) {
   if (view.master == nullptr || view.count <= 0 || values == nullptr) return;
   nanochat::kernels::Memcpy(
@@ -81,7 +79,7 @@ int Run() {
   // The check is a central finite difference with a step of 1e-2. A bf16 store
   // has 7 mantissa bits, so the perturbed loss is a step function of the
   // perturbation and the difference is meaningless. The bf16 parity gate is the
-  // bf16 numeric trace (docs/precision.md section 6, Stage 2).
+  // bf16 numeric trace (section 6, Stage 2).
   if constexpr (nanochat::kComputeIsBf16) {
     std::printf(
         "model_gradient: skipped (bf16 build; a finite difference needs "

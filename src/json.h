@@ -20,7 +20,7 @@
 //   * a duplicated key is an error, not a last-one-wins;
 //   * a trailing comma, a comment, an unquoted key, and a bare value are
 //   errors;
-//   * the nesting depth is bounded (`kMaxDepth`);
+//  * the nesting depth is bounded (`kMaxDepth`);
 //   * every value is one of the six JSON types, and a caller that asks for the
 //     wrong type gets null back rather than a coercion.
 //

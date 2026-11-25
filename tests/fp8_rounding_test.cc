@@ -1,6 +1,4 @@
-// tests/fp8_rounding_test.cc -- the shared fp8 conversion gate
-// (docs/testing.md Part 1, section 3.2, docs/simulator.md
-// section 4).
+// tests/fp8_rounding_test.cc -- the shared fp8 conversion gate.
 //
 // The CPU reference backend and the emulation engine share one conversion
 // header, `nanochat/fp8.h`, so the simulator leg is exact by construction. This

@@ -11,7 +11,7 @@
 //
 // tools/nanochat sets NANOCHAT_SANDBOX to the profile name. The `none` backend
 // sets it to `off`, which records a deliberate unsandboxed run on a host
-// without cgroup v2. One variable states the whole rule. See docs/sandbox.md.
+// without cgroup v2. One variable states the whole rule.
 
 namespace nanochat {
 
@@ -32,8 +32,7 @@ inline void RequireSandboxOrDie(const char* task) {
                "fatal: %s must run through tools/nanochat (no sandbox "
                "sentinel set).\n"
                "  run: tools/nanochat help\n"
-               "  no cgroup v2: NANOCHAT_SANDBOX=off %s ...\n"
-               "See docs/sandbox.md.\n",
+               "  no cgroup v2: NANOCHAT_SANDBOX=off %s ...\n",
                task, task);
   std::exit(2);
 }

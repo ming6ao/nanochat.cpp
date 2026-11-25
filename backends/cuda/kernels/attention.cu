@@ -32,7 +32,7 @@
 // output accumulator in registers and skips fully masked key tiles, which is
 // what turns the sliding window into saved work. The cuBLAS forward stays for
 // full-causal attention and for every other shape. The cuBLAS backward stays
-// for every shape. See `docs/attention.md` Part 2, section 4.
+// for every shape.
 //
 // Two fused forwards exist in a bf16 build: the Hopper tile of Part 8, which is
 // the one a shipped run takes, and the fp32 tile above, which wins only where
@@ -141,8 +141,7 @@ void BatchedGemmStrided(int m, int n, int k, int batch_count, float alpha,
 // once per layer, so a cudaMalloc/free per call would dominate. The training
 // graph is single-threaded, so no locking is needed.
 ComputeType* CachedBuffer(int slot, std::size_t count) {
-  // Per device thread: the scratch belongs to the current device
-  // (docs/distributed.md Part 3, section 8.1).
+  // Per device thread: the scratch belongs to the current device.
   thread_local ComputeType* buffers[2] = {nullptr, nullptr};
   thread_local std::size_t capacities[2] = {0, 0};
   if (count > capacities[slot]) {
@@ -657,8 +656,7 @@ void TransposeFromHeads(int batch, int rows, int heads, int kv_heads, int dim,
 // per tile, 256 threads, two resident blocks per streaming multiprocessor. At
 // `head_dim` 128 the key/value stage and the probability tile use 37,120 bytes,
 // below the 48 KB dynamic shared-memory cap a launch has without a device
-// attribute. See `docs/attention.md` Part 2.
-// section 6 and `backends/cuda/kernels/README.md`.
+// attribute. section 6 and `backends/cuda/kernels/README.md`.
 constexpr int kFusedThreads = 256;
 constexpr int kFusedBr = 32;
 constexpr int kFusedBc = 32;
@@ -975,8 +973,8 @@ void AttentionForward(const AttentionParams& params, const ComputeType* q,
   if (kv_len <= 0) return;
   // The forward arm. A shipped run takes the Hopper tile where the card and the
   // shape take it and the batched decomposition everywhere else, so one card's
-  // forward is one fused tile and one fallback (docs/attention.md Part 8,
-  // section 7). `kCublas` names the baseline, which is that same decomposition.
+  // forward is one fused tile and one fallback. `kCublas` names the baseline,
+  // which is that same decomposition.
   const AttentionArm arm = NamedAttentionArm();
   if (UseHopperAttention(params)) {
     LaunchHopperAttention(params, q, k, v, out, stats);
@@ -1042,11 +1040,10 @@ bool UseWindowedBackward(const AttentionParams& p) {
 }
 
 // The windowed backward: a banded loop over query blocks. Each block scores
-// `Bq` queries against the `Bq + window` keys that any query in the block can
-// see, so the dense `seq x seq` score matrix is never built. Adjacent blocks
-// share keys, so `dK`/`dV` accumulate over the zeroed buffers. The saved
-// forward statistics are shared through `stats_row_stride` and the query
-// offset. See `docs/attention.md` Part 2.
+// `Bq` queries against the `Bq + window` keys that any query in the block can,
+// so the dense `seq x seq` score matrix is never built. Adjacent blocks share
+// keys, so `dK`/`dV` accumulate over the zeroed buffers. The saved forward
+// statistics are shared through `stats_row_stride` and the query offset.
 //
 // Every product is one batched call over `batch * heads`, which needs the
 // operands in head-major order and, for grouped-query attention, needs the key
@@ -1166,10 +1163,9 @@ void AttentionBackwardWindowed(const AttentionParams& params,
 }
 
 // The seam carries the forward output for the row dot of decision H6, which is
-// phase H5 of docs/attention.md Part 8. The flash family reads it with the
-// preprocess pass of `attention_flash.cu`, and the other two paths recover
-// `sum(dO * O)` from `dout`, the probabilities, and the saved statistics inside
-// their own pass.
+// phase H5 ofThe flash family reads it with the preprocess pass of
+// `attention_flash.cu`, and the other two paths recover `sum(dO * O)` from
+// `dout`, the probabilities, and the saved statistics inside their own pass.
 void AttentionBackward(const AttentionParams& params, const ComputeType* q,
                        const ComputeType* k, const ComputeType* v,
                        const float* stats, const ComputeType* dout,
@@ -1190,10 +1186,9 @@ void AttentionBackward(const AttentionParams& params, const ComputeType* q,
                           : 1.0f / sqrtf(static_cast<float>(dim));
 
   // The banded backward never builds the dense `seq x seq` score matrix, so it
-  // dispatches before that scratch is requested (docs/attention.md Part 2).
-  // The flash family comes first: it is the fused partner of the flash forward
-  // and it needs no score, probability, or transposed head buffer at all
-  // (docs/attention.md Part 7).
+  // dispatches before that scratch is requested. The flash family comes first:
+  // it is the fused partner of the flash forward and it needs no score,
+  // probability, or transposed head buffer at all.
   if (UseFusedAttentionBackward(params)) {
     LaunchFlashAttentionBackward(params, q, k, v, stats, dout, out, dq, dk, dv);
     return;

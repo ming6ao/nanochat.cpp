@@ -8,8 +8,7 @@
 // double.
 //
 // Host code only: it includes no CUDA header and drives the sealed
-// nanochat/kernels.h API, so it stays vendor-free. See docs/testing.md and
-// docs/build.md.
+// nanochat/kernels.h API, so it stays vendor-free. md.
 
 #include <cmath>
 #include <cstdint>

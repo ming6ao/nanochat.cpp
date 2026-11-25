@@ -36,7 +36,6 @@
 // into an FMA, which leaves one product unrounded and moves the frozen
 // qk_prep trace by an ulp per pair.
 //
-// See docs/kernels.md.
 
 #include <cstdint>
 #include <cstdio>

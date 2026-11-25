@@ -109,8 +109,7 @@ void TestMfu() {
   // One declared rate per card. An H100 NVL resolves to the `h100` declaration,
   // because the tree declares no NVL entry, so the reference line and the
   // roofline report divide by the same number on that card. A sub-SKU with its
-  // own rate needs its own `devices[]` entry (docs/performance-model.md
-  // section 6).
+  // own rate needs its own `devices[]` entry.
   ExpectNear(nanochat::PeakFlopsForDevice("NVIDIA H100 NVL"), 989e12, 1.0,
              "PeakFlops H100 NVL reads the h100 declaration");
   ExpectNear(nanochat::PeakFlopsForDevice("NVIDIA T4"), 8.1e12, 1.0,
@@ -137,11 +136,11 @@ void TestMfu() {
 //       --layers 20 --heads 10 --kv-heads 5 --hidden 1280 --seq 1024
 //       --vocab 32768 --padded-vocab 32768 --window-pattern SSL
 //
-// The rungs the report and docs/performance.md quote are pinned here: 53.38 ms
-// of model bound at 79.93 percent, and 64.09 ms once the Muon
-// orthogonalisation's arithmetic is counted at the compute-type peak. A model
-// flag that stops reaching the estimator, or a counter row that changes, breaks
-// this test rather than a document.
+// The rungs the report and quote are pinned here: 53.38 ms of model bound
+// at 79.93 percent, and 64.09 ms once the Muon orthogonalisation's arithmetic
+// is counted at the compute-type peak. A model flag that stops reaching the
+// estimator, or a counter row that changes, breaks this test rather than a
+// document.
 //
 // The shape is not written here. It comes from `ReferenceThroughputConfig`,
 // which is also the default of `tools/nanochat roofline`, so the numbers below
@@ -215,9 +214,8 @@ void TestMuonFlops() {
   ExpectNear(nanochat::EstimateMuonFlopsPerStep(config, 10), 2.0 * five, 1e-9,
              "Muon FLOPs are linear in the iteration count");
 
-  // The `h100` profile of src/train.cc's chain (docs/post-training.md
-  // section 5), against the independent count of
-  // `backends/cuda/kernels/muon_benchmark.cc`. The benchmark reports
+  // The `h100` profile of src/train.cc's chain, against the independent count
+  // of `backends/cuda/kernels/muon_benchmark.cc`. The benchmark reports
   // 271119.828 MFLOP per step, of which the 4x12 value gate is 0.018 MFLOP;
   // this estimator excludes that matrix because its arithmetic is zero at this
   // precision, so the two agree to 271119.810560 MFLOP. The two code paths
@@ -298,7 +296,7 @@ class VectorSource : public nanochat::DocumentSource {
 void TestTrainLoopMatchesHandRun() {
   Config config = TinyConfig();
   // The native tokenizer starts at 256 byte tokens, so the model vocab must be
-  // larger than the tiny default (docs/data.md section 2).
+  // larger than the tiny default.
   config.vocab_size = 512;
   config.padded_vocab_size = 512;
   const int batch = 2;
@@ -394,8 +392,7 @@ void TestTrainLoopMatchesHandRun() {
   }
 
   // A bf16-stored file loads into the fp32 build: the reader converts each
-  // element, and the writer stored the true tensor shape
-  // (docs/precision.md section 5).
+  // element, and the writer stored the true tensor shape.
   {
     nanochat::Checkpoint stored;
     std::string error;
@@ -604,8 +601,8 @@ void TestHwCheckParsing() {
   }
 }
 
-// The Track 3 preset (docs/distributed.md sections 8 and 9): dense
-// attention, no value embeddings, and the AdamW/Muon rates and schedule.
+// The Track 3 preset: dense attention, no value embeddings, and the AdamW/Muon
+// rates and schedule.
 void TestTrackThreeBaseline() {
   const TrainConfig config = nanochat::TrackThreeBaseline();
   if (config.model.num_layers != 12 || config.model.num_heads != 6 ||
@@ -639,9 +636,9 @@ void TestTrackThreeBaseline() {
 
 }  // namespace
 
-// A legacy `NCMDL001` file still loads through `Checkpointer::LoadModel`
-// (docs/model.md). The project writes only the checkpoint container now, so
-// this is the read-only path.
+// A legacy `NCMDL001` file still loads through `Checkpointer::LoadModel`. The
+// project writes only the checkpoint container now, so this is the read-only
+// path.
 void TestLegacyCheckpoint() {
   const Config config = TinyConfig();
   std::unique_ptr<Model> writer = Model::Create(config);

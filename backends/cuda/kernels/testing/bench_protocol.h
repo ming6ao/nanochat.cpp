@@ -9,8 +9,7 @@
 // row of another. Two binaries that state two statistics cannot compare a row
 // with a row: `backends/cuda/gemm/gemm_benchmark.cc` timed a window of calls
 // and `dev/kernels/wgmma_bench.cu` timed one launch, and the two numbers were
-// the minimum of three rounds and a single sample (docs/kernels.md section
-// 11.4, docs/performance.md section 2).
+// the minimum of three rounds and a single sample.
 //
 // **The rate.** The rate is the necessary work over the elapsed time, in
 // GFLOP/s. `BenchReport` turns it into the share of the card's declared peak,
@@ -19,9 +18,8 @@
 //
 // **The rows.** `AddTiming` writes the two rows one measurement needs: the
 // minimum under the arm's own name, and the median beside it. The primary row
-// states the minimum, which is the statistic the rate gates of docs/kernels.md
-// Part 3 read; the companion row states the median, which is the statistic a
-// decision reads.
+// states the minimum, which is the statistic the rate gates ofread; the
+// companion row states the median, which is the statistic a decision reads.
 //
 // This header uses the CUDA runtime and the seam, so only the host pass of a
 // `cuda_binary` includes it.

@@ -1,5 +1,4 @@
-// The backend-free host reference for the gradient-sync seam
-// (docs/distributed.md section 5).
+// The backend-free host reference for the gradient-sync seam.
 //
 // Rank 0 is a parameter server. It accepts one connection per other rank,
 // receives each rank's buffer, adds them into its own buffer, and broadcasts

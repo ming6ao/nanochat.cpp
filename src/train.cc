@@ -1,9 +1,9 @@
-// Host utilities and the training driver (docs/model.md, harness workstream):
+// Host utilities and the training driver (harness workstream):
 //
 //   * `Logger` -- one structured `LogRecord` per step to stdout and an optional
 //     run file;
 //   * the `mfu.h` peak table and `ComputeMfu` -- the same `get_peak_flops`
-//     contract as nanochat (the operation counters themselves live beside the
+//  contract as nanochat (the operation counters themselves live beside the
 //     estimator, in `performance_model.cc`);
 //   * `Checkpointer` -- save/load through the self-describing `Checkpoint`
 //     container;
@@ -126,9 +126,9 @@ double PeakFlopsForDevice(const std::string& device_name) {
   // `backends/<name>/caps.json` states the rate its reference recipe's Model
   // FLOPs Utilization line divides by and the precision that rate is quoted at
   // (`reference_peak_flops`, `reference_precision`), so a card has one
-  // reference rate in one file (docs/performance-model.md section 6). A device
-  // with no declaration has no rate: the Model FLOPs Utilization line then
-  // reads 0 rather than a plausible number from a second table.
+  // reference rate in one file. A device with no declaration has no rate: the
+  // Model FLOPs Utilization line then reads 0 rather than a plausible number
+  // from a second table.
   const DeviceProfile* profile = FindDeviceProfile(device_name);
   if (profile == nullptr) return 0.0;
   return profile->reference_peak_flops;
@@ -164,9 +164,9 @@ double ComputeMfu(const Config& config, double tokens_per_second,
 
 namespace {
 
-// Collects `model.params()` into `checkpoint`. Shared by the parameter-only
-// and parameter-plus-optimizer `SaveModel` overloads. The container stores
-// fp32: bf16 is a converter-side choice (docs/precision.md section 5).
+// Collects `model.params` into `checkpoint`. Shared by the parameter-only and
+// parameter-plus-optimizer `SaveModel` overloads. The container stores fp32:
+// bf16 is a converter-side choice.
 void CollectModelRecords(const Model& model, Checkpoint* checkpoint) {
   for (const ParamView& view : model.params()) {
     if (view.value == nullptr || view.count <= 0) continue;
@@ -206,8 +206,8 @@ void CollectModelRecords(const Model& model, Checkpoint* checkpoint) {
 }
 
 // Copies a legacy `NCMDL001` file into the model parameters. The project no
-// longer writes this format, so it is read only (docs/model.md). The file
-// holds fp32 parameters and carries no optimizer state.
+// longer writes this format, so it is read only. The file holds fp32 parameters
+// and carries no optimizer state.
 bool LoadLegacyModel(Model* model, const std::string& path) {
   std::ifstream in(path, std::ios::binary);
   if (!in) return false;
@@ -289,12 +289,10 @@ bool Checkpointer::SaveModel(const Model& model, const Optimizer* optimizer,
 
   Checkpoint checkpoint;
   CollectModelRecords(model, &checkpoint);
-  // The AdamW moments and Muon buffers ride beside the parameters
-  // (docs/post-training.md section 7).
+  // The AdamW moments and Muon buffers ride beside the parameters.
   if (optimizer != nullptr) SaveOptimizerState(*optimizer, &checkpoint);
   // The step also rides in the optimizer section, so a resume continues the
-  // schedule from it instead of restarting the warmup
-  // (docs/distributed.md Part 1, section 6). A step of zero means no
+  // schedule from it instead of restarting the warmup. A step of zero means no
   // step is known; the record and the metadata field are then both omitted.
   if (options.step > 0) {
     if (options.step >
@@ -317,9 +315,9 @@ bool Checkpointer::SaveModel(const Model& model, const Optimizer* optimizer,
   metadata.tokenizer_id = options.tokenizer_id;
   metadata.git_revision = options.git_revision;
   metadata.notes = options.notes;
-  // The recipe rides in the metadata block (design decision D7 of
-  // docs/parity.md), so a later finetune inherits the batch shape and
-  // the rates from the file instead of being told them again.
+  // The recipe rides in the metadata block (design decision D7), so a later
+  // finetune inherits the batch shape and the rates from the file instead of
+  // being told them again.
   metadata.recipe = options.recipe;
   // `created_utc` stays empty: a save has to be reproducible, and rule 4 of
   // `nanochat/checkpoint_metadata.h` makes the field informational, so a tool
@@ -347,18 +345,17 @@ bool Checkpointer::LoadModel(Model* model, Optimizer* optimizer,
 bool Checkpointer::LoadModel(Model* model, Optimizer* optimizer, int* step,
                              const std::string& path) {
   if (model == nullptr) return false;
-  // One value routes the read (docs/checkpoint-format.md section 5.4). A legacy
-  // `NCMDL001` file holds parameters only, so the
-  // optimizer state and the step stay unchanged (docs/model.md).
+  // One value routes the read. A legacy `NCMDL001` file holds parameters only,
+  // so the optimizer state and the step stay unchanged.
   const CheckpointFormat format = DetectFormat(path);
   if (format == CheckpointFormat::kLegacyModel) {
     return LoadLegacyModel(model, path);
   }
   Checkpoint checkpoint;
   std::string error;
-  // A caller that passes no optimizer reads the parameters only
-  // (docs/checkpoint-format.md section 9). The step record lives in the
-  // optimizer section, so a step-only caller reads the section too.
+  // A caller that passes no optimizer reads the parameters only. The step
+  // record lives in the optimizer section, so a step-only caller reads the
+  // section too.
   const bool with_optimizer_state = (optimizer != nullptr) || (step != nullptr);
   if (!checkpoint.Load(path, &error, with_optimizer_state)) return false;
   // A version 1 file records the run config it was written with, so a mismatch
@@ -479,7 +476,7 @@ TrainConfig TrackThreeBaseline() {
 namespace {
 
 // Builds the document-mode loader factory. Each call opens the parquet dataset
-// again, so `DataLoader::Reset` can cycle epochs (docs/data.md).
+// again, so `DataLoader::Reset` can cycle epochs.
 DocumentSourceFactory MakeParquetFactory(std::vector<std::string> files,
                                          std::string column) {
   return [files = std::move(files), column = std::move(column)](
@@ -504,10 +501,9 @@ TrainLoop::TrainLoop(TrainConfig config) : config_(std::move(config)) {
 
   model_ = Model::Create(config_.model);
 
-  // Build the optimizer before the optional resume, so `LoadModel` can
-  // restore the AdamW moments and Muon buffers beside the parameters
-  // (docs/post-training.md section 7). The optimizer only reads the
-  // parameter registry, not the weights, so the order is safe.
+  // Build the optimizer before the optional resume, so `LoadModel` can restore
+  // the AdamW moments and Muon buffers beside the parameters. The optimizer
+  // only reads the parameter registry, not the weights, so the order is safe.
   SchedulerConfig scheduler_config = config_.scheduler;
   if (scheduler_config.num_iterations <= 0) {
     scheduler_config.num_iterations = config_.num_iterations;
@@ -530,13 +526,11 @@ TrainLoop::TrainLoop(TrainConfig config) : config_(std::move(config)) {
     resume_step = 0;
   }
   resume_step_ = resume_step;
-  // Start the terminal-save counter at the resumed step, so a run that
-  // performs no step keeps the stored step record (docs/distributed.md
-  // section 10).
+  // Start the terminal-save counter at the resumed step, so a run that performs
+  // no step keeps the stored step record.
   last_step_ = resume_step;
-  // The data cursor rides beside the checkpoint
-  // (docs/distributed.md section 11). A missing sidecar leaves both at
-  // 0, so the run starts the epoch from the beginning.
+  // The data cursor rides beside the checkpoint. A missing sidecar leaves both
+  // at 0, so the run starts the epoch from the beginning.
   if (resumed) {
     ReadDataCursor(config_.resume_path, &resume_state_);
   }
@@ -545,7 +539,7 @@ TrainLoop::TrainLoop(TrainConfig config) : config_(std::move(config)) {
 
   // The gradient sync. Rank 0 binds (or a single rank gets a no-op), so the
   // constructor does not wait for a peer; the accept is deferred to the first
-  // step. See docs/distributed.md section 6.
+  // step.
   DistributedConfig distributed;
   distributed.rank = config_.rank;
   distributed.world_size = config_.world_size;
@@ -554,8 +548,7 @@ TrainLoop::TrainLoop(TrainConfig config) : config_(std::move(config)) {
   sync_ = CreateGradientSync(distributed);
   if (sync_ == nullptr) {
     // A world size above 1 without a sync would train each rank on its own
-    // shard and save divergent checkpoints. Stop instead
-    // (docs/distributed.md section 6).
+    // shard and save divergent checkpoints. Stop instead.
     if (config_.world_size > 1) {
       std::fprintf(stderr,
                    "train: cannot create the gradient sync for world_size %d\n",
@@ -575,13 +568,12 @@ TrainLoop::TrainLoop(TrainConfig config) : config_(std::move(config)) {
         config_.train_source
             ? config_.train_source
             : MakeParquetFactory(config_.train_parquet, config_.text_column);
-    // Shard documents by rank (docs/distributed.md section 7). A resume
-    // hands the stored source position to the loader's first source, which is
-    // the stored epoch's: the constructor primes the epoch and the encoded
-    // buffer from the cursor, so the packing continues where it stopped. The
-    // in-process driver resumes the same way, and the two may not disagree
-    // (spec/api-surface.md F18). A `Reset` after that opens the next epoch and
-    // starts at position 0.
+    // Shard documents by rank. A resume hands the stored source position to the
+    // loader's first source, which is the stored epoch's: the constructor
+    // primes the epoch and the encoded buffer from the cursor, so the packing
+    // continues where it stopped. The in-process driver resumes the same way,
+    // and the two may not disagree (spec/api-surface.md F18). A `Reset` after
+    // that opens the next epoch and starts at position 0.
     train_source = ShardDocumentSourceFactory(std::move(train_source),
                                               config_.rank, config_.world_size,
                                               resume_state_.source_position);
@@ -611,8 +603,7 @@ TrainLoop::~TrainLoop() = default;
 void TrainLoop::Save(int step) {
   if (config_.checkpoint_path.empty()) return;
   // One canonical checkpoint from rank 0. A data-parallel run keeps a full
-  // replica on every rank, so a second file would be identical
-  // (docs/precision.md section 5).
+  // replica on every rank, so a second file would be identical.
   if (config_.rank != 0) return;
   if (Checkpointer::SaveModel(*model_, *optimizer_, step,
                               config_.checkpoint_path)) {
@@ -728,8 +719,7 @@ float TrainLoop::Run() {
   const int batch = config_.batch;
   const int accum = config_.grad_accum > 0 ? config_.grad_accum : 1;
   // One optimizer step consumes `accum` micro-batches of `batch` sequences, so
-  // the throughput must count every micro-batch
-  // (docs/distributed.md section 6). The old record counted one.
+  // the throughput must count every micro-batch. The old record counted one.
   const std::int64_t tokens_per_step =
       static_cast<std::int64_t>(batch) * seq * accum;
   const int first_step = resume_step_ + 1;
@@ -740,11 +730,11 @@ float TrainLoop::Run() {
                 " steps, batch " + std::to_string(batch) + " x " +
                 std::to_string(seq) + " x " + std::to_string(accum));
 
-  // The analytic step bound (docs/performance-model.md section 7). It is a
-  // limit, not a prediction: a measured step below the bound is normal, and
-  // the gap is the finding. The harness does not know the interconnect, so the
-  // bound excludes the gradient sync; the estimator reports it when a link is
-  // configured. The report goes out once, with the run summary.
+  // The analytic step bound. It is a limit, not a prediction: a measured step
+  // below the bound is normal, and the gap is the finding. The harness does not
+  // know the interconnect, so the bound excludes the gradient sync; the
+  // estimator reports it when a link is configured. The report goes out once,
+  // with the run summary.
   {
     ModelPlan plan;
     plan.batch = batch;
@@ -758,10 +748,9 @@ float TrainLoop::Run() {
     logger_->Info("\n" + FormatPerformanceReport(bound));
   }
 
-  // The hardware correctness gate (docs/testing.md Part 1, section 4). Run
-  // it once, before the first step, so a bad fp8 or tensor-core result aborts
-  // the run instead of wasting device time. `kAuto` runs it on a real device
-  // and skips it on the CPU reference.
+  // The hardware correctness gate. Run it once, before the first step, so a bad
+  // fp8 or tensor-core result aborts the run instead of wasting device time.
+  // `kAuto` runs it on a real device and skips it on the CPU reference.
   {
     const Caps gate_caps = kernels::GetCaps();
     const bool run_gate = config_.hw_check == TrainConfig::HwCheck::kOn ||
@@ -787,8 +776,7 @@ float TrainLoop::Run() {
   }
 
   // A resume continues the schedule from the stored step, so the learning-rate
-  // warmup does not replay (docs/distributed.md Part 1, section 6).
-  // `num_iterations` is absolute.
+  // warmup does not replay. `num_iterations` is absolute.
   for (int step = first_step; step <= config_.num_iterations; ++step) {
     // Gradient accumulation: sum `grad_accum` micro-batch gradients (each
     // scaled by 1/grad_accum) before one optimizer step. Mirrors nanochat's
@@ -796,16 +784,15 @@ float TrainLoop::Run() {
     const float inv_accum = 1.0f / static_cast<float>(accum);
     // The model's loss is a mean, so each rank holds the mean over its own
     // batch. The backward carries 1/world_size as well, and the all-reduce sum
-    // below then gives the mean over the global batch. That equals the
-    // one-rank update (docs/distributed.md section 6).
+    // below then gives the mean over the global batch. That equals the one-rank
+    // update.
     const float backward_scale =
         DistributedBackwardScale(accum, config_.world_size);
 
-    // The phase split of one optimizer step
-    // (docs/distributed.md section 6). The device is synchronized at
-    // each phase boundary, so the device
-    // time lands in the phase that issued it instead of in the next phase's
-    // first blocking copy. The CPU backend's `Synchronize` is a no-op.
+    // The phase split of one optimizer step. The device is synchronized at each
+    // phase boundary, so the device time lands in the phase that issued it
+    // instead of in the next phase's first blocking copy. The CPU backend's
+    // `Synchronize` is a no-op.
     const auto mark = [] { return std::chrono::steady_clock::now(); };
     const auto since = [](const std::chrono::steady_clock::time_point& a,
                           const std::chrono::steady_clock::time_point& b) {
@@ -859,8 +846,7 @@ float TrainLoop::Run() {
       backward_s += since(forward_end, backward_end);
     }
     // Sum the gradients across every rank before the step. The clip then sees
-    // the global mean gradient. A world size of 1 is a no-op
-    // (docs/distributed.md section 6).
+    // the global mean gradient. A world size of 1 is a no-op.
     const auto sync_start = mark();
     AllReduceGradients();
     const auto sync_end = mark();

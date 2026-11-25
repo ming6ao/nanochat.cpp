@@ -1,4 +1,4 @@
-// The rate report of the pointwise family (docs/kernels.md Part 4 section 1).
+// The rate report of the pointwise family.
 //
 // A pointwise pass is memory bound by construction, so the number a reader
 // needs is its byte rate and its share of the card's memory peak, not its share
@@ -21,7 +21,6 @@
 // checked here: `//backends/cuda/kernels:pointwise_gpu_test` is the card's
 // gate, and a benchmark that re-checked would duplicate it.
 //
-// See docs/performance.md.
 
 #include <algorithm>
 #include <cmath>

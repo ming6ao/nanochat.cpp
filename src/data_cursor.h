@@ -5,12 +5,11 @@
 
 #include "nanochat/dataloader.h"
 
-// The data-cursor sidecar (docs/distributed.md section 11). The cursor
-// lives beside the checkpoint, not inside it, so the parameter and optimizer
-// records stay byte-identical across ranks and the smoke test keeps its hash
-// check. The file holds the epoch, the source position, and the encoded, not
-// yet packed buffer. The buffer is part of the cursor, because the reference
-// best-fit packing reorders documents inside it.
+// The data-cursor sidecar. The cursor lives beside the checkpoint, not inside
+// it, so the parameter and optimizer records stay byte-identical across ranks
+// and the smoke test keeps its hash check. The file holds the epoch, the source
+// position, and the encoded, not yet packed buffer. The buffer is part of the
+// cursor, because the reference best-fit packing reorders documents inside it.
 //
 // Both distribution drivers resume through this unit: the multi-process
 // `TrainLoop` and the in-process `MeshTrainDriver`
@@ -22,7 +21,7 @@ namespace nanochat {
 
 // The suffix of the sidecar file. The sidecar of `checkpoint_path` is
 // `checkpoint_path + kDataCursorSuffix`, so a checkpoint alone is a complete
-// record and the main file keeps its format (docs/checkpoint-format.md).
+// record and the main file keeps its format.
 inline constexpr char kDataCursorSuffix[] = ".cursor";
 
 // The sidecar path of `checkpoint_path`.

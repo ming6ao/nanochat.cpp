@@ -1,12 +1,10 @@
-// `roofline_main` -- the performance-model report
-// (docs/performance-model.md).
+// `roofline_main` -- the performance-model report.
 //
 // It prints the operation counter table, the roofline result, the phase split,
 // and the step and run bound for one configuration and one device. Every term
 // comes from the device limit table and the counter table; the tool holds no
 // fitted value and no measurement. The phase split and the two utilization
-// numbers are the predicted counterparts of the training log's phase fields
-// (docs/performance-model.md section 7.4).
+// numbers are the predicted counterparts of the training log's phase fields.
 //
 // The tool is CPU-only. It reads no fixture, allocates no device memory, and
 // needs no GPU broker. Run it through the entry point:
@@ -151,10 +149,9 @@ int RunRoofline(int argc, char** argv) {
     return 2;
   }
 
-  // An unknown device is refused, with the declared list in the message. A
-  // zero limit table would produce a report of zeros that reads like a very
-  // fast step, and the simulator refuses the same way with the same text
-  // (docs/performance-model.md section 6).
+  // An unknown device is refused, with the declared list in the message. A zero
+  // limit table would produce a report of zeros that reads like a very fast
+  // step, and the simulator refuses the same way with the same text.
   if (nanochat::FindDeviceProfile(device) == nullptr) {
     std::fprintf(stderr, "roofline: %s\n",
                  nanochat::DeviceNameError(device).c_str());

@@ -1,6 +1,6 @@
 // CUDA smear: the learned bigram residual on the token embedding.
 //
-//   gate[row] = lambda * sigmoid(dot(emb_norm[row, :channels], gate_w))
+//  gate[row] = lambda * sigmoid(dot(emb_norm[row,:channels], gate_w))
 //   x0[row]   = emb_norm[row] + gate[row] * emb_norm[row - 1]
 //
 // Position 0 of a sequence has no previous token, so its gate is zero and its
@@ -19,7 +19,7 @@
 // one launch instead of a row pass plus a reduce pass.
 //
 // The family used to be a host loop with a device round trip of the whole
-// activation. See docs/kernels.md.
+// activation.
 
 #include <cstddef>
 

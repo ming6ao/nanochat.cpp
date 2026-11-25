@@ -2,7 +2,7 @@
 #define NANOCHAT_POINTWISE_CLASS_H_
 
 // The performance class of one pointwise pass, and the rule that refuses a pass
-// too small to pay for its own dispatch (docs/kernels.md Part 4 section 1).
+// too small to pay for its own dispatch.
 //
 // **This header sits above the seam, because two layers read it.** The graph
 // refuses a step whose passes are under the floor (`src/ops.cc`), and the

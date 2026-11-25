@@ -3,25 +3,25 @@
 // Python writes the shard with `nanochat_cpp.sft.pack`. This binary reads the
 // rows and runs the shared `Model::ForwardLoss`/`Backward`/`Optimizer::Step`
 // path. The optimizer, the schedule, and the evaluation cadence follow the SFT
-// recipe of `docs/parity.md` Part 1, sections 5.1 to 5.4:
+// recipe ofto 5.4:
 //
 //   * the six AdamW groups and the Muon matrices of section 5.2, each rate
-//     scaled once by `init_lr_frac = 0.8` (design decision D3), and no gradient
-//     clip (D4);
-//   * a warm start (`--warm-start PATH`): weights and optimizer moments from a
+//  scaled once by `init_lr_frac = 0.8` (design decision D3), and no gradient
+//  clip (D4);
+//  * a warm start (`--warm-start PATH`): weights and optimizer moments from a
 //     base checkpoint, fresh SFT rates, and a step counter that stays at 0
-//     (D5). A `--resume PATH` continues the same run instead, moments and
+//  (D5). A `--resume PATH` continues the same run instead, moments and
 //     stored step together;
 //   * a learning rate driven by dataset progress
-//   (`Scheduler::LrMultiplierForProgress`
+//  (`Scheduler::LrMultiplierForProgress`
 //     over the running maximum of `approx_progress`), not by a step total fixed
-//     before the run started (D1), while the Muon momentum keeps its 1-based
-//     step (D2);
+//  before the run started (D1), while the Muon momentum keeps its 1-based
+//  step (D2);
 //   * gradient accumulation of
-//     `total_batch_size / (device_batch_size * max_seq_len * world_size)`
-//     micro-batches (section 5.1);
+//  `total_batch_size / (device_batch_size * max_seq_len * world_size)`
+//  micro-batches;
 //   * bits-per-byte on the packed validation shard every `--eval-every` steps
-//     (D6, section 5.4), and the ChatCORE cadence of the same section.
+//  (D6, section 5.4), and the ChatCORE cadence of the same section.
 //
 //   tools/nanochat train -- <sft_main> --rows path.nchsft --checkpoint out.nc
 //       --warm-start base.ckpt --val-rows val.nchsft --token-bytes bytes.bin
@@ -57,9 +57,9 @@
 namespace nanochat {
 namespace {
 
-// The pinned SFT settings of `docs/parity.md` Part 1, section 5, which a
-// checkpoint without a recipe block falls back to. Every one of them repeats a
-// `Recipe` initializer, so the two sources agree by construction.
+// The pinned SFT settings ofwhich a checkpoint without a recipe block falls
+// back. Every one of them repeats a `Recipe` initializer, so the two sources
+// agree by construction.
 constexpr float kSftEmbeddingLr = 0.3f;
 constexpr float kSftUnembeddingLr = 0.004f;
 constexpr float kSftMatrixLr = 0.02f;
@@ -286,7 +286,7 @@ int RunSft(int argc, char** argv) {
   }
   if (config.batch <= 0) config.batch = 1;
 
-  // SFT optimizer defaults (section 5.2), then whatever the recipe recorded.
+  // SFT optimizer defaults, then whatever the recipe recorded.
   nanochat::OptimizerConfig& optimizer_config = config.optimizer;
   optimizer_config.embedding_lr = recipe.embedding_lr;
   optimizer_config.unembedding_lr = recipe.unembedding_lr;
@@ -334,7 +334,7 @@ int RunSft(int argc, char** argv) {
   const nanochat::Config model_config = config.model;
 
   // The gradient accumulation of section 5.1:
-  //   total_batch_size / (device_batch_size * max_seq_len * world_size).
+  //  total_batch_size / (device_batch_size * max_seq_len * world_size).
   // An explicit `--grad-accum` wins, and a recipe without a recorded total
   // batch size leaves the accumulation at one micro-batch.
   const int world_size = config.world_size > 0 ? config.world_size : 1;

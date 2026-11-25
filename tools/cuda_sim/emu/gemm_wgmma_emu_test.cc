@@ -1,5 +1,4 @@
-// The warpgroup GEMM tile against a host reference in double
-// (docs/kernels.md section 10.5).
+// The warpgroup GEMM tile against a host reference in double.
 //
 // The kernel is the real one: `gemm_wgmma.cu` is copied, its dynamic shared
 // window is rewritten to the block's buffer, and the host compiler runs it
@@ -13,10 +12,9 @@
 // mn-major pair with the fp32 store. A form the body does not state is not a
 // case, because the judge refuses it.
 //
-// What it does not cover is stated by docs/simulator.md section 9.4: the
-// emulation completes every asynchronous step at the point of issue, so a
-// missing wait and a missing fence are invisible here. Only a card run can
-// catch those.
+// What it does not cover is stated: the emulation completes every asynchronous
+// step at the point of issue, so a missing wait and a missing fence are
+// invisible here. Only a card run can catch those.
 //
 // CPU only, so it carries the `sim` tag and rides the default loop.
 

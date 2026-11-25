@@ -1,8 +1,7 @@
-// The persistent reinforcement-learning worker (docs/post-training.md Part 1,
-// section 4). It holds the model and the optimizer across steps and speaks the
-// pipe protocol documented in `src/rl_worker.h`. The RL step is the shared
-// `nanochat::RlStep`, so the worker and the file-driven `rl_step` binary cannot
-// drift apart (docs/distributed.md Part 1, section 6.4).
+// The persistent reinforcement-learning worker. It holds the model and the
+// optimizer across steps and speaks the pipe protocol documented in
+// `src/rl_worker.h`. The RL step is the shared `nanochat::RlStep`, so the
+// worker and the file-driven `rl_step` binary cannot drift apart.
 
 #include "src/rl_worker.h"
 
@@ -371,8 +370,8 @@ void RlWorker::Generate(const std::vector<int>& prompts, int num_prompts,
                         std::vector<GeneratedSequence>* out) {
   // The multi-prompt rollout is one call: the same `num_samples` rows per
   // prompt, with `params` (including any per-sample `stop_ids`) reused for
-  // every prompt. It shares the generation compute with the file-driven
-  // binary and the C ABI (docs/post-training.md Part 1, section 5 phase 5).
+  // every prompt. It shares the generation compute with the file-driven binary
+  // and the C ABI (Part 1phase 5).
   GenerateMultiPrompt(model_.get(), prompts.data(), num_prompts, prompt_len,
                       params, nullptr, out);
 }

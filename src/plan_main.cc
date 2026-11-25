@@ -1,11 +1,10 @@
 // src/plan_main.cc -- print the device-and-graph plan for a probe spec.
 //
 // Why a binary and not a log line. The plan is a decision a user has to be able
-// to *see* before a model loads (`docs/model-and-device-bringup.md` section 9.1
-// rule 3): `tools/nanochat doctor` runs this and shows which implementation
-// each composition resolves to on this device, and why the ones that were
-// declined lost. The plan is pure, so the probe asks for one without a device
-// present, a checkpoint, or a tokenizer.
+// to *see* before a model loads (section 9.1 rule 3): `tools/nanochat doctor`
+// runs this and shows which implementation each composition resolves to on this
+// device, and why the ones that were declined lost. The plan is pure, so the
+// probe asks for one without a device present, a checkpoint, or a tokenizer.
 //
 // This file includes the public headers only - `nanochat/plan.h`,
 // `nanochat/model_spec.h` and `nanochat/tensor.h` - so it cannot depend on a

@@ -1,7 +1,7 @@
-// The two inference graphs (docs/model.md): prefill, which runs the trunk over
-// a prompt and fills the KV cache, and decode, which attends one token against
-// the cache and samples the next id. The topology lives here and in model.cc;
-// the reusable pieces come from ops.cc. The cache is host-side storage.
+// The two inference graphs: prefill, which runs the trunk over a prompt and
+// fills the KV cache, and decode, which attends one token against the cache and
+// samples the next id. The topology lives here and in model.cc; the reusable
+// pieces come from ops.cc. The cache is host-side storage.
 //
 // The public `KvCache` type hides the concrete layout, so callers only create a
 // cache, hand it to Prefill/Decode, and read its position.
@@ -502,8 +502,7 @@ void GenerateBatchWithHook(Model* model, const int* prompt, int prompt_len,
 
   // Each row starts as the effective prompt (masked as prompt ids) and feeds
   // its own last token to the next step. `forced` is one tool-output queue per
-  // row: the hook fills it and the engine drains one id per step
-  // (docs/parity.md item P1).
+  // row: the hook fills it and the engine drains one id per step (item P1).
   std::vector<int> next(static_cast<std::size_t>(num_samples),
                         effective.back());
   std::vector<char> active(static_cast<std::size_t>(num_samples), 1);

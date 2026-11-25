@@ -4,8 +4,8 @@
 #include <cstddef>
 #include <cstdint>
 
-// Runtime tensor plumbing: the single-allocation, bump-pointer activation
-// arena behind the fixed train graph (docs/model.md, "Workspace and memory").
+// Runtime tensor plumbing: the single-allocation, bump-pointer activation arena
+// behind the fixed train graph ("Workspace and memory").
 //
 // The graph computes every slot size on the host from the Config and
 // `(batch, seq)`, reserves one contiguous block, and then carves named slots

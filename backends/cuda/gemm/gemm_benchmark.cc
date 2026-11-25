@@ -1,4 +1,4 @@
-// The sweep of the GEMM arms (docs/kernels.md Part 3 section 6).
+// The sweep of the GEMM arms.
 //
 // One binary measures two arms, and one shipped path, over two row families:
 //
@@ -54,7 +54,6 @@
 // A run needs a bf16 build, because the operands are bf16. The build compiles
 // this source only then; an fp32 build runs the stand-in `main`.
 //
-// See docs/performance.md for the measurement protocol.
 
 #include <algorithm>
 #include <cmath>
@@ -595,9 +594,8 @@ int main(int argc, char** argv) {
   };
   const bool run_all = names_arm("all");
   const bool run_cublas = run_all || names_arm("cublas");
-  // The warpgroup body (docs/kernels.md Part 3 section 4) is measured against
-  // cuBLAS as its baseline, and its own judge decides each row before any card
-  // time is spent on it.
+  // The warpgroup body is measured against cuBLAS as its baseline, and its own
+  // judge decides each row before any card time is spent on it.
   const bool run_wgmma = run_all || names_arm("wgmma");
   // The seam arm is separate from `all`, because it measures the shipped path
   // and not one kernel: a seam report must not be mistaken for an arm's.
@@ -840,7 +838,7 @@ int main(int argc, char** argv) {
     // hold at least fifty milliseconds of ideal work, so a small row runs many
     // calls and a large row few. A fixed count of three let the pipeline fill
     // of the first call be charged to all three, which is a three percent bias
-    // on the short rows (`docs/kernels.md` Part 3 section 6.3).
+    // on the short rows.
     const int iters =
         std::max(1, BenchIterationsFor(row.flops, report.peak_flops()));
 
@@ -905,11 +903,10 @@ int main(int argc, char** argv) {
       take_reference();
     }
 
-    // The hand warpgroup tile (docs/kernels.md Part 3 section 4). The judge
-    // states the eight conditions, so a row it refuses costs no card time: the
-    // row prints the refusal and the sweep continues. A row it serves is timed
-    // and checked against cuBLAS, because a fast wrong answer must not be
-    // reported.
+    // The hand warpgroup tile. The judge states the eight conditions, so a row
+    // it refuses costs no card time: the row prints the refusal and the sweep
+    // continues. A row it serves is timed and checked against cuBLAS, because a
+    // fast wrong answer must not be reported.
     if (measure_wgmma) {
       const WgmmaRefusal refusal = JudgeWgmma(row.gemm, buffers.a, buffers.b,
                                               buffers.c, /*device_ok=*/true);

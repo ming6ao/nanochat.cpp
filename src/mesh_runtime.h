@@ -13,12 +13,11 @@
 #include "nanochat/scheduler.h"
 #include "src/mesh_collective.h"
 
-// The single-client multi-device training runtime
-// (docs/distributed.md Part 3). One process owns `world_size` model
-// replicas, one per device thread. The controller reads one global batch,
-// splits it into contiguous slices, and dispatches one slice per replica. The
-// in-process collective reduces the gradients, so every replica applies the
-// same update.
+// The single-client multi-device training runtime. One process owns
+// `world_size` model replicas, one per device thread. The controller reads one
+// global batch, splits it into contiguous slices, and dispatches one slice per
+// replica. The in-process collective reduces the gradients, so every replica
+// applies the same update.
 //
 // The runtime is the C++ core of the client. The Python `MeshRuntime` and the
 // C application binary interface call into it; `//src:mesh_runtime_test`
@@ -40,11 +39,10 @@ struct MeshRuntimeConfig {
   std::uint64_t seed = 42;
 };
 
-// The report of the last training step (docs/distributed.md Part 3, section
-// 20.4). `loss` holds one entry per replica, so a client can show the
-// per-device split. `grad_norm` is the reduced gradient norm; every replica
-// reports the same value. `step_seconds` is the wall-clock time of the last
-// `TrainStep`.
+// The report of the last training step. `loss` holds one entry per replica, so
+// a client can show the per-device split. `grad_norm` is the reduced gradient
+// norm; every replica reports the same value. `step_seconds` is the wall-clock
+// time of the last `TrainStep`.
 struct MeshMetrics {
   std::vector<float> loss;
   float grad_norm = 0.0f;
@@ -94,11 +92,10 @@ class MeshRuntime {
   // sets the step. Throws when the file does not load.
   void Load(const std::string& path);
 
-  // Loads the parameter records of one checkpoint into every replica and
-  // leaves the optimizer state and the step unchanged. A fine-tuning warm start
-  // uses this path, so it does not inherit the pretraining moments
-  // (docs/checkpoint-format.md section 9.1). Throws when the file does not
-  // load.
+  // Loads the parameter records of one checkpoint into every replica and leaves
+  // the optimizer state and the step unchanged. A fine-tuning warm start uses
+  // this path, so it does not inherit the pretraining moments. Throws when the
+  // file does not load.
   void LoadWeights(const std::string& path);
 
  private:

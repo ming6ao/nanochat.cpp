@@ -1,10 +1,10 @@
 // `eval_bench` -- a small end-to-end benchmark for the forward-only evaluation
-// path (docs/eval.md).
+// path.
 //
 // It builds a model, runs `ForwardLoss` under `NoGradGuard` on random tokens,
 // and reports the per-forward time, the token rate, and the bytes the eval
 // arena reserves. It is the reproduction tool for the C++ column of the
-// memory/throughput comparison in docs/performance.md.
+// memory/throughput comparison.
 //
 // The benchmark times the model forward only. It does not read a data shard.
 // It does not run the training forward. So the benchmark stays small. It also

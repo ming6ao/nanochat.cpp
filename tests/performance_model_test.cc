@@ -1,5 +1,4 @@
-// tests/performance_model_test.cc -- the performance-model gate
-// (docs/performance-model.md section 12).
+// tests/performance_model_test.cc -- the performance-model gate.
 //
 // The estimator must follow the counter table, the precision assignment, and
 // the device limit table. The checks are objective and need no GPU:
@@ -98,7 +97,7 @@ Config D12Config() {
   return config;
 }
 
-// The depth-24 run shape of docs/host-portability.md Part 1.
+// The depth-24 run shape of
 Config D24Config() {
   Config config;
   config.num_layers = 24;
@@ -129,7 +128,6 @@ void TestCounterSum() {
     }
   }
   // The depth-24 arithmetic matches the value recorded in
-  // docs/host-portability.md Part 1.
   ExpectNear(nanochat::EstimateFlopsPerToken(D24Config()), 4.775e9, 5e6,
              "depth-24 FLOP/token");
 }
@@ -199,8 +197,7 @@ void TestRooflineLabels() {
   bool saw_memory = false;
   for (const RooflineRow& row : estimate.rows) {
     // A matrix row is the `gemm` family at the forward phase and the fp8 rate;
-    // the phase and the precision are fields of the row, not parts of its name
-    // (docs/performance-model.md section 7.4).
+    // the phase and the precision are fields of the row, not parts of its name.
     if (row.family == "gemm" && row.phase == StepPhase::kForward &&
         row.precision == ComputePrecision::kFp8) {
       ExpectTrue(row.limit == "compute", "the matrix row is compute bound");
@@ -246,7 +243,7 @@ void TestDepth24Bound() {
   const double cast_min =
       RowSeconds(estimate, "quantization_cast") * steps / 60.0;
   const double sync_min = estimate.sync_seconds * steps / 60.0;
-  // The table in docs/performance-model.md section 7.2, fp8 column.
+  // The table infp8 column.
   ExpectNear(matmul_min, 27.0, 1.5, "depth-24 fp8 matrix bound");
   ExpectNear(cast_min, 13.0, 1.5, "depth-24 cast bound");
   ExpectNear(attention_min, 5.0, 0.8, "depth-24 attention bound");
@@ -265,8 +262,7 @@ void TestDepth24Bound() {
   ExpectNear(bf16_min, 61.0, 3.0, "depth-24 bf16 subtotal");
 }
 
-// The numbers a benchmark reports, evaluated at the bound
-// (docs/performance-model.md section 7.4).
+// The numbers a benchmark reports, evaluated at the bound.
 void TestReportNumbers() {
   Config config = D24Config();
   const PerformanceLimits limits = nanochat::LimitsForDevice("h100");

@@ -2,7 +2,7 @@
 // only. The device result is compared against the host reference in
 // testing/smear_ref.h, and the backward is checked by central differences of
 // that reference forward, so the kernel answers to the definition and not to a
-// second kernel. See docs/testing.md.
+// second kernel.
 
 #include <cstdio>
 #include <vector>

@@ -9,18 +9,17 @@
 #include "nanochat/config.h"
 #include "tests/oracle_fixture.h"
 
-// The staged numeric trace of docs/testing.md: one 10-layer model,
-// four phases (training, evaluation, greedy generation, and the SFT and RL
-// arithmetic), recorded as a flat list of named records, so one committed
-// fixture can be replayed on the CPU reference backend, under `--config=sim`,
-// and on a supported CUDA device.
+// The staged numeric trace: one 10-layer model, four phases (training,
+// evaluation, greedy generation, and the SFT and RL arithmetic), recorded as a
+// flat list of named records, so one committed fixture can be replayed on the
+// CPU reference backend, under `--config=sim`, and on a supported CUDA device.
 //
 // The fixture holds the **exact class** only: configuration, inputs, token ids,
 // masks, greedy identifiers, argmax, and valid-target counts. Every one of them
 // is an integer or a fixed constant, so two arithmetic implementations either
 // agree byte for byte or one of them is wrong. Floating-point results are not
-// records: their contract is the per-stage parity tests of
-// docs/testing.md, which own a bound each.
+// records: their contract is the per-stage parity tests, which own a bound
+// each.
 //
 // Container. The trace reuses the little-endian record layout that
 // `src/container.h` owns, under its own 8-byte magic `NANONUM1`:
@@ -44,10 +43,10 @@ namespace numerics {
 // The fixture magic of the numeric trace container.
 inline constexpr char kTraceMagic[] = "NANONUM1";
 
-// The tie rule of docs/testing.md Part 2, section 6.4: every logit margin
-// the run reports must exceed this value, or a one-unit roundoff difference can
-// flip a greedy identifier. The margin is a diagnostic, not a compared record,
-// so this is the only numeric threshold in the gate.
+// The tie rule: every logit margin the run reports must exceed this value, or a
+// one-unit roundoff difference can flip a greedy identifier. The margin is a
+// diagnostic, not a compared record, so this is the only numeric threshold in
+// the gate.
 inline constexpr double kMinMargin = 1e-5;
 
 // One record of the trace, in the container's encoding.
@@ -81,7 +80,7 @@ std::string BuildName();
 // reads. The order is the vector order.
 std::vector<std::uint8_t> SerializeTrace(const std::vector<Record>& records);
 
-// The reference configuration of docs/testing.md Part 2, section 6.2.
+// The reference configuration of
 Config ReferenceConfig();
 
 // The fixed shape of the trace. The defaults are the reference values; a caller

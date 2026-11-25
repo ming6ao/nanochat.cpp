@@ -1,7 +1,7 @@
 #ifndef NANOCHAT_TOOLS_CUDA_SIM_EMU_CUDA_BF16_H_
 #define NANOCHAT_TOOLS_CUDA_SIM_EMU_CUDA_BF16_H_
 
-// The emulator's `<cuda_bf16.h>` (docs/simulator.md section 9.2).
+// The emulator's `<cuda_bf16.h>`.
 //
 // bf16 maps to `nanochat::Bf16`, so one rounding function serves the device
 // code, the emulator, and the CPU reference. Only the scalar type, the

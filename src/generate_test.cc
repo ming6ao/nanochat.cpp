@@ -45,16 +45,16 @@ using nanochat::TrainModel;
 // arithmetic, so the only thing that can separate them is the storage
 // precision. A bf16 build rounds every stored value to 7 mantissa bits, which
 // is 2^-8, so the bound derives from the storage precision and not from a
-// constant that suits fp32 (docs/testing.md, "The bf16 build"). The fp32 build
-// is bit-identical and keeps the tight bound.
+// constant that suits fp32 ("The bf16 build"). The fp32 build is bit-identical
+// and keeps the tight bound.
 constexpr double kTolerance = nanochat::kComputeIsBf16 ? 1e-3 : 1e-5;
 //
 // TODO: the bf16 gap is measured, not explained. The fp32 build is
 // bit-identical (max |diff| = 0), which says the key/value cache path and the
-// full forward run the same arithmetic. A bf16 build then differs by 1.22e-4
-// on the prefill logits and 6.1e-5 on the decode logits, so one path rounds an
-// intermediate that the other keeps wider. Find that intermediate, then
-// tighten this bound and record the result in docs/parity.md.
+// full forward run the same arithmetic. A bf16 build then differs by 1.22e-4 on
+// the prefill logits and 6.1e-5 on the decode logits, so one path rounds an
+// intermediate that the other keeps wider. Find that intermediate, then tighten
+// this bound and record the result.
 
 int g_failures = 0;
 
@@ -372,10 +372,10 @@ void CheckSeedMix(Model* model, const Config& config,
       "generate_test: the seed mix separates rows, prompts, and steps\n");
 }
 
-// The tool-forcing hook (docs/parity.md item P1). After the first sampled
-// token of a row it injects `forced_`, mirroring the reference engine's
-// `python_end` handler that queues `<|output_start|> result <|output_end|>`.
-// `stop_after` ends the row on the first sampled token after the forced block.
+// The tool-forcing hook (item P1). After the first sampled token of a row it
+// injects `forced_`, mirroring the reference engine's `python_end` handler that
+// queues `<|output_start|> result <|output_end|>`. `stop_after` ends the row on
+// the first sampled token after the forced block.
 class ScriptedToolHook final : public nanochat::GenerateHook {
  public:
   ScriptedToolHook(std::vector<int> forced, int rows, bool stop_after)
@@ -818,7 +818,7 @@ void Run() {
     if (!empty.empty()) Fail("zero-length prompt rollout produced rows");
   }
 
-  // --- Tool forcing (docs/parity.md item P1). ---
+  // --- Tool forcing (item P1). ---
   CheckToolForcing(model.get(), config, batched_prompt);
 }
 

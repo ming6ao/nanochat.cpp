@@ -13,10 +13,9 @@
 #include "nanochat/scheduler.h"
 #include "src/sft_shard.h"
 
-// The mesh training driver (docs/distributed.md Part 3, section 10.1 and
-// docs/distributed.md Part 1, section 6.6). The driver owns the step
-// loop, the metric record, the summary, the checkpoint interval, and the
-// resume. It runs a `MeshRuntime` one global batch at a time.
+// The mesh training driver. The driver owns the step loop, the metric record,
+// the summary, the checkpoint interval, and the resume. It runs a `MeshRuntime`
+// one global batch at a time.
 //
 // The client calls one driver function per run. It does not call one function
 // per step. The driver reads parquet through the native reader, or an injected
@@ -36,12 +35,11 @@ class Tokenizer;
 //    measured `compute_seconds` and wrote it to the human log only, so a
 //    report could not split a step and could not attribute a slow one. An
 //    unknown field is ignored and an unknown version is rejected
-//    (docs/distributed.md Part 3, section 10.1).
+//
 inline constexpr int kMeshTrainSchemaVersion = 2;
 
-// One metric record, written as one JSON line in `metrics.jsonl`
-// (docs/distributed.md Part 3, section 10.1). The field set follows
-// `LogRecord` and adds one loss entry per device.
+// One metric record, written as one JSON line in `metrics.jsonl`. The field set
+// follows `LogRecord` and adds one loss entry per device.
 //
 // The three timing fields split one step, and every one of them is measured,
 // never estimated:
@@ -78,8 +76,7 @@ struct MeshStepRecord {
   std::vector<float> device_loss;
 };
 
-// The run summary, written as `summary.json` (docs/distributed.md Part 3
-// section 10.1).
+// The run summary, written as `summary.json`.
 struct MeshTrainSummary {
   std::string checkpoint;
   int steps = 0;
@@ -90,9 +87,8 @@ struct MeshTrainSummary {
 };
 
 // The driver inputs. The field shape mirrors `TrainConfig` and
-// `MeshRuntimeConfig` (docs/distributed.md Part 1, section 6.6).
-// `preset` selects the optimizer and the schedule; `track3` is the reference
-// recipe.
+// `MeshRuntimeConfig`. `preset` selects the optimizer and the schedule;
+// `track3` is the reference recipe.
 struct MeshTrainConfig {
   MeshSpec mesh;
   Config model;
@@ -102,8 +98,8 @@ struct MeshTrainConfig {
   OptimizerConfig optimizer;
   SchedulerConfig scheduler;
   bool use_preset = true;
-  // A weights-only warm start. The driver loads the parameter records and
-  // keeps the fresh optimizer state (docs/checkpoint-format.md section 9.1).
+  // A weights-only warm start. The driver loads the parameter records and keeps
+  // the fresh optimizer state.
   std::string warm_start_path;
 
   int batch = 1;       // the global batch, in sequences
@@ -115,14 +111,13 @@ struct MeshTrainConfig {
   int log_every = 1;
   int save_every = 0;  // 0 disables the interval; the final save always runs
   // A resume continues the token stream from the data cursor beside the
-  // checkpoint (docs/distributed.md section 11). A missing or unreadable
-  // cursor replays the consumed batches from the start of the stream, which is
-  // the same rule the multi-process driver follows (spec/api-surface.md R13).
+  // checkpoint. A missing or unreadable cursor replays the consumed batches
+  // from the start of the stream, which is the same rule the multi-process
+  // driver follows (spec/api-surface.md R13).
   bool resume = false;
 
-  // The MFU inputs (docs/distributed.md Part 3, section 20.5). A zero
-  // `flops_per_token` selects `EstimateFlopsPerToken`; a zero `peak_flops`
-  // selects `PeakFlopsForCompute(device_name)`.
+  // The MFU inputs. A zero `flops_per_token` selects `EstimateFlopsPerToken`; a
+  // zero `peak_flops` selects `PeakFlopsForCompute(device_name)`.
   double flops_per_token = 0.0;
   double peak_flops = 0.0;
   std::string device_name;
@@ -132,10 +127,9 @@ struct MeshTrainConfig {
   std::string metrics_path;     // empty selects `out_dir/metrics.jsonl`
   std::string summary_path;     // empty selects `out_dir/summary.json`
 
-  // The data (docs/data.md). A nonempty `packed_rows_path` selects
-  // the packed `NCSFT001` SFT shard and ignores the parquet fields
-  // (docs/distributed.md Part 1, section 6.2). `train_source` is empty
-  // in production, so the driver builds the parquet factory. A test injects a
+  // The data. A nonempty `packed_rows_path` selects the packed `NCSFT001` SFT
+  // shard and ignores the parquet fields. `train_source` is empty in
+  // production, so the driver builds the parquet factory. A test injects a
   // source.
   std::vector<std::string> train_parquet;
   std::string tokenizer_path;
@@ -163,8 +157,7 @@ class MeshTrainDriver {
   MeshTrainDriver& operator=(const MeshTrainDriver&) = delete;
 
   // Runs steps `resume + 1` to `num_iterations` and returns the last loss. On
-  // an interrupt the driver saves a checkpoint before it returns
-  // (docs/distributed.md Part 3, section 10.1).
+  // an interrupt the driver saves a checkpoint before it returns.
   float Run();
 
   const std::vector<MeshStepRecord>& records() const { return records_; }

@@ -8,11 +8,11 @@
 #include <string>
 #include <vector>
 
-// Batched token loader over raw documents (docs/data.md). The loader
-// reads documents from a `DocumentSource` and tokenizes them with the reference
-// BOS-aligned best-fit packing. Each row starts with BOS; the largest document
-// that fits wins; when no document fits, the shortest document fills the row
-// exactly. `tokens` and `targets` are the row and its one-position shift.
+// Batched token loader over raw documents. The loader reads documents from a
+// `DocumentSource` and tokenizes them with the reference BOS-aligned best-fit
+// packing. Each row starts with BOS; the largest document that fits wins; when
+// no document fits, the shortest document fills the row exactly. `tokens` and
+// `targets` are the row and its one-position shift.
 
 namespace nanochat {
 
@@ -29,9 +29,8 @@ class DocumentSource {
                     std::string* error) = 0;
 
   // The number of documents this source has read from the underlying stream,
-  // counting the documents it filtered out
-  // (docs/distributed.md section 11). The value is a resumable cursor:
-  // a fresh source can skip to it. Returns -1 when the source does not track a
+  // counting the documents it filtered out. The value is a resumable cursor: a
+  // fresh source can skip to it. Returns -1 when the source does not track a
   // position.
   virtual std::int64_t position() const { return -1; }
 };
@@ -43,18 +42,17 @@ using DocumentSourceFactory =
     std::function<std::unique_ptr<DocumentSource>(std::string* error)>;
 
 // Wraps `factory` so that rank `rank` of `world_size` sees document `i` only
-// when `i % world_size == rank`, and drops the rest
-// (docs/distributed.md section 7). The stride is deterministic, so every
-// rank rebuilds the same partition on a new epoch. A `world_size` of 1 returns
-// `factory` unchanged.
+// when `i % world_size == rank`, and drops the rest. The stride is
+// deterministic, so every rank rebuilds the same partition on a new epoch. A
+// `world_size` of 1 returns `factory` unchanged.
 //
-// `start` is a global source position (docs/distributed.md section 11).
-// The wrapper drops every document before `start` and then resumes the stride
-// filter. It applies `start` to the source the loader's constructor creates,
-// which is the stored epoch's; the buffer the loader primes from the cursor
-// holds the documents read before `start`, so the packing continues where it
-// stopped. A later source, which a `Reset` makes, begins at 0 and so opens the
-// next epoch. A `start` of 0 keeps the single-process behavior.
+// `start` is a global source position. The wrapper drops every document before
+// `start` and then resumes the stride filter. It applies `start` to the source
+// the loader's constructor creates, which is the stored epoch's; the buffer the
+// loader primes from the cursor holds the documents read before `start`, so the
+// packing continues where it stopped. A later source, which a `Reset` makes,
+// begins at 0 and so opens the next epoch. A `start` of 0 keeps the
+// single-process behavior.
 //
 // The wrapper always tracks `position()`, even when `world_size` is 1, because
 // the data cursor needs the underlying read position to resume exactly.
@@ -62,12 +60,12 @@ DocumentSourceFactory ShardDocumentSourceFactory(DocumentSourceFactory factory,
                                                  int rank, int world_size,
                                                  std::int64_t start = 0);
 
-// The serializable data cursor (docs/distributed.md section 11).
-// `epoch` is the number of `Reset` calls. `source_position` is the read
-// position of the sharded source. `documents` is the encoded, not-yet-packed
-// buffer. The reference best-fit packing takes the largest document that fits,
-// so it reorders documents within the buffer; the buffer is part of the cursor
-// because a document index alone cannot reproduce the packing.
+// The serializable data cursor. `epoch` is the number of `Reset` calls.
+// `source_position` is the read position of the sharded source. `documents` is
+// the encoded, not-yet-packed buffer. The reference best-fit packing takes the
+// largest document that fits, so it reorders documents within the buffer; the
+// buffer is part of the cursor because a document index alone cannot reproduce
+// the packing.
 struct DataLoaderState {
   std::int64_t epoch = 0;
   std::int64_t source_position = 0;
@@ -78,13 +76,12 @@ class DataLoader {
  public:
   // The loader owns a producer thread that reads documents from
   // `source_factory` and tokenizes them with `tokenizer` using the reference
-  // BOS-aligned best-fit packing (docs/data.md). `tokenizer` must
-  // outlive the loader. `tokenizer_threads` bounds the encode workers;
-  // `document_buffer` bounds the encoded documents held in memory.
-  // `restore` primes the buffer and the epoch from a stored cursor. The caller
-  // must build `source_factory` so that its first source starts at
-  // `restore->source_position` (docs/distributed.md section 11). A null
-  // `restore` starts fresh.
+  // BOS-aligned best-fit packing. `tokenizer` must outlive the loader.
+  // `tokenizer_threads` bounds the encode workers; `document_buffer` bounds the
+  // encoded documents held in memory. `restore` primes the buffer and the epoch
+  // from a stored cursor. The caller must build `source_factory` so that its
+  // first source starts at `restore->source_position`. A null `restore` starts
+  // fresh.
   DataLoader(DocumentSourceFactory source_factory, const Tokenizer* tokenizer,
              int batch, int seq, std::uint64_t seed = 42,
              int tokenizer_threads = 4, std::size_t document_buffer = 1000,
@@ -112,10 +109,9 @@ class DataLoader {
   int batch() const { return batch_; }
   int seq() const { return seq_; }
 
-  // A consistent snapshot of the data cursor for a checkpoint
-  // (docs/distributed.md section 11). The producer is idle at the
-  // snapshot point, so the restored buffer and position replay the packing
-  // exactly.
+  // A consistent snapshot of the data cursor for a checkpoint. The producer is
+  // idle at the snapshot point, so the restored buffer and position replay the
+  // packing exactly.
   DataLoaderState State() const;
 
   // Per-token byte lengths for bits-per-byte, length `*vocab_size`, or null

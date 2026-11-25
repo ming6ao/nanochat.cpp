@@ -13,7 +13,6 @@
 // runs everything on one stream, so the launches are ordered and a single
 // accumulator is race-free; the finalize kernel resets it for the next call.
 //
-// See docs/kernels.md.
 
 #include <cuda_runtime.h>
 

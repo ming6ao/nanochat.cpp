@@ -1,6 +1,4 @@
-// The host-staged transport for the native collective
-// (docs/distributed.md Part 2, sections 3.2 and 5.4). See
-// host_transport.h.
+// The host-staged transport for the native collective. See host_transport.h.
 
 #include "backends/cuda/collective/host_transport.h"
 

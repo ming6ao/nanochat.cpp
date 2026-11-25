@@ -1,7 +1,7 @@
 // T1 GPU correctness + finite-difference test for the Pointwise family: the
 // nine codes of spec/pointwise_ops.md -- scale, scale-add, gate-mul, relu^2,
 // softcap, exp, rsqrt, log, and the row broadcast -- forward and backward. Tiny
-// shapes only. See docs/testing.md.
+// shapes only.
 //
 // The forward gate asserts the code's *declared absolute bound* and never bit
 // equality (spec/pointwise_ops.md section 4.1): a device `expf` and a host
@@ -58,7 +58,7 @@ constexpr double kRotatePairBound = 1e-5;
 
 // The fp32 oracle gate for a gradient, scaled by (1 + |want|). The spec's bound
 // is stated for the code's output, so the gradient is compared at the tier's
-// ordinary fp32 gate (docs/testing.md) against a double-precision reference.
+// ordinary fp32 gate against a double-precision reference.
 constexpr double kGradTol = 1e-4;
 
 PointwiseParams Make(PointwiseOp op, int count, int row_width = 0) {
@@ -216,7 +216,7 @@ void TestRotatePair(Rng* rng) {
   CheckWithinBound(got, RotatePairForward(p, x, cos_table, sin_table),
                    kRotatePairBound, "rotate-pair");
 
-  // `out` may alias `a` (section 2), and a pair-indexed grid is what makes that
+  // `out` may alias `a`, and a pair-indexed grid is what makes that
   // safe: one thread owns both elements of its pair. The answer must be the one
   // the out-of-place call produced, exactly.
   DevBuf<ComputeType> aliased(ToStorage(x));
@@ -407,7 +407,7 @@ int main() {
     CheckWithinBound(FromStorage(stale_out.Download()), want, 0.0,
                      "row-scale ignores alpha");
 
-    // `out` may alias the dense operand (section 2): the residual accumulation
+    // `out` may alias the dense operand: the residual accumulation
     // and every composition reuse their buffers in place, so the same call
     // through one buffer must give the same answer.
     DevBuf<ComputeType> aliased(ToStorage(dense));
@@ -417,7 +417,7 @@ int main() {
                      "row-scale aliased out");
 
     // A width of 0, a width that exceeds the count, and a count that is not a
-    // multiple of it are all declared errors (section 3.1). The seam has no
+    // multiple of it are all declared errors. The seam has no
     // error return, so the rejection is a message naming the count and the
     // width plus no write at all: the buffer must come back untouched rather
     // than holding a plausible wrong row.

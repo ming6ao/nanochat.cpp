@@ -1,5 +1,4 @@
-// src/fields_test.cc -- the field visitor of `nanochat/fields.h`
-// (docs/checkpoint-format.md section 6).
+// src/fields_test.cc -- the field visitor of `nanochat/fields.h`.
 //
 // This is the port of `gemma.cpp` `io/fields_test.cc`, and it keeps the case
 // table of the upstream suite: the round trip, new code reading old data, old
@@ -516,8 +515,8 @@ void TestNestedBlock() {
          "nested block: an oversized block was accepted");
 }
 
-// The real metadata block round-trips, and an older view of it reads the
-// prefix and counts the tail (docs/checkpoint-format.md sections 5.3 and 9).
+// The real metadata block round-trips, and an older view of it reads the prefix
+// and counts the tail.
 void TestMetadataBlock() {
   CheckpointMetadata written;
   written.stage = Stage::kRl;
@@ -567,8 +566,8 @@ void TestMetadataBlock() {
          "metadata: the old view changed a shared field");
 }
 
-// The `Recipe` block (design decision D7 of docs/parity.md): the field
-// order is the format, the block is visited last, and every member round-trips.
+// The `Recipe` block (design decision D7): the field order is the format,
+// the block is visited last, and every member round-trips.
 void TestRecipeBlock() {
   CheckpointMetadata written;
   written.stage = Stage::kSft;

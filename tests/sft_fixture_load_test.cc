@@ -1,5 +1,4 @@
-// tests/sft_fixture_load_test.cc -- the phase B gate of
-// docs/testing.md.
+// tests/sft_fixture_load_test.cc -- the phase B gate.
 //
 // The five committed SFT fixtures must be readable with no reference checkout,
 // no torch, no tokenizer artifact, and no network. This test is the proof: it
@@ -193,7 +192,7 @@ const ExpectedRecord kParameters[] = {
 };
 
 // The 20 optimizer-state records of the base checkpoint, in file order: the
-// AdamW moments per group and the Muon buffers per shape (section 6.4).
+// AdamW moments per group and the Muon buffers per shape.
 const ExpectedRecord kOptimizerState[] = {
     {"adamw.lm_head.m", DType::kFp32, {8192}},
     {"adamw.lm_head.v", DType::kFp32, {8192}},
@@ -277,7 +276,7 @@ void CheckStepFixture(const std::string& path) {
   CheckFloat(fixture, "config/schedule/muon_momentum_peak", 0.95);
   CheckFloat(fixture, "config/schedule/muon_momentum_final", 0.95);
 
-  // The rate table after the `(hidden_dim / 768) ** -0.5` scale (section 6.2).
+  // The rate table after the `(hidden_dim / 768) ** -0.5` scale.
   CheckFloat(fixture, "config/opt/rate/lm_head",
              0.004 * std::sqrt(768.0 / 32.0) * 0.8);
   CheckFloat(fixture, "config/opt/rate/embedding",
@@ -330,7 +329,7 @@ void CheckStepFixture(const std::string& path) {
   }
   // The loss falls over the run: the fixture is a real trajectory, not a row of
   // repeated numbers. Step 8 steps at multiplier 0, so its parameter L2 equals
-  // step 7's exactly (section 6.2).
+  // step 7's exactly.
   CheckFloat(fixture, "step/8/lr", 0.0);
   if (fixture.Has("step/7/param_l2") && fixture.Has("step/8/param_l2")) {
     Check(fixture.Get("step/7/param_l2").scalar_f32() ==
@@ -354,7 +353,7 @@ void CheckLoopFixture(const std::string& path) {
   CheckInt(fixture, "config/num_iterations", 8);
   CheckInt(fixture, "config/rows", 4);
   CheckInt(fixture, "config/eval_every", 200);
-  // The evaluation the reference always runs: the final step (section 5.4).
+  // The evaluation the reference always runs: the final step.
   CheckInt(fixture, "config/eval_at", 8);
   CheckInt(fixture, "config/eval_tokens", 40 * 524288);
   CheckInt(fixture, "config/chatcore_every", 200);
@@ -407,7 +406,7 @@ void CheckLoopFixture(const std::string& path) {
     Check(epoch >= previous_epoch, prefix + "/epoch went backwards");
     previous_epoch = epoch;
     // The rate multiplier is the progress curve: 1.0 until the midpoint of the
-    // warmdown, then a linear decay to zero (section 5.2).
+    // warmdown, then a linear decay to zero.
     const double lr = fixture.Get(prefix + "/lr_multiplier").scalar_f32();
     Check(lr <= previous_lr, prefix + "/lr_multiplier is not decreasing");
     previous_lr = lr;

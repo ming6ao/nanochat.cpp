@@ -1,5 +1,5 @@
 // src/masked_loss_test.cc -- the masked, mean-normalized cross-entropy and the
-// weighted backward (docs/post-training.md section 2).
+// weighted backward.
 //
 // The test proves four things on the tiny architecture used by
 // `src/harness_test.cc` and `src/optim_test.cc`:

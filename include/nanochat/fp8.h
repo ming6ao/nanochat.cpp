@@ -1,13 +1,11 @@
 #ifndef NANOCHAT_FP8_H_
 #define NANOCHAT_FP8_H_
 
-// The 8-bit floating point conversion, in one place
-// (docs/precision.md Part 1, section 4.1, docs/simulator.md Part 7, section 4).
+// The 8-bit floating point conversion, in one place.
 //
 // The CPU reference backend and the emulation engine both include this header,
 // so the two agree by construction. The device kernels use the CUDA conversion
-// intrinsics, which follow the same round-to-nearest-even rule
-// (docs/testing.md Part 1, section 3.2).
+// intrinsics, which follow the same round-to-nearest-even rule.
 //
 // Two formats:
 //   E4M3  four exponent bits, three mantissa bits, largest value 448. The
@@ -20,9 +18,8 @@
 // clamps the scaled operand first, and the saturation keeps a later overflow
 // safe.
 //
-// This header is host-only and vendor-free (docs/build.md, dependency
-// invariants rule 3), so a backend may include it without reaching above the
-// kernel seam.
+// This header is host-only and vendor-free (dependency invariants rule 3), so a
+// backend may include it without reaching above the kernel seam.
 
 #include <cmath>
 #include <cstdint>
@@ -121,7 +118,7 @@ inline float Decode(std::uint8_t bits, int mantissa_bits, int bias,
 
 }  // namespace fp8_detail
 
-// E4M3: the forward operand format (docs/precision.md Part 1, section 3.1).
+// E4M3: the forward operand format.
 inline std::uint8_t Fp8E4M3Encode(float value) {
   return fp8_detail::Encode(value, /*mantissa_bits=*/3, /*bias=*/7,
                             /*min_exponent=*/-6, kFp8E4M3MaxCode, kFp8E4M3NaN);
@@ -138,7 +135,7 @@ inline float Fp8E4M3Round(float value) {
   return Fp8E4M3Decode(Fp8E4M3Encode(value));
 }
 
-// E5M2: the backward operand format (docs/precision.md Part 1, section 3.1).
+// E5M2: the backward operand format.
 inline std::uint8_t Fp8E5M2Encode(float value) {
   return fp8_detail::Encode(value, /*mantissa_bits=*/2, /*bias=*/15,
                             /*min_exponent=*/-14, kFp8E5M2MaxCode, kFp8E5M2NaN);

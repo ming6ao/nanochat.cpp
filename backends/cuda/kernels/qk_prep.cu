@@ -23,7 +23,7 @@
 // `kRsqrt` pointwise code; and both round every product of the rotation
 // separately.
 //
-// See docs/kernels.md and backends/cuda/kernels/device_utils.cuh.
+// cuh.
 
 #include <cmath>
 #include <cstddef>

@@ -6,10 +6,9 @@
 #include <string>
 #include <string_view>
 
-// Thrift compact protocol decoder (docs/data.md). Parquet stores its
-// file metadata and page headers as Thrift compact structs. The decoder reads
-// the fields it needs and skips the rest, so an added upstream field does not
-// break the reader.
+// Thrift compact protocol decoder. Parquet stores its file metadata and page
+// headers as Thrift compact structs. The decoder reads the fields it needs and
+// skips the rest, so an added upstream field does not break the reader.
 //
 // The decoder never throws. A malformed buffer sets an error and a sticky
 // `ok()` false. The caller checks `ok()` at the end of a parse.

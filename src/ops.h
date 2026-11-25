@@ -18,7 +18,7 @@
 // pointers and plain scalar shapes so the same code drives the train forward,
 // the hand-written backward, prefill, and single-token decode. The topology
 // (which op runs in which order) lives in `model.cc` and `generate.cc`; this
-// header only holds the pieces. See docs/model.md and docs/kernels.md.
+// header only holds the pieces. md.
 
 namespace nanochat {
 
@@ -42,8 +42,8 @@ inline float Sigmoid(float x) { return 1.0f / (1.0f + std::exp(-x)); }
 namespace ops {
 
 // The device form of one scalar argument, for a caller that keeps the value in
-// device memory (docs/kernels.md). A plain float converts implicitly,
-// so a caller that holds the value passes it unchanged.
+// device memory. A plain float converts implicitly, so a caller that holds the
+// value passes it unchanged.
 inline ScalarArg DevScalar(const float* p) {
   ScalarArg arg;
   arg.dev = p;
@@ -122,8 +122,8 @@ struct AttentionShape {
   int window_right = 0;
   int kv_len = 0;
   float scale = 0.0f;
-  // q and dq are `[batch, heads, seq, head_dim]` (docs/kernels.md); the caller
-  // sets this only when its QkPrep pass wrote that layout.
+  // q and dq are `[batch, heads, seq, head_dim]`; the caller sets this only
+  // when its QkPrep pass wrote that layout.
   bool q_head_major = false;
 };
 
@@ -132,7 +132,7 @@ void AttentionForward(const AttentionShape& shape, const ComputeType* q,
                       ComputeType* out, float* stats);
 
 // `out` is the forward output for the same shape and statistics, which the
-// query gradient of docs/attention.md Part 8 reads for `sum(dO * O)`.
+// query gradient ofreads for `sum(dO * O)`.
 void AttentionBackward(const AttentionShape& shape, const ComputeType* q,
                        const ComputeType* k, const ComputeType* v,
                        const float* stats, const ComputeType* dout,
@@ -147,7 +147,7 @@ void AttentionBackward(const AttentionShape& shape, const ComputeType* q,
 // projection for the addition.
 //
 // `ValueGateForward` computes and saves the gate only: `gate_out[row, kvh] =
-// m * sigmoid(dot(h[row, :kVeGateChannels], gate_w[kvh, :]))`. `ValueGateApply`
+// m * sigmoid(dot(h[row,:kVeGateChannels], gate_w[kvh,:]))`. `ValueGateApply`
 // writes `v = gate * ve` into the value rows, and the caller accumulates the
 // value projection on top of it, so the addition costs no second full-size
 // buffer. The gate is a saved slot: the backward reads it rather than
@@ -253,8 +253,7 @@ struct ClassifierShape {
   // Optional per-row softmax statistics of the same logits: `2 * rows` floats,
   // written by the forward and read by the backward, so the fused family reads
   // the logits once in the backward instead of three times. A null pointer
-  // rebuilds them, which is the composition's path and the evaluation path
-  // (docs/kernels.md Part 4 section 2).
+  // rebuilds them, which is the composition's path and the evaluation path.
   float* stats = nullptr;
   // The loss normalization the fused backward folds into its write. One asks
   // for no fold, so the caller scales the buffer itself.
@@ -347,9 +346,8 @@ struct BlockActivations {
   ComputeType* x_out = nullptr;
   ComputeType* scratch_a = nullptr;
   ComputeType* scratch_b = nullptr;
-  // The fp8 scratch for the eligible forward matmuls
-  // (docs/precision.md Part 1, section 6.3). Null in a dense build or on the
-  // evaluation path, so the same block forward serves both.
+  // The fp8 scratch for the eligible forward matmuls. Null in a dense build or
+  // on the evaluation path, so the same block forward serves both.
   Fp8Scratch fp8;
   // When set, attention reads these key/value rows instead of `k_final`/
   // `v_final` (the inference graphs read the KV cache).
@@ -388,8 +386,7 @@ struct BlockScratch {
   ComputeType* dact = nullptr;
   ComputeType* dpre = nullptr;
   ComputeType* dve = nullptr;
-  // The fp8 scratch for the eligible backward matmuls
-  // (docs/precision.md Part 1, section 7). Null in a dense build.
+  // The fp8 scratch for the eligible backward matmuls. Null in a dense build.
   Fp8Scratch fp8;
 };
 

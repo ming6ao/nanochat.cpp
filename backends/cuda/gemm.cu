@@ -2,7 +2,7 @@
 // dgrad, and wgrad: the host graph supplies the operand roles and the
 // transpose flags, so every mode is the universal
 //
-//     C = alpha * op(A) * op(B) + beta * C
+//  C = alpha * op(A) * op(B) + beta * C
 //
 // with op(X) = X^T when the corresponding transpose flag is set. cuBLAS is
 // column-major, so the call swaps the operands and uses the standard
@@ -17,12 +17,11 @@
 // `cublasGemmStridedBatchedEx`.
 //
 // A shape of the warpgroup body's class takes the hand warpgroup mainloop
-// (`gemm_wgmma.cu`, docs/kernels.md Part 3 section 4), which is the shipped
-// answer for that class. Every other shape keeps cuBLAS. The build selects the
-// source and this file asks `kComputeIsBf16`, so no preprocessor guard is
-// needed.
+// (`gemm_wgmma.cu`section 4), which is the shipped answer for that class. Every
+// other shape keeps cuBLAS. The build selects the source and this file asks
+// `kComputeIsBf16`, so no preprocessor guard is needed.
 //
-// See docs/build.md and docs/kernels.md.
+// md.
 
 #include "nanochat/kernels.h"
 #include "nanochat/tensor.h"
@@ -61,8 +60,7 @@ void CheckCublas(cublasStatus_t status, const char* what) {
 
 cublasHandle_t Handle() {
   // One handle per device thread: a cuBLAS handle binds to the current device,
-  // so a shared handle would target the wrong card in a multi-device process
-  // (docs/distributed.md Part 3, section 8.1).
+  // so a shared handle would target the wrong card in a multi-device process.
   thread_local cublasHandle_t handle = nullptr;
   if (handle == nullptr) {
     CheckCublas(cublasCreate(&handle), "cublasCreate");
@@ -70,8 +68,7 @@ cublasHandle_t Handle() {
   return handle;
 }
 
-// The `cublasLt` handle, for the scaled fp8 path
-// (docs/precision.md Part 1, section 5.2). One handle per device thread.
+// The `cublasLt` handle, for the scaled fp8 path. One handle per device thread.
 cublasLtHandle_t LtHandle() {
   thread_local cublasLtHandle_t handle = nullptr;
   if (handle == nullptr) {
@@ -142,10 +139,9 @@ constexpr int kTuneWarmup = 2;
 constexpr int kTuneIters = 3;
 
 // One plan cache per device thread: a descriptor and an algorithm bind to a
-// device, so a shared cache would target the wrong card
-// (docs/distributed.md Part 3, section 8.1). The cache outlives the thread
-// on purpose, like the two handles above: destroying a cuBLAS object during
-// static destruction needs a live context.
+// device, so a shared cache would target the wrong card. The cache outlives the
+// thread on purpose, like the two handles above: destroying a cuBLAS object
+// during static destruction needs a live context.
 using PlanCache = std::map<PlanKey, LtPlan>;
 
 PlanCache& Plans() {
@@ -430,10 +426,10 @@ bool TryGemmWgmma(const GemmParams& params, const ComputeType* a,
   // answer: a form this build does not instantiate, a stride off the
   // sixteen-byte boundary, or a device below `sm_90a`. Nothing else computes
   // it, so it stops at the host with its shape and its condition. That is
-  // decision 4 of `docs/kernels.md` Part 3 section 4, and it is what the named
-  // mode does for every refusal. The class is tested first, so a shape outside
-  // it keeps the library whatever else it is: a form this build lacks is not
-  // the class's question when the shape was never the class's to begin with.
+  // decision 4 ofsection 4, and it is what the named mode does for every
+  // refusal. The class is tested first, so a shape outside it keeps the library
+  // whatever else it is: a form this build lacks is not the class's question
+  // when the shape was never the class's to begin with.
   const bool in_class = gemm.batch_count == 1 &&
                         gemm.m % wgmma_tile::kDefault.tile_m == 0 &&
                         gemm.k % wgmma_tile::kAtomK == 0;
@@ -531,29 +527,26 @@ void GemmScaledFp8(GemmMode mode, const ScaledGemmParams& params,
                  "one yet\n");
     std::exit(1);
   }
-  // **The fp8 tier is withdrawn** (docs/kernels.md Part 3 section 4 and
-  // ../spec/versions.md). Its arm is parked, its arm's one winning row is a
-  // small shape, and no shipped call reaches here: `src/ops.cc` issues one only
-  // when `Fp8Eligible` and `NANOCHAT_GEMM_FP8` both hold. A run that names no
-  // mode stops instead of quietly asking cublasLt for a tier this revision does
-  // not ship, and the benchmark states its own choice of arm.
+  // **The fp8 tier is withdrawn** (Part 3 section 4 and../spec/versions.md).
+  // Its arm is parked, its arm's one winning row is a small shape, and no
+  // shipped call reaches here: `src/ops.cc` issues one only when `Fp8Eligible`
+  // and `NANOCHAT_GEMM_FP8` both hold. A run that names no mode stops instead
+  // of quietly asking cublasLt for a tier this revision does not ship, and the
+  // benchmark states its own choice of arm.
   const char* fp8_mode = std::getenv("NANOCHAT_GEMM_FP8");
   if (fp8_mode == nullptr || fp8_mode[0] == '\0') {
-    std::fprintf(
-        stderr,
-        "fatal: the scaled fp8 tier is withdrawn in this revision "
-        "(m=%d n=%d k=%d batch=%d).\n"
-        "  docs/kernels.md Part 3 section 4 states the withdrawal, and "
-        "spec/versions.md records it.\n"
-        "  a measurement names its arm: NANOCHAT_GEMM_FP8=cublas.\n",
-        params.m, params.n, params.k, params.batch_count);
+    std::fprintf(stderr,
+                 "fatal: the scaled fp8 tier is withdrawn in this revision "
+                 "(m=%d n=%d k=%d batch=%d).\n"
+                 "  spec/versions.md records the withdrawal.\n"
+                 "  a measurement names its arm: NANOCHAT_GEMM_FP8=cublas.\n",
+                 params.m, params.n, params.k, params.batch_count);
     std::exit(1);
   }
-  // The column-major swap, the same trick as the dense path above: compute
-  // C^T = op(ltA) * op(ltB) with ltA the stored B and ltB the stored A
-  // (docs/precision.md Part 1, section 7). A row-major [r, c] operand is a
-  // column-major [c, r] matrix with leading dimension `c`, which is the
-  // descriptor's row count after the swap.
+  // The column-major swap, the same trick as the dense path above: compute C^T
+  // = op(ltA) * op(ltB) with ltA the stored B and ltB the stored A. A row-major
+  // [r, c] operand is a column-major [c, r] matrix with leading dimension `c`,
+  // which is the descriptor's row count after the swap.
   const bool ta = params.transpose_a;
   const bool tb = params.transpose_b;
   const int lt_a_rows = tb ? params.k : params.n;
@@ -595,13 +588,11 @@ void GemmScaledFp8(GemmMode mode, const ScaledGemmParams& params,
                 "cublasLt set B scale");
   }
   if (params.fast_accum) {
-    // Fast accumulation is an Ada (8.9) feature (docs/precision.md Part 1,
-    // section
-    // 5.3). Hopper (9.0) supports the scaled fp8 GEMM but not this descriptor
-    // attribute, and `cublasLt` answers status 7 for it there. On any other
-    // card `CheckCublas` would abort from a device thread, so the unsupported
-    // case exits with a message instead. The capability is a per-device fact,
-    // so ask once per device thread, like `Handle()` above.
+    // Fast accumulation is an Ada feature. Hopper supports the scaled fp8 GEMM
+    // but not this descriptor attribute, and `cublasLt` answers status 7 for it
+    // there. On any other card `CheckCublas` would abort from a device thread,
+    // so the unsupported case exits with a message instead. The capability is a
+    // per-device fact, so ask once per device thread, like `Handle` above.
     static thread_local const bool kFastAccumSupported = [] {
       const Caps caps = GetCaps();
       return caps.compute_major == 8 && caps.compute_minor == 9;
@@ -609,9 +600,8 @@ void GemmScaledFp8(GemmMode mode, const ScaledGemmParams& params,
     if (!kFastAccumSupported) {
       const Caps caps = GetCaps();
       std::fprintf(stderr,
-                   "fatal: fast accumulation needs compute capability 8.9 "
-                   "(docs/precision.md Part 1, section 5.3); this device "
-                   "reports "
+                   "fatal: fast accumulation needs compute capability 8.9; "
+                   "this device reports "
                    "%d.%d\n",
                    caps.compute_major, caps.compute_minor);
       std::exit(1);
@@ -630,7 +620,7 @@ void GemmScaledFp8(GemmMode mode, const ScaledGemmParams& params,
                                          lt_b_rows, lt_b_cols, lt_b_rows),
               "cublasLt layout B");
   // The weight gradient keeps fp32; the forward and the input gradient store
-  // the compute type (docs/precision.md Part 1, section 7).
+  // the compute type.
   const cudaDataType_t c_type =
       mode == GemmMode::kWgrad ? CUDA_R_32F : kDataType;
   CheckCublas(cublasLtMatrixLayoutCreate(&c_desc, c_type, lt_c_rows, lt_c_cols,

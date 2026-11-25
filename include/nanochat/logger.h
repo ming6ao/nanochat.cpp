@@ -6,7 +6,7 @@
 
 // Training logger: one structured record per step to stdout and, optionally, a
 // run file. Kept separate from the compute path so logging never lands on the
-// critical path (docs/model.md).
+// critical path.
 
 namespace nanochat {
 
@@ -25,11 +25,10 @@ struct LogRecord {
   float model_tflops = 0.0f;
   float optim_tflops = 0.0f;
 
-  // The phase split of one optimizer step, in milliseconds
-  // (docs/distributed.md section 6). `step_ms` is the training time:
-  // the data fetch, the forward, the backward, the sync, and the optimizer.
-  // `eval_ms` is separate, so a periodic evaluation does not distort the
-  // reported throughput. A phase reads 0 when it did not run on this step.
+  // The phase split of one optimizer step, in milliseconds. `step_ms` is the
+  // training time: the data fetch, the forward, the backward, the sync, and the
+  // optimizer. `eval_ms` is separate, so a periodic evaluation does not distort
+  // the reported throughput. A phase reads 0 when it did not run on this step.
   float step_ms = 0.0f;
   float data_ms = 0.0f;
   float forward_ms = 0.0f;

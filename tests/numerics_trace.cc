@@ -28,8 +28,8 @@ namespace {
 
 using oracle::DType;
 
-// The reference batch of docs/testing.md Part 2, section 6.2. `Config`
-// carries the sequence length but not the batch, so the trace fixes it here.
+// The reference batch of`Config` carries the sequence length but not the batch,
+// so the trace fixes it here.
 constexpr int kTraceBatch = 4;
 
 // Evaluation documents. The loader refills its buffer to `kDocumentBuffer`
@@ -162,10 +162,10 @@ DocumentSourceFactory FixedFactory() {
 }
 
 OptimizerConfig TraceOptimizerConfig() {
-  // The reference recipe (tools/dump_fixtures.py api) with clipping
-  // disabled, so the trace records unclipped gradients. `adam_eps = 1e-4`
-  // matches the committed fixtures: several parameters have a true gradient of
-  // exactly zero at this initialization (docs/testing.md).
+  // The reference recipe (tools/dump_fixtures.py api) with clipping disabled,
+  // so the trace records unclipped gradients. `adam_eps = 1e-4` matches the
+  // committed fixtures: several parameters have a true gradient of exactly zero
+  // at this initialization.
   OptimizerConfig opt;
   opt.unembedding_lr = 0.004f;
   opt.embedding_lr = 0.2f;
@@ -523,8 +523,7 @@ std::vector<Record> RunTrace(const Config& config, const TraceShape& shape,
         eval_tokens[static_cast<std::size_t>(b)].data(), rows));
   }
   loader.Reset();
-  // `EvalBpb` installs its own `NoGradGuard`
-  // (docs/testing.md Part 2, section 3).
+  // `EvalBpb` installs its own `NoGradGuard`.
   const float bpb = EvalBpb(model.get(), &loader, shape.eval_steps);
   if (!std::isfinite(bpb)) {
     throw std::runtime_error("the evaluation produced no bits-per-byte");
@@ -623,10 +622,9 @@ std::vector<Record> RunTrace(const Config& config, const TraceShape& shape,
     out->min_gen_margin = min_margin;
   }
 
-  // --- SFT arithmetic phase ---------------------------------------------
-  // The masked weighted cross-entropy of docs/post-training.md section 2: the
-  // second half of each row carries weight 1, the first half carries weight 0,
-  // and every fifth target is ignored.
+  // --- SFT arithmetic phase --------------------------------------------- The
+  // masked weighted cross-entropy: the second half of each row carries weight
+  // 1, the first half carries weight 0, and every fifth target is ignored.
   {
     const std::vector<int>& sft_tokens = eval_tokens[0];
     std::vector<int> sft_targets(static_cast<std::size_t>(rows), -1);
@@ -666,11 +664,10 @@ std::vector<Record> RunTrace(const Config& config, const TraceShape& shape,
     out->sft_loss = masked_loss;
   }
 
-  // --- RL arithmetic phase ----------------------------------------------
-  // Four greedy rollouts from four distinct prompts, the advantage as the
-  // reward minus the mean reward, and the DAPO-style normalizer
-  // `num_valid * num_passes * examples_per_rank`
-  // (docs/post-training.md section 5.2).
+  // --- RL arithmetic phase ---------------------------------------------- Four
+  // greedy rollouts from four distinct prompts, the advantage as the reward
+  // minus the mean reward, and the DAPO-style normalizer `num_valid *
+  // num_passes * examples_per_rank`.
   {
     Rand rl_rand(shape.seed ^ 0x5bf03635ef1b0a0dULL);
     const int rl_len = shape.rl_prompt + shape.rl_tokens;

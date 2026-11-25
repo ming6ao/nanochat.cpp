@@ -1,9 +1,7 @@
 #ifndef NANOCHAT_BACKENDS_CUDA_KERNELS_MUON_GEMM_H_
 #define NANOCHAT_BACKENDS_CUDA_KERNELS_MUON_GEMM_H_
 
-// The batched product the Muon step issues, in the family's own file
-// (docs/kernels.md Part 3 section 4, and section The Muon step of
-// docs/model.md).
+// The batched product the Muon step issues, in the family's own file.
 //
 // **Why it is here and not in the seam.** A Muon group is forty small matrices
 // and the step issues three products over them, so every Muon call is batched.

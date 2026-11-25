@@ -7,13 +7,12 @@
 //
 //   * a *combined* fused prototype that launches a single grid over q and k
 //     together, and
-//   * an explicit *decomposed* path (`RmsNormForward` + a standalone
+//  * an explicit *decomposed* path (`RmsNormForward` + a standalone
 //     RoPE-then-scale kernel) for the benchmark, so the fusion can be judged
 //     against a real decomposition rather than against nothing.
 //
 // Everything here is dev-only scaffolding: nothing in this header is part of
-// the frozen seam, and the CUDA backend is unchanged. See docs/kernels.md,
-// fusion boundary rule, and dev/kernels/README.md.
+// the frozen seam, and the CUDA backend is unchanged. md.
 
 #include "nanochat/kernels.h"
 

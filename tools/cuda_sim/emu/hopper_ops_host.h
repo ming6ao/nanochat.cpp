@@ -1,8 +1,7 @@
 #ifndef NANOCHAT_TOOLS_CUDA_SIM_EMU_HOPPER_OPS_HOST_H_
 #define NANOCHAT_TOOLS_CUDA_SIM_EMU_HOPPER_OPS_HOST_H_
 
-// The emulation arm of the four Hopper mechanisms
-// (docs/simulator.md section 9.2).
+// The emulation arm of the four Hopper mechanisms.
 //
 // This header is *included inside* `namespace nanochat::cuda_kernels::hopper`,
 // after `backends/cuda/kernels/hopper_ops.cuh` has stated the lane maps, the

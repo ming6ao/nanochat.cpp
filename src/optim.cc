@@ -1,13 +1,13 @@
-// The nanochat optimizer (docs/model.md).
+// The nanochat optimizer.
 //
 // This translation unit owns the parameter grouping and the schedules; every
 // numerical update rule lives behind the kernel seam (`nanochat/kernels.h`).
 // The grouping mirrors `GPT.setup_optimizer` in nanochat/gpt.py:
 //
 //   AdamW  lm_head, the token embedding, the value embeddings, the
-//          resid/x0 scalars, and the smear/backout scalars (including the
+//  resid/x0 scalars, and the smear/backout scalars (including the
 //          1 x 24 smear gate).
-//   Muon   the remaining matrix parameters, stacked by (rows, cols).
+//  Muon the remaining matrix parameters, stacked by (rows, cols).
 //
 // The schedules mirror nanochat's training loop (`get_lr_multiplier`,
 // `get_muon_momentum`, `get_weight_decay`) and live in `Scheduler`.
@@ -70,8 +70,8 @@ enum class AdamWKind {
   kSmear,
 };
 
-// Stable record-name token for one AdamW group (docs/post-training.md section
-// 7). The token must not change once a checkpoint exists.
+// Stable record-name token for one AdamW group. The token must not change once
+// a checkpoint exists.
 const char* KindName(AdamWKind kind) {
   switch (kind) {
     case AdamWKind::kLmHead:
@@ -304,9 +304,8 @@ class NanochatOptimizer final : public Optimizer {
     if (model_ != nullptr) model_->SyncCompute();
   }
 
-  // Optimizer-state checkpoint records (docs/post-training.md section 7): the
-  // AdamW first/second moments and the Muon momentum/second-moment buffers,
-  // beside the model parameters.
+  // Optimizer-state checkpoint records: the AdamW first/second moments and the
+  // Muon momentum/second-moment buffers, beside the model parameters.
   void SaveState(Checkpoint* checkpoint) const {
     SaveMasterRecord(checkpoint);
     for (const AdamWGroup& group : adamw_groups_) {
@@ -428,7 +427,7 @@ class NanochatOptimizer final : public Optimizer {
       // it from there. The scaling happens here, where the per-group rate is
       // set, and nowhere else; the smear group is scaled like every other group
       // even though its rate is a constant of the recipe rather than a
-      // configured rate (section 5.2 of docs/parity.md).
+      // configured rate.
       group.lr = specs[i].lr * config_.init_lr_frac;
       group.beta1 = specs[i].beta1;
       group.beta2 = specs[i].beta2;
@@ -465,7 +464,7 @@ class NanochatOptimizer final : public Optimizer {
     }
 
     // `std::map` iterates in ascending shape order, matching Python's
-    // `for shape in sorted({p.shape ...})`.
+    // `for shape in sorted({p.shape...})`.
     for (auto& entry : muon_by_shape) {
       MuonGroup group;
       group.rows = entry.first.first;
@@ -677,8 +676,8 @@ class NanochatOptimizer final : public Optimizer {
 // so every schedule is evaluated at `it = step - 1`.
 
 int Scheduler::WarmdownIters() const {
-  // Round half to even, to match Python's `round` (docs/parity.md D9). The
-  // product is evaluated in double, as the reference does.
+  // Round half to even, to match Python's `round` (D9). The product is
+  // evaluated in double, as the reference does.
   const double value = static_cast<double>(config_.warmdown_ratio) *
                        static_cast<double>(config_.num_iterations);
   return static_cast<int>(std::nearbyint(value));
@@ -698,17 +697,16 @@ float Scheduler::LrMultiplier(int step) const {
   return progress + (1.0f - progress) * config_.final_lr_frac;
 }
 
-// The SFT learning-rate multiplier (design decision D1 of
-// docs/parity.md): the body of `scripts/chat_sft.py:310-317`, in the
-// same three branches and with the same endpoints. `progress` is the fraction
-// of the run that has happened, not a step count, because an SFT run stops at
-// the end of its data and a step total fixed before the run started does not
-// describe it.
+// The SFT learning-rate multiplier (design decision D1): the body of
+// `scripts/chat_sft.py:310-317`, in the same three branches and with the same
+// endpoints. `progress` is the fraction of the run that has happened, not a
+// step count, because an SFT run stops at the end of its data and a step total
+// fixed before the run started does not describe it.
 float Scheduler::LrMultiplierForProgress(float progress) const {
   const float warmup = config_.warmup_ratio;
   const float warmdown = config_.warmdown_ratio;
   // Branch 1: the warmup. The `warmup > 0` guard is what keeps the division
-  // finite for the pinned SFT run, whose `warmup_ratio` is 0 (section 5.2), and
+  // finite for the pinned SFT run, whose `warmup_ratio` is 0, and
   // it agrees with the reference: `progress < warmup_ratio` is false for every
   // non-negative `progress` when the ratio is 0.
   if (warmup > 0.0f && progress < warmup) {
@@ -757,9 +755,9 @@ float Scheduler::WeightDecay(int step) const {
 // Public entry points
 // ---------------------------------------------------------------------------
 
-// Optimizer state (docs/post-training.md section 7). The records live in
-// `Checkpoint`, not in the public `Optimizer` surface, so `src/train.cc`
-// moves them across the checkpoint boundary with these two functions.
+// Optimizer state. The records live in `Checkpoint`, not in the public
+// `Optimizer` surface, so `src/train.cc` moves them across the checkpoint
+// boundary with these two functions.
 void SaveOptimizerState(const Optimizer& optimizer, Checkpoint* checkpoint) {
   const auto* impl = dynamic_cast<const NanochatOptimizer*>(&optimizer);
   if (impl == nullptr) return;
@@ -772,15 +770,15 @@ bool LoadOptimizerState(const Checkpoint& checkpoint, Optimizer* optimizer) {
   return impl->LoadState(checkpoint);
 }
 
-// The progress schedule's entry point (design decision D1 of
-// docs/parity.md). `Optimizer::Step` resolves the learning-rate
-// multiplier from `Scheduler::LrMultiplier`, which is the pretraining curve
-// indexed by a step total. An SFT run follows `LrMultiplierForProgress`
-// instead, and it needs the momentum and weight-decay schedules to keep their
-// step indexing (design decision D2), so the driver resolves the multiplier and
-// hands it over here. This replaces the schedule's output for the following
-// steps; it never scales `group.lr`, because `init_lr_frac` already did that
-// once in `Build` (design decision D3).
+// The progress schedule's entry point (design decision D1).
+// `Optimizer::Step` resolves the learning-rate multiplier from
+// `Scheduler::LrMultiplier`, which is the pretraining curve indexed by a step
+// total. An SFT run follows `LrMultiplierForProgress` instead, and it needs the
+// momentum and weight-decay schedules to keep their step indexing (design
+// decision D2), so the driver resolves the multiplier and hands it over here.
+// This replaces the schedule's output for the following steps; it never scales
+// `group.lr`, because `init_lr_frac` already did that once in `Build` (design
+// decision D3).
 void SetOptimizerProgressMultiplier(Optimizer* optimizer, float multiplier) {
   auto* impl = dynamic_cast<NanochatOptimizer*>(optimizer);
   if (impl == nullptr) return;
@@ -794,10 +792,9 @@ void ClearOptimizerProgressMultiplier(Optimizer* optimizer) {
   SetOptimizerProgressMultiplier(optimizer, -1.0f);
 }
 
-// The optimizer-step record (docs/distributed.md Part 1, section 6).
-// The container has no integer dtype, so one four-byte record carries the
-// little-endian int32 step. `SaveOptimizerState` writes the group buffers; this
-// writes the driver's counter beside them.
+// The optimizer-step record. The container has no integer dtype, so one
+// four-byte record carries the little-endian int32 step. `SaveOptimizerState`
+// writes the group buffers; this writes the driver's counter beside them.
 void SaveOptimizerStep(int step, Checkpoint* checkpoint) {
   if (checkpoint == nullptr) return;
   TensorRecord record;

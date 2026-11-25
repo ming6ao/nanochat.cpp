@@ -9,14 +9,14 @@
 //
 // The arithmetic mirrors backends/cpu/kernels.cc exactly: storage is
 // ComputeType (float), and the working type is float. The reduction runs in
-// float too, which is well inside the fp32 oracle tolerance (docs/testing.md),
-// with one deliberate exception: `BlockReduceSum` is a template, and the QkPrep
-// backward instantiates it for `double` because the composition it must match
+// float too, which is well inside the fp32 oracle tolerance, with one
+// deliberate exception: `BlockReduceSum` is a template, and the QkPrep backward
+// instantiates it for `double` because the composition it must match
 // (`RopeNormBackwardHost` in src/ops.cc) accumulates that row's two statistics
 // in double. A caller asks for the wider sum by choosing the argument type; no
 // second reduction path exists.
 //
-// See docs/kernels.md ("Shared device helpers") and docs/build.md.
+// md.
 
 #include <cuda_runtime.h>
 #include <math_constants.h>
@@ -188,8 +188,7 @@ __device__ __forceinline__ float RowReduceDot(const ComputeType* x,
 // The slot of one query row in a buffer laid out `[batch, num_heads, stride]`.
 // The saved statistics of the forward use it at a stride of two per row, and
 // the row-dot buffer of the backward at a stride of one, so both backward
-// geometries address a row with one expression (`docs/attention.md` Part 8
-// section 10.5).
+// geometries address a row with one expression.
 __device__ __forceinline__ std::size_t AttentionStatsSlot(
     const AttentionParams& params, int stats_stride, int b, int h, int tq) {
   return (static_cast<std::size_t>(b) * params.num_heads + h) * stats_stride +
@@ -230,7 +229,7 @@ __device__ __forceinline__ void RotatePairInPlace(float& x1, float& x2, float c,
 // `__exp2f`. Only the translation-unit-wide `-use_fast_math` gives 1
 // instruction, and it also changes every divide, square root, and denormal rule
 // in every kernel of the build, so a row measured before it and after it is not
-// the same row. See docs/attention.md Part 8.
+// the same row.
 __device__ __forceinline__ float FastExp2(float x) {
   float result;
   asm("ex2.approx.ftz.f32 %0, %1;" : "=f"(result) : "f"(x));

@@ -12,9 +12,8 @@
 // reduce is a coalesced scan inside one work group, and this is a device-wide
 // reduction over a list the device reads itself. The two are different
 // algorithms with different correctness risks, and a device may run them on
-// different units (docs/model-and-device-bringup.md section 7.2). Merging them
-// would put the strict per-row gate and the tolerant cross-span gate on one
-// code path.
+// different units. Merging them would put the strict per-row gate and the
+// tolerant cross-span gate on one code path.
 //
 // Shape of the launch, mirroring `GradNorm` in kernels/grad_norm.cu:
 //
@@ -34,7 +33,7 @@
 // is the type the CPU reference accumulates in, so the two agree to float
 // rounding and the gate can stay a tolerance rather than a byte comparison.
 //
-// See docs/kernels.md ("Reductions") and spec/capability_bits.md bit 9.
+// md bit 9.
 
 #include <cuda_runtime.h>
 

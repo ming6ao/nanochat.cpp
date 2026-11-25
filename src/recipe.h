@@ -5,8 +5,8 @@
 
 #include "nanochat/checkpoint_metadata.h"
 
-// The `Recipe` block of the checkpoint metadata (design decision D7 of
-// docs/parity.md), as the driver sees it.
+// The `Recipe` block of the checkpoint metadata (design decision D7), as the
+// driver sees it.
 //
 // The block itself, its field order, and its defaults are declared in
 // `nanochat/checkpoint_metadata.h`, and the visitor in `src/fields.cc` is what
@@ -32,7 +32,7 @@ namespace nanochat {
 //
 // The rules, in the order they are checked:
 // - the batch shape is either absent or whole: `device_batch_size` and
-//   `total_batch_size` are both 0 (the file recorded no recipe, and the driver
+//  `total_batch_size` are both 0 (the file recorded no recipe, and the driver
 //   keeps its own flags) or both positive. Either size alone is a block half
 //   written.
 // - the four rates, `adam_eps`, `init_lr_frac`, `muon_momentum_steps`, and the

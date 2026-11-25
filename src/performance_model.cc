@@ -1,5 +1,5 @@
-// The performance model of docs/performance-model.md: the operation counters
-// of section 4 and the roofline estimator of section 7.
+// The performance model: the operation counters of section 4 and the roofline
+// estimator of section 7.
 //
 // The counters are the operation table the estimator reads, and `mfu.h` is
 // their only declaration: `CountParams`, `CountFlopsPerToken`,
@@ -126,8 +126,7 @@ RooflineRow MakeRow(const std::string& family, StepPhase phase,
   RooflineRow row;
   // `name` is the display spelling; `family` is the join key. They are the same
   // string here because the phase, the precision, and the shape are fields of
-  // the row rather than parts of its name (docs/performance-model.md section
-  // 7.4).
+  // the row rather than parts of its name.
   row.name = family;
   row.family = family;
   row.phase = phase;
@@ -137,7 +136,7 @@ RooflineRow MakeRow(const std::string& family, StepPhase phase,
   // no redundant issue, so the issued count starts equal to the necessary one
   // and the predicted ratio reads 1.0. A measured ratio above 1.0 is then the
   // kernel's redundancy against a model that assumes none, which is the
-  // comparison docs/performance-model.md section 8 asks for.
+  // comparisonasks.
   row.issued_flops = flops;
   row.bytes = bytes;
   row.launches = launches;
@@ -158,8 +157,7 @@ RooflineRow MakeRow(const std::string& family, StepPhase phase,
   row.limit =
       BindingLimit(row.compute_seconds, row.memory_seconds, row.launch_seconds);
   // The per-device rate the bound implies, and its share of the row's own peak.
-  // It uses the same convention as a benchmark row, so the two join
-  // (docs/performance-model.md section 7.4).
+  // It uses the same convention as a benchmark row, so the two join.
   row.flops_per_second =
       row.bound_seconds > 0.0 ? flops / (row.bound_seconds * scale) : 0.0;
   if (peak > 0.0) {
@@ -173,8 +171,7 @@ RooflineRow MakeRow(const std::string& family, StepPhase phase,
 // `key=value` tokens in one canonical order, separated by single spaces. A
 // layer whose left window is unbounded reads `wl=-1`. A run whose layers
 // disagree on the window states `wl=mixed` and the layer count, because one
-// `wl=` token would name the wrong workload for at least one layer
-// (docs/performance-model.md section 7.4).
+// `wl=` token would name the wrong workload for at least one layer.
 std::string ShapeString(const Config& config, const ModelPlan& plan) {
   char buffer[256];
   std::snprintf(buffer, sizeof(buffer), "B=%d T=%d H=%d KV=%d D=%d", plan.batch,
@@ -251,7 +248,7 @@ double NumMatmulParams(const Config& config) {
 }  // namespace
 
 // ---------------------------------------------------------------------------
-// The operation counters (docs/performance-model.md section 4)
+// The operation counters
 // ---------------------------------------------------------------------------
 
 ParamBreakdown CountParams(const Config& config) {
@@ -420,7 +417,7 @@ ComputePrecision AssignMatrixPrecision(int rows, int cols,
                                        ComputePrecision build) {
   // The fp8 path only exists in an fp8 build. A matrix that does not convert
   // keeps the reduced compute type: bf16 beside an fp8 path, and the build
-  // precision otherwise (docs/performance-model.md section 5.2).
+  // precision otherwise.
   const ComputePrecision fallback =
       build == ComputePrecision::kFp8 ? ComputePrecision::kBf16 : build;
   if (build != ComputePrecision::kFp8) return build;
@@ -482,13 +479,12 @@ ModelPlan ReferenceThroughputPlan() {
   ModelPlan plan;
   plan.device_name = "h100";
   plan.batch = 16;
-  // The reference token budget at ratio 8 (docs/host-portability.md Part 1),
-  // which is the run the report should describe. Zero would model one step and
-  // leave the run fields empty.
+  // The reference token budget at ratio 8, which is the run the report should
+  // describe. Zero would model one step and leave the run fields empty.
   plan.total_tokens = 5840000000;
-  // The shipped optimizer, which runs five Polar Express iterations
-  // (docs/model.md, The decisions that fix the step). Zero would leave the
-  // orthogonalisation out of the report, and it is 16.7 percent of the step.
+  // The shipped optimizer, which runs five Polar Express iterations (The
+  // decisions that fix the step). Zero would leave the orthogonalisation out of
+  // the report, and it is 16.7 percent of the step.
   plan.muon_ns_steps = 5;
   return plan;
 }
@@ -513,8 +509,7 @@ PerformanceEstimate EstimatePerformance(const Config& config,
 
   const ComputePrecision build = plan.build;
   // The attention engine, the norms, and the embeddings run at bf16 in a
-  // reduced-precision build and at the build precision otherwise
-  // (docs/performance-model.md section 5.2).
+  // reduced-precision build and at the build precision otherwise.
   const ComputePrecision row_precision =
       (build == ComputePrecision::kFp8 || build == ComputePrecision::kBf16)
           ? ComputePrecision::kBf16
@@ -664,8 +659,8 @@ PerformanceEstimate EstimatePerformance(const Config& config,
                                     muon_flops, 0.0, 1, limits, world, true));
   }
 
-  // The gradient reduction, once per optimizer step (docs/performance-model.md
-  // section 7). The payload is the fp32 gradient of every parameter.
+  // The gradient reduction, once per optimizer step. The payload is the fp32
+  // gradient of every parameter.
   if (world > 1 && plan.link_bandwidth_bytes_per_second > 0.0) {
     const double payload = 4.0 * static_cast<double>(params.total);
     const double moved = 2.0 * (world - 1) / world * payload;
@@ -705,9 +700,8 @@ PerformanceEstimate EstimatePerformance(const Config& config,
   }
   estimate.run_seconds = estimate.step_seconds * estimate.steps;
 
-  // The numbers a benchmark reports, evaluated at the bound
-  // (docs/performance-model.md section 7.4). The tokens per second is the
-  // step's own token count over the step bound.
+  // The numbers a benchmark reports, evaluated at the bound. The tokens per
+  // second is the step's own token count over the step bound.
   estimate.tokens_per_step = static_cast<std::int64_t>(tokens + 0.5);
   if (estimate.step_seconds > 0.0) {
     estimate.tokens_per_second = tokens / estimate.step_seconds;
@@ -804,7 +798,7 @@ std::string PerformanceReportJson(const PerformanceEstimate& estimate) {
     if (i != 0) out += ",";
     // `ms` and `work_ratio` are the two duration-and-redundancy keys a
     // `nanochat.bench.v3` row also states, so the two reports join on the four
-    // identity keys and compare on those two (docs/performance.md section 3.4).
+    // identity keys and compare on those two.
     const double work_ratio =
         row.flops > 0.0 ? row.issued_flops / row.flops : 0.0;
     out += "{\"name\":" + JsonString(row.name) +

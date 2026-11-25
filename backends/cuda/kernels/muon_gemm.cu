@@ -1,4 +1,4 @@
-// The batched product of the Muon step (docs/kernels.md Part 3 section 4).
+// The batched product of the Muon step.
 //
 // The step's three products are batched over a group of matrices: `A = X^T X`,
 // `X X^T`, `A * A`, and `prod = X B` or `B X`. A group is forty small matrices,

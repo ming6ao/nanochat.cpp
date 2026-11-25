@@ -6,19 +6,19 @@
 
 #include "nanochat/tensor.h"
 
-// The backend seam (L1 in docs/build.md, layers). A backend is complete when
-// every symbol below resolves and passes the oracle. This header is closed and
-// vendor-free: it never includes a CUDA/HIP header, pointers are always
-// `ComputeType*`, and device streams are opaque. See docs/kernels.md.
+// The backend seam (L1, layers). A backend is complete when every symbol below
+// resolves and passes the oracle. This header is closed and vendor-free: it
+// never includes a CUDA/HIP header, pointers are always `ComputeType*`, and
+// device streams are opaque.
 //
 // Seam version: 4. The version lives in this header comment rather than in one
-// symbol (docs/model-and-device-bringup.md section 10.3), because a backend
+// symbol, because a backend
 // implements the header as one contract: it is bumped once per change set,
 // under the evolution rules in section 18 of the same document, and a bring-up
 // pins the number it implements.
 //   1  the seam as it stood: the GEMM entry, the scaled fp8 GEMM, the compute
-//      families (RmsNorm, QkPrep, Attention, Classifier, Embedding, ValueGate),
-//      the two stateful training entries (AdamW, Muon), GradNorm, ScalarDot,
+//  families (RmsNorm, QkPrep, Attention, Classifier, Embedding, ValueGate),
+//  the two stateful training entries (AdamW, Muon), GradNorm, ScalarDot,
 //      and the pointwise pair with a scalar argument list.
 //   2  adds `RowReduce` and `SpanReduce`, and replaces the pointwise scalar
 //      argument list with `PointwiseParams` plus the kExp, kRsqrt, kLog and
@@ -43,12 +43,12 @@
 // Layout conventions:
 //   * Every tensor is dense row-major unless a parameter says otherwise.
 //   * One parameter says otherwise: `QkPrepParams::q_head_major` makes the
-//     prepared query (and `AttentionParams::q_head_major` the query gradient)
+//  prepared query (and `AttentionParams::q_head_major` the query gradient)
 //     `[batch, heads, seq, dim]`, the layout the batched attention products
 //     read. The key, the value, the output, and every saved row stay row-major.
-//   * Token ids and targets are `int` (one per row) and live on the host.
-//   * Norm statistics (`rstd`), optimizer moments, and master weights are
-//     `float` on every device (docs/build.md).
+//  * Token ids and targets are `int` (one per row) and live on the host.
+//  * Norm statistics (`rstd`), optimizer moments, and master weights are
+//     `float` on every device.
 
 namespace nanochat {
 
@@ -75,8 +75,8 @@ enum class GemmMode {
 // Pointwise op codes: the five arithmetic codes (four plain, one with a row
 // broadcast), the softcap, the three transcendental codes, and the three codes
 // of seam 3 (a scalar affine, a bare sigmoid, and the pair rotation). The same
-// code drives forward and backward so the pair cannot drift apart
-// (docs/model.md, no autograd engine).
+// code drives forward and backward so the pair cannot drift apart (no autograd
+// engine).
 //
 // The enum is closed. One build links the runtime and every backend, so a
 // backend's switch covers every code with no `default` arm: a missing code is a
@@ -134,7 +134,7 @@ struct GemmParams {
 };
 
 // One fp8 operand format. The forward pass uses E4M3 and the backward pass uses
-// E5M2 (docs/precision.md Part 1, section 3.1).
+// E5M2.
 enum class Fp8Format {
   kE4M3 = 0,  // forward operands
   kE5M2 = 1,  // backward operands
@@ -144,7 +144,7 @@ struct QuantizeFp8Params {
   int count = 0;  // elements in `src`
   Fp8Format format = Fp8Format::kE4M3;
   // The amax floor. An all-zero tensor has an amax of zero, so the scale would
-  // be infinite without it (docs/precision.md Part 1, section 4.1).
+  // be infinite without it.
   float amax_floor = 1e-12f;
 };
 
@@ -152,12 +152,11 @@ struct QuantizeFp8Params {
 // fp8 operands and an fp32 accumulator. The output type follows the mode: the
 // forward and the input gradient produce an activation, so `c` is
 // `ComputeType*`; the weight gradient produces a parameter gradient, so `c` is
-// `float*` (docs/precision.md Part 1, section 7).
+// `float*`.
 //
 // `scale_a` and `scale_b` are the dequantization values from `QuantizeFp8`, and
 // a null pointer means 1.0. The two formats are separate, because the input and
-// weight gradients mix E5M2 and E4M3 in one call (docs/precision.md Part 1
-// section 7).
+// weight gradients mix E5M2 and E4M3 in one call.
 struct ScaledGemmParams {
   int m = 0;  // rows of C
   int n = 0;  // columns of C
@@ -190,14 +189,14 @@ struct ScaledGemmParams {
 //     the kernel and a span may exceed one CTA. `ScalarDot` is one contiguous
 //     dot with a fixed launch. No single launch covers all three, so no single
 //     descriptor should pretend to.
-//   * Correctness risk. `RowReduce`'s result feeds a divisor (RmsNorm, QkPrep)
-//     and a log-sum-exp (Classifier), so a wrong index or a wrong combine is a
+//  * Correctness risk. `RowReduce`'s result feeds a divisor (RmsNorm, QkPrep)
+//  and a log-sum-exp (Classifier), so a wrong index or a wrong combine is a
 //     silently wrong loss and the gate has to be near-exact. `SpanReduce` is an
 //     accumulation whose order across spans is already unspecified, so its gate
 //     is a tolerance. Sharing one code would put the tolerance gate on the path
 //     that needs the strict one.
-//   * Units. `RowReduce` returns a unitless mean-square argument (RmsNorm,
-//     QkPrep), nats (the Classifier's log-sum-exp), or a raw sum. `SpanReduce`
+//  * Units. `RowReduce` returns a unitless mean-square argument (RmsNorm,
+//  QkPrep), nats (the Classifier's log-sum-exp), or a raw sum. `SpanReduce`
 //     returns a sum of products. Different units mean different reference
 //     formulas, which is what the oracle compares against.
 //
@@ -297,11 +296,11 @@ struct AttentionParams {
   // `1 / sqrt(head_dim)`.
   int kv_len = 0;  // 0 => seq (self-attention)
   float scale = 0.0f;
-  // Additive field (API freeze): the row stride of the saved softmax
-  // statistics when the backward processes a query sub-block. 0 means the
-  // statistics are contiguous with `seq` rows per head. The windowed backward
-  // passes the full sequence length so the block kernel can index the shared
-  // statistics buffer at its query offset (docs/attention.md Part 2).
+  // Additive field (API freeze): the row stride of the saved softmax statistics
+  // when the backward processes a query sub-block. 0 means the statistics are
+  // contiguous with `seq` rows per head. The windowed backward passes the full
+  // sequence length so the block kernel can index the shared statistics buffer
+  // at its query offset.
   int stats_row_stride = 0;
   // Additive field (API freeze): q and the query gradient `dq` are
   // `[batch, heads, seq, head_dim]`, which is the layout the batched products
@@ -315,17 +314,17 @@ struct AttentionParams {
 // could be added without another positional argument.
 //
 // Per-code arithmetic and the meaning of alpha and beta:
-//   kScale       out = alpha * a                            (beta unused)
+//  kScale out = alpha * a (beta unused)
 //   kScaleAdd    out = alpha * a + beta * b
-//   kGateMul     out = sigmoid(a) * b                (alpha, beta unused)
-//   kReluSquare  out = relu(a)^2                     (alpha, beta unused)
-//   kSoftcap     out = alpha * tanh(a / alpha)  (the cap is alpha; beta unused)
-//   kExp         out = exp(a)                        (alpha, beta unused)
-//   kRsqrt       out = 1 / sqrt(a)                   (alpha, beta unused)
-//   kLog         out = log(a)                        (alpha, beta unused)
-//   kRowScale    out[i] = alpha * a[i] * b[i % row_width]     (beta unused)
-//   kAffine      out = alpha * (a - beta)
-//   kSigmoid     out = sigmoid(a)                    (alpha, beta unused)
+//  kGateMul out = sigmoid(a) * b (alpha, beta unused)
+//  kReluSquare out = relu(a)^2 (alpha, beta unused)
+//  kSoftcap out = alpha * tanh(a / alpha) (the cap is alpha; beta unused)
+//  kExp out = exp(a) (alpha, beta unused)
+//  kRsqrt out = 1 / sqrt(a) (alpha, beta unused)
+//  kLog out = log(a) (alpha, beta unused)
+//  kRowScale out[i] = alpha * a[i] * b[i % row_width] (beta unused)
+//  kAffine out = alpha * (a - beta)
+//  kSigmoid out = sigmoid(a) (alpha, beta unused)
 //   kRotatePair  the half-split pair rotation of `a` about `cos_table` and
 //                `sin_table`
 // An unused value is ignored, not asserted: a stale alpha or beta cannot change
@@ -341,8 +340,7 @@ struct AttentionParams {
 //
 // `kAffine` reads `beta` as a scalar and as nothing else, which is what removes
 // the unit and epsilon vectors a composition used to upload. A caller that
-// keeps the scalar on the device sets `beta.dev`, and no host read occurs
-// (docs/kernels.md).
+// keeps the scalar on the device sets `beta.dev`, and no host read occurs.
 //
 // `kRotatePair` is the only code with table operands, and both are `float` on
 // every device: the rotary tables are a constant of the graph in the same
@@ -362,8 +360,7 @@ struct AttentionParams {
 // Their accuracy obligation is therefore a declared bound per code, and it
 // lives in spec/pointwise_ops.md, which is the authority for the bounds; this
 // header is the authority for the code list. A code with no declared bound
-// there does not ship.
-// One scalar argument to a kernel family (docs/kernels.md).
+// there does not ship. One scalar argument to a kernel family.
 //
 // `value` is a host copy. When `dev` is not null the kernel loads the value
 // there instead, once, before its loop, and ignores `value`. A null pointer,
@@ -409,10 +406,9 @@ struct PointwiseParams {
   int seq = 0;                       // table positions before the repeat
 };
 
-// Logit softcap + cross-entropy + unpadded-vocab slice (docs/kernels.md and
-// docs/post-training.md section 2.2). `logits` is `rows x padded_vocab_size`;
-// only the first `vocab_size` columns are read, and the backward zeroes the
-// padded tail.
+// Logit softcap + cross-entropy + unpadded-vocab slice. `logits` is `rows x
+// padded_vocab_size`; only the first `vocab_size` columns are read, and the
+// backward zeroes the padded tail.
 struct ClassifierParams {
   int rows = 0;
   int vocab_size = 0;
@@ -485,13 +481,12 @@ void Gemm(GemmMode mode, const GemmParams& params, const ComputeType* a,
 void GemmWgrad(const GemmParams& params, const ComputeType* a,
                const ComputeType* b, float* c);
 
-// --- Scaled fp8 GEMM (docs/precision.md Part 1, sections 4 and 5)
-// ---------------
+// --- Scaled fp8 GEMM ---------------
 
 // Quantizes `src` to one byte per element with one tensorwise scale, and writes
 // the dequantization value (`1 / scale`) to `*dequant`. The rounding is shared
 // with the simulator through `nanochat/fp8.h`, so the device and the CPU
-// reference agree (docs/testing.md Part 1, section 3.2).
+// reference agree.
 void QuantizeFp8(const QuantizeFp8Params& params, const ComputeType* src,
                  std::uint8_t* dst, float* dequant);
 
@@ -523,8 +518,8 @@ void AttentionForward(const AttentionParams& params, const ComputeType* q,
                       ComputeType* out, float* stats);
 
 // `out` is what `AttentionForward` wrote for the same operands and `stats`. The
-// query gradient of docs/attention.md Part 8 reads it for its row dot,
-// `sum(dO * O)`, and the paths that recover that term another way ignore it.
+// query gradient ofreads it for its row dot, `sum(dO * O)`, and the paths that
+// recover that term another way ignore it.
 void AttentionBackward(const AttentionParams& params, const ComputeType* q,
                        const ComputeType* k, const ComputeType* v,
                        const float* stats, const ComputeType* dout,
@@ -548,8 +543,8 @@ void PointwiseBackward(const PointwiseParams& params, const ComputeType* a,
 // A non-null `stats` is `2 * rows` floats: the forward writes `stats[2 * r] =
 // row_max` and `stats[2 * r + 1] = sum_exp` for every row it computes, and the
 // backward of the same rows reads the pair instead of rebuilding it, so the
-// logits are read once instead of three times (docs/kernels.md Part 4). The
-// caller owns the buffer, and evaluation passes null.
+// logits are read once instead of three times. The caller owns the buffer, and
+// evaluation passes null.
 void ClassifierForward(const ClassifierParams& params,
                        const ComputeType* logits, const int* targets,
                        float* losses, float* stats = nullptr);
@@ -565,14 +560,14 @@ void ClassifierBackward(const ClassifierParams& params,
 void EmbeddingForward(int tokens, int dim, const int* ids,
                       const ComputeType* table, ComputeType* out);
 
-// `dtable` is a dense gradient buffer; the backend zeroes only the touched rows
-// (docs/model.md).
+// `dtable` is a dense gradient buffer; the backend zeroes only the touched
+// rows.
 void EmbeddingBackward(int tokens, int dim, const int* ids,
                        const ComputeType* dout, float* dtable);
 
 // The optimizer updates the fp32 master weight and writes the compute copy
 // (`ComputeType`) beside it. The fp32 build passes one buffer for `master` and
-// `value`, so the pointer aliases the parameter (docs/model.md).
+// `value`, so the pointer aliases the parameter.
 void AdamWUpdate(int n, const AdamWParams& params, float* master,
                  ComputeType* value, const float* g, float* m, float* v);
 
@@ -630,7 +625,7 @@ void SumFp32(const float* src, int n, float* out, double scale,
              bool accumulate);
 
 // ResFormer value gate. For each row and key/value head,
-//   gate = 3 * sigmoid(dot(h[row, :12], gate_w[kvh, :]))
+//  gate = 3 * sigmoid(dot(h[row,:12], gate_w[kvh,:]))
 //   v[row, kvh, :] += gate * ve[row, kvh, :]
 // `gate_out` is `[rows, num_kv_heads]` and saves the gate for the backward.
 // `hidden` is the row width of `h`; only the first 12 channels feed the gate.
@@ -649,7 +644,7 @@ void ValueGateBackward(int rows, int hidden, int num_kv_heads, int head_dim,
 
 // Smear: the learned bigram residual on the token embedding. For each row `r`
 // of a `[batch, seq, hidden]` activation, with `t = r % seq`,
-//   gate[r] = lambda * sigmoid(dot(emb_norm[r, :channels], gate_w))
+//  gate[r] = lambda * sigmoid(dot(emb_norm[r,:channels], gate_w))
 //   x0[r]   = emb_norm[r] + gate[r] * emb_norm[r - 1]
 // Position 0 of a sequence has no previous token, so its gate is zero and its
 // row of `x0` is a copy of `emb_norm`. Only the leading `channels` feed the

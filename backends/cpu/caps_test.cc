@@ -11,8 +11,8 @@
 // all present.
 //
 // The file is a flat object of scalars and arrays, so a scan is enough to read
-// it and the backend gains no JSON dependency (docs/build.md, dependency
-// invariants: a backend depends on the seam and nothing above it).
+// it and the backend gains no JSON dependency (dependency invariants: a backend
+// depends on the seam and nothing above it).
 //
 // Run with `tools/nanochat test //backends/cpu:caps_test`.
 
@@ -140,8 +140,7 @@ const char* const kReferenceFeatures[] = {
 // clang-format on
 // END GENERATED (tools/contract_vocabulary.py --write)
 
-// The six device utilities (`docs/kernels.md`: Alloc, Free, Memcpy, Memset,
-// Synchronize, GetCaps).
+// The six device utilities (Alloc, Free, Memcpy, Memset, Synchronize, GetCaps).
 // BEGIN GENERATED (tools/contract_vocabulary.py --write)
 // clang-format off
 const char* const kUtilities[] = {

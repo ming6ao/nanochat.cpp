@@ -1,16 +1,15 @@
 #ifndef NANOCHAT_BACKENDS_CUDA_KERNELS_ATTENTION_HOPPER_H_
 #define NANOCHAT_BACKENDS_CUDA_KERNELS_ATTENTION_HOPPER_H_
 
-// What `attention.cu` asks of the Hopper forward tile of `docs/attention.md`
-// Part 8: whether this device takes it, and the one launch. The tile is the
-// device source `attention_hopper.cu`, which states `archs = ["sm_90a"]` on its
-// own target, so the default build compiles no code of this header's subject.
-// This header names no vendor type, so a host pass reads it.
+// What `attention.cu` asks of the Hopper forward tile: whether this device
+// takes it, and the one launch. The tile is the device source
+// `attention_hopper.cu`, which states `archs = ["sm_90a"]` on its own target,
+// so the default build compiles no code of this header's subject. This header
+// names no vendor type, so a host pass reads it.
 //
 // Every other build links `attention_hopper_absent.cc`, which answers the same
 // two questions with false and nothing. Both sources define the pair, so
-// `attention.cu` holds no guard and cannot tell which one it got
-// (docs/simulator.md section 9.2).
+// `attention.cu` holds no guard and cannot tell which one it got.
 
 #include "nanochat/kernels.h"
 #include "nanochat/tensor.h"
@@ -20,8 +19,8 @@ namespace kernels {
 
 // The forward arm a run takes. A shipped run leaves `kAuto` unset, so the arm
 // is the tile on a card and a shape that take it. `kFamily` and `kCublas` are
-// measurement arms: the flash family of `docs/attention.md` Part 7 and the
-// batched decomposition that is the baseline and the fallback.
+// measurement arms: the flash family ofand the batched decomposition that is
+// the baseline and the fallback.
 //
 // `NANOCHAT_ATTENTION_LIB` names an arm for a process, and `SelectAttentionArm`
 // names one for a part of a run. A benchmark needs the second, because one

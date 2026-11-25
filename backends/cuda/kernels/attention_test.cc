@@ -1,8 +1,8 @@
-// T1 GPU correctness + finite-difference test for the Attention family:
-// causal / sliding-window / grouped-query attention, forward and backward,
-// with the saved softmax statistics. Tiny attention shapes only
-// (B=2, T=8, head_dim=4, num_heads=2, and four query heads over two key/value
-// heads for the group fold). See docs/testing.md.
+// T1 GPU correctness + finite-difference test for the Attention family: causal
+// / sliding-window / grouped-query attention, forward and backward, with the
+// saved softmax statistics. Tiny attention shapes only (B=2, T=8, head_dim=4,
+// num_heads=2, and four query heads over two key/value heads for the group
+// fold).
 
 #include <cmath>
 #include <cstdio>
@@ -125,9 +125,9 @@ void RunHeadMajorCase(const AttentionParams& p, const char* name) {
 
 // The tolerance of a comparison against the fp32 host reference. A bf16 build
 // rounds the operands, the stored probability, and every product, so the fp32
-// value 1e-4 would fail on the rounding alone; 3e-2 is the bf16 bound of
-// docs/testing.md. A finite difference over bf16 output is noise, not gradient
-// information, so only the fp32 build differentiates.
+// value 1e-4 would fail on the rounding alone; 3e-2 is the bf16 bound. A finite
+// difference over bf16 output is noise, not gradient information, so only the
+// fp32 build differentiates.
 constexpr double kFamilyTolerance = nanochat::kComputeIsBf16 ? 3e-2 : 1e-4;
 
 void RunCase(const AttentionParams& p, const char* name,
@@ -198,12 +198,10 @@ void RunCase(const AttentionParams& p, const char* name,
   CheckVectorClose(FromStorage(dv.Download()), ref_dv, kFamilyTolerance,
                    (std::string(name) + " bwd dv").c_str());
 
-  // The row-dot form states the per-row dot product as `dO . O` from the
-  // forward output, so the query kernel takes one pass over its key tiles
-  // instead of two
-  // (`docs/attention.md` Part 7 section 4.1, Part 8 section 9.6). It sums the
-  // same quantity in another order, so it is compared with the reference at the
-  // tolerance of this build and not with the two-pass form.
+  // The row-dot form states the per-row dot product as `dO. O` from the forward
+  // output, so the query kernel takes one pass over its key tiles instead of
+  // two. It sums the same quantity in another order, so it is compared with the
+  // reference at the tolerance of this build and not with the two-pass form.
   setenv("NANOCHAT_ATTENTION_BWD", "rowdot", 1);
   DevBuf<ComputeType> dq_dot(q_count);
   DevBuf<ComputeType> dk_dot(kv_count);
@@ -227,7 +225,7 @@ void RunCase(const AttentionParams& p, const char* name,
   if (!differentiate) return;
   // A bf16 build stores the loss output, so a central difference of 1e-2 over
   // it measures the rounding, not the gradient. The fp32 build is the one that
-  // differentiates (docs/testing.md).
+  // differentiates.
   if (nanochat::kComputeIsBf16) return;
   auto loss_at = [&](const std::vector<float>& qv, const std::vector<float>& kv,
                      const std::vector<float>& vv) {
@@ -300,9 +298,8 @@ void Expect(bool condition, const char* what) {
   }
 }
 
-// The branch conditions of `docs/attention.md` Part 4 and Part 7 section 5. The
-// build chooses which family is live, so the check states the invariants that
-// hold in either build.
+// The branch conditions ofand Part 7 section 5. The build chooses which family
+// is live, so the check states the invariants that hold in either build.
 void RunDispatchCase() {
   AttentionParams p;
   p.batch = 1;
@@ -444,9 +441,8 @@ int main() {
   // The fused tiles at head width 128, the only width they cover. A bf16 build
   // takes the tensor-core tile and an fp32 build takes the CUDA-core tile, so
   // these cases cover whichever tile the build has against the host reference.
-  // The bf16 tolerance is the one of docs/testing.md: the operands, the stored
-  // probability, and the value product all round to bf16, while the reference
-  // stays in fp32.
+  // The bf16 tolerance is the one: the operands, the stored probability, and
+  // the value product all round to bf16, while the reference stays in fp32.
   const double fused_tol = nanochat::kComputeIsBf16 ? 3e-2 : 1e-4;
   AttentionParams wide = base;
   wide.seq = 16;
@@ -488,12 +484,12 @@ int main() {
   wide_tail.window_left = 6;
   RunForwardCase(wide_tail, "window-d128-tile-tail", fused_tol);
 
-  // The flash family of `docs/attention.md` Part 7 covers both passes. A bf16
-  // build routes these cases to the flash forward tile and the two flash
-  // backward kernels; an fp32 build keeps the `wmma` tile, the banded backward,
-  // and the dense decomposition, so every case covers whichever the build has.
-  // The bf16 build never differentiates, because a finite difference over a
-  // bf16 output measures the rounding (docs/testing.md).
+  // The flash family ofcovers both passes. A bf16 build routes these cases to
+  // the flash forward tile and the two flash backward kernels; an fp32 build
+  // keeps the `wmma` tile, the banded backward, and the dense decomposition, so
+  // every case covers whichever the build has. The bf16 build never
+  // differentiates, because a finite difference over a bf16 output measures the
+  // rounding.
   RunCase(wide, "window-d128-fwd-bwd", /*differentiate=*/false);
   RunCase(wide_full, "window-d128-near-full-bwd", /*differentiate=*/false);
   RunCase(wide_gqa, "gqa-window-d128-fwd-bwd", /*differentiate=*/false);

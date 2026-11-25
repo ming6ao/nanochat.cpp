@@ -7,10 +7,10 @@
 #include "nanochat/scheduler.h"
 #include "nanochat/tensor.h"
 
-// Combined AdamW + Muon optimizer (docs/model.md). The grouping mirrors
-// nanochat's `setup_optimizer`: AdamW owns embeddings, the unembedding, value
-// embeddings, and scalars; Muon owns the stacked matrix parameters. The state
-// lives in the optimizer, not the model.
+// Combined AdamW + Muon optimizer. The grouping mirrors nanochat's
+// `setup_optimizer`: AdamW owns embeddings, the unembedding, value embeddings,
+// and scalars; Muon owns the stacked matrix parameters. The state lives in the
+// optimizer, not the model.
 
 namespace nanochat {
 
@@ -25,10 +25,9 @@ struct OptimizerConfig {
   float adam_eps = 1e-10f;
   // Global gradient-norm clip; <= 0 disables clipping.
   float clip = 1.0f;
-  // The fraction of every group rate that a run starts from (design decision D3
-  // of docs/parity.md): the reference SFT run multiplies each group
-  // rate by `init_lr_frac = 0.8` once, before the first step, and lets the
-  // schedule take it from there.
+  // The fraction of every group rate that a run starts from (decision D3): the
+  // reference SFT run multiplies each group rate by `init_lr_frac = 0.8` once,
+  // before the first step, and lets the schedule take it from there.
   //
   // `src/optim.cc` applies it once, to every group, inside `Build`, which is
   // where the per-group rates are set: the unembedding, the embedding, the

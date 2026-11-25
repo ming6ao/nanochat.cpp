@@ -55,18 +55,17 @@
 // warpgroup share one ring, so a block of two warpgroups doubles the arithmetic
 // of one copy and, with it, the rate the copies allow.
 //
-// **One binary, four row sets, one document.** The resident section carries
-// the ceiling rows of the Phase 0 probe this file absorbed, so one build and
-// one card job replace two. The `attention-wgmma:` row names mark the H1 rows
-// of docs/attention.md Part 8, the `wgmma:` row names mark the Phase 0 rows of
-// docs/kernels.md Part 3, the `attention-flash:` row names mark the flash tile
-// of the H2 prototype, and the `attention-special:` row names mark the
-// warp-specialized block of decision H3. `--rows phase0|h1|flash|h3|all`
-// selects the set, `all` is the default, and the row names do not move with the
-// selection, so every baselines entry stays reproducible from one run. The
-// first two sets differ in pass depth, eight atoms against four, and in
-// occupancy, one warpgroup per SM against two, which is why neither divides
-// into the other.
+// **One binary, four row sets, one document.** The resident section carries the
+// ceiling rows of the Phase 0 probe this file absorbed, so one build and one
+// card job replace two. The `attention-wgmma:` row names mark the H1 rows ofthe
+// `wgmma:` row names mark the Phase 0 rows ofthe `attention-flash:` row names
+// mark the flash tile of the H2 prototype, and the `attention-special:` row
+// names mark the warp-specialized block of decision H3. `--rows
+// phase0|h1|flash|h3|all` selects the set, `all` is the default, and the row
+// names do not move with the selection, so every baselines entry stays
+// reproducible from one run. The first two sets differ in pass depth, eight
+// atoms against four, and in occupancy, one warpgroup per SM against two, which
+// is why neither divides into the other.
 //
 // **The warp-specialized rows.** Decision H3 of Part 8 section 2 splits one
 // block into two roles. A producer issues every copy and issues no product, and
@@ -185,16 +184,16 @@ using Bf16 = __nv_bfloat16;
 
 // --- The Tensor Memory Accelerator ------------------------------------------
 //
-// Decision H2b of docs/attention.md Part 8 section 2: the copies leave the
-// threads and become one instruction a stage. The map is the whole question. A
-// tiled map writes a box from global memory in the box's own dimension order,
-// so the axes of the map are the axes of the form it must land in: this file's
-// interleaved form is one permutation of the global tile, and its five axes --
-// eight elements, eight rows of one core matrix, the two halves of a sixteen
-// wide block, the key groups, and the head-width blocks -- state it exactly.
-// The shared order of a tiled copy is the map's own dimension order, so the map
-// below fills the tile `StageCopy` fills, byte for byte, and no operand form
-// changes with the copy path.
+// Decision H2b ofsection 2: the copies leave the threads and become one
+// instruction a stage. The map is the whole question. A tiled map writes a box
+// from global memory in the box's own dimension order, so the axes of the map
+// are the axes of the form it must land: this file's interleaved form is one
+// permutation of the global tile, and its five axes -- eight elements, eight
+// rows of one core matrix, the two halves of a sixteen wide block, the key
+// groups, and the head-width blocks -- state it exactly. The shared order of a
+// tiled copy is the map's own dimension order, so the map below fills the tile
+// `StageCopy` fills, byte for byte, and no operand form changes with the copy
+// path.
 
 // --- The tile ---------------------------------------------------------------
 
@@ -222,7 +221,7 @@ constexpr int KeyRegisters(int key_width) {
 }
 constexpr int KeySlots(int key_width) { return kAtomM * key_width; }
 
-//: The pass depth of the Phase 0 rows of docs/kernels.md Part 3, in atoms of
+//: The pass depth of the Phase 0 rows ofin atoms of
 //: sixteen. Eight atoms is the head width and the attention geometry; four is
 //: the 64-deep pass whose gate is stated against the per-SM share of the card
 //: peak on a one-block row. Both depths live here so that one binary reproduces
@@ -295,7 +294,7 @@ static_assert(StagedBytes(kMaxWarpgroups, kMaxQueryTiles, kStages) <=
 
 //: The shared region of the resident flash tile: one query tile a warpgroup,
 //: one key tile, and one value tile. The set is the first step towards the ring
-//: of docs/attention.md Part 8 section 3, which adds
+//: ofsection 3, which adds
 //: `stages * (kKeyBytes + kValueBytes)` beside the same query region.
 constexpr int FlashResidentBytes(int warpgroups, int key_width = kAtomN) {
   return warpgroups * kQueryBytes + KeyBytes(key_width) + KeyBytes(key_width);
@@ -2335,12 +2334,11 @@ __global__ __launch_bounds__(
 
 // --- The warp-specialized tile ----------------------------------------------
 //
-// Decision H3 of docs/attention.md Part 8 section 2: one producer warpgroup
-// issues the copies and never computes, and the consumer warpgroups issue the
-// products and never wait on a global load. The two roles hand stages over
-// through `ready` and `released` barriers, so neither waits for the other
-// beyond the tile that is actually in flight, and `setmaxnreg` moves registers
-// from the producer to the consumers.
+// Decision H3 ofsection 2: one producer warpgroup issues the copies and never
+// computes, and the consumer warpgroups issue the products and never wait on a
+// global load. The two roles hand stages over through `ready` and `released`
+// barriers, so neither waits for the other beyond the tile that is actually in
+// flight, and `setmaxnreg` moves registers from the producer to the consumers.
 //
 // `ProducerThreads` is the width of the producer's staging: 128 threads is the
 // whole warpgroup, and 32 is the single warp of the first phase of the
@@ -3359,11 +3357,10 @@ class Diagnostics {
   bool enabled_;
 };
 
-// The four row sets this one binary prints. `phase0` is the ceiling rows of
-// docs/kernels.md Part 3, `h1` is the H1 rows and the maps of docs/attention.md
-// Part 8, `flash` is the flash tile of the H2 prototype, and `h3` is the
-// warp-specialized block of decision H3. `all` runs every set, so a caller that
-// names no set loses no row.
+// The four row sets this one binary prints. `phase0` is the ceiling rows of`h1`
+// is the H1 rows and the maps of`flash` is the flash tile of the H2 prototype,
+// and `h3` is the warp-specialized block of decision H3. `all` runs every set,
+// so a caller that names no set loses no row.
 enum class RowSet { kAll, kPhase0, kH1, kFlash, kH3 };
 
 // The parsed command line.
@@ -3843,8 +3840,7 @@ int main(int argc, char** argv) {
         0.0)) {
     // A card the table does not name takes the declaration of the reference
     // entry the baselines cite, so the share of every row stays a share of a
-    // declared rate and this program holds no rate of its own
-    // (docs/precision.md).
+    // declared rate and this program holds no rate of its own.
     report.SetPeakFlops(nanochat::PeakFlopsFor(
         kReferenceDevice, nanochat::BuildPrecision::kBf16));
     note("the table names no rate for this card; %s stands in\n",
@@ -5030,10 +5026,9 @@ int main(int argc, char** argv) {
   // --- The rate -------------------------------------------------------------
   // The score product of the whole tile, from a resident tile, in four rows.
   //
-  // Eight atoms is the head width and the H1 geometry of docs/attention.md
-  // Part 8. Four atoms is the Phase 0 geometry of docs/kernels.md Part 3, whose
-  // gate reads the per-SM share of the one-block row. `--rows` selects the set,
-  // and the row names do not move with the selection.
+  // Eight atoms is the head width and the H1 geometry ofFour atoms is the Phase
+  // 0 geometry ofwhose gate reads the per-SM share of the one-block row.
+  // `--rows` selects the set, and the row names do not move with the selection.
   const int passes = 20000;
 
   // The protocol of `bench_protocol.h`: one call is one launch, `--iters` calls

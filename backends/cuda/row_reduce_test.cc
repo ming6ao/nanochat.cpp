@@ -6,7 +6,7 @@
 //
 // The reference below is the descriptor read literally, written once in double
 // so the comparison is against the seam's definition and not against a second
-// guess at the indexing. See docs/testing.md.
+// guess at the indexing.
 
 #include <cmath>
 #include <cstdio>

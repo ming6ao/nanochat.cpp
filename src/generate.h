@@ -5,12 +5,11 @@
 
 #include "nanochat/model.h"
 
-// Tool forcing in the generation loop (docs/parity.md item P1,
-// docs/post-training.md section 5.1). The batched engine in `generate.cc` is
-// tokenizer-agnostic: it never decodes text, so it cannot recognize a
-// `<|python_start|>` block on its own. The forcing seam is therefore a
-// caller-supplied hook that watches the emitted token stream and injects the
-// tool-output ids.
+// Tool forcing in the generation loop (item P1). The batched engine in
+// `generate.cc` is tokenizer-agnostic: it never decodes text, so it cannot
+// recognize a `<|python_start|>` block on its own. The forcing seam is
+// therefore a caller-supplied hook that watches the emitted token stream and
+// injects the tool-output ids.
 //
 // The reference `nanochat.engine.Engine.generate` yields one token column at a
 // time and keeps a per-row queue of forced tokens; a forced token is written

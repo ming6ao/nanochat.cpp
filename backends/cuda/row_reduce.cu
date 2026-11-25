@@ -9,7 +9,7 @@
 //                  `n_out` = rows.
 //   * QkPrep    -- a `head_dim` slice of a wider, densely packed row:
 //                  `count` = head_dim, `stride` = 1, `n_out` = rows * heads
-//                  (the packed heads make the segments consecutive).
+//  (the packed heads make the segments consecutive).
 //   * Classifier -- one row of the vocabulary slice with an offset:
 //                  `count` = vocab slice, `stride` = 1, `offset` = the slice's
 //                  first column, `n_out` = rows.
@@ -27,11 +27,11 @@
 // (RmsNorm, QkPrep) and a log-sum-exp (Classifier), so a wrong index or a wrong
 // combine is a silently wrong loss. The arrangement follows
 // backends/cpu/kernels.cc: the working type is float, and the CPU reference
-// accumulates in double, which is well inside the fp32 oracle tolerance
-// (docs/testing.md). Nothing here writes `out` except the block that owns it,
-// so the outputs are written once and never accumulated.
+// accumulates in double, which is well inside the fp32 oracle tolerance.
+// Nothing here writes `out` except the block that owns it, so the outputs are
+// written once and never accumulated.
 //
-// See docs/kernels.md ("Reductions") and spec/capability_bits.md bit 9.
+// md bit 9.
 
 #include <cstdint>
 

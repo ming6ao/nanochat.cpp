@@ -4,8 +4,7 @@
 // Backend-internal host helpers shared by every CUDA translation unit. This
 // header is deliberately *not* part of the frozen seam: it may include CUDA
 // headers, because only code under backends/cuda includes it. Code above the
-// seam (src/**, kernels.h) never sees it. See docs/build.md, dependency
-// invariants.
+// seam (src/**, kernels.h) never sees it.
 
 #include <cuda_runtime.h>
 
@@ -41,11 +40,11 @@ void ReportCudaError(cudaError_t status, const char* what);
 // ---------------------------------------------------------------------------
 //
 // `Caps::feature_mask` is filled from exactly two sources and no third one
-// (docs/model-and-device-bringup.md section 9 rule 1, `spec/capability_bits.md`
-// section 1): the caps.json-derived profile entry for the device the runtime
-// reports, and the precision facts the silicon itself reports. Both helpers
-// below are exposed so a test can compare `GetCaps()` against the two inputs it
-// claims to read instead of against a copy of the answer.
+// (section 9 rule 1, `spec/capability_bits.md` section 1): the
+// caps.json-derived profile entry for the device the runtime reports, and the
+// precision facts the silicon itself reports. Both helpers below are exposed so
+// a test can compare `GetCaps` against the two inputs it claims to read instead
+// of against a copy of the answer.
 
 // The bits `backends/cuda/caps.json` declares for `device_name`, read through
 // the derived profile entry (`nanochat/device_profile.h`) with the same
@@ -60,8 +59,8 @@ std::uint64_t DeclaredFeatureMask(const char* device_name);
 // fp32 is unconditional, because fp32 *is* this backend's compute type
 // (`nanochat/tensor.h`'s `ComputeType`): a card that could not do fp32 could
 // not run one kernel here. bf16 arithmetic needs Ampere's bf16 units (sm_80),
-// and the fp8 E4M3/E5M2 tensor core arrives with Ada (sm_89; Hopper reports
-// 9.0, docs/precision.md Part 1, section 5.3).
+// and the fp8 E4M3/E5M2 tensor core arrives with Ada (sm_89; Hopper
+// reports 9.0section 5.3).
 //
 // This answer is definitive for those four bits: `GetCaps()` drops whatever the
 // declaration says about precision and uses this instead. The runtime is the
@@ -77,15 +76,14 @@ std::uint64_t PrecisionFeatureBits(int major, int minor);
 //
 // The fused Muon update has two drivers over one device function: a cooperative
 // driver that launches a single grid and separates the sixteen phases with grid
-// barriers, and a phase driver that launches one grid per phase
-// (docs/kernels.md section 4). Three questions decide which one runs,
-// and all three are put to the driver rather than to a capability bit: whether
-// the device accepts a cooperative launch at all, how many blocks of the fused
-// kernel's resources stay resident at once (the size of the persistent grid),
-// and whether one launch of that grid was accepted. A device that answers the
-// first with "no" -- the simulator answers 0 for `cudaDevAttrCooperativeLaunch`
-// -- takes the phase loop, so neither `GetCaps()` nor `caps.json` gains a bit
-// for any of this (docs/kernels.md section 8).
+// barriers, and a phase driver that launches one grid per phase. Three
+// questions decide which one runs, and all three are put to the driver rather
+// than to a capability bit: whether the device accepts a cooperative launch at
+// all, how many blocks of the fused kernel's resources stay resident at once
+// (the size of the persistent grid), and whether one launch of that grid was
+// accepted. A device that answers the first with "no" -- the simulator answers
+// 0 for `cudaDevAttrCooperativeLaunch` -- takes the phase loop, so neither
+// `GetCaps` nor `caps.json` gains a bit for any of this.
 
 // The typed outcome of one cooperative launch. A refused launch is a value and
 // not an exit: the reason a cooperative launch is rejected is one the caller
@@ -124,8 +122,7 @@ bool CooperativeLaunchSupported(int cooperative_launch_attribute);
 
 // Asks the current device the question above. False means the fused build takes
 // the phase loop: the simulator answers 0 for that attribute, so the
-// cooperative driver is never attempted there (docs/kernels.md
-// section 8).
+// cooperative driver is never attempted there.
 bool SupportsCooperativeLaunch();
 
 // The multiprocessor count of the current device, the second factor of the
@@ -187,8 +184,8 @@ struct LaunchArguments {
 // outcome instead of aborting on a refusal:
 //
 //   const CooperativeLaunchOutcome outcome =
-//       LaunchCooperative(MuonFusedKernel, dim3(grid), dim3(256), shared, ...);
-//   if (outcome == CooperativeLaunchOutcome::kTooLarge) {
+//  LaunchCooperative(MuonFusedKernel, dim3(grid), dim3(256), shared,...);
+//  if (outcome == CooperativeLaunchOutcome::kTooLarge) {
 //     // one log line, then the phase driver
 //   }
 //

@@ -1,5 +1,4 @@
-// tests/sim_numerics_test.cc -- the reference engine's numerical invariant
-// (docs/simulator.md section 4.4).
+// tests/sim_numerics_test.cc -- the reference engine's numerical invariant.
 //
 // The simulator's reference engine changes the *capabilities* a run reports,
 // never the arithmetic. This test drives the real model through a forward and a
@@ -14,9 +13,9 @@
 // live assertions (under `--config=sim`) confirm the override is actually
 // active and that the caps describe the requested device.
 //
-// The test builds at fp32 (docs/precision.md). Under `--config=sim` it
-// additionally asserts that the override is actually active, so a run that
-// silently fell through to the host caps cannot pass.
+// The test builds at fp32. Under `--config=sim` it additionally asserts that
+// the override is actually active, so a run that silently fell through to the
+// host caps cannot pass.
 //
 // No GPU, no fixture, no torch: tier S0, a plain T0 CPU test.
 

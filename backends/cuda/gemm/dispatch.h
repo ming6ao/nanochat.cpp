@@ -2,7 +2,7 @@
 #define NANOCHAT_BACKENDS_CUDA_GEMM_DISPATCH_H_
 
 // The benchmark manifest of the GEMM rows, and the arm switch a measurement
-// names (docs/kernels.md Part 3 section 6).
+// names.
 //
 // **The list is not a routing table.** A shipped run asks the warpgroup body's
 // judge and never this list: a call of the body's class runs on the body, or it
@@ -26,10 +26,10 @@ namespace nanochat {
 namespace kernels {
 
 enum class GemmTileMode {
-  // The shipped answer: the hand warpgroup tile of `docs/kernels.md` Part 3
-  // section 4 takes every call its judge accepts, and cuBLAS takes every other
-  // call. This is also the arm the A/B measurement names, so an unset variable
-  // and `NANOCHAT_GEMM_LIB=wgmma` are one run.
+  // The shipped answer: the hand warpgroup tile ofsection 4 takes every call
+  // its judge accepts, and cuBLAS takes every other call. This is also the arm
+  // the A/B measurement names, so an unset variable and
+  // `NANOCHAT_GEMM_LIB=wgmma` are one run.
   kWgmma,
   // cuBLAS takes every call, for the other half of the same measurement.
   kCublas,

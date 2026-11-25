@@ -1,16 +1,15 @@
-// T1 GPU correctness test for the Hopper attention forward tile of
-// `docs/attention.md` Part 8: the warpgroup product over a key ring and a value
-// ring that the copy engine fills, with one producer warpgroup and two consumer
-// warpgroups.
+// T1 GPU correctness test for the Hopper attention forward tile: the warpgroup
+// product over a key ring and a value ring that the copy engine fills, with one
+// producer warpgroup and two consumer warpgroups.
 //
 // Every case is compared with `seqref::AttentionForward`, which is the same
 // host reference the family test uses: the output over all rows and the two
-// saved statistics, at the bf16 tolerance of `docs/testing.md`. The cases cover
-// the three ways the tile can be wrong without being wrong everywhere: the mask
-// of a tile that is not fully visible, the tail that is, and the layout of the
-// query. The last case runs the seam and the tile on one set of operands and
-// requires them to agree bit for bit, so a dispatch that routes to the family
-// fails here instead of passing quietly.
+// saved statistics, at the bf16 tolerance. The cases cover the three ways the
+// tile can be wrong without being wrong everywhere: the mask of a tile that is
+// not fully visible, the tail that is, and the layout of the query. The last
+// case runs the seam and the tile on one set of operands and requires them to
+// agree bit for bit, so a dispatch that routes to the family fails here instead
+// of passing quietly.
 //
 //   tools/nanochat test --gpu //backends/cuda/kernels:attention_hopper_test
 //
@@ -45,9 +44,9 @@ using nanochat::dev::Rng;
 using nanochat::dev::ToStorage;
 using nanochat::dev::seqref::AttentionForward;
 
-// The bf16 bound of docs/testing.md. The tile rounds the operands, the
-// probability, and the value product, so the fp32 tolerance of the family would
-// fail on the rounding alone.
+// The bf16 bound. The tile rounds the operands, the probability, and the value
+// product, so the fp32 tolerance of the family would fail on the rounding
+// alone.
 constexpr double kTolerance = 3e-2;
 
 // The model-stream rows `(b, t, h)` and the head-major rows `(b, h, t)` hold

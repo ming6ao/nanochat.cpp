@@ -4,18 +4,17 @@
 // The dispatch predicates of the Attention forward, in one host-only header so
 // that `attention.cu` and `attention_test.cc` answer the same question from the
 // same code. `attention.cu` owns the kernels and the branch order; this header
-// owns only the shape conditions. See `docs/attention.md` Part 4, Part 6, and
-// Part 7, section 5.
+// owns only the shape conditions.
 //
 // Three paths exist, and one of them is the baseline:
 //   1. the Hopper forward tile, the warpgroup product with both operand rings
-//      filled by the copy engine, on a card of compute capability 9.0 (Part 8);
+//  filled by the copy engine, on a card of compute capability 9.0;
 //   2. the fp32 fused tile, on a build whose matmuls have no tensor cores to
-//      lose to (Part 4);
+//  lose to;
 //   3. the cuBLAS decomposition, for every other shape, and the baseline every
 //      measurement of the tile compares against.
 //
-// The forward of the flash family (Part 7) and the bf16 `wmma` tile (Part 6)
+// The forward of the flash family and the bf16 `wmma` tile
 // left the tree when the Hopper tile was promoted: the tile replaces both on
 // the shapes either of them covered, and a shape neither takes is cheaper
 // batched. The family's **backward** stays, and `FusedAttentionFlashCovers` now
@@ -39,13 +38,13 @@ inline bool FusedAttentionFp32Covers(const AttentionParams& p) {
          p.head_dim == 128;
 }
 
-// Whether the flash family covers this shape (`docs/attention.md` Part 7,
-// section 5). It gates the family's two backward kernels, and it is the base of
-// the Hopper tile's predicate. It holds for a bf16 build on a device with
-// tensor cores: it reads the head-major query the fused `qk_prep` writes, it
-// keeps the window in the mask so a full-causal layer takes it too, and it
-// covers the two head widths the tree runs. A decode step keeps cuBLAS, because
-// `kv_len > seq` needs the cache path and a different tile split.
+// Whether the flash family covers this shape. It gates the family's two
+// backward kernels, and it is the base of the Hopper tile's predicate. It holds
+// for a bf16 build on a device with tensor cores: it reads the head-major query
+// the fused `qk_prep` writes, it keeps the window in the mask so a full-causal
+// layer takes it too, and it covers the two head widths the tree runs. A decode
+// step keeps cuBLAS, because `kv_len > seq` needs the cache path and a
+// different tile split.
 inline bool FusedAttentionFlashCovers(const AttentionParams& p,
                                       bool tensor_cores) {
   const int width = p.head_dim;
@@ -53,11 +52,11 @@ inline bool FusedAttentionFlashCovers(const AttentionParams& p,
          p.window_right == 0 && p.kv_len <= p.seq;
 }
 
-// Whether the Hopper forward tile covers this shape (`docs/attention.md` Part
-// 8, section 7). It is a strict subset of the flash predicate: the tile's key
-// width is the instruction's, so the head width is 128 and no other, and the
-// rest of the family's conditions hold unchanged. A shape it refuses keeps the
-// family, which is why this predicate can only narrow the answer.
+// Whether the Hopper forward tile covers this shape. It is a strict subset of
+// the flash predicate: the tile's key width is the instruction's, so the head
+// width is 128 and no other, and the rest of the family's conditions hold
+// unchanged. A shape it refuses keeps the family, which is why this predicate
+// can only narrow the answer.
 inline bool FusedAttentionHopperCovers(const AttentionParams& p,
                                        bool tensor_cores) {
   return FusedAttentionFlashCovers(p, tensor_cores) && p.head_dim == 128;

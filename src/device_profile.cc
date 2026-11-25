@@ -1,32 +1,31 @@
-// The device capability table for the simulator (docs/simulator.md section 7).
+// The device capability table for the simulator.
 //
 // The table is *derived*: every row comes from `backends/<name>/caps.json`, the
 // declaration that backend ships. A device bring-up therefore adds a file (a
 // `devices[]` entry in that backend's declaration) and no row here, in
-// `include/nanochat/device_profile.h`, or anywhere else
-// (docs/model-and-device-bringup.md section 6: one source; section 16 P3).
+// `include/nanochat/device_profile.h`, or anywhere else (section 6: one source;
+// section 16 P3).
 //
-// This file is the authority for every rate and every capability field. The
-// two purposes that read a rate are `PeakFlopsForDevice` (the reference MFU
-// line, from `reference_peak_flops`) and `PeakFlopsForCompute` (the project MFU
-// line, from the declared rate at a precision); both read a row here through
-// `PeakFlopsFor`, so one card has one number per purpose and per precision
-// (docs/performance-model.md section 6). `//tests:device_profile_test` enforces
-// it.
+// This file is the authority for every rate and every capability field. The two
+// purposes that read a rate are `PeakFlopsForDevice` (the reference MFU line,
+// from `reference_peak_flops`) and `PeakFlopsForCompute` (the project MFU line,
+// from the declared rate at a precision); both read a row here through
+// `PeakFlopsFor`, so one card has one number per purpose and per precision.
+// `//tests:device_profile_test` enforces it.
 //
 // Two views come out of the same parse, and `include/nanochat/device_profile.h`
 // declares both:
 //
 //   * `AllDeviceProfiles` / `FindDeviceProfile` / `CapsFromProfile`, the
 //     profile rows. A caps entry that is not an accelerator
-//     (`"is_device": false`, the reference host) declares no row: it has no
+//  (`"is_device": false`, the reference host) declares no row: it has no
 //     launch cost, no HBM rate and no tensor cores, and the MFU table has no
 //     rate for it.
 //   * `DeclaredFeatureMask`, the mechanism mask the same entry declares. It is
 //     a lookup rather than a `DeviceProfile` field because `DeviceProfile`
 //     describes a device's shape and the mask is a separate promise, and
 //     because a reference backend declares bits without contributing a row.
-//     The planner and the reference backend's `GetCaps()` are its consumers.
+//  The planner and the reference backend's `GetCaps()` are its consumers.
 //
 // The unit is deliberately a leaf: it depends only on `nanochat/tensor.h` plus
 // the two `src/` helpers that read the files (the small JSON reader and the
@@ -122,7 +121,7 @@ std::string LocateCaps(const char* backend) {
 // The mechanism mask of one `devices[]` entry's `features` array. A name this
 // build cannot spell contributes no bit; the backend's own caps test is what
 // rejects an unnameable declaration, because a backend may be built and tested
-// without `src/` (docs/build.md, dependency invariants).
+// without `src/` (dependency invariants).
 std::uint64_t FeaturesMask(const json::Value& device) {
   const json::Value* features = device.Find("features");
   if (features == nullptr || !features->is_array()) return 0;

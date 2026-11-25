@@ -2,7 +2,7 @@
 // gradient spans and the published clip scale. The buffers must be left
 // untouched, because the caller folds the scale into its own update. Tiny
 // shapes, one multi-block shape, and a multi-span shape; no backward. Compared
-// against the host reference in row_ref.h. See docs/testing.md.
+// against the host reference in row_ref.h.
 
 #include <cstdio>
 #include <memory>

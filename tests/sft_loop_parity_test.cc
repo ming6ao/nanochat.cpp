@@ -1,5 +1,4 @@
-// tests/sft_loop_parity_test.cc -- the R3 schedule gate of
-// docs/parity.md Part 1, sections 3 and 5 (phase E).
+// tests/sft_loop_parity_test.cc -- the R3 schedule gate of(phase E).
 //
 // The loop fixture records what the reference loop *computed* for one
 // eight-step run: the 0-based counter, the rate progress, the epoch, the
@@ -7,14 +6,14 @@
 // step, plus the final evaluation. This test replays that trace through the C++
 // schedule and compares every number:
 //
-//   * `Scheduler::LrMultiplierForProgress(progress)` against
+//  * `Scheduler::LrMultiplierForProgress(progress)` against
 //     `loop/<k>/lr_multiplier` -- design decision D1, the progress schedule;
-//   * `Scheduler::MuonMomentum(step)` against `loop/<k>/momentum` -- design
+//  * `Scheduler::MuonMomentum(step)` against `loop/<k>/momentum` -- design
 //     decision D2, the 1-based step and the 0-based reference counter;
 //   * the epoch counter against the row-cursor wrap rule of section 5.1;
 //   * the loss curve's shape, and the final `val/bpb/8` against the same trace:
 //     the token-byte table times the shard's valid targets must reproduce the
-//     recorded bits-per-byte at the recorded loss scale (design decision D6);
+//  recorded bits-per-byte at the recorded loss scale (design decision D6);
 //   * `chatcore/8` as the sentinel it is, because the trace does not measure
 //     ChatCORE.
 //
@@ -326,7 +325,7 @@ void Run(const std::string& loop_path, const std::string& step_path,
     }
   }
 
-  // The ChatCORE record is the sentinel of an unmeasured run (section 5.4): the
+  // The ChatCORE record is the sentinel of an unmeasured run: the
   // trace records the cadence, not a value, so a test must accept -1 rather
   // than compare it against a measurement.
   if (ScalarInt(loop, "config/chatcore_measured") != 0) {

@@ -25,7 +25,7 @@ class DataLoader;
 // optimizer. `rows` and `cols` are the trailing matrix extents for parameters
 // that Muon orthogonalizes; `rows == 0` marks a vector/scalar that AdamW owns.
 // Moment buffers belong to the optimizer, not the model. `master` is the fp32
-// master weight, which aliases `value` in the fp32 build (docs/model.md).
+// master weight, which aliases `value` in the fp32 build.
 struct ParamView {
   const char* name = "";
   ComputeType* value = nullptr;
@@ -65,7 +65,7 @@ class Model {
                                        const char* spec_name,
                                        std::string* error = nullptr);
 
-  // Deterministically initializes every weight (docs/model.md).
+  // Deterministically initializes every weight.
   virtual void InitWeights(std::uint64_t seed) = 0;
 
   const Config& config() const { return config_; }
@@ -97,19 +97,18 @@ class Model {
   virtual void ZeroGrad() = 0;
 
   // Runs the backward pass and *accumulates* into the parameter gradients
-  // without zeroing them first. `scale` multiplies the loss gradient; use
-  // `1 / micro_batches` for gradient accumulation. The pass divides by the
-  // number of valid targets, so a target of -1 is ignored
-  // (docs/post-training.md section 2.1). `Backward()` is equivalent to
-  // `ZeroGrad()` followed by `BackwardAccumulate(1.0f)`.
+  // without zeroing them first. `scale` multiplies the loss gradient; use `1 /
+  // micro_batches` for gradient accumulation. The pass divides by the number of
+  // valid targets, so a target of -1 is ignored. `Backward` is equivalent to
+  // `ZeroGrad` followed by `BackwardAccumulate(1.0f)`.
   virtual void BackwardAccumulate(float scale) = 0;
 
-  // Weighted policy-gradient backward (docs/post-training.md section 2.2).
-  // `row_weights` holds `batch * seq` entries. The pass applies
-  // `row_weights[i] * scale` to row `i` and divides by the number of valid
-  // targets. It accumulates into the parameter gradients and does not zero
-  // them. The classifier zeroes every ignored row, so a weight of 0 there means
-  // "do not train this position". Call `ZeroGrad()` first for a fresh gradient.
+  // Weighted policy-gradient backward. `row_weights` holds `batch * seq`
+  // entries. The pass applies `row_weights[i] * scale` to row `i` and divides
+  // by the number of valid targets. It accumulates into the parameter gradients
+  // and does not zero them. The classifier zeroes every ignored row, so a
+  // weight of 0 there means "do not train this position". Call `ZeroGrad` first
+  // for a fresh gradient.
   virtual void BackwardWeighted(const float* row_weights, float scale) = 0;
 
   // Forward + backward + one optimizer step. Returns the mean loss over the
@@ -117,13 +116,13 @@ class Model {
   virtual float TrainStep(const int* tokens, const int* targets, int batch,
                           int seq, Optimizer* optimizer) = 0;
 
-  // Grad mode (docs/eval.md), the analogue of `torch.set_grad_enabled()`.
-  // The default state is on. When the caller turns it off, `ForwardLoss` runs
-  // the forward-only path: it builds a smaller workspace, reuses one block's
-  // activations across layers, and does not save anything `Backward()` reads.
-  // `Backward`, `BackwardAccumulate`, and `TrainStep` then stop with an error.
-  // The defaults keep the methods additive: an implementation that does not
-  // support grad mode stays in the always-on state.
+  // Grad mode, the analogue of `torch.set_grad_enabled`. The default state is
+  // on. When the caller turns it off, `ForwardLoss` runs the forward-only path:
+  // it builds a smaller workspace, reuses one block's activations across
+  // layers, and does not save anything `Backward` reads. `Backward`,
+  // `BackwardAccumulate`, and `TrainStep` then stop with an error. The defaults
+  // keep the methods additive: an implementation that does not support grad
+  // mode stays in the always-on state.
   virtual void SetGradEnabled(bool /*enabled*/) {}
   virtual bool grad_enabled() const { return true; }
 
@@ -132,9 +131,8 @@ class Model {
 
   // Rebuilds every fp32 master weight from its compute copy (`value`). The
   // optimizer writes both, so the sync is needed only after the compute copy
-  // changes outside the optimizer: weight initialization and a checkpoint
-  // load. The default is a no-op, so a model without master weights stays
-  // valid (docs/model.md).
+  // changes outside the optimizer: weight initialization and a checkpoint load.
+  // The default is a no-op, so a model without master weights stays valid.
   virtual void SyncMaster() {}
 
   // The reverse of `SyncMaster`: rebuilds every compute copy from its fp32
@@ -147,9 +145,9 @@ class Model {
   Config config_;
 };
 
-// RAII guard for the grad-mode state (docs/eval.md). It is the analogue of
-// `torch.no_grad()`: the constructor turns grad mode off, and the destructor
-// restores the previous state. The model must outlive the guard.
+// RAII guard for the grad-mode state. It is the analogue of `torch.no_grad`:
+// the constructor turns grad mode off, and the destructor restores the previous
+// state. The model must outlive the guard.
 class NoGradGuard {
  public:
   explicit NoGradGuard(Model* model)
@@ -194,10 +192,9 @@ int Decode(Model* model, int token, KvCache* kv, const SampleParams& params);
 float EvalBpb(Model* model, DataLoader* loader, int steps);
 
 // ---------------------------------------------------------------------------
-// Evaluation compute primitives (docs/eval.md section 3). Both are
-// forward-only, host-orchestrated entry points over the training graph; they
-// never step an optimizer. They stay tokenizer-agnostic: ids in, ids and
-// logits out.
+// Evaluation compute primitives. Both are forward-only, host-orchestrated entry
+// points over the training graph; they never step an optimizer. They stay
+// tokenizer-agnostic: ids, ids and logits out.
 // ---------------------------------------------------------------------------
 
 // One sequence's optional focus request for ScoreBatch: read the logits that
@@ -279,20 +276,19 @@ void GenerateBatch(Model* model, const int* prompt, int prompt_len,
                    const GenerateParams& params,
                    std::vector<GeneratedSequence>* out);
 
-// Multi-prompt batched sampling: the whole rollout in one call
-// (docs/post-training.md Part 1, section 5 phase 5). `prompts` holds
-// `num_prompts * prompt_len` row-major prompt ids and every prompt has the same
-// length; the call samples `params.num_samples` rows per prompt, so `out` is
-// resized to `num_prompts * params.num_samples` rows in prompt-major order
-// (prompt 0's rows first, then prompt 1's, and so on). `row_stops` optionally
-// gives one terminal id per *output* row, that is `num_prompts *
-// params.num_samples` entries in the same prompt-major order; a negative entry
-// disables stopping for that row, and a null pointer reuses `params.stop_id`
-// and `params.stop_ids` for every prompt. The call issues one `GenerateBatch`
-// per prompt and returns every prompt's rows end to end, so the caller makes a
-// single call for the whole rollout. The call is forward-only; a null `model`
-// or `prompts`, a nonpositive `num_prompts` or `prompt_len`, or a nonpositive
-// `num_samples` produces an empty `out`.
+// Multi-prompt batched sampling: the whole rollout in one call (Part 1phase 5).
+// `prompts` holds `num_prompts * prompt_len` row-major prompt ids and every
+// prompt has the same length; the call samples `params.num_samples` rows per
+// prompt, so `out` is resized to `num_prompts * params.num_samples` rows in
+// prompt-major order (prompt 0's rows first, then prompt 1's, and so on).
+// `row_stops` optionally gives one terminal id per *output* row, that is
+// `num_prompts * params.num_samples` entries in the same prompt-major order; a
+// negative entry disables stopping for that row, and a null pointer reuses
+// `params.stop_id` and `params.stop_ids` for every prompt. The call issues one
+// `GenerateBatch` per prompt and returns every prompt's rows end to end, so the
+// caller makes a single call for the whole rollout. The call is forward-only; a
+// null `model` or `prompts`, a nonpositive `num_prompts` or `prompt_len`, or a
+// nonpositive `num_samples` produces an empty `out`.
 void GenerateMultiPrompt(Model* model, const int* prompts, int num_prompts,
                          int prompt_len, const GenerateParams& params,
                          const int* row_stops,

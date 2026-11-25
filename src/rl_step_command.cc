@@ -1,20 +1,17 @@
 // `rl_step` -- the file-driven reinforcement-learning step.
 //
-// It is the RL analog of the training-parity harness (docs/post-training.md
-// section 4, docs/distributed.md Part 1, section 6.4,
-// docs/post-training.md section 5.1). It reads a fixture that holds the model
-// configuration, the optimizer and schedule configuration, the initial
-// parameters, and, per step, a recorded rollout (tokens and targets with `-1`
-// at every ignored position) and the per-position advantage weights. It runs
-// the *shared* RL step
-// (`nanochat::RlStep`, the same code the C ABI and the persistent worker call),
-// and reports the loss, the global gradient norm, and the L2 norm of every
-// parameter after every step. It writes those as a result fixture and prints a
-// summary.
+// It is the RL analog of the training-parity harness. It reads a fixture that
+// holds the model configuration, the optimizer and schedule configuration, the
+// initial parameters, and, per step, a recorded rollout (tokens and targets
+// with `-1` at every ignored position) and the per-position advantage weights.
+// It runs the *shared* RL step (`nanochat::RlStep`, the same code the C ABI and
+// the persistent worker call), and reports the loss, the global gradient norm,
+// and the L2 norm of every parameter after every step. It writes those as a
+// result fixture and prints a summary.
 //
 // The step is shared, not copied: the divisor `num_valid * num_passes *
-// examples_per_rank` is computed in C++ by `RlStep` (docs/distributed.md
-// section 5.7), so this binary never computes it.
+// examples_per_rank` is computed in C++ by `RlStep`, so this binary never
+// computes it.
 //
 // The fixture wire format is the little-endian `NANOORC1` container of
 // `src/container.h`; the fixture is produced by
@@ -197,7 +194,7 @@ absl::Status LoadParameters(const std::vector<Record>& records, Model* model) {
           FloatAt(*source, static_cast<std::size_t>(i));
     }
     // The canonical persistent weight is the fp32 master; the compute copy is
-    // rebuilt from it (docs/precision.md section 5).
+    // rebuilt from it.
     nanochat::kernels::Memcpy(
         view.master, host.data(),
         static_cast<std::size_t>(view.count) * sizeof(float),

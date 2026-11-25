@@ -1,5 +1,5 @@
-// An in-process memory transport for the CPU schedule test
-// (docs/distributed.md Part 2, section 3). See memory_transport.h.
+// An in-process memory transport for the CPU schedule test. See
+// memory_transport.h.
 
 #include "backends/cuda/collective/memory_transport.h"
 

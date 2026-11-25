@@ -1,5 +1,4 @@
-// src/hw_gate.cc -- the hardware correctness gate
-// (docs/testing.md Part 1, section 4).
+// src/hw_gate.cc -- the hardware correctness gate.
 //
 // The simulator cannot prove the tensor-core arithmetic, the `cublasLt` result,
 // the operand layout, or the fused attention tile. This gate runs those cases
@@ -172,7 +171,7 @@ void CheckConversion() {
 }
 
 // One scaled GEMM case against a host triple loop. `fp32_output` selects the
-// weight-gradient output type (docs/precision.md Part 1, section 7).
+// weight-gradient output type.
 void CheckScaledGemm(const std::string& name, int m, int n, int k,
                      bool transpose_a, bool transpose_b, Fp8Format format_a,
                      Fp8Format format_b, float beta, bool fast_accum,
@@ -254,9 +253,9 @@ void CheckScaledGemm(const std::string& name, int m, int n, int k,
   params.format_b = format_b;
   params.scale_a = a_scale;
   params.scale_b = b_scale;
-  // The scaled fp8 tier is withdrawn in this revision (docs/kernels.md section
-  // 10.5 and spec/versions.md), so a call that names no arm stops. This gate
-  // checks the quantizer and the path the tier keeps, and it names that path.
+  // The scaled fp8 tier is withdrawn in this revision (section 10.5 and
+  // spec/versions.md), so a call that names no arm stops. This gate checks the
+  // quantizer and the path the tier keeps, and it names that path.
   setenv("NANOCHAT_GEMM_FP8", "cublas", 1);
   kernels::GemmScaledFp8(GemmMode::kForward, params, a_bytes, b_bytes, output);
   unsetenv("NANOCHAT_GEMM_FP8");
@@ -445,11 +444,10 @@ HardwareGateResult RunHardwareCorrectnessGate() {
   g_cases = 0;
 
   CheckConversion();
-  // The scaled fp8 GEMM needs the Ada tensor-core path (docs/precision.md Part
-  // 1
-  // section 5.3), which `Caps::supports_fp8` declares. Do not ask a device for
-  // arithmetic it does not have. The CPU reference runs every case, because it
-  // has no tensor cores to disagree with.
+  // The scaled fp8 GEMM needs the Ada tensor-core path, which
+  // `Caps::supports_fp8` declares. Do not ask a device for arithmetic it does
+  // not have. The CPU reference runs every case, because it has no tensor cores
+  // to disagree with.
   const Caps caps = kernels::GetCaps();
   int skipped = 0;
   std::string skipped_reason;

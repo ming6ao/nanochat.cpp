@@ -1,5 +1,4 @@
-// tests/cuda_sim_preload_test.cc -- the real interposition path
-// (docs/simulator.md sections 5.1, 5.2, and 12.2).
+// tests/cuda_sim_preload_test.cc -- the real interposition path.
 //
 // Unlike `//tests:cuda_sim_test` (an in-process mock unit test), this test
 // links the *real* CUDA backend -- `backends/cuda/device.cu` and
@@ -17,8 +16,7 @@
 // compute type and algorithm the device code chooses), not from a record the
 // test constructed itself.
 //
-// The fused Muon build's launch surface is driven the same way
-// (docs/kernels.md section 8). `device.cu`'s
+// The fused Muon build's launch surface is driven the same way. `device.cu`'s
 // `SupportsCooperativeLaunch`, `MultiprocessorCount`,
 // `ActiveBlocksPerMultiprocessor`, and `ResidentBlocks` are called here, so the
 // answers in the log are the ones the real backend read from the preloaded
@@ -112,7 +110,7 @@ bool HasRecord(const std::string& log, const char* name,
 
 // The canary is a *per-run* binding proof: the first record must name the
 // profile this run simulates. A canary for any other profile is the failure the
-// negative check below exercises (docs/simulator.md section 12.2, invariant 7).
+// negative check below exercises.
 bool CanaryNamesProfile(const std::string& log, const std::string& profile) {
   const std::vector<std::string> lines = Lines(log);
   if (lines.empty()) return false;
@@ -190,9 +188,9 @@ int DriveTheRealBackend(const std::string& profile_name) {
   ExpectTrue(host_c.size() == static_cast<std::size_t>(kM) * kN,
              "the device-to-host copy returned the output");
 
-  // The scaled fp8 path (docs/simulator.md Part 7, section 5). The mock
-  // records and validates the cublasLt call shape; it does not compute. Only an
-  // fp8 profile accepts the call, so the block is guarded by the capability.
+  // The scaled fp8 path. The mock records and validates the cublasLt call
+  // shape; it does not compute. Only an fp8 profile accepts the call, so the
+  // block is guarded by the capability.
   if (caps.supports_fp8) {
     constexpr int kFp8 = 16;
     const std::size_t fp8_count = static_cast<std::size_t>(kFp8) * kFp8;
@@ -204,8 +202,7 @@ int DriveTheRealBackend(const std::string& profile_name) {
         static_cast<float*>(nanochat::kernels::Alloc(sizeof(float)));
     float* scale_w =
         static_cast<float*>(nanochat::kernels::Alloc(sizeof(float)));
-    // The forward output is the compute type (docs/precision.md Part 1,
-    // section 7).
+    // The forward output is the compute type.
     nanochat::ComputeType* y = static_cast<nanochat::ComputeType*>(
         nanochat::kernels::Alloc(fp8_count * sizeof(nanochat::ComputeType)));
     const bool allocated = qx != nullptr && qw != nullptr &&
@@ -213,8 +210,7 @@ int DriveTheRealBackend(const std::string& profile_name) {
                            y != nullptr;
     ExpectTrue(allocated, "the fp8 buffers allocate");
     if (allocated) {
-      // A finite, positive scale: the mock checks the range, not the value
-      // (docs/simulator.md Part 7, section 5.2).
+      // A finite, positive scale: the mock checks the range, not the value.
       const float one = 1.0f;
       nanochat::kernels::Memcpy(scale_x, &one, sizeof(float),
                                 nanochat::CopyDir::kHostToDevice);
@@ -230,9 +226,9 @@ int DriveTheRealBackend(const std::string& profile_name) {
       scaled.scale_a = scale_x;
       scaled.scale_b = scale_w;
       // The scaled fp8 tier is withdrawn, so a call that names no arm stops on
-      // the host (docs/kernels.md Part 3 section 4, and spec/versions.md). The
-      // arm is named here, as `src/hw_gate.cc` names it, so the call reaches
-      // cublasLt and the mock records that interposition.
+      // the host (Part 3 section 4, and spec/versions.md). The arm is named
+      // here, as `src/hw_gate.cc` names it, so the call reaches cublasLt and
+      // the mock records that interposition.
       setenv("NANOCHAT_GEMM_FP8", "cublas", 1);
       nanochat::kernels::GemmScaledFp8(nanochat::GemmMode::kForward, scaled, qx,
                                        qw, y);
@@ -254,7 +250,7 @@ int DriveTheRealBackend(const std::string& profile_name) {
 
 // The fused Muon driver's launch surface, through the real backend
 // (`backends/cuda/device.cu`) and therefore through whatever `LD_PRELOAD` put
-// in front of the CUDA runtime (docs/kernels.md section 8).
+// in front of the CUDA runtime.
 //
 // The three queries are ordinary host functions, so a host-only test can ask
 // them; the launch needs a kernel symbol, which `//backends/cuda:launch_probe`
@@ -389,9 +385,9 @@ void CheckLog(const std::string& log, const std::string& profile,
                "a non-tensor-core profile records no tensor-core GEMM");
   }
 
-  // The scaled fp8 call shape (docs/simulator.md Part 7, section 5.2). The
-  // fp8 call is the cublasLt matmul whose operands are fp8; a batched fp32 GEMM
-  // also goes through cublasLt, so the operand types select it.
+  // The scaled fp8 call shape. The fp8 call is the cublasLt matmul whose
+  // operands are fp8; a batched fp32 GEMM also goes through cublasLt, so the
+  // operand types select it.
   const nanochat::DeviceProfile* entry = nanochat::FindDeviceProfile(profile);
   if (entry != nullptr && entry->supports_fp8) {
     ExpectTrue(Contains(log, "\"call\":\"cublasLtMatmul\""),
@@ -411,10 +407,10 @@ void CheckLog(const std::string& log, const std::string& profile,
     ExpectTrue(accepted, "at least one cublasLtMatmul carried an fp8 operand");
   }
 
-  // The fused Muon build's three runtime names (docs/kernels.md
-  // section 8). A fused build asks all three even when the launch it finally
-  // makes is the phase driver's, so every one of them is a record of what the
-  // real backend asked and what the mock answered.
+  // The fused Muon build's three runtime names. A fused build asks all three
+  // even when the launch it finally makes is the phase driver's, so every one
+  // of them is a record of what the real backend asked and what the mock
+  // answered.
   ExpectTrue(HasRecord(log, "cudaDeviceGetAttribute",
                        {"\"attribute\":95", "\"value\":0"}),
              "the mock answered 0 for cudaDevAttrCooperativeLaunch");

@@ -1,5 +1,4 @@
-// The benchmark manifest of the GEMM rows, and the verdict a measurement reads
-// (docs/kernels.md Part 3 section 6).
+// The benchmark manifest of the GEMM rows, and the verdict a measurement reads.
 //
 // The Muon rows are derived from `muon_shape.h`, which `muon.cu` also uses, so
 // the list and the call sites cannot drift. The Linear rows come from
@@ -28,8 +27,8 @@ namespace kernels {
 
 namespace {
 
-// One Muon group of docs/model.md section The Muon step: a stacked set of
-// `rows` by `cols` matrices, `batch` of them.
+// One Muon group of section The Muon step: a stacked set of `rows` by `cols`
+// matrices, `batch` of them.
 struct PolarGroup {
   const char* name;
   int rows;
@@ -46,15 +45,15 @@ constexpr PolarGroup kPolarGroups[] = {
 };
 
 // The token positions of one micro-batch of the throughput shape: sixteen
-// sequences of 1024, which is the batch `docs/model.md` section The cost on the
-// H100 bounds and the batch a `big` job runs. A Linear call's m is that
-// product, so it is part of the shape's key.
+// sequences of 1024, which is the batch section The cost on the H100 bounds and
+// the batch a `big` job runs. A Linear call's m is that product, so it is part
+// of the shape's key.
 constexpr int kLinearRows = 16 * 1024;
 
 // The model shape whose Linear calls the table holds: the `big` profile of
-// `python/nanochat_cpp/pipeline.py` PROFILES, which is the twenty-layer shape
-// of `docs/model.md`. The layer widths then come from `Config`, so the table
-// and the call sites cannot disagree about which layers a step issues.
+// `python/nanochat_cpp/pipeline.py` PROFILES, which is the twenty-layer shape.
+// The layer widths then come from `Config`, so the table and the call sites
+// cannot disagree about which layers a step issues.
 Config LinearModel() {
   Config config;
   config.num_layers = 20;

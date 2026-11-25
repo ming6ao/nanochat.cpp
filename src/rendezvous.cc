@@ -1,6 +1,5 @@
-// The vendor-free control plane for the gradient-sync backends
-// (docs/distributed.md Part 2, section 4). POSIX sockets only; no vendor
-// header is reachable from here.
+// The vendor-free control plane for the gradient-sync backends. POSIX sockets
+// only; no vendor header is reachable from here.
 
 #include "src/rendezvous.h"
 

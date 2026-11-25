@@ -12,7 +12,7 @@
 // orthogonalisation, Muon+ renormalisation, and NorMuon variance reduction,
 // followed by the cautious decoupled weight decay.
 //
-// See docs/testing.md and docs/model.md.
+// md.
 
 #include <algorithm>
 #include <cmath>
@@ -141,7 +141,7 @@ inline void MuonUpdate(const MuonParams& params,
       const float cb = kPolarCoeffs[it][1];
       const float cc = kPolarCoeffs[it][2];
       if (tall) {
-        // A = X^T X  (cols x cols)
+        // A = X^T X (cols x cols)
         for (int i = 0; i < cols; ++i) {
           for (int j = 0; j < cols; ++j) {
             double s = 0.0;
@@ -186,7 +186,7 @@ inline void MuonUpdate(const MuonParams& params,
         }
         for (std::size_t i = 0; i < mat; ++i) x[i] = ca * x[i] + prod[i];
       } else {
-        // A = X X^T  (rows x rows)
+        // A = X X^T (rows x rows)
         for (int i = 0; i < rows; ++i) {
           for (int j = 0; j < rows; ++j) {
             double s = 0.0;

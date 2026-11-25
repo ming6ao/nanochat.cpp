@@ -1,9 +1,9 @@
 // backends/cpu/kernels_test.cc -- the reference backend's self-check.
 //
-// CPU-only T0 test (docs/testing.md): analytic identities where the answer is
-// known, plus a central finite-difference gradient check for every family that
-// has a backward. The torch oracle parity test lives in //tests; this file
-// keeps the backend honest without a fixture.
+// CPU-only T0 test: analytic identities where the answer is known, plus a
+// central finite-difference gradient check for every family that has a
+// backward. The torch oracle parity test lives in //tests; this file keeps the
+// backend honest without a fixture.
 
 #include <algorithm>
 #include <cmath>
@@ -659,7 +659,7 @@ void TestPointwise() {
 //
 // Every op code carries one declared absolute bound per element, asserted over
 // a stated operand envelope. The gates below assert that bound and never bit
-// equality (section 4.1): a device `expf` and a host `std::exp` are both
+// equality: a device `expf` and a host `std::exp` are both
 // correct and disagree in the last place, so only an absolute bound states what
 // a downstream sum actually receives. The reference is evaluated in double from
 // the *stored* operands, so the bound covers the implementation and not the
@@ -926,9 +926,9 @@ void TestPointwiseAffine() {
                    1.0f);
   }
 
-  // `beta` may live on the device and it is one value, not an array
-  // (docs/kernels.md), which is how the classifier's `z - max` stays
-  // off the host: the row maximum is one scalar and the call is per row.
+  // `beta` may live on the device and it is one value, not an array, which is
+  // how the classifier's `z - max` stays off the host: the row maximum is one
+  // scalar and the call is per row.
   const int n = 4;
   std::vector<float> values(n);
   for (int i = 0; i < n; ++i) values[i] = 8.0f * rng.Next();
@@ -1331,12 +1331,11 @@ void TestSpanReduce() {
   CheckClose(out, 7.0, 1e-6, "spanreduce empty accumulate");
 }
 
-// The third `RowReduce` call site (docs/model-and-device-bringup.md
-// section 7.2: one reduction must serve three call sites): the `Classifier`
-// composition reduces the first `vocab_size` columns of a
-// `padded_vocab_size`-wide row to a max-stable log-sum-exp. This is the offset
-// case of record D-006, and it has its own evidence here before `src/` depends
-// on it.
+// The third `RowReduce` call site (section 7.2: one reduction must serve three
+// call sites): the `Classifier` composition reduces the first `vocab_size`
+// columns of a `padded_vocab_size`-wide row to a max-stable log-sum-exp. This
+// is the offset case of record D-006, and it has its own evidence here before
+// `src/` depends on it.
 void TestRowReduceClassifierOffset() {
   const int rows = 3;
   const int vocab = 4;
@@ -1425,7 +1424,7 @@ void TestRowReduceClassifierOffset() {
 //   the
 //     backward. `RowReduce` carries one operand and no dot combine op, so the
 //     composition spends the polarization identity
-//     `sum x*dy = (sum (x+dy)^2 - sum (x-dy)^2) / 4` on it: two `kSumSq`
+//  `sum x*dy = (sum (x+dy)^2 - sum (x-dy)^2) / 4` on it: two `kSumSq`
 //     reductions and two pointwise adds for one reduction the descriptor cannot
 //     express. That is a missing field wearing a disguise, and it is reported
 //     to the contract owner rather than patched into
@@ -1558,8 +1557,7 @@ void TestRmsNormComposition() {
   p.dim = dim;
   p.eps = nanochat::kDefaultRmsNormEps;
 
-  // The fp32 parity bound of docs/testing.md, used here for the
-  // fused-versus-composed comparison.
+  // The fp32 parity bound, used here for the fused-versus-composed comparison.
   constexpr double kTol = 1e-5;
 
   std::vector<ComputeType> fused_out(n), composed_out(n);
@@ -1622,10 +1620,10 @@ void TestClassifier() {
   CheckFiniteDifference(logits0, dl, loss_at, 5e-3, "classifier backward");
 }
 
-// Weighted, masked classifier backward (docs/post-training.md section 2.2).
-// The loss is `sum_r row_scale[r] * loss_r`; ignored rows keep a zero weight
-// and the padded tail is still zeroed. The finite difference proves the per-row
-// multiplier sits after the softcap chain rule.
+// Weighted, masked classifier backward. The loss is `sum_r row_scale[r] *
+// loss_r`; ignored rows keep a zero weight and the padded tail is still zeroed.
+// The finite difference proves the per-row multiplier sits after the softcap
+// chain rule.
 void TestClassifierRowScale() {
   ClassifierParams p;
   p.rows = 3;
@@ -1669,12 +1667,12 @@ void TestClassifierRowScale() {
                         "classifier row_scale backward");
 }
 
-// The fused classifier's statistics hand-off and its folded loss normalization
-// (docs/kernels.md Part 4 section 2). Neither may move a value: the hand-off
-// path agrees with the rebuild path, and the fold agrees with a scale pass over
-// the result. The tolerance is not zero because this backend accumulates the
-// sum in double and the hand-off stores it as a float, which is the one place
-// the two paths differ (the note on the stored pair in `ClassifierForward`).
+// The fused classifier's statistics hand-off and its folded loss normalization.
+// Neither may move a value: the hand-off path agrees with the rebuild path, and
+// the fold agrees with a scale pass over the result. The tolerance is not zero
+// because this backend accumulates the sum in double and the hand-off stores it
+// as a float, which is the one place the two paths differ (the note on the
+// stored pair in `ClassifierForward`).
 void TestClassifierStatsHandoff() {
   ClassifierParams p;
   p.rows = 4;
@@ -1906,9 +1904,9 @@ int main() {
   // The families below compare a stored value against an exact real value, or
   // perturb an input by 1e-2 and compare finite differences. A bf16 store has
   // about three decimal digits, so those checks belong to the fp32 build: the
-  // fp32 build stays the correctness gate (docs/precision.md section 8). The
-  // bf16 build still reaches every entry point below through the checks that
-  // survive rounding, and the bf16 numeric trace covers the gradients.
+  // fp32 build stays the correctness gate. The bf16 build still reaches every
+  // entry point below through the checks that survive rounding, and the bf16
+  // numeric trace covers the gradients.
   if constexpr (!nanochat::kComputeIsBf16) {
     TestRmsNorm();
     TestQkPrep();
@@ -1918,8 +1916,7 @@ int main() {
     TestPointwise();
     // The declared per-code bounds are absolute values at the granularity of
     // the fp32 build (spec/pointwise_ops.md section 4), and a bf16 store adds
-    // about three decimal digits of its own, so this gate is the fp32 one
-    // (docs/precision.md section 8).
+    // about three decimal digits of its own, so this gate is the fp32 one.
     TestPointwiseExpBound();
     TestPointwiseRsqrtBound();
     TestPointwiseLogBound();

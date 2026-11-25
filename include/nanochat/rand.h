@@ -6,8 +6,7 @@
 
 // Deterministic host random number generator (xoshiro256** seeded with
 // splitmix64). Every stochastic path in the stack draws from an explicit Rand
-// so runs are reproducible under a fixed seed (docs/testing.md). Vendor-free
-// and header-only.
+// so runs are reproducible under a fixed seed. Vendor-free and header-only.
 
 namespace nanochat {
 

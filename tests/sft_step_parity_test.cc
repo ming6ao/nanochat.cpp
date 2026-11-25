@@ -1,5 +1,4 @@
-// tests/sft_step_parity_test.cc -- the R2 arithmetic parity gate of
-// docs/parity.md Part 1, sections 3 and 7 (phase D).
+// tests/sft_step_parity_test.cc -- the R2 arithmetic parity gate of(phase D).
 //
 // Reads `tests/data/sft_step_fixture.bin` (the reference trajectory) and stages
 // the initial parameters and the initial optimizer moments from
@@ -9,11 +8,11 @@
 // D1, and `Optimizer::Step` for the eight recorded steps. After every step it
 // compares, against the reference:
 //
-//   * the mean loss over the accumulation (`step/<k>/loss`),
-//   * the global gradient norm (`step/<k>/grad_norm`),
-//   * the rate multiplier the optimizer applies (`step/<k>/lr`),
-//   * the Muon momentum (`step/<k>/momentum`), and
-//   * the L2 norm of every parameter (`step/<k>/param_l2`),
+//  * the mean loss over the accumulation (`step/<k>/loss`),
+//  * the global gradient norm (`step/<k>/grad_norm`),
+//  * the rate multiplier the optimizer applies (`step/<k>/lr`),
+//  * the Muon momentum (`step/<k>/momentum`), and
+//  * the L2 norm of every parameter (`step/<k>/param_l2`),
 //
 // and finally every parameter tensor (`step/8/param/<name>`).
 //
@@ -241,7 +240,7 @@ SchedulerConfig SchedulerFromFixture(const Fixture& fixture, int steps) {
 }
 
 // Stages every parameter of the base checkpoint into the model's fp32 master
-// weights, then rebuilds the compute copies (docs/precision.md section 5).
+// weights, then rebuilds the compute copies.
 void StageParameters(const Checkpoint& checkpoint, Model* model) {
   int staged = 0;
   for (const ParamView& view : model->params()) {

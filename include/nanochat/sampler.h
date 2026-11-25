@@ -5,8 +5,8 @@
 
 #include "nanochat/rand.h"
 
-// Token sampling for the decode graph (docs/model.md). Sampling runs on the
-// host over fp32 logits; the device only produces logits. Vendor-free.
+// Token sampling for the decode graph. Sampling runs on the host over fp32
+// logits; the device only produces logits. Vendor-free.
 
 namespace nanochat {
 

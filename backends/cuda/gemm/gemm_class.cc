@@ -1,5 +1,4 @@
-// The performance class of a GEMM call (gemm_class.h, docs/kernels.md Part 3
-// section 6).
+// The performance class of a GEMM call (gemm_class.hsection 6).
 //
 // Every rule here is arithmetic over the call's own extents and three rates a
 // caller supplies, so this translation unit holds no device, no driver, and no
@@ -66,7 +65,7 @@ long long MinRowsFor(double n, double k, double output_bytes,
   if (!(min_intensity > 0.0)) return 0;
   if (IntensityLimit(n, k, output_bytes) < min_intensity) return 0;
   // 2mnk >= t*(2k(m+n) + s*m*n)
-  //   m*(2nk - 2kt - snt) >= 2ktn
+  //  m*(2nk - 2kt - snt) >= 2ktn
   const double denominator =
       2.0 * n * k - 2.0 * k * min_intensity - output_bytes * n * min_intensity;
   if (!(denominator > 0.0)) return 0;
@@ -242,9 +241,7 @@ std::string GemmClassMessage(const char* row_name, const ResolvedGemm& gemm,
       out += "  the call is supported.";
       break;
   }
-  out +=
-      "\n  the rule is backends/cuda/gemm/gemm_class.h, and "
-      "docs/kernels.md Part 3 section 4 states it.\n";
+  out += "\n  the rule is backends/cuda/gemm/gemm_class.h.\n";
   return out;
 }
 

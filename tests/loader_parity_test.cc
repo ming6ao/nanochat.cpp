@@ -1,5 +1,4 @@
-// tests/loader_parity_test.cc -- the document-mode loader parity gate
-// (docs/data.md Part 1).
+// tests/loader_parity_test.cc -- the document-mode loader parity gate.
 //
 // Reads the committed fixture that `tools/dump_fixtures.py loader`
 // produced from the reference `tokenizing_distributed_data_loader_bos_bestfit`

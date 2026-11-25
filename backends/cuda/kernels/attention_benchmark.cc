@@ -1,12 +1,11 @@
-// The rate report of the attention family (docs/attention.md), on the one
-// architecture that carries a fused forward tile.
+// The rate report of the attention family, on the one architecture that carries
+// a fused forward tile.
 //
 // **One binary, two arms, one build.** The forward is measured on the Hopper
-// tile (`docs/attention.md` Part 8) and on the batched cuBLAS decomposition,
-// which is the baseline and the fallback. `--paths` names them, `--shapes`
-// names the workloads, and one run states one document. The backward is
-// measured once, because the family of Part 7 is the shipped backward and the
-// tile has no backward of its own.
+// tile and on the batched cuBLAS decomposition, which is the baseline and the
+// fallback. `--paths` names them, `--shapes` names the workloads, and one run
+// states one document. The backward is measured once, because the family of
+// Part 7 is the shipped backward and the tile has no backward of its own.
 //
 // **The build.** The tile states `archs = ["sm_90a"]` on its own target and
 // compiles only in a bf16 or fp8 build, so this target states the same
@@ -21,7 +20,7 @@
 // leaves visible, so `work_ratio` states the dense pairs over the necessary
 // ones and a tile that recomputes shows it.
 //
-// See backends/cuda/kernels/README.md and docs/performance.md.
+// See backends/cuda/kernels/README.md and.
 
 #include <cstdio>
 #include <cstdlib>
@@ -259,8 +258,7 @@ void MeasureForward(BenchReport* report, Harness* harness,
 // One backward call, as one row. The family of Part 7 is the shipped backward,
 // so one arm states it. `twin` adds the row-dot form of the same call, which
 // reads the per-row dot product from the forward output instead of recomputing
-// it (`docs/attention.md` Part 7 section 4.1), so one run times both forms on
-// one clock over one set of operands.
+// it, so one run times both forms on one clock over one set of operands.
 void MeasureBackward(BenchReport* report, Harness* harness,
                      const AttentionParams& p, const Operands& operands,
                      const char* label, bool twin) {

@@ -1,5 +1,5 @@
 // tests/cuda_device_prop_abi_test.cc -- the fabricated `cudaDeviceProp` must
-// sit at the vendor field offsets (docs/simulator.md section 5.1).
+// sit at the vendor field offsets.
 //
 // The interposer writes a `cudaDevicePropPrefix` into the caller's real
 // `cudaDeviceProp` and leaves the tail untouched. If the prefix's layout drifts

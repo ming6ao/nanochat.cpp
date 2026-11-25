@@ -1,4 +1,4 @@
-// The API interposer (docs/simulator.md section 5).
+// The API interposer.
 //
 // A shared library that exports the CUDA runtime, the cuBLAS entry points, and
 // the fat-binary hooks. `//tests:cuda_sim_preload_test` preloads it with
@@ -10,8 +10,8 @@
 // The interposer does not compute. Each call is recorded as one JSON object
 // holding the call name, the numeric arguments, the verdict, and the profile.
 // Pointer *values* are never written: the test asserts named invariants over
-// the log (docs/simulator.md section 12.2), not byte equality with a committed
-// file, and a log without addresses stays comparable across runs.
+// the log, not byte equality with a committed file, and a log without addresses
+// stays comparable across runs.
 //
 // Two contracts are load-bearing, because the callers rely on them:
 //   * `cublasCreate_v2` writes a non-null handle. `gemm.cu` creates the handle
@@ -183,8 +183,7 @@ std::size_t MaxSharedPerBlock() {
 // The simulated residency: one block of any kernel per multiprocessor, and one
 // multiprocessor. Both numbers live here so the occupancy query, the
 // multiprocessor count, and the capacity a cooperative grid is measured against
-// cannot disagree (docs/kernels.md section 8: the mock answers 1
-// active block per SM).
+// cannot disagree (section 8: the mock answers 1 active block per SM).
 constexpr int kSimulatedMultiprocessors = 1;
 constexpr int kSimulatedActiveBlocksPerMultiprocessor = 1;
 
@@ -495,13 +494,13 @@ cudaError_t cudaFuncSetAttribute(const void* func, int attribute, int value) {
 // ---------------------------------------------------------------------------
 //
 // A fused build asks all three even when the launch it finally makes is the
-// phase driver's, so `check_symbols.py` fails a mock that does not export them
-// (docs/kernels.md section 8). The answers are the design's: 0 for
-// `cudaDevAttrCooperativeLaunch`, which is what makes a simulated run take the
-// phase loop, and 1 block per multiprocessor -- so nothing sizes a persistent
-// grid off the mock, and no grid barrier is ever asked for. Each call is
-// recorded like every other mocked entry point, because the answer the mock
-// gave is part of what the API log has to show.
+// phase driver's, so `check_symbols.py` fails a mock that does not export them.
+// The answers are the design's: 0 for `cudaDevAttrCooperativeLaunch`, which is
+// what makes a simulated run take the phase loop, and 1 block per
+// multiprocessor -- so nothing sizes a persistent grid off the mock, and no
+// grid barrier is ever asked. Each call is recorded like every other mocked
+// entry point, because the answer the mock gave is part of what the API log has
+// to show.
 
 cudaError_t cudaDeviceGetAttribute(int* value, cudaDeviceAttrAbi attribute,
                                    int device) {
@@ -712,7 +711,7 @@ void __cudaRegisterFunction(void** handle, const void* host_function,
   (void)grid_dim;
   (void)warp_size;
   // The name is kept, the host address is not: a log without addresses stays
-  // comparable across runs (docs/simulator.md section 12.2).
+  // comparable across runs.
   Record("__cudaRegisterFunction",
          "\"name\":\"" + JsonEscape(device_name != nullptr ? device_name : "") +
              "\",\"thread_limit\":" + std::to_string(thread_limit) +
@@ -899,9 +898,9 @@ cublasStatus_t cublasSgemm_v2(cublasHandle_t handle, cublasOperation_t transa,
 // The shared body of the two extended-GEMM entry points. The CUDA API defines
 // `cublasGemmEx` as the strided-batched call restricted to one batch and zero
 // stride, and `gemm.cu` reaches it for a single-batch GEMM whose operands are
-// not all fp32 (the bf16 mixed path, docs/precision.md). Both entry points
-// therefore run the same rules and record the same shape; only the recorded
-// name and the batch count differ.
+// not all fp32 (the bf16 mixed path). Both entry points therefore run the same
+// rules and record the same shape; only the recorded name and the batch count
+// differ.
 static cublasStatus_t GemmExCommon(
     const char* call, cublasHandle_t handle, cublasOperation_t transa,
     cublasOperation_t transb, int m, int n, int k, int lda, int ldb, int ldc,
@@ -925,10 +924,9 @@ static cublasStatus_t GemmExCommon(
   const bool legacy = tensor_op_algo || algo != kCublasGemmDefault;
   // The legacy-enum rule: `CUBLAS_GEMM_DEFAULT_TENSOR_OP` and
   // `cublasGemmAlgo_t` are deprecated since CUDA 11.0, and a GEMM on a
-  // tensor-core device must accumulate in fp32 (docs/simulator.md section
-  // 5.3). On a tensor-core profile the only accepted accumulation is
-  // `CUBLAS_COMPUTE_32F`; `CUBLAS_COMPUTE_16F` is the pre-tensor-core compute
-  // type and must not appear here.
+  // tensor-core device must accumulate in fp32. On a tensor-core profile the
+  // only accepted accumulation is `CUBLAS_COMPUTE_32F`; `CUBLAS_COMPUTE_16F` is
+  // the pre-tensor-core compute type and must not appear here.
   bool ok = true;
   std::string verdict = "ok";
   if (tensor_cores && compute_type != kCublasCompute32F) {
@@ -1006,7 +1004,7 @@ cublasStatus_t cublasGemmEx(cublasHandle_t handle, cublasOperation_t transa,
 }
 
 // ---------------------------------------------------------------------------
-// cublasLt (docs/simulator.md Part 7, section 5)
+// cublasLt
 // ---------------------------------------------------------------------------
 
 namespace {

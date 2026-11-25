@@ -1,5 +1,4 @@
-// tests/numerics_trace_test.cc -- the staged numeric-trace replay gate of
-// docs/testing.md.
+// tests/numerics_trace_test.cc -- the staged numeric-trace replay gate.
 //
 // The test computes the whole trace (training, evaluation, greedy generation,
 // the SFT arithmetic, and the RL arithmetic) in process and compares it against
@@ -8,10 +7,10 @@
 //   * the fixture holds the exact class only -- configuration, inputs, token
 //     ids, masks, greedy identifiers, argmax, and valid-target counts -- so the
 //     comparison is byte for byte on every backend and every precision;
-//   * the fixture carries one section per precision (`fp32/`, `bf16/`, `fp8/`),
+//  * the fixture carries one section per precision (`fp32/`, `bf16/`, `fp8/`),
 //     and this build compares the section that names its own precision;
-//   * the floating-point contract is the per-stage parity tests of
-//     docs/testing.md, not this one. This gate never applies a tolerance.
+//   * the floating-point contract is the per-stage parity tests, not this one.
+//     This gate never applies a tolerance.
 //
 // This source builds as `//tests:numerics_trace_test`, and the simulator leg
 // runs that target under `--config=sim`. Its device leg is retired: the
@@ -76,9 +75,8 @@ std::string LocateFile(int argc, char** argv, int index, const char* relative) {
                            "; pass it as argument " + std::to_string(index));
 }
 
-// The tie rule of docs/testing.md Part 2, section 6.4: one unit of
-// roundoff must not be able to flip a greedy identifier, so every recorded
-// logit margin must clear a threshold.
+// The tie rule: one unit of roundoff must not be able to flip a greedy
+// identifier, so every recorded logit margin must clear a threshold.
 //
 // The margin is a diagnostic, not a fixture record. The rule guards the fp32
 // leg. A bf16 or fp8 build resolves the logits at 8 mantissa bits, so the top

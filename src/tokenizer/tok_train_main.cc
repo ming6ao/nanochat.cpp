@@ -1,7 +1,6 @@
-// `tok_train_main` -- the native byte pair encoding trainer CLI
-// (docs/data.md section 9). It reads documents from a text file (one per
-// line) or from a parquet dataset, trains the base vocabulary, and writes an
-// `NCTOKEN1` artifact.
+// `tok_train_main` -- the native byte pair encoding trainer CLI. It reads
+// documents from a text file (one per line) or from a parquet dataset, trains
+// the base vocabulary, and writes an `NCTOKEN1` artifact.
 //
 //   tools/nanochat run t0-cpu -- <tok_train_main> --text corpus.txt
 //       --vocab-size 512 --out tokenizer.nctoken
@@ -29,7 +28,7 @@
 namespace {
 
 // The nine special tokens, in id order. The ids start at the base vocabulary
-// size (docs/data.md section 2.4).
+// size.
 const char* const kSpecialTokens[] = {
     "<|bos|>",           "<|user_start|>",
     "<|user_end|>",      "<|assistant_start|>",

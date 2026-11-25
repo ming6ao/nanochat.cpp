@@ -2,7 +2,7 @@
 #define NANOCHAT_BACKENDS_CUDA_KERNELS_HOPPER_OPS_CUH_
 
 // The five Hopper mechanisms a warp-specialized tile needs, behind one
-// interface (docs/kernels.md section 4 and docs/attention.md Part 8).
+// interface.
 //
 // The five are the warpgroup matrix multiply-accumulate, the Tensor Memory
 // Accelerator in both directions, the `mbarrier` handoff, the register budget
@@ -14,9 +14,9 @@
 // the two offsets the orientation implies, and the instruction's last two
 // immediates state the orientation itself. A body that states one without the
 // other reads the wrong bytes and returns a wrong answer, which is what the
-// first card run of the two mn-major forms did (docs/kernels.md Part 3 section
-// 4, risk 1). So `ScoreAtom` takes the two orientations as template parameters
-// and passes them to the instruction, and the emulation reads them from there.
+// first card run of the two mn-major forms did (Part 3 section 4, risk 1). So
+// `ScoreAtom` takes the two orientations as template parameters and passes them
+// to the instruction, and the emulation reads them from there.
 //
 // **Three arms, one interface.** A `.cu` source reaches this header from two
 // builds, and the arm decides what a call becomes.
@@ -44,7 +44,7 @@
 // **What the emulation does not check.** It completes every asynchronous step
 // at the point of issue, so a missing fence, a missing wait, and a missing
 // transaction count are invisible here. The parking rule against that is a card
-// run, and `docs/simulator.md` section 9.4 states it.
+// run, andstates it.
 
 #include <cstddef>
 #include <cstdint>
@@ -73,7 +73,7 @@ enum class OperandLayout {
 //: k-contiguous source fills it and the instruction reads an atom's two halves
 //: one leading offset apart. An mn-major panel keeps the output axis
 //: contiguous, which is the form a source whose columns are the k axis fills
-//: (docs/kernels.md Part 3 section 4). The two differ in the descriptor's two
+//: The two differ in the descriptor's two
 //: offsets and in nothing else.
 enum class Major {
   //: The contraction axis is contiguous. The instruction's own form.
@@ -85,9 +85,9 @@ enum class Major {
 // --- The two lane maps, which both arms state ------------------------------
 //
 // The instruction is warpgroup wide, so an accumulator slot names a (row,
-// column) by the lane that holds it and the register index. `docs/attention.md`
-// Part 8 section 5 publishes both maps and the probe measured them one element
-// at a time; the emulation reads them from here and not from a copy.
+// column) by the lane that holds it and the register index.section 5 publishes
+// both maps and the probe measured them one element at a time; the emulation
+// reads them from here and not from a copy.
 
 //: The row of one accumulator slot of `m64nNk16`.
 constexpr int SlotRow(int lane, int index) {
@@ -161,8 +161,8 @@ __device__ __forceinline__ MatrixDescriptor MakeMatrixDescriptor(
 __device__ __forceinline__ void DeclareSharedOperand(const void* /*base*/,
                                                      std::size_t /*bytes*/) {}
 
-//: The score product: `d(row, key) += sum over the head width of Q(row, .) *
-//: K(key, .)`, one sixteen-deep atom of it. One template holds both key widths,
+//: The score product: `d(row, key) += sum over the head width of Q(row,.) *
+//: K(key,.)`, one sixteen-deep atom of it. One template holds both key widths,
 //: because the accumulator count is the key width: sixty-four slots a thread at
 //: a hundred and twenty-eight keys and thirty-two at sixty-four. The four flags
 //: after the operands are the ones `dev/kernels/wgmma_bench.cu` measured and
@@ -314,7 +314,7 @@ __device__ __forceinline__ void ScoreAtom(MatrixDescriptor query,
 }
 
 //: The value product with the probability tile in registers: `d(row, dim) +=
-//: sum over the keys of P(row, .) * V(., dim)`, one sixteen-key atom of it.
+//: sum over the keys of P(row,.) * V(., dim)`, one sixteen-key atom of it.
 __device__ __forceinline__ void ValueAtom(const std::uint32_t (&a)[4],
                                           MatrixDescriptor value, float* d) {
   asm volatile(

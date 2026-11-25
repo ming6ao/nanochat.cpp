@@ -1,4 +1,4 @@
-// The subcommand table and the one dispatch path (docs/build.md).
+// The subcommand table and the one dispatch path.
 
 #include "src/command.h"
 

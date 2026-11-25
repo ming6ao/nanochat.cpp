@@ -1,5 +1,4 @@
-// The gate of the pointwise class (pointwise_class.h, docs/kernels.md Part 4
-// section 1).
+// The gate of the pointwise class (pointwise_class.hsection 1).
 //
 // The rule is arithmetic over a pass's count and two rates, so it is checkable
 // with no card. The budget below is the H100 entry of

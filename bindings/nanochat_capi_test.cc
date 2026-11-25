@@ -1,13 +1,12 @@
-// The C application binary interface test (docs/python.md section 11,
-// phase 1). It calls every function in `nanochat/capi.h` and checks the
-// contract: the sandbox rule, the one owned handle per create, the flat struct
-// copies, the thread-local error, and the round trip of the tokenizer, the
-// loader, the optimizer, the model, and the two inference entry points.
+// The C application binary interface test (section 11, phase 1). It calls every
+// function in `nanochat/capi.h` and checks the contract: the sandbox rule, the
+// one owned handle per create, the flat struct copies, the thread-local error,
+// and the round trip of the tokenizer, the loader, the optimizer, the model,
+// and the two inference entry points.
 //
 // The static assertions below compare each flat C mirror struct to the C++
 // struct in `nanochat/model.h` that it copies. A type change in the C++ struct
-// stops this test at compile time, so an ABI drift cannot pass silently
-// (docs/python.md section 13).
+// stops this test at compile time, so an ABI drift cannot pass silently.
 
 #include <cmath>
 #include <cstdint>
@@ -35,13 +34,12 @@ namespace {
 
 // The assertions below compare each flat C mirror struct to the C++ struct in
 // `nanochat/model.h` that it copies. A type change in the C++ struct stops this
-// test at compile time, so an ABI drift cannot pass silently (docs/python.md
-// section 13). A scalar is a size equality; a C mirror that carries a wider
-// type than its C++ field -- the `bool`-to-`int` widening of
-// `value_embedding`, and the `uint32_t`-to-`int64_t` of `world_size` -- is a
-// size floor; and a pointer is a `decltype` equality. The C enums spell the
-// stored values out, so a renumbered enumerator would change the container
-// format in silence (docs/checkpoint-format.md sections 5.3 and 9).
+// test at compile time, so an ABI drift cannot pass silently. A scalar is a
+// size equality; a C mirror that carries a wider type than its C++ field -- the
+// `bool`-to-`int` widening of `value_embedding`, and the
+// `uint32_t`-to-`int64_t` of `world_size` -- is a size floor; and a pointer is
+// a `decltype` equality. The C enums spell the stored values out, so a
+// renumbered enumerator would change the container format in silence.
 //
 // The block is generated from include/nanochat/capi.h by
 // `tools/gen_capi_mirrors.py --write` (spec/api-surface.md R11b), so the rows
@@ -207,8 +205,8 @@ void ClearSandboxEnv() {
   unsetenv("NANOCHAT_SANDBOX_BACKEND");
 }
 
-// The sandbox rule of docs/python.md section 3.1: the sentinel, or the `none`
-// backend record for a host with no launcher.
+// The sandbox rule: the sentinel, or the `none` backend record for a host with
+// no launcher.
 void CheckSandboxRule() {
   ClearSandboxEnv();
   Check("sandbox: rejects an unsandboxed process",
@@ -297,9 +295,8 @@ void CheckInitPrecisionGate() {
         expected.find("(" + precision_name + ")") != std::string::npos);
 }
 
-// The device enumeration of docs/distributed.md Part 3, section 5.1. The
-// reference backend reports one CPU device, and `nanochat_device_at` rejects an
-// out-of-range ordinal.
+// The device enumeration ofThe reference backend reports one CPU device, and
+// `nanochat_device_at` rejects an out-of-range ordinal.
 void CheckDeviceEnumeration() {
   const int count = nanochat_device_count();
   Check("device: the count is positive", count >= 1);
@@ -341,10 +338,10 @@ nanochat_config TinyConfig() {
   return config;
 }
 
-// The plan inputs of docs/python.md section 4.1. The expected counts below
-// are hand-derived from the reference `GPT.num_scaling_params` grouping for
-// `TinyConfig`: query/key/value/proj and MLP per layer, the value gate on the
-// odd layer, `lm_head`, the token and value embeddings, and the scalars.
+// The plan inputs ofThe expected counts below are hand-derived from the
+// reference `GPT.num_scaling_params` grouping for `TinyConfig`:
+// query/key/value/proj and MLP per layer, the value gate on the odd layer,
+// `lm_head`, the token and value embeddings, and the scalars.
 void CheckParams() {
   const nanochat_config config = TinyConfig();
   nanochat_params counts;
@@ -385,8 +382,7 @@ std::vector<int> MakeTargets(int batch, int seq, int vocab) {
 }
 
 // Reads one parameter gradient into a float vector. A parameter gradient is
-// fp32 in every build, whatever the build compute type is
-// (docs/precision.md section 5).
+// fp32 in every build, whatever the build compute type is.
 std::vector<float> ReadGradient(nanochat_model* model, int index) {
   nanochat_param param;
   std::memset(&param, 0, sizeof(param));
@@ -557,8 +553,7 @@ nanochat_model* CheckModel() {
   nanochat_zero_grad(model);
 
   // The named optimizer preset and the runtime metrics. The preset returns the
-  // same fields as `TrackThreeBaseline` (docs/distributed.md Part 3,
-  // section 20.4).
+  // same fields as `TrackThreeBaseline`.
   nanochat_optim_config preset;
   std::memset(&preset, 0, sizeof(preset));
   Check("preset: track3 returns ok",
@@ -595,8 +590,7 @@ nanochat_model* CheckModel() {
       Check("runtime: the step advances", nanochat_runtime_step(runtime) == 1);
 
       // `nanochat_runtime_load_weights` reads the parameter records only, so
-      // the parameters arrive and the step stays at zero
-      // (docs/checkpoint-format.md section 9.1).
+      // the parameters arrive and the step stays at zero.
       const std::string params_path = TempPath("capi_runtime_params.ckpt");
       nanochat_runtime_save(runtime, params_path.c_str());
       nanochat_runtime* warmed = nanochat_runtime_create(
@@ -686,11 +680,10 @@ nanochat_model* CheckModel() {
   return model;
 }
 
-// The harness `NCHKPT01` container loads through `nanochat_load`
-// (docs/model.md). A writer model saves the name-keyed container; a reader
-// model with a different seed loads it and must match a fresh model that uses
-// the writer's seed. The config turns the value embeddings off, so the test
-// also covers the Track 3 shape (docs/distributed.md section 8).
+// The harness `NCHKPT01` container loads through `nanochat_load`. A writer
+// model saves the name-keyed container; a reader model with a different seed
+// loads it and must match a fresh model that uses the writer's seed. The config
+// turns the value embeddings off, so the test also covers the Track 3 shape.
 void CheckHarnessCheckpoint() {
   nanochat_config c_config;
   std::memset(&c_config, 0, sizeof(c_config));
@@ -842,8 +835,7 @@ void CheckWeightedBackward() {
   nanochat_model_free(weighted);
 }
 
-// The gradient-accumulation and combined-step entry points
-// (docs/distributed.md Part 1, section 6.1).
+// The gradient-accumulation and combined-step entry points.
 // `nanochat_backward_accumulate` matches the plain backward on identical
 // models, and `nanochat_train_step` runs forward + backward + one optimizer
 // step; a null optimizer skips the update.
@@ -907,13 +899,11 @@ void CheckTrainStep() {
   }
 }
 
-// The reinforcement-learning step (docs/distributed.md Part 1,
-// section 5.7, docs/post-training.md section 5.2). `nanochat_rl_step` runs
-// `ForwardLoss`, then `BackwardWeighted`, then `Optimizer::Step`, and the
-// divisor `num_valid * num_passes * examples_per_rank` is computed in C++.
-// These checks prove the divisor is applied, that the two normalization inputs
-// scale the gradient, that the step starts from a fresh gradient, and that the
-// optimizer step runs.
+// The reinforcement-learning step. `nanochat_rl_step` runs `ForwardLoss`, then
+// `BackwardWeighted`, then `Optimizer::Step`, and the divisor `num_valid *
+// num_passes * examples_per_rank` is computed in C++. These checks prove the
+// divisor is applied, that the two normalization inputs scale the gradient,
+// that the step starts from a fresh gradient, and that the optimizer step runs.
 void CheckRlStep() {
   const nanochat_config config = TinyConfig();
   const int batch = 2;
@@ -1096,9 +1086,9 @@ void CheckTokenizerAndLoader(const char* parquet_path,
 
 }  // namespace
 
-// The checkpoint container surface (docs/model.md). One write call and one
-// read call round-trip every storage dtype, the attribute block, and both
-// sections, so a host tool can reach the layout without repeating it.
+// The checkpoint container surface. One write call and one read call round-trip
+// every storage dtype, the attribute block, and both sections, so a host tool
+// can reach the layout without repeating it.
 void CheckCheckpointContainer() {
   const char* name = nullptr;
   int32_t code = 0;
@@ -1231,11 +1221,11 @@ void CheckCheckpointRejectsTruncatedVersionOne() {
   nanochat_checkpoint_free(owner);
 }
 
-// The metadata surface (docs/checkpoint-format.md section 9). A version 0 file
-// reads as the defaults of `CheckpointMetadata`, so a
-// caller needs no presence test; a version 1 file carries the block, and every
-// field reaches the flat struct and the flat accessors. An unreadable path and
-// a malformed file return the failure status without filling any field.
+// The metadata surface. A version 0 file reads as the defaults of
+// `CheckpointMetadata`, so a caller needs no presence test; a version 1 file
+// carries the block, and every field reaches the flat struct and the flat
+// accessors. An unreadable path and a malformed file return the failure status
+// without filling any field.
 void CheckCheckpointMetadata() {
   // The default config object of `nanochat.config.v1`: one key per
   // `nanochat::Config` member, in the declaration order of
@@ -1249,8 +1239,8 @@ void CheckCheckpointMetadata() {
 
   // A version 0 container: the magic, the version word 0, and an empty
   // parameter list. Nothing follows, and the parameter-only read stops at the
-  // end of the file, so these 16 bytes are a complete version 0 file
-  // (docs/checkpoint-format.md section 5, with no metadata section).
+  // end of the file, so these 16 bytes are a complete version 0 file (section
+  // 5, with no metadata section).
   const std::string v0_path = TempPath("capi_metadata_v0.ckpt");
   std::FILE* v0_file = std::fopen(v0_path.c_str(), "wb");
   Check("metadata v0: file opens", v0_file != nullptr);

@@ -1,6 +1,6 @@
-// The C application binary interface for the in-process Python API
-// (docs/python.md section 4). This translation unit is the whole C
-// surface: every function in `nanochat/capi.h` is defined here in C++.
+// The C application binary interface for the in-process Python API. This
+// translation unit is the whole C surface: every function in `nanochat/capi.h`
+// is defined here in C++.
 //
 // Three rules shape the code:
 //
@@ -53,10 +53,9 @@
 namespace {
 
 // The C ABI version. Bump this string on every change to the surface or to a
-// mirrored struct; docs/python.md section 13 names that rule. 0.13.0 adds the
-// metadata surface: `nanochat_checkpoint_metadata_read`, the three flat
-// accessors, the config JSON accessor, and the mirrored
-// `nanochat_checkpoint_metadata` struct.
+// mirrored struct;names that rule. 0.13.0 adds the metadata surface:
+// `nanochat_checkpoint_metadata_read`, the three flat accessors, the config
+// JSON accessor, and the mirrored `nanochat_checkpoint_metadata` struct.
 constexpr char kNanochatVersion[] = "0.13.0";
 
 // The message for the current thread. A `thread_local` string keeps the
@@ -97,9 +96,9 @@ void GuardVoid(const char* function, F&& body) {
   }
 }
 
-// True when the environment satisfies the sandbox rule of
-// docs/python.md section 3.1: the launcher set `NANOCHAT_SANDBOX`, or it
-// recorded a `none` backend for a host with no cgroup v2.
+// True when the environment satisfies the sandbox rule: the launcher set
+// `NANOCHAT_SANDBOX`, or it recorded a `none` backend for a host with no cgroup
+// v2.
 bool SandboxAllowed() {
   if (*nanochat::SandboxProfile() != '\0') return true;
   const char* backend = std::getenv("NANOCHAT_SANDBOX_BACKEND");
@@ -107,7 +106,7 @@ bool SandboxAllowed() {
 }
 
 // Converts the flat C config to `nanochat::Config`. This is the one place the
-// conversion happens (docs/python.md section 4.3).
+// conversion happens.
 nanochat::Config ToConfig(const nanochat_config& source) {
   nanochat::Config config;
   config.num_layers = source.num_layers;
@@ -132,7 +131,7 @@ void ValidateConfig(const nanochat::Config& config) {
 
 // Converts the flat C optimizer config to the `OptimizerConfig` and
 // `SchedulerConfig` pair. The `nanochat_optim_config` struct holds both groups
-// in that order (docs/python.md section 4).
+// in that order.
 void ToOptimizerConfig(const nanochat_optim_config& source,
                        nanochat::OptimizerConfig* optimizer,
                        nanochat::SchedulerConfig* scheduler) {
@@ -325,14 +324,13 @@ nanochat_status nanochat_init(void) {
           "nanochat_init",
           "the library must run inside the sandbox; set "
           "NANOCHAT_SANDBOX=<profile>, or NANOCHAT_SANDBOX_BACKEND=none on a "
-          "host with no launcher (docs/python.md section 3.1)");
+          "host with no launcher");
       return NANOCHAT_STATUS_ERROR;
     }
     // The build fixes the precision. Fail fast when the device cannot run it,
-    // instead of failing inside the first kernel launch (docs/build.md). The
-    // message names the build's own precision, never a literal: a bf16 build
-    // must report bf16, or the failure on the device leg would contradict the
-    // build it came from.
+    // instead of failing inside the first kernel launch. The message names the
+    // build's own precision, never a literal: a bf16 build must report bf16, or
+    // the failure on the device leg would contradict the build it came.
     const nanochat::Caps caps = nanochat::kernels::GetCaps();
     if (!caps.Supports(nanochat::kComputeDType)) {
       const std::string precision_name =
@@ -718,8 +716,7 @@ float nanochat_train_step(nanochat_model* model, nanochat_optim* optimizer,
     if (batch <= 0 || seq <= 0) {
       throw std::invalid_argument("batch and seq must be positive");
     }
-    // A null optimizer runs the forward and backward without an update
-    // (docs/distributed.md Part 1, section 6.1).
+    // A null optimizer runs the forward and backward without an update.
     nanochat::Optimizer* raw =
         optimizer != nullptr ? optimizer->optimizer.get() : nullptr;
     return model->model->TrainStep(tokens, targets, batch, seq, raw);
@@ -747,8 +744,7 @@ float nanochat_rl_step(nanochat_model* model, nanochat_optim* optimizer,
     }
     // A null optimizer runs the forward and the weighted backward without an
     // update. The divisor `num_valid * num_passes * examples_per_rank` and the
-    // ForwardLoss/BackwardWeighted/Optimizer::Step sequence live in `RlStep`
-    // (docs/distributed.md Part 1, section 5.7).
+    // ForwardLoss/BackwardWeighted/Optimizer::Step sequence live in `RlStep`.
     nanochat::Optimizer* raw =
         optimizer != nullptr ? optimizer->optimizer.get() : nullptr;
     return nanochat::RlStep(model->model.get(), raw, tokens, targets,
@@ -846,8 +842,7 @@ int64_t nanochat_param_write(nanochat_model* model, int index, int grad,
                  if (grad == 0 && model != nullptr && model->model != nullptr) {
                    // The compute copy changed outside the optimizer, so rebuild
                    // the canonical fp32 master from it; otherwise the next
-                   // optimizer step would overwrite the write
-                   // (docs/precision.md section 5).
+                   // optimizer step would overwrite the write.
                    model->model->SyncMaster();
                  }
                  return count;
@@ -859,9 +854,8 @@ void nanochat_save(nanochat_model* model, const char* path) {
     if (model == nullptr || path == nullptr) {
       throw std::invalid_argument("model or path is null");
     }
-    // Write the harness `NCHKPT01` container: one format for every writer
-    // (docs/model.md). This writes the parameters only, with no optimizer
-    // state and no step.
+    // Write the harness `NCHKPT01` container: one format for every writer. This
+    // writes the parameters only, with no optimizer state and no step.
     if (!nanochat::Checkpointer::SaveModel(*model->model, path)) {
       throw std::runtime_error("cannot save checkpoint: " + std::string(path));
     }
@@ -1431,7 +1425,7 @@ void AppendJsonKey(std::string* out, const char* key, bool first) {
 
 // The nested run config of a metadata block as one JSON object. A binding
 // decodes it with the JSON parser it already has, so a new `Config` field needs
-// no new C function (docs/checkpoint-format.md section 9).
+// no new C function.
 //
 // The shape is `nanochat.config.v1`: one key per `nanochat::Config` member, in
 // the declaration order of `include/nanochat/config.h`, and nothing else. There
@@ -1556,14 +1550,12 @@ nanochat_status nanochat_checkpoint_read(const char* path,
 
 void nanochat_checkpoint_free(nanochat_checkpoint* owner) { delete owner; }
 
-// The metadata block of the container
-// (docs/checkpoint-format.md sections 9 and 10). The read
-// takes the parameter-only mode of `Checkpoint::Load`, so the optimizer records
-// are never parsed, and it drops the parameter payloads once the block is
-// copied, because a caller that asks for the run facts keeps nothing else.
-// Nothing reaches `*out` or `*owner` until the whole file has been read, so a
-// failure leaves the caller's struct exactly as it was (design decision D7: no
-// partial load).
+// The metadata block of the container. The read takes the parameter-only mode
+// of `Checkpoint::Load`, so the optimizer records are never parsed, and it
+// drops the parameter payloads once the block is copied, because a caller that
+// asks for the run facts keeps nothing else. Nothing reaches `*out` or `*owner`
+// until the whole file has been read, so a failure leaves the caller's struct
+// exactly as it was (design decision D7: no partial load).
 nanochat_status nanochat_checkpoint_metadata_read(
     const char* path, nanochat_checkpoint** owner,
     nanochat_checkpoint_metadata* out) {

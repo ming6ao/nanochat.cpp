@@ -1,4 +1,4 @@
-// The one flag parser of `nanochat_cli` (docs/build.md).
+// The one flag parser of `nanochat_cli`.
 //
 // A subcommand declares its options with `Add*` and calls `Parse` once. The
 // rules that used to be copied into every entry point -- the two spellings of a

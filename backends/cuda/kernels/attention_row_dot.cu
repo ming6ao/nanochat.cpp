@@ -1,6 +1,6 @@
-// The row dot product of the attention backward, `sum over the head width of
-// dO * O`. `docs/attention.md` Part 7 section 4.1 states the identity and Part
-// 8 section 10.5 states what reads it.
+// The row dot product of the attention backward, `sum over the head width of dO
+// * O`.section 4.1 states the identity and Part 8 section 10.5 states what
+// reads it.
 //
 // One warp owns one query row and states the value with sixteen-byte accesses.
 // The row it writes is the slot the query and key gradient kernels read, so no

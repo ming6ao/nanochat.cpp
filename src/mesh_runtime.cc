@@ -1,8 +1,7 @@
-// src/mesh_runtime.cc -- the single-client multi-device training runtime
-// (docs/distributed.md Part 3, sections 7 and 10). One device thread per
-// replica, one in-process collective, one controller. The CUDA backend state
-// is thread-local, so a device thread binds with `SelectDevice` before it
-// builds the replica.
+// src/mesh_runtime.cc -- the single-client multi-device training runtime. One
+// device thread per replica, one in-process collective, one controller. The
+// CUDA backend state is thread-local, so a device thread binds with
+// `SelectDevice` before it builds the replica.
 
 #include "src/mesh_runtime.h"
 
@@ -111,8 +110,7 @@ MeshRuntime::~MeshRuntime() {
 
 void MeshRuntime::ReplicaLoop(Replica& replica) {
   // Bind the thread to its device before any backend call, so the model, the
-  // workspace, and the kernels all land on the right card
-  // (docs/distributed.md Part 3, section 8).
+  // workspace, and the kernels all land on the right card.
   SelectDevice(replica.device);
   replica.model = Model::Create(config_.model);
   replica.model->InitWeights(config_.seed);
@@ -277,10 +275,8 @@ void MeshRuntime::Save(const std::string& path) {
     throw std::runtime_error("the runtime has no replica to save");
   }
   // The harness container carries the optimizer state and the step beside the
-  // parameters, so a resume continues the schedule (docs/distributed.md
-  // Part 3, section 12). The mesh is the one caller that knows its
-  // data-parallel
-  // width, so it records that too.
+  // parameters, so a resume continues the schedule. The mesh is the one caller
+  // that knows its data-parallel width, so it records that too.
   CheckpointSaveOptions options;
   options.step = step_ > 0 ? static_cast<std::uint64_t>(step_) : 0;
   options.world_size = world_size();
@@ -305,7 +301,7 @@ void MeshRuntime::Load(const std::string& path) {
 void MeshRuntime::LoadWeights(const std::string& path) {
   // `Checkpointer::LoadModel(model, path)` reads the parameter section only and
   // rebuilds the fp32 master from it, so the moments stay at their initial
-  // zeros and `step_` does not move (docs/checkpoint-format.md section 9.1).
+  // zeros and `step_` does not move.
   for (const auto& replica : replicas_) {
     if (replica->model == nullptr) continue;
     if (!Checkpointer::LoadModel(replica->model.get(), path)) {

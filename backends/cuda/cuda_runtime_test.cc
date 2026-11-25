@@ -1,15 +1,15 @@
-// T1 GPU correctness for the CUDA device runtime and the cuBLAS GEMM. Host
-// code only: it calls the sealed nanochat/kernels.h API, so it exercises
-// exactly the seam the rest of the project links against and stays free of
-// vendor headers. Tiny shapes only, per docs/testing.md.
+// T1 GPU correctness for the CUDA device runtime and the cuBLAS GEMM. Host code
+// only: it calls the sealed nanochat/kernels.h API, so it exercises exactly the
+// seam the rest of the project links against and stays free of vendor headers.
+// Tiny shapes only,.
 //
 // It also covers the launch surface of `backends/cuda/device.h` that the fused
-// Muon driver is built on (docs/kernels.md sections 4 and 8): the
-// typed outcome of a cooperative launch and the resident-block query the
-// persistent grid is sized from. That surface is backend-internal rather than
-// part of the sealed seam, so it is read through `backends/cuda/device.h` --
-// the header is CUDA headers and no vendor kernel constructs, and the one
-// device translation unit the test links is the test-only `launch_probe`.
+// Muon driver is built on: the typed outcome of a cooperative launch and the
+// resident-block query the persistent grid is sized. That surface is
+// backend-internal rather than part of the sealed seam, so it is read through
+// `backends/cuda/device.h` -- the header is CUDA headers and no vendor kernel
+// constructs, and the one device translation unit the test links is the
+// test-only `launch_probe`.
 
 #include <cmath>
 #include <cstdint>
@@ -48,11 +48,11 @@ constexpr float kTolerance = 1e-3f;
 
 double g_worst_error = 0.0;
 
-// `NANOCHAT_SIM_PROFILE` is set when the simulator interposes the runtime
-// (docs/simulator.md section 5.1), and the mock answers the queries below with
-// fabricated values on purpose: 0 for cooperative-launch support and 1 block
-// per multiprocessor. No per-card quantity is therefore pinned, and the launch
-// itself is attempted only where the device says it can run one.
+// `NANOCHAT_SIM_PROFILE` is set when the simulator interposes the runtime, and
+// the mock answers the queries below with fabricated values on purpose: 0 for
+// cooperative-launch support and 1 block per multiprocessor. No per-card
+// quantity is therefore pinned, and the launch itself is attempted only where
+// the device says it can run one.
 bool Simulated() {
   const char* profile = std::getenv("NANOCHAT_SIM_PROFILE");
   return profile != nullptr && *profile != '\0';
@@ -170,13 +170,11 @@ bool RunCase(GemmMode mode, bool ta, bool tb, int m, int n, int k, int batch,
   return true;
 }
 
-// The cooperative-launch surface and the resident-block query
-// (docs/kernels.md sections 4 and 8). The first block is pure host
-// arithmetic: the classification of a status, and the reading of the
-// cooperative-launch attribute the simulator answers 0 for. The second block
+// The cooperative-launch surface and the resident-block query. The first block
+// is pure host arithmetic: the classification of a status, and the reading of
+// the cooperative-launch attribute the simulator answers 0. The second block
 // asks the device, and checks the three quantities the design sizes the
-// persistent grid from: the active blocks per SM, the SM count, and their
-// product.
+// persistent grid: the active blocks per SM, the SM count, and their product.
 void CheckLaunchSurface() {
   using nanochat::cuda_backend::ActiveBlocksPerMultiprocessor;
   using nanochat::cuda_backend::ClassifyCooperativeLaunch;
@@ -213,7 +211,7 @@ void CheckLaunchSurface() {
          "kTooLarge and kFailed have distinct names");
 
   // The simulator answers 0 for `cudaDevAttrCooperativeLaunch` and the fused
-  // build then takes the phase loop (section 8), so a 0 must read as "no" and
+  // build then takes the phase loop, so a 0 must read as "no" and
   // only a non-zero as "yes".
   Expect(!CooperativeLaunchSupported(0), "attribute 0 is a refusal");
   Expect(CooperativeLaunchSupported(1), "attribute 1 is support");
@@ -247,8 +245,7 @@ void CheckLaunchSurface() {
       "shared memory, %d resident blocks\n",
       blocks_per_sm, kProbeBlockThreads, kProbeDynamicSharedBytes, resident);
 
-  // The cooperative driver launches the whole resident grid above
-  // (docs/kernels.md section 4).
+  // The cooperative driver launches the whole resident grid above.
 
   // --- one launch of that grid, and one the device must refuse -------------
   if (!supports_cooperative) {

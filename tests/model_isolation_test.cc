@@ -1,5 +1,5 @@
-// tests/model_isolation_test.cc -- the cross-package non-interference gate of
-// docs/model-and-device-bringup.md section 10.4, in code.
+// tests/model_isolation_test.cc -- the cross-package non-interference gate ofin
+// code.
 //
 // The gate answers one question: *did building this model change another
 // model's golden bytes?* For the flagship model it has three steps, and all
@@ -12,11 +12,11 @@
 //      say. The manifest is the derivation, not a second opinion.
 //   2. **Diff within the model's tolerance contract.** The same fixture is
 //      compared record by record against the source it was copied from
-//      (`tests/data/<file>`, the generator's home for this release) using the
+//  (`tests/data/<file>`, the generator's home for this release) using the
 //      record-name selectors of `models/nanochat-default/tolerances.json`. That
 //      is `tools/isolation_gate.py`'s step 1 and 2 with the C++ reader, and the
 //      comparison applies the bound the model declares: it never loosens one
-//      (section 15) and never compares a record with no selector.
+//  and never compares a record with no selector.
 //   3. **Prove isolation.** A *second* fabricated model spec is built in a
 //      temporary directory. Section 2 keeps the second model out of scope, so
 //      it is not committed: the spec is written to the test's scratch

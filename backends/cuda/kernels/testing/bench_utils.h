@@ -5,12 +5,11 @@
 // with warm-up and best-of-rounds, plus the `nanochat.bench.v3` report.
 //
 // The report itself lives in `nanochat/bench.h`, so the CUDA benchmarks and the
-// host-only harness benchmarks share one writer for one schema
-// (docs/performance.md section 3.4). This header adds the two things that need
-// the CUDA runtime:
+// host-only harness benchmarks share one writer for one schema. This header
+// adds the two things that need the CUDA runtime:
 //
 //   * `EventTimer`, which records on the legacy default stream, the same stream
-//     the backend kernels use (`backends/cuda/device.h`). Ordering is therefore
+//  the backend kernels use (`backends/cuda/device.h`). Ordering is therefore
 //     guaranteed without an explicit stream handle, so timing measures device
 //     time and not host dispatch time.
 //   * `BenchDeviceName`, which reads the card from the seam, and the
@@ -18,8 +17,7 @@
 //     denominator without carrying a device name of its own.
 //
 // This header uses the CUDA runtime, so only a target built as `cuda_binary`
-// (the host pass of nvcc) may include it. See docs/performance.md and the
-// `performance-investigation` skill.
+// (the host pass of nvcc) may include it.
 
 #include <cuda_runtime.h>
 

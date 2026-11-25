@@ -1,9 +1,8 @@
-// tests/fp8_graph_test.cc -- the fp8 graph plumbing gate
-// (docs/testing.md Part 1, sections 3.3 and 5.1).
+// tests/fp8_graph_test.cc -- the fp8 graph plumbing gate.
 //
 // The small model tests use shapes below the fp8 threshold, so they never
 // exercise the fp8 branch of `ops::LinearForward`. This test uses an eligible
-// shape (`min(out, in) >= 128`) and compares the fp8 forward against the dense
+// shape (`min(out,) >= 128`) and compares the fp8 forward against the dense
 // forward in the same build:
 //
 //   1. The fp8 linear output matches the dense output within the fp8 tolerance.
@@ -50,7 +49,7 @@ void ExpectTrue(bool condition, const std::string& what) {
 
 // A deterministic, well-conditioned input. The values are positive, so the dot
 // products do not cancel and the fp8 quantization error stays relative to the
-// result (docs/precision.md Part 1, section 4.1).
+// result.
 std::vector<ComputeType> MakeInput(std::size_t count, int seed) {
   std::vector<ComputeType> out(count);
   std::uint32_t state = static_cast<std::uint32_t>(seed) * 2654435761u + 1u;
@@ -91,7 +90,7 @@ std::vector<float> DownloadFloat(const float* device, std::size_t count) {
 void TestLinearFp8AgainstDense() {
   if constexpr (nanochat::kFp8Build) {
     // An eligible shape: both dimensions divide 16 and the smaller is 128 or
-    // more (docs/performance-model.md section 5.2).
+    // more.
     const std::int64_t rows = 16;
     const std::int64_t in = 128;
     const std::int64_t out = 128;
@@ -138,13 +137,12 @@ void TestLinearFp8AgainstDense() {
       const double a = nanochat::ComputeToFloat(dense[i]);
       const double b = nanochat::ComputeToFloat(quantized[i]);
       // A combined bound: the output is the compute type, so a small result
-      // carries an absolute error (docs/precision.md Part 1, section 7).
+      // carries an absolute error.
       const double error = std::fabs(a - b) / (std::fabs(a) + 1.0);
       if (error > worst) worst = error;
     }
     // A single E4M3 matmul carries the raw 3-mantissa-bit error, which is wider
-    // than the 1e-2 graph bound the loss aggregates to
-    // (docs/simulator.md Part 7, section 7).
+    // than the 1e-2 graph bound the loss aggregates.
     ExpectTrue(
         worst <= 5e-2,
         Format("the fp8 linear matches the dense path (worst %.3g)", worst));
@@ -167,10 +165,8 @@ void TestLinearFp8AgainstDense() {
 }
 
 // The fp8 backward against the dense backward at an eligible shape. The weight
-// gradient is fp32; the input gradient is the compute type
-// (docs/precision.md Part 1, section 7). The contraction is long enough that
-// the
-// per-element fp8 error averages down.
+// gradient is fp32; the input gradient is the compute type. The contraction is
+// long enough that the per-element fp8 error averages down.
 void TestBackwardFp8AgainstDense() {
   if constexpr (nanochat::kFp8Build) {
     const std::int64_t rows = 64;

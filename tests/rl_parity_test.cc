@@ -1,10 +1,9 @@
 // tests/rl_parity_test.cc -- the reinforcement-learning parity gate.
 //
-// Reads the fixture produced by `tools/dump_fixtures.py rl` and drives
-// the RL step over the recorded rollouts from the recorded initial parameters.
-// The step is the shared `nanochat::RlStep` (docs/distributed.md
-// section 5.7), so the test and the file-driven `rl_step` command cannot drift
-// apart.
+// Reads the fixture produced by `tools/dump_fixtures.py rl` and drives the RL
+// step over the recorded rollouts from the recorded initial parameters. The
+// step is the shared `nanochat::RlStep`, so the test and the file-driven
+// `rl_step` command cannot drift apart.
 //
 // The gate runs the same step two ways and compares them:
 //
@@ -15,11 +14,10 @@
 // It compares the loss, the global gradient norm, and the L2 norm of every
 // parameter after every step. It also checks the model-independent
 // normalization the fixture records: the valid-target count and the divisor
-// `num_valid * num_passes * examples_per_rank` (docs/post-training.md section
-// 5.2). The fixture carries only the model-independent reference, because the
-// host that generated it has no torch; the model trajectory parity is pinned by
-// the two runs above, and the objective arithmetic is pinned by
-// `//tests:numerics_trace_test`.
+// `num_valid * num_passes * examples_per_rank`. The fixture carries only the
+// model-independent reference, because the host that generated it has no torch;
+// the model trajectory parity is pinned by the two runs above, and the
+// objective arithmetic is pinned by `//tests:numerics_trace_test`.
 //
 // The fixture is data, so the same source links the reference CPU backend by
 // default and the CUDA backend under `--config=cuda`, and every device read

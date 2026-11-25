@@ -11,16 +11,16 @@
 // Three rules shape every decision below.
 //
 //   1. A composition is the definition and an override is an optimization
-//      (`spec/capability_bits.md` section 3, bits 12 to 15). So the composition
+//  (`spec/capability_bits.md` section 3, bits 12 to 15). So the composition
 //      path is always placeable when the primitive tier is complete, and a
 //      fused family wins only when the device declares its `override_*` bit and
 //      the spec's policy allows one. The losing candidate is recorded, because
-//      the plan is observable (`tools/nanochat doctor`) and a user who asks
+//  the plan is observable (`tools/nanochat doctor`) and a user who asks
 //      "why did my path change" reads the same sentence whether the resolution
 //      succeeded or failed.
 //   2. A rejection names the missing bit by its vocabulary spelling and states
 //      the consequence in the model's own terms
-//      (`spec/capability_bits.md` section 4). It never says "unsupported
+//  (`spec/capability_bits.md` section 4). It never says "unsupported
 //      device": a device that lacks one bit is conformant for every other bit,
 //      and that sentence hides which promise is missing.
 //   3. The plan never changes the graph. It chooses an implementation for

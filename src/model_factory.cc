@@ -215,8 +215,8 @@ std::unique_ptr<Model> CreateTrainModel(const Config& config, SpecSource source,
     return nullptr;
   }
 
-  // 3. The plan, built once (docs/model-and-device-bringup.md section 9.1 rule
-  // 2: one caller at first, no entry point changes). Nothing re-decides at
+  // 3. The plan, built once: one caller at first, no entry point changes.
+  // Nothing re-decides at
   // launch, and a rejection is the caller's answer rather than a warning.
   PlanRequest request;
   request.model = &spec;

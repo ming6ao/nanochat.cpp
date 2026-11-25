@@ -1,8 +1,7 @@
 // src/tokenizer/split_pattern_test.cc -- the fixed nanochat splitter.
 //
-// Checks the curated split cases from docs/data.md section 6, the
-// possessive and lookahead edge cases, the Unicode table boundaries, and a
-// deterministic random corpus.
+// Checks the curated split cases fromthe possessive and lookahead edge cases,
+// the Unicode table boundaries, and a deterministic random corpus.
 
 #include <cstdint>
 #include <cstdio>
@@ -60,7 +59,7 @@ void TestPatternText() {
 }
 
 void TestCuratedSplits() {
-  // The possessive edge case from docs/data.md section 6.
+  // The possessive edge case from
   ExpectPieces(" !abc", {" !", "abc"});
   ExpectPieces("", {});
   // Alternative 1: apostrophe plus contraction.

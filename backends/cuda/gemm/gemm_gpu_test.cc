@@ -86,10 +86,9 @@ struct Case {
 // A runner that refuses a case returns false, which fails the test: a case in
 // these tables is a case the runner claims to serve.
 
-// The hand warpgroup tile (docs/kernels.md Part 3 section 4). One schedule and
-// no sweep: the body states one, so one run covers it. Its judge is asked
-// first, because a case outside the eight conditions is not this runner's to
-// serve.
+// The hand warpgroup tile. One schedule and no sweep: the body states one, so
+// one run covers it. Its judge is asked first, because a case outside the eight
+// conditions is not this runner's to serve.
 struct WgmmaRunner {
   static int Count() { return 1; }
   static const char* Name() { return "wgmma"; }

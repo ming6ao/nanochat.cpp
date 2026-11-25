@@ -1,6 +1,5 @@
 // The fused-override gate: one trace comparison per fused family, at the T1
-// tiny shapes (docs/model-and-device-bringup.md section 7.4 condition 1 and
-// section 7.6).
+// tiny shapes.
 //
 // The composition defines the semantics and the fused family is an
 // optimization, so both paths must satisfy the same golden trace within the
@@ -18,7 +17,7 @@
 // wrong:
 //
 //   * the forward outputs,
-//   * the saved slots the family's kind declares (`block_kinds.md` section 2:
+//  * the saved slots the family's kind declares (`block_kinds.md` section 2:
 //     `rstd` for `rms_norm`; `q_pre`/`k_pre` plus the tables for `rope`;
 //     `ve_gate` for `value_gated_residual`; the pre-absence of a slot for
 //     `grad_norm`),
@@ -36,7 +35,7 @@
 // promoted without its gate, and a trace marked `registered` with no entry in
 // the table is a family that lost its registration and left dead code behind.
 //
-// See docs/testing.md and backends/cuda/fused_overrides.cc.
+// cc.
 
 #include <cmath>
 #include <cstdio>
@@ -69,7 +68,7 @@ using nanochat::dev::ToStorage;
 // The tolerance the committed trace uses at the T1 tiny shapes: the fp32
 // tolerance of `models/<name>/tolerances.json` is 1e-5 relative on the loss and
 // 1e-4 on the parameter L2, and a per-element comparison of a tiny tensor sits
-// inside that at 1e-4 (docs/testing.md).
+// inside that at 1e-4.
 constexpr double kTraceTol = 1e-4;
 
 // ---------------------------------------------------------------------------
@@ -128,9 +127,8 @@ void TraceRmsNorm(const char* name) {
 // (the backward recovers the statistics from the saved rows) and the cos/sin
 // tables, which are device memory.
 //
-// This is the reference case the fusion boundary rule names
-// (docs/kernels.md): the fused pair must carry the same golden trace as the
-// composition.
+// This is the reference case the fusion boundary rule names: the fused pair
+// must carry the same golden trace as the composition.
 void TraceQkPrep(const char* name) {
   Rng rng;
   QkPrepParams p;

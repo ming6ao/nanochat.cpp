@@ -17,10 +17,10 @@
 //       cost.
 //
 // Every row also carries its model FLOPs utilization: the achieved rate over
-// the peak dense rate of the running card at the build's compute precision
-// (`docs/precision.md`). The report supplies it, so this file names no device
-// and no rate: `BenchReport::UseDevicePeak` reads the card, and `--peak
-// GFLOP/s` overrides it when the table does not hold the card.
+// the peak dense rate of the running card at the build's compute precision. The
+// report supplies it, so this file names no device and no rate:
+// `BenchReport::UseDevicePeak` reads the card, and `--peak GFLOP/s` overrides
+// it when the table does not hold the card.
 //
 // Every group is the grouped shape `src/optim.cc` builds: the query and output
 // projections of one shape, the key and value projections of another, and the
@@ -38,10 +38,9 @@
 // One run states one document: the stage rows of every size named, then the
 // sync rows if `--parts` asks for them.
 //
-// The shapes default to the two profiles the plan measures
-// (`docs/post-training.md` Part 3, section 5): `h100` and `big`. `--sizes`
-// selects them, and `--layers`, `--hidden`, `--heads`, and `--kv-heads` build
-// another.
+// The shapes default to the two profiles the plan measures: `h100` and `big`.
+// `--sizes` selects them, and `--layers`, `--hidden`, `--heads`, and
+// `--kv-heads` build another.
 //
 // Run it through the broker, never directly:
 //
@@ -49,7 +48,7 @@
 //   tools/nanochat bench -- .../muon_benchmark --sizes big --json
 //   tools/nanochat bench -- .../muon_benchmark --parts all --json
 //
-// See backends/cuda/kernels/README.md and docs/performance.md section 3.3.
+// See backends/cuda/kernels/README.md and
 
 #include <algorithm>
 #include <cstdio>
@@ -830,9 +829,8 @@ int main(int argc, char** argv) {
           nanochat::dev::AddTiming(&report, row, ms, flops);
         }
         // The fused schedule is fp32: its workspace is sized in float elements
-        // and its passes load float quads, so a bf16 build must not reach it
-        // (docs/kernels.md Part 1, section 9). One line says why the rows are
-        // absent.
+        // and its passes load float quads, so a bf16 build must not reach it.
+        // One line says why the rows are absent.
         if constexpr (!nanochat::kComputeIsBf16) {
           // The same two measurements through the fused path, over the same
           // buffers. A reader compares `muon:` with `muon_fused:` row by row:

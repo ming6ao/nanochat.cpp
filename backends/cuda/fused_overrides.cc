@@ -1,14 +1,12 @@
 // The CUDA backend's fused-override registrations (include/nanochat/plan.h).
 //
 // A fused override is a single-kernel replacement for one composition. The
-// composition defines the semantics and the override is an optimization
-// (docs/kernels.md, fusion boundary rule, and
-// docs/model-and-device-bringup.md section 7.4 condition 1), so the two must
-// satisfy the same golden trace within the
-// committed tolerance. `backends/cuda/fused_override_trace_test.cc` is that
-// gate: one trace comparison per family below, at the T1 tiny shapes, and the
-// comparison has to survive before the fused family may be removed
-// (docs/model-and-device-bringup.md section 7.6).
+// composition defines the semantics and the override is an optimization (fusion
+// boundary rule, and section 7.4 condition 1), so the two must satisfy the same
+// golden trace within the committed tolerance.
+// `backends/cuda/fused_override_trace_test.cc` is that gate: one trace
+// comparison per family below, at the T1 tiny shapes, and the comparison has to
+// survive before the fused family may be removed.
 //
 // The table is data. It names a composition, a family, and a capability bit,
 // and nothing else: no graph, no block index, no kernel symbol, and no shape
@@ -30,20 +28,18 @@
 //     header plus one row in `backends/cuda/caps_names.h`; the trace test
 //     already covers the family.
 //   * `grad_norm` -- vocabulary 1 has no override bit at all: `GradNorm` is a
-//     composition with no fused counterpart in the partition
-//     (docs/model-and-device-bringup.md section 7.3), and
+//     composition with no fused counterpart in the partition, and
 //     `spec/capability_bits.md` section 5 names it explicitly. Nothing is
 //     registered here, and the family keeps its trace comparison against the
 //     composition all the same, so a later removal has the gate section 7.6
 //     requires.
 //
 // `attention` is deliberately unregistered too: `include/nanochat/tensor.h`
-// declares `kFeatureFusedAttention` (the v2 candidate of the fusion rule in
-// docs/kernels.md)
+// declares `kFeatureFusedAttention` (the v2 candidate of the fusion rule)
 // and `spec/capability_bits.md` version 1 gives it no name, so no device could
 // declare it and no caps file here does.
 //
-// See docs/kernels.md and backends/cuda/README.md.
+// md.
 
 #include <cstdio>
 #include <cstdlib>
@@ -66,7 +62,7 @@ constexpr FusedOverride kFusedOverrides[] = {
     {"rms_norm", "rms_norm", kFeatureOverrideRmsNorm},
     // norm on head_dim + rope + scale, for the `qk_prep` composition. This is
     // the reference case the fusion boundary rule already requires the fused
-    // pair to carry the same golden trace as (docs/kernels.md).
+    // pair to carry the same golden trace.
     {"qk_prep", "qk_prep", kFeatureOverrideQkPrep},
     // logit softcap + cross-entropy + the unpadded-vocabulary slice, for the
     // `classifier` composition.

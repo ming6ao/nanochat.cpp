@@ -1,5 +1,5 @@
-// tests/cuda_sim_test.cc -- the API interposer's semantic invariants
-// (docs/simulator.md sections 5.3 and 12.2), as an in-process *mock unit test*.
+// tests/cuda_sim_test.cc -- the API interposer's semantic invariants, as an
+// in-process *mock unit test*.
 //
 // The test links `//tools/cuda_sim:cuda_sim_interposer_impl` and drives the
 // mock's own entry points, so every check is hermetic: no GPU, no driver, no
@@ -19,14 +19,13 @@
 // Plus the two load-bearing handle contracts: `cublasCreate_v2` writes a
 // non-null handle, and `__cudaRegisterFatBinary` returns a non-null token.
 //
-// And the three runtime names the fused Muon build asks for
-// (docs/kernels.md section 8): `cudaDevAttrCooperativeLaunch` answers
-// 0 and the occupancy query answers 1, so a driver on the simulator takes the
-// phase loop rather than a grid barrier the mock cannot honour, and the
-// cooperative-kernel stub records the grid, block, and shared size it was given
-// instead of doing nothing -- including the refusal a grid above the mock's
-// residency earns, which is the one launch failure the fused driver answers
-// with its phase fallback.
+// And the three runtime names the fused Muon build asks:
+// `cudaDevAttrCooperativeLaunch` answers 0 and the occupancy query answers 1,
+// so a driver on the simulator takes the phase loop rather than a grid barrier
+// the mock cannot honour, and the cooperative-kernel stub records the grid,
+// block, and shared size it was given instead of doing nothing -- including the
+// refusal a grid above the mock's residency earns, which is the one launch
+// failure the fused driver answers with its phase fallback.
 //
 // This is not a binding test: nothing here links the CUDA backend or exercises
 // `LD_PRELOAD`. That path is `//tests:cuda_sim_preload_test`, which
@@ -256,11 +255,11 @@ void TestBlockLimit() {
              "a zero-sized block is rejected");
 }
 
-// The fused Muon driver's three runtime entry points (docs/kernels.md
-// section 8). A fused build asks all three even when the launch it finally
-// makes is the phase driver's, so the mock has to answer them and record what
-// it was told: a missing export is a symbol gate failure, and a silent stub
-// would hide the launch the driver did make.
+// The fused Muon driver's three runtime entry points. A fused build asks all
+// three even when the launch it finally makes is the phase driver's, so the
+// mock has to answer them and record what it was told: a missing export is a
+// symbol gate failure, and a silent stub would hide the launch the driver did
+// make.
 void TestFusedRuntimeNames() {
   // `cudaDevAttrCooperativeLaunch` is the answer that decides the driver. Zero
   // is "no", so a run on the simulator takes the phase loop.
@@ -390,9 +389,9 @@ void TestHandleOrder() {
              "a destroyed handle is not reused by cublasGemmEx");
 }
 
-// The tensor-core compute-type rule (docs/simulator.md section 5.3): a GEMM on
-// a tensor-core profile must accumulate in fp32, so `CUBLAS_COMPUTE_16F` -- the
-// pre-tensor-core compute type -- is rejected.
+// The tensor-core compute-type rule: a GEMM on a tensor-core profile must
+// accumulate in fp32, so `CUBLAS_COMPUTE_16F` -- the pre-tensor-core compute
+// type -- is rejected.
 void TestTensorCoreComputeTypeRule() {
   cublasHandle_t handle = nullptr;
   ExpectTrue(cublasCreate_v2(&handle) == kCublasStatusSuccess,

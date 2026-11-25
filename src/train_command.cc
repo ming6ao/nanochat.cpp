@@ -5,8 +5,8 @@
 //   'data/*.parquet'
 //       --tokenizer tokenizer.nctoken ...
 //
-// Every run must go through `tools/nanochat`; see docs/sandbox.md. The
-// dispatcher applies the sandbox guard before it calls `RunTrain`.
+// Every run must go through `tools/nanochat`;. The dispatcher applies the
+// sandbox guard before it calls `RunTrain`.
 
 #include <cstdio>
 #include <string>
@@ -64,10 +64,9 @@ constexpr char kUsage[] =
 
 int RunTrain(int argc, char** argv) {
   TrainConfig config;
-  // The launcher's environment contract (docs/distributed.md section 10,
-  // section 4). A flag overrides the variable, because the parser runs after
-  // this. The names follow `torchrun`, so the command also runs under
-  // `torchrun`, `mpirun`, or a shell loop.
+  // The launcher's environment contract. A flag overrides the variable, because
+  // the parser runs after this. The names follow `torchrun`, so the command
+  // also runs under `torchrun`, `mpirun`, or a shell loop.
   config.rank = cli::EnvInt("NANOCHAT_RANK", config.rank);
   config.world_size = cli::EnvInt("NANOCHAT_WORLD_SIZE", config.world_size);
   config.master = cli::EnvString("NANOCHAT_MASTER_ADDR", config.master);

@@ -1,5 +1,4 @@
-// backends/cuda/kernels/fp8.cu -- the fp8 quantization kernel
-// (docs/precision.md Part 1, section 4.2).
+// backends/cuda/kernels/fp8.cu -- the fp8 quantization kernel.
 //
 // The dynamic scale is computed in the same step: the kernel measures the amax
 // of the tensor, derives the scale, and then the cast kernel writes the fp8
@@ -8,7 +7,7 @@
 //
 // The cast uses the CUDA conversion intrinsic. It follows the same
 // round-to-nearest-even rule as `nanochat/fp8.h`, which the CPU reference and
-// the emulation engine share (docs/testing.md Part 1, section 3.2).
+// the emulation engine share.
 
 #include <cuda_fp8.h>
 #include <cuda_runtime.h>

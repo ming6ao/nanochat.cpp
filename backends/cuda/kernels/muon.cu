@@ -8,12 +8,12 @@
 //
 //   * the multi-launch path below, one launch per operation, with the three
 //     Polar Express products going through `MuonBatchedGemm`
-//     (`muon_gemm.h`) so cuBLAS carries them. It is the path for a group whose
+//  (`muon_gemm.h`) so cuBLAS carries them. It is the path for a group whose
 //     arithmetic dominates. The products are the family's own entry and not the
 //     GEMM seam's, because every Muon call is batched and the seam computes one
-//     problem (docs/kernels.md Part 3 section 4);
+//     problem;
 //   * the fused path in muon_fused.cu: one phase-parameterised device function,
-//     one launch per phase (or one cooperative launch for the whole group), and
+//  one launch per phase (or one cooperative launch for the whole group), and
 //     three epilogue folds that drop two buffers and two passes over the stack.
 //     It is the path for a group small enough that the removed launch gaps and
 //     the folded passes pay for its hand-written GEMM.
@@ -31,14 +31,14 @@
 // The pure elementwise stages run grid-stride over the stack.
 //
 // Layout notes for the tall (rows > cols) and wide (rows <= cols) cases:
-//   * tall:  A = X^T X  (cols x cols), prod = X B
-//   * wide:  A = X X^T  (rows x rows), prod = B X
+//  * tall: A = X^T X (cols x cols), prod = X B
+//  * wide: A = X X^T (rows x rows), prod = B X
 // A and B therefore occupy [num_params, min(rows, cols), min(rows, cols)].
 // There is no `A^2` buffer: `b = cb * a + cc * a * a` writes the product over
 // itself in place, which is one of the two min-by-min slices the fused path's
 // folds remove from both paths (backends/cuda/kernels/muon_fused.h).
 //
-// See docs/kernels.md and docs/model.md.
+// md.
 
 #include <algorithm>
 #include <cmath>
@@ -507,8 +507,7 @@ int GridSize(long long count, int threads) {
 // Cached working buffers for MuonUpdate. cudaMalloc/cudaFree synchronize the
 // device and dominate the update when they run once per group per step, so the
 // buffers are allocated once at the largest size any group needs and reused.
-// They are per device thread, so two device threads do not share one buffer
-// (docs/distributed.md Part 3, section 8.1).
+// They are per device thread, so two device threads do not share one buffer.
 thread_local ComputeType* g_muon_workspace = nullptr;
 thread_local std::size_t g_muon_workspace_capacity = 0;
 thread_local float* g_muon_scratch = nullptr;
@@ -658,7 +657,7 @@ void MuonUpdate(const MuonParams& params, const float* stacked_grads,
     const float cb = kPolarCoeffs[it][1];
     const float cc = kPolarCoeffs[it][2];
     if (tall) {
-      // A = X^T X  (cols x cols).
+      // A = X^T X (cols x cols).
       MuonBatchedGemm(muon_shape::SquareGemm(rows, cols, num_params), x, x, a);
 
       // A2 = A A, then b = cb * a + cc * A2 with the product landing in `b`
@@ -670,11 +669,11 @@ void MuonUpdate(const MuonParams& params, const float* stacked_grads,
       cuda_backend::Launch(MuonBKernel, dim3(min_grid), dim3(kThreads), 0,
                            min_total, cb, cc, a, b, b);
 
-      // prod = X B  (rows x cols).
+      // prod = X B (rows x cols).
       MuonBatchedGemm(muon_shape::ApplyGemm(rows, cols, num_params), x, b,
                       prod);
     } else {
-      // A = X X^T  (rows x rows).
+      // A = X X^T (rows x rows).
       MuonBatchedGemm(muon_shape::SquareGemm(rows, cols, num_params), x, x, a);
 
       // A2 = A A, then b = cb * a + cc * A2 with the product landing in `b`
@@ -685,7 +684,7 @@ void MuonUpdate(const MuonParams& params, const float* stacked_grads,
       cuda_backend::Launch(MuonBKernel, dim3(min_grid), dim3(kThreads), 0,
                            min_total, cb, cc, a, b, b);
 
-      // prod = B X  (rows x cols).
+      // prod = B X (rows x cols).
       MuonBatchedGemm(muon_shape::ApplyGemm(rows, cols, num_params), b, x,
                       prod);
     }

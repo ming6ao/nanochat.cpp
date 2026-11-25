@@ -16,7 +16,7 @@
 // `Config` flags, the comma-separated lists, and the one flag parser every
 // subcommand of `nanochat_cli` registers its options with. A subcommand binds
 // its flags in one place, beside the feature they configure, so the parsing
-// rules cannot drift between commands (docs/build.md).
+// rules cannot drift between commands.
 //
 // Text is `std::string_view` throughout, because every name and value here is
 // read-only for the length of one call. A parameter that owns nothing does not
@@ -71,9 +71,9 @@ inline void AppendCsv(std::string_view text, std::vector<std::string>* out) {
   for (std::string& part : SplitCsv(text)) out->push_back(std::move(part));
 }
 
-// Reads an integer environment variable, returning `fallback` when it is
-// unset or unparseable. The launcher sets the `NANOCHAT_*` variables in the
-// style of `torchrun` (docs/distributed.md section 10, section 4).
+// Reads an integer environment variable, returning `fallback` when it is unset
+// or unparseable. The launcher sets the `NANOCHAT_*` variables in the style of
+// `torchrun`.
 //
 // `name` stays a `const char*` because `std::getenv` takes a C string.
 inline int EnvInt(const char* name, int fallback) {
@@ -121,7 +121,7 @@ inline bool ApplyModelFlag(std::string_view flag, std::string_view value,
   if (flag == "--rope-base") return ParseFloat(value, &config->rope_base);
   if (flag == "--value-embedding") {
     // A boolean field takes exactly `0` or `1`; any other word is an error, so
-    // a stage cannot half-apply the field (docs/post-training.md B2).
+    // a stage cannot half-apply the field (B2).
     if (value == "1") {
       config->value_embedding = true;
       return true;

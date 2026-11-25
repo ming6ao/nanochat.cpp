@@ -1,15 +1,14 @@
-// tests/post_training_core_test.cc -- the whole-campaign gate for
-// docs/post-training.md.
+// tests/post_training_core_test.cc -- the whole-campaign gate.
 //
 // The test builds a tiny model on the CPU reference backend and proves the
 // three properties that SFT and RL share:
 //
 //   1. `ForwardLoss` divides the sum of the per-row losses by the number of
-//      targets that are not -1 (docs/post-training.md section 2.1). The
+//      targets that are not -1. The
 //      reference per-row losses are recomputed independently from the saved
 //      raw logits.
 //   2. `BackwardWeighted` with all-ones row weights matches `Backward`
-//      (docs/post-training.md section 2.2).
+//
 //   3. Two `BackwardAccumulate` passes over micro-batches that share a token
 //      id sum to one `Backward` over the concatenated batch. The shared
 //      embedding row accumulates both contributions.
@@ -153,7 +152,7 @@ ParamView FindParam(Model* model, const std::string& name) {
 // other runs a separate scaling pass over the stored gradient. With an fp32
 // store the two orders are the same arithmetic. With a bf16 store the
 // intermediate is rounded to 7 mantissa bits at a different point, so the bound
-// follows the compute precision (docs/precision.md section 5).
+// follows the compute precision.
 constexpr double kPathAtol = nanochat::kComputeIsBf16 ? 1e-4 : 1e-6;
 constexpr double kPathRtol = nanochat::kComputeIsBf16 ? 5e-2 : 1e-4;
 

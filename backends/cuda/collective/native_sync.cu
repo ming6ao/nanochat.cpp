@@ -1,7 +1,6 @@
-// The native gradient-sync adapter (docs/distributed.md sections
-// 5.4-5.6). It implements `GradientSync` with a registered window pool and the
-// ring schedule. The CUDA separable compilation unit is the only place the
-// collective's add kernel lives.
+// The native gradient-sync adapter. It implements `GradientSync` with a
+// registered window pool and the ring schedule. The CUDA separable compilation
+// unit is the only place the collective's add kernel lives.
 //
 // The adapter owns the control plane (`Rendezvous`), the two ring neighbors
 // (`RingTransports`), and the transfer-window pool. `AllReduceSumAsync` copies
@@ -41,8 +40,8 @@ void Die(const std::string& message) {
 
 // Pinned host staging for the host-staged transport. A pageable bounce buffer
 // runs device-to-host copies at a few hundred MB/s; pinned memory reaches PCIe
-// speed, which is what makes the 2x T4 sync affordable (docs/performance.md has
-// the measurement protocol).
+// speed, which is what makes the 2x T4 sync affordable (has the measurement
+// protocol).
 void* PinnedHostAlloc(std::size_t bytes) {
   void* ptr = nullptr;
   if (cudaMallocHost(&ptr, bytes) != cudaSuccess) return nullptr;

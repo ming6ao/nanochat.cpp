@@ -1,4 +1,4 @@
-// T0 unit test for `ScoreBatch` (docs/eval.md section 3.2).
+// T0 unit test for `ScoreBatch`.
 //
 // It checks the shape contract (`nll` and `argmax` are one entry per padded
 // position), the masking contract (a row's final valid position and all padding
@@ -448,9 +448,9 @@ void CheckPackedRows() {
   if (!model->grad_enabled()) Fail("packed rows: grad mode was not restored");
 }
 
-// The pass reads the shard once, so a shard shorter than
-// `eval_steps * device_batch` is an error with a message rather than a partial
-// number (the validation-length rule of docs/eval.md).
+// The pass reads the shard once, so a shard shorter than `eval_steps *
+// device_batch` is an error with a message rather than a partial number (the
+// validation-length rule).
 void CheckPackedRowsTooShort() {
   const Config config = TinyConfig();
   std::unique_ptr<Model> model = Model::Create(config);

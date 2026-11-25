@@ -1,6 +1,6 @@
 // The fused Muon update: one phase-parameterised device function, its 16
 // phases, the three epilogue folds of the Polar Express iteration, and the two
-// drivers over one device body (docs/kernels.md sections 4 to 6).
+// drivers over one device body.
 //
 // `MuonUpdate` (muon.cu) issues 39 launches for one shape group of one step at
 // the shipped `ns_steps` of 5: fifteen batched cuBLAS GEMMs and twenty-four
@@ -12,13 +12,13 @@
 // Two drivers run the same body, and neither one owns any arithmetic:
 //
 //   * the phase driver launches one grid per phase execution, sized for that
-//     phase. It is the simulator's path (the emulator runs blocks one at a
+//  phase. It is the simulator's path (the emulator runs blocks one at a
 //     time, so a grid barrier there would deadlock), the fallback for a card
 //     without a cooperative launch, and the bisection tool a phase gate uses;
 //   * the cooperative driver launches one grid for the whole group and puts a
 //     grid barrier between the executions. The grid is the resident-block query
 //     of `backends/cuda/device.h`, and a refused launch
-//     (`cudaErrorCooperativeLaunchTooLarge`) falls back to the phase driver
+//  (`cudaErrorCooperativeLaunchTooLarge`) falls back to the phase driver
 //     with one log line.
 //
 // One grid serves every phase of the cooperative driver, so a launch fixes the
@@ -37,7 +37,7 @@
 //     the combined iterate into the partner with the `ca * x + prod` epilogue,
 //     so the `prod` buffer of the multi-launch path doubles as the second
 //     iterate and no third full-size buffer is needed;
-//   * `a` holds `A = X^T X` (tall) or `X X^T` (wide), and `b` holds the
+//  * `a` holds `A = X^T X` (tall) or `X X^T` (wide), and `b` holds the
 //     combined `b = cb * a + cc * a * a` written from the phase 9 accumulator,
 //     which removes the separate `a2` buffer and the pass over `min_dim^2` that
 //     filled it.
@@ -50,7 +50,7 @@
 // reduction order is the one arithmetic difference, and the tests compare it at
 // the family's 1e-5 tolerance against optim_ref.h.
 //
-// See backends/cuda/kernels/muon_fused.h, docs/kernels.md, and docs/model.md.
+// See backends/cuda/kernels/muon_fused.h,, and.
 
 #include "backends/cuda/kernels/muon_fused.h"
 
@@ -151,7 +151,7 @@ __host__ __device__ __forceinline__ void FusedDecodeExec(int exec, int ns_steps,
 
 // --- The batched GEMM of one Polar Express iteration -----------------------
 //
-// The schedule the phase 1 measurement fixed (section 4): 256 threads under
+// The schedule the phase 1 measurement fixed: 256 threads under
 // `__launch_bounds__(256, 3)`, a 128 by 64 block tile, an 8 by 4 micro-tile per
 // thread (32 fp32 accumulators in 16 by 16 thread groups), two double-buffered
 // 8-deep k slices in 12 KiB of shared memory, and one flat
@@ -221,7 +221,7 @@ __device__ __forceinline__ FusedQuad MakeQuad(float x, float y, float z,
   return q;
 }
 
-// The five operand forms of the family (section 4). The first four are
+// The five operand forms of the family. The first four are
 // expressible with the transpose flag pair `GemmParams` already carries.
 enum class FusedForm {
   kXtX,  // A = X^T X    tall branch: transpose_a, operands (x, x)
@@ -432,7 +432,7 @@ __device__ __forceinline__ void ScatterBPlain(const FusedQuad& v, int tid,
 
 // op(B), transposed: stored n by k, so k is contiguous. Thread `tid < 128` owns
 // four k of one column: column `n0 + tid / kQuadsPerSlice` and k slices
-// `k0 + (tid % kQuadsPerSlice) * 4 .. + 3`.
+// `k0 + (tid % kQuadsPerSlice) * 4.. + 3`.
 __device__ __forceinline__ FusedQuad GatherBTransposed(const float* base,
                                                        int ld, int n0, int k0,
                                                        int n_ext, int k_ext,
@@ -1155,7 +1155,7 @@ __device__ void FusedPhase(const FusedPlan& p, int phase, int iter,
 
 // The grid barrier between two phase executions of the cooperative driver.
 //
-// `grid.sync()` is the design's barrier (section 4) and needs the launch to be
+// `grid.sync()` is the design's barrier and needs the launch to be
 // cooperative, which is what the driver checks before it launches. At
 // `ns_steps` 5 there are 27 of them per group, against the 39 launches the
 // multi-launch path issues.

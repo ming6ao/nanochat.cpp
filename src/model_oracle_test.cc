@@ -166,11 +166,10 @@ void CopyCompute(const T* src, std::int64_t count, std::vector<float>* out) {
   }
 }
 
-// This test is also the composition trace gate
-// (docs/model-and-device-bringup.md section 7.4): the graph it drives runs
-// every composition `src/ops.cc` defines - the norm, the qk prep, the value
-// gate, the relu^2 MLP, attention, and the classifier - and the comparison
-// below is against the committed fixture at the bounds
+// This test is also the composition trace gate: the graph it drives runs every
+// composition `src/ops.cc` defines - the norm, the qk prep, the value gate, the
+// relu^2 MLP, attention, and the classifier - and the comparison below is
+// against the committed fixture at the bounds
 // `models/nanochat-default/tolerances.json` records for this file. A
 // composition whose trace left those bounds fails here, which is the
 // section 7.6 condition for touching either path.

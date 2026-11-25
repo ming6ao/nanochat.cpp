@@ -2,7 +2,7 @@
 #define NANOCHAT_BACKENDS_CUDA_GEMM_GEMM_CLASS_H_
 
 // The performance class of a GEMM call, and the rule that refuses a call whose
-// shape cannot use the card (docs/kernels.md Part 3 section 6).
+// shape cannot use the card.
 //
 // `JudgeWgmma` answers "can the body take this call". This header answers the
 // second question the seam must answer before it dispatches: "is this call
@@ -23,7 +23,7 @@
 //    reported rate would be a launch measurement.
 // 3. `kStoreExposed`: the call's roofline bound is below `kIntensityShare` of
 //    the card, because it stores far more bytes than it reuses operands. The
-//    bound is `min(peak, intensity * bandwidth)`, where the intensity is the
+//  bound is `min(peak, intensity * bandwidth)`, where the intensity is the
 //    necessary work over the bytes the call must move once.
 //
 // Rules 2 and 3 read a rate, so a *verdict* from them is not a measurement. The

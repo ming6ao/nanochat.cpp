@@ -4,9 +4,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-// The C application binary interface for the in-process Python API
-// (docs/python.md section 4). A Python binding loads the shared library
-// with the standard `ctypes` module and calls these functions.
+// The C application binary interface for the in-process Python API. A Python
+// binding loads the shared library with the standard `ctypes` module and calls
+// these functions.
 //
 // Every type here is a C type. No C++ type crosses the boundary. Opaque handles
 // hide the C++ objects. This header is additive; it changes no frozen header.
@@ -30,7 +30,7 @@ typedef struct nanochat_tokenizer nanochat_tokenizer;
 
 // Model hyperparameters, a mirror of nanochat::Config. `value_embedding` is
 // nonzero when the ResFormer value embeddings are present. The Track 3 preset
-// sets it to zero (docs/distributed.md section 8).
+// sets it to zero.
 typedef struct {
   int num_layers;
   int num_heads;
@@ -44,11 +44,10 @@ typedef struct {
   int value_embedding;
 } nanochat_config;
 
-// Model-derived planning inputs (docs/python.md section 4.1). `total` counts
-// every allocated parameter, including the token and value embeddings.
-// `transformer_matrices` and `lm_head` mirror the reference
-// `GPT.num_scaling_params()`. The shim fills this from `CountParams` and
-// `EstimateFlopsPerToken`.
+// Model-derived planning inputs. `total` counts every allocated parameter,
+// including the token and value embeddings. `transformer_matrices` and
+// `lm_head` mirror the reference `GPT.num_scaling_params`. The shim fills this
+// from `CountParams` and `EstimateFlopsPerToken`.
 typedef struct {
   int64_t total;
   int64_t transformer_matrices;
@@ -177,29 +176,29 @@ const char* nanochat_version(void);
 // The active backend: "cpu" for the reference backend, or "cuda" when the
 // library links the CUDA kernels. The string is static. Call after
 // nanochat_init. `nanochat_compute_type_size` reports the parameter element
-// size in bytes, which is four for fp32 (docs/precision.md).
+// size in bytes, which is four for fp32.
 const char* nanochat_backend(void);
 int nanochat_compute_type_size(void);
 
 // Fills `out` with a description of the active device.
 void nanochat_device_info(nanochat_device* out);
 
-// Enumerates the local accelerators for the single-client multi-device runtime
-// (docs/distributed.md Part 3, section 5.1). `nanochat_device_count` returns
-// the number of local devices: one on the reference backend, or the CUDA device
-// count. `nanochat_device_at` fills `out` with the device at `ordinal` and
-// returns 0 on success, or a nonzero value when `ordinal` is out of range. The
-// device name points at a static string; the caller must not free it.
+// Enumerates the local accelerators for the single-client multi-device runtime.
+// `nanochat_device_count` returns the number of local devices: one on the
+// reference backend, or the CUDA device count. `nanochat_device_at` fills `out`
+// with the device at `ordinal` and returns 0 on success, or a nonzero value
+// when `ordinal` is out of range. The device name points at a static string;
+// the caller must not free it.
 int nanochat_device_count(void);
 int nanochat_device_at(int ordinal, nanochat_device* out);
 
-// The single-client multi-device runtime (docs/distributed.md Part 3). A
-// mesh handle owns one `MeshSpec`; a runtime handle owns one `MeshRuntime`,
-// with one model replica per device. `nanochat_runtime_train_step` splits one
-// global batch across the mesh, reduces the gradients in process, and returns
-// the global mean loss. `nanochat_runtime_param_read` copies a replica
-// parameter to the host through the kernel seam, so it is safe on a device
-// backend. Create the mesh first, then the runtime, and free each handle once.
+// The single-client multi-device runtime. A mesh handle owns one `MeshSpec`; a
+// runtime handle owns one `MeshRuntime`, with one model replica per device.
+// `nanochat_runtime_train_step` splits one global batch across the mesh,
+// reduces the gradients in process, and returns the global mean loss.
+// `nanochat_runtime_param_read` copies a replica parameter to the host through
+// the kernel seam, so it is safe on a device backend. Create the mesh first,
+// then the runtime, and free each handle once.
 typedef struct nanochat_mesh nanochat_mesh;
 typedef struct nanochat_runtime nanochat_runtime;
 
@@ -227,12 +226,11 @@ int nanochat_runtime_world_size(nanochat_runtime* runtime);
 float nanochat_runtime_train_step(nanochat_runtime* runtime, const int* tokens,
                                   const int* targets);
 
-// One step report, a mirror of `nanochat::MeshMetrics`
-// (docs/distributed.md Part 3, section 20.4). `device_count` is the mesh
-// size. `loss` points to `device_count` per-replica losses. The buffer belongs
-// to the runtime and stays valid until the next step or the next call to
-// nanochat_runtime_metrics. `grad_norm` is the global gradient norm after the
-// reduce, so every replica reports the same value. `step_seconds` is the
+// One step report, a mirror of `nanochat::MeshMetrics`. `device_count` is the
+// mesh size. `loss` points to `device_count` per-replica losses. The buffer
+// belongs to the runtime and stays valid until the next step or the next call
+// to nanochat_runtime_metrics. `grad_norm` is the global gradient norm after
+// the reduce, so every replica reports the same value. `step_seconds` is the
 // wall-clock time of the last step.
 typedef struct {
   int device_count;
@@ -272,21 +270,20 @@ void nanochat_runtime_save(nanochat_runtime* runtime, const char* path);
 void nanochat_runtime_load(nanochat_runtime* runtime, const char* path);
 
 // Loads the parameter records of a checkpoint into every replica and leaves the
-// optimizer state and the step unchanged (docs/checkpoint-format.md
-// section 9.1). A fine-tuning warm start uses this entry point, so it does not
-// inherit the pretraining moments. The optimizer section is not read. A load
-// that does not find the file sets the thread-local error.
+// optimizer state and the step unchanged. A fine-tuning warm start uses this
+// entry point, so it does not inherit the pretraining moments. The optimizer
+// section is not read. A load that does not find the file sets the thread-local
+// error.
 void nanochat_runtime_load_weights(nanochat_runtime* runtime, const char* path);
 
 // The 1-based step of the last step, or the loaded step after a load. Returns
 // -1 on a bad handle.
 int nanochat_runtime_step(nanochat_runtime* runtime);
 
-// The mesh training driver (docs/distributed.md Part 3, section 10.1 and
-// docs/distributed.md Part 1, section 6.6). The driver owns the step
-// loop, the metric record, the summary, the checkpoint interval, and the
-// resume. It drives one runtime and one data loader, so the client calls one
-// function per run and never steps the optimizer itself.
+// The mesh training driver. The driver owns the step loop, the metric record,
+// the summary, the checkpoint interval, and the resume. It drives one runtime
+// and one data loader, so the client calls one function per run and never steps
+// the optimizer itself.
 //
 // The caller fills one config and runs it. Python owns the job file for the
 // child process, so this interface carries no serializer and no parser.
@@ -340,8 +337,8 @@ typedef struct {
   // is ignored, so a fine-tuning run can pass its own rates. A null pointer
   // selects the named preset.
   const nanochat_optim_config* optimizer;
-  // A weights-only warm start. The driver loads the parameter records and
-  // keeps the fresh optimizer state (docs/checkpoint-format.md section 9.1).
+  // A weights-only warm start. The driver loads the parameter records and keeps
+  // the fresh optimizer state.
   const char* warm_start_path;
   double flops_per_token;  // 0 selects the model estimate
   double peak_flops;       // 0 selects the active device table
@@ -350,9 +347,9 @@ typedef struct {
   nanochat_mesh_output_config output;
 } nanochat_mesh_train_config;
 
-// One driver run summary (docs/distributed.md Part 3, section 10.1). The
-// caller allocates it. `interrupted` is nonzero when the run stopped before
-// the last step. `checkpoint` is a NUL-terminated path.
+// One driver run summary. The caller allocates it. `interrupted` is nonzero
+// when the run stopped before the last step. `checkpoint` is a NUL-terminated
+// path.
 typedef struct {
   int steps;
   int interrupted;
@@ -380,34 +377,32 @@ void nanochat_model_free(nanochat_model* model);
 float nanochat_forward_loss(nanochat_model* model, const int* tokens,
                             const int* targets, int batch, int seq);
 void nanochat_backward(nanochat_model* model);
-// Weighted backward for SFT and RL (docs/post-training.md section 2.2).
-// `row_weights` holds one weight per row, that is `batch * seq` entries. A null
-// model or a null weight buffer is an error. The call accumulates into the
-// parameter gradients, so call nanochat_zero_grad first for a fresh gradient.
+// Weighted backward for SFT and RL. `row_weights` holds one weight per row,
+// that is `batch * seq` entries. A null model or a null weight buffer is an
+// error. The call accumulates into the parameter gradients, so call
+// nanochat_zero_grad first for a fresh gradient.
 void nanochat_backward_weighted(nanochat_model* model, const float* row_weights,
                                 float scale);
-// Gradient accumulation (docs/distributed.md Part 1, section 6.1).
-// Accumulates the backward pass over the most recent forward into the parameter
-// gradients without zeroing them. `scale` multiplies the loss gradient; use `1
-// / micro_batches`. A null model is an error.
+// Gradient accumulation. Accumulates the backward pass over the most recent
+// forward into the parameter gradients without zeroing them. `scale` multiplies
+// the loss gradient; use `1 / micro_batches`. A null model is an error.
 void nanochat_backward_accumulate(nanochat_model* model, float scale);
-// Forward + backward + one optimizer step (docs/distributed.md Part 1,
-// section 6.1). Returns the batch-mean loss over the valid targets. A null
-// `optimizer` runs the forward and backward without an update.
+// Forward + backward + one optimizer step. Returns the batch-mean loss over the
+// valid targets. A null `optimizer` runs the forward and backward without an
+// update.
 float nanochat_train_step(nanochat_model* model, nanochat_optim* optimizer,
                           const int* tokens, const int* targets, int batch,
                           int seq);
-// One reinforcement-learning optimizer step (docs/distributed.md section
-// 5.7, docs/post-training.md section 5.2). It runs ForwardLoss, then
+// One reinforcement-learning optimizer step. It runs ForwardLoss, then
 // BackwardWeighted with `advantages` as the per-row weight, then
 // Optimizer::Step(step). The divisor `num_valid * num_passes *
 // examples_per_rank` is computed in C++, so the caller never computes it;
 // `num_valid` is the number of `targets` that are not -1. `tokens` and
 // `targets` hold `batch * seq` entries and `advantages` holds one weight per
-// row, that is `batch * seq` entries. The `-1` target is the only mask
-// channel. `step` is 1-based and drives the optimizer schedules. Returns the
-// forward mean loss over the valid targets. A null `optimizer` runs the step
-// without the parameter update. A null model or input buffer, a nonpositive
+// row, that is `batch * seq` entries. The `-1` target is the only mask channel.
+// `step` is 1-based and drives the optimizer schedules. Returns the forward
+// mean loss over the valid targets. A null `optimizer` runs the step without
+// the parameter update. A null model or input buffer, a nonpositive
 // `batch`/`seq`, or a nonpositive `num_passes`/`examples_per_rank` is an error.
 float nanochat_rl_step(nanochat_model* model, nanochat_optim* optimizer,
                        const int* tokens, const int* targets,
@@ -419,28 +414,25 @@ int nanochat_param_info(nanochat_model* model, int index, nanochat_param* out);
 
 // Copies `count` elements at `offset` of parameter `index` between the model
 // buffer and the host buffer `data`. `grad` selects the gradient when nonzero
-// and the value otherwise. Each function returns the number of elements
-// copied, or a negative value on error. Use these instead of dereferencing the
+// and the value otherwise. Each function returns the number of elements copied,
+// or a negative value on error. Use these instead of dereferencing the
 // `nanochat_param` pointers, because a device backend keeps the buffers in
 // device memory. For a value the host buffer holds the build compute type
-// (`nanochat_compute_type_size()` bytes per element); for a gradient it always
-// holds four-byte float32 (docs/precision.md section 5). A value write also
-// rebuilds the fp32 master from the compute copy, so the next optimizer step
-// cannot discard it.
+// (`nanochat_compute_type_size` bytes per element); for a gradient it always
+// holds four-byte float32. A value write also rebuilds the fp32 master from the
+// compute copy, so the next optimizer step cannot discard it.
 int64_t nanochat_param_read(nanochat_model* model, int index, int grad,
                             int64_t offset, int64_t count, void* data);
 int64_t nanochat_param_write(nanochat_model* model, int index, int grad,
                              int64_t offset, int64_t count, const void* data);
 // `nanochat_save` writes the self-describing `NCHKPT01` container with the
 // parameters only. `nanochat_load` accepts that container and the legacy
-// `NCMDL001` file, so an older checkpoint still loads in process
-// (docs/model.md).
+// `NCMDL001` file, so an older checkpoint still loads in process.
 void nanochat_save(nanochat_model* model, const char* path);
 void nanochat_load(nanochat_model* model, const char* path);
-// The checkpoint container surface (docs/model.md). The byte layout lives in
-// `src/data.cc` only; this surface lets a host tool build and inspect a
-// container without repeating the layout. The C++ training runtime does not
-// need it.
+// The checkpoint container surface. The byte layout lives in `src/data.cc`
+// only; this surface lets a host tool build and inspect a container without
+// repeating the layout. The C++ training runtime does not need it.
 //
 // One record and its attributes. A writer fills the struct, and a reader
 // returns it. `attributes` points to `attribute_count` entries, or to null.
@@ -491,10 +483,9 @@ nanochat_status nanochat_checkpoint_read(const char* path,
 // Releases a handle and the arrays it owns. A null handle is accepted.
 void nanochat_checkpoint_free(nanochat_checkpoint* owner);
 
-// The run metadata block of the container
-// (docs/checkpoint-format.md sections 5.3 and 9). A version 1 file
-// carries it; a version 0 file reads as the defaults, so every field is always
-// defined and a caller needs no presence test.
+// The run metadata block of the container. A version 1 file carries it; a
+// version 0 file reads as the defaults, so every field is always defined and a
+// caller needs no presence test.
 //
 // The stage values match `nanochat::Stage` (open decision O3) and never change;
 // the C surface spells them out so a binding holds no C++ enum. There is no
@@ -564,10 +555,9 @@ const char* nanochat_checkpoint_metadata_config_json(
     const nanochat_checkpoint_metadata* meta);
 
 // Fills `out` with a named preset of the optimizer and scheduler
-// hyperparameters, so a client gets the same values as the `train`
-// subcommand's `--preset` flag without copying them. `name` is `track3`
-// today. A null `out`, a null `name`, or an unknown name is an error. See
-// docs/distributed.md Part 3, section 20.4.
+// hyperparameters, so a client gets the same values as the `train` subcommand's
+// `--preset` flag without copying them. `name` is `track3` today. A null `out`,
+// a null `name`, or an unknown name is an error. 4.
 nanochat_status nanochat_optim_config_preset(const char* name,
                                              nanochat_optim_config* out);
 

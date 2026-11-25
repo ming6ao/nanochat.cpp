@@ -1,4 +1,4 @@
-// The gate of the warpgroup body's judge (docs/kernels.md Part 3 section 4).
+// The gate of the warpgroup body's judge.
 //
 // `JudgeWgmma` states the eight conditions a call must hold and six refusal
 // names, and it is precision free and device free, so every one of them is

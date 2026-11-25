@@ -1,5 +1,5 @@
 // src/optimizer_state_test.cc -- the optimizer-state records in the checkpoint
-// container (docs/post-training.md section 7).
+// container.
 //
 // The test proves three things on the tiny architecture used by
 // `src/harness_test.cc` and `src/optim_test.cc`:
@@ -281,10 +281,9 @@ void TestParameterOnlyStaysLoadable() {
   ExpectSameOptimizerState(restored_path, reference_zero_path);
 }
 
-// The parameter-only read skips the optimizer-state section
-// (docs/checkpoint-format.md sections 9 and 22). A full file reads the same
-// parameters in both modes, and a truncated optimizer section does not stop a
-// parameter-only read.
+// The parameter-only read skips the optimizer-state section. A full file reads
+// the same parameters in both modes, and a truncated optimizer section does not
+// stop a parameter-only read.
 void TestParameterOnlyReadSkipsOptimizerState() {
   const Config config = TinyConfig();
   const int batch = 2;
@@ -395,11 +394,11 @@ void TestParameterOnlyReadSkipsOptimizerState() {
   }
 }
 
-// The optimizer-step record round-trips and drives a resumed schedule
-// (docs/distributed.md Part 1, section 6). The 4-arg `SaveModel` writes
-// the step beside the optimizer state; the 4-arg `LoadModel` reads it back, so
-// a resume continues from the stored step instead of restarting the warmup. A
-// parameter-only file carries no step record and leaves the caller at zero.
+// The optimizer-step record round-trips and drives a resumed schedule. The
+// 4-arg `SaveModel` writes the step beside the optimizer state; the 4-arg
+// `LoadModel` reads it back, so a resume continues from the stored step instead
+// of restarting the warmup. A parameter-only file carries no step record and
+// leaves the caller at zero.
 void TestOptimizerStepRoundTrip() {
   const Config config = TinyConfig();
   const int batch = 2;

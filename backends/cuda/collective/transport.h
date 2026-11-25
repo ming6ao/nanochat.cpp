@@ -1,10 +1,10 @@
 #ifndef NANOCHAT_BACKENDS_CUDA_COLLECTIVE_TRANSPORT_H_
 #define NANOCHAT_BACKENDS_CUDA_COLLECTIVE_TRANSPORT_H_
 
-// The backend-private transport interface for the native collective
-// (docs/distributed.md Part 2, section 3). It is not part of the frozen
-// seam, so the CUDA implementations may include CUDA headers. This header
-// itself stays vendor-free so the CPU schedule test can include it.
+// The backend-private transport interface for the native collective. It is not
+// part of the frozen seam, so the CUDA implementations may include CUDA
+// headers. This header itself stays vendor-free so the CPU schedule test can
+// include it.
 //
 // A `Transport` connects this rank to one peer. A group with mixed links holds
 // one instance for each ring neighbor. The transport is completion-based: the
@@ -59,7 +59,7 @@ class Transport {
 
   // Publishes the local transfer window to the peer and imports the peer's
   // window. `window` is owned by the adapter. Call once, and again after a
-  // growth (section 5.4).
+  // growth.
   virtual bool RegisterWindow(void* window, std::size_t bytes) = 0;
 
   // The number of receive slots for this direction. A ring needs two.
@@ -84,8 +84,7 @@ class Transport {
   virtual void Release(Token token) = 0;
 };
 
-// The per-edge capabilities the selection rule consults
-// (docs/distributed.md Part 2, section 3.2).
+// The per-edge capabilities the selection rule consults.
 struct PeerCapabilities {
   bool peer_access = false;     // cudaDeviceCanAccessPeer for the pair
   bool rdma_reachable = false;  // an RDMA adapter reaches the peer

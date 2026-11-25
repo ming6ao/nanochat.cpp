@@ -7,23 +7,21 @@
 #include <type_traits>
 
 // Core value types shared by every layer: the precision alias, the storage
-// dtype tags, and the backend capability report. This header is vendor-free
-// on purpose (docs/build.md, dependency invariants): no
-// CUDA/HIP header is ever reachable from it, so a backend can be replaced as a
-// build/link decision. See docs/build.md.
+// dtype tags, and the backend capability report. This header is vendor-free on
+// purpose (dependency invariants): no CUDA/HIP header is ever reachable from
+// it, so a backend can be replaced as a build/link decision.
 
 namespace nanochat {
 
 // ---------------------------------------------------------------------------
-// Precision (docs/build.md)
+// Precision
 // ---------------------------------------------------------------------------
 //
-// Selected at build time by the toolchain: `--config=fp32`, `--config=bf16`,
-// or `--config=fp8`. Each sets one value, `NANOCHAT_PRECISION`, which maps
-// to `BuildPrecision` below.
-// There is one precision per build and no runtime dtype dispatch. The
-// persistent state stays fp32 in every build; see `GradientType` below and
-// docs/precision.md section 5.
+// Selected at build time by the toolchain: `--config=fp32`, `--config=bf16`, or
+// `--config=fp8`. Each sets one value, `NANOCHAT_PRECISION`, which maps to
+// `BuildPrecision` below. There is one precision per build and no runtime dtype
+// dispatch. The persistent state stays fp32 in every build; see `GradientType`
+// below and
 
 #if defined(__CUDACC__)
 #define NANOCHAT_HOST_DEVICE __host__ __device__
@@ -139,12 +137,12 @@ inline constexpr BuildPrecision kBuildPrecision =
     static_cast<BuildPrecision>(NANOCHAT_PRECISION);
 
 // True when the compute type is bf16. The fp8 build computes in bf16 and
-// quantizes the eligible matmuls (docs/precision.md Part 1, section 6.1).
+// quantizes the eligible matmuls.
 //
 // This is the only precision predicate in the tree. A new precision joins it
 // only when its compute type is `Bf16`; which family serves that precision is a
-// per-package answer, so each `BUILD.bazel` names it in its own `select()`
-// (docs/precision.md section 1.1). No source tests the numeric define.
+// per-package answer, so each `BUILD.bazel` names it in its own `select`. No
+// source tests the numeric define.
 inline constexpr bool kComputeIsBf16 = kBuildPrecision != BuildPrecision::kFp32;
 
 // True in the fp8 build. The graph reads `if constexpr (kFp8Build)` instead of
@@ -171,11 +169,10 @@ inline float ComputeToFloat(ComputeType value) {
 // ---------------------------------------------------------------------------
 
 // The dtype tags. The first three are the container storage codes, so their
-// values are the on-disk contract (docs/precision.md section 5). The code 3
-// belonged to `kFp16`. Stage 1 of docs/precision.md retired that tag and keeps
-// the code reserved. The two fp8 tags are GEMM operand tags, not storage codes:
-// the checkpoint container stays fp32, so `IsStorageDType` rejects both
-// (docs/precision.md Part 1, section 3.1).
+// values are the on-disk contract. The code 3 belonged to `kFp16`. Stage 1 of
+// retired that tag and keeps the code reserved. The two fp8 tags are GEMM
+// operand tags, not storage codes: the checkpoint container stays fp32, so
+// `IsStorageDType` rejects both.
 enum class DType {
   kFp32 = 0,
   kBf16 = 1,
@@ -280,7 +277,7 @@ inline constexpr std::uint64_t kFeatureMuon = CapabilityBit(10);
 //   kFeatureOverrideRmsNorm        residual add + RmsNorm, for `rms_norm`
 //   kFeatureOverrideQkPrep         norm + rope + scale, for `qk_prep`
 //   kFeatureFusedAttention         attention with qk_prep folded in, for
-//                                  `attention` (the v2 candidate)
+//  `attention` (the v2 candidate)
 //   kFeatureOverrideClassifier     softcap + cross-entropy + the logits scale,
 //                                  for `classifier`
 inline constexpr std::uint64_t kFeatureOverrideRmsNorm = CapabilityBit(11);
@@ -303,9 +300,9 @@ inline constexpr std::uint64_t kFeatureFusedQkPrep = kFeatureOverrideQkPrep;
 inline constexpr std::uint64_t kFeatureFusedClassifier =
     kFeatureOverrideClassifier;
 
-// A vendor-free description of the active device. `kernels::GetCaps()` returns
+// A vendor-free description of the active device. `kernels::GetCaps` returns
 // one of these; the host fails fast at startup when the build's precision is
-// not in the supported set (docs/build.md).
+// not in the supported set.
 struct Caps {
   int device_index = 0;
   int compute_major = 0;
@@ -328,8 +325,8 @@ struct Caps {
 
   const char* device_name = "cpu";
 
-  // True when the device can run arithmetic at `dtype`. Only the compute
-  // dtypes are meaningful; int8 is storage-only (docs/precision.md section 5).
+  // True when the device can run arithmetic at `dtype`. Only the compute dtypes
+  // are meaningful; int8 is storage-only.
   bool Supports(DType dtype) const {
     if (dtype == DType::kFp32) return supports_fp32;
     if (dtype == DType::kBf16) return supports_bf16;

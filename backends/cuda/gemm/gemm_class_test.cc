@@ -1,5 +1,4 @@
-// The gate of the GEMM performance class (gemm_class.h, docs/kernels.md Part 3
-// section 6).
+// The gate of the GEMM performance class (gemm_class.hsection 6).
 //
 // Every rule is arithmetic over a call's extents and three rates, so the whole
 // class is checkable with no card. The budget below is the H100 entry of

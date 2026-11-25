@@ -8,9 +8,8 @@
 #include <type_traits>
 #include <vector>
 
-// The field visitor: forward- and backward-compatible serialization for the
-// run metadata block of the checkpoint container
-// (docs/checkpoint-format.md section 6).
+// The field visitor: forward- and backward-compatible serialization for the run
+// metadata block of the checkpoint container.
 //
 // This is a port of `gemma.cpp` `io/fields.h`, which follows the libjxl
 // `lib/jxl/fields.h` design. The contract names are kept verbatim so a reviewer
@@ -19,16 +18,15 @@
 // `ReadResult{pos, missing_fields, extra_u32}`.
 //
 // This header is host-only and vendor-free: it includes no device, SIMD, or
-// backend header, and no kernel header includes it (docs/build.md). The
-// visit-or-skip mechanism is plain scalar code over a word stream, so a kernel
-// never needs it.
+// backend header, and no kernel header includes it. The visit-or-skip mechanism
+// is plain scalar code over a word stream, so a kernel never needs it.
 //
 // Design goals:
 // - self-contained, so no separate schema compiler is needed (rules out
 //   Protocol Buffers, FlatBuffers, and Cap'n Proto);
 // - small enough to audit in one sitting (rules out Apache Fury and bitsery);
 // - old code reads new data, and new code reads old data, so adding a metadata
-//   field never rewrites the checkpoints that already sit on the Hub (rules out
+//  field never rewrites the checkpoints that already sit on the Hub (rules out
 //   yas and msgpack);
 // - no user-specified version and no stored field names (rules out cereal,
 //   JSON, and GGUF). A caller appends one line to `VisitFields` and nothing
@@ -41,10 +39,10 @@
 //
 // The word stream, which is the contract between the writer and the reader:
 // - `std::uint32_t`, `std::int32_t`, and `float` take one word each. A float
-//   travels as its bit pattern (`std::bit_cast`), so a read never converts a
+//  travels as its bit pattern (`std::bit_cast`), so a read never converts a
 //   value.
 // - `std::uint64_t` takes two words, the low 32 bits first and then bits 32-63
-//   (open decision O6). The metadata schema declares `std::uint64_t step`, so
+//  (open decision O6). The metadata schema declares `std::uint64_t step`, so
 //   the stream has to say how a 64-bit value is carried. The port keeps the
 //   32-bit word stream and the full range: capping the step at `2^32 - 1` loses
 //   a long run, and one word cannot hold it. The order is part of the contract,
@@ -74,9 +72,8 @@ namespace nanochat {
 struct IFields;  // Breaks the cycle with IFieldsVisitor::operator()(IFields&).
 
 // A view of the serialized words of a metadata block. The container holds the
-// words as little-endian `uint32` values on disk
-// (docs/checkpoint-format.md section 5.2), and `src/data.cc` converts them
-// once.
+// words as little-endian `uint32` values on disk, and `src/data.cc` converts
+// them once.
 using SerializedSpan = std::span<const std::uint32_t>;
 
 // Returns ceil(num / den). The local stand-in for the upstream `DivCeil`: a
@@ -211,7 +208,7 @@ class IFieldsVisitor {
 // HOWTO:
 // - declare the members with initializers, e.g. `std::uint32_t schema = 1;`;
 // - define `void VisitFields(IFieldsVisitor& visitor)` and call
-//   `visitor(field);` once per field, in the order the format fixes;
+//  `visitor(field);` once per field, in the order the format fixes;
 // - define `const char* Name()`, which is a caption for `Print` and is never
 //   stored in the stream;
 // - append a new field last. A field is never reordered, renamed, or removed.

@@ -4,10 +4,10 @@
 // Test-only helper for writing fixture parameters into a model.
 //
 // The canonical persistent weight is the fp32 master, and the compute copy is
-// derived from it (docs/precision.md section 5). A fixture carries fp32 values,
-// so a test writes the master and then asks the model to rebuild the compute
-// copy with `Model::SyncCompute()`. In the fp32 build the master aliases the
-// compute copy, so the write is the same write and the sync is a no-op.
+// derived from it. A fixture carries fp32 values, so a test writes the master
+// and then asks the model to rebuild the compute copy with
+// `Model::SyncCompute`. In the fp32 build the master aliases the compute copy,
+// so the write is the same write and the sync is a no-op.
 //
 // This header is part of the `//tests:oracle_fixture` library, so the fixture
 // readers that need it already depend on it.
@@ -28,7 +28,7 @@ namespace testutil {
 // A test that compares against a committed fp32 PyTorch golden runs only in
 // this build. The bf16 build rounds every stored activation and weight to 7
 // mantissa bits, so it cannot reproduce an fp32 golden. The bf16 parity gate is
-// the separate bf16 numeric trace (docs/precision.md section 6, Stage 2).
+// the separate bf16 numeric trace (section 6, Stage 2).
 inline constexpr bool kFp32Compute = !nanochat::kComputeIsBf16;
 
 // Returns true when a golden-fixture parity test must stop without running.

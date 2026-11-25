@@ -1,6 +1,5 @@
-// tests/device_profile_test.cc -- the device profile / MFU consistency gate
-// (docs/simulator.md section 7) and the caps.json derivation gate
-// (docs/model-and-device-bringup.md sections 6 and 16).
+// tests/device_profile_test.cc -- the device profile / MFU consistency gate and
+// the caps.json derivation gate.
 //
 // The simulator reads its capability data from `nanochat/device_profile.h` and
 // its MFU peak rate from `PeakFlopsForDevice` in `src/train.cc`. The two tables
@@ -13,7 +12,7 @@
 //      precision the MFU table models: the bf16 tensor-core rate on a device
 //      with bf16, the fp32 CUDA-core rate otherwise.
 //   4. The fp8 rate and the fp8 flag agree, and an fp8 device reports compute
-//      capability 8.9 or higher (docs/testing.md Part 1, section 3.1).
+//      capability 8.9 or higher.
 //
 // The table itself is derived, not maintained: every row comes from a
 // `devices[]` entry in `backends/<name>/caps.json` through
@@ -23,7 +22,7 @@
 //   5. Every declared field of a declared device appears in its derived row,
 //      field for field, so a declaration cannot drift from the table.
 //   6. The derived table has exactly one row per declared device: nothing
-//      declared is dropped, and no row exists that no declaration owns (a
+//  declared is dropped, and no row exists that no declaration owns (a
 //      device that is not declared cannot be silently added to a header).
 //   7. A declaration that is not an accelerator (`"is_device": false`, the
 //      reference host) contributes no row, because it has no launch cost, no
@@ -108,12 +107,12 @@ std::string LocateCaps(const char* backend) {
   return std::string();
 }
 
-// The rate the reference recipe's Model FLOPs Utilization line divides by: the
+// The rate the reference recipe's Model FLOPs Utilization line divides: the
 // tensor-core bf16 rate on a device with bf16, and the CUDA-core fp32 rate
 // otherwise. The Turing T4 has tensor cores but no bf16, so it reports the fp32
-// rate. See docs/precision.md. A declaration states this rate and the precision
-// it is quoted at, so the table below is a check on the declaration rather than
-// a second copy of it.
+// rate. A declaration states this rate and the precision it is quoted at, so
+// the table below is a check on the declaration rather than a second copy of
+// it.
 struct ReferenceCandidate {
   double flops = 0.0;
   const char* precision = "fp32";
@@ -167,8 +166,8 @@ void TestJoinKey() {
 
 void TestUnknownDeviceRefusal() {
   // One message and one device list for every command, so the roofline report,
-  // the simulator, and the benchmark tool refuse an unknown device the same way
-  // (docs/performance-model.md section 6).
+  // the simulator, and the benchmark tool refuse an unknown device the same
+  // way.
   const std::string list = nanochat::DeviceNameList();
   ExpectTrue(!list.empty(), "the declared device list is not empty");
   for (const DeviceProfile* profile : nanochat::AllDeviceProfiles()) {
@@ -195,7 +194,7 @@ void TestMfuConsistency() {
     // declaration. These three checks are what keeps a card's reference rate
     // from drifting away from the card's other rates: the reference rate must
     // equal one of the declared rates, and it must be the rate the documented
-    // rule selects (docs/performance-model.md section 6).
+    // rule selects.
     const ReferenceCandidate candidate = MfuReference(*profile);
     ExpectTrue(
         profile->reference_peak_flops > 0.0,
@@ -239,9 +238,8 @@ void TestMfuConsistency() {
 }
 
 void TestLimitTable() {
-  // The fp8 rate and the bandwidth column (docs/performance-model.md section
-  // 6). Hopper carries both; the older targets carry a bandwidth only, and a
-  // zero fp8 rate means "no fp8 path".
+  // The fp8 rate and the bandwidth column. Hopper carries both; the older
+  // targets carry a bandwidth only, and a zero fp8 rate means "no fp8 path".
   const DeviceProfile* h100 = nanochat::FindDeviceProfile("h100");
   ExpectTrue(h100 != nullptr, "h100 is in the table");
   if (h100 != nullptr) {
@@ -310,8 +308,7 @@ void TestCapsProjection() {
 }
 
 void TestFp8Capability() {
-  // The fp8 rows (docs/simulator.md Part 7, section 3,
-  // docs/testing.md Part 1, section 3.1). Three rules hold:
+  // The fp8 rows. Three rules hold:
   //   1. A nonzero fp8 rate means `supports_fp8` is true, and the opposite.
   //   2. An fp8 device reports compute capability 8.9 or higher.
   //   3. The `Caps` projection carries the flag, and `Supports` answers for
@@ -341,7 +338,7 @@ void TestFp8Capability() {
         Format("Supports(kFp8E5M2) agrees for \"%s\"", name.c_str()));
   }
   // An fp8 operand is one byte, and it is not a container storage code: the
-  // checkpoint stays fp32 (docs/precision.md Part 1, section 3.1).
+  // checkpoint stays fp32.
   ExpectTrue(nanochat::SizeOf(nanochat::DType::kFp8E4M3) == 1,
              "E4M3 is one byte");
   ExpectTrue(nanochat::SizeOf(nanochat::DType::kFp8E5M2) == 1,

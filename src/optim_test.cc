@@ -9,7 +9,7 @@
 //      against the Muon kernel driven one parameter at a time, including the
 //      global gradient-norm clip;
 //   4. an independent closed form for a zero gradient, where both optimizers
-//      reduce to `p <- p * (1 - lr * weight_decay)`.
+//  reduce to `p <- p * (1 - lr * weight_decay)`.
 //
 // The schedules are checked with `step - 1` as nanochat's 0-based loop counter,
 // because Optimizer::Step is 1-based.
@@ -139,7 +139,7 @@ SchedulerConfig MakeSchedulerConfig() {
 }
 
 // ---------------------------------------------------------------------------
-// 1. Schedules
+//   1. Schedules
 // ---------------------------------------------------------------------------
 
 void TestSchedules() {
@@ -183,11 +183,10 @@ void TestSchedules() {
   std::printf("optim_test: schedules ok\n");
 }
 
-// The SFT progress schedule (design decision D1 of docs/parity.md):
-// the three branches of `scripts/chat_sft.py:310-317`, the inclusive right
-// endpoint of the constant segment, the `progress == 1.0` endpoint, and the two
-// guard cases (`warmup_ratio == 0`, `warmdown_ratio == 0`) that must not divide
-// by zero.
+// The SFT progress schedule (design decision D1): the three branches of
+// `scripts/chat_sft.py:310-317`, the inclusive right endpoint of the constant
+// segment, the `progress == 1.0` endpoint, and the two guard cases
+// (`warmup_ratio == 0`, `warmdown_ratio == 0`) that must not divide by zero.
 void TestLrMultiplierForProgress() {
   SchedulerConfig config = MakeSchedulerConfig();
   config.warmup_ratio = 0.1f;
@@ -216,7 +215,7 @@ void TestLrMultiplierForProgress() {
   ExpectNear(scheduler.LrMultiplierForProgress(1.0f), config.final_lr_frac,
              1e-6f, "LrMultiplierForProgress(1.0) is not final_lr_frac");
 
-  // The pinned SFT run: no warmup (section 5.2), so the first branch is off and
+  // The pinned SFT run: no warmup, so the first branch is off and
   // no input may divide by zero.
   SchedulerConfig pinned = MakeSchedulerConfig();
   pinned.warmup_ratio = 0.0f;
@@ -275,7 +274,7 @@ void TestLrMultiplierForProgress() {
 
 // The warmdown count must match Python's `round`, so a half-integer product
 // rounds to even. A half-away-from-zero count starts the warmdown one step
-// early. See docs/parity.md D9.
+// early.
 void TestWarmdownRounding() {
   SchedulerConfig config = MakeSchedulerConfig();
   config.num_iterations = 5;
@@ -538,7 +537,7 @@ void RunStepsTest(float clip, float init_lr_frac = 1.0f) {
 }
 
 // ---------------------------------------------------------------------------
-// 4. Zero gradient: both optimizers reduce to `p <- p * (1 - lr * wd)`.
+//   4. Zero gradient: both optimizers reduce to `p <- p * (1 - lr * wd)`.
 // ---------------------------------------------------------------------------
 
 void RunZeroGradTest() {
@@ -739,7 +738,7 @@ void TestInitLrFrac() {
 }
 
 // ---------------------------------------------------------------------------
-// 5. TrainStep wiring: the model's convenience entry point drives the
+//   5. TrainStep wiring: the model's convenience entry point drives the
 // optimizer and advances its own 1-based step counter.
 // ---------------------------------------------------------------------------
 

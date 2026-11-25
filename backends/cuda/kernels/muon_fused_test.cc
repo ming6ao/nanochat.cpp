@@ -1,12 +1,12 @@
-// T1 GPU correctness gate for the fused Muon path (docs/kernels.md
-// section 6, phases 2 to 4 of section 5).
+// T1 GPU correctness gate for the fused Muon path (section 6, phases 2 to 4 of
+// section 5).
 //
 // Three implementations of one Muon step run on one input and one seed:
 //
 //   * the host reference, `testing/optim_ref.h`, which is the specification;
 //   * the shipped `MuonUpdate`, which is the multi-launch path and keeps cuBLAS
 //     for the Polar Express products;
-//   * the fused path (`muon_fused.cu`), run through the phase driver and
+//  * the fused path (`muon_fused.cu`), run through the phase driver and
 //   through
 //     the cooperative driver, so both ends of section 4's table are covered.
 //
@@ -35,7 +35,7 @@
 // A bf16 build keeps the multi-launch cuBLAS path for every group, so the fused
 // schedule (fp32 operands) is not run there and this test reports it.
 //
-// See docs/testing.md and backends/cuda/kernels/README.md.
+// md.
 
 #include <algorithm>
 #include <cmath>

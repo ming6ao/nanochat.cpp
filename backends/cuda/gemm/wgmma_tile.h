@@ -1,7 +1,7 @@
 #ifndef NANOCHAT_BACKENDS_CUDA_GEMM_WGMMA_TILE_H_
 #define NANOCHAT_BACKENDS_CUDA_GEMM_WGMMA_TILE_H_
 
-// The schedule of the warpgroup GEMM tile (docs/kernels.md Part 3 section 4).
+// The schedule of the warpgroup GEMM tile.
 //
 // The tile is the whole design in one struct. It states the block's output
 // box, the depth of one k slice, and the depth of the copy pipeline, and every
@@ -52,8 +52,7 @@ inline constexpr Schedule kDefault{128, 256, 64, 3};
 
 //: The schedule of a call that splits: one block a tile, so nothing is walked
 //: and a deeper pipeline is all that is left to spend on. Its store lies over
-//: the window, which is what the fourth stage costs (docs/kernels.md Part 3
-//: section 6.3).
+//: the window, which is what the fourth stage costs.
 inline constexpr Schedule kSplit{128, 256, 64, 4};
 
 //: The instruction's own extents.

@@ -1,7 +1,7 @@
-// The smallest end-to-end inference example: a tiny model, a fixed seed, and
-// no model file. It proves the public API works outside src/:
-// RequireSandboxOrDie, Config, Model::Create, InitWeights, GenerateParams, and
-// GenerateBatch (docs/examples.md, decisions E1-E5).
+// The smallest end-to-end inference example: a tiny model, a fixed seed, and no
+// model file. It proves the public API works outside src/: RequireSandboxOrDie,
+// Config, Model::Create, InitWeights, GenerateParams, and GenerateBatch
+// (decisions E1-E5).
 //
 // Run it with:
 //   tools/nanochat run t0-cpu -- bazel-bin/examples/hello_world/hello_world

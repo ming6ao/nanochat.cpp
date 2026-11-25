@@ -6,8 +6,6 @@
 // step on it and this package states the rate of the passes that clear it. This
 // header is the path the package and its gate already name, so there is one
 // threshold and one spelling.
-//
-// `docs/kernels.md` Part 4 section 1 is the record.
 
 #include "nanochat/pointwise_class.h"
 

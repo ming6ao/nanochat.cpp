@@ -94,8 +94,8 @@ inline constexpr CapabilityNameEntry kCapabilityNames[] = {
 // The constants above are the two whose header spelling differs from the
 // mechanical rule, and the four whose spelling the header now matches:
 //
-//   stateful_adamw          kFeatureAdamW                   (not mechanical)
-//   stateful_muon           kFeatureMuon                    (not mechanical)
+//  stateful_adamw kFeatureAdamW (not mechanical)
+//  stateful_muon kFeatureMuon (not mechanical)
 //   override_rms_norm       kFeatureOverrideRmsNorm
 //   override_qk_prep        kFeatureOverrideQkPrep
 //   override_classifier     kFeatureOverrideClassifier

@@ -1,8 +1,8 @@
 #ifndef NANOCHAT_TOOLS_CUDA_SIM_EMU_EMU_PRELUDE_H_
 #define NANOCHAT_TOOLS_CUDA_SIM_EMU_EMU_PRELUDE_H_
 
-// The force-include every emulated translation unit compiles with
-// (docs/simulator.md section 9.1). Two things happen here, and nothing else:
+// The force-include every emulated translation unit compiles with. Two things
+// happen here, and nothing else:
 //
 //   1. The CUDA runtime stub is installed before the source's own includes, so
 //      `backends/cuda/device.h`'s `<cuda_runtime.h>` resolves to the emulation.

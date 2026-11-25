@@ -1,6 +1,5 @@
-// The flash attention family of `docs/attention.md` Part 7: one forward tile
-// and two backward kernels, all on `mma.sync.aligned.m16n8k16` with bf16
-// operands and fp32 accumulators.
+// The flash attention family: one forward tile and two backward kernels, all on
+// `mma.sync.aligned.m16n8k16` with bf16 operands and fp32 accumulators.
 //
 // The forward tile is one query block of 128 rows against key tiles of 64 rows,
 // eight warps of 16 query rows each. It keeps the online-softmax state and the
@@ -36,7 +35,7 @@
 // tiles: the first accumulates the per-row dot product that the second needs.
 // That dot is also `dO . O`, so one element-wise pass over the forward output
 // states it and the query kernel runs one pass; `NANOCHAT_ATTENTION_BWD` names
-// either form. `docs/attention.md` Part 7, section 4.4 states the issued-work
+// either form.states the issued-work
 // arithmetic.
 //
 // The arithmetic mirrors `backends/cuda/kernels/testing/sequence_ref.h`: the
@@ -404,13 +403,12 @@ __device__ __forceinline__ std::size_t StatsBase(const AttentionParams& params,
 // because the row dot product that the score gradient needs is only complete
 // after the last key tile:
 //
-//   pass 0:  S = scale Q K^T,  dP = dO V^T,  row_dot += sum(P * dP)
-//   pass 1:  S = scale Q K^T,  dP = dO V^T,  dQ += scale * (P * (dP - row_dot))
+//  pass 0: S = scale Q K^T, dP = dO V^T, row_dot += sum(P * dP)
+//  pass 1: S = scale Q K^T, dP = dO V^T, dQ += scale * (P * (dP - row_dot))
 //   K
 //
 // The first pass writes `row_dot` to the shared scratch the key and value
-// gradient kernel reads. `docs/attention.md` Part 7, section 4.4 counts the
-// issued products of both kernels.
+// gradient kernel reads.counts the issued products of both kernels.
 template <int kDim>
 __global__ void __launch_bounds__(kFlashThreads, kFlashMinBlocks)
     FlashAttentionQueryGradKernel(
@@ -1002,7 +1000,7 @@ void ConfigureFlashSharedMemory() {
 //: Whether the query gradient takes the row dot from the preprocess pass. It
 //: reads 25.0 TFLOP/s with two passes at the production shape
 //: (`docs/baselines.json`, `attention_flash_exp`), and a measurement promotes
-//: the one-pass form and not a build (`docs/attention.md` Part 8 section 9.6).
+//: the one-pass form and not a build.
 constexpr bool kRowDotPromoted = false;
 
 //: The two forms, spelled the way `NANOCHAT_GEMM_LIB` spells the GEMM's.

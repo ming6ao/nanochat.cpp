@@ -14,7 +14,7 @@
 //
 //   tools/nanochat bench -- <grad_norm_benchmark binary> [--json]
 //
-// See backends/cuda/kernels/README.md and docs/performance.md.
+// See backends/cuda/kernels/README.md and.
 
 #include <cstdio>
 #include <string>

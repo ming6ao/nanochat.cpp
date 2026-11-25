@@ -7,12 +7,12 @@
 // This header is the *only* writer of the `nanochat.bench.v3` document. A
 // benchmark binary in `backends/` and the harness benchmarks in `src/` both
 // reach the writer here, so one schema has one producer and cannot drift
-// between two hand-formatted strings (docs/performance.md section 3.4).
+// between two hand-formatted strings.
 //
 // It is also the only reader of a benchmark's shared controls. Every benchmark
 // takes `--json`, `--out`, `--warmup`, `--iters`, and `--rounds` from
 // `ConsumeBenchOption` or from `ParseBenchOptions`, so one control has one
-// spelling and one default (docs/performance.md section 3.3).
+// spelling and one default.
 //
 // It holds no vendor header and no CUDA event. The device-event timer stays in
 // `backends/cuda/kernels/testing/bench_utils.h`, which includes this header and
@@ -24,16 +24,15 @@
 // roofline: `gflops` against the declared dense FLOP/s, and `bytes` against the
 // declared peak bandwidth. A compute-bound family reports the first and a
 // memory-bound family the second, and both join a predicted row of the same
-// identity (docs/performance-model.md section 7.4).
+// identity.
 //
-// The row identity is what makes a measured row and a predicted row join
-// (docs/performance-model.md section 7.4). A row carries `family`, `phase`,
-// `precision`, and `shape`:
+// The row identity is what makes a measured row and a predicted row join. A row
+// carries `family`, `phase`, `precision`, and `shape`:
 //
 //   * `family` is the operation the counter table names, with no phase and no
-//     shape in it (`attention`, `gemm`, `muon_orthogonalisation`).
+//  shape in it (`attention`, `gemm`, `muon_orthogonalisation`).
 //   * `phase` is the phase of the optimizer step the row belongs to, spelled as
-//     the roofline report spells it (`forward`, `backward`, `optimizer`,
+//  the roofline report spells it (`forward`, `backward`, `optimizer`,
 //     `sync`). It is empty when the benchmark does not separate phases.
 //   * `precision` is the precision the arithmetic ran at, spelled `fp32`,
 //     `bf16`, or `fp8`. It is empty when the benchmark does not state one.
@@ -111,12 +110,12 @@ enum class BenchParse {
 // value of a control that has one. It is the form a benchmark with flags of its
 // own uses, because an argument it does not recognise is left to the caller:
 //
-//   for (int i = 1; i < argc; ++i) {
-//     const BenchParse parsed = ConsumeBenchOption(argc, argv, &i, &options);
-//     if (parsed == BenchParse::kConsumed) continue;
-//     if (parsed != BenchParse::kNotMine) return BenchUsage(kUsage, parsed);
-//     const std::string arg(argv[i]);
-//     if (arg == "--self-test") { ... } else { return BenchUsage(k, parsed); }
+//  for (int i = 1; i < argc; ++i) {
+//  const BenchParse parsed = ConsumeBenchOption(argc, argv, &i, &options);
+//  if (parsed == BenchParse::kConsumed) continue;
+//  if (parsed != BenchParse::kNotMine) return BenchUsage(kUsage, parsed);
+//  const std::string arg(argv[i]);
+//  if (arg == "--self-test") {... } else { return BenchUsage(k, parsed); }
 //   }
 //
 // A count of zero is accepted and the timer clamps it to one call, so a
@@ -289,10 +288,10 @@ struct BenchRow {
   std::string phase;
   std::string precision;
   // The measured-shape facts, for a benchmark that sizes its own call. Zero
-  // means the benchmark does not state that field, and the key is omitted, so
-  // a row of a family that has neither reads exactly as it did before these
-  // two fields existed. They are additive inside `nanochat.bench.v3`: a reader
-  // that knows neither key ignores them (docs/kernels.md Part 3 section 5.7).
+  // means the benchmark does not state that field, and the key is omitted, so a
+  // row of a family that has neither reads exactly as it did before these two
+  // fields existed. They are additive inside `nanochat.bench.v3`: a reader that
+  // knows neither key ignores them.
   int iterations = 0;  // the iteration count the per-call time came from
   int occupancy = 0;   // the blocks per multiprocessor the arm answers
 };
@@ -305,11 +304,11 @@ struct BenchRow {
 // device, a precision, or a table:
 //
 //   BenchReport report;
-//   report.UseDevicePeak(DeviceName(), BuildPrecision::kBf16);
-//   report.SetRowIdentity("attention", "forward");
-//   report.Add("attention_fwd:d8_s512", "B=8 T=512 H=4 KV=4 D=128", 12.3, 45.6,
+//  report.UseDevicePeak(DeviceName(), BuildPrecision::kBf16);
+//  report.SetRowIdentity("attention", "forward");
+//  report.Add("attention_fwd:d8_s512", "B=8 T=512 H=4 KV=4 D=128", 12.3, 45.6,
 //              ratio);
-//   report.Print(opt);
+//  report.Print(opt);
 class BenchReport {
  public:
   // Appends one row. The identity set by `SetRowIdentity` and the report's

@@ -1,5 +1,4 @@
-// The gate of the GEMM row list and of the seam's verdict
-// (docs/kernels.md Part 3 section 6).
+// The gate of the GEMM row list and of the seam's verdict.
 //
 // The table is the closed shape list the benchmark reports, so the checks are:
 // the list matches the shapes `muon.cu` issues, and every Linear call of the
@@ -55,8 +54,8 @@ void Expect(bool condition, const std::string& what, const char* case_name) {
   if (!condition) Fail(what, case_name);
 }
 
-// The five Muon groups of docs/model.md section The Muon step. These are the
-// literals the table is checked against.
+// The five Muon groups of section The Muon step. These are the literals the
+// table is checked against.
 struct Group {
   int rows;
   int cols;

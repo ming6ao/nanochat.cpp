@@ -1,7 +1,6 @@
 // The Hopper attention forward tile: the query tile in registers, both key and
 // value rings filled by the copy engine, one producer warpgroup, and two
-// consumer warpgroups that issue every product and wait on no global load
-// (docs/attention.md Part 8).
+// consumer warpgroups that issue every product and wait on no global load.
 //
 // **The geometry.** One block owns `kBr` query rows of one `(batch, head)`
 // pair: two consumer warpgroups of `kAtomM` rows each, so both of them share
@@ -204,7 +203,7 @@ __device__ __forceinline__ int InterleavedOffset(int row, int k, int rows) {
 //: Sixteen bytes is the unit the interleaved form keeps contiguous, so the pass
 //: is one vector load and one vector store an iteration. A pass that moves
 //: sixteen bits an access pays a memory latency an element instead, and that is
-//: the whole floor of a block (`docs/attention.md` Part 8, section 9.9).
+//: the whole floor of a block.
 //:
 //: A row past the sequence is zeroed, and the epilogue skips it, so a partial
 //: last block reads no memory it does not own.
@@ -641,9 +640,8 @@ __global__ __launch_bounds__(kThreads, 1) void HopperForwardKernel(
   // The store stages the tile through shared memory and leaves as one
   // sixteen-byte copy a group, because the accumulator map scatters a row over
   // four lanes and eight columns. A pass that moves sixteen bits an access pays
-  // a memory latency an element, which is the floor of a block
-  // (docs/attention.md Part 8, section 9.9). The key ring is free here, because
-  // the last step drained it.
+  // a memory latency an element, which is the floor of a block. The key ring is
+  // free here, because the last step drained it.
   hop::FenceAccumulator<kOutputSlots>(output);
   CudaBf16* staged =
       reinterpret_cast<CudaBf16*>(keys + consumer * kEpilogueBytes);

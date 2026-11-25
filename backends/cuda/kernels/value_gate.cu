@@ -1,7 +1,7 @@
 // CUDA ResFormer value gate: `v += 3*sigmoid(h[:12] @ gate_w^T) * ve`, forward
-// and backward. This used to run as a host loop with a device round trip; it
-// is now a per-row device kernel so the whole block forward and backward stay
-// on the GPU. See docs/kernels.md.
+// and backward. This used to run as a host loop with a device round trip; it is
+// now a per-row device kernel so the whole block forward and backward stay on
+// the GPU.
 //
 // One block per row. The forward computes the per-head gate in a few threads
 // (the reduction is only over `kVeGateChannels`), broadcasts it through shared

@@ -7,14 +7,14 @@
 //   * The field set is closed. An unknown key at any level is an error naming
 //     the key, because a spec is a description of what a model *is*, and a
 //     field the reader does not implement is a meaning the graph would silently
-//     not run (`spec/versions.md` section 3.1).
+//  not run (`spec/versions.md` section 3.1).
 //   * `spec_version` is exact. A file that declares a version this reader does
 //     not implement is rejected by number instead of half-parsed, so a newer
 //     package cannot be read as an older one.
 //   * A block kind is closed in both directions. A kind name that does not
 //     appear in the header's vocabulary is rejected with its name; it is never
 //     rounded to the nearest kind the reader knows
-//     (`spec/block_kinds.md` section 1).
+//  (`spec/block_kinds.md` section 1).
 //
 // `ModelSpecToConfig` then derives the runtime struct. `Config` stays the
 // derived struct: it keeps `head_dim()`, `mlp_dim()`, `window_left()` and

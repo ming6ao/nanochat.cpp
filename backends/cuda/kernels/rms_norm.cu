@@ -3,7 +3,7 @@
 // row: the row is reduced cooperatively and then scaled in place. The math is
 // a direct port of backends/cpu/kernels.cc.
 //
-// See docs/kernels.md and backends/cuda/kernels/device_utils.cuh.
+// cuh.
 
 #include "backends/cuda/kernels/rms_norm.h"
 
@@ -29,7 +29,7 @@ using cuda_kernels::RsqrtScale;
 using cuda_kernels::ToComputeDev;
 using cuda_kernels::VectorReady;
 
-// out[r, :] = x[r, :] * rsqrt(mean(x[r, :]^2) + eps).
+// out[r,:] = x[r,:] * rsqrt(mean(x[r,:]^2) + eps).
 __global__ void RmsNormForwardKernel(const RmsNormParams params,
                                      const ComputeType* __restrict__ x,
                                      ComputeType* __restrict__ out,
@@ -124,8 +124,7 @@ __global__ void RmsNormFusedResidualBackwardKernel(
 // The same arithmetic, one aligned 16-byte vector per thread in the write. The
 // reduction stays the scalar helper, so the sum and the dot product keep their
 // order and the packed path cannot move a value: every element of the row is
-// computed from `r` and its own input, exactly as the scalar loop computes it
-// (docs/kernels.md Part 4 item 1).
+// computed from `r` and its own input, exactly as the scalar loop computes it.
 __global__ void RmsNormForwardVectorKernel(const RmsNormParams params,
                                            const ComputeType* __restrict__ x,
                                            ComputeType* __restrict__ out,

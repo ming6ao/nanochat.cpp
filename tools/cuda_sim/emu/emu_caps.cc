@@ -1,4 +1,4 @@
-// The capability answer of the emulated device (docs/simulator.md section 9).
+// The capability answer of the emulated device.
 //
 // An emulated translation unit is the real device source compiled by the host
 // compiler, and its host half asks two questions the device would answer: can

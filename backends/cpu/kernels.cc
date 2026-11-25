@@ -1,6 +1,6 @@
 // backends/cpu/kernels.cc -- the reference implementation of every symbol in
-// nanochat/kernels.h (docs/build.md). It is the correctness baseline, the
-// oracle-on-CPU path, and the fallback when no accelerator is present.
+// nanochat/kernels.h. It is the correctness baseline, the oracle-on-CPU path,
+// and the fallback when no accelerator is present.
 //
 // Most entry points here are naive loops, written for clarity rather than
 // speed: double-width accumulators for reductions, float working state, and no
@@ -11,13 +11,13 @@
 // the arithmetic below is always performed in float and converted at the
 // storage boundary through AsFloat / ToCompute.
 //
-// Layout conventions (matched to the host graphs and docs/model.md):
+// Layout conventions (matched to the host graphs):
 //   * Q/K/V activations are [batch, seq, heads, head_dim] row-major, the same
-//     native layout nanochat's SDPA fallback uses (B, T, H, D).
-//   * Attention statistics are [batch, num_heads, seq, 2] with (max, sum_exp).
+//  native layout nanochat's SDPA fallback uses (B, T, H, D).
+//  * Attention statistics are [batch, num_heads, seq, 2] with (max, sum_exp).
 //   * QkPrep proves the RMSNorm -> RoPE -> scale fusion. Because RoPE is a
 //     rotation, it commutes with RMSNorm exactly, so the fusion is numerically
-//     equivalent to nanochat's RoPE -> RMSNorm order (docs/kernels.md).
+//     equivalent to nanochat's RoPE -> RMSNorm order.
 //
 // QkPrep backward contract: the `q`/`k` buffers passed to QkPrepBackward hold
 // the *saved pre-norm projection outputs* (the activations the model kept for
@@ -28,15 +28,15 @@
 // the backward "reads the saved forward outputs ... to recover the
 // normalization statistics".
 //
-// This backend is the proof of the primitive and composition tier
-// (docs/model-and-device-bringup.md section 7.4): the loops below are the
-// primitives, `src/ops.cc` is the definition of the compositions over them, and
-// the reference trades speed for clarity. `backends/cpu/caps.json` states the
-// section 7.4 consequence as data by declaring no fused-override bit, so the
-// planner resolves every composition to the composition path here. The fused
-// families that still live in this file (RmsNorm, QkPrep, Classifier,
-// ValueGate) are the symbols `src/ops.cc` calls today; they are removed once
-// that call site is rewritten, and the README names them as the follow-up.
+// This backend is the proof of the primitive and composition tier: the loops
+// below are the primitives, `src/ops.cc` is the definition of the compositions
+// over them, and the reference trades speed for clarity.
+// `backends/cpu/caps.json` states the section 7.4 consequence as data by
+// declaring no fused-override bit, so the planner resolves every composition to
+// the composition path here. The fused families that still live in this file
+// (RmsNorm, QkPrep, Classifier, ValueGate) are the symbols `src/ops.cc` calls
+// today; they are removed once that call site is rewritten, and the README
+// names them as the follow-up.
 
 #include "nanochat/kernels.h"
 #include "nanochat/device_profile.h"
@@ -64,10 +64,9 @@ namespace {
 
 // Storage <-> float boundary. fp32 is the only compute type today, so both
 // conversions are the identity. The optimizer state and the reductions run in
-// float (docs/build.md).
-// The float value of an operand. The dense GEMM takes either the compute type
-// or a plain float, so both are accepted. The float case is the identity; a
-// bf16 case converts. Without the float overload, a float operand in a bf16
+// float. The float value of an operand. The dense GEMM takes either the compute
+// type or a plain float, so both are accepted. The float case is the identity;
+// a bf16 case converts. Without the float overload, a float operand in a bf16
 // build would round through the compute type.
 inline float AsFloatT(float v) { return v; }
 
@@ -204,13 +203,13 @@ void Synchronize() {
 
 Caps GetCaps() {
 #if defined(NANOCHAT_SIMULATOR)
-  // Reference engine (docs/simulator.md section 4.1): `--config=sim` compiles
-  // this branch in, and `NANOCHAT_SIM_PROFILE` names the target device. The
-  // host graph then sees a Hopper-class (or Turing/Ampere) device while every
-  // value is still computed by the loops below. The profile changes the
-  // reported caps, never the arithmetic; `//tests:sim_numerics_test` asserts
-  // that equality. An unset or unknown profile falls through to the host caps,
-  // so the default CPU behaviour is unchanged.
+  // Reference engine: `--config=sim` compiles this branch, and
+  // `NANOCHAT_SIM_PROFILE` names the target device. The host graph then sees a
+  // Hopper-class (or Turing/Ampere) device while every value is still computed
+  // by the loops below. The profile changes the reported caps, never the
+  // arithmetic; `//tests:sim_numerics_test` asserts that equality. An unset or
+  // unknown profile falls through to the host caps, so the default CPU
+  // behaviour is unchanged.
   if (const char* sim = std::getenv("NANOCHAT_SIM_PROFILE");
       sim != nullptr && *sim != '\0') {
     if (const DeviceProfile* profile = FindDeviceProfile(sim);
@@ -544,7 +543,7 @@ void GemmWgrad(const GemmParams& params, const ComputeType* a,
 }
 
 // ---------------------------------------------------------------------------
-// Scaled fp8 GEMM (docs/precision.md Part 1, sections 4 and 5)
+// Scaled fp8 GEMM
 // ---------------------------------------------------------------------------
 
 namespace {
@@ -572,9 +571,8 @@ void QuantizeFp8(const QuantizeFp8Params& params, const ComputeType* src,
     if (dequant != nullptr) *dequant = 1.0f;
     return;
   }
-  // The amax over the tensor, then the dynamic scale
-  // (docs/precision.md Part 1, section 4.2). The floor keeps an all-zero tensor
-  // finite.
+  // The amax over the tensor, then the dynamic scale. The floor keeps an
+  // all-zero tensor finite.
   float amax = 0.0f;
   for (int i = 0; i < count; ++i) {
     const float magnitude = std::fabs(ComputeToFloat(src[i]));
@@ -601,16 +599,14 @@ void GemmScaledFp8(GemmMode mode, const ScaledGemmParams& params,
   const float scale_b = params.scale_b != nullptr ? *params.scale_b : 1.0f;
   // The weight gradient is a parameter gradient, so it stays fp32. The forward
   // and the input gradient produce an activation, so they store the compute
-  // type (docs/precision.md Part 1, section 7).
+  // type.
   const bool fp32_output = mode == GemmMode::kWgrad;
 
   // Dequantize the raw fp8 values, not the scaled values. A raw fp8 value is
   // exact in the compute type, because bf16 and float both carry more mantissa
-  // and exponent bits (docs/precision.md Part 1, section 3.2). The two scales
-  // then
-  // factor out of the sum, so fold them into `alpha` and reuse the blocked
-  // dense GEMM and its double accumulator. A per-element scale would round to
-  // bf16 and make the reference inexact.
+  // and exponent bits. The two scales then factor out of the sum, so fold them
+  // into `alpha` and reuse the blocked dense GEMM and its double accumulator. A
+  // per-element scale would round to bf16 and make the reference inexact.
   const int rows_a = params.transpose_a ? k : m;
   const int cols_a = params.transpose_a ? m : k;
   const int rows_b = params.transpose_b ? n : k;
@@ -1412,11 +1408,10 @@ void ClassifierForward(const ClassifierParams& params,
       const float loss =
           static_cast<float>(std::log(sum_exp)) + row_max - target_z;
       losses[r] = loss;
-      // The pair the backward would rebuild (docs/kernels.md Part 4). This
-      // backend accumulates the sum in double, so the stored value is the
-      // float-rounded sum and not the double one; the backward widens it back.
-      // The two paths therefore agree to the last bit of a float and not past
-      // it, which is what `docs/kernels.md` Part 4 records for this backend.
+      // The pair the backward would rebuild. This backend accumulates the sum
+      // in double, so the stored value is the float-rounded sum and not the
+      // double one; the backward widens it back. The two paths therefore agree
+      // to the last bit of a float and not past it.
       if (stats != nullptr) {
         stats[2 * r] = row_max;
         stats[2 * r + 1] = static_cast<float>(sum_exp);
@@ -1436,8 +1431,8 @@ void ClassifierBackward(const ClassifierParams& params,
       params.padded_vocab_size > 0 ? params.padded_vocab_size : vocab;
   if (rows <= 0 || vocab <= 0) return;
   const float cap = params.softcap;
-  // Optional per-row weights (docs/post-training.md section 2.2). A null
-  // pointer keeps the unweighted arithmetic exactly as it was.
+  // Optional per-row weights. A null pointer keeps the unweighted arithmetic
+  // exactly as it was.
   const float* row_scale = params.row_scale;
 #pragma omp parallel
   {
@@ -1526,8 +1521,7 @@ void EmbeddingBackward(int tokens, int dim, const int* ids,
   if (tokens <= 0 || dim <= 0) return;
   // Add every token row to the dense gradient buffer. The caller clears the
   // buffer once with ZeroGrad, so repeated backward calls sum. A duplicate id
-  // adds every occurrence. The scatter-add needs no zeroing pass
-  // (docs/model.md).
+  // adds every occurrence. The scatter-add needs no zeroing pass.
   for (int i = 0; i < tokens; ++i) {
     float* row = dtable + static_cast<std::int64_t>(ids[i]) * dim;
     const std::int64_t src = static_cast<std::int64_t>(i) * dim;
@@ -1705,7 +1699,7 @@ void MuonUpdate(const MuonParams& params, const float* stacked_grads,
       const float cb = kPolarCoeffs[it][1];
       const float cc = kPolarCoeffs[it][2];
       if (tall) {
-        // A = X^T X  (cols x cols)
+        // A = X^T X (cols x cols)
         MuonMatmul(cols, cols, rows, x.data(), x.data(), a_mat.data(), true,
                    false);
         MuonMatmul(cols, cols, cols, a_mat.data(), a_mat.data(), a2_mat.data(),
@@ -1720,7 +1714,7 @@ void MuonUpdate(const MuonParams& params, const float* stacked_grads,
                    false);
         for (std::size_t i = 0; i < mat; ++i) x[i] = ca * x[i] + prod[i];
       } else {
-        // A = X X^T  (rows x rows)
+        // A = X X^T (rows x rows)
         MuonMatmul(rows, rows, cols, x.data(), x.data(), a_mat.data(), false,
                    true);
         MuonMatmul(rows, rows, rows, a_mat.data(), a_mat.data(), a2_mat.data(),
@@ -2032,8 +2026,8 @@ void ValueGateBackward(int rows, int hidden, int num_kv_heads, int head_dim,
 
 // The smear, the reference form of the family. It walks rows in order, so the
 // two parameter gradients and the input gradient come out in the order the
-// model's arithmetic was defined in (`docs/model.md`). A device that runs the
-// family in parallel keeps that order where the contract can see it.
+// model's arithmetic was defined. A device that runs the family in parallel
+// keeps that order where the contract can see it.
 void SmearForward(const SmearParams& params, const ComputeType* emb_norm,
                   const ComputeType* gate_w, ComputeType* x0, float* sig) {
   if (params.batch <= 0 || params.seq <= 0 || params.hidden <= 0) return;

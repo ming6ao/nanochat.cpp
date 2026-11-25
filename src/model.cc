@@ -1,11 +1,10 @@
 // The train graph: a fixed forward pass, a hand-written reverse-order backward
-// pass over the saved activations, and one optimizer step. There is no
-// autograd engine and no graph IR (the non-goals in README.md); the topology
-// lives
-// here and nowhere else. See docs/model.md and docs/kernels.md.
+// pass over the saved activations, and one optimizer step. There is no autograd
+// engine and no graph IR (the non-goals in README.md); the topology lives here
+// and nowhere else. md.
 //
 // The forward and backward mirror nanochat's gpt.py exactly:
-//   embed -> norm -> smear -> N x (resid blend, QK-norm + RoPE + 1.2 scale,
+//  embed -> norm -> smear -> N x (resid blend, QK-norm + RoPE + 1.2 scale,
 //   sliding-window GQA with a ResFormer value gate, relu^2 MLP) -> mid-layer
 //   backout -> final norm -> lm_head -> softcap -> cross-entropy.
 //
@@ -107,16 +106,16 @@ float ReadHost(const ComputeType* p) {
 
 // The fp32 view of one scalar parameter, chosen by the build's compute type.
 //
-// `docs/kernels.md` is the reason this exists: a scalar the optimizer owns
-// belongs in device memory, and the host never needs it. An fp32 build keeps
+// One reason this exists: a scalar the optimizer owns belongs in device memory,
+// and the host never needs it. An fp32 build keeps
 // the value in its compute buffer, so the master copy is only one option. A
 // reduced-precision build reads the master copy, and a null one would make
 // every kernel read the default host value instead of the parameter: fail here
 // rather than train on zeros.
 //
 // Both overloads exist in every build, and the compute type picks one, because
-// a source may not test the precision define (`docs/precision.md`). The one the
-// build does not call is unused on purpose.
+// a source may not test the precision define. The one the build does not call
+// is unused on purpose.
 [[maybe_unused]] const float* ScalarFloatView(const float* value,
                                               const float* master,
                                               const char* /*name*/) {
@@ -135,9 +134,9 @@ float ReadHost(const ComputeType* p) {
   std::abort();
 }
 
-// Number of targets that are not the ignore index (-1). The classifier writes
-// a zero loss for an ignored row and the backward zeroes its gradient, so
-// these rows do not enter the mean (docs/post-training.md section 2.1).
+// Number of targets that are not the ignore index. The classifier writes a zero
+// loss for an ignored row and the backward zeroes its gradient, so these rows
+// do not enter the mean.
 std::int64_t CountValidTargets(const int* targets, std::int64_t rows) {
   std::int64_t valid = 0;
   for (std::int64_t i = 0; i < rows; ++i) {
@@ -266,18 +265,16 @@ TrainModel::TrainModel(const ModelSpec& spec, const Config& config,
     backout_lambda_ = p.value;
     backout_lambda_grad_ = p.grad;
     backout_lambda_f32_ = ScalarSource(p);
-    // The pointwise family has no negation code, and both backout legs
-    // multiply by `-backout_lambda`. One element of device memory holds that
-    // value, so neither leg reads the host: one 1-element pointwise call per
-    // forward refreshes it, in place of two blocking device-to-host copies per
-    // step (docs/kernels.md Part 2, section 1).
+    // The pointwise family has no negation code, and both backout legs multiply
+    // by `-backout_lambda`. One element of device memory holds that value, so
+    // neither leg reads the host: one 1-element pointwise call per forward
+    // refreshes it, in place of two blocking device-to-host copies per step.
     neg_backout_dev_ = static_cast<float*>(kernels::Alloc(sizeof(float)));
     kernels::Memset(neg_backout_dev_, 0, sizeof(float));
   }
   // The running total of the per-micro-batch means, and the one buffer
-  // `SumFp32` folds each micro-batch into (`docs/kernels.md` Part 2,
-  // section 6). Four bytes that a step reads once instead of one row per
-  // micro-batch.
+  // `SumFp32` folds each micro-batch into. Four bytes that a step reads once
+  // instead of one row per micro-batch.
   loss_sum_dev_ = static_cast<float*>(kernels::Alloc(sizeof(float)));
   kernels::Memset(loss_sum_dev_, 0, sizeof(float));
 
@@ -600,11 +597,9 @@ void TrainModel::BuildTrainWorkspace(int batch, int seq) {
     c(&a.act, rows * mlp_dim);
     c(&a.x_out, rows * hidden);
     if constexpr (kFp8Build) {
-      // The fp8 operands and their scales for this layer
-      // (docs/precision.md Part 1, section 6.3). One scratch pair is reused by
-      // every
-      // eligible matmul of the block: the activation can be as wide as the MLP
-      // input, and the weight as large as the MLP projection.
+      // The fp8 operands and their scales for this layer. One scratch pair is
+      // reused by every eligible matmul of the block: the activation can be as
+      // wide as the MLP input, and the weight as large as the MLP projection.
       b(&a.fp8.a_bytes, rows * mlp_dim);
       b(&a.fp8.b_bytes, static_cast<std::int64_t>(hidden) * mlp_dim);
       f(&a.fp8.a_scale, 1);
@@ -630,9 +625,8 @@ void TrainModel::BuildTrainWorkspace(int batch, int seq) {
   f(&losses_, rows);
   f(&row_scale_dev_, rows);
   // The classifier's per-row softmax statistics, the pair the fused forward
-  // hands to its backward (docs/kernels.md Part 4 section 2). One buffer of the
-  // training shape; the evaluation path builds the same shape per chunk and
-  // passes no statistics.
+  // hands to its backward. One buffer of the training shape; the evaluation
+  // path builds the same shape per chunk and passes no statistics.
   f(&classifier_stats_, 2 * rows);
   c(&dx_final_norm_, rows * hidden);
   c(&dx_final_pre_, rows * hidden);
@@ -661,10 +655,9 @@ void TrainModel::BuildTrainWorkspace(int batch, int seq) {
   c(&sc.dpre, rows * mlp_dim);
   c(&sc.dve, rows * kv_dim);
   if constexpr (kFp8Build) {
-    // The backward fp8 scratch (docs/precision.md Part 1, section 7). The
-    // operands
-    // are the output gradient, the saved activation, and the weight. Size for
-    // the largest of each across the block.
+    // The backward fp8 scratch. The operands are the output gradient, the saved
+    // activation, and the weight. Size for the largest of each across the
+    // block.
     b(&sc.fp8.a_bytes, rows * static_cast<std::int64_t>(std::max(
                                   mlp_dim, std::max(query_dim, kv_dim))));
     b(&sc.fp8.b_bytes,
@@ -725,8 +718,8 @@ void TrainModel::BuildEvalWorkspace(int batch, int seq) {
   const std::int64_t stats = static_cast<std::int64_t>(batch) * heads * seq * 2;
 
   // Keep the classifier logits chunk small so the eval arena fits a large
-  // batch (docs/eval.md section 10.6). The cross-entropy term is per row, so
-  // the chunk boundary does not change the result.
+  // batch. The cross-entropy term is per row, so the chunk boundary does not
+  // change the result.
   const std::int64_t budget = eval_logits_budget_;
   const std::int64_t per_row =
       static_cast<std::int64_t>(padded_vocab) * sizeof(ComputeType);
@@ -886,8 +879,8 @@ std::int64_t TrainModel::PrepareLoss(const int* tokens, const int* targets,
   // The reference reduces with `F.cross_entropy(..., ignore_index=-1)` and the
   // default mean, which divides by the non-ignored targets. Pretraining has no
   // ignored target, so the divisor is `rows` there and the numbers are
-  // unchanged (docs/post-training.md section 2.1). The count is a host scan of
-  // the ids the caller handed in; it never reaches the device.
+  // unchanged. The count is a host scan of the ids the caller handed; it never
+  // reaches the device.
   return CountValidTargets(targets, static_cast<std::int64_t>(batch) * seq);
 }
 

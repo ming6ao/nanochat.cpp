@@ -1,13 +1,13 @@
-// `nanochat_cli` -- the one stage command binary (docs/build.md).
+// `nanochat_cli` -- the one stage command binary.
 //
 //   tools/nanochat train -- <nanochat_cli> train --train-parquet
 //   'data/*.parquet'
 //       --tokenizer tokenizer.nctoken ...
 //
-// Every run must go through `tools/nanochat`; see docs/sandbox.md. The
-// subcommand guard refuses to start outside the sandbox. Each command lives in
-// `src/<name>_command.cc`, and `src/<name>_main.cc` is a thin alias that calls
-// the same handler, so an old label or path keeps working.
+// Every run must go through `tools/nanochat`;. The subcommand guard refuses to
+// start outside the sandbox. Each command lives in `src/<name>_command.cc`, and
+// `src/<name>_main.cc` is a thin alias that calls the same handler, so an old
+// label or path keeps working.
 
 #include <string_view>
 

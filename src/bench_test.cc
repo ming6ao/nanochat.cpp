@@ -1,11 +1,11 @@
 // The benchmark report's optional row keys (include/nanochat/bench.h).
 //
 // Three facts travel with a measured row. They are the iteration count the
-// per-call time came from, the occupancy the arm answers, and the traffic of
-// one call. An older row states none of them, and the schema had no place for
-// any of them. A reader of a `nanochat.bench.v3` document must be able to tell
-// a row that states them from a row that does not. The writer therefore omits
-// each key rather than writing a zero (docs/kernels.md Part 3 section 5.7).
+// per-call time came, the occupancy the arm answers, and the traffic of one
+// call. An older row states none of them, and the schema had no place for any
+// of them. A reader of a `nanochat.bench.v3` document must be able to tell a
+// row that states them from a row that does not. The writer therefore omits
+// each key rather than writing a zero.
 //
 // The test drives the writer and reads its document back as text. It asserts no
 // formatting beyond the keys, because the schema's field order belongs to

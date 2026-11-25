@@ -1,5 +1,4 @@
-// The stand-in for the Hopper forward tile (docs/attention.md Part 8,
-// docs/simulator.md section 9.2).
+// The stand-in for the Hopper forward tile.
 //
 // The tile states `archs = ["sm_90a"]` on its own target, and it reads the
 // warpgroup product and the tiled copy, which the emulation engine maps for

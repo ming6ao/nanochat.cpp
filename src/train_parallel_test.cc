@@ -1,5 +1,4 @@
-// src/train_parallel_test.cc -- data parallel training on the CPU backend
-// (docs/distributed.md section 12).
+// src/train_parallel_test.cc -- data parallel training on the CPU backend.
 //
 // Two checks:
 //   1. Two ranks that split one batch and reduce with a sum equal one rank on
@@ -237,7 +236,7 @@ class VectorSource final : public DocumentSource {
 void TestTrainLoopRanksAgree() {
   Config config = TinyConfig();
   // The native tokenizer starts at 256 byte tokens, so the model vocab must be
-  // larger than the tiny default (docs/data.md section 2).
+  // larger than the tiny default.
   config.vocab_size = 512;
   config.padded_vocab_size = 512;
   const int batch = 2;
@@ -294,9 +293,9 @@ void TestTrainLoopRanksAgree() {
   CompareParameters(*loop0.model(), *loop1.model(), "two-rank TrainLoop", 1e-5);
 }
 
-// A resume from a mid-run checkpoint reproduces the uninterrupted run
-// (docs/distributed.md section 11). The data cursor sidecar must seek to
-// the exact document, so the resumed leg continues as if it had never stopped.
+// A resume from a mid-run checkpoint reproduces the uninterrupted run. The data
+// cursor sidecar must seek to the exact document, so the resumed leg continues
+// as if it had never stopped.
 void TestTrainLoopResume() {
   Config config = TinyConfig();
   config.vocab_size = 512;
@@ -360,9 +359,9 @@ void TestTrainLoopResume() {
 
 // A resume whose cursor sits in the second epoch keeps the stored epoch and the
 // restored buffer, and the resumed run consumes the batch the uninterrupted run
-// would have consumed next (docs/distributed.md section 11). The mesh
-// driver is the reference: it primes the loader the constructor builds from the
-// cursor and never re-opens the epochs before the stored one.
+// would have consumed next. The mesh driver is the reference: it primes the
+// loader the constructor builds from the cursor and never re-opens the epochs
+// before the stored one.
 void TestResumeKeepsTheEpochAndTheBuffer() {
   Config config = TinyConfig();
   config.vocab_size = 512;
@@ -472,8 +471,7 @@ void TestResumeKeepsTheEpochAndTheBuffer() {
 
 void TestBackwardScale() {
   // The micro-batch sum and the all-reduce sum give the global mean when the
-  // backward carries 1/(grad_accum * world_size)
-  // (docs/distributed.md section 6).
+  // backward carries 1/(grad_accum * world_size).
   if (std::fabs(nanochat::DistributedBackwardScale(4, 1) - 0.25f) > 1e-7f) {
     Fail("backward scale: world size 1 changed the accumulation scale");
   }

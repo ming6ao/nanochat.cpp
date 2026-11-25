@@ -1,7 +1,6 @@
-// T1 GPU correctness + finite-difference test for the Embedding family:
-// indexed gather forward and scatter-add backward over a persistent dense
-// gradient buffer, including duplicate ids. Tiny shapes only. See
-// docs/testing.md.
+// T1 GPU correctness + finite-difference test for the Embedding family: indexed
+// gather forward and scatter-add backward over a persistent dense gradient
+// buffer, including duplicate ids. Tiny shapes only.
 
 #include <cmath>
 #include <cstdio>

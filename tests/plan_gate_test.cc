@@ -1,5 +1,5 @@
 // tests/plan_gate_test.cc -- the bring-up gate for the device-and-graph plan
-// (docs/model-and-device-bringup.md section 9.1 rule 1 and section 16 P3).
+// (section 9.1 rule 1 and section 16 P3).
 //
 // The gate is one sentence: **a plan is built under T0 CPU with no device
 // present**. That is why `BuildPlan` is pure and why `src/plan_internal.h`
@@ -12,13 +12,13 @@
 //
 //   1. A complete reference mask builds a plan under T0 CPU. Every composition
 //      resolves to the composition path, because the reference declaration
-//      (`backends/cpu/caps.json`) offers no `override_*` bit: with no fused
+//  (`backends/cpu/caps.json`) offers no `override_*` bit: with no fused
 //      family declared, the composition is what runs
-//      (`spec/capability_bits.md` section 3, bits 1 to 15).
+//  (`spec/capability_bits.md` section 3, bits 1 to 15).
 //   2. A mask missing a bit the model requires is **rejected**, and the message
 //      carries both the missing bit's vocabulary name and the consequence in
 //      the model's own terms - never "unsupported device"
-//      (`spec/capability_bits.md` section 4).
+//  (`spec/capability_bits.md` section 4).
 //   3. A mask that satisfies the model's `requires` but lacks a bit one
 //      composition needs leaves that composition **unplaced**, and the gap
 //      names the composition, the missing bit, and the consequence. A rejection
@@ -27,7 +27,7 @@
 //      fused family and records the composition as the declined fallback, so
 //      the report explains the choice whether the resolution succeeded or not.
 //   5. A zero mask is a device that declares nothing: the plan is rejected and
-//      the missing tier bit is named. `GetCaps()` is now the only producer of
+//  the missing tier bit is named. `GetCaps()` is now the only producer of
 //      the mask, so nothing answers behind a backend that stayed silent.
 //
 // The fabricated device answers are passed through `BuildPlanWithDevice`
@@ -117,7 +117,7 @@ bool Contains(const std::string& haystack, const std::string& needle) {
   return haystack.find(needle) != std::string::npos;
 }
 
-// 1. A complete reference mask builds a plan under T0 CPU with no device.
+//   1. A complete reference mask builds a plan under T0 CPU with no device.
 void CheckReferenceMaskBuildsAPlan() {
   const nanochat::ModelSpec spec = nanochat::DefaultModelSpec();
   nanochat::PlanRequest request;
@@ -183,7 +183,7 @@ void CheckReferenceMaskBuildsAPlan() {
   }
 }
 
-// 2. A mask that does not satisfy the spec's `requires` is a named rejection.
+//   2. A mask that does not satisfy the spec's `requires` is a named rejection.
 void CheckMissingBitIsRejected() {
   nanochat::ModelSpec spec = nanochat::DefaultModelSpec();
   spec.name = "requires-bf16";
@@ -226,7 +226,7 @@ void CheckMissingBitIsRejected() {
   Check(accepted.ok, "the same model resolves once the device declares bf16");
 }
 
-// 3. A composition whose own bit is missing is reported as a named gap.
+//   3. A composition whose own bit is missing is reported as a named gap.
 void CheckUnplacedCompositionNamesItsGap() {
   // The model does not require rope, so the `requires` check passes; the
   // qk_prep composition still needs it. This is the case a "the model declares
@@ -271,7 +271,7 @@ void CheckUnplacedCompositionNamesItsGap() {
         "the unplaced composition carries no choice");
 }
 
-// 4. A declared override bit selects the fused family and records the
+//   4. A declared override bit selects the fused family and records the
 // composition as the declined fallback.
 void CheckOverrideBitSelectsTheFusedFamily() {
   const nanochat::FusedOverride registrations[] = {
@@ -344,7 +344,7 @@ void CheckOverrideBitSelectsTheFusedFamily() {
         "policy.allow_fused_overrides = false keeps the composition");
 }
 
-// 5. A zero mask is a device that declares nothing, and the planner reads it
+//   5. A zero mask is a device that declares nothing, and the planner reads it
 // that way: `GetCaps()` is the only producer of the mask, so there is no second
 // lookup behind it that could answer for a backend that stayed silent.
 void CheckZeroMaskDeclaresNothing() {

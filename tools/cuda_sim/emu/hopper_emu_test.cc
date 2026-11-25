@@ -1,6 +1,4 @@
-// The acceptance check for the four Hopper mechanisms
-// (docs/simulator.md section 9.2, docs/kernels.md Part 3 section 4,
-// docs/attention.md Part 8 section 5).
+// The acceptance check for the four Hopper mechanisms.
 //
 // It runs the real interface (`backends/cuda/kernels/hopper_ops.cuh`) through
 // the emulation arm and compares every element with a host reference:

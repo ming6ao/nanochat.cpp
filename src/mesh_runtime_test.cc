@@ -1,5 +1,5 @@
 // src/mesh_runtime_test.cc -- the single-client multi-device runtime on the CPU
-// backend (docs/distributed.md Part 3, sections 10 and 16).
+// backend.
 //
 // The gate: two replicas that split one global batch reduce with the in-process
 // collective and equal one replica on the whole batch. The two runs differ only
@@ -76,11 +76,11 @@ std::vector<int> MakeIds(int rows, int vocab, int a, int b) {
 // bits, which widens that gap, so the bound follows the compute precision.
 constexpr double kReplicaTolerance = nanochat::kComputeIsBf16 ? 5e-3 : 1e-4;
 
-// Compares the fp32 master weights, the canonical persistent state
-// (docs/precision.md section 5). Two replicas that ran the same global batch
-// must agree on that state; the bf16 compute copies can differ by one storage
-// unit in the last place when the two fp32 masters straddle a rounding
-// boundary, so they are not the right comparison target.
+// Compares the fp32 master weights, the canonical persistent state. Two
+// replicas that ran the same global batch must agree on that state; the bf16
+// compute copies can differ by one storage unit in the last place when the two
+// fp32 masters straddle a rounding boundary, so they are not the right
+// comparison target.
 void CompareParameters(const Model& a, const Model& b, const std::string& what,
                        double tolerance) {
   const std::vector<ParamView> pa = a.params();
@@ -184,7 +184,7 @@ void TestRuntimeShape() {
 }
 
 // The step metrics: one loss per replica, the reduced gradient norm, and the
-// step time (docs/distributed.md Part 3, section 20.4).
+// step time.
 void TestMetrics() {
   const Config model = TinyConfig();
   const MeshRuntimeConfig config = TinyRuntimeConfig(model);
@@ -249,10 +249,10 @@ void TestResume() {
 }
 
 // A parameter-only load moves the parameters and leaves the optimizer state and
-// the step alone (docs/checkpoint-format.md section 9.1). Two runtimes that
-// start from the same parameters and the same fresh optimizer state must stay
-// equal after one step: one loaded the parameters through `LoadWeights`, and
-// the other through the parameter-only `Checkpointer::LoadModel`.
+// the step alone. Two runtimes that start from the same parameters and the same
+// fresh optimizer state must stay equal after one step: one loaded the
+// parameters through `LoadWeights`, and the other through the parameter-only
+// `Checkpointer::LoadModel`.
 void TestLoadWeightsKeepsOptimizerState() {
   const Config model = TinyConfig();
   const MeshRuntimeConfig config = TinyRuntimeConfig(model);
@@ -295,8 +295,7 @@ void TestLoadWeightsKeepsOptimizerState() {
 // The runtime forwards a `-1` target to the masked loss unchanged. An ignored
 // row contributes nothing, so the loss equals the loss over the valid rows
 // alone, and a different target on an ignored row changes nothing. This is the
-// one-device supervised fine-tuning path (docs/checkpoint-format.md section
-// 20).
+// one-device supervised fine-tuning path.
 void TestMaskedTargetsIgnoreLoss() {
   const Config model = TinyConfig();
   MeshRuntimeConfig config = TinyRuntimeConfig(model);

@@ -33,8 +33,8 @@ float EvalBpb(Model* model, DataLoader* loader, int steps) {
     return std::numeric_limits<float>::infinity();
   }
 
-  // Forward-only path (docs/eval.md): this mirrors the reference
-  // `@torch.no_grad()`. The guard restores the previous grad mode on return.
+  // Forward-only path: this mirrors the reference `@torch.no_grad`. The guard
+  // restores the previous grad mode on return.
   NoGradGuard guard(model);
 
   const std::int64_t rows =
@@ -78,12 +78,12 @@ float EvalBpb(Model* model, DataLoader* loader, int steps) {
   return static_cast<float>(total_nats / denominator);
 }
 
-// Forward-only scoring over a padded batch (docs/eval.md section 3.2). One
-// `ForwardLoss` call covers the whole batch: the per-position targets are the
-// shifted ids, and every position at or past a row's valid length carries the
-// ignore index so the classifier writes a zero loss there. The saved per-token
-// losses and the raw (pre-softcap) logits are staged to the host, where the
-// argmax and the focused logits are read off. No gradients are touched.
+// Forward-only scoring over a padded batch. One `ForwardLoss` call covers the
+// whole batch: the per-position targets are the shifted ids, and every position
+// at or past a row's valid length carries the ignore index so the classifier
+// writes a zero loss there. The saved per-token losses and the raw
+// (pre-softcap) logits are staged to the host, where the argmax and the focused
+// logits are read off. No gradients are touched.
 void ScoreBatch(Model* model, const int* tokens, int batch, int seq,
                 const int* lengths, const ScoreFocus* focus,
                 std::vector<ScoreResult>* out) {
@@ -194,10 +194,10 @@ void ScoreBatch(Model* model, const int* tokens, int batch, int seq,
   }
 }
 
-// Bits-per-byte over the packed validation rows (design decision D6 of
-// docs/parity.md). The packed-row counterpart of `EvalBpb`: the rows
-// come from an `NCSFT001` shard instead of a document loader, and the byte
-// table is the tokenizer's, as an `int` per token id.
+// Bits-per-byte over the packed validation rows (design decision D6). The
+// packed-row counterpart of `EvalBpb`: the rows come from an `NCSFT001` shard
+// instead of a document loader, and the byte table is the tokenizer's, as an
+// `int` per token id.
 //
 // `Model::ForwardLoss` returns the mean over the valid targets of one batch, so
 // the nats that batch contributes are `mean_loss * valid_targets`. The metric
@@ -226,7 +226,7 @@ bool EvaluatePackedRows(Model* model, const SftShard& shard,
 
   // One pass, never a restart: the pass reads `eval_steps` batches of
   // `device_batch` rows from the start of the shard (the validation-length
-  // rule of docs/eval.md).
+  // rule).
   const std::int64_t want_rows =
       static_cast<std::int64_t>(eval_steps) * device_batch;
   if (want_rows > shard.rows) {
@@ -235,8 +235,8 @@ bool EvaluatePackedRows(Model* model, const SftShard& shard,
                 " that eval_steps * device_batch reads in one pass");
   }
 
-  // Forward-only path (docs/eval.md): this mirrors the reference
-  // `@torch.no_grad()`. The guard restores the previous grad mode on return.
+  // Forward-only path: this mirrors the reference `@torch.no_grad`. The guard
+  // restores the previous grad mode on return.
   NoGradGuard guard(model);
 
   const std::size_t rows_per_batch = static_cast<std::size_t>(device_batch) *

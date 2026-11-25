@@ -1,9 +1,9 @@
 // CUDA device runtime: allocation, copies, memset, synchronization, the
 // capability report, and the launch surface a fused kernel is sized from
 // (cooperative-launch support, the resident-block count, and the typed outcome
-// of a cooperative launch). This is the L0 backend layer (docs/build.md,
-// layers): it implements the device/memory half of nanochat/kernels.h and knows
-// nothing about the model. See docs/build.md and docs/kernels.md.
+// of a cooperative launch). This is the L0 backend layer (layers): it
+// implements the device/memory half of nanochat/kernels.h and knows nothing
+// about the model. md.
 
 #include "backends/cuda/device.h"
 
@@ -84,10 +84,9 @@ std::uint64_t PrecisionFeatureBits(int major, int minor) {
   std::uint64_t bits = kFeatureFp32;
   // bf16 arithmetic needs Ampere's bf16 units.
   if (major >= 8) bits |= kFeatureBf16;
-  // The fp8 E4M3/E5M2 tensor core arrives with Ada (sm_89); Hopper reports
-  // 9.0 (docs/precision.md Part 1, section 5.3). `fp8_gemm` implies
-  // `fp8_storage`,
-  // so the pair is offered together or not at all.
+  // The fp8 E4M3/E5M2 tensor core arrives with Ada (sm_89); Hopper reports 9.0.
+  // `fp8_gemm` implies `fp8_storage`, so the pair is offered together or not at
+  // all.
   if ((major > 8 || (major == 8 && minor >= 9)) && kFp8PathBuilt) {
     bits |= kFeatureFp8Storage | kFeatureFp8Gemm;
   }
@@ -109,8 +108,7 @@ const char* CooperativeLaunchOutcomeName(CooperativeLaunchOutcome outcome) {
 CooperativeLaunchOutcome ClassifyCooperativeLaunch(cudaError_t status) {
   if (status == cudaSuccess) return CooperativeLaunchOutcome::kLaunched;
   // The one refusal a driver acts on rather than reports: the grid did not fit
-  // on the device, so the phase driver is the answer (docs/kernels.md
-  // section 5, phase 4).
+  // on the device, so the phase driver is the answer (section 5, phase 4).
   if (status == cudaErrorCooperativeLaunchTooLarge) {
     return CooperativeLaunchOutcome::kTooLarge;
   }
@@ -254,9 +252,9 @@ Caps GetCaps() {
   // boolean").
   caps.has_tensor_cores = props.major >= 7;
 
-  // Per device thread, so two device threads do not overwrite one name buffer
-  // (docs/distributed.md Part 3, section 8.1). The spelling is the driver's
-  // and is kept verbatim: it is the join key `FindDeviceProfile` normalizes.
+  // Per device thread, so two device threads do not overwrite one name buffer.
+  // The spelling is the driver's and is kept verbatim: it is the join key
+  // `FindDeviceProfile` normalizes.
   thread_local char device_name[256];
   std::snprintf(device_name, sizeof(device_name), "%s", props.name);
   caps.device_name = device_name;

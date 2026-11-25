@@ -6,7 +6,6 @@
 // these functions, and the finite-difference checks differentiate the
 // reference forward. Header-only so every kernel test shares one copy.
 //
-// See docs/testing.md.
 
 #include <cmath>
 #include <cstddef>

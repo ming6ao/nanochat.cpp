@@ -1,6 +1,6 @@
-// T1 GPU correctness + finite-difference test for the Classifier family:
-// logit softcap + cross-entropy over the real vocabulary slice, with a padded
-// tail. Tiny shapes only. See docs/testing.md.
+// T1 GPU correctness + finite-difference test for the Classifier family: logit
+// softcap + cross-entropy over the real vocabulary slice, with a padded tail.
+// Tiny shapes only.
 
 #include <cmath>
 #include <cstdio>
@@ -160,10 +160,10 @@ void RunWeightedCase(int rows, int vocab, int padded, bool use_ignore,
                         (std::string(name) + " dlogits").c_str());
 }
 
-// The statistics hand-off and the folded loss normalization (docs/kernels.md
-// Part 4 section 2). Both must be exact on this backend: the forward stores the
-// pair `RowLogSumExp` produced from the same row, and the fold multiplies the
-// same rounded value the separate scale pass multiplied.
+// The statistics hand-off and the folded loss normalization. Both must be exact
+// on this backend: the forward stores the pair `RowLogSumExp` produced from the
+// same row, and the fold multiplies the same rounded value the separate scale
+// pass multiplied.
 void RunStatsHandoffCase(int rows, int vocab, int padded, const char* name) {
   ClassifierParams p;
   p.rows = rows;

@@ -10,8 +10,7 @@
 #include "nanochat/mfu.h"
 
 // The run metadata block of the checkpoint container: one `IFields` block that
-// sits between the header and the parameter count of a version 1 file
-// (docs/checkpoint-format.md sections 5, 5.3, and 9). The
+// sits between the header and the parameter count of a version 1 file. The
 // container writes the block's word count as one `uint32` before the words, so
 // a reader bounds the block without parsing it and a block above
 // `kMaxBlockWords` is a hard error before any field is visited.
@@ -25,13 +24,13 @@
 //    new field is appended last. An older reader then stops at the end of the
 //    block, counts the fields it did not see, and keeps the member initializer;
 //    a newer reader counts the trailing words instead. Both directions are
-//    accepted, and both counters reach the caller (design decisions D5 and D6).
+//  accepted, and both counters reach the caller (design decisions D5 and D6).
 // 2. An enum value never changes. A new state becomes a new field, never an
 //    enumerator inserted into an existing enum, because an older reader rejects
 //    a value its `EnumValid` does not know.
 // 3. A string caps at `kMaxStringWords` (4096) words, a `std::vector` at
-//    `kMaxVectorEntries` (1024) entries, and the whole block at 64 KiB
-//    (`kMaxBlockWords`). A larger value is a hard error, in the same way as the
+//  `kMaxVectorEntries` (1024) entries, and the whole block at 64 KiB
+//  (`kMaxBlockWords`). A larger value is a hard error, in the same way as the
 //    container's `kMaxAttributes = 64`, so the block cannot grow into a second
 //    config file.
 // 4. `created_utc` and `git_revision` are informational only. No load decision
@@ -40,11 +39,10 @@
 // 5. A bad value is a hard error: no partial load, and `Checkpoint::Load`
 //    returns false with the field that failed in its error string.
 //
-// The `Recipe` block declared below (design decision D7 of
-// docs/parity.md) is the first field appended after that list was
-// frozen, so it is the worked example of rule 1: a file written before it reads
-// with the member defaults, and a build older than it counts the words it does
-// not know and still loads the file.
+// The `Recipe` block declared below (design decision D7) is the first field
+// appended after that list was frozen, so it is the worked example of rule 1: a
+// file written before it reads with the member defaults, and a build older than
+// it counts the words it does not know and still loads the file.
 
 namespace nanochat {
 
@@ -97,10 +95,10 @@ struct ConfigBlock : public IFields {
   Config* config;  // The run config. Not owned.
 };
 
-// The training recipe a checkpoint carries (design decision D7 of
-// docs/parity.md): the C++ equivalent of the reference `user_config`,
-// which the reference SFT run reads from its base checkpoint so the finetune
-// uses the batch shape and the learning rates the base run was trained with.
+// The training recipe a checkpoint carries (design decision D7): the C++
+// equivalent of the reference `user_config`, which the reference SFT run reads
+// from its base checkpoint so the finetune uses the batch shape and the
+// learning rates the base run was trained with.
 //
 // `Recipe` is not the model configuration. `Config` and `ConfigBlock` above
 // stay the one declaration of the model shape (open decision O4): layers,
@@ -131,10 +129,10 @@ struct ConfigBlock : public IFields {
 // - `device_batch_size` and `total_batch_size` default to 0, which means the
 //   recipe was not recorded. A reader then keeps its own flags instead of
 //   adopting a batch shape the file never stated, and the SFT driver derives
-//   `grad_accum = total_batch_size / (device_batch_size * max_seq_len *
-//   world_size)` from a recorded pair only (section 5.1 of the plan).
+//  `grad_accum = total_batch_size / (device_batch_size * max_seq_len *
+//  world_size)` from a recorded pair only (section 5.1 of the plan).
 // - `mmlu_epochs` and `gsm8k_epochs` default to the reference mixture weights,
-//   3 and 4 (`MMLU_EPOCHS` and `GSM8K_EPOCHS` of
+//  3 and 4 (`MMLU_EPOCHS` and `GSM8K_EPOCHS` of
 //   python/nanochat_cpp/sft_data.py, design decision D8).
 //
 // Every other default repeats the initializer of the struct the SFT driver

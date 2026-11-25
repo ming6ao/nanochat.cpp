@@ -8,9 +8,9 @@
 
 #include "absl/status/status.h"
 
-// The parquet RLE and bit-packed hybrid decoder (docs/data.md). The
-// definition and repetition levels of a data page use this encoding. The
-// decoder produces exactly `count` values.
+// The parquet RLE and bit-packed hybrid decoder. The definition and repetition
+// levels of a data page use this encoding. The decoder produces exactly `count`
+// values.
 
 namespace nanochat {
 namespace parquet {

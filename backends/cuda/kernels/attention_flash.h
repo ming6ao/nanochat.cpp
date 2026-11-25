@@ -1,16 +1,14 @@
 #ifndef NANOCHAT_BACKENDS_CUDA_KERNELS_ATTENTION_FLASH_H_
 #define NANOCHAT_BACKENDS_CUDA_KERNELS_ATTENTION_FLASH_H_
 
-// What `attention.cu` asks of the flash attention family of
-// `docs/attention.md` Part 7: whether this device takes it, and the two
-// launches. The family is the device source `attention_flash.cu`, which only a
-// bf16 or fp8 build compiles; this header names no vendor type, so a host pass
-// reads it.
+// What `attention.cu` asks of the flash attention family: whether this device
+// takes it, and the two launches. The family is the device source
+// `attention_flash.cu`, which only a bf16 or fp8 build compiles; this header
+// names no vendor type, so a host pass reads it.
 //
 // The other builds link `attention_flash_absent.cc`, which answers the same
 // three questions with false and nothing. Both sources define the trio, so
-// `attention.cu` holds no guard and cannot tell which one it got
-// (docs/simulator.md section 9.2).
+// `attention.cu` holds no guard and cannot tell which one it got.
 
 #include "nanochat/kernels.h"
 #include "nanochat/tensor.h"

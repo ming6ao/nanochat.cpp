@@ -10,7 +10,6 @@
 // every queued launch before it writes. One block per row, reduced
 // cooperatively through the shared RowLogSumExp helper.
 //
-// See docs/kernels.md.
 
 #include <cuda_runtime.h>
 
@@ -56,9 +55,8 @@ __global__ void ClassifierForwardKernel(const ClassifierParams params,
   float sum_exp = 0.0f;
   RowLogSumExp(lrow, params.vocab_size, params.softcap, &row_max, &sum_exp);
   if (threadIdx.x == 0) {
-    // The pair the backward would rebuild from the same row (docs/kernels.md
-    // Part 4). It is the helper's own output, so the two paths are identical
-    // and not merely close.
+    // The pair the backward would rebuild from the same row. It is the helper's
+    // own output, so the two paths are identical and not merely close.
     if (stats != nullptr) {
       stats[2 * row] = row_max;
       stats[2 * row + 1] = sum_exp;
@@ -130,11 +128,11 @@ __global__ void ClassifierBackwardKernel(const ClassifierParams params,
   }
 }
 
-// The same gradient write, one aligned 16-byte vector per thread. The
-// reduction stays `RowLogSumExp`, so `row_max` and `sum_exp` keep their order
-// and every element is computed from its own logit and those two values. The
-// packed path therefore cannot move a value, and only the traffic changes
-// (docs/kernels.md Part 4 item 1). The padded tail keeps its scalar zeroing.
+// The same gradient write, one aligned 16-byte vector per thread. The reduction
+// stays `RowLogSumExp`, so `row_max` and `sum_exp` keep their order and every
+// element is computed from its own logit and those two values. The packed path
+// therefore cannot move a value, and only the traffic changes. The padded tail
+// keeps its scalar zeroing.
 __global__ void ClassifierBackwardVectorKernel(
     const ClassifierParams params, const ComputeType* __restrict__ logits,
     const int* __restrict__ targets, ComputeType* __restrict__ dlogits,

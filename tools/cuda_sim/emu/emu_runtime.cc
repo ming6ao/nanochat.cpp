@@ -1,4 +1,4 @@
-// The emulation engine's host runtime (docs/simulator.md section 9.1).
+// The emulation engine's host runtime.
 //
 // `cuda_emu.h` carries the mapping table, the fiber scheduler, and the launcher
 // template, because all of them must be visible where a kernel launch is
@@ -159,14 +159,14 @@ void Free(void* pointer) { std::free(pointer); }
 // ---------------------------------------------------------------------------
 //
 // `backends/cuda/device.cu` reaches all three as soon as the fused Muon path is
-// linked, whether or not the launch it finally makes is the phase driver's
-// (docs/kernels.md section 8), so the emulator answers them. The
-// answers are the design's: 0 for `cudaDevAttrCooperativeLaunch`, which is what
-// sends the emulated build to the phase driver, and 1 block per multiprocessor
-// on 1 multiprocessor for the occupancy query, so the persistent grid the
-// cooperative driver would size is one block. Each call is recorded in
-// `Stats()` beside the launch counters, for the same reason a launch is: a run
-// reports what the driver was told, not only what it dispatched.
+// linked, whether or not the launch it finally makes is the phase driver's, so
+// the emulator answers them. The answers are the design's: 0 for
+// `cudaDevAttrCooperativeLaunch`, which is what sends the emulated build to the
+// phase driver, and 1 block per multiprocessor on 1 multiprocessor for the
+// occupancy query, so the persistent grid the cooperative driver would size is
+// one block. Each call is recorded in `Stats` beside the launch counters, for
+// the same reason a launch is: a run reports what the driver was told, not only
+// what it dispatched.
 
 cudaError_t cudaDeviceGetAttribute(int* value, cudaDeviceAttr attribute,
                                    int device) {
@@ -191,7 +191,7 @@ cudaError_t cudaDeviceGetAttribute(int* value, cudaDeviceAttr attribute,
   // An attribute no emulated launch path asks about. The emulation has no
   // answer, so it reports one rather than inventing a device fact. The API
   // interposer answers the same question by recording "attribute not
-  // modelled" and returning success (it has a log to say it in); this engine
+  // modelled" and returning success (it has a log to say it); this engine
   // has none, so the error is the record.
   *value = 0;
   return cudaErrorInvalidValue;
@@ -306,8 +306,7 @@ bool CooperativeLaunchSupported(int cooperative_launch_attribute) {
 // The three queries a device answers from its driver, answered here from the
 // emulator's runtime stubs. `cudaDevAttrCooperativeLaunch` answers 0, so the
 // emulated fused build takes the phase loop and never reaches the grid barrier
-// the block-at-a-time engine could not execute (docs/kernels.md
-// section 8).
+// the block-at-a-time engine could not execute.
 
 bool SupportsCooperativeLaunch() {
   int value = 0;

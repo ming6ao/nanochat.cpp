@@ -1,6 +1,4 @@
-// src/mesh_train.cc -- the mesh training driver
-// (docs/distributed.md Part 3, section 10.1 and docs/distributed.md
-// section 6.6).
+// src/mesh_train.cc -- the mesh training driver.
 //
 // The driver owns the step loop, the metric record, the summary, the
 // checkpoint interval, the resume, and the data cursor beside the checkpoint.
@@ -38,14 +36,13 @@ namespace nanochat {
 namespace {
 
 // The interrupt flag. The handler sets it and the loop stops at the next step
-// boundary, so the driver saves a checkpoint before it returns
-// (docs/distributed.md Part 3, section 10.1).
+// boundary, so the driver saves a checkpoint before it returns.
 volatile std::sig_atomic_t g_interrupted = 0;
 
 void OnInterrupt(int) { g_interrupted = 1; }
 
 // The parquet factory. Each call opens the dataset again, so
-// `DataLoader::Reset` can cycle epochs (docs/data.md).
+// `DataLoader::Reset` can cycle epochs.
 DocumentSourceFactory MakeParquetFactory(std::vector<std::string> files,
                                          std::string column) {
   return [files = std::move(files), column = std::move(column)](
@@ -66,7 +63,7 @@ double ElapsedSeconds(const std::chrono::steady_clock::time_point& from,
 }
 
 // The model FLOPs utilization, clamped to `[0, 1]`. A nonpositive peak returns
-// zero (docs/distributed.md Part 3, section 10.1).
+// zero.
 double MfuOf(double tokens_per_sec, double flops_per_token, double peak_flops) {
   if (peak_flops <= 0.0) return 0.0;
   const double value = tokens_per_sec * flops_per_token / peak_flops;
@@ -223,9 +220,8 @@ MeshTrainDriver::MeshTrainDriver(MeshTrainConfig config)
     throw std::invalid_argument("the batch and the sequence must be positive");
   }
 
-  // An explicit optimizer wins. Otherwise the preset owns the optimizer and
-  // the schedule. The run length is absolute, so a resume continues the
-  // schedule (docs/distributed.md Part 1, section 6).
+  // An explicit optimizer wins. Otherwise the preset owns the optimizer and the
+  // schedule. The run length is absolute, so a resume continues the schedule.
   OptimizerConfig optimizer = config_.optimizer;
   SchedulerConfig scheduler = config_.scheduler;
   if (config_.use_preset) {
@@ -256,16 +252,15 @@ MeshTrainDriver::MeshTrainDriver(MeshTrainConfig config)
 
   // A weights-only warm start, then a full resume. The driver loads the
   // parameters from the warm start and keeps the fresh optimizer state, so a
-  // fine-tuning run does not inherit the pretraining moments
-  // (docs/checkpoint-format.md section 9.1).
+  // fine-tuning run does not inherit the pretraining moments.
   if (!config_.warm_start_path.empty()) {
     runtime_->LoadWeights(config_.warm_start_path);
   }
 
   // A resume loads the parameters, the optimizer state, and the step, then
-  // continues the data stream from the cursor beside the checkpoint
-  // (docs/distributed.md Part 3, section 10.1). A missing or unreadable
-  // cursor is not an error: the run replays the consumed batches below.
+  // continues the data stream from the cursor beside the checkpoint. A missing
+  // or unreadable cursor is not an error: the run replays the consumed batches
+  // below.
   DataLoaderState cursor;
   bool cursor_restored = false;
   if (config_.resume) {
@@ -299,8 +294,8 @@ MeshTrainDriver::MeshTrainDriver(MeshTrainConfig config)
             : MakeParquetFactory(config_.train_parquet, config_.text_column);
     // The wrapper reports the source position the cursor records, even at one
     // rank, and a restored cursor seeks the first source to the stored
-    // position (docs/distributed.md sections 7 and 11). The driver feeds
-    // one global batch to one loader, so the wrapper applies no stride.
+    // position. The driver feeds one global batch to one loader, so the wrapper
+    // applies no stride.
     factory = ShardDocumentSourceFactory(
         std::move(factory), /*rank=*/0, /*world_size=*/1,
         cursor_restored ? cursor.source_position : 0);
@@ -334,9 +329,8 @@ MeshTrainDriver::MeshTrainDriver(MeshTrainConfig config)
   // The fallback a cursor-less resume uses: replay the consumed batches, so the
   // stream still continues. Every replay reads the stream again from its start
   // and costs one read per stored step, and it lands on the same documents only
-  // while the reader is deterministic; the cursor is the exact route
-  // (docs/distributed.md section 11). The packed-row path keeps its own
-  // row index and is always replayed.
+  // while the reader is deterministic; the cursor is the exact route. The
+  // packed-row path keeps its own row index and is always replayed.
   if (!cursor_restored) {
     for (int step = 1; step < start_step_; ++step) {
       if (!LoadBatch(&tokens_, &targets_)) break;
@@ -378,8 +372,8 @@ void MeshTrainDriver::Save(int step) {
   }
   // The data cursor rides beside the checkpoint, in the same file the
   // multi-process driver writes, so a resume continues the token stream instead
-  // of replaying it (docs/distributed.md section 11,
-  // spec/api-surface.md R13). A checkpoint that failed to save gets no cursor.
+  // of replaying it (section 11, spec/api-surface.md R13). A checkpoint that
+  // failed to save gets no cursor.
   if (loader_ != nullptr) {
     WriteDataCursor(config_.checkpoint(), loader_->State());
   }

@@ -1,7 +1,7 @@
 #ifndef NANOCHAT_TOOLS_CUDA_SIM_EMU_MATH_CONSTANTS_H_
 #define NANOCHAT_TOOLS_CUDA_SIM_EMU_MATH_CONSTANTS_H_
 
-// The emulator's `<math_constants.h>` (docs/simulator.md section 9.2).
+// The emulator's `<math_constants.h>`.
 //
 // CUDA exposes these as device constants; on the host they are compile-time
 // constants with the same value, so a kernel body that writes

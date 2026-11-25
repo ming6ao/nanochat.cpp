@@ -4,8 +4,8 @@
 #include <cmath>
 #include <string>
 
-// Model hyperparameters and their derived dimensions. Configuration checks
-// live here so every entry point uses the same rules (docs/model.md).
+// Model hyperparameters and their derived dimensions. Configuration checks live
+// here so every entry point uses the same rules.
 
 namespace nanochat {
 
@@ -19,8 +19,8 @@ struct Config {
   int padded_vocab_size = 32768;  // rounded up for GEMM/classifier efficiency
   float rope_base = 100000.0f;
   std::string window_pattern = "SSSL";  // tiled across layers; last is always L
-  // Value embeddings (docs/distributed.md section 8). The default is the
-  // current model; the Track 3 baseline turns them off.
+  // Value embeddings. The default is the current model; the Track 3 baseline
+  // turns them off.
   bool value_embedding = true;
 
   // Per-head width. `hidden_dim` must be divisible by `num_heads`.
@@ -30,7 +30,7 @@ struct Config {
   int query_dim() const { return num_heads * head_dim(); }
   int kv_dim() const { return num_kv_heads * head_dim(); }
 
-  // relu^2 MLP expansion (docs/model.md).
+  // relu^2 MLP expansion.
   int mlp_dim() const { return 4 * hidden_dim; }
 
   // Value embeddings are present on alternating layers, and always on the last

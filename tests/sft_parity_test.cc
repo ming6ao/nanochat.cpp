@@ -1,5 +1,4 @@
-// tests/sft_parity_test.cc -- the R3 reader and driver gate of
-// docs/parity.md Part 1, sections 3 and 5 (phase F).
+// tests/sft_parity_test.cc -- the R3 reader and driver gate of(phase F).
 //
 // Runs the real `src/sft_main` binary over the committed packed shard
 // (`tests/data/sft_rows_fixture.nchsft`) from the committed base checkpoint
@@ -11,27 +10,27 @@
 //   the
 //     rate multiplier, the Muon momentum, and the logged loss;
 //   * the `sft: eval ...` line: bits-per-byte over the packed validation rows
-//     (design decision D6) and the valid-target and target-byte counts;
+//  (design decision D6) and the valid-target and target-byte counts;
 //   * the `sft: chatcore ... -1` line: the sentinel the driver reports at the
 //     section 5.4 cadence, because it does not measure ChatCORE;
 //   * the checkpoint it wrote: the stage, the stored step, the recorded recipe
-//     (design decision D7), and the total parameter L2 against the final
+//  (design decision D7), and the total parameter L2 against the final
 //     parameters of the step fixture, which is the same reference run.
 //
 // Two things make the argument the driver needs from the committed bytes:
 //
 //   * the token-byte table of D6 lives inside the loop fixture
-//     (`config/token_bytes`), and the driver takes it as a file, so the test
+//  (`config/token_bytes`), and the driver takes it as a file, so the test
 //     writes that record out as one little-endian `int32` per id;
 //   * the base fixture records the container writer's *default* run facts in
-//     its metadata block (`tests/data/sft_fixtures.txt` says so: the public
+//  its metadata block (`tests/data/sft_fixtures.txt` says so: the public
 //     Python writer takes no metadata argument, so the tiny shape lives in the
 //     tensors). `Checkpointer::LoadModel` compares the recorded run config with
 //     the runtime model and refuses a mismatch, so a warm start from the
 //     committed file as it stands is refused before a kernel reads a weight.
 //     The test therefore restates the header with the config the tensors
 //     actually have and writes that as the warm-start file in its temporary
-//     directory: same parameter records, same (zero) moments, same step 0, and
+//  directory: same parameter records, same (zero) moments, same step 0, and
 //     no recipe block, so the driver applies the pinned section 5 settings.
 //     No committed byte changes.
 //
@@ -388,7 +387,7 @@ void Run(const std::string& loop_path, const std::string& step_path,
   int written_step = 0;
   ParseLog(log_path, &lines, &evals, &chatcore, &written_step);
 
-  // The loss curve, the counters, and the two schedules (sections 5.2 and 5.4).
+  // The loss curve, the counters, and the two schedules.
   if (static_cast<int>(lines.size()) != num_iterations) {
     Fail(Format("the driver printed %d step lines, the fixture records %d",
                 static_cast<int>(lines.size()), num_iterations));

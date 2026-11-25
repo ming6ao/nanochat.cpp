@@ -3,8 +3,8 @@
 // reads.
 //
 // This is the test that makes `caps.json` the single source instead of a
-// second, decorative list (docs/model-and-device-bringup.md section 6,
-// spec/capability_bits.md section 1). It holds three things together:
+// second, decorative list (section 6, spec/capability_bits.md section 1). It
+// holds three things together:
 //
 //   1. Every bit string in the file names a capability the header defines. A
 //      name with no constant is a failure by name, never a silent drop.
@@ -25,7 +25,6 @@
 //
 // The file is read through the runfiles path in argv[1] (`data` + `$(rootpath)`
 // in BUILD.bazel), the same way the sequence oracle test reads its fixture.
-// See docs/testing.md.
 
 #include <cstdio>
 #include <cstdlib>
@@ -42,8 +41,8 @@
 #include "nanochat/sandbox.h"
 #include "nanochat/tensor.h"
 
-// The project's tests are plain `main` binaries with a failure counter
-// (docs/testing.md), so the helpers are local rather than a framework.
+// The project's tests are plain `main` binaries with a failure counter, so the
+// helpers are local rather than a framework.
 namespace {
 
 using nanochat::Caps;

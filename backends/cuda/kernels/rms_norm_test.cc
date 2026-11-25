@@ -1,8 +1,7 @@
-// T1 GPU correctness + finite-difference test for the RmsNorm family,
-// including the backend-internal fused residual variant. Tiny shapes only.
-// The device results are compared against the host reference in row_ref.h and
-// the backward is checked by central differences of that reference forward.
-// See docs/testing.md.
+// T1 GPU correctness + finite-difference test for the RmsNorm family, including
+// the backend-internal fused residual variant. Tiny shapes only. The device
+// results are compared against the host reference in row_ref.h and the backward
+// is checked by central differences of that reference forward.
 
 #include <cstdio>
 #include <vector>

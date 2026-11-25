@@ -18,12 +18,11 @@
 // chooses learning rates, batch sizes and schedules, never an implementation.
 // The two do not call each other and the names are not synonyms.
 //
-// Purity (docs/model-and-device-bringup.md section 9.1). `BuildPlan` is pure:
-// it reads the spec, the graph kind, the device index and `kernels::GetCaps()`,
-// and it touches nothing else on the device. It allocates no device memory,
-// launches no kernel, warms no cache, and mutates no global state, so a
-// bring-up check and a test can call it without a device side effect, and two
-// calls with equal inputs return the same plan.
+// Purity. `BuildPlan` is pure: it reads the spec, the graph kind, the device
+// index and `kernels::GetCaps`, and it touches nothing else on the device. It
+// allocates no device memory, launches no kernel, warms no cache, and mutates
+// no global state, so a bring-up check and a test can call it without a device
+// side effect, and two calls with equal inputs return the same plan.
 //
 // A plan never changes the graph. It chooses an implementation for pieces the
 // graph already has, so a backend cannot add a composition, reorder a block, or
@@ -88,9 +87,9 @@ bool ParseCompositionName(const char* name, CompositionKind* out);
 //
 // The bits a registration may take are the kFeatureFused* constants in
 // nanochat/tensor.h; there is one per composition whose fusion is legal under
-// the boundary rule (docs/kernels.md): `rms_norm` (residual add + norm),
-// `qk_prep` (norm + rope + scale), `attention` (its v2 form folds qk_prep in),
-// and `classifier` (softcap + cross-entropy + the logits scale).
+// the boundary rule: `rms_norm` (residual add + norm), `qk_prep` (norm + rope +
+// scale), `attention` (its v2 form folds qk_prep), and `classifier` (softcap
+// + cross-entropy + the logits scale).
 struct FusedOverride {
   const char* composition = "";  // the CompositionName spelling
   const char* family = "";       // the family the plan names in its choice

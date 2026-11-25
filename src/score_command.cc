@@ -5,7 +5,7 @@
 // result fixture with the per-position negative log-likelihood, the
 // per-position argmax, and the focused logits. It performs no reduction:
 // whether a candidate is correct is decided by the Python bridge, next to the
-// reference task logic (docs/eval.md section 3.2).
+// reference task logic.
 //
 // The fixture wire format is owned by `python/nanochat_cpp/eval_fixture.py` and
 // mirrored here and by the test dumper. The C++ side is tokenizer-agnostic: ids
@@ -41,8 +41,8 @@ using nanochat::RecordDType;
 using nanochat::RecordIntAt;
 using nanochat::SaveRecordFile;
 
-// The `NANOEVL1` eval fixture (docs/eval.md). The layout lives in
-// `src/record_file.h`, so this binary shares the reader with the oracle tests.
+// The `NANOEVL1` eval fixture. The layout lives in `src/record_file.h`, so this
+// binary shares the reader with the oracle tests.
 constexpr std::uint32_t kVersion = nanochat::kRecordFileVersion;
 
 // Reads a required int32 vector from a record the caller already looked up.

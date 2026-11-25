@@ -1,7 +1,6 @@
 // backends/cuda/collective/nvlink_test.cc -- the native collective on two
-// cards (docs/distributed.md Part 2, section 13, T1 row). Two processes
-// reduce a device buffer and check the sum against an independently computed
-// reference.
+// cards. Two processes reduce a device buffer and check the sum against an
+// independently computed reference.
 //
 // The T4 pair has no NVLink peer access, so `SelectTransportKind` falls back
 // to the host-staged transport. The test is therefore the T1 gate for the

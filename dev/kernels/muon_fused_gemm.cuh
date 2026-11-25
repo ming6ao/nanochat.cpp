@@ -10,8 +10,8 @@
 // Layout of one tile in shared memory, chosen so the inner product is
 // broadcast-friendly:
 //
-//   s_a[slice][k][m]   the op(A) tile, m contiguous (128 floats per k)
-//   s_b[slice][k][n]   the op(B) tile, n contiguous (64 floats per k)
+//  s_a[slice][k][m] the op(A) tile, m contiguous (128 floats per k)
+//  s_b[slice][k][n] the op(B) tile, n contiguous (64 floats per k)
 //
 // A thread owns rows `row0 .. row0 + 7` and columns `col0 .. col0 + 3`, with
 // `row0 = (tid / 16) * 8` and `col0 = (tid % 16) * 4`, so the 256 threads cover
@@ -106,7 +106,7 @@ __device__ __forceinline__ void ScatterATransposed(const float4& v, int tid,
 // --- op(A), plain: stored m by k, so k is contiguous ---------------------
 //
 // Thread `tid` owns four k of one row: row `m0 + tid / 2` and k slices
-// `k0 + (tid % 2) * 4 .. + 3`. The four values land in four k slices of the
+// `k0 + (tid % 2) * 4.. + 3`. The four values land in four k slices of the
 // shared tile, which is the transpose the inner product wants.
 __device__ __forceinline__ float4 GatherAPlain(const float* base, int ld,
                                                int m0, int k0, int m_ext,
@@ -140,7 +140,7 @@ __device__ __forceinline__ void ScatterAPlain(const float4& v, int tid,
 //
 // Only `kBThreads` threads own B tile elements: thread `tid < 128` owns four
 // columns of one k row, `kk = tid / 16` and columns
-// `n0 + (tid % 16) * 4 .. + 3`.
+// `n0 + (tid % 16) * 4.. + 3`.
 __device__ __forceinline__ float4 GatherBPlain(const float* base, int ld,
                                                int n0, int k0, int n_ext,
                                                int k_ext, int tid) {
@@ -167,7 +167,7 @@ __device__ __forceinline__ void ScatterBPlain(const float4& v, int tid,
 // --- op(B), transposed: stored n by k, so k is contiguous ----------------
 //
 // Thread `tid < 128` owns four k of one column: column `n0 + tid / 2` and k
-// slices `k0 + (tid % 2) * 4 .. + 3`.
+// slices `k0 + (tid % 2) * 4.. + 3`.
 __device__ __forceinline__ float4 GatherBTransposed(const float* base, int ld,
                                                     int n0, int k0, int n_ext,
                                                     int k_ext, int tid) {

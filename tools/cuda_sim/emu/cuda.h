@@ -1,8 +1,7 @@
 #ifndef NANOCHAT_TOOLS_CUDA_SIM_EMU_CUDA_H_
 #define NANOCHAT_TOOLS_CUDA_SIM_EMU_CUDA_H_
 
-// The driver API stub: the Tensor Memory Accelerator's map and its encoder
-// (docs/simulator.md section 9.2).
+// The driver API stub: the Tensor Memory Accelerator's map and its encoder.
 //
 // A device source that issues a tiled copy includes `<cuda.h>`, because the map
 // is a driver object: the host builds it with `cuTensorMapEncodeTiled` and the

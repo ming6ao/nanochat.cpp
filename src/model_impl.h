@@ -13,8 +13,8 @@
 #include "src/workspace.h"
 
 // Concrete training model: the fixed train graph (forward, backward, optimizer
-// step) from docs/model.md. The topology is a plain hand-written sequence of
-// `ops` calls; there is no autograd engine and no graph IR.
+// step). The topology is a plain hand-written sequence of `ops` calls; there is
+// no autograd engine and no graph IR.
 //
 // This header is private to `src/`: the rest of the tree talks to `Model`. It
 // is public here only so the oracle/gradient tests under `src/` can read the
@@ -65,8 +65,8 @@ class TrainModel final : public Model {
   const float* losses() const { return ActiveLosses(); }
   int last_batch() const { return batch_; }
   int last_seq() const { return seq_; }
-  // Bytes reserved by the arena the active grad mode uses (docs/eval.md).
-  // The test compares the training and evaluation arenas through this accessor.
+  // Bytes reserved by the arena the active grad mode uses. The test compares
+  // the training and evaluation arenas through this accessor.
   std::size_t workspace_bytes() const {
     return grad_enabled_ ? workspace_.bytes_reserved()
                          : eval_workspace_.bytes_reserved();
@@ -113,7 +113,7 @@ class TrainModel final : public Model {
   Param& AddParam(const std::string& name, std::int64_t count, int rows,
                   int cols);
   // The fp32 view of one scalar parameter, for a kernel that reads it on the
-  // device (docs/kernels.md).
+  // device.
   static const float* ScalarSource(const Param& p);
   // True when `layer` carries the ResFormer value embedding: the block list
   // says whether the block consumes one (the value-gated residual), and the
@@ -129,10 +129,10 @@ class TrainModel final : public Model {
   int BlockWindowLeft(int layer) const;
   void BuildTrainWorkspace(int batch, int seq);
   void BuildEvalWorkspace(int batch, int seq);
-  // The shared forward topology for both grad modes (docs/eval.md). When
-  // `save_for_backward` is true, it writes every layer's activations to
-  // `lacts_[i]` and the full classifier logits to `raw_logits_`. When false, it
-  // reuses one block set and tiles the classifier.
+  // The shared forward topology for both grad modes. When `save_for_backward`
+  // is true, it writes every layer's activations to `lacts_[i]` and the full
+  // classifier logits to `raw_logits_`. When false, it reuses one block set and
+  // tiles the classifier.
   void RunForward(const int* tokens, const int* targets, int batch, int seq,
                   bool save_for_backward);
   // Aborts when the most recent forward did not save activations for Backward.
@@ -157,7 +157,7 @@ class TrainModel final : public Model {
   ModelSpec spec_;
   Plan plan_;
 
-  // Parameters, in the optimizer's grouping order (docs/model.md).
+  // Parameters, in the optimizer's grouping order.
   std::vector<Param> params_;
   std::vector<ops::BlockWeights> lweights_;
   std::vector<ops::BlockGrads> lgrads_;
@@ -172,7 +172,7 @@ class TrainModel final : public Model {
   ComputeType* x0_lambda_ = nullptr;
   GradientType* x0_lambda_grad_ = nullptr;
   // The fp32 view of the two per-layer scalars, for the kernels that read them
-  // on the device (`docs/kernels.md`).
+  // on the device.
   const float* resid_f32_ = nullptr;
   const float* x0_lambda_f32_ = nullptr;
   ComputeType* smear_gate_ = nullptr;
@@ -180,7 +180,7 @@ class TrainModel final : public Model {
   ComputeType* smear_lambda_ = nullptr;
   GradientType* smear_lambda_grad_ = nullptr;
   // The fp32 view of the smear coefficient, for the kernel that reads it on the
-  // device (`docs/kernels.md`).
+  // device.
   const float* smear_lambda_f32_ = nullptr;
   ComputeType* backout_lambda_ = nullptr;
   GradientType* backout_lambda_grad_ = nullptr;
@@ -207,8 +207,7 @@ class TrainModel final : public Model {
   float* losses_ = nullptr;
   // The classifier's per-row (row_max, sum_exp) pairs, `2 * rows` floats. The
   // fused forward writes them and the fused backward reads them, so the
-  // backward reads the logits once instead of three times (docs/kernels.md
-  // Part 4 section 2).
+  // backward reads the logits once instead of three times.
   float* classifier_stats_ = nullptr;
   // The running total of the per-micro-batch means, in device memory.
   float* loss_sum_dev_ = nullptr;
@@ -223,16 +222,16 @@ class TrainModel final : public Model {
   ComputeType* scratch_a_ = nullptr;
   ComputeType* scratch_b_ = nullptr;
 
-  // The fp8 scratch for the classifier head (docs/precision.md Part 1, section
-  // 6.3). Null unless the build is fp8 and the head matmul is eligible.
+  // The fp8 scratch for the classifier head. Null unless the build is fp8 and
+  // the head matmul is eligible.
   Fp8Scratch head_fp8_;
 
   ops::BlockScratch block_scratch_;
 
-  // Grad-mode state and the evaluation workspace (docs/eval.md). The
-  // evaluation arena is separate from `workspace_` so an online validation
-  // call does not reallocate the training arena. The eval block set is reused
-  // by every layer because the eval path saves nothing for a backward pass.
+  // Grad-mode state and the evaluation workspace. The evaluation arena is
+  // separate from `workspace_` so an online validation call does not reallocate
+  // the training arena. The eval block set is reused by every layer because the
+  // eval path saves nothing for a backward pass.
   bool grad_enabled_ = true;
   bool have_grad_activations_ = false;
   Workspace eval_workspace_;

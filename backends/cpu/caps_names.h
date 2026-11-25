@@ -27,7 +27,7 @@
 //     without a constant would be a promise the planner can never see. The row
 //     arrives with the header addition `kFeatureOverrideValueGate`, and no
 //     other line of this file changes when it does. `kFeatureFusedAttention`
-//     (bit 13) has a constant but no vocabulary name, so it has no row either:
+//  (bit 13) has a constant but no vocabulary name, so it has no row either:
 //     nothing in this backend fuses attention, and an unused constant is not a
 //     capability.
 //

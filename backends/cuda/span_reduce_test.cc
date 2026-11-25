@@ -7,7 +7,6 @@
 // the plain sum and the dot form, the scale, and both `accumulate` settings.
 // The reference is the entry point's definition in double, so the comparison is
 // against what the seam says and not against a second guess at the kernel.
-// See docs/testing.md.
 
 #include <cmath>
 #include <cstdio>

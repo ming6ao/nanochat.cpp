@@ -2,8 +2,8 @@
 #define NANOCHAT_DEV_KERNELS_MUON_FUSED_GEMM_H_
 
 // Phase 1 prototype: the device-side batched fp32 GEMM of the Muon Polar
-// Express iteration (docs/kernels.md section 4). `backends/cuda`
-// never depends on this header; nothing here is part of the frozen seam.
+// Express iteration. `backends/cuda` never depends on this header; nothing here
+// is part of the frozen seam.
 //
 // `MuonUpdate` issues three batched GEMMs per Polar Express iteration through
 // the seam `kernels::Gemm`, which is one cuBLAS call per GEMM
@@ -16,13 +16,13 @@
 // The block schedule is the section 4 one, stated once here so the kernel, the
 // benchmark, and the test cannot drift:
 //
-//   * 256 threads per block, `__launch_bounds__(256, 3)`;
-//   * block tile 128 by 64 (`kMuonGemmBlockM` by `kMuonGemmBlockN`);
-//   * micro-tile 8 by 4 per thread (`kMuonGemmMicroM` by `kMuonGemmMicroN`),
+//  * 256 threads per block, `__launch_bounds__(256, 3)`;
+//  * block tile 128 by 64 (`kMuonGemmBlockM` by `kMuonGemmBlockN`);
+//  * micro-tile 8 by 4 per thread (`kMuonGemmMicroM` by `kMuonGemmMicroN`),
 //     which is 32 fp32 accumulators per thread in 16 by 16 thread groups;
-//   * two 8-deep k slices (`kMuonGemmSliceK`), double buffered, which is
-//     `2 * (128 + 64) * 8` floats of shared memory, 12 KB;
-//   * one flat `(matrix, tile_i, tile_j)` index per block, so a launch is a
+//  * two 8-deep k slices (`kMuonGemmSliceK`), double buffered, which is
+//  `2 * (128 + 64) * 8` floats of shared memory, 12 KB;
+//  * one flat `(matrix, tile_i, tile_j)` index per block, so a launch is a
 //     single integer grid however many matrices the batch holds.
 //
 // The prototype states no benchmark of its own: the rows a decision reads are
@@ -57,8 +57,8 @@ constexpr int kMuonGemmSmemBytes = 2 * (kMuonGemmBlockM + kMuonGemmBlockN) *
 // expressible with a transpose flag pair; the fifth is not, which is what
 // `MuonSquareSide` is for.
 //
-//   kXtX  A = X^T X   tall branch (rows > cols): transpose_a, operands (x, x)
-//   kXXt  A = X X^T   wide branch (rows <= cols): transpose_b, operands (x, x)
+//  kXtX A = X^T X tall branch (rows > cols): transpose_a, operands (x, x)
+//  kXXt A = X X^T wide branch (rows <= cols): transpose_b, operands (x, x)
 //   kAA   A2 = A A    both operands are the square matrix
 //   kXB   prod = X B  tall branch: plain x plain, square operand on the right
 //   kBX   prod = B X  wide branch: plain x plain, square operand on the left

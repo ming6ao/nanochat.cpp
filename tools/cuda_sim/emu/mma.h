@@ -1,8 +1,8 @@
 #ifndef NANOCHAT_TOOLS_CUDA_SIM_EMU_MMA_H_
 #define NANOCHAT_TOOLS_CUDA_SIM_EMU_MMA_H_
 
-// The emulator's `<mma.h>`: the warp-level matrix multiply-accumulate interface
-// (docs/simulator.md section 9.2).
+// The emulator's `<mma.h>`: the warp-level matrix multiply-accumulate
+// interface.
 //
 // A fragment holds the whole micro-tile in every thread, so every thread
 // computes and stores the same tile. The arithmetic is right and the cost is

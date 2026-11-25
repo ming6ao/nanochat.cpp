@@ -2,8 +2,7 @@
 #define NANOCHAT_BACKENDS_CUDA_KERNELS_MUON_GEMM_SHAPE_H_
 
 // The three GEMM shapes of one Polar Express iteration, for a group of
-// `num_params` matrices of `rows` by `cols` (docs/model.md section The Muon
-// step).
+// `num_params` matrices of `rows` by `cols` (section The Muon step).
 //
 // `muon.cu` issues these three and the hand GEMM's shape table reads the same
 // three, so the two cannot drift. Tall (`rows > cols`) is `A = X^T X` and

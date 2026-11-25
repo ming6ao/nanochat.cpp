@@ -1,9 +1,8 @@
-// T1 GPU correctness test for the Muon family. Runs several sequential steps
-// on the device and compares the stacked parameter, the momentum buffer, and
-// the factored second moment against the host reference in optim_ref.h. Covers
-// the tall and wide Polar Express branches, both `red_dim` values (column and
-// row reduction), Nesterov on/off, and a short iteration count. Tiny shapes.
-// See docs/testing.md.
+// T1 GPU correctness test for the Muon family. Runs several sequential steps on
+// the device and compares the stacked parameter, the momentum buffer, and the
+// factored second moment against the host reference in optim_ref.h. Covers the
+// tall and wide Polar Express branches, both `red_dim` values (column and row
+// reduction), Nesterov on/off, and a short iteration count. Tiny shapes.
 
 #include <cstdio>
 #include <vector>

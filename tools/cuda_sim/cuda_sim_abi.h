@@ -2,7 +2,7 @@
 #define NANOCHAT_TOOLS_CUDA_SIM_CUDA_SIM_ABI_H_
 
 // The CUDA and cuBLAS ABI the interposer mirrors, plus the control surface the
-// S0 test uses (docs/simulator.md sections 5.1 and 5.2).
+// S0 test uses.
 //
 // The interposer is a shared library that exports the CUDA runtime, the cuBLAS
 // entry points, and the fat-binary hooks the loader calls.
@@ -48,14 +48,13 @@ constexpr cudaError_t kCudaErrorInvalidDevice = 10;
 constexpr cudaError_t kCudaErrorInvalidResourceHandle = 33;
 // The refusal a cooperative launch reports when the grid does not fit on the
 // device: `cudaErrorCooperativeLaunchTooLarge`, the one launch failure the
-// fused Muon driver acts on instead of reporting (docs/kernels.md
-// section 4).
+// fused Muon driver acts on instead of reporting.
 constexpr cudaError_t kCudaErrorCooperativeLaunchTooLarge = 720;
 
 // The device attributes the fused driver asks about, at CUDA 12's values: the
 // multiprocessor count sizes the persistent grid, and
 // `cudaDevAttrCooperativeLaunch` decides whether a cooperative launch is
-// attempted at all (docs/kernels.md section 8).
+// attempted at all.
 using cudaDeviceAttrAbi = int;
 constexpr cudaDeviceAttrAbi kCudaDevAttrMultiProcessorCount = 16;
 constexpr cudaDeviceAttrAbi kCudaDevAttrCooperativeLaunch = 95;
@@ -104,7 +103,7 @@ constexpr cublasDataType_t kCudaR16F = 2;
 constexpr cublasDataType_t kCudaR32F = 0;
 
 // ---------------------------------------------------------------------------
-// The cublasLt subset (docs/simulator.md Part 7, section 5)
+// The cublasLt subset
 // ---------------------------------------------------------------------------
 
 using cublasLtHandle_t = void*;
@@ -166,8 +165,8 @@ cudaError_t cudaLaunchKernel(const void* func, dim3 grid, dim3 block,
                              void** args, std::size_t shared, void* stream);
 cudaError_t cudaFuncSetAttribute(const void* func, int attribute, int value);
 // The three entry points the fused Muon build asks for even when it takes the
-// phase driver (docs/kernels.md section 8). The signatures are the
-// vendor ABI's, with the attribute code as this header's plain-int alias.
+// phase driver. The signatures are the vendor ABI's, with the attribute code as
+// this header's plain-int alias.
 cudaError_t cudaDeviceGetAttribute(int* value, cudaDeviceAttrAbi attribute,
                                    int device);
 cudaError_t cudaOccupancyMaxActiveBlocksPerMultiprocessor(

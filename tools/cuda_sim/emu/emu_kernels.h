@@ -1,7 +1,7 @@
 #ifndef NANOCHAT_TOOLS_CUDA_SIM_EMU_EMU_KERNELS_H_
 #define NANOCHAT_TOOLS_CUDA_SIM_EMU_EMU_KERNELS_H_
 
-// The emulated kernel entry points (docs/simulator.md section 9).
+// The emulated kernel entry points.
 //
 // `emu_prelude.h` prefixes the seam symbols with `Emu` when it compiles a real
 // `backends/cuda/kernels/*.cu` source, so this header is the adapter: it names
@@ -17,10 +17,9 @@
 namespace nanochat {
 namespace kernels {
 
-// The warpgroup GEMM tile's launcher (docs/kernels.md Part 3 section 4). Its
-// operands are bf16 and its instruction is `sm_90a`, so the emulated unit
-// states bf16 for itself and the host arm of `hopper_ops.h` gives the
-// instruction a meaning.
+// The warpgroup GEMM tile's launcher. Its operands are bf16 and its instruction
+// is `sm_90a`, so the emulated unit states bf16 for itself and the host arm of
+// `hopper_ops.h` gives the instruction a meaning.
 bool EmuLaunchGemmWgmma(const GemmParams& params, const ComputeType* a,
                         const ComputeType* b, ComputeType* c);
 bool EmuLaunchGemmWgmmaToFp32(const GemmParams& params, const ComputeType* a,
@@ -73,11 +72,11 @@ void EmuAttentionBackward(const AttentionParams& params, const ComputeType* q,
 // `options.driver` picks the driver. The emulated build answers 0 for
 // `cudaDevAttrCooperativeLaunch`, so `kAuto` and `kCooperative` both end up in
 // the phase driver here -- one launch per phase execution, which is the only
-// driver the block-at-a-time engine can run (docs/kernels.md section
-// 8). The workspace, scratch, and partials are the caller's, sized with the
-// helpers in the same header (`MuonFusedWorkspaceElements`,
-// `MuonFusedScratchFloats`, `MuonFusedPartialDoubles`); only the entry point
-// itself is renamed, so both backends can be linked into one binary.
+// driver the block-at-a-time engine can run. The workspace, scratch, and
+// partials are the caller's, sized with the helpers in the same header
+// (`MuonFusedWorkspaceElements`, `MuonFusedScratchFloats`,
+// `MuonFusedPartialDoubles`); only the entry point itself is renamed, so both
+// backends can be linked into one binary.
 MuonFusedRun EmuMuonFusedUpdate(
     const MuonParams& params, const float* stacked_grads, float* stacked_master,
     ComputeType* stacked_values, float* buf1, float* buf2,

@@ -46,7 +46,7 @@
 //     the current version only; there is no compatibility writer and no
 //     version-selecting flag. This campaign writes no new fixture byte, so the
 //     acceptance set is still `{1}` and the previous number is the `0` sentinel
-//     ("no earlier number was ever written"). The first bump makes 1 the
+//  ("no earlier number was ever written"). The first bump makes 1 the
 //     previous version and the set `{2, 1}` with no reader change.
 //   * the **origin** of a fixture: the model package that owns it and the file
 //     inside that package. A model's fixtures live in
@@ -55,7 +55,7 @@
 //     model package, so no caller can resolve a fixture from a shape, a
 //     record count, or a dtype: two models may share every shape and declare
 //     different arithmetic, so a shape is not an identity
-//     (`spec/versions.md` section 3.3).
+//  (`spec/versions.md` section 3.3).
 
 namespace nanochat {
 namespace oracle {

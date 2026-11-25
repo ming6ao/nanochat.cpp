@@ -1,14 +1,12 @@
 #ifndef NANOCHAT_SRC_RENDEZVOUS_H_
 #define NANOCHAT_SRC_RENDEZVOUS_H_
 
-// The vendor-free control plane for the gradient-sync backends
-// (docs/distributed.md Part 2, section 4).
+// The vendor-free control plane for the gradient-sync backends.
 //
 // One instance per process. The class carries the opaque control-plane
 // payloads: the CUDA IPC memory handles, the device identifiers, or the RDMA
 // queue-pair numbers. It includes POSIX sockets only, so the `src` layer stays
-// vendor-free (docs/build.md, dependency invariants) and the above-seam code
-// never sees a
+// vendor-free (dependency invariants) and the above-seam code never sees a
 // vendor header.
 //
 // `ExchangeBytes` is an all-gather: every rank contributes `bytes` and every

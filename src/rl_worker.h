@@ -1,9 +1,7 @@
 #ifndef NANOCHAT_SRC_RL_WORKER_H_
 #define NANOCHAT_SRC_RL_WORKER_H_
 
-// The persistent reinforcement-learning worker (docs/post-training.md Part 1,
-// section 4, docs/distributed.md Part 1, section 6.4,
-// docs/post-training.md section 8).
+// The persistent reinforcement-learning worker.
 //
 // One long-lived process holds the `Model` and the `Optimizer` across steps, so
 // the optimizer moments and the step counter stay alive and no step crosses the
@@ -27,18 +25,18 @@
 //            [num_samples=<int>] max_tokens=<int> [temperature=<float>]
 //            [top_k=<int>] [seed=<uint64>] [stop_id=<int>] [bos_id=<int>]
 //            [stop_ids=<ids>]`
-//     `prompts` is `num_prompts * prompt_len` row-major prompt ids (so every
+//  `prompts` is `num_prompts * prompt_len` row-major prompt ids (so every
 //     prompt is the same length and the caller pads). The worker generates
 //     `num_samples` rows per prompt in one `GenerateMultiPrompt` call, so a
 //     rollout does not cross the ABI once per prompt
-//     (docs/post-training.md Part 1, section 5 phase 5).
+//  (Part 1phase 5).
 //
 //   `advantage batch=<int> seq=<int> num_passes=<int>
 //              examples_per_rank=<int> tokens=<ids> targets=<ids>
 //              advantages=<floats>`
 //     Each list holds `batch * seq` entries. `targets` carries `-1` at every
 //     ignored position: the one mask channel. The bridge owns the chat
-//     template and the loss mask (docs/post-training.md section 9), so it sends
+//     template and the loss mask, so it sends
 //     the prompt positions as `-1` and the sampled positions as the token id.
 //
 //   `save path=<path>`   -- write a checkpoint container of the live model,
@@ -53,7 +51,7 @@
 //     `rows` is `num_prompts * num_samples`. `lengths[r]` is the effective
 //     length of row `r`; `tokens` is the rows concatenated in order, and
 //     `masks` is aligned with `tokens` and holds 1 for a sampled id and 0 for a
-//     prompt (or prepended) id.
+//  prompt (or prepended) id.
 //
 //   `advantage ok=1 step=<> loss=<> grad_norm=<> valid_targets=<>`
 //   `pong ok=1`
@@ -117,8 +115,8 @@ class RlWorker {
                 std::vector<GeneratedSequence>* out);
 
   // Writes the live model, the optimizer moments, and the step counter as a
-  // checkpoint container (docs/post-training.md section 7). Returns false with
-  // a message in `*error` on a write failure.
+  // checkpoint container. Returns false with a message in `*error` on a write
+  // failure.
   bool SaveCheckpoint(const std::string& path, std::string* error);
 
   // Serves the pipe protocol on `in`/`out` until end of input or a `quit`.

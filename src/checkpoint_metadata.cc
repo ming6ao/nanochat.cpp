@@ -1,5 +1,5 @@
 // src/checkpoint_metadata.cc -- the run metadata block of the checkpoint
-// container (docs/checkpoint-format.md sections 5.3 and 9).
+// container.
 //
 // The block itself, its field order, and its rules are declared in
 // `nanochat/checkpoint_metadata.h`, which is the one declaration of
@@ -82,12 +82,12 @@ bool EnumValid(ComputePrecision precision) {
   return false;
 }
 
-// The `Recipe` block's usability rule (design decision D7 of
-// docs/parity.md). The visitor above is the only code that touches the
-// block's words, and it is deliberately word-shape-only: it cannot know that a
-// ratio is a fraction of the run. This function is the second half of "reject a
-// malformed block" -- the half that reads like the schedule -- and the SFT
-// driver runs it on the recipe it inherited before it uses any of it.
+// The `Recipe` block's usability rule (design decision D7). The visitor
+// above is the only code that touches the block's words, and it is deliberately
+// word-shape-only: it cannot know that a ratio is a fraction of the run. This
+// function is the second half of "reject a malformed block" -- the half that
+// reads like the schedule -- and the SFT driver runs it on the recipe it
+// inherited before it uses any of it.
 bool RecipeUsable(const Recipe& recipe, std::string* error) {
   auto fail = [error](const char* message) {
     if (error != nullptr) *error = message;

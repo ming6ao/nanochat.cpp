@@ -1,4 +1,4 @@
-// The measurement rows of the GEMM sweep (docs/kernels.md Part 3 section 6).
+// The measurement rows of the GEMM sweep.
 //
 // The 10 rows answer a question about a kernel and not about a model. The three
 // families measure the things a production sample cannot: the work scaling, two

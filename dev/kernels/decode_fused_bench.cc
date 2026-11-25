@@ -9,9 +9,8 @@
 //      in decode_kernels.cu.
 //
 // This is the baseline a fused persistent decode megakernel would have to beat
-// (docs/kernels.md, compute strategy). The MMA/persistent variant is a
-// Turing-and-newer (`sm_75` and up) experiment, so only the baseline is
-// reported here.
+// (compute strategy). The MMA/persistent variant is a Turing-and-newer (`sm_75`
+// and up) experiment, so only the baseline is reported here.
 //
 // The two paths are two rows of one report, so a reader takes the graph's
 // advantage from two rows of the same shape. The timing is the shared protocol
@@ -22,7 +21,7 @@
 //
 //   tools/nanochat bench -- <decode_fused_bench binary> [--json]
 //
-// See dev/kernels/README.md and docs/kernels.md, compute strategy.
+// See dev/kernels/README.md and, compute strategy.
 
 #include <cublas_v2.h>
 #include <cuda_runtime.h>

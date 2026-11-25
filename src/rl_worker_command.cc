@@ -1,12 +1,9 @@
-// `rl_worker` -- the persistent reinforcement-learning worker
-// (docs/post-training.md Part 1, section 4, docs/distributed.md Part 1,
-// section 6.4).
+// `rl_worker` -- the persistent reinforcement-learning worker.
 //
 // The process holds the model and the optimizer across steps and speaks the
 // pipe protocol documented in `src/rl_worker.h`. On a workstation the facade
 // launches it through `tools/nanochat train -- <worker>`; on Kaggle the facade
-// starts it directly under `NANOCHAT_SANDBOX_BACKEND=none`
-// (docs/post-training.md Part 1, section 6).
+// starts it directly under `NANOCHAT_SANDBOX_BACKEND=none`.
 //
 // It also offers a fixture-driven smoke mode so the worker can be gated
 // without the Python bridge:
@@ -179,7 +176,7 @@ absl::Status LoadParameters(const std::vector<rf::Record>& records,
           rf::FloatAt(*source, static_cast<std::size_t>(i));
     }
     // The canonical persistent weight is the fp32 master; the compute copy is
-    // rebuilt from it (docs/precision.md section 5).
+    // rebuilt from it.
     nanochat::kernels::Memcpy(
         view.master, host.data(),
         static_cast<std::size_t>(view.count) * sizeof(float),

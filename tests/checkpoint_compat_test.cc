@@ -1,7 +1,5 @@
 // tests/checkpoint_compat_test.cc -- the version 0/1 checkpoint compatibility
-// guard (docs/checkpoint-format.md section 10;
-// the "a checkpoint that already sits on the Hub keeps loading" rule of
-// docs/checkpoint-format.md).
+// guard: the "a checkpoint that already sits on the Hub keeps loading" rule.
 //
 // What this file proves, in one place, because the release gate reads it:
 //
@@ -10,7 +8,7 @@
 //    bytes it was pinned with, and its metadata reads as the member
 //    initializers, because a version 0 file carries no metadata section. The
 //    bytes came from the writer before the metadata work moved it
-//    (`tools/dump_fixtures.py checkpoint`), and `tests/data/checkpoint_v0.txt`
+//  (`tools/dump_fixtures.py checkpoint`), and `tests/data/checkpoint_v0.txt`
 //    is the row-by-row note this test cites, so a change that moves a version 0
 //    byte fails here instead of on a Hub artifact.
 // 2. A version 1 file round-trips: every metadata field and every record comes
@@ -18,9 +16,9 @@
 // 3. Both drift directions are accepted and counted: a block with trailing
 //    words this build does not know reports `extra_u32`, and a block missing
 //    the last fields reports `missing_fields` while the initializers stand
-//    (design decisions D5 and D6).
+//  (design decisions D5 and D6).
 // 4. Every malformed input is a hard error and `Checkpoint::Load` returns
-//    false, with no partial load (design decision D7).
+//  false, with no partial load (design decision D7).
 // 5. The precision gate of section 8: the fixture reads identically under
 //    `--config=bf16` and `--config=fp8`, and the recorded `precision` value
 //    never changes a load decision.
@@ -110,9 +108,8 @@ std::string Count(std::uint32_t value) { return std::to_string(value); }
 // --- The container header ---------------------------------------------------
 //
 // The header every container version shares: 8 magic bytes and the `version`
-// word, and for version 1 the metadata word count directly after it
-// (docs/checkpoint-format.md section 5.1). The
-// test needs these three offsets to splice a metadata block into a file
+// word, and for version 1 the metadata word count directly after it. The test
+// needs these three offsets to splice a metadata block into a file
 // `Checkpoint::Save` wrote. They are the format's own header, not a copy of the
 // record framing: everything after the block is carried through verbatim.
 constexpr std::size_t kMagicSize = 8;

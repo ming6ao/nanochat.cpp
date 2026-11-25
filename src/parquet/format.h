@@ -8,9 +8,8 @@
 
 #include "absl/status/status.h"
 
-// Parquet metadata structs and their Thrift compact parsers
-// (docs/data.md). Only the fields the reader uses are kept; the
-// parser skips every other field.
+// Parquet metadata structs and their Thrift compact parsers. Only the fields
+// the reader uses are kept; the parser skips every other field.
 
 namespace nanochat {
 namespace parquet {

@@ -11,7 +11,7 @@
 //
 //   tools/nanochat bench -- <qk_prep_bench binary> [--json]
 //
-// See dev/kernels/README.md and docs/kernels.md, fusion boundary rule.
+// See dev/kernels/README.md and, fusion boundary rule.
 
 #include <cstdio>
 #include <string>

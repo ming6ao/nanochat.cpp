@@ -5,9 +5,9 @@
 // it, then compares `score_main`'s result fixture against the PyTorch reference
 // recorded in the same file:
 //
-//   * per-position NLL (`result/nll`) within an fp32 tolerance;
-//   * per-position argmax (`result/argmax`) exactly;
-//   * the focused logits (`result/focus_logits`) after applying the model's
+//  * per-position NLL (`result/nll`) within an fp32 tolerance;
+//  * per-position argmax (`result/argmax`) exactly;
+//  * the focused logits (`result/focus_logits`) after applying the model's
 //     logit softcap, since `ScoreBatch` returns the raw pre-softcap values.
 //
 // The fixture carries the model configuration and every parameter, so the test

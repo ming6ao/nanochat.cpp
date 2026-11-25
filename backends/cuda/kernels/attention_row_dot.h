@@ -2,9 +2,9 @@
 #define NANOCHAT_BACKENDS_CUDA_KERNELS_ATTENTION_ROW_DOT_H_
 
 // The per-row dot product of the attention backward, `sum over the head width
-// of dO * O`, from the forward output the seam carries. `docs/attention.md`
-// Part 7 section 4.1 states the identity, and Part 8 sections 9.6 and 10.5
-// state what the two backward geometries read it for.
+// of dO * O`, from the forward output the seam carries.section 4.1 states the
+// identity, and Part 8 sections 9.6 and 10.5 state what the two backward
+// geometries read it.
 //
 // One pass states the value, so a query gradient needs one pass over its key
 // tiles and not two. The family of Part 7 reads it when

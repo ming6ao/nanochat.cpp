@@ -2,7 +2,7 @@
 #define NANOCHAT_TOOLS_CUDA_SIM_CUDA_DEVICE_PROP_PREFIX_H_
 
 // The `cudaDeviceProp` prefix the API interposer fabricates
-// (tools/cuda_sim/cuda_sim_abi.h, docs/simulator.md section 5.1).
+// (tools/cuda_sim/cuda_sim_abi.h).
 //
 // The mock must place its fields at the *vendor* offsets: the binary under test
 // was compiled against the real `cudaDeviceProp`, and `GetCaps()` in

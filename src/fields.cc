@@ -1,5 +1,4 @@
-// src/fields.cc -- the forward- and backward-compatible field visitor
-// (docs/checkpoint-format.md section 6).
+// src/fields.cc -- the forward- and backward-compatible field visitor.
 //
 // This is the port of `gemma.cpp` `io/fields.cc`: the word stream, the reader,
 // and the writer behind `nanochat/fields.h`. The header carries the contract
@@ -45,7 +44,7 @@ class FieldsWriter final : public IFieldsVisitor {
 
   void operator()(std::int32_t& value) override {
     // Two's complement: the word is the bit pattern, so a negative value keeps
-    // its sign (docs/checkpoint-format.md section 5.2).
+    // its sign.
     storage_->push_back(std::bit_cast<std::uint32_t>(value));
   }
 

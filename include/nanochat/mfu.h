@@ -8,17 +8,16 @@
 #include "nanochat/config.h"
 #include "nanochat/tensor.h"
 
-// Model FLOPs utilization (docs/model.md). The accounting follows nanochat:
-// every matmul parameter contributes 6 FLOPs/token for a training step
-// (2 forward + 4 backward), plus 12 * heads * head_dim * effective_seq per
-// attention layer.
+// Model FLOPs utilization. The accounting follows nanochat: every matmul
+// parameter contributes 6 FLOPs/token for a training step (2 forward + 4
+// backward), plus 12 * heads * head_dim * effective_seq per attention layer.
 
 namespace nanochat {
 
-// Structural parameter counts for the scaling-law plan (docs/python.md
-// section 4.1). Each field mirrors one group of `GPT.num_scaling_params` from
-// the reference. `total` counts every allocated parameter and equals
-// embeddings + transformer_matrices + lm_head + scalars.
+// Structural parameter counts for the scaling-law plan. Each field mirrors one
+// group of `GPT.num_scaling_params` from the reference. `total` counts every
+// allocated parameter and equals embeddings + transformer_matrices + lm_head +
+// scalars.
 struct ParamBreakdown {
   int64_t total;
   int64_t transformer_matrices;
@@ -65,13 +64,12 @@ double EstimateDecodeFlops(const Config& config, int context_len);
 // one precision per card.
 double PeakFlopsForDevice(const std::string& device_name);
 
-// Peak dense FLOPs for `device_name` at the build's compute precision
-// (docs/precision.md). fp32 is the only compute type today, so the MFU
-// denominator is the CUDA-core fp32 rate. A future bf16 build reads the
-// tensor-core rate. `PeakFlopsForDevice` reads the reference rate, which is the
-// tensor-core rate on a device whose reference recipe uses tensor cores, so the
-// two differ on such a device by design. Both read the same declaration.
-// Returns 0 for an unknown device.
+// Peak dense FLOPs for `device_name` at the build's compute precision. fp32 is
+// the only compute type today, so the MFU denominator is the CUDA-core fp32
+// rate. A future bf16 build reads the tensor-core rate. `PeakFlopsForDevice`
+// reads the reference rate, which is the tensor-core rate on a device whose
+// reference recipe uses tensor cores, so the two differ on such a device by
+// design. Both read the same declaration. Returns 0 for an unknown device.
 double PeakFlopsForCompute(const std::string& device_name);
 
 // tokens_per_second * flops_per_token / peak_flops, clamped to [0, 1].
@@ -79,17 +77,17 @@ double ComputeMfu(const Config& config, double tokens_per_second,
                   double peak_flops);
 
 // ---------------------------------------------------------------------------
-// The performance model (docs/performance-model.md)
+// The performance model
 // ---------------------------------------------------------------------------
 
 // The precision one counter row uses. The model selects a rate per operation
-// from the assignment in docs/performance-model.md section 5; it never derives
-// one rate from the build precision alone.
+// from the assignment; it never derives one rate from the build precision
+// alone.
 //
 // It is `BuildPrecision` from `nanochat/tensor.h` rather than an enumeration of
 // its own: the build precision, the benchmark's precision, and a report row's
 // precision are one vocabulary, so no caller maps between two enums that hold
-// the same three values (docs/performance-model.md section 6).
+// the same three values.
 using ComputePrecision = BuildPrecision;
 
 // The short name of `precision`, for a report row.
@@ -111,7 +109,7 @@ double PeakFlopsForCompute(const std::string& device_name,
 
 // The arithmetic of one training token, split by family. The fields sum to
 // `EstimateFlopsPerToken`, so the reference MFU line and the model share one
-// source of truth (docs/performance-model.md section 4).
+// source of truth.
 struct FlopCounts {
   double gemm_forward = 0.0;   // 2 * params * tokens
   double gemm_backward = 0.0;  // 4 * params * tokens
@@ -128,15 +126,14 @@ struct FlopCounts {
 FlopCounts CountFlopsPerToken(const Config& config);
 
 // The precision a matrix multiply uses. The rule follows the reference fp8
-// filter (docs/performance-model.md section 5.1): the matrix converts when the
-// build has an fp8 path, both dimensions are divisible by 16, and the smaller
-// dimension is at least 128. Otherwise the matrix keeps `build`.
+// filter: the matrix converts when the build has an fp8 path, both dimensions
+// are divisible by 16, and the smaller dimension is at least 128. Otherwise the
+// matrix keeps `build`.
 ComputePrecision AssignMatrixPrecision(int rows, int cols,
                                        ComputePrecision build);
 
-// The device limits the estimator reads (docs/performance-model.md section 6).
-// The rates are dense (non-sparse) and in FLOP/s; the bandwidth is in bytes per
-// second.
+// The device limits the estimator reads. The rates are dense (non-sparse) and
+// in FLOP/s; the bandwidth is in bytes per second.
 struct PerformanceLimits {
   double fp32_flops = 0.0;
   double bf16_flops = 0.0;
@@ -175,9 +172,9 @@ struct ModelPlan {
   // True stores the weight in the layout the fp8 GEMM wants, once. False
   // models the reference, which copies the weight per backward call.
   bool transposed_weights = true;
-  // The Muon Newton-Schulz iteration count. Zero keeps the optimizer row
-  // memory bound, and so reproduces a report that does not count the
-  // orthogonalisation (docs/performance-model.md section 4).
+  // The Muon Newton-Schulz iteration count. Zero keeps the optimizer row memory
+  // bound, and so reproduces a report that does not count the
+  // orthogonalisation.
   int muon_ns_steps = 0;
 };
 
@@ -185,7 +182,7 @@ struct ModelPlan {
 // heads over five key-value heads, 1024 tokens of context, a 32768 word
 // vocabulary, and the `SSL` window. It is the `big` profile of the chain and
 // the shape `profiles/pgo/big` measures, so a bound and a measurement state one
-// shape (docs/performance-model.md section 7.3).
+// shape.
 //
 // The estimator's fields it does not set keep the `Config` default, exactly as
 // a caller that passes the shape as flags leaves them. That is what makes the
@@ -194,15 +191,15 @@ Config ReferenceThroughputConfig();
 
 // The plan that pairs with `ReferenceThroughputConfig`: one micro-batch of
 // sixteen sequences, which is 16384 tokens per optimizer step, and the
-// reference token budget of 5.84 billion at ratio 8
-// (docs/host-portability.md Part 1), with the five Polar Express iterations the
-// shipped optimizer runs, read against the `h100` rate table. A run length is
-// in the plan because a step bound alone says nothing about a run.
+// reference token budget of 5.84 billion at ratio 8, with the five Polar
+// Express iterations the shipped optimizer runs, read against the `h100` rate
+// table. A run length is in the plan because a step bound alone says nothing
+// about a run.
 ModelPlan ReferenceThroughputPlan();
 
-// The phase of one optimizer step that a counter row belongs to
-// (docs/performance-model.md section 7.4). The names match the phase split of
-// the training log, so a bound and a measurement join phase by phase.
+// The phase of one optimizer step that a counter row belongs. The names match
+// the phase split of the training log, so a bound and a measurement join phase
+// by phase.
 enum class StepPhase { kForward, kBackward, kSync, kOptimizer };
 
 // The short name of `phase`, for a report row.
@@ -211,11 +208,10 @@ const char* PhaseName(StepPhase phase);
 // One operation of the counter table, with its roofline result.
 //
 // A row carries a join identity so a predicted row and a measured row compare
-// field by field (docs/performance-model.md section 7.4): `family` is the
-// operation, `phase` is the phase of the step it belongs to, `precision` is the
-// rate its arithmetic is charged at, and the run's `shape` is on the estimate.
-// The four are strings on both sides of the join, so a comparison needs no
-// conversion step.
+// field by field: `family` is the operation, `phase` is the phase of the step
+// it belongs, `precision` is the rate its arithmetic is charged at, and the
+// run's `shape` is on the estimate. The four are strings on both sides of the
+// join, so a comparison needs no conversion step.
 struct RooflineRow {
   std::string name;    // the display spelling; equal to `family`
   std::string family;  // the join key: the operation, with no phase in it
@@ -224,8 +220,7 @@ struct RooflineRow {
   double flops = 0.0;
   // The work the operation issues, against the `flops` it must do. The counter
   // table counts necessary work, so this starts equal to `flops` and the
-  // predicted ratio reads 1.0 wherever the model knows of no redundancy
-  // (docs/performance-model.md section 8).
+  // predicted ratio reads 1.0 wherever the model knows of no redundancy.
   double issued_flops = 0.0;
   double bytes = 0.0;
   int launches = 0;
@@ -236,9 +231,9 @@ struct RooflineRow {
   // The binding limit: "compute", "memory", or "launch".
   std::string limit;
   // The rate the row's bound implies, in FLOP/s over the whole world. It is the
-  // predicted counterpart of a benchmark row's `gflops`
-  // (docs/performance.md section 3.1), and `mfu` is that rate over the peak the
-  // row's precision declares. A row with no counted arithmetic reads 0.
+  // predicted counterpart of a benchmark row's `gflops`, and `mfu` is that rate
+  // over the peak the row's precision declares. A row with no counted
+  // arithmetic reads 0.
   double flops_per_second = 0.0;
   double mfu = 0.0;
 };
@@ -254,9 +249,8 @@ struct RooflineRow {
 struct PerformanceEstimate {
   std::vector<RooflineRow> rows;
   // The identity of the run the bound describes: the device the limit table was
-  // read for, the build precision, and the workload shape. They are the header
-  // a report states, and the shape is the workload key a measured row carries
-  // (docs/performance-model.md section 7.4).
+  // read, the build precision, and the workload shape. They are the header a
+  // report states, and the shape is the workload key a measured row carries.
   std::string device;
   std::string precision;
   std::string shape;
@@ -268,8 +262,7 @@ struct PerformanceEstimate {
   std::int64_t steps = 1;
   double run_seconds = 0.0;
 
-  // The numbers a benchmark reports, evaluated at the bound
-  // (docs/performance-model.md section 7.4).
+  // The numbers a benchmark reports, evaluated at the bound.
   std::int64_t tokens_per_step = 0;
   double tokens_per_second = 0.0;
   // The precision-weighted peak of the model rows, per device: the harmonic
@@ -287,8 +280,8 @@ struct PerformanceEstimate {
   double optimizer_flops = 0.0;
 };
 
-// The roofline estimator of docs/performance-model.md section 7. It uses the
-// device peaks directly and holds no fitted value.
+// The roofline estimator ofIt uses the device peaks directly and holds no
+// fitted value.
 PerformanceEstimate EstimatePerformance(const Config& config,
                                         const PerformanceLimits& limits,
                                         const ModelPlan& plan);
@@ -313,7 +306,7 @@ std::string FormatPerformanceReport(const PerformanceEstimate& estimate);
 // the two utilization numbers. A row states its duration as `ms` and its
 // predicted work ratio, which are the two keys a `nanochat.bench.v3` row also
 // states, so a bound and a measurement join on `family`, `phase`, `precision`,
-// and `shape` (docs/performance.md section 3.4).
+// and `shape`.
 std::string PerformanceReportJson(const PerformanceEstimate& estimate);
 
 }  // namespace nanochat

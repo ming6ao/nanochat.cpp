@@ -1,7 +1,6 @@
 // Runtime tensor plumbing: the bump-pointer activation workspace. See
-// workspace.h and docs/model.md. The backend owns the raw allocation
-// (`kernels::Alloc`), so the same code works for the CPU reference backend and
-// the CUDA backend.
+// workspace.h and. The backend owns the raw allocation (`kernels::Alloc`), so
+// the same code works for the CPU reference backend and the CUDA backend.
 
 #include "src/workspace.h"
 

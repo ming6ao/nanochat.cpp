@@ -1,5 +1,4 @@
-// The stand-in for the flash attention family (docs/attention.md Part 7,
-// docs/simulator.md section 9.2).
+// The stand-in for the flash attention family.
 //
 // An fp32 build has no bf16 `mma` operand to stage, and the emulator has no
 // tensor-core primitive because it compiles every kernel with the host

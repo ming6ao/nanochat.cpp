@@ -18,7 +18,7 @@
 //   7. the model's forward raw logits, post-softcap logits, and loss;
 //   8. every parameter gradient from the model's backward pass;
 //   9. a short optimizer loop reproducing the recorded loss curve and parameter
-//      trajectory (`step/<k>/loss`, `step/<k>/param/<name>`).
+//  trajectory (`step/<k>/loss`, `step/<k>/param/<name>`).
 //
 // The committed fixture uses `head_dim` 4, so it never reaches the promoted
 // fused windowed forward. A closing section therefore checks the production
@@ -137,7 +137,7 @@ std::string Join(const std::vector<std::string>& parts) {
   return joined;
 }
 
-// Resolve the fixture path. Bazel passes `$(rootpath ...)` as argv[1]; when the
+// Resolve the fixture path. Bazel passes `$(rootpath...)` as argv[1]; when the
 // binary is run directly (for example by `tools/nanochat verify`) fall back to
 // the runfiles tree and then to the source-relative path.
 std::string LocateFixture(int argc, char** argv) {
@@ -557,7 +557,7 @@ void RunChecks(const Fixture& fixture) {
 // The optimizer is validated two ways:
 //
 //   * a tight single step driven by the fixture's own recorded gradients
-//     (`grad/<name>`), which isolates the optimizer from backward roundoff and
+//  (`grad/<name>`), which isolates the optimizer from backward roundoff and
 //     must reproduce `step/1/param`; and
 //   * the full `TrainStep` loop, compared against `step/<k>/loss` and
 //     `step/<k>/param/<name>`.

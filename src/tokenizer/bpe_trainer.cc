@@ -1,8 +1,8 @@
-// The native byte pair encoding trainer (docs/data.md section 9). It
-// ports `rustbpe`'s `train_core_incremental`: the chunk counts and the merge
-// loop. The split and count step uses OpenMP, because the reduction is
-// commutative. The merge loop stays single-threaded, so the merge list does
-// not depend on thread order. The pair counts use `int64` (decision D5).
+// The native byte pair encoding trainer. It ports `rustbpe`'s
+// `train_core_incremental`: the chunk counts and the merge loop. The split and
+// count step uses OpenMP, because the reduction is commutative. The merge loop
+// stays single-threaded, so the merge list does not depend on thread order. The
+// pair counts use `int64` (decision D5).
 
 #include "nanochat/bpe_trainer.h"
 

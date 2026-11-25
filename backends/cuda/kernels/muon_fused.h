@@ -2,10 +2,10 @@
 #define NANOCHAT_BACKENDS_CUDA_KERNELS_MUON_FUSED_H_
 
 // The fused Muon update: one phase-parameterised device function, two drivers,
-// and the workspace both `MuonUpdate` paths share (docs/kernels.md
-// sections 4 to 6). This header is backend-internal, like `rms_norm.h`: only
-// code under backends/cuda includes it, and the frozen `nanochat/kernels.h`
-// seam keeps its one `MuonUpdate` entry point and gains no capability bit.
+// and the workspace both `MuonUpdate` paths share. This header is
+// backend-internal, like `rms_norm.h`: only code under backends/cuda includes
+// it, and the frozen `nanochat/kernels.h` seam keeps its one `MuonUpdate` entry
+// point and gains no capability bit.
 //
 // `backends/cuda/kernels/muon.cu` owns the seam entry. It selects a path by
 // shape (`MuonFusedSelected`), sizes the one workspace with these helpers, and
@@ -17,12 +17,12 @@
 //
 //   1      momentum and the Nesterov combination
 //   2, 3   partial pass and finish for the Frobenius norm
-//   4      row equilibration, one block per (matrix, row)
+//  4 row equilibration, one block per (matrix, row)
 //   5, 6   partial pass and finish for the divisor 1.01*||x|| + 1e-6
 //   7      divisor scale
-//   8      A = X^T X (tall) or X X^T (wide), batched GEMM
+//  8 A = X^T X (tall) or X X^T (wide), batched GEMM
 //   9      A.A, with the b = cb*a + cc*acc epilogue
-//   10     X.b (tall) or b.X (wide), with the xnext = ca*x + prod epilogue
+//  10 X.b (tall) or b.X (wide), with the xnext = ca*x + prod epilogue
 //   11-13  renormalisation: partials, finish, scale
 //   14     NorMuon mean squares, per row or per column
 //   15     the factored second moment and the per-index step
@@ -32,7 +32,7 @@
 // to 16 run once, which is 28 executions and therefore 27 grid barriers in the
 // cooperative driver against the 39 launches the multi-launch path issues.
 //
-// See docs/kernels.md, docs/model.md, and docs/simulator.md.
+// md, and.
 
 #include <cstddef>
 

@@ -1,5 +1,4 @@
-// The self-describing checkpoint container and the document-mode `DataLoader`
-// (docs/model.md, docs/data.md).
+// The self-describing checkpoint container and the document-mode `DataLoader`.
 //
 // Everything here is host-side and vendor-free; it only reads and writes
 // little-endian bytes. The loader reads parquet documents and tokenizes them
@@ -130,8 +129,8 @@ void WriteAttribute(std::ostream& out, const TensorAttribute& attribute) {
 }
 
 // Writes one self-describing record: name, dtype, shape, the attribute block,
-// and the raw payload. Parameter records and optimizer-state records share
-// this layout (docs/precision.md section 5).
+// and the raw payload. Parameter records and optimizer-state records share this
+// layout.
 void WriteRecord(std::ostream& out, const TensorRecord& record) {
   WriteNameDTypeShape(out, record.name, record.dtype, record.shape);
   WriteU32(out, static_cast<std::uint32_t>(record.attributes.size()));
@@ -227,12 +226,12 @@ bool ReadRecord(std::istream& in, TensorRecord* record, std::string* error) {
 
 constexpr char kCheckpointMagic[8] = {'N', 'C', 'H', 'K', 'P', 'T', '0', '1'};
 
-// The version word names the layout inside the magic's layout family
-// (docs/checkpoint-format.md section 5.4). Version 0 is the
-// container with no metadata section; version 1 adds it between the header and
-// the parameter count. The magic stays `NCHKPT01` for both (open decision O5),
-// so a mismatched pair can only be a legacy magic beside a container version
-// word, which `DetectFormat` reports as `kLegacyModel` and `Load` rejects.
+// The version word names the layout inside the magic's layout family. Version 0
+// is the container with no metadata section; version 1 adds it between the
+// header and the parameter count. The magic stays `NCHKPT01` for both (open
+// decision O5), so a mismatched pair can only be a legacy magic beside a
+// container version word, which `DetectFormat` reports as `kLegacyModel` and
+// `Load` rejects.
 constexpr std::uint32_t kContainerVersion0 = 0;
 constexpr std::uint32_t kContainerVersion1 = 1;
 
@@ -245,7 +244,7 @@ void Warn(const std::string& message) {
 }
 
 // Reads the metadata block of a version 1 file: the word count, then the words
-// (sections 2.1 and 3). Both directions of drift are accepted, because a
+// . Both directions of drift are accepted, because a
 // checkpoint that already sits on the Hub has to keep loading: a shorter block
 // keeps the member initializers and reports the fields it did not carry, and a
 // longer block reports the trailing words this build does not know. A bad value
@@ -335,8 +334,7 @@ bool Checkpoint::Load(const std::string& path, std::string* error,
     return false;
   };
 
-  // The layout is chosen by one value, not by a bool
-  // (docs/checkpoint-format.md section 5.4).
+  // The layout is chosen by one value, not by a bool.
   const CheckpointFormat format = DetectFormat(path);
   if (format == CheckpointFormat::kLegacyModel) {
     return fail("bad checkpoint magic: " + path);
@@ -359,7 +357,7 @@ bool Checkpoint::Load(const std::string& path, std::string* error,
                 ": " + path);
   }
   // The magic names the layout family and the version word names the layout
-  // inside it, so a pair that disagrees is a hard error (section 2.2). Under
+  // inside it, so a pair that disagrees is a hard error. Under
   // open decision O5 the magic stays the same for both versions, so this only
   // catches a file that changed between the two reads.
   if ((format == CheckpointFormat::kContainerV1) !=
@@ -369,7 +367,7 @@ bool Checkpoint::Load(const std::string& path, std::string* error,
 
   // A version 0 file has no metadata section, so it reads as the member
   // initializers of `CheckpointMetadata` and every field stays defined
-  // (section 2.2). A version 1 file carries the block between the header and
+  // . A version 1 file carries the block between the header and
   // the parameter count.
   CheckpointMetadata metadata;
   if (format == CheckpointFormat::kContainerV1 &&
@@ -393,12 +391,11 @@ bool Checkpoint::Load(const std::string& path, std::string* error,
     records.push_back(std::move(record));
   }
 
-  // The optimizer-state section is optional (docs/post-training.md section 7).
-  // A parameter-only file ends after the parameter records; a file with
-  // optimizer state carries a second count and its records. This keeps every
-  // parameter-only file loadable. A parameter-only read stops here, so it
-  // tolerates a truncated optimizer section (docs/checkpoint-format.md section
-  // 9).
+  // The optimizer-state section is optional. A parameter-only file ends after
+  // the parameter records; a file with optimizer state carries a second count
+  // and its records. This keeps every parameter-only file loadable. A
+  // parameter-only read stops here, so it tolerates a truncated optimizer
+  // section.
   std::vector<TensorRecord> optimizer_state;
   if (with_optimizer_state && in.peek() != std::char_traits<char>::eof()) {
     std::uint32_t state_count = 0;
@@ -439,16 +436,16 @@ bool Checkpoint::Save(const std::string& path) const {
   if (!out) return false;
 
   // The header, then the metadata block, then the version 0 record stream
-  // unchanged (docs/checkpoint-format.md section 5.1). The record framing is
-  // byte identical in both versions, so nothing below this line moved.
+  // unchanged. The record framing is byte identical in both versions, so
+  // nothing below this line moved.
   out.write(kCheckpointMagic, sizeof(kCheckpointMagic));
   WriteU32(out, kContainerVersion1);
   WriteU32(out, static_cast<std::uint32_t>(metadata_words.size()));
   for (std::uint32_t word : metadata_words) WriteU32(out, word);
   WriteU32(out, static_cast<std::uint32_t>(tensors_.size()));
   for (const TensorRecord& record : tensors_) WriteRecord(out, record);
-  // The optimizer-state section follows the parameters (docs/post-training.md
-  // section 7). A parameter-only save writes a zero count and stays loadable.
+  // The optimizer-state section follows the parameters. A parameter-only save
+  // writes a zero count and stays loadable.
   WriteU32(out, static_cast<std::uint32_t>(optimizer_state_.size()));
   for (const TensorRecord& record : optimizer_state_) WriteRecord(out, record);
   return static_cast<bool>(out);
@@ -476,12 +473,12 @@ void Checkpoint::Add(TensorRecord record) {
 // DataLoader
 // ---------------------------------------------------------------------------
 //
-// Document mode (docs/data.md). A producer thread reads documents,
-// tokenizes them with the reference encoder, and pushes them into a bounded
-// deque. The consumer packs every row with the reference BOS-aligned best-fit
-// rule: refill to `document_buffer`, take the largest document that fits, and
-// crop the shortest document when none fits. `tokens` is the row and `targets`
-// is its one-position shift.
+// Document mode. A producer thread reads documents, tokenizes them with the
+// reference encoder, and pushes them into a bounded deque. The consumer packs
+// every row with the reference BOS-aligned best-fit rule: refill to
+// `document_buffer`, take the largest document that fits, and crop the shortest
+// document when none fits. `tokens` is the row and `targets` is its
+// one-position shift.
 
 struct DataLoader::Impl {
   DocumentSourceFactory source_factory;
@@ -490,9 +487,9 @@ struct DataLoader::Impl {
   std::size_t document_buffer = 1000;
   std::uint64_t seed = 42;
 
-  // The data cursor (docs/distributed.md section 11). `epoch` counts the
-  // `Reset` calls. The resume cursor is the encoded `documents` buffer plus the
-  // source position, so `State()` can snapshot it consistently.
+  // The data cursor. `epoch` counts the `Reset` calls. The resume cursor is the
+  // encoded `documents` buffer plus the source position, so `State` can
+  // snapshot it consistently.
   std::int64_t epoch = 0;
 
   std::thread producer;
@@ -714,8 +711,7 @@ struct DataLoader::Impl {
     return true;
   }
 
-  // A consistent snapshot of the cursor
-  // (docs/distributed.md section 11). The gate keeps the producer from
+  // A consistent snapshot of the cursor. The gate keeps the producer from
   // reading a batch that is not yet in the buffer, so the restored buffer and
   // position replay the packing exactly.
   DataLoaderState Snapshot() {
@@ -739,8 +735,7 @@ struct DataLoader::Impl {
       producer_error.clear();
       last_error.clear();
       stop = false;
-      // A new epoch restarts the cursor
-      // (docs/distributed.md section 11).
+      // A new epoch restarts the cursor.
       ++epoch;
     }
     StartProducer();
@@ -760,8 +755,7 @@ DataLoader::DataLoader(DocumentSourceFactory source_factory,
   impl_->seed = seed;
   if (restore != nullptr) {
     // Prime the epoch and the encoded buffer before the producer starts. The
-    // caller built `source_factory` to seek to `source_position`
-    // (docs/distributed.md section 11).
+    // caller built `source_factory` to seek to `source_position`.
     impl_->epoch = restore->epoch;
     impl_->documents.assign(restore->documents.begin(),
                             restore->documents.end());
@@ -805,7 +799,7 @@ const std::uint8_t* DataLoader::token_bytes(int* vocab_size) const {
 }
 
 // ---------------------------------------------------------------------------
-// Document sharding (docs/distributed.md section 7)
+// Document sharding
 // ---------------------------------------------------------------------------
 
 namespace {
@@ -815,11 +809,10 @@ namespace {
 // `i % world_size_ == rank_`. The count is deterministic from the start of the
 // stream, so a `Reset` (a new epoch) reproduces the same partition.
 //
-// `begin_` is the global source position to resume at
-// (docs/distributed.md section 11). The wrapper reads and drops every
-// document before `begin_`, then continues the stride filter. The wrapper also
-// reports `position()`, the count of documents read from the underlying stream,
-// which is the resumable cursor.
+// `begin_` is the global source position to resume at. The wrapper reads and
+// drops every document before `begin_`, then continues the stride filter. The
+// wrapper also reports `position`, the count of documents read from the
+// underlying stream, which is the resumable cursor.
 class ShardedDocumentSource final : public DocumentSource {
  public:
   ShardedDocumentSource(std::unique_ptr<DocumentSource> source, int rank,
@@ -863,9 +856,9 @@ class ShardedDocumentSource final : public DocumentSource {
 DocumentSourceFactory ShardDocumentSourceFactory(DocumentSourceFactory factory,
                                                  int rank, int world_size,
                                                  std::int64_t start) {
-  // Only the source the loader's constructor makes carries the resume offset;
-  // a source that a later `Reset` makes begins at 0, which is where a new epoch
-  // starts (docs/distributed.md section 11).
+  // Only the source the loader's constructor makes carries the resume offset; a
+  // source that a later `Reset` makes begins at 0, which is where a new epoch
+  // starts.
   auto first_creation = std::make_shared<bool>(true);
   return
       [factory = std::move(factory), rank, world_size, start,

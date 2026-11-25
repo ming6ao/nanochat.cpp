@@ -3,7 +3,7 @@
 // head_dim=4, num_heads=2, plus a grouped-query variant -- and two model-shape
 // cases at head_dim 128: the grouped-query geometry the 20-layer shape runs,
 // and a nine-row case that leaves the warp schedule's last block partly idle.
-// Every case compares at kQkPrepPathAtol. See docs/testing.md.
+// Every case compares at kQkPrepPathAtol.
 
 #include <cmath>
 #include <cstdio>
@@ -30,12 +30,12 @@ using nanochat::dev::rowref::QkPrepBackward;
 using nanochat::dev::rowref::QkPrepForward;
 
 // The bound of a comparison between two code paths inside one build follows the
-// storage precision (docs/testing.md: "a test that compares two code paths
-// inside one build derives its bound from the storage precision"). 1e-6 is the
-// honest fp32 number here: both paths then hold the same rows in fp32, and the
-// only difference left is the order and the width of the two row statistics,
-// which is far below a part in a million. A bf16 build rounds the saved rows
-// and the gradients themselves, so it needs the coarse arm.
+// storage precision ("a test that compares two code paths inside one build
+// derives its bound from the storage precision"). 1e-6 is the honest fp32
+// number here: both paths then hold the same rows in fp32, and the only
+// difference left is the order and the width of the two row statistics, which
+// is far below a part in a million. A bf16 build rounds the saved rows and the
+// gradients themselves, so it needs the coarse arm.
 constexpr double kQkPrepPathAtol = nanochat::kComputeIsBf16 ? 1e-4 : 1e-6;
 
 // The synthetic tables of the two tiny cases: one fixed angle per (position,

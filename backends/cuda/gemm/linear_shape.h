@@ -1,8 +1,7 @@
 #ifndef NANOCHAT_BACKENDS_CUDA_GEMM_LINEAR_SHAPE_H_
 #define NANOCHAT_BACKENDS_CUDA_GEMM_LINEAR_SHAPE_H_
 
-// The Linear GEMM shapes of one model shape
-// (docs/kernels.md Part 3 section 4).
+// The Linear GEMM shapes of one model shape.
 //
 // A Linear layer of `in` inputs and `out` outputs, over `rows` token positions,
 // issues three calls of the seam from `src/ops.cc`: `LinearForward`,

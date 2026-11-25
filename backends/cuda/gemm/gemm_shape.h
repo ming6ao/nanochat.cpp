@@ -2,7 +2,7 @@
 #define NANOCHAT_BACKENDS_CUDA_GEMM_GEMM_SHAPE_H_
 
 // The resolved form of one GEMM call, and the rule that decides whether the
-// warpgroup body serves it (docs/kernels.md Part 3 section 4).
+// warpgroup body serves it.
 //
 // `ResolveGemm` settles every default the seam allows, by the same rules
 // `GemmImpl` in `backends/cuda/gemm.cu` applies. One function serves the shape
@@ -111,8 +111,7 @@ inline bool AlignedPointer(const void* pointer) {
   return reinterpret_cast<std::uintptr_t>(pointer) % kAlignmentBytes == 0;
 }
 
-// --- The warpgroup tile's own rule (docs/kernels.md Part 3 section 4)
-// -----------
+// --- The warpgroup tile's own rule -----------
 //
 // The hand warpgroup tile is one schedule and three instantiations, and it is
 // the answer the seam gives: a call the body cannot take stops at the host

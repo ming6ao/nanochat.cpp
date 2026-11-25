@@ -13,9 +13,8 @@
 //       --tokenizer tests/data/loader_tokenizer.nctoken
 //
 // The emitter pins the host thread count to one, so the file does not depend on
-// the sandbox thread budget. The trace is the reference configuration of
-// docs/testing.md Part 2, section 6.2; the emitter writes the section of
-// the build precision it was compiled with.
+// the sandbox thread budget. The trace is the reference configuration; the
+// emitter writes the section of the build precision it was compiled with.
 
 #include <cstdint>
 #include <cstdio>

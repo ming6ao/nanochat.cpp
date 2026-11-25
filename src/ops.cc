@@ -6,21 +6,19 @@
 // rotation) and `Embedding` - so a device that supplies the primitive tier can
 // run the whole graph, and a backend's fused family is an optimization behind
 // an `override_*` capability bit rather than a second implementation the tree
-// depends on (`docs/model-and-device-bringup.md` section 7.4 condition 2). No
-// composition here stages an activation through the host: the rotary leg, the
-// norm's epsilon and the value gate's unit operand all have a code, which is
-// what `docs/model-and-device-bringup.md` section 7.6 asks for.
-// Two consequences are worth knowing while reading.  * A composition declares
-// its saved slots and its backward reads only those (`spec/block_kinds.md`
-// section 3). The slots are the caller's buffers, so a fused override and this
-// composition can share one workspace: `rstd`, `q_pre`/`k_pre`, `pre_act`,
-// `ve_values`/`ve_gate` and `attn_stats` are all named on the way in. *
-// `Attention` is the documented exception (section 7.2): its iteration space is
-// T x T, no composition of the other primitives reproduces its tiling without
-// materializing a T x T tensor, so the attention kind is served by the
+// depends on. No composition here stages an activation through the host: the
+// rotary leg, the norm's epsilon and the value gate's unit operand all have a
+// code.6 asks. Two consequences are worth knowing while reading. * A
+// composition declares its saved slots and its backward reads only those
+// (`spec/block_kinds.md` section 3). The slots are the caller's buffers, so a
+// fused override and this composition can share one workspace: `rstd`,
+// `q_pre`/`k_pre`, `pre_act`, `ve_values`/`ve_gate` and `attn_stats` are all
+// named on the way. * `Attention` is the documented exception: its iteration
+// space is T x T, no composition of the other primitives reproduces its tiling
+// without materializing a T x T tensor, so the attention kind is served by the
 // primitive directly. It is the only seam family this file calls that is not a
-// primitive.  `src/ops.h` is the inventory; the topology is in `model.cc` and
-// `generate.cc`. See docs/model.md and docs/kernels.md.
+// primitive. `src/ops.h` is the inventory; the topology is in `model.cc` and
+// `generate.cc`. md.
 
 #include "src/ops.h"
 
@@ -50,9 +48,8 @@ namespace {
 // device: the reference backend declares no rate and states no budget.
 //
 // The message names the code, both numbers, and the change that clears the
-// rule. `docs/kernels.md` Part 4 section 1 is the record, and entry
-// `pointwise_bf16` of `docs/baselines.json` holds the rates of the passes that
-// clear it.
+// rule.section 1 is the record, and entry `pointwise_bf16` of
+// `docs/baselines.json` holds the rates of the passes that clear it.
 void RefusePointwiseBelowTheFloor(const PointwiseParams& params,
                                   const char* which) {
   const Caps caps = kernels::GetCaps();
@@ -73,8 +70,8 @@ void RefusePointwiseBelowTheFloor(const PointwiseParams& params,
 // The value of a scalar argument whose host copy is the one to check. A
 // coefficient the caller keeps on device (`ScalarArg::dev`, docs/scalar-
 // arguments.md) is read by the kernel, so reading it here would be the host
-// round trip `spec/api-surface.md` R3 rules out; that case passes unchecked.
-// It exists only in a debug build, where the checks below are the only callers.
+// round trip `spec/api-surface.md` R3 rules out; that case passes unchecked. It
+// exists only in a debug build, where the checks below are the only callers.
 #ifndef NDEBUG
 bool FiniteArg(ScalarArg arg) {
   return arg.dev != nullptr || std::isfinite(arg.value);
@@ -138,7 +135,7 @@ void StoreScalar(float* device, float value) {
 // ---------------------------------------------------------------------------
 
 // One pointwise call whose coefficients are scalar arguments, so a caller that
-// keeps them on the device reads them there (docs/kernels.md).
+// keeps them on the device reads them there.
 void PwScalars(PointwiseOp op, int count, const ComputeType* a,
                const ComputeType* b, ComputeType* out, ScalarArg alpha,
                ScalarArg beta) {
@@ -443,7 +440,7 @@ void NormForward(int rows, int dim, int offset, float eps, const ComputeType* x,
 
 // The backward of `NormForward`, reading only its declared slots (`x` and
 // `rstd`):  dot[r] = sum_c x[r,c] * dy[r,c] dx[r,c] = rstd[r] * dy[r,c] -
-// rstd[r]^3 * dot[r] / dim * x[r,c] = rstd[r] * (dy[r,c] - c2[r] * x[r,c]),  c2
+// rstd[r]^3 * dot[r] / dim * x[r,c] = rstd[r] * (dy[r,c] - c2[r] * x[r,c]), c2
 // = rstd^2 * dot / dim  The second form is the one the primitive set expresses
 // without a second full-size buffer: `dx` holds the per-row product in turn.
 // The first pass uses `dx` as the product buffer the per-segment dot needs (the
@@ -594,11 +591,9 @@ void LinearForward(const ComputeType* x, const ComputeType* w, ComputeType* y,
                                x != nullptr && w != nullptr && y != nullptr);
   (void)fp8;  // unused in a dense build
   if constexpr (kFp8Build) {
-    // The eligible matmuls take fp8 operands with an fp32 accumulator
-    // (docs/precision.md Part 1, sections 6 and 7). Quantize both operands for
-    // this
-    // call. The reuse of an operand the same step already quantized is a later
-    // optimization (docs/precision.md Part 1, section 7).
+    // The eligible matmuls take fp8 operands with an fp32 accumulator. Quantize
+    // both operands for this call. The reuse of an operand the same step
+    // already quantized is a later optimization.
     if (fp8 != nullptr && fp8->ready() && Fp8Eligible(out, in)) {
       QuantizeFp8Params quantize;
       quantize.format = Fp8Format::kE4M3;
@@ -614,12 +609,10 @@ void LinearForward(const ComputeType* x, const ComputeType* w, ComputeType* y,
       scaled.beta = accumulate ? 1.0f : 0.0f;
       // The weight is stored [out, in] (PyTorch's Linear convention).
       scaled.transpose_b = true;
-      // The forward uses the reduced-precision reduction
-      // (docs/precision.md Part 1, section 5.2). Fast accumulation is an Ada
-      // (8.9)
-      // feature: Hopper (9.0) rejects the descriptor attribute, and
-      // `backends/cuda/gemm.cu` exits when it is asked for the flag there.
-      // Ask for it only where the device accepts it.
+      // The forward uses the reduced-precision reduction. Fast accumulation is
+      // an Ada feature: Hopper rejects the descriptor attribute, and
+      // `backends/cuda/gemm.cu` exits when it is asked for the flag there. Ask
+      // for it only where the device accepts it.
       static const bool kFastAccum = [] {
         const Caps caps = kernels::GetCaps();
         return caps.compute_major == 8 && caps.compute_minor == 9;
@@ -656,8 +649,7 @@ void LinearWgrad(const ComputeType* x, const ComputeType* dy, float* dw,
   (void)fp8;  // unused in a dense build
   if constexpr (kFp8Build) {
     // A = the output gradient (E5M2), B = the saved activation (E4M3). The
-    // output is the fp32 parameter gradient (docs/precision.md Part 1, section
-    // 7).
+    // output is the fp32 parameter gradient.
     if (fp8 != nullptr && fp8->ready() && Fp8Eligible(out, in)) {
       QuantizeFp8Params quantize;
       quantize.format = Fp8Format::kE5M2;
@@ -704,8 +696,7 @@ void LinearDgrad(const ComputeType* dy, const ComputeType* w, ComputeType* dx,
   (void)fp8;  // unused in a dense build
   if constexpr (kFp8Build) {
     // A = the output gradient (E5M2), B = the weight (E4M3). The output is an
-    // activation, so it stores the compute type (docs/precision.md Part 1
-    // section 7).
+    // activation, so it stores the compute type.
     if (fp8 != nullptr && fp8->ready() && Fp8Eligible(out, in)) {
       QuantizeFp8Params quantize;
       quantize.format = Fp8Format::kE5M2;
@@ -805,7 +796,7 @@ void RmsNormBackward(std::int64_t rows, std::int64_t dim, float eps,
 // ---------------------------------------------------------------------------
 // One entry, one meaning: add this micro-batch's mean loss to a device scalar.
 // The per-row losses are fp32 in every build, so the fp32 entry serves a bf16
-// build too and the rows never reach the host (`docs/kernels.md`).
+// build too and the rows never reach the host.
 
 void LossSumForward(const float* losses, std::int64_t rows,
                     std::int64_t divisor, bool accumulate, float* out) {
@@ -1021,14 +1012,14 @@ void AttentionBackward(const AttentionShape& shape, const ComputeType* q,
 // ---------------------------------------------------------------------------
 // ResFormer value gate, as a composition
 // ---------------------------------------------------------------------------
-// forward: pre[row, kvh] = h[row, :G] @ gate_w[kvh, :]        (Gemm) gate[row,
-// kvh] = 3 * sigmoid(pre)                 (kGateMul + kScale) v[row, kvh, :] +=
-// gate[row, kvh] * ve[row, kvh, :] (kRowScale, the caller accumulates)
-// backward: dve = gate * dv                                  (kRowScale)
-// dgate[row, kvh] = sum_d dv * ve                  (kRowScale product +
-// RowReduce kSum) dpre = dgate * gate * (1 - gate/3)               (pointwise
-// codes) gate_w_grad[kvh, :] += dpre^T @ h[:, :G]         (GemmWgrad) dh[row,
-// :G] += dpre @ gate_w                     (Gemm, accumulate)
+// forward: pre[row, kvh] = h[row,:G] @ gate_w[kvh,:] (Gemm) gate[row,
+// kvh] = 3 * sigmoid(pre) (kGateMul + kScale) v[row, kvh,:] +=
+// gate[row, kvh] * ve[row, kvh,:] (kRowScale, the caller accumulates)
+// backward: dve = gate * dv (kRowScale)
+// dgate[row, kvh] = sum_d dv * ve (kRowScale product +
+// RowReduce kSum) dpre = dgate * gate * (1 - gate/3) (pointwise
+// codes) gate_w_grad[kvh,:] += dpre^T @ h[:,:G] (GemmWgrad) dh[row,
+// :G] += dpre @ gate_w (Gemm, accumulate)
 
 void ValueGateForward(std::int64_t rows, int hidden, int num_kv_heads,
                       const ComputeType* h, const ComputeType* gate_w,
@@ -1183,7 +1174,7 @@ void MlpBackward(const ComputeType* h, const ComputeType* c_fc,
 // ---------------------------------------------------------------------------
 // The family is the seam's: a device kernel owns a row, a host loop walks rows
 // in order, and this file only names the shape. There is no second
-// implementation here (`docs/kernels.md`, the smear row).
+// implementation here (the smear row).
 namespace {
 
 kernels::SmearParams SmearParamsOf(std::int64_t batch, std::int64_t seq,
@@ -1387,7 +1378,7 @@ bool ClassifierBackward(const ClassifierShape& shape, const ComputeType* logits,
       continue;
     }
     const ComputeType* row = logits + base;
-    // z = cap * tanh(x / cap);  sech2 = 1 - (z / cap)^2.
+    // z = cap * tanh(x / cap); sech2 = 1 - (z / cap)^2.
     Pw(PointwiseOp::kSoftcap, vocab, row, nullptr, z.data(), shape.softcap);
     Pw(PointwiseOp::kScale, vocab, z.data(), nullptr, sech2.data(),
        1.0f / shape.softcap);

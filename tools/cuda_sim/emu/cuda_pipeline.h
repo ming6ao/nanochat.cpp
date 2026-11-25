@@ -1,8 +1,7 @@
 #ifndef NANOCHAT_TOOLS_CUDA_SIM_EMU_CUDA_PIPELINE_H_
 #define NANOCHAT_TOOLS_CUDA_SIM_EMU_CUDA_PIPELINE_H_
 
-// The emulator's `<cuda_pipeline.h>`: the asynchronous shared-memory copy
-// (docs/simulator.md section 9.2).
+// The emulator's `<cuda_pipeline.h>`: the asynchronous shared-memory copy.
 //
 // The copy completes at the call, and the commit and the wait are empty. A real
 // wait only delays visibility, so this is one schedule the device allows. The

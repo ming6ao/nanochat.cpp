@@ -2,7 +2,7 @@
 // on the device and compares the parameter and both moment buffers against the
 // host reference in optim_ref.h, exercising bias correction (varying `step`)
 // and decoupled weight decay. Tiny shapes; one multi-block shape for the
-// grid-stride path. See docs/testing.md.
+// grid-stride path.
 
 #include <cstdio>
 #include <vector>

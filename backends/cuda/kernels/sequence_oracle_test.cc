@@ -10,8 +10,8 @@
 //   3. drives an Attention check from the fixture's config (grouped-query,
 //      B=2, T=8, heads=8, kv_heads=2, head_dim=4) against the host reference.
 //
-// The fixture carries no attention intermediates, so (3) uses the fixture
-// shapes rather than a saved tensor. See docs/testing.md.
+// The fixture carries no attention intermediates, so uses the fixture shapes
+// rather than a saved tensor.
 
 #include <algorithm>
 #include <cmath>
