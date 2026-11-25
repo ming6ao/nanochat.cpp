@@ -300,9 +300,9 @@ void Expect(bool condition, const char* what) {
   }
 }
 
-// The branch conditions of `docs/attention.md` Part 4, Part 6 section 5, and
-// Part 7 section 5. The build chooses which family is live, so the check
-// states the invariants that hold in either build.
+// The branch conditions of `docs/attention.md` Part 4 and Part 7 section 5. The
+// build chooses which family is live, so the check states the invariants that
+// hold in either build.
 void RunDispatchCase() {
   AttentionParams p;
   p.batch = 1;
@@ -315,14 +315,14 @@ void RunDispatchCase() {
   p.window_right = 0;
 
   const bool fp32_tile = nanochat::kernels::FusedAttentionFp32Covers(p);
-  const bool bf16_tile = nanochat::kernels::FusedAttentionBf16Covers(p, true);
-  Expect(fp32_tile != bf16_tile,
-         "exactly one `wmma` tile covers a windowed head-width-128 shape");
-  Expect(!nanochat::kernels::FusedAttentionBf16Covers(p, false),
-         "a device without tensor cores keeps the cuBLAS path");
+  // The fp32 tile is the one fused forward an fp32 build has, and a bf16 build
+  // takes the Hopper tile or the batch, so the two never hold together.
+  Expect(
+      fp32_tile == !nanochat::kComputeIsBf16,
+      "the fp32 tile covers a windowed head-width-128 shape in an fp32 build");
 
-  // The flash family of Part 7: a bf16 build on a tensor-core device takes the
-  // windowed shape, and it is the branch `attention.cu` selects first.
+  // The flash family of Part 7 gates the backward, and it is the base of the
+  // Hopper tile's predicate.
   const bool flash = nanochat::kernels::FusedAttentionFlashCovers(p, true);
   Expect(flash == nanochat::kComputeIsBf16,
          "the flash family covers the windowed head-width-128 shape");
@@ -333,8 +333,6 @@ void RunDispatchCase() {
   other.head_dim = 64;
   Expect(!nanochat::kernels::FusedAttentionFp32Covers(other),
          "head width 64 stays on cuBLAS in an fp32 build");
-  Expect(!nanochat::kernels::FusedAttentionBf16Covers(other, true),
-         "head width 64 keeps the cuBLAS path for the `wmma` tile");
   Expect(nanochat::kernels::FusedAttentionFlashCovers(other, true) ==
              nanochat::kComputeIsBf16,
          "the flash family covers head width 64");
@@ -343,8 +341,6 @@ void RunDispatchCase() {
   other.window_left = -1;
   Expect(!nanochat::kernels::FusedAttentionFp32Covers(other),
          "full-causal attention stays on cuBLAS for the fp32 tile");
-  Expect(!nanochat::kernels::FusedAttentionBf16Covers(other, true),
-         "full-causal attention keeps the `wmma` tile out");
   Expect(nanochat::kernels::FusedAttentionFlashCovers(other, true) ==
              nanochat::kComputeIsBf16,
          "the flash family covers full-causal attention");
@@ -353,8 +349,6 @@ void RunDispatchCase() {
   other.q_head_major = true;
   Expect(!nanochat::kernels::FusedAttentionFp32Covers(other),
          "a head-major query keeps the batched path for the fp32 tile");
-  Expect(!nanochat::kernels::FusedAttentionBf16Covers(other, true),
-         "a head-major query keeps the `wmma` tile out");
   Expect(nanochat::kernels::FusedAttentionFlashCovers(other, true) ==
              nanochat::kComputeIsBf16,
          "the flash family reads the head-major query");

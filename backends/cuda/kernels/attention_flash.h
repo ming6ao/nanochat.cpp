@@ -18,22 +18,18 @@
 namespace nanochat {
 namespace kernels {
 
-// Whether this build and this device take the family for this shape. The shape
-// conditions are in `attention_dispatch.h`; this adds the device answer.
-bool UseFusedAttentionFlash(const AttentionParams& p);
-
-// Launches the fused forward tile. The caller has already asked
-// `UseFusedAttentionFlash`; the stand-in returns without launching anything.
-void LaunchFlashAttention(const AttentionParams& params, const ComputeType* q,
-                          const ComputeType* k, const ComputeType* v,
-                          ComputeType* out, float* stats);
+// Whether this build and this device take the family's backward for this shape.
+// The shape conditions are in `attention_dispatch.h`; this adds the device
+// answer. The family's forward left the tree with the Hopper tile's promotion,
+// so this gates the two backward kernels and nothing else.
+bool UseFusedAttentionBackward(const AttentionParams& p);
 
 // Launches the two backward kernels. They run in order on the same stream: the
 // query-gradient kernel writes the per-row dot product that the key and value
 // gradient kernel reads. `out` is the forward output, which states that dot as
 // `dO . O` when the row-dot form is selected; a null `out` keeps the second
 // pass over the key tiles. The caller has already asked
-// `UseFusedAttentionFlash`.
+// `UseFusedAttentionBackward`.
 void LaunchFlashAttentionBackward(const AttentionParams& params,
                                   const ComputeType* q, const ComputeType* k,
                                   const ComputeType* v, const float* stats,

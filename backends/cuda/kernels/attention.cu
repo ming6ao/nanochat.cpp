@@ -34,11 +34,10 @@
 // full-causal attention and for every other shape. The cuBLAS backward stays
 // for every shape. See `docs/attention.md` Part 2, section 4.
 //
-// Two fused tiles exist. The fp32 tile above runs on the CUDA cores, so it
-// wins only where the matmuls have no tensor cores to lose to. The bf16 tile
-// in `attention_bf16.cu` runs on the tensor cores, so it also wins in a bf16
-// build, where the cuBLAS path would pay for every masked pair at the
-// tensor-core rate. See `docs/attention.md` Part 6.
+// Two fused forwards exist in a bf16 build: the Hopper tile of Part 8, which is
+// the one a shipped run takes, and the fp32 tile above, which wins only where
+// the matmuls have no tensor cores to lose to. The bf16 `wmma` tile of Part 6
+// and the flash forward of Part 7 left the tree with the tile's promotion.
 
 #include <cstddef>
 #include <cstdint>
@@ -47,7 +46,6 @@
 #include <cuda_runtime.h>
 
 #include "backends/cuda/device.h"
-#include "backends/cuda/kernels/attention_bf16.h"
 #include "backends/cuda/kernels/attention_dispatch.h"
 #include "backends/cuda/kernels/attention_flash.h"
 #include "backends/cuda/kernels/attention_hopper.h"
@@ -978,26 +976,11 @@ void AttentionForward(const AttentionParams& params, const ComputeType* q,
   // The forward arm. A shipped run takes the Hopper tile where the card and the
   // shape take it and the batched decomposition everywhere else, so one card's
   // forward is one fused tile and one fallback (docs/attention.md Part 8,
-  // section 7). The flash family's forward and the bf16 `wmma` tile are
-  // reachable by a measurement arm and by no other route: `kFamily` names the
-  // family for a comparison, and `kCublas` names the baseline.
+  // section 7). `kCublas` names the baseline, which is that same decomposition.
   const AttentionArm arm = NamedAttentionArm();
   if (UseHopperAttention(params)) {
     LaunchHopperAttention(params, q, k, v, out, stats);
     return;
-  }
-  if (arm == AttentionArm::kFamily) {
-    // The fused forward of the two parts before the tile, in the order those
-    // parts introduced them: the family of Part 7, then the bf16 `wmma` tile of
-    // Part 6 for the shapes the family leaves to it.
-    if (UseFusedAttentionFlash(params)) {
-      LaunchFlashAttention(params, q, k, v, out, stats);
-      return;
-    }
-    if (UseFusedAttentionBf16(params)) {
-      LaunchBf16Attention(params, q, k, v, out, stats);
-      return;
-    }
   }
   if (arm == AttentionArm::kAuto && FusedAttentionFp32Covers(params)) {
     LaunchFusedAttention(params, q, k, v, out, stats);
@@ -1211,7 +1194,7 @@ void AttentionBackward(const AttentionParams& params, const ComputeType* q,
   // The flash family comes first: it is the fused partner of the flash forward
   // and it needs no score, probability, or transposed head buffer at all
   // (docs/attention.md Part 7).
-  if (UseFusedAttentionFlash(params)) {
+  if (UseFusedAttentionBackward(params)) {
     LaunchFlashAttentionBackward(params, q, k, v, stats, dout, out, dq, dk, dv);
     return;
   }

@@ -149,14 +149,6 @@ __host__ __device__ constexpr int FlashKvGradElems() {
   return kFlashKvGradBc * FlashStride<kDim>();
 }
 
-//: The forward tile: the resident query tile, two key stages, two value
-//: stages, and no probability tile and no score scratch.
-template <int kDim>
-__host__ __device__ constexpr std::size_t FlashSharedBytes() {
-  return (FlashQueryElems<kDim>() + 4 * FlashKvElems<kDim>()) *
-         sizeof(CudaBf16);
-}
-
 //: The query-gradient kernel: the resident query and output-gradient tiles and
 //: the two key and value stages.
 template <int kDim>
@@ -403,285 +395,6 @@ __device__ __forceinline__ std::size_t StatsBase(const AttentionParams& params,
                                                  int stats_stride, int b, int h,
                                                  int tq) {
   return cuda_kernels::AttentionStatsSlot(params, stats_stride, b, h, tq);
-}
-
-// --- The forward tile ------------------------------------------------------
-
-// One thread block owns `kFlashBr` query rows of one `(batch, head)` pair. Warp
-// `w` owns query rows `w * 16 .. w * 16 + 15`; inside the warp, lane `l` keeps
-// the online state of rows `l / 4` and `l / 4 + 8`, and the four lanes of a
-// quad share that state through a butterfly shuffle.
-template <int kDim>
-__global__ void __launch_bounds__(kFlashThreads, kFlashMinBlocks)
-    FlashAttentionForwardKernel(const AttentionParams params,
-                                const ComputeType* __restrict__ q,
-                                const ComputeType* __restrict__ k,
-                                const ComputeType* __restrict__ v,
-                                ComputeType* __restrict__ out,
-                                float* __restrict__ stats) {
-#if defined(__CUDA_ARCH__) && (__CUDA_ARCH__ >= 800)
-  constexpr int kStride = FlashStride<kDim>();
-  constexpr int kDimTiles = kDim / 8;
-
-  const int seq = params.seq;
-  const int heads = params.num_heads;
-  const int kv_len = params.kv_len > 0 ? params.kv_len : seq;
-  const float scale =
-      params.scale > 0.0f ? params.scale : rsqrtf(static_cast<float>(kDim));
-  const float scale_log2 = scale * kFlashLog2e;
-
-  const int t0 = blockIdx.x * kFlashBr;
-  const int h = blockIdx.y;
-  const int b = blockIdx.z;
-  const int kvh = cuda_kernels::KvHeadDev(h, heads, params.num_kv_heads);
-
-  const int tid = threadIdx.x;
-  const int warp = tid >> 5;
-  const int lane = tid & 31;
-  const int quad_row = lane >> 2;
-  const int quad_col = lane & 3;
-  const int row_base = warp * kFlashRowsPerWarp;
-  const int col = 2 * quad_col;
-
-  // The query stream position of the first and the last row of this block. A
-  // decode step has `seq < kv_len`; the offset keeps the mask in model
-  // positions instead of local ones.
-  const int qpos_min = kv_len - seq + t0;
-  const int qpos_max = qpos_min + kFlashBr - 1;
-
-  // The visible keys of the block are one contiguous range: the left window
-  // bounds it from below, and causality or the right window bounds it from
-  // above. The block therefore skips a run of leading tiles and a run of
-  // trailing tiles, and it tests nothing inside the range.
-  const int num_key_tiles = (kv_len + kFlashBc - 1) / kFlashBc;
-  int first_key = 0;
-  if (params.window_left >= 0) first_key = qpos_min - params.window_left;
-  const int first_tile = first_key > 0 ? first_key / kFlashBc : 0;
-  int last_key = kv_len - 1;
-  if (params.causal && qpos_max < last_key) last_key = qpos_max;
-  if (params.window_right >= 0 && qpos_max + params.window_right < last_key) {
-    last_key = qpos_max + params.window_right;
-  }
-  int last_tile = last_key < 0 ? -1 : last_key / kFlashBc;
-  if (last_tile > num_key_tiles - 1) last_tile = num_key_tiles - 1;
-
-  extern __shared__ __align__(16) char tile_smem[];
-  CudaBf16* qs = reinterpret_cast<CudaBf16*>(tile_smem);
-  CudaBf16* ks = qs + FlashQueryElems<kDim>();
-  CudaBf16* vs = ks + 2 * FlashKvElems<kDim>();
-
-  // The online-softmax state of the two rows this lane holds, and the output
-  // accumulator of the sixteen rows the warp owns.
-  float row_max[2] = {-CUDART_INF_F, -CUDART_INF_F};
-  float row_sum[2] = {0.0f, 0.0f};
-  float oacc[kDimTiles][4];
-#pragma unroll
-  for (int t = 0; t < kDimTiles; ++t) {
-    oacc[t][0] = 0.0f;
-    oacc[t][1] = 0.0f;
-    oacc[t][2] = 0.0f;
-    oacc[t][3] = 0.0f;
-  }
-
-  StageQueryRows<kDim>(params, t0, kFlashBr, b, h, q, qs);
-  __syncthreads();
-
-  const int visible = last_tile - first_tile + 1;
-
-  // Two stages alternate. Iteration `i` stages tile `i + 1` before it waits for
-  // tile `i`, so the copy overlaps the arithmetic. Tile `i + 1` takes the stage
-  // that tile `i - 1` released, so a stage is never refilled while a warp still
-  // reads it.
-  if (visible > 0) {
-    StageKeyValue<kDim>(params, first_tile, 0, b, kvh, k, v, ks, vs);
-    __pipeline_commit();
-  }
-
-  for (int i = 0; i < visible; ++i) {
-    if (i + 1 < visible) {
-      StageKeyValue<kDim>(params, first_tile + i + 1, (i + 1) & 1, b, kvh, k, v,
-                          ks, vs);
-      __pipeline_commit();
-      __pipeline_wait_prior(1);
-    } else {
-      __pipeline_wait_prior(0);
-    }
-    __syncthreads();
-
-    const int stage = i & 1;
-    const int tile = first_tile + i;
-    const int j_base = tile * kFlashBc;
-    const CudaBf16* k_tile =
-        ks + static_cast<std::size_t>(stage) * FlashKvElems<kDim>();
-    const CudaBf16* v_tile =
-        vs + static_cast<std::size_t>(stage) * FlashKvElems<kDim>();
-
-    // S = Q K^T, as eight 16 by 8 sub-tiles of eight keys each, unscaled. The
-    // scale folds into the exponential below, where it costs one fused
-    // multiply-add per score instead of a separate product here.
-    float sacc[kFlashKeyTiles][4];
-#pragma unroll
-    for (int nt = 0; nt < kFlashKeyTiles; ++nt) {
-      sacc[nt][0] = 0.0f;
-      sacc[nt][1] = 0.0f;
-      sacc[nt][2] = 0.0f;
-      sacc[nt][3] = 0.0f;
-    }
-    for (int d = 0; d < kDim; d += 16) {
-      std::uint32_t a[4];
-      LoadRowMajorA(a, qs + row_base * kStride + d, kStride);
-#pragma unroll
-      for (int nt = 0; nt < kFlashKeyTiles; nt += 2) {
-        std::uint32_t bf[4];
-        LoadRowB(bf, k_tile + nt * 8 * kStride + d, kStride);
-        MmaBf16(a, bf, sacc[nt]);
-        MmaBf16(a, bf + 2, sacc[nt + 1]);
-      }
-    }
-
-    // The mask, the row maximum, and P = exp2(scale_log2 * S - max). Lane `l`
-    // owns rows `l / 4` and `l / 4 + 8`, and the key columns `2 * (l % 4)` and
-    // `2 * (l % 4) + 1` of each eight-key sub-tile.
-    const int tq0 = t0 + row_base;
-    const long long qpos[2] = {kv_len - seq + tq0 + quad_row,
-                               kv_len - seq + tq0 + quad_row + 8};
-    const bool full = TileFullyVisible(params, qpos[0], j_base,
-                                       j_base + kFlashBc - 1, kv_len) &&
-                      TileFullyVisible(params, qpos[1], j_base,
-                                       j_base + kFlashBc - 1, kv_len);
-
-    float local_max[2] = {-CUDART_INF_F, -CUDART_INF_F};
-#pragma unroll
-    for (int nt = 0; nt < kFlashKeyTiles; ++nt) {
-#pragma unroll
-      for (int e = 0; e < 2; ++e) {
-        const int j = j_base + nt * 8 + col + e;
-#pragma unroll
-        for (int r = 0; r < 2; ++r) {
-          // The mask writes the sentinel into the score instead of a branch in
-          // the probability pass: its exponent is then zero, and `exp2(-inf)`
-          // needs no guard.
-          float s = sacc[nt][2 * r + e];
-          if (!full && (j >= kv_len ||
-                        !cuda_kernels::KeyAllowedDev(params, qpos[r], j))) {
-            s = -CUDART_INF_F;
-          }
-          sacc[nt][2 * r + e] = s;
-          local_max[r] = fmaxf(local_max[r], s);
-        }
-      }
-    }
-#pragma unroll
-    for (int r = 0; r < 2; ++r) {
-      local_max[r] =
-          fmaxf(local_max[r], __shfl_xor_sync(0xffffffffu, local_max[r], 1));
-      local_max[r] =
-          fmaxf(local_max[r], __shfl_xor_sync(0xffffffffu, local_max[r], 2));
-    }
-
-    // The running maximum is in base-two units, so the rescale factor of the
-    // output accumulator is one exponential of the maximum difference.
-    float alpha[2] = {1.0f, 1.0f};
-    float max_exp[2] = {0.0f, 0.0f};
-#pragma unroll
-    for (int r = 0; r < 2; ++r) {
-      // A row whose whole key tile is hidden keeps the step out of the running
-      // maximum, so the two sentinels never meet in a subtraction.
-      if (local_max[r] == -CUDART_INF_F) continue;
-      const float previous = row_max[r];
-      const float updated = fmaxf(previous, local_max[r] * scale_log2);
-      alpha[r] = (previous == -CUDART_INF_F)
-                     ? 0.0f
-                     : cuda_kernels::FastExp2(previous - updated);
-      row_max[r] = updated;
-      max_exp[r] = updated;
-    }
-
-    float local_sum[2] = {0.0f, 0.0f};
-#pragma unroll
-    for (int nt = 0; nt < kFlashKeyTiles; ++nt) {
-#pragma unroll
-      for (int r = 0; r < 2; ++r) {
-        const float p0 =
-            cuda_kernels::FastExp2(sacc[nt][2 * r] * scale_log2 - max_exp[r]);
-        const float p1 = cuda_kernels::FastExp2(
-            sacc[nt][2 * r + 1] * scale_log2 - max_exp[r]);
-        sacc[nt][2 * r] = p0;
-        sacc[nt][2 * r + 1] = p1;
-        local_sum[r] += p0 + p1;
-      }
-    }
-#pragma unroll
-    for (int r = 0; r < 2; ++r) {
-      local_sum[r] += __shfl_xor_sync(0xffffffffu, local_sum[r], 1);
-      local_sum[r] += __shfl_xor_sync(0xffffffffu, local_sum[r], 2);
-      row_sum[r] = alpha[r] * row_sum[r] + local_sum[r];
-    }
-
-    // Rescale the output accumulator. The factor of a row is the same in all
-    // four lanes of its quad, so no shared tile carries it.
-#pragma unroll
-    for (int t = 0; t < kDimTiles; ++t) {
-      oacc[t][0] *= alpha[0];
-      oacc[t][1] *= alpha[0];
-      oacc[t][2] *= alpha[1];
-      oacc[t][3] *= alpha[1];
-    }
-
-    // Round P to bf16 in registers. Two adjacent 16 by 8 accumulators are the
-    // 16 by 16 A operand of the value product, so the probability operand
-    // never leaves the register file.
-    std::uint32_t pa[kFlashChunks][4];
-#pragma unroll
-    for (int c = 0; c < kFlashChunks; ++c) {
-      pa[c][0] = PackBf16Pair(sacc[2 * c][0], sacc[2 * c][1]);
-      pa[c][1] = PackBf16Pair(sacc[2 * c][2], sacc[2 * c][3]);
-      pa[c][2] = PackBf16Pair(sacc[2 * c + 1][0], sacc[2 * c + 1][1]);
-      pa[c][3] = PackBf16Pair(sacc[2 * c + 1][2], sacc[2 * c + 1][3]);
-    }
-
-    // O += P V, one probability chunk of sixteen keys in the A operand and
-    // every pair of eight-dimension sub-tiles in the B operand.
-#pragma unroll
-    for (int c = 0; c < kFlashChunks; ++c) {
-      const CudaBf16* vbase = v_tile + c * kFlashKeysPerChunk * kStride;
-#pragma unroll
-      for (int t = 0; t < kDimTiles; t += 2) {
-        std::uint32_t bf[4];
-        LoadStridedB(bf, vbase + t * 8, kStride);
-        MmaBf16(pa[c], bf, oacc[t]);
-        MmaBf16(pa[c], bf + 2, oacc[t + 1]);
-      }
-    }
-
-    __syncthreads();
-  }
-
-  // The epilogue: an output row is scaled by `1 / row_sum`, and the lane whose
-  // first column it owns publishes the row maximum and the row sum.
-#pragma unroll
-  for (int r = 0; r < 2; ++r) {
-    const float inverse = row_sum[r] > 0.0f ? 1.0f / row_sum[r] : 0.0f;
-    const int tq = t0 + row_base + quad_row + r * 8;
-    if (tq >= seq) continue;
-    const std::size_t base =
-        (static_cast<std::size_t>(b) * seq + tq) * heads * kDim +
-        static_cast<std::size_t>(h) * kDim;
-#pragma unroll
-    for (int t = 0; t < kDimTiles; ++t) {
-      out[base + t * 8 + col] =
-          cuda_kernels::ToComputeDev(oacc[t][2 * r] * inverse);
-      out[base + t * 8 + col + 1] =
-          cuda_kernels::ToComputeDev(oacc[t][2 * r + 1] * inverse);
-    }
-    if (quad_col != 0) continue;
-    const std::size_t stat_base = (StatsBase(params, seq, b, h, tq)) * 2;
-    const bool empty = row_sum[r] <= 0.0f;
-    // The running maximum is base two; the saved statistic is natural units.
-    stats[stat_base] = empty ? 0.0f : row_max[r] * kFlashLn2;
-    stats[stat_base + 1] = empty ? 0.0f : row_sum[r];
-  }
-#endif
 }
 
 // --- The query gradient ----------------------------------------------------
@@ -1266,14 +979,6 @@ __global__ void __launch_bounds__(kFlashThreads, kFlashMinBlocks)
 void ConfigureFlashSharedMemory() {
   static const bool configured = [] {
     cudaFuncSetAttribute(
-        reinterpret_cast<const void*>(FlashAttentionForwardKernel<64>),
-        cudaFuncAttributeMaxDynamicSharedMemorySize,
-        static_cast<int>(FlashSharedBytes<64>()));
-    cudaFuncSetAttribute(
-        reinterpret_cast<const void*>(FlashAttentionForwardKernel<128>),
-        cudaFuncAttributeMaxDynamicSharedMemorySize,
-        static_cast<int>(FlashSharedBytes<128>()));
-    cudaFuncSetAttribute(
         reinterpret_cast<const void*>(FlashAttentionQueryGradKernel<64>),
         cudaFuncAttributeMaxDynamicSharedMemorySize,
         static_cast<int>(FlashQueryGradSharedBytes<64>()));
@@ -1331,7 +1036,7 @@ bool UseRowDot(const ComputeType* out, RowDotChoice choice) {
 // cores, and the opt-in shared-memory budget the query-gradient kernel
 // requests. A card whose limit is below that budget keeps the cuBLAS path
 // instead of failing the launch, which is what an `sm_86` card would do.
-bool UseFusedAttentionFlash(const AttentionParams& p) {
+bool UseFusedAttentionBackward(const AttentionParams& p) {
   static const bool ready = [] {
     const Caps caps = GetCaps();
     if (!caps.has_tensor_cores) return false;
@@ -1343,22 +1048,6 @@ bool UseFusedAttentionFlash(const AttentionParams& p) {
            FlashQueryGradSharedBytes<kFlashMaxDim>();
   }();
   return ready && FusedAttentionFlashCovers(p, /*tensor_cores=*/true);
-}
-
-void LaunchFlashAttention(const AttentionParams& params, const ComputeType* q,
-                          const ComputeType* k, const ComputeType* v,
-                          ComputeType* out, float* stats) {
-  ConfigureFlashSharedMemory();
-  const int query_tiles = (params.seq + kFlashBr - 1) / kFlashBr;
-  const dim3 grid(query_tiles, params.num_heads, params.batch);
-  const dim3 block(kFlashThreads);
-  if (params.head_dim == 64) {
-    cuda_backend::Launch(FlashAttentionForwardKernel<64>, grid, block,
-                         FlashSharedBytes<64>(), params, q, k, v, out, stats);
-    return;
-  }
-  cuda_backend::Launch(FlashAttentionForwardKernel<128>, grid, block,
-                       FlashSharedBytes<128>(), params, q, k, v, out, stats);
 }
 
 void LaunchFlashAttentionBackward(const AttentionParams& params,

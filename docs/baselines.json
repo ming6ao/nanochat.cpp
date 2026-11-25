@@ -4,7 +4,7 @@
   "host": "A WSL2 workstation with 12 vCPU and 7.8 GiB, unless the entry says otherwise",
   "baselines": {
     "attention_flash_ldmatrix": {
-      "note": "Measured rows of the flash attention family of docs/attention.md Part 7 after the reference charge of Part 7 section 9, on an NVIDIA H100 80GB HBM3 (sm_90), from the Modal H100 image built at sm_90 and bf16 (tools/modal/app.py, the H100 leg). The revision replaced the scalar shared-memory loaders with ldmatrix, made the exponential base two with the scale folded, and removed the per-element sentinel guards. This entry supersedes the rate rows of attention_flash, which recorded the same binary before that revision: the forward gains 1.26 to 1.52 times and the backward 1.19 to 1.30 times. gflops is the necessary work over the time, as in attention_bf16, and work_ratio is the dense issued work over the necessary work, so a tile row reads the ratio of the path it replaced rather than the work the family issues; the mfu field of the same report divides gflops by the 989 TFLOP/s dense bf16 rate that backends/cuda/caps.json declares. Both rate gates of Part 7 section 6 still miss: the production forward reads 71.9 TFLOP/s against 200 and the production backward 34.1 against 150. The numeric gate //backends/cuda/kernels:attention_gpu_test passed in the same image at the bf16 tolerance of docs/testing.md, and its gradient errors reproduce the pre-revision figures, so the two revisions agree to the digit the test prints.",
+      "note": "**Retired.** The code this entry measured left the tree when the Hopper tile of docs/attention.md Part 8 was promoted: the forward of Part 7 and the bf16 `wmma` tile it replaced are gone, and a measurement of the tile beside the cuBLAS baseline is the `attention_tile` entry. The rows stay as the record of what those paths read. Measured rows of the flash attention family of docs/attention.md Part 7 after the reference charge of Part 7 section 9, on an NVIDIA H100 80GB HBM3 (sm_90), from the Modal H100 image built at sm_90 and bf16 (tools/modal/app.py, the H100 leg). The revision replaced the scalar shared-memory loaders with ldmatrix, made the exponential base two with the scale folded, and removed the per-element sentinel guards. This entry supersedes the rate rows of attention_flash, which recorded the same binary before that revision: the forward gains 1.26 to 1.52 times and the backward 1.19 to 1.30 times. gflops is the necessary work over the time, as in attention_bf16, and work_ratio is the dense issued work over the necessary work, so a tile row reads the ratio of the path it replaced rather than the work the family issues; the mfu field of the same report divides gflops by the 989 TFLOP/s dense bf16 rate that backends/cuda/caps.json declares. Both rate gates of Part 7 section 6 still miss: the production forward reads 71.9 TFLOP/s against 200 and the production backward 34.1 against 150. The numeric gate //backends/cuda/kernels:attention_gpu_test passed in the same image at the bf16 tolerance of docs/testing.md, and its gradient errors reproduce the pre-revision figures, so the two revisions agree to the digit the test prints.",
       "device": "NVIDIA H100 80GB HBM3 (sm_90)",
       "validated_on": "NVIDIA H100 80GB HBM3 (sm_90)",
       "precision": "bf16",
@@ -409,7 +409,7 @@
       ]
     },
     "attention_bf16": {
-      "note": "Measured rows of the bf16 attention path on an NVIDIA H100 80GB HBM3 (sm_90), from the Modal H100 image built at sm_90 and bf16 (tools/modal/app.py, the H100 leg). Every row comes from one run of one binary, so the comparison is between two branches of one build. A *_cublas row is the dense forward the fused tile replaces: the same shape and the same build with a head-major query, which keeps the batched path and skips one transpose, so those rows are marginally favoured. The windowed and SSSL rows without a suffix take the bf16 tensor-core tile of docs/attention.md Part 6; d8_s512 stays on cuBLAS because it is full-causal. No backward runs the tile, so the two backward rows of a pair differ only by the query transpose. work_ratio is issued work over necessary work.",
+      "note": "**Retired.** The code this entry measured left the tree when the Hopper tile of docs/attention.md Part 8 was promoted: the forward of Part 6 and the bf16 `wmma` tile it replaced are gone, and a measurement of the tile beside the cuBLAS baseline is the `attention_tile` entry. The rows stay as the record of what those paths read. Measured rows of the bf16 attention path on an NVIDIA H100 80GB HBM3 (sm_90), from the Modal H100 image built at sm_90 and bf16 (tools/modal/app.py, the H100 leg). Every row comes from one run of one binary, so the comparison is between two branches of one build. A *_cublas row is the dense forward the fused tile replaces: the same shape and the same build with a head-major query, which keeps the batched path and skips one transpose, so those rows are marginally favoured. The windowed and SSSL rows without a suffix take the bf16 tensor-core tile of docs/attention.md Part 6; d8_s512 stays on cuBLAS because it is full-causal. No backward runs the tile, so the two backward rows of a pair differ only by the query transpose. work_ratio is issued work over necessary work.",
       "device": "NVIDIA H100 80GB HBM3 (sm_90)",
       "validated_on": "NVIDIA H100 80GB HBM3 (sm_90)",
       "precision": "bf16",
@@ -517,7 +517,7 @@
       ]
     },
     "attention_flash": {
-      "note": "The flash attention family of docs/attention.md Part 7 on an NVIDIA H100 80GB HBM3 (sm_90), from the Modal H100 image built at sm_90 and bf16 (tools/modal/app.py, the H100 leg). Every windowed and full-causal row of the benchmark takes the family in this build, because the predicate of Part 7 section 5 accepts both query layouts and a window of -1, so the *_cublas twins now measure the head-major layout of the same family and not the dense path. gflops is the necessary work over the time, as in attention_bf16, and work_ratio is the dense issued work over the necessary work, so a tile row reads the ratio of the path it replaced. The correctness gate passed: //backends/cuda/kernels:attention_gpu_test at the bf16 tolerance of docs/testing.md, including the block-boundary case of Part 7 section 7. Both rate gates of Part 7 section 6 missed. The forward of the production row reads 47.3 TFLOP/s against the 200 that phase F1 asks for, and the backward reads 27.3 against the 150 of phase F2. Against attention_bf16 the forward gained 1.53 to 2.66 times on every row, and the backward gained 1.32 to 1.82 on the windowed rows and lost 0.82 to 0.88 on the two full-causal rows, where the banded loop issued five products to the family's nine. These rows predate the ldmatrix revision of docs/attention.md Part 7 section 9, so both gates of Part 7 section 6 need a new measurement.",
+      "note": "**Retired.** The code this entry measured left the tree when the Hopper tile of docs/attention.md Part 8 was promoted: the forward of Part 7 and the bf16 `wmma` tile it replaced are gone, and a measurement of the tile beside the cuBLAS baseline is the `attention_tile` entry. The rows stay as the record of what those paths read. The flash attention family of docs/attention.md Part 7 on an NVIDIA H100 80GB HBM3 (sm_90), from the Modal H100 image built at sm_90 and bf16 (tools/modal/app.py, the H100 leg). Every windowed and full-causal row of the benchmark takes the family in this build, because the predicate of Part 7 section 5 accepts both query layouts and a window of -1, so the *_cublas twins now measure the head-major layout of the same family and not the dense path. gflops is the necessary work over the time, as in attention_bf16, and work_ratio is the dense issued work over the necessary work, so a tile row reads the ratio of the path it replaced. The correctness gate passed: //backends/cuda/kernels:attention_gpu_test at the bf16 tolerance of docs/testing.md, including the block-boundary case of Part 7 section 7. Both rate gates of Part 7 section 6 missed. The forward of the production row reads 47.3 TFLOP/s against the 200 that phase F1 asks for, and the backward reads 27.3 against the 150 of phase F2. Against attention_bf16 the forward gained 1.53 to 2.66 times on every row, and the backward gained 1.32 to 1.82 on the windowed rows and lost 0.82 to 0.88 on the two full-causal rows, where the banded loop issued five products to the family's nine. These rows predate the ldmatrix revision of docs/attention.md Part 7 section 9, so both gates of Part 7 section 6 need a new measurement.",
       "device": "NVIDIA H100 80GB HBM3 (sm_90)",
       "validated_on": "NVIDIA H100 80GB HBM3 (sm_90)",
       "precision": "bf16",
@@ -4598,50 +4598,1479 @@
       ]
     },
     "pointwise_bf16": {
-      "note": "**The pointwise family's first recorded rate.** One run of `//backends/cuda/kernels:pointwise_benchmark` on an H100 80GB HBM3 at bf16, `--json --rounds 9`, at the protocol of `backends/cuda/kernels/testing/bench_protocol.h`. A pointwise pass reuses no operand, so the number that matters is its byte rate and its share of the card's 3.35 TB/s memory peak; the report's `gflops` and `mfu` fields are the code's elementwise arithmetic and they say nothing about this family. `bytes` is the traffic of one call by the family's own rule: two tensors for a one-input code and three for `scale-add`, at two bytes an element. **Every row here clears the family's traffic floor and is cold.** The floor is one launch of traffic, 10.05 MB, and a pass under it is not a row: the family's rule reports it rather than timing it, which is why the demo profile's activation is absent and why `//backends/cuda/kernels:pointwise_class_test` states it. The residual add reaches 0.801 of the memory peak at the `big` shape and the other three passes reach 0.57 to 0.73, so **`kMemoryShare = 0.8` of `backends/cuda/kernels/pointwise_class.h` is a target that three of these four passes do not meet**. The constant therefore gates nothing yet: this entry is the number that says a kernel change closes the gap, and not a threshold change. The rule stops nothing at the seam, and the reason is a gate of the chain: `//python:pipeline_gpu_test` runs the `demo` profile on a card, and every activation there is 64 KiB of traffic, so a stop would remove the chain's only device gate. The correctness gate of this family is `//backends/cuda/kernels:pointwise_gpu_test` on the same leg.",
+      "note": "**Recorded again on the same leg, at the revision this file names.** The four rows below are the report of `tools/nanochat bench pointwise_bench` on an H100 80GB HBM3 at bf16. Each row states `bytes`, so the document itself carries the byte rate and the share of the declared memory peak that the family's rule gates on, and a `memory_share` here is that field and not a console number beside the row. The residual add reaches 0.795 of the peak at the `big` shape and the other three passes reach 0.57 to 0.73, so `kMemoryShare = 0.8` is still a target that three of four passes do not meet. The previous reading follows. **The pointwise family's first recorded rate.** One run of `//backends/cuda/kernels:pointwise_benchmark` on an H100 80GB HBM3 at bf16, `--json --rounds 9`, at the protocol of `backends/cuda/kernels/testing/bench_protocol.h`. A pointwise pass reuses no operand, so the number that matters is its byte rate and its share of the card's 3.35 TB/s memory peak; the report's `gflops` and `mfu` fields are the code's elementwise arithmetic and they say nothing about this family. `bytes` is the traffic of one call by the family's own rule: two tensors for a one-input code and three for `scale-add`, at two bytes an element. **Every row here clears the family's traffic floor and is cold.** The floor is one launch of traffic, 10.05 MB, and a pass under it is not a row: the family's rule reports it rather than timing it, which is why the demo profile's activation is absent and why `//backends/cuda/kernels:pointwise_class_test` states it. The residual add reaches 0.801 of the memory peak at the `big` shape and the other three passes reach 0.57 to 0.73, so **`kMemoryShare = 0.8` of `backends/cuda/kernels/pointwise_class.h` is a target that three of these four passes do not meet**. The constant therefore gates nothing yet: this entry is the number that says a kernel change closes the gap, and not a threshold change. The rule stops nothing at the seam, and the reason is a gate of the chain: `//python:pipeline_gpu_test` runs the `demo` profile on a card, and every activation there is 64 KiB of traffic, so a stop would remove the chain's only device gate. The correctness gate of this family is `//backends/cuda/kernels:pointwise_gpu_test` on the same leg.",
       "device": "NVIDIA H100 80GB HBM3 (sm_90)",
       "validated_on": "NVIDIA H100 80GB HBM3 (sm_90)",
       "precision": "bf16",
-      "measurement": "modal run tools/modal/app.py::card_job --name pointwise_bench --argv '[\"--json\",\"--rounds\",\"9\"]'",
+      "measurement": "modal run tools/modal/app.py::card_job --name pointwise_bench --argv '[\"--json\"]'",
       "origin": "docs/kernels.md Part 4 section 1",
       "rows": [
         {
-          "name": "relu-square:relu^2 rows=16384 mlp=5120",
+          "name": "pointwise:relu-square:relu^2 rows=16384 mlp=5120",
           "shape": "relu^2 rows=16384 mlp=5120",
-          "ms": 0.136627,
-          "bytes": 335544320,
-          "gbps": 2455.9,
-          "share_of_memory_peak": 0.7331,
+          "ms": 0.137539,
+          "gflops": 1219.81,
+          "mfu": 0.00123338,
+          "bytes": 335544000.0,
+          "memory_share": 0.728247,
           "iterations": 500
         },
         {
-          "name": "relu-square:relu^2 rows=4096 mlp=2048",
+          "name": "pointwise:relu-square:relu^2 rows=4096 mlp=2048",
           "shape": "relu^2 rows=4096 mlp=2048",
-          "ms": 0.017652,
-          "bytes": 33554432,
-          "gbps": 1900.8,
-          "share_of_memory_peak": 0.5674,
+          "ms": 0.0175091,
+          "gflops": 958.199,
+          "mfu": 0.000968856,
+          "bytes": 33554400.0,
+          "memory_share": 0.572059,
           "iterations": 1000
         },
         {
-          "name": "scale-add:scale-add rows=16384 hidden=1280",
+          "name": "pointwise:scale-add:scale-add rows=16384 hidden=1280",
           "shape": "scale-add rows=16384 hidden=1280",
-          "ms": 0.0469,
-          "bytes": 125829120,
-          "gbps": 2682.9,
-          "share_of_memory_peak": 0.8009,
+          "ms": 0.0472225,
+          "gflops": 1332.3,
+          "mfu": 0.00134712,
+          "bytes": 125829000.0,
+          "memory_share": 0.795403,
           "iterations": 1000
         },
         {
-          "name": "scale-add:scale-add rows=4096 hidden=512",
+          "name": "pointwise:scale-add:scale-add rows=4096 hidden=512",
           "shape": "scale-add rows=4096 hidden=512",
-          "ms": 0.005885,
-          "bytes": 12582912,
-          "gbps": 2138.1,
-          "share_of_memory_peak": 0.6383,
+          "ms": 0.00569786,
+          "gflops": 1104.18,
+          "mfu": 0.00111646,
+          "bytes": 12582900.0,
+          "memory_share": 0.659212,
           "iterations": 1000
         }
-      ]
+      ],
+      "revision": "047c7e2",
+      "date": "2026-11-25"
+    },
+    "attention_tile": {
+      "note": "**The tile against the baseline it replaces, in one document.** One run of `//backends/cuda/kernels:attention_benchmark` on an H100 80GB HBM3 at bf16, `--shapes production --paths tile,cublas --iters 20 --rounds 5`, at the protocol of `backends/cuda/kernels/testing/bench_protocol.h`. Every production shape states three rows: the Hopper tile of docs/attention.md Part 8, the batched cuBLAS decomposition that is the baseline and the fallback, and the flash family's backward of Part 7, which is the shipped backward because the tile has no backward of its own. The tile is ahead of the baseline by 4.94 times on d8_s512, 5.28 on the quarter-context window, 3.00 on the grouped-query shape, and 7.44 at b4_s2048_h8_win512, and it reaches 131.4 TFLOP/s there, or 13.3 percent of the 989 TFLOP/s dense bf16 rate that backends/cuda/caps.json declares. `work_ratio` is the dense issued pairs over the necessary ones, and `memory_share` is the row's traffic over the declared memory peak, which is the bound this family sits closest to. The entry `attention_hopper` states the same tile against the *family*, which left the tree with this promotion; this entry is the comparison a reader needs now. The correctness gate is `//backends/cuda/kernels:attention_gpu_test` on the same leg.",
+      "date": "2026-11-25",
+      "revision": "047c7e2",
+      "device": "NVIDIA H100 80GB HBM3 (sm_90)",
+      "validated_on": "NVIDIA H100 80GB HBM3 (sm_90)",
+      "precision": "bf16",
+      "sandbox_profile": "t1-gpu",
+      "host": "A Modal H100 80GB HBM3 container, built at sm_90 and bf16 by tools/modal/app.py",
+      "measurement": "modal run tools/modal/app.py::card_job --name attention_bench --argv '[\"--shapes\",\"production\",\"--paths\",\"tile,cublas\",\"--json\",\"--iters\",\"20\",\"--rounds\",\"5\"]'",
+      "rows": [
+        {
+          "name": "attention:d8_s512:tile",
+          "shape": "B=8 T=512 H=4 KV=4 D=128 wl=-1",
+          "ms": 0.0215888,
+          "gflops": 99666.4,
+          "work_ratio": 1.9961,
+          "mfu": 0.100775,
+          "bytes": 16908300.0,
+          "memory_share": 0.23379,
+          "iterations": 20
+        },
+        {
+          "name": "attention:d8_s512:cublas",
+          "shape": "B=8 T=512 H=4 KV=4 D=128 wl=-1",
+          "ms": 0.106722,
+          "gflops": 20161.6,
+          "work_ratio": 1.9961,
+          "mfu": 0.0203858,
+          "bytes": 16908300.0,
+          "memory_share": 0.0472936,
+          "iterations": 20
+        },
+        {
+          "name": "attention:d8_s512:bwd",
+          "shape": "B=8 T=512 H=4 KV=4 D=128 wl=-1",
+          "ms": 0.174256,
+          "gflops": 24695.6,
+          "work_ratio": 1.9961,
+          "mfu": 0.0249703,
+          "bytes": 25296900.0,
+          "memory_share": 0.0433346,
+          "iterations": 20
+        },
+        {
+          "name": "attention:d8_s512_win128:tile",
+          "shape": "B=8 T=512 H=4 KV=4 D=128 wl=128",
+          "ms": 0.019144,
+          "gflops": 49460.1,
+          "work_ratio": 4.53599,
+          "mfu": 0.0500102,
+          "bytes": 16908300.0,
+          "memory_share": 0.263647,
+          "iterations": 20
+        },
+        {
+          "name": "attention:d8_s512_win128:cublas",
+          "shape": "B=8 T=512 H=4 KV=4 D=128 wl=128",
+          "ms": 0.106587,
+          "gflops": 8883.47,
+          "work_ratio": 4.53599,
+          "mfu": 0.00898227,
+          "bytes": 16908300.0,
+          "memory_share": 0.0473533,
+          "iterations": 20
+        },
+        {
+          "name": "attention:d8_s512_win128:bwd",
+          "shape": "B=8 T=512 H=4 KV=4 D=128 wl=128",
+          "ms": 0.109123,
+          "gflops": 17354,
+          "work_ratio": 4.53599,
+          "mfu": 0.0175471,
+          "bytes": 25296900.0,
+          "memory_share": 0.0691999,
+          "iterations": 20
+        },
+        {
+          "name": "attention:d8_s512_win128_head_major:tile",
+          "shape": "B=8 T=512 H=4 KV=4 D=128 wl=128",
+          "ms": 0.0187248,
+          "gflops": 50567.4,
+          "work_ratio": 4.53599,
+          "mfu": 0.0511298,
+          "bytes": 16908300.0,
+          "memory_share": 0.269549,
+          "iterations": 20
+        },
+        {
+          "name": "attention:d8_s512_win128_head_major:cublas",
+          "shape": "B=8 T=512 H=4 KV=4 D=128 wl=128",
+          "ms": 0.0989376,
+          "gflops": 9570.32,
+          "work_ratio": 4.53599,
+          "mfu": 0.00967676,
+          "bytes": 16908300.0,
+          "memory_share": 0.0510145,
+          "iterations": 20
+        },
+        {
+          "name": "attention:gqa_b2_t512_h8_kv2:tile",
+          "shape": "B=2 T=512 H=8 KV=2 D=128 wl=-1",
+          "ms": 0.0211136,
+          "gflops": 50954.8,
+          "work_ratio": 1.9961,
+          "mfu": 0.0515215,
+          "bytes": 5308420.0,
+          "memory_share": 0.0750512,
+          "iterations": 20
+        },
+        {
+          "name": "attention:gqa_b2_t512_h8_kv2:cublas",
+          "shape": "B=2 T=512 H=8 KV=2 D=128 wl=-1",
+          "ms": 0.0633584,
+          "gflops": 16980.2,
+          "work_ratio": 1.9961,
+          "mfu": 0.0171691,
+          "bytes": 5308420.0,
+          "memory_share": 0.0250101,
+          "iterations": 20
+        },
+        {
+          "name": "attention:gqa_b2_t512_h8_kv2:bwd",
+          "shape": "B=2 T=512 H=8 KV=2 D=128 wl=-1",
+          "ms": 0.369598,
+          "gflops": 5821.66,
+          "work_ratio": 1.9961,
+          "mfu": 0.00588642,
+          "bytes": 6356990.0,
+          "memory_share": 0.00513425,
+          "iterations": 20
+        },
+        {
+          "name": "attention:b4_s2048_h8_win512:tile",
+          "shape": "B=4 T=2048 H=8 KV=8 D=128 wl=512",
+          "ms": 0.11461,
+          "gflops": 131417,
+          "work_ratio": 4.56252,
+          "mfu": 0.132879,
+          "bytes": 67633200.0,
+          "memory_share": 0.176153,
+          "iterations": 20
+        },
+        {
+          "name": "attention:b4_s2048_h8_win512:cublas",
+          "shape": "B=4 T=2048 H=8 KV=8 D=128 wl=512",
+          "ms": 0.852796,
+          "gflops": 17661.6,
+          "work_ratio": 4.56252,
+          "mfu": 0.017858,
+          "bytes": 67633200.0,
+          "memory_share": 0.0236739,
+          "iterations": 20
+        },
+        {
+          "name": "attention:b4_s2048_h8_win512:bwd",
+          "shape": "B=4 T=2048 H=8 KV=8 D=128 wl=512",
+          "ms": 0.852994,
+          "gflops": 35315,
+          "work_ratio": 4.56252,
+          "mfu": 0.0357078,
+          "bytes": 101188000.0,
+          "memory_share": 0.0354108,
+          "iterations": 20
+        }
+      ],
+      "origin": "docs/baselines.json",
+      "flush_bytes": 104857600,
+      "flush_ms": 0.034956
+    },
+    "attention_ladder": {
+      "note": "**The floor diagnostics of the tile.** One run of `attention_bench --shapes ladder --paths tile`, so every row is the tile and none has a baseline: the shape is what separates a floor of a launch from a floor of the block. The key-count ladder holds one wave and raises the keys of a block from 512 to 2048, and it reads 21.7, 33.8, and 58.0 microseconds, so the rows move with the products a block walks. The floor ladder holds one wave and reads 13.2, 15.8, and 19.1 microseconds for a longest block of one, two, and two masked key tiles, so a block cannot finish faster than about thirteen microseconds. The grid ladder holds the shape and raises the block count from one wave to four, which is a cost of a block and not of a launch. `work_ratio` and `memory_share` read as in the `attention_tile` entry.",
+      "date": "2026-11-25",
+      "revision": "047c7e2",
+      "device": "NVIDIA H100 80GB HBM3 (sm_90)",
+      "validated_on": "NVIDIA H100 80GB HBM3 (sm_90)",
+      "precision": "bf16",
+      "sandbox_profile": "t1-gpu",
+      "host": "A Modal H100 80GB HBM3 container, built at sm_90 and bf16 by tools/modal/app.py",
+      "measurement": "modal run tools/modal/app.py::card_job --name attention_bench --argv '[\"--shapes\",\"ladder\",\"--paths\",\"tile\",\"--json\",\"--iters\",\"20\",\"--rounds\",\"5\"]'",
+      "rows": [
+        {
+          "name": "attention:ladder_t512_4tiles:tile",
+          "shape": "B=8 T=512 H=4 KV=4 D=128 wl=-1",
+          "ms": 0.021728,
+          "gflops": 99027.9,
+          "work_ratio": 1.9961,
+          "mfu": 0.100129,
+          "bytes": 16908300.0,
+          "memory_share": 0.232292,
+          "iterations": 20
+        },
+        {
+          "name": "attention:ladder_t1024_8tiles:tile",
+          "shape": "B=4 T=1024 H=4 KV=4 D=128 wl=-1",
+          "ms": 0.0337552,
+          "gflops": 127363,
+          "work_ratio": 1.99805,
+          "mfu": 0.12878,
+          "bytes": 16908300.0,
+          "memory_share": 0.149525,
+          "iterations": 20
+        },
+        {
+          "name": "attention:ladder_t2048_16tiles:tile",
+          "shape": "B=2 T=2048 H=4 KV=4 D=128 wl=-1",
+          "ms": 0.0579472,
+          "gflops": 148310,
+          "work_ratio": 1.99902,
+          "mfu": 0.149959,
+          "bytes": 16908300.0,
+          "memory_share": 0.0871008,
+          "iterations": 20
+        },
+        {
+          "name": "attention:floor_1tile:tile",
+          "shape": "B=32 T=128 H=4 KV=4 D=128 wl=-1",
+          "ms": 0.0132304,
+          "gflops": 40895.6,
+          "work_ratio": 1.9845,
+          "mfu": 0.0413505,
+          "bytes": 16908300.0,
+          "memory_share": 0.381489,
+          "iterations": 20
+        },
+        {
+          "name": "attention:floor_2tile_causal:tile",
+          "shape": "B=16 T=256 H=4 KV=4 D=128 wl=-1",
+          "ms": 0.0158224,
+          "gflops": 68127.2,
+          "work_ratio": 1.99222,
+          "mfu": 0.068885,
+          "bytes": 16908300.0,
+          "memory_share": 0.318994,
+          "iterations": 20
+        },
+        {
+          "name": "attention:floor_2tile_window:tile",
+          "shape": "B=16 T=256 H=4 KV=4 D=128 wl=128",
+          "ms": 0.0190928,
+          "gflops": 42508.1,
+          "work_ratio": 2.64599,
+          "mfu": 0.0429808,
+          "bytes": 16908300.0,
+          "memory_share": 0.264354,
+          "iterations": 20
+        },
+        {
+          "name": "attention:grid_1wave:tile",
+          "shape": "B=8 T=512 H=4 KV=4 D=128 wl=-1",
+          "ms": 0.0215248,
+          "gflops": 99962.7,
+          "work_ratio": 1.9961,
+          "mfu": 0.101075,
+          "bytes": 16908300.0,
+          "memory_share": 0.234485,
+          "iterations": 20
+        },
+        {
+          "name": "attention:grid_2waves:tile",
+          "shape": "B=16 T=512 H=4 KV=4 D=128 wl=-1",
+          "ms": 0.0468648,
+          "gflops": 91824.9,
+          "work_ratio": 1.9961,
+          "mfu": 0.0928462,
+          "bytes": 33816600.0,
+          "memory_share": 0.215396,
+          "iterations": 20
+        },
+        {
+          "name": "attention:grid_4waves:tile",
+          "shape": "B=32 T=512 H=4 KV=4 D=128 wl=-1",
+          "ms": 0.080396,
+          "gflops": 107054,
+          "work_ratio": 1.9961,
+          "mfu": 0.108245,
+          "bytes": 67633200.0,
+          "memory_share": 0.251119,
+          "iterations": 20
+        }
+      ],
+      "origin": "docs/baselines.json",
+      "flush_bytes": 104857600,
+      "flush_ms": 0.0351
+    },
+    "muon_stage_and_sync": {
+      "note": "**The Muon optimizer step, both of its parts, in one document.** One run of `//backends/cuda/kernels:muon_benchmark` on an H100 80GB HBM3 at bf16, `--parts all --sizes h100 --muon --iters 3 --rounds 3`. The `polar:` rows are the five Polar Express iterations of one stacked group and of the whole optimizer's order, in the phase `optimizer`; the `muon:` rows are one `MuonUpdate` per group over the same buffers, at zero, one, and five iterations, so the zero row is the arithmetic around the loop. The `launch:` and `sync:` rows are the phase `sync` of the same step: what one dispatch costs at one block, at the resident grid of 528 blocks, and at the 4000 blocks a full batched launch needs, and what one cooperative grid barrier costs. Five launches at the full grid read 20.8 microseconds against one launch at the resident grid plus three barriers at 7.55, so the fusion buys 13.1 microseconds of dispatch an iteration on this card. The barrier is 1.72 microseconds against a 4.11 microsecond wide launch, which is a factor of 2.4 and not the order of magnitude that the removed T4 rows recorded. The fused schedule is fp32 only, so a bf16 build states no `muon_fused:` row and one line on standard error says why. The correctness gate is `//backends/cuda/kernels:muon_gpu_test`.",
+      "date": "2026-11-25",
+      "revision": "047c7e2",
+      "device": "NVIDIA H100 80GB HBM3 (sm_90)",
+      "validated_on": "NVIDIA H100 80GB HBM3 (sm_90)",
+      "precision": "bf16",
+      "sandbox_profile": "t1-gpu",
+      "host": "A Modal H100 80GB HBM3 container, built at sm_90 and bf16 by tools/modal/app.py",
+      "measurement": "modal run tools/modal/app.py::card_job --name muon_bench --argv '[\"--parts\",\"all\",\"--sizes\",\"h100\",\"--muon\",\"--json\",\"--iters\",\"3\",\"--rounds\",\"3\"]'",
+      "rows": [
+        {
+          "name": "polar:h100:4x12",
+          "shape": "batch=4",
+          "ms": 0.0696853,
+          "gflops": 0.257156,
+          "mfu": 2.60016e-07,
+          "iterations": 3
+        },
+        {
+          "name": "polar:h100:256x512",
+          "shape": "batch=16",
+          "ms": 0.109547,
+          "gflops": 122521,
+          "mfu": 0.123884,
+          "iterations": 3
+        },
+        {
+          "name": "polar:h100:512x512",
+          "shape": "batch=16",
+          "ms": 0.225088,
+          "gflops": 286219,
+          "mfu": 0.289403,
+          "iterations": 3
+        },
+        {
+          "name": "polar:h100:512x2048",
+          "shape": "batch=8",
+          "ms": 0.310997,
+          "gflops": 310732,
+          "mfu": 0.314188,
+          "iterations": 3
+        },
+        {
+          "name": "polar:h100:2048x512",
+          "shape": "batch=8",
+          "ms": 0.296725,
+          "gflops": 325677,
+          "mfu": 0.3293,
+          "iterations": 3
+        },
+        {
+          "name": "polar:h100:step",
+          "shape": "5 groups",
+          "ms": 0.995723,
+          "gflops": 272284,
+          "mfu": 0.275313,
+          "iterations": 3
+        },
+        {
+          "name": "muon:h100:4x12",
+          "shape": "batch=4",
+          "ms": 0.125429,
+          "gflops": 0.142869,
+          "mfu": 1.44458e-07,
+          "iterations": 3
+        },
+        {
+          "name": "muon:h100:256x512",
+          "shape": "batch=16",
+          "ms": 0.244107,
+          "gflops": 54983.2,
+          "mfu": 0.0555948,
+          "iterations": 3
+        },
+        {
+          "name": "muon:h100:512x512",
+          "shape": "batch=16",
+          "ms": 0.445728,
+          "gflops": 144538,
+          "mfu": 0.146145,
+          "iterations": 3
+        },
+        {
+          "name": "muon:h100:512x2048",
+          "shape": "batch=8",
+          "ms": 0.643275,
+          "gflops": 150226,
+          "mfu": 0.151897,
+          "iterations": 3
+        },
+        {
+          "name": "muon:h100:2048x512",
+          "shape": "batch=8",
+          "ms": 0.652747,
+          "gflops": 148046,
+          "mfu": 0.149693,
+          "iterations": 3
+        },
+        {
+          "name": "muon:h100:step",
+          "shape": "5 groups, ns=0",
+          "ms": 0.766133,
+          "iterations": 3
+        },
+        {
+          "name": "muon:h100:step",
+          "shape": "5 groups, ns=1",
+          "ms": 1.05023,
+          "gflops": 51630.6,
+          "mfu": 0.0522048,
+          "iterations": 3
+        },
+        {
+          "name": "muon:h100:step",
+          "shape": "5 groups, ns=5",
+          "ms": 2.09681,
+          "gflops": 129301,
+          "mfu": 0.130739,
+          "iterations": 3
+        },
+        {
+          "name": "launch:empty:one",
+          "shape": "1 block",
+          "ms": 0.00221936,
+          "iterations": 200
+        },
+        {
+          "name": "launch:empty:resident",
+          "shape": "528 blocks",
+          "ms": 0.00224688,
+          "iterations": 200
+        },
+        {
+          "name": "launch:empty:wide",
+          "shape": "4000 blocks",
+          "ms": 0.00424816,
+          "iterations": 200
+        },
+        {
+          "name": "launch:coop:resident",
+          "shape": "528 blocks, 0 barriers",
+          "ms": 0.00333867,
+          "iterations": 3
+        },
+        {
+          "name": "sync:barrier:resident",
+          "shape": "528 blocks x 64 barriers",
+          "ms": 0.109771,
+          "iterations": 3
+        }
+      ],
+      "origin": "docs/baselines.json",
+      "us_iteration_five_launch": 21.2408,
+      "us_iteration_fused_launch": 7.23588,
+      "us_iteration_sync_gain": 14.0049,
+      "resident_blocks": 528
+    },
+    "gemm_wgmma_production": {
+      "note": "**The hand body against cuBLAS over the model's own shapes.** One run of `//backends/cuda/gemm:gemm_benchmark` on an H100 80GB HBM3 at bf16, `--shapes production --paths cublas,wgmma,seam`. Every row of the closed list of `dispatch.cc` states three arms, each named through `NANOCHAT_GEMM_LIB`: `cublas` is the baseline, `wgmma` is the hand warpgroup body of docs/kernels.md Part 3 section 4, and `seam` is the shipped path a training step takes. **The wgmma arm states fifteen rows and not twenty-eight**, because `JudgeWgmma` refuses a batched call and the thirteen Muon groups are batched; the refusal names the row on standard error and the arm states no rate for it. Over those fifteen rows the fraction of the cuBLAS time is 0.756 to 1.014 at a mean of 0.892, and two rows are at or past parity: 16384x1280x5120 at 1.014 and 640x1280x16384 tn at 1.005. That reproduces the `gemm_wgmma` entry, which records 0.807 to 1.024 at a mean of 0.894 over the same fifteen rows at another revision. Every measured arm was checked against cuBLAS before its timing was reported, and `//backends/cuda/gemm:gemm_gpu_test` is the device gate of the body.",
+      "date": "2026-11-25",
+      "revision": "047c7e2",
+      "device": "NVIDIA H100 80GB HBM3 (sm_90)",
+      "validated_on": "NVIDIA H100 80GB HBM3 (sm_90)",
+      "precision": "bf16",
+      "sandbox_profile": "t1-gpu",
+      "host": "A Modal H100 80GB HBM3 container, built at sm_90 and bf16 by tools/modal/app.py",
+      "measurement": "modal run tools/modal/app.py::card_job --name gemm_bench --argv '[\"--shapes\",\"production\",\"--paths\",\"cublas,wgmma,seam\",\"--json\"]'",
+      "rows": [
+        {
+          "name": "gemm:muon:5x12:A:cublas",
+          "shape": "5x5x12 batch 10 nt",
+          "ms": 0.00478141,
+          "gflops": 1.25486,
+          "mfu": 1.26882e-06,
+          "iterations": 1000
+        },
+        {
+          "name": "gemm:muon:5x12:A:seam",
+          "shape": "5x5x12 batch 10 nt",
+          "ms": 0.00449078,
+          "gflops": 1.33607,
+          "mfu": 1.35093e-06,
+          "iterations": 1000
+        },
+        {
+          "name": "gemm:muon:5x12:A2:cublas",
+          "shape": "5x5x5 batch 10",
+          "ms": 0.00452218,
+          "gflops": 0.552831,
+          "mfu": 5.5898e-07,
+          "iterations": 1000
+        },
+        {
+          "name": "gemm:muon:5x12:A2:seam",
+          "shape": "5x5x5 batch 10",
+          "ms": 0.0044335,
+          "gflops": 0.563888,
+          "mfu": 5.7016e-07,
+          "iterations": 1000
+        },
+        {
+          "name": "gemm:muon:5x12:prod:cublas",
+          "shape": "5x12x5 batch 10",
+          "ms": 0.00486237,
+          "gflops": 1.23397,
+          "mfu": 1.24769e-06,
+          "iterations": 1000
+        },
+        {
+          "name": "gemm:muon:5x12:prod:seam",
+          "shape": "5x12x5 batch 10",
+          "ms": 0.00492317,
+          "gflops": 1.21873,
+          "mfu": 1.23228e-06,
+          "iterations": 1000
+        },
+        {
+          "name": "gemm:muon:640x1280:A:cublas",
+          "shape": "640x640x1280 batch 40 nt",
+          "ms": 0.082429,
+          "gflops": 508839,
+          "mfu": 0.514498,
+          "iterations": 1000
+        },
+        {
+          "name": "gemm:muon:640x1280:A:seam",
+          "shape": "640x640x1280 batch 40 nt",
+          "ms": 0.0831131,
+          "gflops": 504650,
+          "mfu": 0.510263,
+          "iterations": 1000
+        },
+        {
+          "name": "gemm:muon:640x1280:A2:cublas",
+          "shape": "640x640x640 batch 40",
+          "ms": 0.0532538,
+          "gflops": 393804,
+          "mfu": 0.398184,
+          "iterations": 1000
+        },
+        {
+          "name": "gemm:muon:640x1280:A2:seam",
+          "shape": "640x640x640 batch 40",
+          "ms": 0.0531437,
+          "gflops": 394619,
+          "mfu": 0.399008,
+          "iterations": 1000
+        },
+        {
+          "name": "gemm:muon:640x1280:prod:cublas",
+          "shape": "640x1280x640 batch 40",
+          "ms": 0.0896886,
+          "gflops": 467652,
+          "mfu": 0.472853,
+          "iterations": 1000
+        },
+        {
+          "name": "gemm:muon:640x1280:prod:seam",
+          "shape": "640x1280x640 batch 40",
+          "ms": 0.0908066,
+          "gflops": 461894,
+          "mfu": 0.467032,
+          "iterations": 1000
+        },
+        {
+          "name": "gemm:muon:1280x1280:A:cublas",
+          "shape": "1280x1280x1280 batch 40 nt",
+          "ms": 0.275926,
+          "gflops": 608034,
+          "mfu": 0.614796,
+          "iterations": 295
+        },
+        {
+          "name": "gemm:muon:1280x1280:A:seam",
+          "shape": "1280x1280x1280 batch 40 nt",
+          "ms": 0.280916,
+          "gflops": 597233,
+          "mfu": 0.603876,
+          "iterations": 295
+        },
+        {
+          "name": "gemm:muon:1280x1280:A2+prod:cublas",
+          "shape": "1280x1280x1280 batch 40",
+          "ms": 0.280069,
+          "gflops": 599039,
+          "mfu": 0.605701,
+          "iterations": 295
+        },
+        {
+          "name": "gemm:muon:1280x1280:A2+prod:seam",
+          "shape": "1280x1280x1280 batch 40",
+          "ms": 0.281001,
+          "gflops": 597051,
+          "mfu": 0.603692,
+          "iterations": 295
+        },
+        {
+          "name": "gemm:muon:1280x5120:A:cublas",
+          "shape": "1280x1280x5120 batch 20 nt",
+          "ms": 0.566918,
+          "gflops": 591874,
+          "mfu": 0.598457,
+          "iterations": 148
+        },
+        {
+          "name": "gemm:muon:1280x5120:A:seam",
+          "shape": "1280x1280x5120 batch 20 nt",
+          "ms": 0.576152,
+          "gflops": 582389,
+          "mfu": 0.588867,
+          "iterations": 148
+        },
+        {
+          "name": "gemm:muon:1280x5120:A2+A2:cublas",
+          "shape": "1280x1280x1280 batch 20",
+          "ms": 0.162346,
+          "gflops": 516710,
+          "mfu": 0.522457,
+          "iterations": 590
+        },
+        {
+          "name": "gemm:muon:1280x5120:A2+A2:seam",
+          "shape": "1280x1280x1280 batch 20",
+          "ms": 0.163156,
+          "gflops": 514147,
+          "mfu": 0.519866,
+          "iterations": 590
+        },
+        {
+          "name": "gemm:muon:1280x5120:prod:cublas",
+          "shape": "1280x5120x1280 batch 20",
+          "ms": 0.621033,
+          "gflops": 540301,
+          "mfu": 0.54631,
+          "iterations": 148
+        },
+        {
+          "name": "gemm:muon:1280x5120:prod:seam",
+          "shape": "1280x5120x1280 batch 20",
+          "ms": 0.630979,
+          "gflops": 531784,
+          "mfu": 0.537699,
+          "iterations": 148
+        },
+        {
+          "name": "gemm:muon:5120x1280:A:cublas",
+          "shape": "1280x1280x5120 batch 20 tn",
+          "ms": 0.546643,
+          "gflops": 613828,
+          "mfu": 0.620655,
+          "iterations": 148
+        },
+        {
+          "name": "gemm:muon:5120x1280:A:seam",
+          "shape": "1280x1280x5120 batch 20 tn",
+          "ms": 0.563388,
+          "gflops": 595583,
+          "mfu": 0.602207,
+          "iterations": 148
+        },
+        {
+          "name": "gemm:muon:5120x1280:prod:cublas",
+          "shape": "5120x1280x1280 batch 20",
+          "ms": 0.603323,
+          "gflops": 556160,
+          "mfu": 0.562346,
+          "iterations": 148
+        },
+        {
+          "name": "gemm:muon:5120x1280:prod:seam",
+          "shape": "5120x1280x1280 batch 20",
+          "ms": 0.627503,
+          "gflops": 534729,
+          "mfu": 0.540677,
+          "iterations": 148
+        },
+        {
+          "name": "gemm:linear:fwd:q+proj:cublas",
+          "shape": "16384x1280x1280 nt",
+          "ms": 0.0811486,
+          "gflops": 661590,
+          "mfu": 0.668948,
+          "iterations": 922
+        },
+        {
+          "name": "gemm:linear:fwd:q+proj:wgmma",
+          "shape": "16384x1280x1280 nt",
+          "ms": 0.0903795,
+          "gflops": 594018,
+          "mfu": 0.600625,
+          "iterations": 922
+        },
+        {
+          "name": "gemm:linear:fwd:q+proj:seam",
+          "shape": "16384x1280x1280 nt",
+          "ms": 0.0911994,
+          "gflops": 588678,
+          "mfu": 0.595225,
+          "iterations": 922
+        },
+        {
+          "name": "gemm:linear:dgrad:q+proj:cublas",
+          "shape": "16384x1280x1280",
+          "ms": 0.0815428,
+          "gflops": 658391,
+          "mfu": 0.665714,
+          "iterations": 922
+        },
+        {
+          "name": "gemm:linear:dgrad:q+proj:wgmma",
+          "shape": "16384x1280x1280",
+          "ms": 0.089298,
+          "gflops": 601213,
+          "mfu": 0.6079,
+          "iterations": 922
+        },
+        {
+          "name": "gemm:linear:dgrad:q+proj:seam",
+          "shape": "16384x1280x1280",
+          "ms": 0.0892092,
+          "gflops": 601811,
+          "mfu": 0.608505,
+          "iterations": 922
+        },
+        {
+          "name": "gemm:linear:wgrad:q+proj:cublas",
+          "shape": "1280x1280x16384 tn fp32 out",
+          "ms": 0.0967628,
+          "gflops": 554832,
+          "mfu": 0.561003,
+          "iterations": 922
+        },
+        {
+          "name": "gemm:linear:wgrad:q+proj:wgmma",
+          "shape": "1280x1280x16384 tn fp32 out",
+          "ms": 0.0980762,
+          "gflops": 547402,
+          "mfu": 0.55349,
+          "iterations": 922
+        },
+        {
+          "name": "gemm:linear:wgrad:q+proj:seam",
+          "shape": "1280x1280x16384 tn fp32 out",
+          "ms": 0.0979432,
+          "gflops": 548145,
+          "mfu": 0.554242,
+          "iterations": 922
+        },
+        {
+          "name": "gemm:linear:fwd:kv:cublas",
+          "shape": "16384x640x1280 nt",
+          "ms": 0.0473329,
+          "gflops": 567122,
+          "mfu": 0.57343,
+          "iterations": 1000
+        },
+        {
+          "name": "gemm:linear:fwd:kv:wgmma",
+          "shape": "16384x640x1280 nt",
+          "ms": 0.0601283,
+          "gflops": 446438,
+          "mfu": 0.451403,
+          "iterations": 1000
+        },
+        {
+          "name": "gemm:linear:fwd:kv:seam",
+          "shape": "16384x640x1280 nt",
+          "ms": 0.0600427,
+          "gflops": 447074,
+          "mfu": 0.452046,
+          "iterations": 1000
+        },
+        {
+          "name": "gemm:linear:dgrad:kv:cublas",
+          "shape": "16384x1280x640",
+          "ms": 0.0448551,
+          "gflops": 598450,
+          "mfu": 0.605106,
+          "iterations": 1000
+        },
+        {
+          "name": "gemm:linear:dgrad:kv:wgmma",
+          "shape": "16384x1280x640",
+          "ms": 0.0550166,
+          "gflops": 487917,
+          "mfu": 0.493344,
+          "iterations": 1000
+        },
+        {
+          "name": "gemm:linear:dgrad:kv:seam",
+          "shape": "16384x1280x640",
+          "ms": 0.054765,
+          "gflops": 490159,
+          "mfu": 0.49561,
+          "iterations": 1000
+        },
+        {
+          "name": "gemm:linear:wgrad:kv:cublas",
+          "shape": "640x1280x16384 tn fp32 out",
+          "ms": 0.0568182,
+          "gflops": 472446,
+          "mfu": 0.477701,
+          "iterations": 1000
+        },
+        {
+          "name": "gemm:linear:wgrad:kv:wgmma",
+          "shape": "640x1280x16384 tn fp32 out",
+          "ms": 0.0565226,
+          "gflops": 474917,
+          "mfu": 0.480199,
+          "iterations": 1000
+        },
+        {
+          "name": "gemm:linear:wgrad:kv:seam",
+          "shape": "640x1280x16384 tn fp32 out",
+          "ms": 0.0563314,
+          "gflops": 476529,
+          "mfu": 0.481829,
+          "iterations": 1000
+        },
+        {
+          "name": "gemm:linear:fwd:fc:cublas",
+          "shape": "16384x5120x1280 nt",
+          "ms": 0.282902,
+          "gflops": 759091,
+          "mfu": 0.767534,
+          "iterations": 231
+        },
+        {
+          "name": "gemm:linear:fwd:fc:wgmma",
+          "shape": "16384x5120x1280 nt",
+          "ms": 0.374231,
+          "gflops": 573839,
+          "mfu": 0.580222,
+          "iterations": 231
+        },
+        {
+          "name": "gemm:linear:fwd:fc:seam",
+          "shape": "16384x5120x1280 nt",
+          "ms": 0.375914,
+          "gflops": 571270,
+          "mfu": 0.577624,
+          "iterations": 231
+        },
+        {
+          "name": "gemm:linear:dgrad:fc:cublas",
+          "shape": "16384x1280x5120",
+          "ms": 0.32073,
+          "gflops": 669561,
+          "mfu": 0.677008,
+          "iterations": 231
+        },
+        {
+          "name": "gemm:linear:dgrad:fc:wgmma",
+          "shape": "16384x1280x5120",
+          "ms": 0.316169,
+          "gflops": 679219,
+          "mfu": 0.686774,
+          "iterations": 231
+        },
+        {
+          "name": "gemm:linear:dgrad:fc:seam",
+          "shape": "16384x1280x5120",
+          "ms": 0.323548,
+          "gflops": 663730,
+          "mfu": 0.671112,
+          "iterations": 231
+        },
+        {
+          "name": "gemm:linear:wgrad:fc:cublas",
+          "shape": "5120x1280x16384 tn fp32 out",
+          "ms": 0.37324,
+          "gflops": 575363,
+          "mfu": 0.581762,
+          "iterations": 231
+        },
+        {
+          "name": "gemm:linear:wgrad:fc:wgmma",
+          "shape": "5120x1280x16384 tn fp32 out",
+          "ms": 0.442051,
+          "gflops": 485800,
+          "mfu": 0.491203,
+          "iterations": 231
+        },
+        {
+          "name": "gemm:linear:wgrad:fc:seam",
+          "shape": "5120x1280x16384 tn fp32 out",
+          "ms": 0.441016,
+          "gflops": 486940,
+          "mfu": 0.492356,
+          "iterations": 231
+        },
+        {
+          "name": "gemm:linear:fwd:cproj:cublas",
+          "shape": "16384x1280x5120 nt",
+          "ms": 0.29683,
+          "gflops": 723473,
+          "mfu": 0.73152,
+          "iterations": 231
+        },
+        {
+          "name": "gemm:linear:fwd:cproj:wgmma",
+          "shape": "16384x1280x5120 nt",
+          "ms": 0.327255,
+          "gflops": 656210,
+          "mfu": 0.663509,
+          "iterations": 231
+        },
+        {
+          "name": "gemm:linear:fwd:cproj:seam",
+          "shape": "16384x1280x5120 nt",
+          "ms": 0.340873,
+          "gflops": 629996,
+          "mfu": 0.637003,
+          "iterations": 231
+        },
+        {
+          "name": "gemm:linear:dgrad:cproj:cublas",
+          "shape": "16384x5120x1280",
+          "ms": 0.33212,
+          "gflops": 646598,
+          "mfu": 0.65379,
+          "iterations": 231
+        },
+        {
+          "name": "gemm:linear:dgrad:cproj:wgmma",
+          "shape": "16384x5120x1280",
+          "ms": 0.352707,
+          "gflops": 608858,
+          "mfu": 0.61563,
+          "iterations": 231
+        },
+        {
+          "name": "gemm:linear:dgrad:cproj:seam",
+          "shape": "16384x5120x1280",
+          "ms": 0.353595,
+          "gflops": 607328,
+          "mfu": 0.614083,
+          "iterations": 231
+        },
+        {
+          "name": "gemm:linear:wgrad:cproj:cublas",
+          "shape": "1280x5120x16384 tn fp32 out",
+          "ms": 0.377354,
+          "gflops": 569090,
+          "mfu": 0.57542,
+          "iterations": 231
+        },
+        {
+          "name": "gemm:linear:wgrad:cproj:wgmma",
+          "shape": "1280x5120x16384 tn fp32 out",
+          "ms": 0.446094,
+          "gflops": 481397,
+          "mfu": 0.486751,
+          "iterations": 231
+        },
+        {
+          "name": "gemm:linear:wgrad:cproj:seam",
+          "shape": "1280x5120x16384 tn fp32 out",
+          "ms": 0.445286,
+          "gflops": 482270,
+          "mfu": 0.487634,
+          "iterations": 231
+        },
+        {
+          "name": "gemm:linear:fwd:cls:cublas",
+          "shape": "16384x32768x1280 nt",
+          "ms": 1.91328,
+          "gflops": 718340,
+          "mfu": 0.72633,
+          "iterations": 36
+        },
+        {
+          "name": "gemm:linear:fwd:cls:wgmma",
+          "shape": "16384x32768x1280 nt",
+          "ms": 2.21877,
+          "gflops": 619439,
+          "mfu": 0.626328,
+          "iterations": 36
+        },
+        {
+          "name": "gemm:linear:fwd:cls:seam",
+          "shape": "16384x32768x1280 nt",
+          "ms": 2.374,
+          "gflops": 578934,
+          "mfu": 0.585373,
+          "iterations": 36
+        },
+        {
+          "name": "gemm:linear:dgrad:cls:cublas",
+          "shape": "16384x1280x32768",
+          "ms": 1.90937,
+          "gflops": 719814,
+          "mfu": 0.72782,
+          "iterations": 36
+        },
+        {
+          "name": "gemm:linear:dgrad:cls:wgmma",
+          "shape": "16384x1280x32768",
+          "ms": 1.91386,
+          "gflops": 718125,
+          "mfu": 0.726112,
+          "iterations": 36
+        },
+        {
+          "name": "gemm:linear:dgrad:cls:seam",
+          "shape": "16384x1280x32768",
+          "ms": 1.89652,
+          "gflops": 724690,
+          "mfu": 0.73275,
+          "iterations": 36
+        },
+        {
+          "name": "gemm:linear:wgrad:cls:cublas",
+          "shape": "32768x1280x16384 tn fp32 out",
+          "ms": 2.03296,
+          "gflops": 676055,
+          "mfu": 0.683574,
+          "iterations": 36
+        },
+        {
+          "name": "gemm:linear:wgrad:cls:wgmma",
+          "shape": "32768x1280x16384 tn fp32 out",
+          "ms": 2.54472,
+          "gflops": 540095,
+          "mfu": 0.546102,
+          "iterations": 36
+        },
+        {
+          "name": "gemm:linear:wgrad:cls:seam",
+          "shape": "32768x1280x16384 tn fp32 out",
+          "ms": 2.43521,
+          "gflops": 564383,
+          "mfu": 0.570661,
+          "iterations": 36
+        }
+      ],
+      "origin": "docs/baselines.json"
+    },
+    "gemm_wgmma_measurement": {
+      "note": "**How the hand body scales, from the same binary and the same session as the `gemm_wgmma_production` entry.** `--shapes measurement` states the families of `backends/cuda/gemm/bench_shapes.h`: five square probes from 2048 to 32768, two aspect rows, and the three operand forms the body instantiates. The arm states the rate of the body and of cuBLAS on one workload, so a reader compares two columns of one row. The largest square probe reads 1.552 milliseconds against cuBLAS at 1.425, so the gap widens with the shape, and the smallest reads 28.4 against 26.3 microseconds.",
+      "date": "2026-11-25",
+      "revision": "047c7e2",
+      "device": "NVIDIA H100 80GB HBM3 (sm_90)",
+      "validated_on": "NVIDIA H100 80GB HBM3 (sm_90)",
+      "precision": "bf16",
+      "sandbox_profile": "t1-gpu",
+      "host": "A Modal H100 80GB HBM3 container, built at sm_90 and bf16 by tools/modal/app.py",
+      "measurement": "modal run tools/modal/app.py::card_job --name gemm_bench --argv '[\"--shapes\",\"measurement\",\"--paths\",\"cublas,wgmma\",\"--json\"]'",
+      "rows": [
+        {
+          "name": "gemm:scale:2048:cublas",
+          "shape": "2048x2048x2048",
+          "ms": 0.0262494,
+          "gflops": 654487,
+          "mfu": 0.661766,
+          "iterations": 1000
+        },
+        {
+          "name": "gemm:scale:2048:wgmma",
+          "shape": "2048x2048x2048",
+          "ms": 0.0284139,
+          "gflops": 604629,
+          "mfu": 0.611354,
+          "iterations": 1000
+        },
+        {
+          "name": "gemm:scale:4096:cublas",
+          "shape": "4096x4096x4096",
+          "ms": 0.196118,
+          "gflops": 700796,
+          "mfu": 0.708591,
+          "iterations": 360
+        },
+        {
+          "name": "gemm:scale:4096:wgmma",
+          "shape": "4096x4096x4096",
+          "ms": 0.198965,
+          "gflops": 690771,
+          "mfu": 0.698454,
+          "iterations": 360
+        },
+        {
+          "name": "gemm:scale:8192:cublas",
+          "shape": "8192x8192x8192",
+          "ms": 1.42522,
+          "gflops": 771467,
+          "mfu": 0.780048,
+          "iterations": 45
+        },
+        {
+          "name": "gemm:scale:8192:wgmma",
+          "shape": "8192x8192x8192",
+          "ms": 1.55144,
+          "gflops": 708706,
+          "mfu": 0.716588,
+          "iterations": 45
+        },
+        {
+          "name": "gemm:scale:16384:cublas",
+          "shape": "16384x16384x16384",
+          "ms": 11.7665,
+          "gflops": 747557,
+          "mfu": 0.755871,
+          "iterations": 6
+        },
+        {
+          "name": "gemm:scale:16384:wgmma",
+          "shape": "16384x16384x16384",
+          "ms": 12.2056,
+          "gflops": 720658,
+          "mfu": 0.728674,
+          "iterations": 6
+        },
+        {
+          "name": "gemm:scale:32768:cublas",
+          "shape": "32768x32768x32768",
+          "ms": 100.037,
+          "gflops": 703426,
+          "mfu": 0.71125,
+          "iterations": 3
+        },
+        {
+          "name": "gemm:scale:32768:wgmma",
+          "shape": "32768x32768x32768",
+          "ms": 99.0148,
+          "gflops": 710689,
+          "mfu": 0.718594,
+          "iterations": 3
+        },
+        {
+          "name": "gemm:aspect:deep-k:cublas",
+          "shape": "1024x1024x32768",
+          "ms": 0.152524,
+          "gflops": 450548,
+          "mfu": 0.455559,
+          "iterations": 720
+        },
+        {
+          "name": "gemm:aspect:deep-k:wgmma",
+          "shape": "1024x1024x32768",
+          "ms": 0.104908,
+          "gflops": 655045,
+          "mfu": 0.662331,
+          "iterations": 720
+        },
+        {
+          "name": "gemm:aspect:tall:cublas",
+          "shape": "16384x256x2048",
+          "ms": 0.0392799,
+          "gflops": 437370,
+          "mfu": 0.442235,
+          "iterations": 1000
+        },
+        {
+          "name": "gemm:aspect:tall:wgmma",
+          "shape": "16384x256x2048",
+          "ms": 0.0430345,
+          "gflops": 399212,
+          "mfu": 0.403652,
+          "iterations": 1000
+        },
+        {
+          "name": "gemm:form:nn:cublas",
+          "shape": "2048x2048x2048",
+          "ms": 0.0264513,
+          "gflops": 649491,
+          "mfu": 0.656714,
+          "iterations": 1000
+        },
+        {
+          "name": "gemm:form:nn:wgmma",
+          "shape": "2048x2048x2048",
+          "ms": 0.0284059,
+          "gflops": 604799,
+          "mfu": 0.611526,
+          "iterations": 1000
+        },
+        {
+          "name": "gemm:form:nt:cublas",
+          "shape": "2048x2048x2048 nt",
+          "ms": 0.0262252,
+          "gflops": 655091,
+          "mfu": 0.662377,
+          "iterations": 1000
+        },
+        {
+          "name": "gemm:form:nt:wgmma",
+          "shape": "2048x2048x2048 nt",
+          "ms": 0.0297848,
+          "gflops": 576800,
+          "mfu": 0.583215,
+          "iterations": 1000
+        },
+        {
+          "name": "gemm:form:fp32-c:cublas",
+          "shape": "2048x2048x2048 tn fp32 out",
+          "ms": 0.0293811,
+          "gflops": 584725,
+          "mfu": 0.591228,
+          "iterations": 1000
+        },
+        {
+          "name": "gemm:form:fp32-c:wgmma",
+          "shape": "2048x2048x2048 tn fp32 out",
+          "ms": 0.0363741,
+          "gflops": 472310,
+          "mfu": 0.477564,
+          "iterations": 1000
+        }
+      ],
+      "origin": "docs/baselines.json"
+    },
+    "rms_norm_bf16": {
+      "note": "**The row normalisation family.** One `RmsNormForward` call per row, at the residual-stream widths the two profiles feed: 4096 rows of 768 and 16384 of 1280. The family is memory bound, so `memory_share` is the number that matters and `mfu` is not. The two rows reach 0.38 and 0.40 of the declared memory peak, and both clear the traffic floor of one launch. `//backends/cuda/kernels:rms_norm_gpu_test` is the correctness gate.",
+      "date": "2026-11-25",
+      "revision": "047c7e2",
+      "device": "NVIDIA H100 80GB HBM3 (sm_90)",
+      "validated_on": "NVIDIA H100 80GB HBM3 (sm_90)",
+      "precision": "bf16",
+      "sandbox_profile": "t1-gpu",
+      "host": "A Modal H100 80GB HBM3 container, built at sm_90 and bf16 by tools/modal/app.py",
+      "measurement": "modal run tools/modal/app.py::card_job --name rms_norm_bench --argv '[\"--json\"]'",
+      "rows": [
+        {
+          "name": "rms_norm:r=4096:d=768",
+          "shape": "R=4096 D=768",
+          "ms": 0.00997376,
+          "bytes": 12599300.0,
+          "memory_share": 0.377088,
+          "iterations": 50
+        },
+        {
+          "name": "rms_norm:r=16384:d=1280",
+          "shape": "R=16384 D=1280",
+          "ms": 0.0624368,
+          "bytes": 83951600.0,
+          "memory_share": 0.401369,
+          "iterations": 20
+        }
+      ],
+      "origin": "docs/baselines.json",
+      "flush_bytes": 104857600,
+      "flush_ms": 0.035096
+    },
+    "grad_norm_bf16": {
+      "note": "**The global gradient-norm clip.** One `GradNorm` call per row over one span of a parameter group. The call reduces the span to one norm and one clip scale in double, so it is a global reduction and not a row reduction. The two spans are the smallest that clear the traffic floor of one launch, 4.19 and 16.8 million floats, and they reach 0.66 and 0.49 of the declared memory peak. `//backends/cuda/kernels:grad_norm_gpu_test` is the correctness gate.",
+      "date": "2026-11-25",
+      "revision": "047c7e2",
+      "device": "NVIDIA H100 80GB HBM3 (sm_90)",
+      "validated_on": "NVIDIA H100 80GB HBM3 (sm_90)",
+      "precision": "bf16",
+      "sandbox_profile": "t1-gpu",
+      "host": "A Modal H100 80GB HBM3 container, built at sm_90 and bf16 by tools/modal/app.py",
+      "measurement": "modal run tools/modal/app.py::card_job --name grad_norm_bench --argv '[\"--json\"]'",
+      "rows": [
+        {
+          "name": "grad_norm:n=4194304",
+          "shape": "N=4194304",
+          "ms": 0.00762208,
+          "bytes": 16777200.0,
+          "memory_share": 0.657055,
+          "iterations": 100
+        },
+        {
+          "name": "grad_norm:n=16777216",
+          "shape": "N=16777216",
+          "ms": 0.0411034,
+          "bytes": 67108900.0,
+          "memory_share": 0.487369,
+          "iterations": 50
+        }
+      ],
+      "origin": "docs/baselines.json",
+      "flush_bytes": 104857600,
+      "flush_ms": 0.034912
+    },
+    "qk_prep_bf16": {
+      "note": "**The QkPrep fusion boundary.** Three arms of one shape, each as a row: the decomposed path of `RmsNormForward` plus a standalone RoPE and scale, the shipped seam, and the combined fusion of `dev/kernels/qk_prep_fused.cu`. The rows state no traffic, because the three arms move different numbers of buffers and no one byte count is the denominator of all three; the family's question is the ratio of its arms and `ms` states it. At the model shape, b=16 t=1024 with ten query and five key/value heads, the seam reads 85.3 microseconds forward and 81.4 backward against the decomposed 340.5 and 350.1 and the fused 226.8 and 330.5, so the shipped seam wins on every model row and the combined fusion wins only on the launch-bound shapes. That reproduces the verdict of the section in dev/kernels/README.md. `//dev/kernels:qk_prep_fused_gpu_test` is the gate of the prototype.",
+      "date": "2026-11-25",
+      "revision": "047c7e2",
+      "device": "NVIDIA H100 80GB HBM3 (sm_90)",
+      "validated_on": "NVIDIA H100 80GB HBM3 (sm_90)",
+      "precision": "bf16",
+      "sandbox_profile": "t1-gpu",
+      "host": "A Modal H100 80GB HBM3 container, built at sm_90 and bf16 by tools/modal/app.py",
+      "measurement": "modal run tools/modal/app.py::card_job --name qk_prep_bench --argv '[\"--json\"]'",
+      "rows": [
+        {
+          "name": "qk_prep:decomposed:b=2:t=8:h=2:kv=2:d=4",
+          "shape": "B=2 T=8 H=2 KV=2 D=4",
+          "ms": 0.00990928,
+          "iterations": 200
+        },
+        {
+          "name": "qk_prep:seam:b=2:t=8:h=2:kv=2:d=4",
+          "shape": "B=2 T=8 H=2 KV=2 D=4",
+          "ms": 0.006356,
+          "iterations": 200
+        },
+        {
+          "name": "qk_prep:fused:b=2:t=8:h=2:kv=2:d=4",
+          "shape": "B=2 T=8 H=2 KV=2 D=4",
+          "ms": 0.00287328,
+          "iterations": 200
+        },
+        {
+          "name": "qk_prep:decomposed:b=2:t=8:h=2:kv=2:d=4",
+          "shape": "B=2 T=8 H=2 KV=2 D=4",
+          "ms": 0.010243,
+          "iterations": 200
+        },
+        {
+          "name": "qk_prep:seam:b=2:t=8:h=2:kv=2:d=4",
+          "shape": "B=2 T=8 H=2 KV=2 D=4",
+          "ms": 0.00630896,
+          "iterations": 200
+        },
+        {
+          "name": "qk_prep:fused:b=2:t=8:h=2:kv=2:d=4",
+          "shape": "B=2 T=8 H=2 KV=2 D=4",
+          "ms": 0.0029864,
+          "iterations": 200
+        },
+        {
+          "name": "qk_prep:decomposed:b=8:t=512:h=8:kv=8:d=64",
+          "shape": "B=8 T=512 H=8 KV=8 D=64",
+          "ms": 0.0898294,
+          "iterations": 100
+        },
+        {
+          "name": "qk_prep:seam:b=8:t=512:h=8:kv=8:d=64",
+          "shape": "B=8 T=512 H=8 KV=8 D=64",
+          "ms": 0.0616694,
+          "iterations": 100
+        },
+        {
+          "name": "qk_prep:fused:b=8:t=512:h=8:kv=8:d=64",
+          "shape": "B=8 T=512 H=8 KV=8 D=64",
+          "ms": 0.0426451,
+          "iterations": 100
+        },
+        {
+          "name": "qk_prep:decomposed:b=8:t=512:h=8:kv=8:d=64",
+          "shape": "B=8 T=512 H=8 KV=8 D=64",
+          "ms": 0.0911194,
+          "iterations": 100
+        },
+        {
+          "name": "qk_prep:seam:b=8:t=512:h=8:kv=8:d=64",
+          "shape": "B=8 T=512 H=8 KV=8 D=64",
+          "ms": 0.0621178,
+          "iterations": 100
+        },
+        {
+          "name": "qk_prep:fused:b=8:t=512:h=8:kv=8:d=64",
+          "shape": "B=8 T=512 H=8 KV=8 D=64",
+          "ms": 0.0543283,
+          "iterations": 100
+        },
+        {
+          "name": "qk_prep:decomposed:b=2:t=64:h=2:kv=1:d=128",
+          "shape": "B=2 T=64 H=2 KV=1 D=128",
+          "ms": 0.0105485,
+          "iterations": 200
+        },
+        {
+          "name": "qk_prep:seam:b=2:t=64:h=2:kv=1:d=128",
+          "shape": "B=2 T=64 H=2 KV=1 D=128",
+          "ms": 0.00539936,
+          "iterations": 200
+        },
+        {
+          "name": "qk_prep:fused:b=2:t=64:h=2:kv=1:d=128",
+          "shape": "B=2 T=64 H=2 KV=1 D=128",
+          "ms": 0.00316416,
+          "iterations": 200
+        },
+        {
+          "name": "qk_prep:decomposed:b=2:t=64:h=2:kv=1:d=128",
+          "shape": "B=2 T=64 H=2 KV=1 D=128",
+          "ms": 0.0106933,
+          "iterations": 200
+        },
+        {
+          "name": "qk_prep:seam:b=2:t=64:h=2:kv=1:d=128",
+          "shape": "B=2 T=64 H=2 KV=1 D=128",
+          "ms": 0.00535776,
+          "iterations": 200
+        },
+        {
+          "name": "qk_prep:fused:b=2:t=64:h=2:kv=1:d=128",
+          "shape": "B=2 T=64 H=2 KV=1 D=128",
+          "ms": 0.003432,
+          "iterations": 200
+        },
+        {
+          "name": "qk_prep:decomposed:b=16:t=1024:h=10:kv=5:d=128",
+          "shape": "B=16 T=1024 H=10 KV=5 D=128",
+          "ms": 0.340526,
+          "iterations": 20
+        },
+        {
+          "name": "qk_prep:seam:b=16:t=1024:h=10:kv=5:d=128",
+          "shape": "B=16 T=1024 H=10 KV=5 D=128",
+          "ms": 0.0852688,
+          "iterations": 20
+        },
+        {
+          "name": "qk_prep:fused:b=16:t=1024:h=10:kv=5:d=128",
+          "shape": "B=16 T=1024 H=10 KV=5 D=128",
+          "ms": 0.22679,
+          "iterations": 20
+        },
+        {
+          "name": "qk_prep:decomposed:b=16:t=1024:h=10:kv=5:d=128",
+          "shape": "B=16 T=1024 H=10 KV=5 D=128",
+          "ms": 0.350141,
+          "iterations": 20
+        },
+        {
+          "name": "qk_prep:seam:b=16:t=1024:h=10:kv=5:d=128",
+          "shape": "B=16 T=1024 H=10 KV=5 D=128",
+          "ms": 0.0813536,
+          "iterations": 20
+        },
+        {
+          "name": "qk_prep:fused:b=16:t=1024:h=10:kv=5:d=128",
+          "shape": "B=16 T=1024 H=10 KV=5 D=128",
+          "ms": 0.33048,
+          "iterations": 20
+        }
+      ],
+      "origin": "docs/baselines.json",
+      "flush_bytes": 104857600,
+      "flush_ms": 0.035204
     }
   }
 }

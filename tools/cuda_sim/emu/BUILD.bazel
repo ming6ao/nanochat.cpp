@@ -40,7 +40,6 @@ cc_library(
         # the bf16 tile. The tile itself is a device source, so it is not here:
         # the host compiler has no `wmma` primitive, and the emulated bf16
         # windowed forward takes the cuBLAS path through the stand-in.
-        "//backends/cuda/kernels:attention_bf16.h",
         "//backends/cuda/kernels:attention_dispatch.h",
         # `attention.cu` includes the flash tile's declarations, and the sandbox
         # shows this action only the inputs named here.
@@ -178,14 +177,12 @@ cc_library(
         ":cuda_headers",
         # The scheduler and the runtime the launched kernel body runs on.
         ":emu_runtime",
-        # `attention.cu` asks the Hopper tile, the bf16 tile, and the flash
-        # family whether they cover the shape and then launches one. The
-        # emulator maps the tiled copy and the warpgroup product for addressing
-        # and not for a rate, so it links all three stand-ins, which answer false
-        # and launch nothing (docs/simulator.md section 9.2). They are compiled
-        # at the workspace precision, which is what this library compiles at
-        # too.
-        "//backends/cuda/kernels:attention_bf16_absent",
+        # `attention.cu` asks the Hopper tile and the flash family's backward
+        # whether they cover the shape and then launches one. The emulator maps
+        # the tiled copy and the warpgroup product for addressing and not for a
+        # rate, so it links both stand-ins, which answer false and launch
+        # nothing (docs/simulator.md section 9.2). They are compiled at the
+        # workspace precision, which is what this library compiles at too.
         "//backends/cuda/kernels:attention_flash_absent",
         "//backends/cuda/kernels:attention_hopper_absent",
         "//include/nanochat:nanochat",

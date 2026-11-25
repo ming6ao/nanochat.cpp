@@ -32,7 +32,7 @@ Use one of these three forms, and no other:
 |---|---|---|
 | `select()` on `srcs` or `deps` | A whole source that only some precisions need | `backends/cuda/gemm/BUILD.bazel` |
 | `if constexpr (kComputeIsBf16)` | A branch in a source that compiles in every precision | `TryGemmTile` in `backends/cuda/gemm.cu` |
-| `#if` on a compiler fact | `__CUDACC__`, `__CUDA_ARCH__`, or an include guard | `backends/cuda/kernels/attention_bf16.cu` |
+| `#if` on a compiler fact | `__CUDACC__`, `__CUDA_ARCH__`, or an include guard | `backends/cuda/kernels/attention_flash.cu` |
 
 A precision set is not a boolean. Each package names the precisions its family
 serves in its own `BUILD.bazel`, so a fourth precision changes the packages that

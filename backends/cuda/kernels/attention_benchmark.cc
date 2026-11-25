@@ -54,12 +54,12 @@ using nanochat::dev::ToStorage;
 using nanochat::kernels::AttentionArm;
 using nanochat::kernels::NamedAttentionArm;
 using nanochat::kernels::SelectAttentionArm;
-using nanochat::kernels::UseFusedAttentionFlash;
+using nanochat::kernels::UseFusedAttentionBackward;
 using nanochat::kernels::UseHopperAttention;
 
 constexpr char kUsage[] =
     "usage: attention_benchmark [--shapes production|ladder|all] "
-    "[--paths tile|cublas|family|all] [--twin]";
+    "[--paths tile|cublas|all] [--twin]";
 
 // The tile's source is selected on the build's precision, so a build that names
 // none of the two can reach neither the tile nor this report of it.
@@ -163,13 +163,11 @@ struct Operands {
   }
 };
 
-// The paths a run names. `family` is a measurement arm: a shipped run's forward
-// is the tile and the fallback, and the family's forward is reachable only when
-// a run asks for it.
+// The paths a run names: the tile, and the batched decomposition that is the
+// baseline and the fallback.
 struct Paths {
   bool tile = true;
   bool cublas = true;
-  bool family = false;
 };
 
 // Reads a comma list of path names. Returns false on a name this benchmark does
@@ -178,7 +176,6 @@ bool ParsePaths(const std::string& value, Paths* paths) {
   Paths named;
   named.tile = false;
   named.cublas = false;
-  named.family = false;
   std::string current;
   const auto take = [&]() {
     if (current.empty()) return true;
@@ -186,12 +183,9 @@ bool ParsePaths(const std::string& value, Paths* paths) {
       named.tile = true;
     } else if (current == "cublas") {
       named.cublas = true;
-    } else if (current == "family") {
-      named.family = true;
     } else if (current == "all") {
       named.tile = true;
       named.cublas = true;
-      named.family = true;
     } else {
       return false;
     }
@@ -272,7 +266,7 @@ void MeasureBackward(BenchReport* report, Harness* harness,
                      const AttentionParams& p, const Operands& operands,
                      const char* label, bool twin) {
   SelectAttentionArm(AttentionArm::kAuto);
-  if (!UseFusedAttentionFlash(p)) {
+  if (!UseFusedAttentionBackward(p)) {
     std::fprintf(stderr,
                  "attention_benchmark: the family does not cover %s, so the "
                  "backward row is absent\n",
@@ -326,8 +320,6 @@ void BenchShape(BenchReport* report, Harness* harness, Rng* rng,
     MeasureForward(report, harness, p, operands, label, AttentionArm::kTile);
   if (paths.cublas)
     MeasureForward(report, harness, p, operands, label, AttentionArm::kCublas);
-  if (paths.family)
-    MeasureForward(report, harness, p, operands, label, AttentionArm::kFamily);
   if (backward) MeasureBackward(report, harness, p, operands, label, twin);
 }
 
@@ -490,7 +482,7 @@ int main(int argc, char** argv) {
     }
   }
 
-  if (paths.tile || paths.family) {
+  if (paths.tile) {
     // A build or a card that takes no tile states no tile row, and the run says
     // so before it measures anything.
     const AttentionParams base = BaseShape();
@@ -530,7 +522,6 @@ int main(int argc, char** argv) {
   };
   add(paths.tile, "tile");
   add(paths.cublas, "cublas");
-  add(paths.family, "family");
   report.SetExtraText("paths", named);
   report.Print(options);
   return 0;

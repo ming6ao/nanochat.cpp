@@ -327,8 +327,17 @@ tools/nanochat bench -- bazel-bin/src/nanochat_cli eval_bench --batch 16 --seq 1
 Keep a committed baseline of the `nanochat.bench.v3` output for the production
 shape. Then a regression is visible without a new measurement. Update the
 baseline only with the revision and the configuration that produced it. The
-merge-gate benchmark is one `tools/nanochat profile --json` run at a wave
-boundary.
+merge-gate benchmark is one `tools/nanochat bench attention_bench --json` run at
+a wave boundary.
+
+Every named benchmark has an entry. The attention one is `attention_tile`, which
+states the tile beside the cuBLAS baseline, and `attention_ladder` states the
+floor diagnostics. `muon_stage_and_sync` states both parts of the optimizer step
+in one document. `gemm_wgmma_production` and `gemm_wgmma_measurement` state the
+hand body against cuBLAS. `pointwise_bf16`, `rms_norm_bf16`, `grad_norm_bf16`,
+and `qk_prep_bf16` state the four families below the ridge point and the fusion
+boundary. Each names the command that produced it, so a reader runs it again
+instead of trusting a number.
 
 ---
 

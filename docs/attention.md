@@ -1,28 +1,29 @@
 # Attention
 
-Attention has four forward paths and two backward paths. The flash family is
-fused, keeps the online-softmax state in registers, skips every key tile that no
-query row in the block can see, and reads either query layout. Two earlier fused
-tiles remain. The last path is the batched cuBLAS decomposition, which covers
-every shape the flash family leaves out and the whole backward of an fp32 build.
+Attention has two forward paths and two backward paths. The forward is the
+Hopper tile of Part 8 where the card and the shape take it. Every other forward
+shape takes the batched cuBLAS decomposition, which is also the baseline every
+measurement of the tile compares against. The backward is the flash family's two
+kernels of Part 7 where the family covers the shape, and the batched
+decomposition otherwise.
 
 | Path | Covers | Engine |
 |---|---|---|
-| flash family | a bf16 or fp8 build, a tensor-core device, head width 64 or 128, a one-sided window | tensor cores |
+| Hopper tile | a compute capability 9.0 card in a bf16 or fp8 build, head width 128, the family's shape rule | warpgroups and the copy engine |
 | fp32 tile | a windowed shape at head width 128, fp32 build | CUDA cores |
-| bf16 tile | the Part 6 shapes, on a tensor-core device whose opt-in shared memory is below 139,264 bytes | tensor cores |
-| cuBLAS | every other shape, a decode step, and every other backward | cuBLAS |
+| cuBLAS | every other forward shape, a decode step, and the whole backward of an fp32 build | cuBLAS |
+| flash backward | a bf16 or fp8 build, a tensor-core device, head width 64 or 128, a one-sided window | tensor cores |
 
-The three predicates live in `backends/cuda/kernels/attention_dispatch.h`, the
-tiles in `backends/cuda/kernels/attention.cu`, `attention_bf16.cu`, and
-`attention_flash.cu`, and the measured rows on a supported card in the
-`attention_flash` and `attention_bf16` entries of
-[baselines.json](baselines.json).
+The predicates live in `backends/cuda/kernels/attention_dispatch.h`. The forward
+tile is `attention_hopper.cu`, and the fp32 tile and the two backward kernels are
+`attention.cu` and `attention_flash.cu`. The measured rows are the
+`attention_tile` entry of [baselines.json](baselines.json).
 
-Part 7 designs the flash family, and its section 7 records the measurement: the
-correctness gate passed and both rate gates missed. The family is therefore
-selected in a bf16 build and the promotion is an open decision. The table above
-states what the tree runs today.
+Parts 6 and 7 designed two further forwards: a bf16 `wmma` tile and the fused
+forward of the flash family. Both left the tree when the tile of Part 8 was
+promoted, because the tile replaces them on every shape either covered. Their
+parts stay as records, and Part 7's backward still ships. The table above states
+what the tree runs today.
 
 The part numbers are historical. Parts 2 to 4 described the Pascal study, the
 fp32 tile, the windowed-forward promotion, and the promotion's results. This
@@ -120,6 +121,12 @@ scale, because the exponential changes the range.
 7. Every new tile has a gate with a measured number.
 
 ## Part 6. The bf16 tensor-core tile
+
+**This part is a record.** The tile left the tree when the tile of Part 8 was
+promoted. That tile replaces it on every shape it covered, and a shape the tile
+refuses is cheaper batched. The code, its target, and its device case are gone.
+The reasoning and the measurements stay, because Part 7 and Part 8 both argue
+against them.
 
 The bf16 tile runs the windowed forward on a card with
 tensor cores, and the dense cuBLAS forward keeps every other shape.
@@ -294,7 +301,7 @@ a device with tensor cores, the window, and head width 128. Both keep
 host-only, so `attention_test.cc` includes it and checks the same conditions
 without a card.
 
-`AttentionForward` selects the fp32 tile, then the bf16 tile, then cuBLAS. The
+`AttentionForward` selects the tile of Part 8, then the fp32 tile, then cuBLAS. The
 seam keeps its two entries, and `include/nanochat/kernels.h` stays byte for
 byte.
 
@@ -346,6 +353,11 @@ same banded cuBLAS loop, so the only difference is the query transpose that the
 head-major twin does not pay, and the dense twin is marginally faster.
 
 ## Part 7. The flash kernel
+
+**The forward of this part is a record; the backward ships.** The family's
+forward left the tree with the Hopper tile's promotion, for the same reason as
+Part 6's tile. The two backward kernels stay, because the tile of Part 8 is
+forward only, and `FusedAttentionFlashCovers` now gates them and nothing else.
 
 Part 6 fuses the windowed forward. The tree still spends at least 52
 milliseconds of attention in one step of the production shape. Two causes
@@ -991,13 +1003,18 @@ runs, with the command that produced each one.
 
 `kPromoted` in the tile's source is what that comparison sets. A shipped run
 therefore takes the tile on a card of compute capability 9.0, and
-`NANOCHAT_ATTENTION_LIB=family` is how a run refuses it. The GEMM arm follows the
-same rule with `NANOCHAT_GEMM_LIB`. The tile answers for 9.0 alone, because its
-target compiles `sm_90a` and no other architecture, so a card of another
-generation keeps the family. The absolute gate of the phase, 200 TFLOP/s on the
-forward row, is unmet by both paths. Section 9.9 states why the absolute figure is
-the wrong question at this shape: a block of two key tiles states a floor and not
-a rate.
+`NANOCHAT_ATTENTION_LIB=cublas` is how a measurement refuses it and states the
+baseline instead. The GEMM arm follows the same rule with `NANOCHAT_GEMM_LIB`.
+The tile answers for 9.0 alone, because its target compiles `sm_90a` and no other
+architecture, so a card of another generation takes the batched decomposition.
+The absolute gate of the phase, 200 TFLOP/s on the forward row, is unmet by both
+paths. Section 9.9 states why the absolute figure is the wrong question at this
+shape: a block of two key tiles states a floor and not a rate.
+
+The family forward and the bf16 tile of Parts 6 and 7 left the tree at this point.
+The rows below are the measurement that removed them, and the current report
+states the tile beside the cuBLAS baseline in one document
+(`attention_bench --paths tile,cublas`).
 
 **The H1 result.** `//dev/kernels:wgmma_bench --rows h1` measured these rows on
 the H100 leg, over a 128-key tile of 32 KiB against a resident query tile, with
@@ -1560,10 +1577,10 @@ The path that has landed carries three conditions of its own.
 `FusedAttentionHopperCovers` is the family's shape rule with
 `head_dim == 128`, which is the tile's key width; `UseHopperAttention` adds the
 device answers, which are compute capability 9.0 and a shared window of 224 KiB;
-and `NANOCHAT_ATTENTION_LIB` names an arm for a measurement, with `family`
-taking every shape back to the family. The tile needs no cluster, because a key
-tile of one block is no operand of a second block's, so the cluster question of
-this section stays with decisions H5 and H4.
+and `NANOCHAT_ATTENTION_LIB` names an arm for a measurement, with `cublas`
+stating the baseline at a shape the tile would take. The tile needs no cluster,
+because a key tile of one block is no operand of a second block's, so the cluster
+question of this section stays with decisions H5 and H4.
 
 The two backward predicates stay one: a shape that the forward takes, the
 backward takes. That is why section 8 keeps the statistics layout unchanged.

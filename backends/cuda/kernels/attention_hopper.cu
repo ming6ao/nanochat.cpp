@@ -789,7 +789,6 @@ AttentionArm ArmFromEnv() {
     const char* setting = std::getenv("NANOCHAT_ATTENTION_LIB");
     if (setting == nullptr) return AttentionArm::kAuto;
     if (std::strcmp(setting, "hopper") == 0) return AttentionArm::kTile;
-    if (std::strcmp(setting, "family") == 0) return AttentionArm::kFamily;
     if (std::strcmp(setting, "cublas") == 0) return AttentionArm::kCublas;
     return AttentionArm::kAuto;
   }();

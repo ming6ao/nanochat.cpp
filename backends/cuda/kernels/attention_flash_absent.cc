@@ -16,11 +16,7 @@
 namespace nanochat {
 namespace kernels {
 
-bool UseFusedAttentionFlash(const AttentionParams&) { return false; }
-
-void LaunchFlashAttention(const AttentionParams&, const ComputeType*,
-                          const ComputeType*, const ComputeType*, ComputeType*,
-                          float*) {}
+bool UseFusedAttentionBackward(const AttentionParams&) { return false; }
 
 void LaunchFlashAttentionBackward(const AttentionParams&, const ComputeType*,
                                   const ComputeType*, const ComputeType*,
