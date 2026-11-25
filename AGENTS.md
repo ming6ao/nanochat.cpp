@@ -25,8 +25,8 @@ profiling must happen on native Linux.
 ## 1. Ownership map: one directory, one owner
 
 Each agent owns a directory and everything under it. **No two agents edit the
-same file.** Ownership is the conflict-avoidance mechanism; reviews and merges
-happen through the integrator.
+same file.** Ownership is the conflict-avoidance mechanism; reviews happen
+through the integrator.
 
 | Workstream | Owns | Depends on |
 |---|---|---|
@@ -86,16 +86,20 @@ of [docs/model-and-device-bringup.md](docs/model-and-device-bringup.md).
 
 ---
 
-## 2. Branch and worktree model
+## 2. Commits, worktrees, and one writer per tree
 
-- Each agent works in its **own git worktree and branch**: `agent/<workstream>`.
-  No agent commits to `main`.
-- `main` is integrated by the architect only, from the merge queue.
-- Rebase on `main` before requesting a merge; the integrator resolves the rest.
+- **An agent commits to `main`.** There is no `agent/<workstream>` branch and no
+  merge queue. The change lands on `main` when its author commits it.
+- **A commit on `main` is not a grant.** Section 1 still states the owner of
+  every directory, and the frozen headers below it are still the architect's.
+- **A separate worktree is a tool for isolation, and it is optional.** Use one
+  when a change needs a scratch tree of its own:
 
 ```bash
-git worktree add ../nanochat.cpp.<ws> -b agent/<ws>
+git worktree add ../nanochat.cpp.<ws>
 ```
+
+- **One writer per tree.** Two agents never edit one tree at the same time.
 
 ---
 
@@ -230,9 +234,9 @@ cc_test(
 - **Sandbox everything that runs longer than a few seconds.** Training, eval,
   GPU tests, and benchmarks go through `tools/nanochat`; the aggregate
   `nanochat.slice` is the only thing preventing cross-agent out-of-memory.
-- **Builds are bounded and serialized.** Each worktree starts its own Bazel
-  server; `.bazelrc` caps its heap and idle lifetime and `tools/nanochat` holds
-  one build lock, so concurrent worktrees queue instead of multiplying the
+- **Builds are bounded and serialized.** A separate worktree starts its own
+  Bazel server; `.bazelrc` caps its heap and idle lifetime and `tools/nanochat`
+  holds one build lock, so concurrent worktrees queue instead of multiplying the
   budget. Run `tools/nanochat shutdown` when a worktree is finished, then
   `tools/nanochat prune --worktree <root> --apply`: the output base outlives the
   worktree and piles up (see [docs/sandbox.md](docs/sandbox.md)).
@@ -255,7 +259,7 @@ cc_test(
 
 ### 5.5 Merge-gate GPU budget
 
-The integrator runs, per merge:
+The integrator runs, for each change that lands on `main`:
 
 - `tools/nanochat lint` (the Google C++ Style gate).
 - `bazel test //... --test_tag_filters=-gpu` (all CPU tests, under `t0-cpu`).
