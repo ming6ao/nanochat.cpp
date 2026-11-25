@@ -29,7 +29,7 @@
 #include <cstdlib>
 #include <string>
 
-#include "backends/cuda/kernels/pointwise_class.h"
+#include "backends/cuda/kernels/pointwise_class.h"  // IWYU pragma: keep
 #include "backends/cuda/kernels/testing/bench_protocol.h"
 #include "nanochat/bench.h"
 #include "nanochat/kernels.h"

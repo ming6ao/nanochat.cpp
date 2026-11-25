@@ -17,7 +17,7 @@
 #include <cstdio>
 #include <string>
 
-#include "backends/cuda/kernels/pointwise_class.h"
+#include "backends/cuda/kernels/pointwise_class.h"  // IWYU pragma: keep
 #include "nanochat/kernels.h"
 #include "nanochat/tensor.h"
 
