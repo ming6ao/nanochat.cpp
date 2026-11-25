@@ -1,3 +1,143 @@
+# Kernels: the seam, its tiers, and the hand-written bodies
+
+This document states the kernel seam a backend answers, the four tiers its
+entries fall into, and the two hand-written bodies that ship on the card: the
+warpgroup GEMM and the two row-kernel designs.
+
+The seam is `include/nanochat/kernels.h`. It is frozen and architect-owned, and
+every backend implements it whole.
+
+## The seam and its four tiers
+
+The tier of an entry says who supplies the work.
+
+| Tier | Content | Supplied by |
+|---|---|---|
+| Primitive | the sixteen entries named below | the backend |
+| Stateful | `AdamWUpdate`, `MuonUpdate` | the backend, for training, declared by a bit |
+| Composition | `RmsNorm`, `QkPrep`, `Classifier`, the value gate, `GradNorm`, `ScalarDot` | `src/ops.cc`, once, for every backend |
+| Fused override | a single-kernel replacement for one composition | a backend, optional, behind a capability bit |
+
+The tiers are separate because the owners differ. The composition tier is
+`src/ops.cc`, and the Workflow workstream owns it. The stateful tier is
+`src/optim.cc`, and the Optimizer workstream owns it. A fused override belongs
+to the backend that writes it.
+
+The optimizers are not compositions. `AdamWUpdate` carries per-parameter-group
+moment state, and `MuonUpdate` runs a batched GEMM and the Newton-Schulz
+iterations.
+
+### The primitive tier
+
+Six utilities: `Alloc`, `Free`, `Memcpy`, `Memset`, `Synchronize`, and
+`GetCaps`. Ten arithmetic entries: `Gemm` and `GemmWgrad`; `RowReduce` and
+`SpanReduce`; `PointwiseForward` and `PointwiseBackward`; `EmbeddingForward`
+and `EmbeddingBackward`; `AttentionForward` and `AttentionBackward`.
+
+The tier boundary is what a backend supplies, not what it computes by hand. A
+primitive that delegates to a library is still a primitive: `Gemm` calls cuBLAS
+on CUDA and a reference loop on the CPU.
+
+`Attention` stays primitive. Its iteration space is T x T, and no composition of
+the other primitives reproduces its tiling without materializing a T x T tensor.
+The required variant is causal, group-query, full context, and sliding window,
+at one tile size. The only model in the tree uses the sliding window, so a
+full-context-only attention cannot run it.
+
+The two reductions are separate entries on purpose. A per-segment reduce is a
+coalesced scan inside one work group. A ragged reduce to one scalar is a
+device-wide reduction over a list the device reads itself. They are different
+algorithms with different correctness risks, and a device may run them on
+different units.
+
+### The published partition
+
+Every entry of the seam, with its tier. This table is the copy a backend owner
+implements.
+
+| Entry point | Tier | Note |
+|---|---|---|
+| `Alloc`, `Free`, `Memcpy`, `Memset`, `Synchronize`, `GetCaps` | primitive | the six utilities |
+| `Gemm` | primitive | cuBLAS on CUDA, a reference loop on the CPU |
+| `GemmWgrad` | primitive | accumulates into fp32 parameter gradients |
+| `RowReduce` | primitive | per-segment scalars, with a combine op and an offset |
+| `SpanReduce` | primitive | a ragged list in device memory to one scalar |
+| `AttentionForward`, `AttentionBackward` | primitive | causal, group-query, full and sliding window |
+| `PointwiseForward`, `PointwiseBackward` | primitive | one closed op-code table, grown additively |
+| `EmbeddingForward` | primitive | the gather |
+| `EmbeddingBackward` | primitive | the scatter-add |
+| `QuantizeFp8`, `GemmScaledFp8` | primitive | optional, behind the `fp8_storage` and `fp8_gemm` bits |
+| `AdamWUpdate`, `MuonUpdate` | stateful | required for training |
+| `RmsNormForward`, `RmsNormBackward` | composition, plus fused override | sum of squares through a row reduction, then pointwise |
+| `QkPrepForward`, `QkPrepBackward` | composition, plus fused override | a row reduction on `head_dim`, the rotation, the scale |
+| `ClassifierForward`, `ClassifierBackward` | composition, plus fused override | softcap and cross-entropy through pointwise and a row reduction with a vocabulary offset |
+| `ValueGateForward`, `ValueGateBackward` | composition, plus fused override | a small gate network over pointwise |
+| `GradNorm` | composition | `SpanReduce` across several spans |
+| `ScalarDot` | composition | `SpanReduce` with a second operand |
+
+A composition supplies its own backward as one unit, because
+[model.md](model.md#no-autograd-engine), so a fused backward is derived and
+tested as one unit.
+
+### The fallback chain
+
+For each composition the planner resolves one implementation:
+
+```text
+if the backend declares the fused override bit and the shapes match:
+    use the override
+else:
+    use the composition
+```
+
+Three conditions keep the chain honest.
+
+1. **The composition defines the semantics.** A fused override is an
+   optimization, and both paths satisfy the same fixture within the record
+   classes of [testing.md](testing.md#oracle-fixtures).
+2. **`src/ops.cc` is the composition tier.** Every function there is
+   expressible over primitives alone, and each fused family lives in the
+   backend as an override.
+3. **The resolution happens once.** The planner records the choice, and a launch
+   reads the plan.
+
+The consequence for the CPU backend is deliberate. It is primitives plus
+compositions, and its fused families are unreachable: its `caps.json` declares
+no `override_*` bit, so the planner resolves every composition to the
+composition path. The fused symbols that remain in `backends/cpu/kernels.cc` go
+once `src/` calls the composition instead. The fixtures prove that the values
+stay inside the committed tolerance.
+
+### When a composition cannot express its backward
+
+A composition becomes the definition of a fused family only if its backward is
+writable over primitives. Today a backward saves state inside the kernel:
+`QkPrepBackward` recovers the norm statistics from the saved forward `q` and
+`k`, and `ClassifierBackward` reads the saved logits. A composition makes the
+same decision at the composition level.
+
+When a composition's backward needs an operation the primitive set lacks, add
+the missing primitive. Do not keep a fused family. A new primitive serves every
+future composition, and a fused family serves one composition and must be
+reimplemented on every backend.
+
+Two conditions bound the rule. A composition declares its saved slots, which
+are static and named in [model.md](model.md), so a fused override and a
+composition share a workspace. `Attention` is the exception, and it is already
+primitive: a backward that needs a T x T intermediate is not a composition.
+
+Before a fused override is removed, its composition backward matches the fused
+backward's trace at the `T1 GPU correctness` shapes, within tolerance.
+
+### The seam version
+
+The seam version lives in the `include/nanochat/kernels.h` header comment rather
+than in one symbol, because a backend implements the header as one contract. It
+rises once per change set, under the evolution rules of
+[model-bringup.md](model-bringup.md#12-evolution-rules), and a
+bring-up pins the number it implements. An addition is free, a removal needs one
+deprecation release, and a meaning change needs a new name.
+
 ## Part 3. The GEMM: the warpgroup body and cuBLAS
 
 The tree asks one device path for a GEMM call and keeps cuBLAS for every call it
@@ -259,7 +399,7 @@ are 1.96 ms of it, and all three are launch cost.
 are three sites in `src/ops.cc` and one in `src/hw_gate.cc`. The vendor fp8 arm
 held the tier's only device instantiation, and it left the tree with the rest of
 the vendor mainloop. The tier is therefore refused on the host and withdrawn in
-[../spec/versions.md](../spec/versions.md).
+../spec/versions.md.
 Unparking one fp8 forward instantiation stays possible, and it is two more
 kernels and a 92-second target, which is the cost this plan exists to avoid.
 
@@ -267,7 +407,7 @@ kernels and a 92-second target, which is the cost this plan exists to avoid.
 host check refuses every other device. The T4 leaves the supported list, which
 withdraws the fp32 tile and its two card gates. No tree claims a device it
 cannot serve. A withdrawal is a version change, so it belongs to
-[../spec/versions.md](../spec/versions.md) and to the device declaration in
+../spec/versions.md and to the device declaration in
 `backends/cuda/caps.json`. An architecture above `sm_90a` needs its own target
 and its own matrix instruction, so each one is a separate bring-up and this plan
 covers none of them.
@@ -452,10 +592,10 @@ next session starts where this one stopped.
    runs on the body, or the launcher stops with its shape and its condition.
 4. **The fp8 tier is withdrawn.** `GemmScaledFp8` stops unless a run names an
    arm, `M` and the two card jobs state theirs, and
-   [../spec/versions.md](../spec/versions.md) records the withdrawal. The
+   ../spec/versions.md records the withdrawal. The
    storage format and the quantizer stay: only the tier's route is gone.
 5. **The T4 still owes its withdrawal.** That change is a version of its own:
-   `backends/cuda/caps.json` and [../spec/versions.md](../spec/versions.md)
+   `backends/cuda/caps.json` and ../spec/versions.md
    state it, and the T4 leg of `tools/modal/app.py` and the roofline rows of
    [performance-model.md](performance-model.md) move with it in one change.
 6. **The library edge stays while the class has an outside.** `bazel query
@@ -478,7 +618,7 @@ Two rows still owe their change.
 
 | File | Change | Owner |
 |---|---|---|
-| `backends/cuda/caps.json`, [../spec/versions.md](../spec/versions.md) | The T4 leaves the device list, and the fp32 and fp8 tiers retire with their devices and arms | Runtime, architect |
+| `backends/cuda/caps.json`, ../spec/versions.md | The T4 leaves the device list, and the fp32 and fp8 tiers retire with their devices and arms | Runtime, architect |
 | `tools/modal/app.py` | The two fp32 card jobs retire with the device | Python surface |
 
 The Muon product and the fp8 refusal were prerequisites and not conveniences. A
@@ -1044,7 +1184,7 @@ read gradients where it expects logits.
 
 ## See also
 
-- [model.md](model.md) — the graphs the seam serves, and the optimizer step.
+- model.md — the graphs the seam serves, and the optimizer step.
 - [build.md](build.md) — the layers and the dependency invariants.
 - [performance.md](performance.md) — the measurement protocol and the loop.
 - [precision.md](precision.md) — the fp8 tier.

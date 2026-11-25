@@ -1,24 +1,11 @@
-# Host portability: toolchain, sandbox, and devices
+# Hosts: the toolchain, the resources, and the run books
 
-`nanochat.cpp` runs on more than one host. The development host is a WSL2
-machine. The second host is a Kaggle notebook with two T4 cards. The target node
-is eight H100 cards on Modal or on native Linux. Section 8 gives the Kaggle
-procedure, section 9 the pipeline chain on three hosts, and Part 1 the H100 run
-book.
+This tree runs on a workstation, a notebook, and an H100 node. This document
+states the toolchain each one needs, the resources each one gives, and one run
+book per host.
 
-The one rule: the compute code holds no host concern. Each host chooses its
-compiler, its sandbox, and its devices in a host file, and a binary that runs
-outside the entry point fails loudly.
-
-| Host | Host file | Arch | Precision | Sandbox |
-|---|---|---|---|---|
-| WSL2 workstation | `.bazelrc.wsl` | none | fp32 | systemd cgroups |
-| Kaggle T4 | notebook setup | sm_75 | fp32 | none |
-| H100 node | `.bazelrc.local` | sm_90 | bf16 or fp8 | systemd cgroups |
-
-The workstation card is below `sm_75`, so the tree no longer supports it. The
-host still builds and runs the CPU backend and the emulation engine. A device
-gate needs a Turing card or newer, on this host or on another one.
+The limits a process runs under are [sandbox.md](sandbox.md)'s subject. The
+device a job runs on is [gpu-scheduling.md](gpu-scheduling.md)'s.
 
 ## 1. Goals
 
@@ -93,103 +80,15 @@ The Kaggle host file sets the arch to sm_75 and the resource budget. It does
 not set the backend. The backend stays per-command, so the CPU test loop keeps
 the CPU backend and fp32.
 
-## 4. Optional sandbox
+## 4. The sandbox on a host without cgroups
 
-### 4.1 Principle
+A host without cgroup v2, such as a Kaggle Notebook, sets
+`NANOCHAT_SANDBOX_BACKEND=none`. The entry point then runs the command directly
+and keeps the guard. The selection, the behaviour of `none`, the verifier, and the
+forwarding of the choice to a test action are in [sandbox.md](sandbox.md). The
+GPU is [gpu-scheduling.md](gpu-scheduling.md)'s subject.
 
-The sandbox is an execution concern. It never appears in `kernels.h`,
-`tensor.h`, `config.h`, or `model.h`. A host without cgroup v2 must still
-build, test, and train.
-
-### 4.2 Backend selection
-
-`NANOCHAT_SANDBOX_BACKEND` selects the sandbox backend:
-
-| Value | Behavior |
-|---|---|
-| `systemd` | Use `systemd-run --user --scope` and cgroup v2 |
-| `none` | Do not sandbox. Run the command directly |
-| `auto` | Probe `systemd-run`. Use it when the probe succeeds |
-
-The entry point chooses in this order:
-
-1. Use `NANOCHAT_SANDBOX_BACKEND` when the environment sets it.
-2. Otherwise use `auto`.
-3. In `auto`, run `systemd-run --user --scope true`.
-4. Use `systemd` when the probe succeeds.
-5. Otherwise use `none`.
-
-### 4.3 The `none` backend
-
-The `none` backend does this:
-
-- Set `NANOCHAT_SANDBOX=off`.
-- Do not start a scope.
-- Do not apply `taskset`.
-- Do not install the aggregate slice.
-- Log one line to `/tmp/nanochat-sandbox.log`.
-- Exec the command.
-
-The `none` backend keeps the entry-point guarantee. A binary that runs outside
-`tools/nanochat` still fails, because the sentinel is absent.
-
-### 4.4 The entry-point sentinel
-
-`SandboxProfile()` returns the profile name. The value `off` is a valid profile
-for the guard. The guard checks for a marker. The marker means "started by the
-entry point". It does not mean "the host applied a cgroup".
-
-This is a small behavior change. A reader must not treat `off` as an error.
-
-### 4.5 The verify step
-
-the verifier reads the limits back from the process cgroup. The `none` backend
-skips this step. A host without cgroups cannot verify them. On Kaggle the
-container is the boundary.
-
-### 4.6 Forward the selection to test actions
-
-Bazel gives a test action a small environment. Add the following lines to
-`.bazelrc` so a test sees the same selection as the caller:
-
-```
-test --test_env=NANOCHAT_SANDBOX_BACKEND
-test --test_env=NANOCHAT_GPU_DEVICES
-test --test_env=LD_LIBRARY_PATH
-```
-
-The last line forwards the CUDA driver directory. Bazel vendors the toolkit's
-`libcudart`/`libcublas` into the runfiles but not the driver's `libcuda.so.1`,
-which lives under the driver mount (for example `/usr/local/nvidia/lib64`).
-Bazel puts the runfiles on the test's `LD_LIBRARY_PATH`. Without the client
-value, `libcuda` is unresolvable and `cudaMalloc` fails with
-`CUDA_ERROR_INSUFFICIENT_DRIVER`.
-
-A test action does not inherit the worker's shell, so `CUDA_VISIBLE_DEVICES`
-never reaches it on its own. The worker exports `NANOCHAT_GPU_DEVICES` for the
-job, and the test wrapper (`python/nanochat_cpp/sandbox.py`) sets `CUDA_VISIBLE_DEVICES` from
-it. Without that step a GPU job runs on the default device even when the worker
-owned a different one.
-
-## 5. GPU queue and device selection
-
-The GPU job queue serializes the heavy GPU jobs
-([sandbox.md](sandbox.md)). The worker owns the devices and the
-`nvidia-smi` gate. The client does not name a device.
-
-- The worker reads the pool from `nvidia-smi`, or from `NANOCHAT_GPU_DEVICES`
-  when it is set.
-- At claim, the worker assigns the pool to the job and exports
-  `NANOCHAT_GPU_DEVICES`.
-- The test wrapper turns that value into `CUDA_VISIBLE_DEVICES` for the job
-  (section 4.6).
-- Stage 1 runs one job at a time and assigns the whole pool. A later stage can
-  run one job per free device subset.
-
-The `none` backend does not enforce the aggregate RAM and CPU budget. The host
-quota is the only ceiling. Do not start two heavy jobs on one card.
-
-## 6. Build resources
+## 5. Build resources
 
 The tracked `.bazelrc` sizes the Bazel server for the 12 vCPU workstation. A
 host with fewer cores must lower `--jobs` and `--local_resources`.
@@ -202,7 +101,7 @@ host with fewer cores must lower `--jobs` and `--local_resources`.
 
 Put the host values in `.bazelrc.local`.
 
-## 8. Kaggle Notebooks
+## 6. Kaggle
 
 Design and procedure for `nanochat.cpp` and `pi` on a Kaggle Notebook. Sections
 1 to 7 define the toolchain, the optional sandbox, and the device selection.
@@ -210,7 +109,7 @@ Design and procedure for `nanochat.cpp` and `pi` on a Kaggle Notebook. Sections
 `tools/kaggle/bootstrap.sh` prepares the host and
 `tools/kaggle/github-setup.sh` prepares the clone.
 
-### 1. Host description
+### 6.1 Host description
 
 | Property | Value |
 |---|---|
@@ -225,9 +124,9 @@ Design and procedure for `nanochat.cpp` and `pi` on a Kaggle Notebook. Sections
 | Session | the notebook session limit |
 
 The notebook uses one container. The container has no systemd and no cgroup v2
-user manager. The resource sandbox in [sandbox.md](sandbox.md) cannot run here.
+user manager. The resource sandbox in sandbox.md cannot run here.
 
-### 2. Sandbox decision
+### 6.2 Sandbox decision
 
 Do not use the sandbox on Kaggle. Set `NANOCHAT_SANDBOX_BACKEND=none`. The
 container is the resource boundary, and the notebook quota is the ceiling.
@@ -243,7 +142,7 @@ slice. `tools/nanochat session start` refuses with a message, and a build skips
 the session routing instead of failing the read-back. The container quota is
 the build's only ceiling.
 
-### 3. Setup
+### 6.3 Setup
 
 The bootstrap script `tools/kaggle/bootstrap.sh` prepares one session. It does
 this:
@@ -292,7 +191,7 @@ effect on the next run, so you do not import the notebook again.
 Set the notebook to GPU T4 x2 and Internet on. The committed notebook metadata
 requests both. Confirm them in the notebook settings.
 
-### 4. Build and test
+### 6.4 Build and test
 
 Run every command through `tools/nanochat`, as on the workstation.
 
@@ -315,7 +214,7 @@ The first session must prove the toolchain. Do this in order:
 The entry point gains a `--config NAME` option for `build` and `test`. It
 forwards the named config to Bazel.
 
-### 5. Data and persistence
+### 6.5 Data and persistence
 
 The repository lives under `/kaggle/working/nanochat.cpp`. The directory is
 writable. It does not persist between sessions unless the notebook saves it.
@@ -326,7 +225,7 @@ writable. It does not persist between sessions unless the notebook saves it.
 - Commit the notebook to save the output. The session stops when the time
   limit expires, and the running processes stop with it.
 
-### 6. Running pi
+### 6.6 Running pi
 
 `pi` needs Node.js 22.19 or newer. The bootstrap installs it. Then run pi in
 the repository directory.
@@ -344,7 +243,7 @@ Example print-mode call:
 pi --print "Run tools/nanochat doctor and summarize the device state."
 ```
 
-### 7. Clone, commit, and merge pull requests
+### 6.7 Clone, commit, and merge pull requests
 
 #### 7.1 Credentials
 
@@ -471,13 +370,13 @@ A Kaggle session ends at the time limit. The container and its processes stop.
 - Do not print the environment. The token enters the model context.
 - Rotate the token after a shared session.
 
-### 8. Two T4 cards
+### 6.8 Two T4 cards
 
 The model is single-device. One job uses one card. Two cards give two options.
 
 Option A: two independent jobs. Run one job on device 0 and one on device 1.
 The queue runs one job at a time, so this option needs stage Q6 of
-[sandbox.md](sandbox.md): one job per free device subset.
+gpu-scheduling.md: one job per free device subset.
 
 Option B: data-parallel training. One process owns each card. The processes
 all-reduce their gradients with the native ring, then each process steps its
@@ -485,7 +384,7 @@ optimizer.
 The design is in [python.md](python.md) section 10. Start it only after
 the single-card path is fast.
 
-### 9. Limits and risks
+### 6.9 Limits and risks
 
 | Risk | Effect | Response |
 |---|---|---|
@@ -498,7 +397,7 @@ the single-card path is fast.
 | `rules_cuda` autodetect | The toolkit path is not found | Set `CUDA_HOME` |
 | No CUDA toolkit | The CUDA build cannot compile | Use the emulation tier: `tools/nanochat test --profile h100` needs no toolkit |
 
-### 10. Definition of done
+### 6.10 Definition of done
 
 1. `tools/kaggle/bootstrap.sh` prepares a fresh session.
 2. `tools/nanochat build` succeeds with the `none` sandbox.
@@ -509,280 +408,22 @@ the single-card path is fast.
 7. `gh pr create` opens a pull request from the session.
 8. `gh pr merge` merges the pull request on the origin.
 
-## 9. The pipeline chain on three hosts
+## 7. The pipeline chain
 
-One job file runs base training, then SFT, then RL, and each stage reads the
-checkpoint of the stage before it. `docs/post-training.md` Part 1, section 9 gives the
-chain itself; this section gives what each host contributes and what the run
-records about it. The entry is always the tool (design decision D10 of
-`docs/post-training.md`), because every stage subcommand calls
-`RequireSandboxOrDie`, and a notebook's `NANOCHAT_SANDBOX_BACKEND=none`
-satisfies the library only.
+The chain runs on three hosts, and each one contributes what its runtime fixes.
+The stages, the per-host procedure, the gates, and the host block of a run's
+report are in [post-training.md](post-training.md) Part 2, section 6. The setup
+of the Kaggle host is section 6 above, and the H100 node is section 8.
 
-### 9.1 The host block of a run
+## 8. The H100 node run book
 
-`pipeline._host()` fills one block of `deliver/pipeline_report.json` from the
-run, not from the host file: `backend` is `_build.backend()`, `arch` is
-`_build.architecture()`, `precision` is `_build.precision()`, and `revision` is
-`NANOCHAT_SOURCE_REVISION` when it is set, else the short revision
-`git rev-parse HEAD` reports, else the `git_revision` the stages recorded. A
-container that copies the tree without `.git` sets the variable, so a report
-still says which build ran, and the block on two legs is the one field a reader
-compares.
-
-| Leg | `backend` | `arch` | `precision` | Sandbox | Build |
-|---|---|---|---|---|---|
-| Local CPU | `cpu` | empty | `fp32` | `train` scope | Bazel |
-| Local GPU | `cuda` | the card's capability | `fp32` | `t1-gpu` queue job | Bazel |
-| Colab T4 | `cuda` | `sm_75` | `fp32` | `none` | source build |
-| Modal T4 leg | `cuda` | `sm_75` | `fp32` | `none` | container build, cache Volume |
-| Modal H100 leg | `cuda` | `sm_90` | `bf16` | `none` | container build, cache Volume, bf16 |
-| Modal CPU | `cpu` | empty | `fp32` | `none` | container build, CPU config |
-
-The two card legs are `sm_75` because the image compiles for `sm_75` and a free
-Colab session hands out a T4. A local card uses its own architecture through
-`NANOCHAT_CUDA_ARCH`, and `tools/nanochat doctor` reports the name, the driver,
-the memory, the use, and the utilisation but not the capability, so the value
-comes from `nvidia-smi --query-gpu=compute_cap --format=csv,noheader`.
-
-The two Modal legs build in the container and not in the image, because a Modal
-Volume cannot reach an image build
-([build.md](build.md#the-python-distribution)). The image
-holds the toolkit, the tree, and the installed package; `_ensure_build` compiles
-the leg once per container against `NANOCHAT_BAZEL_CACHE` on the
-`nanochat-build-cache` Volume, and `warm_cache` pays the cold build once.
-
-The last row is the verification-only leg of section 9.4. It needs the second
-image, which the tree does not hold today, so it records no gate and no number.
-
-The two Modal rows are one run, not two independent ones: the T4 leg runs first
-at fp32, the H100 leg second at bf16, each in its own image, and the host block
-of each report is what tells a reader which one produced it. Section 9.3 has
-the two functions, the run ids, and the gates that compare the pair.
-
-### 9.2 Colab with a T4: the gate is owed
-
-Row 9 of `docs/post-training.md` names a manual Colab run as its gate, and
-section 6.2 of that plan gives the four cells. This campaign wrote
-`notebooks/colab_pipeline.ipynb` and `notebooks/colab_setup.py` and ran neither
-on Colab, so the gate stays owed until a session runs the four cells. No leg of
-the table below is a measurement: each is a fact the runtime fixes, and a
-measurement appears here only after a run produces one.
-
-| Property | Value | Where it comes from |
-|---|---|---|
-| Backend | `cuda` | cell 2 sets `NANOCHAT_CPP_BACKEND` |
-| Arch | `sm_75` | `probe()` maps `nvidia-smi --query-gpu=compute_cap` to `sm_<major><minor>`, and a free session gives a T4 |
-| Precision | `fp32` | the build default |
-| Sandbox | `none` | Colab has no systemd user manager, so no cgroup scope exists |
-| Build | from source | decision D8: the install root carries no `tools/nanochat` and no stage binary |
-| Bazel cache | `/content/bazel-cache` | `colab_setup.resolve_bazel_cache`: the call's argument, then `NANOCHAT_BAZEL_CACHE`, then the default |
-| Entry | `tools/nanochat train -- python -m nanochat_cpp.pipeline` | decision D10 |
-
-A paid session can give a V100, `sm_70`, or an A100, `sm_80`. An `sm_75` build
-then fails inside `nanochat_init` with a message about the architecture, not
-about the job, so cell 2 sets `NANOCHAT_CUDA_ARCH` from `probe()` and the setup
-build asks for the same value.
-
-The procedure, which is the record until a run exists:
-
-1. **Setup.** Clone the tree, install Bazelisk with `tools/kaggle/bootstrap.sh`,
-   then `colab_setup.setup(backend="cuda", arch=probe(),
-   prefer_installed=False)`, then `colab_setup.stages(...)`. Two calls, not one:
-   `setup` resolves the library only. `prefer_installed=False` is required, not
-   a preference, because `setup` prefers an installed distribution by default
-   and that root has no `tools/nanochat` and no stage binary, which contradicts
-   D8 and breaks D10. The setup call also exports `NANOCHAT_BAZEL_CACHE`, so
-   the two builds of the session share one cache; a session that mounts Drive
-   sets the variable to a Drive path first, and then the cache outlives the
-   session.
-2. **Environment.** Five values: `NANOCHAT_BASE_DIR=/content/cache`,
-   `NANOCHAT_RUNS_DIR=/content/runs`, `NANOCHAT_CPP_BACKEND=cuda`,
-   `NANOCHAT_CUDA_ARCH=probe()`, and `NANOCHAT_SANDBOX_BACKEND=none`. The cell
-   also puts the tree's `python/` on `PYTHONPATH`, because the tool replaces
-   itself with the command it wraps and the child starts in the notebook's
-   directory. It never sets `NANOCHAT_SANDBOX` by hand: section 4 and
-   `docs/sandbox.md` forbid it, and the container quota is the only bound here.
-3. **Run.** `tools/nanochat train -- python -m nanochat_cpp.pipeline
-   /content/runs/job.json`. Cell 3 must wrap the module, because the backend
-   value satisfies `nanochat_init` only: a bare module starts the chain and then
-   fails inside the first stage executable, which accepts `NANOCHAT_SANDBOX` or
-   the tool's sentinel and not the backend value.
-4. **Collect.** Print the report and offer one download of `deliver/`.
-
-What a passing run must show, as a checklist and not as a result:
-
-- The four stages with the step counts the job asked for, and the eval record
-  with both `bpb` values finite. The committed example job asks for `base`@200,
-  `sft`@200, `rl`@8, and one evaluator batch.
-- `deliver/chatrl.ckpt` and `deliver/pipeline_report.json` under
-  `/content/runs/<run_id>/`.
-- `host.backend` equal to `cuda` and `host.arch` equal to `sm_75`.
-- A base loss trace that falls from its first step to its last.
-
-The manual gate is recorded as owed: a later run replaces this status line with
-the date of the session and adds the report excerpt it printed.
-
-### 9.3 Modal: two legs, two images, two precisions
-
-`tools/modal/app.py` holds four functions over two images, and one entry point
-runs both legs of one job. Each leg's host block is a row of the table in
-section 9.1, and the legs themselves are rows of this table:
-
-| Leg | Card | Arch | Precision | Image | Functions | Run id |
-|---|---|---|---|---|---|---|
-| `t4` | `T4` | `sm_75` | `fp32` | fp32, `sm_75` | `train`, `pipeline` | `<run_id>-t4` |
-| `h100` | `H100` | `sm_90` | `bf16` | bf16, `sm_90` | `train_h100`, `pipeline_h100` | `<run_id>-h100` |
-| `h100-fp8` | `H100` | `sm_90` | `fp8` | fp8, `sm_90` | `bench_gemm_fp8_h100` | none |
-
-The third row is an image and not a leg of the chain. The fp8 arm of
-[kernels.md](kernels.md) Part 3 section 3 is compiled only at fp8, and a report's
-`host.precision` is a fact of the library that ran, so its benchmark needs an
-image of its own. It is in `LEGS` because a lookup by name must reach it, and it
-is out of `LEG_ORDER`, so a run of the chain never picks it up. No run id is
-assigned to it. Decision P3 of [post-training.md](post-training.md) section 4
-keeps its rule: both chain legs stay at their precision, and the fp8 image trains
-nothing.
-
-The two images are the point. One Bazel output base holds one build of
-`libnanochat_shared.so`, and a container compiles for exactly one architecture
-and one precision, so the T4 leg and the H100 leg cannot share a library. The
-frozen `Leg` record carries the name, the card type, the card count, the
-architecture, the precision, and the build configuration; `image_for(leg)`
-returns that leg's image, and the stage executables, `NANOCHAT_CPP_PRECISION`,
-`NANOCHAT_CUDA_ARCH`, and the build command all read the leg. The function a
-leg deploys is one shape:
-
-```
-@app.function(image=image_for(leg), gpu=leg.gpu, cpu=CPU_CORES,
-              volumes={"/runs": runs}, secrets=_secrets(),
-              timeout=TIMEOUT_SECONDS, max_containers=1)
-def pipeline(job_json, run_id, stage_json="", publish_json="") -> str
-def pipeline_h100(job_json, run_id, stage_json="", publish_json="") -> str
-```
-
-What the two legs share, so they cannot drift:
-
-- `pipeline` and `pipeline_h100` are thin faces of one `_pipeline_on(leg, ...)`.
-- The container build produces the library and `//src:nanochat_cli` in one
-  call, once per container, against the `nanochat-build-cache` Volume. It names
-  the one binary through the `NANOCHAT_SFT_MAIN` and `NANOCHAT_RL_WORKER`
-  overrides, because the installed distribution's `repo_root()` is not the
-  image tree (B6).
-- `_check_cards(leg, ...)` stops a container whose card does not match the
-  leg's type, count, and architecture, and `max_containers=1` keeps one chain at
-  a time.
-- The app rewrites `out_root` to `/runs/<run_id>`, because the app owns the
-  Volume path and one job runs four stages. The chain nests the job's own
-  `run_id` under it, so `deliver/` lands at `/runs/<run_id>/<run_id>/deliver/`.
-- The work starts as `tools/nanochat client --profile train -- python -m
-  nanochat_cpp.pipeline <job.json>`, which is the container entry of D10, and
-  `worker.log` holds its output. The commit keeper makes the run directory
-  visible to a poll of the `nanochat-runs` Volume.
-- An empty `publish_json` stops after the chain, which has already delivered
-  `deliver/`. A non-empty value reuses `_publish` for the Hub push of the final
-  stage, so the chain gains no second uploader.
-- `stage_json` is accepted and ignored: the chain warm starts each stage from
-  the checkpoint of the stage before it, so a Modal stage cache has nothing to
-  point at.
-- Both functions pass the same `cpu=` value. Modal sizes the CPU by memory when
-  `cpu=` is absent, so two legs with different memory would get different host
-  budgets, and gate G2 of [post-training.md](post-training.md) Part 3,
-  section 8 compares the two base step times: an equal `cpu=` is what makes
-  that comparison mean something.
-
-What only the entry point does:
-
-- `pipeline_demo` runs the T4 leg first and the H100 leg second. The T4 report is
-  on the Volume before the H100 container starts, so a reviewer reads the cheap
-  leg while the expensive one runs, and an H100 failure leaves the T4 report
-  readable.
-- The two run ids are `<run_id>-t4` and `<run_id>-h100`, so both reports stay on
-  the `nanochat-runs` Volume side by side.
-- It prints one document with three keys: `legs` (each leg's host block, base
-  rates, RL checkpoint facts, and roofline record), `comparison` (the cross-leg
-  step-time ratio, the speed ratio, and the MFU), and `gates` (G1 to G3, each
-  pass or fail with the numbers it read). It exits non-zero when a gate fails.
-- Gate G1 reads the H100 report's `host.precision`, `host.arch`, and the RL
-  checkpoint metadata. G2 bounds the H100 base step time at 1.25 times the T4
-  one. G3 divides the measured H100 step by the roofline prediction the H100
-  container recorded and holds the ratio inside `[1, 200]` until row 9 of
-  `docs/post-training.md` narrows it. No gate reads the MFU or the speed
-  ratio.
-
-The T4 leg has a recorded run. `modal run tools/modal/app.py::pipeline_demo`
-ran on 2026-10-31, before the second leg existed, on a T4 and at the demo job of
-that day. This is the host block and the outcome of the report it delivered:
-
-| Item | Value |
-|---|---|
-| `host.backend` | `cuda` |
-| `host.arch` | `sm_75` |
-| `host.precision` | `fp32` |
-| run directory | `/runs/pipeline-demo/demo` |
-| delivered | `deliver/chatrl.ckpt` and `deliver/pipeline_report.json` |
-| stages | `base` at 100, `sft` at 100, `rl` at 105 |
-| base loss | 6.1874 to 0.0049 |
-| `total_seconds` | 4.46 |
-
-The two-leg run is row 9 of `docs/post-training.md`. It ran on 2026-10-31
-at the `standard` job and recorded both legs:
-
-| Item | T4 leg | H100 leg |
-|---|---|---|
-| `host.arch` | `sm_75` | `sm_90` |
-| `host.precision` | `fp32` | `bf16` |
-| base `step_ms` | 128.74 | 124.39 |
-| MFU | 0.93 % | 0.008 % |
-| `total_seconds` | 60.18 | 59.94 |
-| delivered | `deliver/chatrl.ckpt` | `deliver/chatrl.ckpt` |
-| gates G1 to G3 | pass | pass |
-
-`startup_check` reads `not_run` in both reports: the chain's mesh trainer does
-not call the hardware correctness gate. A hand-wired gate failed on the H100 in
-the scaled fp8 GEMM (`cublasLtMatmulAlgoGetHeuristic`, status 15), and the fp8
-fast-accumulate attribute is an Ada feature that Hopper rejects. Both Hopper
-defects are guarded in `backends/cuda/gemm.cu`, `src/hw_gate.cc`, and
-`src/ops.cc`.
-
-The image work is not what it looks like. The layer chain takes 49 seconds on
-a cached base image: copy 2.1 s, install 6.6 s, environment 1.6 s, and the
-Bazel CUDA build 36.8 s. The first build cost about 25 minutes, almost all of
-it pulling the 4.11 GB CUDA devel base and installing `build-essential`. The
-second leg doubles both numbers once: the H100 image is a second build and a
-second cached image, and later deploys of either use the cache.
-
-Two app defects surfaced only when the gate ran, and both are fixed in the
-follow-up pull request. The module derived the repository from its own path,
-which `modal run` mounts at `/root/app.py`, so `Path(__file__).parents[2]`
-raised `IndexError`. And the chain wrote `deliver/` one directory above the run
-folder, because `run()` passed the run root to `deliver()`, which names that
-argument the run directory. The Colab gate of section 9.2 is still owed.
-
-### 9.4 The Modal CPU leg is a second image
-
-The image above pins one compiled backend: `NANOCHAT_CPP_LIB` names the CUDA
-library and the build passes `--config=cuda`. A container with no card therefore
-fails inside `nanochat_init`, and `_check_cards` calls `nvidia-smi`, which does
-not exist there.
-
-So a CPU verification leg is a second image whose build states
-`--define=backend=cpu` and whose function omits `gpu=`, not a CPU branch inside
-`tools/modal/app.py`.
-One Bazel output base holds one build of `libnanochat_shared.so`, so the two
-images must stay apart. The tree holds the CUDA image today; the CPU image is
-the verification-only leg of the table in section 9.1, and it runs no gate.
-
-## Part 1. The H100 node run book
-
-This part is a run book for one depth-24 pretraining run on eight H100 cards. It
-states the memory plan, the batch plan, the data plan, the launch, the
+A run book for one depth-24 pretraining run on eight H100 cards. It states the memory plan, the batch plan, the data plan, the launch, the
 acceptance criteria, and the record to keep. The designs it depends on are
-[precision.md](precision.md), [attention.md](attention.md),
+precision.md, [attention.md](attention.md),
 [performance-model.md](performance-model.md), and
 [emulation-engine.md](emulation-engine.md).
 
-### 1. Goal
+### 8.1 Goal
 
 Train one depth-24 model on eight H100 cards, and compare the result and the
 step time against the reference.
@@ -791,7 +432,7 @@ The reference is the nanochat leaderboard entry for commit `a825e63`: a depth-24
 model with fp8 training, a token-to-parameter ratio of 8, and an average of
 1.65 hours over five runs.
 
-### 2. The node
+### 8.2 The node
 
 | Item | Value |
 |---|---|
@@ -806,13 +447,13 @@ Prerequisites:
 
    ring has its NVLink transport.
 2. The bf16 compute path from `docs/precision.md` Stage 2a.
-3. The fp8 path from [precision.md](precision.md), if fp8 is used.
+3. The fp8 path from precision.md, if fp8 is used.
 4. The acceptance criteria in section 8. Agree them before the run starts.
 
 Record the `nvlink` view of the node with `nvidia-smi topo -m`. The
 `docs/distributed.md` Part 3 discovery step owns the probe list.
 
-### 3. The memory plan
+### 8.3 The memory plan
 
 Every number below is for depth 24, sequence 2048, batch 16 per card, and the
 value embeddings on. The source is the model-fit engine, which mirrors
@@ -847,7 +488,7 @@ optimizer rows to 7.3 GiB and 3.3 GiB. The arena is unchanged. Use the preset
 only if the model change is acceptable, because the value embeddings help the
 reference result.
 
-### 4. The batch and step plan
+### 8.4 The batch and step plan
 
 | Quantity | Value |
 |---|---|
@@ -874,7 +515,7 @@ configuration.
 Use the 8:1 ratio for the GPT-2 comparison. The reference uses ratio 8 for the
 same target, and a 12:1 run needs about 50 percent more time.
 
-### 5. The data plan
+### 8.5 The data plan
 
 The run needs 5.84 billion tokens at ratio 8. The reference uses NVIDIA ClimbMix
 shards, and it downloads about 150 shards for a GPT-2 capability run.
@@ -894,7 +535,7 @@ sustain at least that rate across eight reading ranks, or the GPUs idle.
 The native parquet reader matches `pyarrow` on real ClimbMix shards. See
 [data.md](data.md). Measure the rate before the long run.
 
-### 6. The launch
+### 8.6 The launch
 
 One process per rank, one queue job for the group:
 
@@ -926,7 +567,7 @@ overrides a variable.
 
 Run one step first, then check the free memory, then start the full run.
 
-### 7. The broker and the sandbox on a native host
+### 8.7 The broker and the sandbox on a native host
 
 The sandbox profiles in `tools/sandbox/profiles.json` are host-local. They were
 written for a 12 vCPU and 7.7 GiB WSL2 host. The H100 node has a different CPU
@@ -947,14 +588,14 @@ Do not run the training outside the entry point. Every executable calls
 `nanochat::RequireSandboxOrDie` at startup, and it exits with a corrective
 command.
 
-### 8. The acceptance run
+### 8.8 The acceptance run
 
 The acceptance run has four criteria. Agree them before the run.
 
 | # | Criterion | Measure |
 |---|---|---|
 | 1 | The loss curve matches the reference shape | The bits-per-byte curve against the reference curve |
-| 2 | The step time reaches the bound | The measured step against the bound in [performance-model.md](performance-model.md) |
+| 2 | The step time reaches the bound | The measured step against the bound in performance-model.md |
 | 3 | The capability reaches the target | The CORE score against the GPT-2 threshold of 0.256525 |
 | 4 | The run is reproducible | Two short runs at the same seed give the same loss |
 
@@ -969,7 +610,7 @@ Run the pipeline in this order:
 3. The full run.
 4. The evaluation in section 9.
 
-### 9. The evaluation
+### 8.9 The evaluation
 
 | Metric | Tool | Side |
 |---|---|---|
@@ -991,7 +632,7 @@ Compare against the reference:
 The bits-per-byte value is comparable only on the same dataset and the same
 tokenizer. Record both.
 
-### 10. The run record
+### 8.10 The run record
 
 Record one row per run. The broker log and the sandbox log hold the rest.
 

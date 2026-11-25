@@ -16,7 +16,7 @@ load(
 package(default_visibility = ["//visibility:public"])
 
 # The capability declaration: the single source of the bits this backend offers
-# (docs/model-and-device-bringup.md section 6). `src/device_profile.cc` derives
+# (docs/model-bringup.md section 6). `src/device_profile.cc` derives
 # its table from this file and from the sibling `backends/*/caps.json` files, so
 # the file is exported under the same label name the CPU backend uses
 # (`//backends/cpu:caps_json`) for the derivation, and the caps test reads the
@@ -72,7 +72,7 @@ cuda_library(
 # The two reductions of the primitive tier. They are separate libraries on
 # purpose: a per-segment scan and a device-wide ragged reduction are different
 # algorithms with different correctness risks, and a device may run them on
-# different units (docs/model-and-device-bringup.md section 7.2,
+# different units (docs/model-bringup.md section 7.2,
 # spec/decisions.md D-001).
 cuda_library(
     name = "row_reduce",
@@ -230,7 +230,7 @@ cuda_library(
 )
 
 # T1 GPU correctness for the two reductions of the primitive tier
-# (docs/model-and-device-bringup.md section 7.2). Tiny shapes plus one shape per
+# (docs/model-bringup.md section 7.2). Tiny shapes plus one shape per
 # reduction that exceeds a single block, so the strided scan and the chunked
 # launch are both exercised.
 cc_test(
@@ -282,7 +282,7 @@ cc_test(
     tags = ["gpu"],
 )
 
-# The fused-override gate of docs/model-and-device-bringup.md section 7.4
+# The fused-override gate of docs/model-bringup.md section 7.4
 # condition 1: one trace comparison per fused family at the T1 tiny shapes, plus
 # the cross-check that a registered override and its trace comparison move
 # together. This is what a later removal of a fused family must keep green

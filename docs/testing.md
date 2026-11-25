@@ -31,9 +31,8 @@ Tier axis of the matrix in [conformance-matrix.md](conformance-matrix.md):
 that moves is information, not a pass or a fail, so no matrix row is a
 benchmark row.
 
-**Tier per device, not tier per model.** This is the rule of
-[model-and-device-bringup.md](model-and-device-bringup.md) §11, and it is what
-keeps a table of models × devices × tiers from growing into a slow gate:
+**Tier per device, not tier per model.** This rule is what keeps a table of
+models × devices × tiers from growing into a slow gate:
 
 - `T0 CPU` for every model, always. This is the definition of conformant.
 - `Emulation` for a declared device with no physical sample on this host.
@@ -134,10 +133,10 @@ own cgroup, and forces `--spawn_strategy=local` so the wrapper can reach the
 systemd user manager. A GPU suite uses
 `--run_under='tools/nanochat gpuq submit --profile=t1-gpu --'` instead: the
 queue worker sandboxes each test action and owns the device
-([sandbox.md](sandbox.md) section 19). Sandboxing per test action means the
+(sandbox.md). Sandboxing per test action means the
 result does not depend on whether a Bazel server is already running. The
 trade-off is that Bazel's own filesystem sandbox is disabled for these runs;
-the resource sandbox is the priority. See [sandbox.md](sandbox.md).
+the resource sandbox is the priority. See sandbox.md.
 
 One level up, a test run in a session worktree rides the session boundary. The
 client and its Bazel server start inside `nanochat-agent-<id>.slice`, so the
@@ -146,7 +145,7 @@ profile scope, so a run is bounded twice. The network is denied by default,
 because the session supervisor holds one namespace and the suite then costs
 what a normal run costs, 2.8 s measured. A run that finds no supervisor starts
 one, so the deny holds and the run does not degrade to the host network
-([sandbox.md](sandbox.md)).
+(sandbox.md).
 
 ## Fixture generator commands
 
@@ -201,7 +200,7 @@ copied from the generator's output instead of derived a second time.
 ## Oracle fixtures
 
 `tests/debug_state.bin` is produced offline by nanochat's `gpt.py` (see
-[model.md](model.md)). `tests/oracle_test.cc` compares logits, loss, and
+model.md). `tests/oracle_test.cc` compares logits, loss, and
 gradients, then runs a few optimizer steps and matches losses. Tolerances are
 per backend: fp32 CUDA ~1e-5.
 
@@ -379,7 +378,7 @@ virtual environment (torch, pyarrow) and the parquet dataset; see
 
 ## Python API tests
 
-The Python surface ([python.md](python.md)) has one `py_test` per module and one
+The Python surface (python.md) has one `py_test` per module and one
 C surface test. Every target is tier T0. The commands are:
 
 ```bash
@@ -423,7 +422,7 @@ committed fixtures offline.
 
 Kernel families with a backward are checked with a finite-difference gradient
 test next to the kernel in `backends/cuda/kernels/`. The fused backward is
-derived and tested as a unit; see [model.md](model.md) § No autograd engine.
+derived and tested as a unit; see model.md § No autograd engine.
 `backends/cuda/kernels/README.md` describes the per-kernel test and benchmark
 convention.
 
@@ -453,8 +452,7 @@ unchanged, so a reference to a section of that document resolves to the same
 number here._
 
 This part states the correctness gates for the emulation tier and the Hopper
-check. Parts 1 to 6 are in [emulation-engine.md](emulation-engine.md). Part
-7 is [emulation-engine.md](emulation-engine.md).
+check. Parts 1 to 7 are in [emulation-engine.md](emulation-engine.md).
 
 This document answers three questions:
 
@@ -463,9 +461,8 @@ This document answers three questions:
 2. How does the project prove the remaining part on a real Hopper card?
 3. How does the project keep the tier fast?
 
-The reference designs are [precision.md](precision.md),
-[precision.md](precision.md), [testing.md](testing.md),
-and [attention.md](attention.md).
+The reference designs are [precision.md](precision.md), this document, and
+[attention.md](attention.md).
 
 ### 1. The split
 
@@ -508,7 +505,7 @@ tensor-core layout.
 ### 3. Extend the tier
 
 This part follows phases P0 to P6 of
-[emulation-engine.md](emulation-engine.md). Each subsection names the
+emulation-engine.md. Each subsection names the
 deliverable and the gate.
 
 #### 3.1 The profile and the capability fields
@@ -533,7 +530,7 @@ Gate: the test passes.
 
 The header is `include/nanochat/fp8.h`. It sits under `include/nanochat/`, so
 the CPU backend and the emulation engine both reach it below the seam. This
-resolves open question 1 of [emulation-engine.md](emulation-engine.md).
+resolves open question 1 of emulation-engine.md.
 
 The header holds the encoding, the decoding, and the round trip for both
 formats:
@@ -558,7 +555,7 @@ Gate: the test passes. It passes today.
 #### 3.3 The fp8 graph in the CPU backend
 
 Add the storage tags and the scaled GEMM seam
-([precision.md](precision.md) sections 3 and 5). Implement
+(precision.md sections 3 and 5). Implement
 `GemmScaledFp8` in `backends/cpu/kernels.cc`. The implementation quantizes,
 accumulates in fp32, and dequantizes.
 
@@ -570,7 +567,7 @@ slots (one byte per operand, one fp32 per scale, rebuilt per step).
 `//tests:fp8_graph_test` compares the fp8 forward and backward against the dense
 path at an eligible shape.
 
-The operand reuse, rules 2 to 4 of [precision.md](precision.md)
+The operand reuse, rules 2 to 4 of precision.md
 section 7, is the remaining follow-up: the code quantizes a tensor again even
 when the same step already quantized it. The result is correct; the extra casts
 are a cost only.
@@ -610,7 +607,7 @@ uses the shared rounding header.
 
 Map `extern __shared__`. This mapping unblocks the value gate and the fused
 attention forward. Map `mma` to a scalar loop for one narrow case only. Record
-in [attention.md](attention.md) Part 6, section 6, that the
+in attention.md Part 6, section 6, that the
 tile still needs hardware.
 
 The tree holds it except the `mma` scalar loop. `cuda_fp8.h` maps the conversion
@@ -624,7 +621,7 @@ attention forward (the cuBLAS path and the fused windowed path) against the CPU
 reference. It also asserts that the dynamic shared path ran.
 
 The `mma` scalar loop for fp8 stays open: that instruction needs hardware
-([attention.md](attention.md) Part 6, section 6). `mma.h` itself is mapped, and
+(attention.md Part 6, section 6). `mma.h` itself is mapped, and
 `//tools/cuda_sim/emu:gemm_wgmma_emu_test` is the leg that uses it: it runs the
 bf16 warpgroup body of `backends/cuda/gemm/` through the block runtime over the
 three operand forms, both stores, a k tail, and a ragged column panel. It sits in
@@ -646,7 +643,7 @@ oracle and the training parity. The floating-point fp8 bound is
 [emulation-engine.md](emulation-engine.md#64-the-numeric-trace), applied by the
 fp8 parity tests, and not by this gate.
 
-The tie rule of [testing.md](testing.md) Part 2, section 6.4
+The tie rule of testing.md Part 2, section 6.4
 guards the fp32 leg. A bf16 or fp8 build has ties at the bf16 resolution. The
 test prints the margin and does not fail on it for a bf16 or fp8 build. The
 greedy identifiers are still compared exactly against the fp8 section.
@@ -781,7 +778,7 @@ by cost.
 1. **One process per suite.** Build the model once and run every fp8 case in it.
    The current `correctness` suite runs four separate binaries.
 2. **Tiny shapes in the fast suite.** Use `B=2, T=8, hidden=64, vocab=128`. The
-   trace config in [testing.md](testing.md) section
+   trace config in testing.md section
    6.2 is 10 layers, hidden 384, sequence 256, and batch 4. That config is too
    slow for the inner loop, so it stays `manual`.
 3. **Committed, exact goldens.** Compare the discrete results byte for byte.
@@ -843,7 +840,7 @@ design.
    value to be bit-identical. It is the guard that no numeric path reads
    `GetCaps()`.
 5. Floating-point results are not records. Their contract is the per-stage
-   parity tests of [testing.md](testing.md), each with one bound and one
+   parity tests of testing.md, each with one bound and one
    committed fixture.
 6. The device leg repeats across two runs and compares the discrete records
    again. The device kernels use atomic scatter-add operations, so a byte order
@@ -860,14 +857,14 @@ Five facts shape the design.
 
 1. The CPU backend uses `double` accumulators. See the GEMM microkernel in
    `backends/cpu/kernels.cc`. The CUDA kernels use `float` accumulators, and
-   GEMM calls cuBLAS. [parity.md](parity.md) records this difference as `D2`
+   GEMM calls cuBLAS. parity.md records this difference as `D2`
    and `D3` with status `equivalent`.
 2. Under `--config=sim`, the CPU loops compute every value. The cap override is
    the only change. `tests/sim_numerics_test.cc` asserts the invariant. The
    "emulation" leg is therefore a cap-override regression guard. It is not a
    third numeric implementation.
 3. No test compares two backends against each other. Every parity gate
-   compares one backend against a committed fixture. See [testing.md](testing.md).
+   compares one backend against a committed fixture. See testing.md.
 4. The CUDA device kernels use atomic operations. The attention key and value
    gradients, the embedding scatter-add, the value-gate weight gradient, and
    the block combine all use atomics. Atomic order is not a contract.
@@ -890,7 +887,7 @@ The contract has four clauses.
    target.
 4. The caps invariant is exact: a simulated profile changes no value.
 
-Clause 3 uses parity entry `E1`. [parity.md](parity.md) records greedy
+Clause 3 uses parity entry `E1`. parity.md records greedy
 generation as bit-identical. Clause 3 holds only for a peaked model head.
 Section 6.3 defines the tie rule.
 
@@ -907,10 +904,10 @@ records.
 
 | Artifact | Test | Bound |
 |---|---|---|
-| Train loss, gradient norm, parameter L2 | `//tests:train_parity_test` | [testing.md](testing.md) |
-| The same on the device | `//tests:train_parity_cuda_test` | [testing.md](testing.md) |
-| Evaluation bits per byte and per-batch loss | `//tests:score_parity_test` | [testing.md](testing.md) |
-| SFT loss, gradient norm, parameter L2, learning rate, momentum | `//tests:sft_step_parity_test` | [testing.md](testing.md) |
+| Train loss, gradient norm, parameter L2 | `//tests:train_parity_test` | testing.md |
+| The same on the device | `//tests:train_parity_cuda_test` | testing.md |
+| Evaluation bits per byte and per-batch loss | `//tests:score_parity_test` | testing.md |
+| SFT loss, gradient norm, parameter L2, learning rate, momentum | `//tests:sft_step_parity_test` | testing.md |
 | RL reward, advantage, loss, gradient norm | `//tests:rl_parity_test` | Exact against `tests/data/rl_parity.bin` |
 | The fp8 floating-point bounds | The fp8 parity tests | [emulation-engine.md](emulation-engine.md#64-the-numeric-trace) |
 

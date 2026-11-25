@@ -150,7 +150,7 @@ time.
 Two further wins follow. The dense forward asks `CachedBuffer(0, 3 * matrix)`
 for its score, its probability, and its gradient scratch, which at this shape is
 4.50 GiB in bf16. The tile asks for none, and
-[host-portability.md](host-portability.md) Part 1 records a bf16 margin of about 1 GiB at batch 16,
+[hosts.md](hosts.md) Part 1 records a bf16 margin of about 1 GiB at batch 16,
 so the removal is a batch-size win as well as a time win. Second, the tile reads
 the model layout, so three transposes leave the path.
 
@@ -161,7 +161,7 @@ the model layout, so three transposes leave the path.
 | `.bazelrc` `build:hopper` | `sm_90`, `precision=bf16`, `backend=cuda` |
 | `tools/modal/app.py`, the `H100` leg | card `H100`, architecture `sm_90`, precision `bf16` |
 | [precision.md](precision.md) section 4 | Ampere and newer compute in bf16 |
-| [host-portability.md](host-portability.md) Part 1 | the H100 node runs the demo chain at bf16 |
+| [hosts.md](hosts.md) Part 1 | the H100 node runs the demo chain at bf16 |
 
 The tile adds no precision work. It adds one consumer of the bf16 build, and two
 rules keep that honest:
@@ -2012,5 +2012,5 @@ promoted, and the family keeps the backward.
 - [performance-model.md](performance-model.md) — the bound that judges a tile.
 - [precision.md](precision.md) — the fp32 and bf16 policy.
 - [precision.md](precision.md) — the fp8 operand rules.
-- [host-portability.md](host-portability.md) Part 1 — the memory margin and the node plan.
+- [hosts.md](hosts.md) Part 1 — the memory margin and the node plan.
 - [emulation-engine.md](emulation-engine.md) — the emulation engine limits.

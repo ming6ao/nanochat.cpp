@@ -10,9 +10,9 @@ changes, change this document in the same commit. Section 10 lists the parity
 entries.
 
 The companion documents are [eval.md](eval.md) for evaluation,
-[python.md](python.md) for the process seam, [parity.md](parity.md) for the
+python.md for the process seam, [parity.md](parity.md) for the
 known differences, [model.md](model.md) for the model and the data formats, and
-[parity.md](parity.md) for the parity plan.
+parity.md for the parity plan.
 
 ## 1. Scope
 
@@ -30,7 +30,7 @@ Post-training does not cover these items:
 - A native chat template in C++. The bridge owns the chat template.
 
 The tree has a native tokenizer and a best-fit packer
-([data.md](data.md), [data.md](data.md)). The
+([data.md](data.md)). The
 pretraining path uses them. The SFT path needs a chat renderer and a loss mask,
 so the bridge owns the SFT packer.
 
@@ -238,7 +238,7 @@ flat Muon momentum. Checkpoints go to `chatrl_checkpoints/<tag>`.
 ### 5.4 Evaluation
 
 Report GSM8K pass@k on the test split every `eval_every` steps. Use the
-generative path from [eval.md](eval.md).
+generative path from eval.md.
 
 ### 5.5 A standalone run on a card
 
@@ -302,7 +302,7 @@ in lockstep. Each row stops on its own terminal token. The primitive returns
 ids and masks.
 
 The graph, the cache clone, and the sampling parameters live in
-[model.md](model.md). The C++ engine does not depend on the tokenizer. The
+model.md. The C++ engine does not depend on the tokenizer. The
 caller passes the terminal token ids.
 
 Implementation: `include/nanochat/model.h` (`GenerateParams`,
@@ -369,7 +369,7 @@ Implementation: `src/sft_command.cc` with `python/nanochat_cpp/sft.py`, and
   Pretraining, SFT, and RL share it.
 - The C++ model engine does not depend on the tokenizer. The bridge owns the
   chat template and the loss mask.
-- Single process; no distributed data parallel ([parity.md](parity.md) D6).
+- Single process; no distributed data parallel (parity.md D6).
 - No native chat template in C++.
 - No overlap of rollout and update, and no policy versioning.
 - No clipped policy optimization with a reference model, and no Kullback
@@ -630,8 +630,8 @@ tools/nanochat client --profile train -- python -m nanochat_cpp.pipeline <job>
 ```
 
 The first form is the one the Colab notebook and a workstation use; the second
-is the one the Modal `pipeline` function uses. `docs/host-portability.md`
-section 9 gives the three hosts and what each one records.
+is the one the Modal `pipeline` function uses. Section 6 gives the three hosts
+and what each one records.
 
 ---
 
@@ -788,7 +788,7 @@ about five seconds. `standard` is the shape a throughput number is read at, and
 sequence 64, the same vocabulary 487 padded to 512, and the `L` window pattern.
 The sequence length and the base batch stay where they are, because the
 committed corpus fills exactly one 65-token row per epoch
-([post-training.md](post-training.md) P1, P2 and section 5).
+(post-training.md P1, P2 and section 5).
 
 The schedule grows by about a factor of two: 200 base steps, 200 SFT steps, 8
 RL steps, one evaluator batch, and two sampled completions. One step of the
@@ -816,7 +816,7 @@ rows cannot form. An evaluator that is asked for two rows reports no bytes and
 returns infinity, which is why the module passes `batch=1` by hand: the default
 of `api.evaluate` is 8. A tenfold larger corpus would allow more batches, and
 that corpus needs a producer, which is a separate work item
-([post-training.md](post-training.md) Part 3, section 6).
+(post-training.md Part 3, section 6).
 
 The reward is a class with a `reward` method, which `_normalize_task` accepts, so
 no Hub dataset loads. It is graded: 1.0 for the right number, 0.5 for the `####`
@@ -842,12 +842,19 @@ and they stay as recorded.
 |---|---|---|---|---|---|
 | Local CPU | `cpu` | none | `train` scope | Bazel | `//python:pipeline_test`, default loop |
 | Local GPU | `cuda` | card | `t1-gpu` queue job | Bazel | none: the chain's device leg is retired by the pointwise floor (section 7.2) |
-| Colab | `cuda` | `sm_75` | `none` | bootstrap + Bazel | manual run; owed, and recorded as owed in `docs/host-portability.md` section 9.2 |
-| Modal, T4 leg | `cuda` | `sm_75` | `none` | container build, cache Volume, fp32 | `modal run ...::pipeline_demo`; recorded on 2026-10-31, with the host block of `docs/host-portability.md` section 9.3 |
-| Modal, H100 leg | `cuda` | `sm_90` | `none` | container build, cache Volume, bf16 | the same entry point at a batch that clears the pointwise floor: the `h100` profile needs batch 20, and the `big` profile clears it at 16. G1 to G3 pass, with the host block of `docs/host-portability.md` section 9.3 |
+| Colab | `cuda` | `sm_75` | `none` | bootstrap + Bazel | manual run; owed (section 6.2) |
+| Modal, T4 leg | `cuda` | `sm_75` | `none` | container build, cache Volume, fp32 | `modal run ...::pipeline_demo`; recorded 2026-10-31 (section 6.3) |
+| Modal, H100 leg | `cuda` | `sm_90` | `none` | container build, cache Volume, bf16 | the same entry point at a batch that clears the pointwise floor: `h100` needs batch 20, and `big` clears it at 16. G1 to G3 pass (section 6.3) |
 | Modal CPU | `cpu` | none | `none` | container build, CPU config | verification only |
 
 The two Modal rows are one run of one job: the T4 leg first, then the H100 leg.
+
+`pipeline._host()` fills the `host` block of `deliver/pipeline_report.json`
+from the run and not from a host file: `backend`, `arch`, and `precision` come
+from `_build`, and `revision` is `NANOCHAT_SOURCE_REVISION` when it is set,
+else the short `git rev-parse HEAD`. A container that copies the tree without
+`.git` sets the variable. The block is the one field that tells two legs of
+one run apart.
 
 #### 6.1 Local CPU and local GPU
 
@@ -892,8 +899,8 @@ Cell 3 must wrap the module. The backend value satisfies the library check in
 `nanochat_init` only: every stage subcommand calls `RequireSandboxOrDie`, which
 reads `NANOCHAT_SANDBOX` and not the backend value. So the entry is the tool,
 which sets the sentinel to `off` on a host without systemd. Do not set the
-sentinel in the notebook: `docs/sandbox.md` and `docs/host-portability.md`
-forbid it, and the image has the same boundary.
+sentinel in the notebook: sandbox.md forbids it, and the image
+has the same boundary.
 
 `probe()` maps the output of `nvidia-smi --query-gpu=compute_cap` to
 `sm_<major><minor>`. Free Colab gives a T4, so `sm_75`. A paid session can give
@@ -974,7 +981,7 @@ Each leg mirrors what the single leg did:
   seconds, and `modal run tools/modal/app.py::warm_cache` pays the cold one.
 
 Gates G1 to G3 are section 7.1's subject. Their first two-leg run is row 9 of
-[post-training.md](post-training.md), and it ran on 2026-10-31:
+post-training.md, and it ran on 2026-10-31:
 the T4 leg measured 128.74 ms per base step and the H100 leg 124.39 ms, and all
 three gates passed. The chain reports `startup_check: not_run`, because the mesh
 trainer does not call the hardware correctness gate; the fp8 path on Hopper needs
@@ -1042,7 +1049,7 @@ A5 and A6 fail today. A4 passes today for the wrong reason. A3 and the argv that
 `nc.sft.run` builds are what prove the chain.
 
 A10 to A13 are the eval stage's gate, and they land with the stage
-([post-training.md](post-training.md) Part 3, section 10). A10 reads the
+(post-training.md Part 3, section 10). A10 reads the
 two bits-per-byte numbers and the sampled text out of the eval record, so an
 evaluator that reports no bytes, or a batch that cannot form, is a failure and
 not a quiet infinity. A11 compares the digest the report carries against the
@@ -1075,7 +1082,7 @@ Two targets, one source:
 A1 to A13 are the gate of one chain on one host. The two Modal legs need three
 more, and they live in `tools/modal/app.py` beside the comparison, not in the
 pipeline test: the entry point reads two reports and judges them
-([post-training.md](post-training.md) Part 3, section 8).
+(post-training.md Part 3, section 8).
 
 | Gate | Claim | Check |
 |---|---|---|
@@ -1088,7 +1095,7 @@ program, so the gate catches a large regression and a broken device path; it
 does not measure the card. G3 starts with the band `[1, 200]`, and the first
 two-leg run measured a ratio of 162.8. Twice the measured value is wider than
 200, so the band stays `[1, 200]` (row 9 of
-[post-training.md](post-training.md)).
+post-training.md).
 
 The document records two numbers that no gate reads: the MFU, and the cross-leg
 speed ratio. At 64 tokens per step, one row of sequence 64, the device bound is
@@ -1151,7 +1158,7 @@ and bf16, and the fp8 image trains nothing.
 
 The image holds a warm function and no card job. The job it held,
 `gemm_bench_fp8`, measured the fp8 column against the CUTLASS arm, and that arm
-left the tree ([kernels.md](kernels.md) Part 3 section 3).
+left the tree (kernels.md Part 3 section 3).
 `gemm_benchmark` links the cuBLAS and warpgroup arms at bf16, so no binary this
 tree builds states an fp8 row. The fp8 campaign returns to the image when a
 kernel states one.
@@ -1236,7 +1243,7 @@ producer. The producer is a separate work item, because the image installs the
 (`python/pyproject.toml`).
 
 Chat accuracy stays out of this plan. `ChatEvaluator` reads Hub datasets
-([eval.md](eval.md) section 5), and no stage of this chain reads the Hub.
+(eval.md section 5), and no stage of this chain reads the Hub.
 
 ### 7. The Modal legs: T4 first, then H100 at bf16
 

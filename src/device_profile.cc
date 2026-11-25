@@ -3,8 +3,8 @@
 // The table is *derived*: every row comes from `backends/<name>/caps.json`, the
 // declaration that backend ships. A device bring-up therefore adds a file (a
 // `devices[]` entry in that backend's declaration) and no row here, in
-// `include/nanochat/device_profile.h`, or anywhere else (section 6: one source;
-// section 16 P3).
+// `include/nanochat/device_profile.h`, or anywhere else: the declaration has
+// one source.
 //
 // This file is the authority for every rate and every capability field. The two
 // purposes that read a rate are `PeakFlopsForDevice` (the reference MFU line,

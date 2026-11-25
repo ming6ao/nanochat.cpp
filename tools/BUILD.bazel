@@ -134,7 +134,7 @@ filegroup(
     srcs = ["gen_unicode_tables.py"],
 )
 
-# Kaggle Notebook host tooling. See docs/host-portability.md.
+# Kaggle Notebook host tooling. See docs/hosts.md.
 filegroup(
     name = "kaggle_scripts",
     srcs = [

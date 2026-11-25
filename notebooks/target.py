@@ -13,7 +13,7 @@ The host boundary carries data, not objects:
 
 The Modal SDK is imported inside :func:`client`, so this module loads, and its
 tests run, without the SDK and without an account. See
-``docs/host-portability.md``.
+``docs/hosts.md``.
 """
 
 from __future__ import annotations

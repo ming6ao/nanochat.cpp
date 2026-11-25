@@ -5,7 +5,7 @@ The merged generator ``tools/dump_fixtures.py`` keeps one dispatch and one
 usage line for every fixture kind (``docs/python.md``
 section 7, P4). This module holds the code that the kinds used to repeat:
 the subcommand selection, the ``--model`` selector of
-``docs/model-and-device-bringup.md`` section 12.2, and the small value
+``docs/model-bringup.md``, and the small value
 helpers.
 
 The module imports no third-party package at import time. Each helper imports
@@ -75,7 +75,7 @@ COMMANDS = (
 
 #: The usage line for the merged generator. The ``--model`` and ``--check``
 #: options are shown, because they are the P4 surface
-#: (``docs/model-and-device-bringup.md`` sections 12.2 and 16).
+#: (``docs/model-bringup.md``).
 USAGE = (
     "usage: dump_fixtures.py {"
     + "|".join(COMMANDS)
@@ -159,7 +159,7 @@ def model_spec_path(name: str) -> Path:
 def read_model_spec(name: str) -> dict:
     """Read ``models/<name>/spec.json`` and check its declared identity.
 
-    The model axis is data (``docs/model-and-device-bringup.md`` section 8), so
+    The model axis is data (``docs/model-bringup.md``), so
     a misspelled ``--model`` is a missing directory, not a guess. The returned
     mapping is the parsed spec; callers that need only the path use
     :func:`model_spec_path`.

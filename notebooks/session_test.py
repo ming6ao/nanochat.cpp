@@ -3,7 +3,7 @@
 The test covers the secret loader, the device check, the session view, and the
 run host of a session. It injects a fake secrets client, a fake run host, and a
 device list, so it needs no Kaggle package, no shared library, and no network.
-See ``docs/host-portability.md``.
+See ``docs/hosts.md``.
 """
 
 from __future__ import annotations

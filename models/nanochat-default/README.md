@@ -230,7 +230,7 @@ and exact input/reference comparisons for `generate_parity.bin` and
 
 A tolerance change is a **contract-owner review**, not a model-owner decision.
 A loosened tolerance turns the isolation gate into self-certification
-(`docs/model-and-device-bringup.md` §11), so loosening one is not an edit this
+(`docs/model-bringup.md`), so loosening one is not an edit this
 package's owner may make alone.
 
 ## Build

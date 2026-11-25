@@ -7,8 +7,8 @@ a new device team reads nine records instead of reconstructing an argument from
 the design document.
 
 The records below belong to
-[docs/model-and-device-bringup.md](../docs/model-and-device-bringup.md) §17 and
-§17.1. They are the vocabulary's memory: every version rise in
+[docs/model-bringup.md](../docs/model-bringup.md) and the contract. They
+are the vocabulary's memory: every version rise in
 [versions.md](versions.md) cites one, and every meaning in
 [capability_bits.md](capability_bits.md), [block_kinds.md](block_kinds.md), and
 [pointwise_ops.md](pointwise_ops.md) is downstream of one.
@@ -85,7 +85,7 @@ entry point with modes, or two entry points?
 - The two are different algorithms with different correctness risks and
   potentially different units: a coalesced scan inside one work group, and a
   device-wide reduction over a list the device reads itself. Design
-  `docs/model-and-device-bringup.md` §7.2.
+  `docs/kernels.md`.
 - A mode field would hide which algorithm a call site uses, which is the one
   thing a reviewer of a numeric change needs to see.
 - Option 3 is the state the tree is in and it is what the tier exists to end: a
@@ -442,8 +442,7 @@ change.
 
 - `AGENTS.md` §6 forbids two owners editing one file, so a shared kind directory
   would have two model owners writing one source file. Option 2 is excluded by
-  the ownership map before it is a technical question (§14.1 of the bring-up
-  document).
+  the ownership map before it is a technical question.
 - The composition tier already owns the definition of every kind's semantics
   (§7.4 condition 2: `src/ops.cc` *is* the composition tier). So the default
   implementation is not in a model package at all, and a per-model directory is

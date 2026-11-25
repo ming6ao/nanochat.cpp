@@ -82,7 +82,7 @@ and nothing else.
 The ordered block list is the topological part of the description. A **block
 kind is a named meaning, not a code path**: it says what a position computes and
 nothing about which function runs there. The names, the arithmetic, the closed
-list, and the sharing rules are [../spec/block_kinds.md](../spec/block_kinds.md),
+list, and the sharing rules are ../spec/block_kinds.md,
 which is the authority and is not restated here. What follows is the inventory
 the tree actually parses (`src/model_spec.cc` holds the accepted strings) with
 the slots each backward reads, because the slot set is what the workspace is
@@ -110,17 +110,16 @@ The slot names above are the `BlockActivations` fields in `src/ops.h`, so the
 declaration and the workspace are the same list rather than two lists that must
 agree. A composition reads only the slots its kinds declare, which is what lets
 a fused override and a composition share one workspace
-([block_kinds.md](../spec/block_kinds.md) §3, and §7.6 condition 1 of
-[model-and-device-bringup.md](model-and-device-bringup.md)).
+(block_kinds.md §3, and §7.6 condition 1 of
+[model-bringup.md](model-bringup.md)).
 
 `Config` never learns which kind a block names, and the graph never learns which
 device runs it: the block list says what the layers are, and the plan says how
-each named piece runs ([model-and-device-bringup.md](model-and-device-bringup.md)
-§9).
+each named piece runs (model-bringup.md).
 
 ### One definition of semantics
 
-The rule from [model-and-device-bringup.md §8.1](model-and-device-bringup.md):
+The rule from model-bringup.md:
 
 > One definition of semantics. N implementations. One golden trace.
 
@@ -171,7 +170,7 @@ Design points:
   which positions receive loss.
 - **Tokenizer-agnostic.** The engine never decodes text, so the terminal ids are
   passed in. The calculator tool (which needs to decode a python expression)
-  therefore cannot live here; see [post-training.md](post-training.md).
+  therefore cannot live here; see post-training.md.
 
 ## Workspace and memory
 
@@ -274,8 +273,8 @@ float EvalBpb(Model* model, DataLoader* loader, int steps);
 ```
 
 `Config` and `Model` are frozen headers; treat them as stable by default and
-prefer additive changes. See [§18 of
-model-and-device-bringup.md](model-and-device-bringup.md). The spec selector is
+prefer additive changes, under the evolution rules of
+model-bringup.md. The spec selector is
 such an addition: it is a sibling overload, so `Create(config)` and
 `Create(config, &error)` keep resolving to the original declaration and every
 existing call site compiles unchanged.
@@ -295,7 +294,7 @@ phase-parameterised kernel behind the same entry point and is selected for no
 shape, so the batched cuBLAS path is what runs
 ([kernels.md](kernels.md) Part 1).
 
-The kernels themselves are declared in [kernels.md](kernels.md).
+The kernels themselves are declared in kernels.md.
 
 ### The Muon step
 
@@ -347,7 +346,7 @@ set.
 | No plan for the shape | `cublasGemmStridedBatchedEx` |
 
 One call goes before all four rows. A `bf16` build asks the warpgroup body of
-[kernels.md](kernels.md) Part 3 section 4 first. A call of the body's class runs
+kernels.md Part 3 section 4 first. A call of the body's class runs
 on the body or stops at the host, and every other call falls through to the four
 rows above. The candidate arm of the vendor mainloop runs only when a
 measurement names it.
@@ -417,7 +416,7 @@ elementwise traffic and the launches beside them.
 
 | Decision | Rule | Reason |
 |---|---|---|
-| D2 | Keep `kernels::Gemm`, on every device and in every build | The seam already reaches a tuned batched plan, and the measured hand GEMM reached 0.68 to 0.72 of the cuBLAS rate ([kernels.md](kernels.md) Part 1) |
+| D2 | Keep `kernels::Gemm`, on every device and in every build | The seam already reaches a tuned batched plan, and the measured hand GEMM reached 0.68 to 0.72 of the cuBLAS rate (kernels.md Part 1) |
 | D3 | Keep `kMuonFusedMaxElements` at 0 | The fused schedule is fp32 and loads `float4` quads, so it cannot run on the bf16 leg |
 | D4 | Remove the launch gaps with one CUDA Graph per `(group, ns_steps)` | It keeps cuBLAS and removes 0.70 ms of launch cost with no arithmetic change |
 | D5 | Merge stages inside a family, never across a whole-matrix statistic | One block size for sixteen phases costs 6 to 10 percent |
@@ -480,4 +479,4 @@ gradient in one flat buffer.
   optimizer steps and matches losses. Per-backend tolerance: fp32 CUDA ~1e-5).
 
 The oracle fixture is consumed by the test harness described in
-[testing.md](testing.md).
+testing.md.

@@ -241,12 +241,12 @@ and choose a host:
 - **Modal**: `modal run tools/modal/app.py::pipeline_demo` runs one job on a
   T4 at fp32 and then on an H100 at bf16. `modal deploy tools/modal/app.py`
   deploys the app. See the Modal part of
-  [docs/host-portability.md](docs/host-portability.md).
+  [docs/hosts.md](docs/hosts.md).
 - **Kaggle**: two T4 cards, `--config=cuda --@rules_cuda//cuda:archs=sm_75`,
   and the sandbox backend set to `none`. See the Kaggle section of
-  [docs/host-portability.md](docs/host-portability.md).
-- **H100 node**: the memory plan, the batch plan, and the launch are in
-  [docs/host-portability.md](docs/host-portability.md) Part 1.
+  [docs/hosts.md](docs/hosts.md).
+- **H100 node**: the memory plan, the batch plan, and the launch are in the
+  H100 node run book of [docs/hosts.md](docs/hosts.md).
 
 The design in [docs/distributed.md](docs/distributed.md) covers data-parallel
 training and replicated inference across local devices.
@@ -289,7 +289,7 @@ model is `models/nanochat-default/`. `backends/cpu/caps.json` declares the
 reference device, and `backends/cuda/caps.json` declares the served devices.
 
 A bring-up adds a directory. It does not edit a frozen header. See
-[docs/model-and-device-bringup.md](docs/model-and-device-bringup.md) and
+[docs/model-bringup.md](docs/model-bringup.md) and
 [models/nanochat-default](models/nanochat-default/README.md).
 
 ## Repository layout
@@ -325,8 +325,8 @@ docs/               reference and how-to
   the remote paths.
 - [docs/post-training.md](docs/post-training.md): SFT, RL, and the chain.
 - [docs/python.md](docs/python.md): the Python API and the toolchain.
-- [docs/host-portability.md](docs/host-portability.md): the second host and
-  the Modal legs.
+- [docs/hosts.md](docs/hosts.md): the toolchain, the resources,
+  and the run books of the other hosts.
 - [docs/parity.md](docs/parity.md): the known differences from the reference.
 - [CONTRIBUTING.md](CONTRIBUTING.md): style and the Definition of Done.
 - [AGENTS.md](AGENTS.md): multi-agent coordination on the shared host.

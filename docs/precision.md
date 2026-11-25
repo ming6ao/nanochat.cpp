@@ -329,7 +329,7 @@ Four design points matter:
 
 `include/nanochat/kernels.h` is frozen and architect-owned. This change is
 additive, so it follows the evolution rules of
-[model-and-device-bringup.md](model-and-device-bringup.md) §18.
+[model-bringup.md](model-bringup.md).
 
 #### 5.2 The cuBLASLt call
 
@@ -365,7 +365,7 @@ and the model-creation check in `Model::Create`, beside the compute-dtype check.
 
 A build with fp8 on a device without support must fail when the model is
 created. Do not fall back at runtime, because
-[../README.md](../README.md) § What this is not forbids a runtime precision
+../README.md § What this is not forbids a runtime precision
 branch. The host toolkit must be CUDA 11.8 or newer, and the pinned toolkit is
 CUDA 12.0.
 
@@ -539,7 +539,7 @@ The first six checks need no GPU.
 
 - [build.md](build.md) — backends and the build configuration.
 - [kernels.md](kernels.md) — the backend seam and the GEMM entry points.
-- [performance-model.md](performance-model.md) — the precision assignment in the
+- performance-model.md — the precision assignment in the
   analytic model.
-- [host-portability.md](host-portability.md) — the host and the Kaggle
+- [hosts.md](hosts.md) — the host and the Kaggle
   procedure.

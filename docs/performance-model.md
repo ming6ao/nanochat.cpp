@@ -420,7 +420,7 @@ Three results follow.
    still leaves the step an order of magnitude below the host program. The
    chain therefore records a step time and gates the two legs against each
    other, instead of claiming a throughput (gates G2 and G3 of
-   [post-training.md](post-training.md) Part 3, section 8).
+   post-training.md Part 3, section 8).
 3. **The bf16 precision does not move the step time.** The H100 `standard` bound
    of 0.764 ms sits inside a step of tens of milliseconds, so a bf16 leg and an
    fp32 leg of the same job cost the same host time. That is why the second leg
@@ -511,7 +511,7 @@ A measured phase is a device attribution, and it costs a queue drain. The
 harness therefore drains at a phase boundary only on a step that logs
 (`log_every`), so a run pays for the split once per `log_every` steps and never
 on the steps between. The record of a logged step is exact.
-[kernels.md](kernels.md) Part 2, section 1 holds the arithmetic and section 6
+kernels.md Part 2, section 1 holds the arithmetic and section 6
 holds the change.
 
 A *row* joins a benchmark row on four identity keys, and both schemas state
@@ -530,7 +530,7 @@ when they agree on every token they both state, so a bound that also names the
 layer count still meets a measured row that does not.
 
 One model row can cover several kernels, so a `norms_and_pointwise` measurement
-joins nothing ([performance.md](performance.md) section 3).
+joins nothing (performance.md section 3).
 
 `tools/nanochat attain --bench FILE --roofline FILE` performs the join. It is
 the only place the two reports meet, and section 10 defines the record it
@@ -611,7 +611,7 @@ The version moved to 3 with the identity keys, the millisecond unit, and the
 predicted work ratio. A `v2` document is refused by `attain` with the version it
 found, because two reports from different versions describe different work.
 
-The chain of [post-training.md](post-training.md) does not pass
+The chain of post-training.md does not pass
 `--muon-ns-steps`, so gate G3 compares its prediction with the model arithmetic
 only, as section 7.3 records.
 
@@ -707,13 +707,13 @@ An aggregate row of the counter table is read from the sum of its member
 families, because one kernel is not the aggregate. The record states the summed
 time and its fraction of the bound. When the sum cannot show that it covers the
 bound, the record states the member that is missing or the shortfall instead of
-a fraction ([performance.md](performance.md) section 3).
+a fraction (performance.md section 3).
 
 The record for the depth-24 shape:
 
 | Date | Revision | Device | Build | Precision | Configuration | Bound | Measured | Fraction | Validated on | Gap cause |
 |---|---|---|---|---|---|---|---|---|---|---|
-| — | reference `a825e63` | 8 x H100 | fp8 | fp8 | d24, batch 16, grad-accum 4, 5.84e9 tokens | 57 min | 99 min | 0.57 | reference PyTorch run | The reference run, not this tree (docs/host-portability.md Part 1) |
+| — | reference `a825e63` | 8 x H100 | fp8 | fp8 | d24, batch 16, grad-accum 4, 5.84e9 tokens | 57 min | 99 min | 0.57 | reference PyTorch run | The reference run, not this tree (docs/hosts.md Part 1) |
 | — | this tree | 8 x H100 | fp8 | fp8 | d24, batch 16, grad-accum 4, 5.84e9 tokens | 56 min | pending | — | pending | The bound includes the row kernels and the two optimizer rows, from `tools/nanochat roofline --muon-ns-steps 5` |
 
 The record at the reference throughput shape of section 7.3.1, which is the
@@ -738,7 +738,7 @@ A trace at this shape separates them:
 1. The achieved GEMM rate. The bound charges every matrix multiply at the
    declared 989 TFLOP/s, and the vendor mainloop reads 0.87 to 0.97 of cuBLAS,
    which itself holds 70 to 80 percent of the peak
-   ([kernels.md](kernels.md) Part 3 section 5.8). That is a factor of 1.3 to 1.5.
+   (kernels.md Part 3 section 5.8). That is a factor of 1.3 to 1.5.
 2. The orthogonalisation. Section 7.3.1 prices that row at 0.48 of its own
    bound, and it is 16.7 percent of the step.
 3. The launch and host path. A trace at this shape answers this candidate:
@@ -804,7 +804,7 @@ At the rate the multiply path reaches today, a step with no passes would read
 104 ms and 41 percent, which is the reference's range. The gap is therefore the
 102 ms of passes first, and the multiply rate second. Two measurements follow:
 a trace at the 180 ms step, which separates the families at the attainment
-row's own revision, and the fp8 arm of [precision.md](precision.md), which
+row's own revision, and the fp8 arm of precision.md, which
 attacks the multiply rate. Section 7.3.1 prices the same families, so a
 measured row and the bound join family by family.
 
@@ -827,7 +827,7 @@ of a bound with a measurement at one revision, and it is generated.
    matrix multiplies as compute bound.
 5. The estimator reproduces the bound in section 7.2 for the depth-24 shape.
 6. The measured attention rows from phase A0 of
-   [attention.md](attention.md) appear in section 10 with their fractions, from
+   attention.md appear in section 10 with their fractions, from
    `tools/nanochat attain`. `//python:attain_test` holds the join, the shape
    matching, the fraction rule, and the validating-device rule.
 7. The phase sums equal `step_seconds`, and the depth-24 values of section 7.4
@@ -849,7 +849,7 @@ in `//tests:device_profile_test`. Check 6 needs the A0 measurement.
   table against `docs/kernels.md`.
 - **The precision assignment can drift from the code.** Keep the assignment in
   one function, and unit-test it against the layer set in
-  [precision.md](precision.md).
+  precision.md.
 - **The bandwidth peak is hard to reach.** The memory term is a bound, like
   the compute term.
 - **The phase split is an attribution.** The row kernels split evenly between
@@ -865,9 +865,9 @@ in `//tests:device_profile_test`. Check 6 needs the A0 measurement.
 
 ## See also
 
-- [performance.md](performance.md) — the measurement protocol and the anchors.
-- [emulation-engine.md](emulation-engine.md) — the emulation tier.
-- [kernels.md](kernels.md) — the kernel inventory.
-- [precision.md](precision.md) — the fp8 rule and the layer set.
-- [attention.md](attention.md) — the option decision the
+- performance.md — the measurement protocol and the anchors.
+- emulation-engine.md — the emulation tier.
+- kernels.md — the kernel inventory.
+- precision.md — the fp8 rule and the layer set.
+- attention.md — the option decision the
   model gates.

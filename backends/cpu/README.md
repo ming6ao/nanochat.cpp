@@ -5,7 +5,7 @@ correctness baseline, the oracle-on-CPU path, and the backend that lets the
 workflow, optimizer, and model run before any GPU kernel exists.
 
 It is also the proof of the primitive and composition tier
-(`docs/model-and-device-bringup.md` section 7.4): the loops in `kernels.cc` are
+(`docs/kernels.md`): the loops in `kernels.cc` are
 the primitives, `src/ops.cc` is the definition of the compositions over them, and
 this backend trades speed for clarity on purpose.
 
@@ -16,7 +16,7 @@ this backend trades speed for clarity on purpose.
   constant, so a declared string with no constant fails loudly.
 - `kernels_test.cc` — analytic checks, a finite-difference gradient check for
   every family with a backward, the declared pointwise accuracy bounds, and the
-  composition experiment of section 17. Run with `tools/nanochat test
+  composition experiment. Run with `tools/nanochat test
   //backends/cpu:kernels_test`.
 - `caps_test.cc` — the gate on the declaration: `format` and vocabulary, every
   feature name resolved through `caps_names.h`, and no fused-override bit.
@@ -174,7 +174,7 @@ actually receives. The bound gates run in the fp32 build, which is the
 correctness gate (`docs/precision.md` section 8); a bf16 store has about three
 decimal digits of its own and cannot hold an absolute bound of `1e-6`.
 
-## The section 17 experiment (record D-006), as run here
+## The composition experiment (record D-006), as run here
 
 `TestRmsNormComposition` writes `RmsNorm` forward and backward as compositions
 over `RowReduce` and `Pointwise` alone, at `B=2, T=8`, and compares them with the

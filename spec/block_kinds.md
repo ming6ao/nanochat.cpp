@@ -5,7 +5,7 @@ the model's ordered block list computes. It says nothing about which function
 runs there. That distinction is the whole point of the list: the composition
 tier, a backend's fused override, and a model package's own implementation may
 all serve one kind, and all of them must satisfy the same golden trace
-(`docs/model-and-device-bringup.md` §8.1: one definition of semantics, N
+(`docs/model-bringup.md`: one definition of semantics, N
 implementations, one golden trace).
 
 This file is the authority for the kind names. The field list that carries them
@@ -70,7 +70,7 @@ the mask. A different *pairwise pattern* — anything that is not masked softmax
 attention over the same rows — is not a variant; it is a new kind.
 
 `Attention` is the one primitive with no composition behind it
-(`docs/model-and-device-bringup.md` §7.2): its iteration space is `T x T`, and no
+(`docs/kernels.md`): its iteration space is `T x T`, and no
 composition of the other primitives reproduces its tiling without materializing
 a `T x T` tensor. So the attention kind is served by the primitive directly.
 That is not an exception to "a kind is a meaning, not a code path": the meaning
@@ -103,7 +103,7 @@ what a shared workspace is built from (§3).
 
 ## 3. Saved slots and the workspace-sharing rule
 
-`docs/model-and-device-bringup.md` §7.6 condition 1:
+`docs/kernels.md` condition 1:
 
 > A composition declares its saved slots. The slots are static and named. A
 > composition backward reads only its declared slots, so a fused override and a
@@ -141,7 +141,7 @@ A kind name does not name an owner:
 The block list names a kind for every block; nothing in the list names a
 composition, a kernel, a symbol, or a model-package file. A branch on a model
 name, or a shared `switch` that every new model must edit, is the anti-pattern
-of `docs/model-and-device-bringup.md` §15 and is rejected in review.
+of `docs/model-bringup.md` and is rejected in review.
 
 ## 5. Sharing, divergence, and addition
 
@@ -150,7 +150,7 @@ of `docs/model-and-device-bringup.md` §15 and is rejected in review.
   the other model. `AGENTS.md` §6 forbids two owners editing one file, so a
   shared kind lives above the model packages (the composition tier or a backend
   override), the sharing is recorded here, and it passes the contract owner.
-  §17 open question 4 is record D-009 in [decisions.md](decisions.md); the
+  The fourth open question is record D-009 in [decisions.md](decisions.md); the
 default is the model package.
 - **A divergence is a new kind.** If two models need `rms_norm` to compute
   different things — a different epsilon rule, a per-channel scale, a norm over a

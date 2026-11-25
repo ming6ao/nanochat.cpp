@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "model": "nanochat-default",
-  "review": "A tolerance change is a contract-owner review, not a model-owner decision. A loosened tolerance turns the isolation gate into self-certification (docs/model-and-device-bringup.md section 11).",
+  "review": "A tolerance change is a contract-owner review, not a model-owner decision. A loosened tolerance turns the isolation gate into self-certification (docs/model-bringup.md).",
   "fixtures": [
     {
       "file": "fixtures/debug_state.bin",

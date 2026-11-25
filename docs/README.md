@@ -14,7 +14,7 @@ New here? Start with [../README.md](../README.md) for the quickstart, then
 | [build.md](build.md) | What the build produces, the layers and the dependency invariants, the build configurations, the resource bounds, the third-party code, the backends and their precision, the Python distribution, the parity seam, what is not built yet, and the log of measured runs |
 | [kernels.md](kernels.md) | The backend seam: the kernel inventory, the tier column and the bring-up cost, the fusion boundary rule, the compute strategy, the API, `ScalarArg`, and the two kernel designs the tree does not implement. Part 3 is the GEMM: the warpgroup body, the record of the vendor mainloop that left the tree, and the rate backlog |
 | [model.md](model.md) | The five graphs, the no-autograd policy, the model description and its block kinds, the workspace and recompute, the public API, and the Muon step with its cuBLAS seam |
-| [model-and-device-bringup.md](model-and-device-bringup.md) | The two axes: the directory contract, the kernel tiers, the model description, the planner, isolation, the conformance matrix, the checklists, and §18 the evolution rules |
+| [model-bringup.md](model-bringup.md) | The model slot: its directory, its description format, isolation, the conformance matrix row it owns, the checklist, and the evolution rules. The device axis is closed |
 | [conformance-matrix.md](conformance-matrix.md) | The model/device/tier/graph matrix. **Generated** by `tools/gen_matrix.py`; do not edit a row |
 | [examples.md](examples.md) | The two smallest examples of the public API: what each one shows, how to run it, the six design decisions, and its line budget |
 | [checkpoint-format.md](checkpoint-format.md) | The checkpoint container: the version 1 and version 0 layouts, the run-metadata decisions, the compatibility rules, and the notebook lifecycle |
@@ -50,9 +50,10 @@ New here? Start with [../README.md](../README.md) for the quickstart, then
 
 | Document | Contents |
 |---|---|
-| [host-portability.md](host-portability.md) | Toolchain, optional sandbox, devices, Kaggle, and the pipeline chain on three hosts. Part 1: the H100 node run book |
+| [hosts.md](hosts.md) | The toolchain and the resources of each host, with a run book for a Kaggle notebook and for an H100 node |
 | [dependency-admission.md](dependency-admission.md) | How the tree admits a third-party dependency: the five facts a proposal needs, the admitted set, and the first record, the Abseil 20260817.0 pin with its graph cost, its boundary rule, its gates, and its rollback |
-| [sandbox.md](sandbox.md) | Execution sandbox and host resource governance. Part 1: the GPU job queue |
+| [sandbox.md](sandbox.md) | Execution sandbox and host resource governance. The session enclave is its design record |
+| [gpu-scheduling.md](gpu-scheduling.md) | Which device runs a job: the local queue, the three remote paths, and the capability matrix of each |
 
 ## The records
 
@@ -69,8 +70,8 @@ This directory is the architect-owned reference: it says what the tree does.
 [`../spec/`](../spec/) beside it holds the *vocabulary* — the names the two axes
 declare against, and the authority a declaration is reviewed by. Where a name
 matters, the document here links into `spec/` instead of copying the table. A
-second copy of a closed list is the drift the design warns about (§17 of
-[model-and-device-bringup.md](model-and-device-bringup.md)).
+second copy of a closed list is the drift that
+[model-bringup.md](model-bringup.md) warns about.
 
 | File | Contents |
 |---|---|
@@ -108,6 +109,10 @@ command and what happened, and nothing else.
 Add a document only when a subject has no home. One document covers one subject.
 An unimplemented design lives as a clearly marked section of the document that
 owns its subject, not in a separate plan file.
+
+Cite a document from another file by its name, or by the heading it names. A
+section number breaks on every edit and no gate reads it. The numbers stay
+inside the document that owns the subject.
 
 Retire a document when its subject moves:
 

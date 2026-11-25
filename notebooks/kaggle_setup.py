@@ -13,7 +13,7 @@ first (``docs/build.md``, the Python distribution):
   reads the host contract, and builds the library.
 
 The pure helpers are testable without the shared library and without network
-access. See ``docs/host-portability.md``, section 8.
+access. See ``docs/hosts.md``.
 """
 
 from __future__ import annotations

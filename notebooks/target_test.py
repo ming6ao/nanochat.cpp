@@ -4,7 +4,7 @@ The test covers the job translation, the plan, the two job kinds of the Modal
 host, the two legs, the registry, the two roots, the record parsers, the Modal
 upload and spawn, and the live handle. The Modal SDK is a fake and the Volume
 is a file table, so the test needs no SDK, no account, no card, and no network.
-See ``docs/host-portability.md``.
+See ``docs/hosts.md``.
 """
 
 from __future__ import annotations

@@ -345,7 +345,7 @@ class ToolchainTest(unittest.TestCase):
     def test_doctor_json_reports_the_plan(self) -> None:
         """The report names the chosen implementation and the declined ones.
 
-        Section 9 rule 6 of ``docs/model-and-device-bringup.md`` makes the plan
+        Section 9 rule 6 of ``docs/model-bringup.md`` makes the plan
         observable: a user proves why their path changed without reading
         source, and rule 4 says a plan is the chosen implementation for each
         composition plus the fallbacks it declined. The fake payload stands in

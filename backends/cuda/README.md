@@ -16,7 +16,7 @@ model header, and above the seam nothing includes a CUDA header.
 maintained twice: `src/device_profile.cc` derives the profile table in
 `nanochat/device_profile.h` from it, and `device.cu` reads that derived entry
 through `FindDeviceProfile` + `CapsFromProfile` instead of keeping a second list
-(`docs/model-and-device-bringup.md` §6, §9 rule 1).
+(`docs/emulation-engine.md`).
 
 Shape, one object per device this backend supports:
 
@@ -35,7 +35,7 @@ Shape, one object per device this backend supports:
 | `devices[].is_device` / `devices[].seam` | this backend is a device, and it
   implements `kKernelSeamVersion` 2 |
 | `devices[].utilities`, `devices[].primitives` | the entry points this backend
-  supplies, by tier (`docs/model-and-device-bringup.md` §7.2) — the declaration
+  supplies, by tier (`docs/kernels.md`) — the declaration
   that makes `primitive_tier_complete` auditable instead of asserted |
 | `devices[].pointwise_codes`, `devices[].reduce_ops` | the closed code lists of
   `nanochat/kernels.h` that the implementation covers: all nine pointwise codes
@@ -115,7 +115,7 @@ exactly that.
 The two reductions are separate translation units on purpose: a per-segment
 scan and a device-wide ragged reduction are different algorithms with different
 correctness risks, and a device may run them on different units
-(`docs/model-and-device-bringup.md` §7.2, `spec/decisions.md` D-001).
+(`docs/kernels.md`, `spec/decisions.md` D-001).
 
 `caps.json` is exported as the filegroup `//backends/cuda:caps_json`, the same
 label name `//backends/cpu` uses, for the derivation and for `caps_gpu_test`.
@@ -157,7 +157,7 @@ cannot declare a `__global__` function. Its kernel carries the fused kernel's
 A fused override is a single-kernel replacement for one composition; the
 composition defines the semantics and the override is an optimization
 ([the fusion boundary rule](../../docs/kernels.md),
-`docs/model-and-device-bringup.md` §7.4 condition 1). The
+`docs/kernels.md` condition 1). The
 registration names a composition, a family, and a capability bit — never a graph,
 a block index, or a kernel symbol, which is what stops a backend from adding
 topology through the back door.
@@ -179,8 +179,7 @@ Two are not, and the reason is the vocabulary rather than the code:
   (`spec/capability_bits.md` §5). The follow-up is one header constant plus one
   row in `caps_names.h`.
 - `grad_norm` — vocabulary 1 has no override bit at all: `GradNorm` is a
-  composition with no fused counterpart (`docs/model-and-device-bringup.md`
-  §7.3, `spec/capability_bits.md` §5).
+  composition with no fused counterpart (`docs/model-bringup.md`, `spec/capability_bits.md` §5).
 
 `attention` is not registered either: `kFeatureFusedAttention` exists in the
 header (the v2 candidate of the
@@ -192,7 +191,7 @@ shapes in `fused_override_trace_test.cc`: the fused forward, its saved slots,
 and its backward against the composition's. That test holds the registration
 table and the coverage table to each other, so a family cannot be promoted
 without its gate and cannot keep a registration after losing one. It is the gate
-`docs/model-and-device-bringup.md` §7.6 requires before a fused family may be
+`docs/kernels.md` requires before a fused family may be
 removed.
 
 ## Tests

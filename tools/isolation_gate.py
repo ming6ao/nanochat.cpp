@@ -9,7 +9,7 @@ For a diff that touches ``models/<name>/**`` the gate:
 3. confirms every *other* model's committed fixtures still match their
    manifests.
 
-Step 3 is the isolation proof (``docs/model-and-device-bringup.md`` section
+Step 3 is the isolation proof (``docs/model-bringup.md`` section
 10.4), and it costs nothing: the fixture comparison runs on the CPU.  A failure
 names the offending fixture and record, so the log is enough to diagnose it.
 

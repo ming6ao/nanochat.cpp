@@ -1408,7 +1408,7 @@ void TestRowReduceClassifierOffset() {
 }
 
 // ---------------------------------------------------------------------------
-// The section 17 open-question-1 experiment (record D-006)
+// The composition experiment (record D-006)
 // ---------------------------------------------------------------------------
 //
 // `RmsNorm` forward and backward written over `RowReduce` and `Pointwise`
@@ -1926,7 +1926,7 @@ int main() {
     TestPointwiseSigmoid();
     TestPointwiseRotatePair();
     TestPointwiseTranscendentalBackward();
-    // The section 17 experiment: the composition against the fused family.
+    // The composition experiment: the composition against the fused family.
     TestRmsNormComposition();
     TestClassifier();
     TestClassifierRowScale();

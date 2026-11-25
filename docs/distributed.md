@@ -474,7 +474,7 @@ packer.
 The companion documents are:
 
 - [python](python.md) for the Python surface.
-- [post-training](post-training.md) for supervised fine-tuning and
+- post-training for supervised fine-tuning and
   reinforcement learning.
 - [eval](eval.md) for the evaluation seam.
 - [model](model.md) for the model interface.
@@ -504,7 +504,7 @@ that removes the duplication.
 
 ### 2. The seam rule
 
-The repository already states the rule for evaluation. [eval.md](eval.md)
+The repository already states the rule for evaluation. eval.md
 section 2 says "metric in Python, compute in C++." Python owns the datasets, the
 prompt rendering, the answer extraction, the code execution, and the metric
 reduction. C++ owns the model compute behind a few primitives.
@@ -553,7 +553,7 @@ Python owns four items. None of them needs tensor math.
    ids and a target list with `-1` at an ignored position.
 3. The reward and the answer extraction. GSM8K and HumanEval need text logic.
    HumanEval also runs generated code in a guarded executor.
-4. The task metrics. [eval.md](eval.md) already grants this to Python.
+4. The task metrics. eval.md already grants this to Python.
 
 The planning layer in `python/nanochat_cpp/plan.py` also stays in Python. It
 needs two numbers from C and no tensors.
@@ -572,12 +572,12 @@ stays in C++.
 Two gaps remain. `Trainer` still owns gradient accumulation and the epoch reset
 in Python, and only a per-step loss fixture gates it against `src/train.cc`. The
 supervised and reinforcement-learning stages have no `SftTrainer` and no
-`RlTrainer`; [post-training.md](post-training.md) section 5.5 lists what those need.
+`RlTrainer`; post-training.md section 5.5 lists what those need.
 
 #### 5.7 The reinforcement-learning divisor
 
 `Model::BackwardWeighted(row_weights, scale)` takes raw per-row weights, and
-[post-training.md](post-training.md) gives the divisor as the product of the
+post-training.md gives the divisor as the product of the
 valid count, the pass count, and the example count per rank. Python would
 compute that divisor today, so the normalization would not be the single source
 of truth. The divisor moves into C++ with the reinforcement-learning step.
@@ -629,7 +629,7 @@ checkpoint and keeps the fresh optimizer state
 (`docs/checkpoint-format.md` section 9.1).
 
 `TrainLoop` (`src/train.h`) still lacks the packed-row source and these items
-from [post-training.md](post-training.md) section 12:
+from post-training.md section 12:
 
 1. A progress-based learning-rate schedule.
 2. A flat or ramped Muon momentum option.
@@ -646,7 +646,7 @@ Reinforcement learning differs from supervised fine-tuning. The reward lives in
 Python, and Python must compute it for each rollout. Python is therefore in the
 control loop for every step. This is the one exception to the data-only rule.
 
-The design follows [post-training.md](post-training.md) section 8:
+The design follows post-training.md section 8:
 
 - The `rl_step` subcommand consumes rollouts and advantages from a
   fixture. It is the correctness gate for the objective, and it uses
@@ -683,7 +683,7 @@ nc.sft.run(shard, "chatsft.nchkpt01", num_iterations=1000)
 ...`. It does not run an in-process loop.
 
 A workstation run therefore obeys the entry-point rule in `AGENTS.md` section
-8. A Kaggle notebook uses the `none` sandbox backend, as [python](python.md)
+8. A Kaggle notebook uses the `none` sandbox backend, as python
 section 3.1 describes.
 
 `render_conversation` becomes a public function in `nanochat_cpp.chat`. The
@@ -723,13 +723,13 @@ section 7 states.
 ### 7. Non-goals
 
 - A distributed supervised fine-tuning run. The C++ workflow has no distributed
-  mode ([host-portability.md](host-portability.md)).
+  mode ([hosts.md](hosts.md)).
 - A preference-optimization method such as DPO.
 - A native chat template in the C++ model layer. The model stays
-  tokenizer-agnostic ([post-training.md](post-training.md) section 9).
+  tokenizer-agnostic (post-training.md section 9).
 - A callback from C++ into Python. The C interface carries data only. The
   reinforcement-learning worker uses a message protocol instead.
-- Autograd. The graph stays fixed ([model.md](model.md)
+- Autograd. The graph stays fixed (model.md
   § No autograd engine).
 
 ### 9. Invariants
@@ -1114,11 +1114,11 @@ the adapter enforces one.
 The collective reduces single precision only. `ComputeType` is `float`. The
 fp16 dtype branch is gone from the collective ([precision.md](precision.md)).
 
-[precision.md](precision.md) section 6 defines the policy. Stage 1 removed fp16
+precision.md section 6 defines the policy. Stage 1 removed fp16
 from the tree, so every reduction is fp32. The collective needs fp32 only.
 
 A rank group reduces in fp32 on every configuration, because the policy keeps
-the persistent state single precision ([precision.md](precision.md)). The device
+the persistent state single precision (precision.md). The device
 target for this work is `--config=hopper`, which computes in bf16 and adds the
 native ring. A simulated run of the same build adds `sim`.
 
@@ -1204,9 +1204,9 @@ driver function per run. Phase 6 delivers the driver, so
 `notebooks/mesh_train.py` is a thin launcher over it.
 
 Related: this page,
-this page, [python.md](python.md),
+this page, python.md,
 [build.md](build.md#layers-and-the-one-seam), and
-[model-and-device-bringup.md](model-and-device-bringup.md) §18.
+[model-bringup.md](model-bringup.md).
 
 ### 1. Purpose
 
@@ -1455,7 +1455,7 @@ device, so the order is safe.
 
 A thread-local change is invisible above the seam. The `src/**` layer sees no
 change. The `kernels.h` contract is unchanged. The evolution rules in
-[model-and-device-bringup.md](model-and-device-bringup.md) §18 permit this class
+model-bringup.md permit this class
 of change.
 
 ### 9. The in-process collective

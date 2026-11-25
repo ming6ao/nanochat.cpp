@@ -38,6 +38,59 @@ tools/nanochat build --config=cuda --@rules_cuda//cuda:archs=sm_90 \
     --define=precision=bf16 //backends/cuda:device_compile
 ```
 
+### 1.1 The capability negotiation
+
+Both sides declare. The planner resolves. Nothing else decides.
+
+```text
+model requires:  gqa, rope, sliding_window, value_gate, bf16
+device offers:   gqa, rope, sliding_window, value_gate, fp32
+resolution:      rejected: the bf16 bit is absent
+                 and the model declares no fp32 fallback
+```
+
+1. **Capability bits, not booleans.** `Caps` carries one 64-bit feature mask
+   beside its precision flags. Booleans do not compose, and each new boolean
+   touches a shared header.
+2. **Precision is declared like anything else.** A device that offers no fp8
+   path declares neither `fp8_storage` nor `fp8_gemm`, and the model either
+   runs the dense path or fails with a named gap.
+3. **The bits are named in `spec/capability_bits.md`.** One table holds the
+   name, the meaning, the numeric obligation, and the owning layer.
+4. **The resolution happens once, when the planner builds the plan.** The plan
+   names the implementation of each composition, and the fallbacks it declined.
+5. **A rejection names the gap.** The message lists the missing bits and the
+   consequence. It never reports "unsupported device".
+6. **The plan is observable.** The planner logs it, and `tools/nanochat doctor`
+   prints it, so a user proves why a path changed without reading source.
+7. **The default device is explicit.** No device becomes the default through
+   registration.
+
+### 1.2 The planner interface
+
+A plan has one dimension more than a model: `(model, device, graph)`. Decode and
+training want different choices on one device, and a mesh run wants one plan per
+rank, so the planner is not a member of the model.
+
+```cpp
+// include/nanochat/plan.h
+struct PlanRequest {
+  const ModelSpec* model;  // what the model requires
+  GraphKind graph;         // train, prefill, decode, eval, generate
+  int device_index;
+};
+
+// Pure. Reads GetCaps() and nothing else from the device.
+Plan BuildPlan(const PlanRequest& request, std::string* why_not);
+```
+
+Four rules make it worth its own file. It is pure, so a test builds a plan for a
+fabricated capability mask and a backend can be proved under the emulation tier
+before it exists. `Model::Create` is its one caller. `tools/nanochat doctor`
+calls it directly with a probe spec, so a user sees the plan before the model
+loads. And it never mutates a device: it answers a question, and something else
+acts on the answer.
+
 ## 2. The three backends
 
 A backend is one implementation of the seam beside one library policy.
@@ -397,7 +450,7 @@ the engine would agree with it by accident.
 
 - [build.md](build.md): the layers, the build configurations, and the backends.
 - [kernels.md](kernels.md): the seam, the kernel inventory, and the GEMM arms.
-- [attention.md](attention.md) Part 8: the Hopper path, and the plan of its
+- attention.md Part 8: the Hopper path, and the plan of its
   backward tile.
-- [testing.md](testing.md): the test tiers, the trace, and the tolerances.
-- [precision.md](precision.md): the fp8 design this document supports.
+- testing.md: the test tiers, the trace, and the tolerances.
+- precision.md: the fp8 design this document supports.

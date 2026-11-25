@@ -102,7 +102,7 @@ link decision rather than as a source change, so a stable interface is the
 default and cheap by construction. Rules 4 and 5 are the isolation promise:
 they keep two workstreams out of each other's files. The evolution rules for a
 frozen header are in
-[model-and-device-bringup.md](model-and-device-bringup.md#18-evolution-rules).
+[model-bringup.md](model-bringup.md#12-evolution-rules).
 
 ## Build configurations
 
@@ -344,7 +344,7 @@ shapes.
 
 A new kernel family reaches below the replacement boundary of the seam. It
 therefore touches a frozen header, under the evolution rules in
-[model-and-device-bringup.md](model-and-device-bringup.md#18-evolution-rules).
+[model-bringup.md](model-bringup.md#12-evolution-rules).
 
 ## The Python distribution
 

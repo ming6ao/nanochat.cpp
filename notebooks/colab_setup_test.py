@@ -7,7 +7,7 @@ sources, in this order: the call's argument, ``NANOCHAT_BAZEL_CACHE``, and
 two calls that would clone or compile are patched.
 
 See ``docs/build.md``, the Python distribution, and
-``docs/host-portability.md`` section 8.
+``docs/hosts.md``.
 """
 
 from __future__ import annotations

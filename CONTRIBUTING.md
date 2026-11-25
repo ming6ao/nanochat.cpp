@@ -79,4 +79,4 @@ nothing else. Reject the change if it edits a frozen header, a shared source
 file, a shared build file, or another package for one model or one device.
 Accept it only if a contract extension lands first. The authority and the full
 list are §13 of
-[docs/model-and-device-bringup.md](docs/model-and-device-bringup.md).
+[docs/model-bringup.md](docs/model-bringup.md).

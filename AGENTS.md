@@ -44,7 +44,7 @@ through the integrator.
 | **Harness** | `src/cli.{h,cc}`, `src/command.h`, `src/commands.cc`, `src/nanochat_cli.cc`, `src/*_command.cc`, `src/plan_main.cc`, `src/train.cc`, `src/data.cc`, `src/eval.cc`, `src/performance_model.cc`, `src/device_profile.cc`, `include/nanochat/{data,scheduler,logger,mfu}.h` | Model API |
 | **Python surface** | `python/**` except `cli.py` and `_entry.py` (`pipeline.py` and `tests/pipeline_test.py` are here), `bindings/**`, `tools/modal/app.py`, `tools/modal/modal_app_test.py` | C ABI `capi.h`, Model API |
 | **Data pipeline** | `src/tokenizer/**`, `src/parquet/**`, `include/nanochat/{tokenizer,bpe_trainer}.h` | frozen `data.h` |
-| **Notebooks** | `notebooks/**`, `tools/kaggle/**` | `docs/host-portability.md` |
+| **Notebooks** | `notebooks/**`, `tools/kaggle/**` | `docs/hosts.md` |
 | **Examples** | `examples/**`, one package per directory: `examples/hello_world/**` (inference) and `examples/checkpoint_roundtrip/**` (the container) | public `include/nanochat/**` and `//src:model`; no vendor header, no `backends/` include (`docs/examples.md`) |
 | **Simulator** | `tools/cuda_sim/**` (the API interposer, the emulation engine, `cuda_sim.map`, `check_symbols.py`) | `docs/emulation-engine.md`, frozen `tensor.h` |
 | **Build** | `MODULE.bazel`, `.bazelrc`, `BUILD.bazel` (setup only) | Architect |
@@ -81,8 +81,10 @@ A frozen header may still gain symbols during Wave 0. After the freeze, edits
 stay architect-owned, and additive changes are preferred.
 
 A bring-up may not edit a frozen header, a shared build file, or another
-package without a contract extension first; that is the rejection list in §13
-of [docs/model-and-device-bringup.md](docs/model-and-device-bringup.md).
+package without a contract extension first; that is the rejection list of
+[docs/model-bringup.md](docs/model-bringup.md). The device axis is
+closed: no new backend is planned, so the two cards the tree runs on are the
+two it will run on.
 
 ---
 
@@ -147,7 +149,8 @@ that exhausts host RAM or CPU.
 
 The process-launch boundary handles both, through `python/nanochat_cpp/sandbox.py` (limits) and
 the GPU job queue (one worker owns the GPU). See [docs/sandbox.md](docs/sandbox.md)
-for the limits and its Part 1 for the queue.
+for the limits and [docs/gpu-scheduling.md](docs/gpu-scheduling.md) for the
+queue.
 
 ### 5.1 Tier the tests
 

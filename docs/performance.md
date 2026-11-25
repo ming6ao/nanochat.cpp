@@ -256,7 +256,7 @@ tools/nanochat attain --bench bench.json --roofline roof.json
 
 `attain` prints the fraction of the bound each family reached, the binding
 limit, and the gap. Its output is the attainment record of
-[performance-model.md](performance-model.md) section 10.
+performance-model.md section 10.
 
 **A family is a join key, so a pair joins only work both sides state.** A
 per-kernel benchmark states the kernel it times. One model row can cover several
@@ -384,9 +384,9 @@ arithmetic bound. The record is `profiles/h100-base-20step/REPORT.md`, a local
 artifact.
 CUPTI does not initialise on the local card under WSL2 and it does initialise in
 the Modal container, so the trace must come from the container
-([performance.md](performance.md) section 5).
+(performance.md section 5).
 
-Read [performance.md](performance.md) for the measurement protocol and the
+Read performance.md for the measurement protocol and the
 root-cause checklist. Read [post-training.md](post-training.md)
 for the two Modal legs and gates G2 and G3.
 
@@ -1139,7 +1139,7 @@ signature. The public API and the model do not change.
 | This document and the baseline documents | Architect (`docs/`) |
 
 One writer per file. Coordinate before a change to a shared file. See
-[AGENTS.md](../AGENTS.md) section 1.
+AGENTS.md section 1.
 
 ---
 
@@ -1210,8 +1210,8 @@ The end-to-end run is the bridge command in The measured baseline, step 4.
 
 - The shipped GEMM: `backends/cpu/kernels.cc`, function `Gemm`.
 - The kernel seam: `include/nanochat/kernels.h`, function `Gemm`.
-- The measurement protocol: [performance.md](performance.md).
-- The test tiers: [testing.md](testing.md).
-- The backend rules: [build.md](build.md), [kernels.md](kernels.md).
-- The ownership map: [AGENTS.md](../AGENTS.md).
+- The measurement protocol: performance.md.
+- The test tiers: testing.md.
+- The backend rules: build.md, kernels.md.
+- The ownership map: AGENTS.md.
 - The measured baseline, above.

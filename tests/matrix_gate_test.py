@@ -1,6 +1,6 @@
 """T0: the conformance matrix and the isolation gate, as checks rather than files.
 
-``docs/model-and-device-bringup.md`` makes two artifacts *generated*, and this
+``docs/model-bringup.md`` makes two artifacts *generated*, and this
 suite is the gate that keeps them generated:
 
 * section 11's model/device conformance matrix is not a maintained document. It

@@ -104,9 +104,9 @@ void CheckInvalidMetadata() {
 }
 
 // ---------------------------------------------------------------------------
-// The spec reader and the derivation (model-and-device-bringup section 8, and
-// the P2 gate of section 16): the first model's spec must derive exactly
-// today's `Config`, field by field, with no numeric change. This one equality
+// The spec reader and the derivation: the first model's spec must derive
+// exactly today's `Config`, field by field, with no numeric change. This one
+// equality
 // is the whole migration cost of the first model - a spec that derived one
 // field differently would be a second definition of the model, and the oracle
 // fixture would be comparing against two.

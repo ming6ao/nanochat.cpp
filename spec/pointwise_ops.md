@@ -4,7 +4,7 @@
 accuracy bound per code. The codes are the legs of the composition tier that the
 primitive set cannot express otherwise: without them `RmsNorm`, `QkPrep`,
 `Classifier`, and `ValueGate` cannot be written over primitives, and with them
-they can (`docs/model-and-device-bringup.md` §7.2, §7.7).
+they can (`docs/kernels.md`, and this document).
 
 This file is the authority for the code meanings and for the accuracy bounds.
 The code names live in `include/nanochat/kernels.h` and must match this table
@@ -34,8 +34,7 @@ that costs no run time.
 A stable numeric table would be needed only if a program carrying an op code
 could arrive from a different build than the runtime — a serialized kernel
 descriptor, an executable format, a plugin boundary. That belongs to the
-executable container, which is out of scope (`docs/model-and-device-bringup.md`
-§2). The enum's underlying values (0 to 11 in declaration order) are therefore
+executable container, which is out of scope (`docs/model-bringup.md`). The enum's underlying values (0 to 11 in declaration order) are therefore
 **not** a contract: no file, fixture, or `caps.json` records one, and a reader
 must never compare a stored integer against a code. What is a contract is the
 name and the meaning.
@@ -202,7 +201,7 @@ expresses it. A pair rotation reads two elements `h` apart, and its multiplier
 varies with the table position and not with the row, so neither `out[i] = f(a[i])`
 nor `out[i] = a[i / row_width] * b[i]` can state it. The only other expression
 was a host loop, which cost a blocking copy of the whole activation in each
-direction (`docs/model-and-device-bringup.md` §7.6, which asks for the missing
+direction (`docs/kernels.md`, which asks for the missing
 primitive instead).
 
 **Degenerate and rejected calls.** `row_width < 2`, an odd `row_width`, a
@@ -217,7 +216,7 @@ every row and every number downstream still looks plausible.
 ## 4. The accuracy bounds
 Every code carries **one declared absolute bound per element**, asserted over a
 stated operand envelope. This is the absolute-per-code form, taken as the working
-answer to `docs/model-and-device-bringup.md` §17 open question 2 (record D-007).
+answer to `docs/model-bringup.md` open question 2 (record D-007).
 
 | Code | Declared bound (absolute, per element) | Operand envelope the bound is asserted over |
 |---|---|---|
@@ -316,7 +315,7 @@ fails with the record name rather than quietly widening the bound.
 A tightening is free and still rises the seam version, because a reader can
 detect it: the tighter bound is what will fail a device that used to pass. A
 loosening rises the version **and** needs the contract-owner review of
-`docs/model-and-device-bringup.md` §11, because a loosened numeric obligation is
+`docs/model-bringup.md`, because a loosened numeric obligation is
 how a gate turns into decoration. Both movements are recorded in
 [versions.md](versions.md), and a bound change never renames a code: the code's
 meaning is unchanged, only its numeric promise moved.

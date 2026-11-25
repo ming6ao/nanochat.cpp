@@ -1,5 +1,5 @@
 // tests/plan_gate_test.cc -- the bring-up gate for the device-and-graph plan
-// (section 9.1 rule 1 and section 16 P3).
+// (the planner is pure).
 //
 // The gate is one sentence: **a plan is built under T0 CPU with no device
 // present**. That is why `BuildPlan` is pure and why `src/plan_internal.h`

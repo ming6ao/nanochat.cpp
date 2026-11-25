@@ -74,7 +74,7 @@ The client in ``notebooks/target.py`` uploads the job inputs and spawns
 ``train`` or ``pipeline``. The run directory arrives on the ``nanochat-runs``
 Volume at ``/runs``, so the notebook polls it. A publish also runs here,
 beside the checkpoint, so the checkpoint never crosses the notebook. See
-``docs/host-portability.md``.
+``docs/hosts.md``.
 
 Create the Secret once, so a publish can reach the Hub:
 
@@ -335,7 +335,7 @@ G3_RATIO_BAND = (1.0, 200.0)
 #: The local repository this file is deployed from. `modal run` mounts the
 #: entry module at `/root/app.py`, so `Path(__file__).parents[2]` raised
 #: `IndexError` in the container and the app never started. Resolve the tree
-#: instead of assuming where this file sits (`docs/host-portability.md` row 10).
+#: instead of assuming where this file sits (`docs/hosts.md` row 10).
 def _repo_root() -> Path:
     """The tree this file belongs to, on the host and inside the image.
 
@@ -691,7 +691,7 @@ IMAGE_IGNORE = (
     ".sliceme",
     # The sandbox configuration of the agent runner, which no target reads.
     "sliceme.sandbox.json",
-    # The host file of ``docs/host-portability.md`` section 8.3 pins the
+    # The host file of ``docs/hosts.md`` pins the
     # compiler and the budget of the workstation, such as /usr/bin/gcc-12, which
     # an Ubuntu 22.04 image does not have. A deploy from a host that ran
     # ``tools/kaggle/bootstrap.sh`` would otherwise build an image that cannot
