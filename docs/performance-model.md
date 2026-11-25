@@ -841,7 +841,7 @@ comparison of a bound with a measurement at one revision, and it is generated.
    matrix multiplies as compute bound.
 5. The estimator reproduces the bound in [the bound at the depth-24 shape](#the-bound-at-the-depth-24-shape) for the depth-24 shape.
 6. The measured attention rows from phase A0 of
-   attention.md appear in [the backward tile](attention.md#the-backward-tile) with their fractions, from
+   attention.md appear in [the backward tile](attention-hopper.md#the-backward-tile) with their fractions, from
    `tools/nanochat attain`. `//python:attain_test` holds the join, the shape
    matching, the fraction rule, and the validating-device rule.
 7. The phase sums equal `step_seconds`, and the depth-24 values of [the numbers a benchmark reports](#the-numbers-a-benchmark-reports)

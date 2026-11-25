@@ -479,7 +479,7 @@ the engine would agree with it by accident.
 
 - [build.md](build.md): the layers, the build configurations, and the backends.
 - [kernels.md](kernels.md): the seam, the kernel inventory, and the GEMM arms.
-- attention.md [The Hopper path](attention.md#the-hopper-path): the Hopper path, and the plan of its
+- attention.md [The Hopper path](attention-hopper.md): the Hopper path, and the plan of its
   backward tile.
 - testing.md: the test tiers, the trace, and the tolerances.
 - precision.md: the fp8 design this document supports.
