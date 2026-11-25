@@ -205,14 +205,16 @@ class AppTest(unittest.TestCase):
                          ["attention_bench", "attention_check",
                           "attention_hopper_check",
                           "gemm_bench",
-                          "gemm_check", "gemm_profile", "pointwise_bench",
-                          "wgmma_bench"])
+                          "gemm_check", "gemm_profile", "muon_bench",
+                          "pointwise_bench", "wgmma_bench"])
         self.assertEqual(module.CARD_JOBS["pointwise_bench"].job.__name__,
                          "bench_pointwise_h100")
         self.assertEqual(module.CARD_JOBS["gemm_check"].job.__name__,
                          "check_gemm_h100")
         self.assertEqual(module.CARD_JOBS["gemm_bench"].job.__name__,
                          "bench_gemm_h100")
+        self.assertEqual(module.CARD_JOBS["muon_bench"].job.__name__,
+                         "bench_h100")
         self.assertEqual(module.CARD_JOBS["attention_check"].job.__name__,
                          "check_attention_h100")
         self.assertEqual(module.CARD_JOBS["attention_bench"].job.__name__,
@@ -227,7 +229,7 @@ class AppTest(unittest.TestCase):
         self.assertNotIn("wgmma_probe", module.CARD_JOBS)
         self.assertNotIn("attention_wgmma", module.CARD_JOBS)
         for name in ("gemm_bench", "attention_bench", "pointwise_bench",
-                     "wgmma_bench", "gemm_profile"):
+                     "wgmma_bench", "gemm_profile", "muon_bench"):
             self.assertTrue(module.CARD_JOBS[name].takes_argv)
         for name in ("gemm_check", "attention_check",
                      "attention_hopper_check"):
