@@ -4,8 +4,8 @@ This document states the kernel seam a backend answers, the four tiers its
 entries fall into, and the two hand-written bodies that ship on the GPU: the
 warpgroup GEMM and the two row-kernel designs.
 
-The seam is `include/nanochat/kernels.h`. It is frozen and architect-owned, and
-every backend implements it whole.
+The seam is `include/nanochat/kernels.h`. It is frozen and architect-owned,
+and every backend implements it whole.
 
 ## The seam and its four tiers
 
@@ -35,14 +35,14 @@ Six utilities: `Alloc`, `Free`, `Memcpy`, `Memset`, `Synchronize`, and
 and `EmbeddingBackward`; `AttentionForward` and `AttentionBackward`.
 
 The tier boundary is what a backend supplies, not what it computes by hand. A
-primitive that delegates to a library is still a primitive: `Gemm` calls cuBLAS
-on CUDA and a reference loop on the CPU.
+primitive that delegates to a library is still a primitive: `Gemm` calls
+cuBLAS on CUDA and a reference loop on the CPU.
 
-`Attention` stays primitive. Its iteration space is T x T, and no composition of
-the other primitives reproduces its tiling without materializing a T x T tensor.
-The required variant is causal, group-query, full context, and sliding window,
-at one tile size. The only model in the tree uses the sliding window, so a
-full-context-only attention cannot run it.
+`Attention` stays primitive. Its iteration space is T x T, and no composition
+of the other primitives reproduces its tiling without materializing a T x T
+tensor. The required variant is causal, group-query, full context, and sliding
+window, at one tile size. The only model in the tree uses the sliding window,
+so a full-context-only attention cannot run it.
 
 The two reductions are separate entries on purpose. A per-segment reduce is a
 coalesced scan inside one work group. A ragged reduce to one scalar is a
@@ -104,9 +104,9 @@ Three conditions keep the chain honest.
 The consequence for the CPU backend is deliberate. It is primitives plus
 compositions, and its fused families are unreachable: its `caps.json` declares
 no `override_*` bit, so the planner resolves every composition to the
-composition path. The fused symbols that remain in `backends/cpu/kernels.cc` go
-once `src/` calls the composition instead. The fixtures prove that the values
-stay inside the committed tolerance.
+composition path. The fused symbols that remain in `backends/cpu/kernels.cc`
+go once `src/` calls the composition instead. The fixtures prove that the
+values stay inside the committed tolerance.
 
 ### When a composition cannot express its backward
 
@@ -117,9 +117,9 @@ writable over primitives. Today a backward saves state inside the kernel:
 same decision at the composition level.
 
 When a composition's backward needs an operation the primitive set lacks, add
-the missing primitive. Do not keep a fused family. A new primitive serves every
-future composition, and a fused family serves one composition and must be
-reimplemented on every backend.
+the missing primitive. Do not keep a fused family. A new primitive serves
+every future composition, and a fused family serves one composition and must
+be reimplemented on every backend.
 
 Two conditions bound the rule. A composition declares its saved slots, which
 are static and named in [model.md](model.md), so a fused override and a
@@ -131,30 +131,30 @@ backward's trace at the `T1 GPU correctness` shapes, within tolerance.
 
 ### The seam version
 
-The seam version lives in the `include/nanochat/kernels.h` header comment rather
-than in one symbol, because a backend implements the header as one contract. It
-rises once per change set, under the evolution rules of
-[model-bringup.md](model-bringup.md#12-evolution-rules), and a
-bring-up pins the number it implements. An addition is free, a removal needs one
-deprecation release, and a meaning change needs a new name.
+The seam version lives in the `include/nanochat/kernels.h` header comment
+rather than in one symbol, because a backend implements the header as one
+contract. It rises once per change set, under the evolution rules of
+[model-bringup.md](model-bringup.md#evolution-rules), and a bring-up pins the
+number it implements. An addition is free, a removal needs one deprecation
+release, and a meaning change needs a new name.
 
-## Part 3. The GEMM: the warpgroup body and cuBLAS
+## The GEMM: the warpgroup body and cuBLAS
 
-The tree asks one device path for a GEMM call and keeps cuBLAS for every call it
-does not take.
+The tree asks one device path for a GEMM call and keeps cuBLAS for every call
+it does not take.
 
 1. The hand warpgroup mainloop of `backends/cuda/gemm/gemm_wgmma.cu`. It is the
-   shipped answer for every call of its class (section 4).
+   shipped answer for every call of its class ([the hand warpgroup mainloop](#the-hand-warpgroup-mainloop)).
 2. cuBLAS, through the seam's `Gemm`, `GemmWgrad`, and `GemmScaledFp8`.
 
 **Sections 1, 2, 3, and 5 of this part are removed.** They held the Hopper
 mainloop that the tree borrowed from NVIDIA CUTLASS, its scaled fp8 arm, the
 candidate registry, and the sweep that promoted a candidate onto a shape. The
 five candidates cost eight vendor instantiations each and several minutes of
-compile time per target, and the measurement never gave a promoted row more than
-1.18 of cuBLAS. The vendor headers left the tree in this revision, so the
-numbers stay where they were and only these sections are missing. Section 6
-keeps the rate record and the levers that survive.
+compile time per target, and the measurement never gave a promoted row more
+than 1.18 of cuBLAS. The vendor headers left the tree in this revision, so the
+numbers stay where they were and only these sections are missing. [the rate
+backlog](#the-rate-backlog) keeps the rate record and the levers that survive.
 
 No frozen header changes, and the seam gains no entry point: `Gemm`,
 `GemmWgrad`, and `GemmScaledFp8` hold every signature these paths need.
@@ -164,10 +164,11 @@ serves itself, and which it delegates to the CPU backend, is that backend's
 **library policy**, and `Caps::has_cublas` states it. cuBLAS is therefore an arm
 of one entry point inside one backend, and it is not a layer of the tree.
 
-The warpgroup body is a measurement switch and not a build: `NANOCHAT_GEMM_LIB`
-names the library arm for an A/B run, and an unset variable leaves the body.
+The warpgroup body is a measurement switch and not a build:
+`NANOCHAT_GEMM_LIB` names the library arm for an A/B run, and an unset
+variable leaves the body.
 
-### 4. The hand warpgroup mainloop
+### The hand warpgroup mainloop
 
 **The performance class, and why a call stops.** The seam answers one path for a
 call of its class and cuBLAS for every other call. It also answers a third
@@ -183,58 +184,61 @@ question before it dispatches: is this call worth the GPU at all. The rule is
    `min(peak, intensity * bandwidth)`, must reach half the declared peak. A call
    under it moves three bytes for every two it reuses.
 
-A call the rule refuses **stops at the host and ends the process** with the rule,
-the shape, both numbers, the device rate, and the one change that clears it: rows
-to a stated count, `k` to a stated depth, or a statement that no `k` clears the
-rule at that width. There is no fallback and no switch.
+A call the rule refuses **stops at the host and ends the process** with the
+rule, the shape, both numbers, the device rate, and the one change that clears
+it: rows to a stated count, `k` to a stated depth, or a statement that no `k`
+clears the rule at that width. There is no fallback and no switch.
 
 **Two rules stop on a measured shape only.** The depth rule is structural, so it
 stops any call of the body's class. The two rate rules compare against
-`docs/baselines.json`, and that file holds a measured fraction of cuBLAS for the
-closed list and for nothing else. So a rate refusal stops a closed-list shape,
-which the `gemm_wgmma` entry covers. Any other call keeps the body and its
-verdict is reported by `CheckConfigGemmClass` before a run states a larger batch.
+`docs/baselines.json`, and that file holds a measured fraction of cuBLAS for
+the closed list and for nothing else. So a rate refusal stops a closed-list
+shape, which the `gemm_wgmma` entry covers. Any other call keeps the body and
+its verdict is reported by `CheckConfigGemmClass` before a run states a larger
+batch.
 
 **The two constants are calibrated, and the calibration is in the gate.** With
 `kIntensityShare = 0.5` and `kLaunchMultiple = 5` the tightest shipped row,
-`linear:wgrad:kv`, keeps 2.7 times the intensity margin and 1.8 times the launch
-margin. A rule tightened past those numbers would end a training run at its first
-step, so `//backends/cuda/gemm:gemm_class_test` states both. The same gate states
-the shapes the rule refuses, and `bench_shapes_test` states that no row of the
-measurement sweep is one of them: a refused shape cannot be a row, because it
-would stop the sweep instead of failing a check.
+`linear:wgrad:kv`, keeps 2.7 times the intensity margin and 1.8 times the
+launch margin. A rule tightened past those numbers would end a training run at
+its first step, so `//backends/cuda/gemm:gemm_class_test` states both. The
+same gate states the shapes the rule refuses, and `bench_shapes_test` states
+that no row of the measurement sweep is one of them: a refused shape cannot be
+a row, because it would stop the sweep instead of failing a check.
 
 
 **Status.** Steps 1 to 5 have run, and the rate work took six tries: the raster
-and the deeper pipeline, the split over the contraction axis, the reduction pass
-that split pays for, and a walk over the tiles. The body is 128 by 256 by 64,
-three instantiations over the three operand forms, a producer warpgroup, a bulk
-store, and a grouped raster. It states two schedules (section 6.3). A walk runs
-three stages with the store beside the window. A split call runs four with the
-store over it. Two other schedules for the walk were measured and refused, and
-section 6.3 states them. The device gate passed on an
-H100 80GB HBM3 over all three forms and both stores. The GPU row is the
-`gemm_wgmma` entry of [baselines.json](baselines.json): 0.807 to 1.024 of cuBLAS
-over the 15 served rows at a mean of 0.894, with `linear:wgrad:kv` and
-`linear:dgrad:fc` at or past parity, and every row in the performance class of
-the section above. Section 6.2 states the last
-change, which held 41 and 25 percent of the two rows that split. Step 6 is held
-at the boundary the operator set: the judge and the host stop are in, the library
-path stays for the Muon product, and the removal waits for that product to have a
-home of its own. This revision replaces the eight steps and the refusal design of
-the first plan.
+and the deeper pipeline, the split over the contraction axis, the reduction
+pass that split pays for, and a walk over the tiles. The body is 128 by 256 by
+64, three instantiations over the three operand forms, a producer warpgroup, a
+bulk store, and a grouped raster. It states two schedules ([the walk that pays
+the fill once](#the-walk-that-pays-the-fill-once)). A walk runs three stages
+with the store beside the window. A split call runs four with the store over
+it. Two other schedules for the walk were measured and refused, and [the walk
+that pays the fill once](#the-walk-that-pays-the-fill-once) states them. The
+device gate passed on an H100 80GB HBM3 over all three forms and both stores.
+The GPU row is the `gemm_wgmma` entry of [baselines.json](baselines.json):
+0.807 to 1.024 of cuBLAS over the 15 served rows at a mean of 0.894, with
+`linear:wgrad:kv` and `linear:dgrad:fc` at or past parity, and every row in
+the performance class of the section above. [the pass the split pays
+for](#the-pass-the-split-pays-for) states the last change, which held 41 and
+25 percent of the two rows that split. Step 6 is held at the boundary the
+operator set: the judge and the host stop are in, the library path stays for
+the Muon product, and the removal waits for that product to have a home of its
+own. This revision replaces the eight steps and the refusal design of the
+first plan.
 
 Four things changed. The work is the big tensor shapes. A second kernel is a
-cost to avoid. The library is a baseline, so a shape the body cannot take stops
-at the host. And the Muon product is the benchmark's own question, which the
-model answers later.
+cost to avoid. The library is a baseline, so a shape the body cannot take
+stops at the host. And the Muon product is the benchmark's own question, which
+the model answers later.
 
 The subject is the warpgroup body: a hand-written kernel on the warpgroup
-instruction. The compile cost decided it. One candidate translation unit of the
-vendor route held 523,446 preprocessed lines and compiled in 4:16 on the
-development host, and the whole vendor arm took 44 minutes there. The body is one
-translation unit of 38,279 lines and compiles in 19 seconds. The vendor arm left
-the tree in this revision, so the body is the one device path.
+instruction. The compile cost decided it. One candidate translation unit of
+the vendor route held 523,446 preprocessed lines and compiled in 4:16 on the
+development host, and the whole vendor arm took 44 minutes there. The body is
+one translation unit of 38,279 lines and compiles in 19 seconds. The vendor
+arm left the tree in this revision, so the body is the one device path.
 
 **The four decisions of this revision.**
 
@@ -266,7 +270,7 @@ the tree in this revision, so the body is the one device path.
 2. **The fp8 tier is refused and withdrawn** in
    [../spec/versions.md](../spec/versions.md), because its arm is parked and the
    library leaves. The k-split, which stream-K also supplies, is the backlog item
-   of the rows that under-fill the GPU (section 6.3).
+   of the rows that under-fill the GPU ([the walk that pays the fill once](#the-walk-that-pays-the-fill-once)).
 3. **The device floor is `sm_90a`,** so the T4 leaves the supported list.
 4. **The closed shape list stops being a routing table.** It becomes the
    benchmark manifest, the seam reads no table, and the Muon rows move into a
@@ -279,8 +283,9 @@ engine maps the mechanisms it calls. It serves every row of the class.
 of the GPU peak with no data movement, over the 1280 by 1280 by 1280 shape.
 cuBLAS holds 693 to 785 TFLOP/s on the rows above 4096, which is 70 to 79
 percent of the declared peak (section 5.8). The instruction is therefore not
-the ceiling. The copy, the shared layout, the pipeline depth, and the store hold
-the gap, and each one is a mechanism of section 4.
+the ceiling. The copy, the shared layout, the pipeline depth, and the store
+hold the gap, and each one is a mechanism of [the hand warpgroup
+mainloop](#the-hand-warpgroup-mainloop).
 
 **What the tree holds, after steps 1 to 4.**
 
@@ -291,8 +296,8 @@ the gap, and each one is a mechanism of section 4.
 | `backends/cuda/kernels/hopper_ops.cuh` | The atom at `m64n256k16`, `m64n128k16`, and `m64n64k16`, the tiled copy and its bulk store, the `mbarrier`, `setmaxnreg`, and the two orientations of a descriptor. The emulator links this header, so it serves two workstreams |
 | `//backends/cuda/gemm:gemm_wgmma` | Builds at bf16 and `sm_90a` in 19 seconds |
 | `tools/cuda_sim/emu:gemm_wgmma_emu_test` | The off-device gate, in the default loop: nine cases over the three forms, both stores, a k tail, a ragged column panel, and the alpha and beta terms |
-| Mechanisms 1 to 6 of section 4 | Present. The pipeline is three deep, and the seventh mechanism, the cluster, is out of this pass |
-| Mechanism 7 of section 4 | Absent: the cluster, the multicast copy, and the tail. The launch form states no cluster dimension, the emulation states that the multicast forms of the bulk copy are outside its first cut, and one block holds a multiprocessor at 214,016 B |
+| Mechanisms 1 to 6 of [the hand warpgroup mainloop](#the-hand-warpgroup-mainloop) | Present. The pipeline is three deep, and the seventh mechanism, the cluster, is out of this pass |
+| Mechanism 7 of [the hand warpgroup mainloop](#the-hand-warpgroup-mainloop) | Absent: the cluster, the multicast copy, and the tail. The launch form states no cluster dimension, the emulation states that the multicast forms of the bulk copy are outside its first cut, and one block holds a multiprocessor at 214,016 B |
 
 **The schedule.** One tile, and every count below is derived from it. A
 schedule that asks for a window the part cannot hold fails a static assert in
@@ -311,7 +316,8 @@ schedule that asks for a window the part cannot hold fails a static assert in
 | The accumulator | 128 registers a thread | 64 by 256 over 128 threads, so the producer gives its share back |
 | Arithmetic intensity | 85 flop a staged byte | 4.19 MFLOP against 49,152 B |
 
-Three consequences follow, and each one is part of a step and not a preference.
+Three consequences follow, and each one is part of a step and not a
+preference.
 
 - **The fp32 store leaves in two halves.** A 128 by 256 fp32 exchange tile is
   131,072 B, and it does not fit beside three stages. The store buffer is
@@ -323,7 +329,7 @@ Three consequences follow, and each one is part of a step and not a preference.
   instruction's read must agree about the swizzle frame. One kilobyte is that
   frame, and the two numbers above are the cost of it.
 - **The wide tile replaces the narrow one.** The 128 by 128 schedule is deleted.
-  A second schedule is the cost this revision exists to avoid, and section 3
+  A second schedule is the cost this revision exists to avoid, and [the GEMM: the warpgroup body and cuBLAS](#the-gemm-the-warpgroup-body-and-cublas)
   already states that tuning a narrow tile is not the work.
 
 **What the body takes.** Eight conditions. No row of the 15 linear rows fails
@@ -351,9 +357,9 @@ and the two descriptors; the rest of the body is shared.
 | A stored M by K, B stored K by N, bf16 C | The five `linear:dgrad` rows |
 | A stored K by M, B stored K by N, fp32 C | The five `linear:wgrad` rows |
 
-The three hold the 15 linear rows of the closed list. Those rows cost 4.36 ms of
-the 9.80 ms that one call of the 28 rows costs on cuBLAS, which is 45 percent of
-a sample. That is the whole of the class.
+The three hold the 15 linear rows of the closed list. Those rows cost 4.36 ms
+of the 9.80 ms that one call of the 28 rows costs on cuBLAS, which is 45
+percent of a sample. That is the whole of the class.
 
 **The old refusals, and what each one becomes.** The first plan refused three
 classes. One was never about the arithmetic, and the other two were the wrong
@@ -371,12 +377,13 @@ polar product is a batched call of forty small matrices. The body maps one
 problem, so it cannot serve a batch, and the product therefore reaches
 `MuonBatchedGemm` in the Muon family's own file. That is one library call with
 the arithmetic the seam served before, so the step's rate and numerics are the
-ones they had, and the GEMM seam carries the model's single-problem calls only.
-The rest of this part states the class the benchmark measures: the 15 Linear rows.
+ones they had, and the GEMM seam carries the model's single-problem calls
+only. The rest of this part states the class the benchmark measures: the 15
+Linear rows.
 
 **The Muon product belongs to the benchmark.** A Muon call is not a row of the
-GEMM class, and the GEMM body states nothing for it. The benchmark describes the
-shapes, times the arms, and names the smallest shape that keeps the rate.
+GEMM class, and the GEMM body states nothing for it. The benchmark describes
+the shapes, times the arms, and names the smallest shape that keeps the rate.
 
 | Item | The benchmark's answer |
 |---|---|
@@ -392,16 +399,16 @@ later architecture change cites.
 
 The 13 Muon rows of the closed list hold 5.44 ms of that 9.80 ms, which is 55
 percent of a step. No instantiation of this body touches that share. The
-launch-bound 5 by 12 group shows why the split matters. Three rows of the sample
-are 1.96 ms of it, and all three are launch cost.
+launch-bound 5 by 12 group shows why the split matters. Three rows of the
+sample are 1.96 ms of it, and all three are launch cost.
 
 **The fp8 tier is withdrawn.** `GemmScaledFp8` reaches cublasLt, and the callers
-are three sites in `src/ops.cc` and one in `src/hw_gate.cc`. The vendor fp8 arm
-held the tier's only device instantiation, and it left the tree with the rest of
-the vendor mainloop. The tier is therefore refused on the host and withdrawn in
-../spec/versions.md.
-Unparking one fp8 forward instantiation stays possible, and it is two more
-kernels and a 92-second target, which is the cost this plan exists to avoid.
+are three sites in `src/ops.cc` and one in `src/hw_gate.cc`. The vendor fp8
+arm held the tier's only device instantiation, and it left the tree with the
+rest of the vendor mainloop. The tier is therefore refused on the host and
+withdrawn in ../spec/versions.md. Unparking one fp8 forward instantiation
+stays possible, and it is two more kernels and a 92-second target, which is
+the cost this plan exists to avoid.
 
 **The device floor is `sm_90a`.** The body compiles for that architecture and the
 host check refuses every other device. The T4 leaves the supported list, which
@@ -409,8 +416,8 @@ withdraws the fp32 tile and its two GPU gates. No tree claims a device it
 cannot serve. A withdrawal is a version change, so it belongs to
 ../spec/versions.md and to the device declaration in
 `backends/cuda/caps.json`. An architecture above `sm_90a` needs its own target
-and its own matrix instruction, so each one is a separate bring-up and this plan
-covers none of them.
+and its own matrix instruction, so each one is a separate bring-up and this
+plan covers none of them.
 
 **The one stop, and what an immediate stop means.** No row of the class stops
 today. The stop is the guard for the shape the model adds next, and it is the
@@ -426,10 +433,11 @@ whole of the fallback design.
    the row as refused, so a sweep costs no kernel time.
 
 **What the GPU read, and what the second try bought.** The device gate found the
-one defect the emulation could not: the operand orientation is the instruction's
-own pair of immediates, and the two forms with an mn-major operand read the wrong
-bytes without it (risk 1). The first sweep then read 0.265 to 0.812 of cuBLAS
-over the 15 served rows, and two facts bounded that number.
+one defect the emulation could not: the operand orientation is the
+instruction's own pair of immediates, and the two forms with an mn-major
+operand read the wrong bytes without it (risk 1). The first sweep then read
+0.265 to 0.812 of cuBLAS over the 15 served rows, and two facts bounded that
+number.
 
 1. **The launcher asked the driver a question a call.** The first sweep read
    0.014 to 0.43 and the fixed part was 3.46 ms a call, which is far more than
@@ -457,49 +465,50 @@ over the 15 served rows, and two facts bounded that number.
    last product before either writes there. Section 12.3 replaces both of those
    with three stages and a store region of its own.
 
-The same 15 rows then read 0.279 to 0.986 of cuBLAS. The sum over the rows moved
-from 0.605 to 0.792, and the rows with many tiles read 0.70 to 0.99 at 0.49 to
-0.80 of the GPU peak. Three rows were inside the 0.04 margin of section 5.4
-item 5 on that run: `linear:dgrad:cls` at 0.986, `linear:dgrad:fc` at 0.976, and
-`linear:fwd:cproj` at 0.973. The run that added the split read two of them, at
-0.977 and 0.981, because the classifier row moved inside the drift this sample
-carries. The row below 0.28 is `linear:wgrad:kv`, which holds
-25 tiles on a GPU of 132 blocks, and it is the under-filled shape below.
+The same 15 rows then read 0.279 to 0.986 of cuBLAS. The sum over the rows
+moved from 0.605 to 0.792, and the rows with many tiles read 0.70 to 0.99 at
+0.49 to 0.80 of the GPU peak. Three rows were inside the 0.04 margin of
+section 5.4 item 5 on that run: `linear:dgrad:cls` at 0.986, `linear:dgrad:fc`
+at 0.976, and `linear:fwd:cproj` at 0.973. The run that added the split read
+two of them, at 0.977 and 0.981, because the classifier row moved inside the
+drift this sample carries. The row below 0.28 is `linear:wgrad:kv`, which
+holds 25 tiles on a GPU of 132 blocks, and it is the under-filled shape below.
 
 **The split over the contraction axis, and what it bought.** A block owns one
-output tile and the whole contraction axis, so the grid is the tile count. That
-is right for a shape whose tiles fill the GPU and wrong for one whose tiles do
-not: `linear:wgrad:kv` is 25 tiles on a GPU of 132 blocks, so its ceiling is
-25/132 of the peak whatever the block does. Its per-block rate is 0.72 of the
-peak, against 0.80 on a row that fills the GPU, so occupancy and not the block
-was the whole of its 0.136.
+output tile and the whole contraction axis, so the grid is the tile count.
+That is right for a shape whose tiles fill the GPU and wrong for one whose
+tiles do not: `linear:wgrad:kv` is 25 tiles on a GPU of 132 blocks, so its
+ceiling is 25/132 of the peak whatever the block does. Its per-block rate is
+0.72 of the peak, against 0.80 on a row that fills the GPU, so occupancy and
+not the block was the whole of its 0.136.
 
-The split answers it. `SplitFor` states the count, and **the count divides**. A
-call whose tiles fill the GPU takes one block a tile. A call that leaves the
+The split answers it. `SplitFor` states the count, and **the count divides**.
+A call whose tiles fill the GPU takes one block a tile. A call that leaves the
 GPU idle takes the largest count whose grid still fits one wave.
 
 A count that rounds up leaves blocks with no multiprocessor. Those blocks run
 after the first wave has drained, so the call pays two waves of a short
-contraction range in place of one wave of a long one. `linear:wgrad:kv` holds 25
-tiles on 132 blocks. Six splits give 150 blocks and a tail of eighteen; five give
-125 blocks in one wave. `linear:wgrad:q+proj` holds 50 tiles: three splits give
-150 blocks and a tail of eighteen, and two give 100 blocks in one wave. The
-partial planes a split writes also fall with the count.
+contraction range in place of one wave of a long one. `linear:wgrad:kv` holds
+25 tiles on 132 blocks. Six splits give 150 blocks and a tail of eighteen;
+five give 125 blocks in one wave. `linear:wgrad:q+proj` holds 50 tiles: three
+splits give 150 blocks and a tail of eighteen, and two give 100 blocks in one
+wave. The partial planes a split writes also fall with the count.
 
-Each block then takes a range of the contraction axis and writes a partial plane
-in fp32, and one reduction pass sums the planes and applies `alpha` and `beta`.
-The pass takes `kReduceBlocks` blocks a tile and one sixteen-byte request a lane,
-because a pass with one block a tile has the problem the split answers and a
-scalar lane stands in line for every request. Section 6.2 states the rates.
+Each block then takes a range of the contraction axis and writes a partial
+plane in fp32, and one reduction pass sums the planes and applies `alpha` and
+`beta`. The pass takes `kReduceBlocks` blocks a tile and one sixteen-byte
+request a lane, because a pass with one block a tile has the problem the split
+answers and a scalar lane stands in line for every request. [the pass the
+split pays for](#the-pass-the-split-pays-for) states the rates.
 
 Three details are the design and not the wiring. A partial is **fp32 whatever
-the output's width**, because the pass sums in fp32; the store width follows the
-target and is a template parameter, and a bf16 partial that summed in bf16 would
-round six times. The pass sums in the splits' own order, so a split call is as
-repeatable as one block. And the epilogue of a split block writes its own plane,
-so a store's column coordinate is the tile's and not the output's; a store that
-keeps the output's columns writes outside the plane for every tile past the
-first column, which is what the emulated gate caught.
+the output's width**, because the pass sums in fp32; the store width follows
+the target and is a template parameter, and a bf16 partial that summed in bf16
+would round six times. The pass sums in the splits' own order, so a split call
+is as repeatable as one block. And the epilogue of a split block writes its
+own plane, so a store's column coordinate is the tile's and not the output's;
+a store that keeps the output's columns writes outside the plane for every
+tile past the first column, which is what the emulated gate caught.
 
 | Row | Tiles | Split | Blocks | Before | After | Fraction |
 |---|---:|---:|---:|---:|---:|---:|
@@ -508,13 +517,14 @@ first column, which is what the emulated gate caught.
 
 The two rows gained 1.60 and 1.42 times. `linear:wgrad:q+proj` now clears the
 0.70 gate, and `linear:wgrad:kv` is 0.018 short of it. The sum over the 15 rows
-moved from 0.776 to 0.786. Section 6.2 continues from here, and its fifth
-reading of the same rows takes `linear:wgrad:kv` to parity.
+moved from 0.776 to 0.786. [the pass the split pays
+for](#the-pass-the-split-pays-for) continues from here, and its fifth reading
+of the same rows takes `linear:wgrad:kv` to parity.
 
 Both rows read below parity on this reading, and the reason is **not** the
-operand traffic this section first stated. No row of the class is bound by memory
-bandwidth. The table below states the staged bytes each row moves and the rate it
-moves them, from the run that recorded the entry:
+operand traffic this section first stated. No row of the class is bound by
+memory bandwidth. The table below states the staged bytes each row moves and
+the rate it moves them, from the run that recorded the entry:
 
 | Row | Staged GB | GB/s | Times 3.35 TB/s |
 |---|---:|---:|---:|
@@ -526,8 +536,8 @@ moves them, from the run that recorded the entry:
 | `linear:wgrad:kv` | 0.31 | 3758 | 1.12 |
 
 Every row moves its staged bytes faster than the memory system supplies them,
-because the 50 MB second-level cache serves most of the traffic. The byte count
-therefore does not order these rows.
+because the 50 MB second-level cache serves most of the traffic. The byte
+count therefore does not order these rows.
 
 The limiter is inside the block, and a trace of the two rows names it. Section
 12.2 states that measurement: the tensor loop runs at or above the rate a row
@@ -607,12 +617,12 @@ next session starts where this one stopped.
 function is the only answer the seam gives. A new shape is added by one
 condition and a rebuild.
 
-The judge, the three instantiations, the host stop, the `src/ops.cc` calls, and
-the fp8 refusal landed. The vendor arm landed with them: `dispatch.{h,cc}` lost
-its routing table and its switch, `backends/cuda/gemm/BUILD.bazel` lost the
-vendor targets, `third_party/cutlass.bzl` and the `@cutlass` repository left
-`MODULE.bazel`, and `tools/gemm_rules.py` and `tools/gemm_spill_gate.py` retired
-with the registry.
+The judge, the three instantiations, the host stop, the `src/ops.cc` calls,
+and the fp8 refusal landed. The vendor arm landed with them: `dispatch.{h,cc}`
+lost its routing table and its switch, `backends/cuda/gemm/BUILD.bazel` lost
+the vendor targets, `third_party/cutlass.bzl` and the `@cutlass` repository
+left `MODULE.bazel`, and `tools/gemm_rules.py` and `tools/gemm_spill_gate.py`
+retired with the registry.
 
 Two rows still owe their change.
 
@@ -621,10 +631,10 @@ Two rows still owe their change.
 | `backends/cuda/caps.json`, ../spec/versions.md | The T4 leaves the device list, and the fp32 and fp8 tiers retire with their devices and arms | Runtime, architect |
 | `tools/modal/app.py` | The two fp32 GPU jobs retire with the device | Python surface |
 
-The Muon product and the fp8 refusal were prerequisites and not conveniences. A
-profile that still issues either call through this seam stops on the host until
-its own kernel lands or the tier is withdrawn. That stop is the point: it costs
-no GPU time, and it names one shape.
+The Muon product and the fp8 refusal were prerequisites and not conveniences.
+A profile that still issues either call through this seam stops on the host
+until its own kernel lands or the tier is withdrawn. That stop is the point:
+it costs no GPU time, and it names one shape.
 
 **What step 4 must change.** Three lines, and each one is a contract of the
 emulation and not a preference:
@@ -677,43 +687,46 @@ emulation and not a preference:
    so the cost gate holds for the whole tree and not only for a clean one.
 
 **The retirement rule.** This section is a plan and the repository does not keep
-plans. Each step's durable part moves into the section that owns it: the rate and
-the mechanism into section 4, the measurement into [baselines.json](baselines.json),
-the arm and its refusals into
-[backends/cuda/gemm/README.md](../backends/cuda/gemm/README.md). This section is
-deleted when step 6 lands.
+plans. Each step's durable part moves into the section that owns it: the rate
+and the mechanism into [the hand warpgroup
+mainloop](#the-hand-warpgroup-mainloop), the measurement into
+[baselines.json](baselines.json), the arm and its refusals into
+[backends/cuda/gemm/README.md](../backends/cuda/gemm/README.md). This section
+is deleted when step 6 lands.
 
-### 6. The rate backlog
+### The rate backlog
 
 **State.** One device arm is left, and the warpgroup body is the shipped answer
 for every call of its class. Nine production rows read 0.9518 to 1.1757 of the
-library on the retired candidate arm. cuBLAS itself holds 693 to 785 TFLOP/s from
-4096 up, which is 70 to 79 percent of the declared peak (entry `gemm_scaling` of
-[baselines.json](baselines.json)).
+library on the retired candidate arm. cuBLAS itself holds 693 to 785 TFLOP/s
+from 4096 up, which is 70 to 79 percent of the declared peak (entry
+`gemm_scaling` of [baselines.json](baselines.json)).
 
-So the bf16 multiply is within 5 to 25 percent of the library, and the library is
-within 80 percent of the GPU. No bf16 change can double the rate. Only the width
-of the operand can.
+So the bf16 multiply is within 5 to 25 percent of the library, and the library
+is within 80 percent of the GPU. No bf16 change can double the rate. Only the
+width of the operand can.
 
-The levers below are in the order of their return. Each states the row it rests
-on, the gain, and the cost, and a lever that lands keeps its measurement here.
+The levers below are in the order of their return. Each states the row it
+rests on, the gain, and the cost, and a lever that lands keeps its measurement
+here.
 
-#### 6.1 The two rows that are tile problems
+#### The two rows that are tile problems
 
 **Evidence.** `linear:fwd:cls` reads 0.766 of cuBLAS at N=32768 in the
 `gemm_wgmma` entry, and it is the largest matrix multiply of the closed shape
 list. It holds 2.34 ms of the 9.20 ms that the fifteen rows cost.
-`linear:wgrad:kv` reads 0.682 on the warpgroup body, and 1.010 after the fix of
-section 6.2. Both rows are tile problems and not tail problems, and for the
-second row the defect was the pass the split pays for.
+`linear:wgrad:kv` reads 0.682 on the warpgroup body, and 1.010 after the fix
+of [the pass the split pays for](#the-pass-the-split-pays-for). Both rows are
+tile problems and not tail problems, and for the second row the defect was the
+pass the split pays for.
 
 **Gain.** 0.45 ms of the 2.26 ms classifier row, and a corrected weight-gradient
 row.
 
 **Measured, and refused: the tall tile at a deeper k slice.** The arithmetic of
-the tile sets this lever. A tile's arithmetic intensity is `M*N/(M+N)` FLOP for
-each staged byte. The accumulator holds `M*N` registers in total, and a block
-holds one 224-register consumer warpgroup for each 64 rows.
+the tile sets this lever. A tile's arithmetic intensity is `M*N/(M+N)` FLOP
+for each staged byte. The accumulator holds `M*N` registers in total, and a
+block holds one 224-register consumer warpgroup for each 64 rows.
 
 At `M = 128` a block asks for 61,440 of the 65,536 registers. At `M = 192` it
 asks for 86,016, which does not fit. `N` is capped at 256 by the widest
@@ -722,8 +735,8 @@ ceiling of this instruction on this register file**. Every row of the table
 already reads 85.3.
 
 A tile of 256 by 128 reads the same 85.3, and it lowers the tile count of
-`linear:wgrad:kv` from 25 to 30. A k slice of 128 keeps the intensity and leaves
-two pipeline stages only. The lever cannot move either row.
+`linear:wgrad:kv` from 25 to 30. A k slice of 128 keeps the intensity and
+leaves two pipeline stages only. The lever cannot move either row.
 
 **Measured, and refused: the cluster multicast.** A cluster of two blocks stages
 one B panel for both, which raises the intensity to 128 FLOP for each staged
@@ -734,7 +747,7 @@ It reads 1.01 times the old time on `linear:fwd:q+proj` and 0.68 times on
 `linear:wgrad:kv`, which is 47 percent slower. Two reasons, and neither is a
 defect of the code:
 
-1. **It removes bytes, and bytes are not the wall.** Section 4 states a
+1. **It removes bytes, and bytes are not the wall.** [the hand warpgroup mainloop](#the-hand-warpgroup-mainloop) states a
    staged-byte rate above the memory peak on every row of the class, so the
    cache already serves most of the traffic.
 2. **A cluster needs an even group row count.** `linear:wgrad:kv` holds five tile
@@ -742,8 +755,9 @@ defect of the code:
    30. With the split that is 150 blocks against 125, which returns the row to
    two waves: the cost the split rule removed.
 
-The patch is not in the tree. Both of these levers are refused and neither is the
-next one: the profiler of section 6.2 ran, and it named the pass the split pays
+The patch is not in the tree. Both of these levers are refused and neither is
+the next one: the profiler of [the pass the split pays
+for](#the-pass-the-split-pays-for) ran, and it named the pass the split pays
 for, which is now fixed.
 
 **Measured: what the trace of `linear:fwd:cls` names.** The `gemm_profile` GPU
@@ -756,10 +770,11 @@ arm:
 | `GemmWgmmaKernel<kNt, Bf16, false>` | 128 by 256 | 132 | 2.308 ms |
 | `sm90_xmma_..._tilesize128x128x64` | 128 by 128 | 120 | 1.870 ms |
 
-Two things follow. The body spends its whole time in one kernel, so there is no
-pass to remove and the gap is inside the mainloop. The row's loss is also not the
-tile. cuBLAS reads 1.870 ms on a **narrower** tile, at 64 FLOP a staged byte
-against the body's 85. The tile levers of section 6.1 are therefore the wrong
+Two things follow. The body spends its whole time in one kernel, so there is
+no pass to remove and the gap is inside the mainloop. The row's loss is also
+not the tile. cuBLAS reads 1.870 ms on a **narrower** tile, at 64 FLOP a
+staged byte against the body's 85. The tile levers of [the two rows that are
+tile problems](#the-two-rows-that-are-tile-problems) are therefore the wrong
 answer for this row as well.
 
 The term that separates this row from `linear:dgrad:cls` is the store. One
@@ -772,17 +787,18 @@ session read both rows, and both stage 16.11 GB:
 
 The difference is 0.377 ms for 1.07 GB, which is a marginal store rate of
 2.83 TB/s against the 3.35 TB/s memory peak. So the classifier forward moves its
-C at 84 percent of the memory peak and cuBLAS hides more of that traffic behind
-its products. The lever this names is the overlap of the epilogue with the k
-loop, and not the tile, the intensity, or the split. It needs a memory-workload
-trace, which this job does not collect.
+C at 84 percent of the memory peak and cuBLAS hides more of that traffic
+behind its products. The lever this names is the overlap of the epilogue with
+the k loop, and not the tile, the intensity, or the split. It needs a
+memory-workload trace, which this job does not collect.
 
-#### 6.2 The pass the split pays for
+#### The pass the split pays for
 
 **What the profile found.** Nothing in this document priced the reduction pass a
-split pays for, and section 4 named the issue path instead. The `gemm_profile`
-GPU job wraps `gemm_bench` in Nsight Systems and returns the total of each
-kernel. One row a run, at `--rounds 2 --iters 50`:
+split pays for, and [the hand warpgroup
+mainloop](#the-hand-warpgroup-mainloop) named the issue path instead. The
+`gemm_profile` GPU job wraps `gemm_bench` in Nsight Systems and returns the
+total of each kernel. One row a run, at `--rounds 2 --iters 50`:
 
 | Row | Main kernel | Pass before | Pass after | Share before | Share after |
 |---|---:|---:|---:|---:|---:|
@@ -790,20 +806,21 @@ kernel. One row a run, at `--rounds 2 --iters 50`:
 | `linear:wgrad:q+proj` | 89 µs | 30.55 µs | 7.46 µs | 25% | 7.7% |
 
 The trace states the other half of the finding. The main loop beats cuBLAS on
-both rows, by 1.19 and 1.07 times, so section 4's "per-multiprocessor issue"
-describes a row that fills the GPU and not these two.
+both rows, by 1.19 and 1.07 times, so [the hand warpgroup
+mainloop](#the-hand-warpgroup-mainloop)'s "per-multiprocessor issue" describes
+a row that fills the GPU and not these two.
 
 **Why the pass was slow.** It was latency bound. Four blocks a tile left six
-warps on a multiprocessor, and every lane walked a scalar plane: 593 GB/s, which
-is an eighth of the memory peak and 5.5 times slower than the benchmark's own
-100 MiB flush at 3.24 TB/s.
+warps on a multiprocessor, and every lane walked a scalar plane: 593 GB/s,
+which is an eighth of the memory peak and 5.5 times slower than the
+benchmark's own 100 MiB flush at 3.24 TB/s.
 
 **What landed.** `kReduceBlocks` moves from 4 to 16, and one lane reads four
-neighbours of a plane in one request and stores four. The sum keeps the splits'
-own order, so a split call stays as repeatable as one block. The pass now reads
-3.31 and 2.64 TB/s. Nineteen emulation cases hold the arithmetic, including both
-store widths of a split and a ragged panel under one, and the device gate passed
-over the three forms and both stores.
+neighbours of a plane in one request and stores four. The sum keeps the
+splits' own order, so a split call stays as repeatable as one block. The pass
+now reads 3.31 and 2.64 TB/s. Nineteen emulation cases hold the arithmetic,
+including both store widths of a split and a ragged panel under one, and the
+device gate passed over the three forms and both stores.
 
 | Row | Before | After | Gain | Fraction before | Fraction after |
 |---|---:|---:|---:|---:|---:|
@@ -811,22 +828,23 @@ over the three forms and both stores.
 | `linear:wgrad:q+proj` | 0.1228 ms | 0.0978 ms | 1.26 | 0.787 | **0.976** |
 
 `linear:wgrad:kv` is the first row of the class at parity with cuBLAS, and the
-mean of the 15 rows moves from 0.786 to 0.809. `linear:fwd:cls` reads 2.730 ms,
-which is inside the 2.475 to 2.802 ms spread that row carries across the
+mean of the 15 rows moves from 0.786 to 0.809. `linear:fwd:cls` reads 2.730
+ms, which is inside the 2.475 to 2.802 ms spread that row carries across the
 readings, and no split reaches it.
 
 **What is left here.** The pass is no longer a target: at 0.99 and 0.78 of the
-memory peak, the only way to make it cheaper is to move fewer bytes, which means
-a grouped weight gradient. Section 12.3 states the term this section left open,
-the per-tile fill and drain.
+memory peak, the only way to make it cheaper is to move fewer bytes, which
+means a grouped weight gradient. Section 12.3 states the term this section
+left open, the per-tile fill and drain.
 
-#### 6.3 The walk that pays the fill once
+#### The walk that pays the fill once
 
 **What the profile implied.** A block of twenty slices ran a slice in 1.03 µs and
-a block of 512 ran one in 0.80 µs, so a block carried about five microseconds its
-k loop did not. Section 6.2 left that term open: it is the pipeline fill and the
-store drain, and a block that holds a whole multiprocessor has nothing to overlap
-them with.
+a block of 512 ran one in 0.80 µs, so a block carried about five microseconds
+its k loop did not. [the pass the split pays
+for](#the-pass-the-split-pays-for) left that term open: it is the pipeline
+fill and the store drain, and a block that holds a whole multiprocessor has
+nothing to overlap them with.
 
 **What landed.** Three changes in one body.
 
@@ -839,8 +857,9 @@ them with.
 3. **The last drain deferred.** A tile's last store is committed, and its wait
    runs at the next tile's epilogue: the next tile's k loop covers it.
 
-The price is the fourth pipeline stage. The part holds 227 KB, and a four-stage
-window beside a 64 KB store is 257 KB, so the schedule states three stages.
+The price is the fourth pipeline stage. The part holds 227 KB, and a
+four-stage window beside a 64 KB store is 257 KB, so the schedule states three
+stages.
 
 **What the GPU read.** Three builds of the same binary, one sweep each:
 
@@ -864,18 +883,20 @@ window beside a 64 KB store is 257 KB, so the schedule states three stages.
 | `linear:wgrad:fc` | 0.810 | **0.721** |
 
 **What it bought and what it cost.** The seven rows of ten to twenty slices
-gained 18 to 36 percent, which is the term section 6.2 named. The five rows that
-write fp32 lost 5 to 11 percent: their blocks hold enough slices to hide the fill
-already, and they now run one stage shallower.
+gained 18 to 36 percent, which is the term [the pass the split pays
+for](#the-pass-the-split-pays-for) named. The five rows that write fp32 lost 5
+to 11 percent: their blocks hold enough slices to hide the fill already, and
+they now run one stage shallower.
 
 **The two schedules that recovered them.** A split call owns one tile a block, so
-it has nothing to walk and nothing but the pipeline to spend shared memory on. Its
-producer has issued every slice before the epilogue starts, so its store lies over
-the window, as the fourth stage always did, and the two consumers order
-themselves with one barrier. A walk call's producer refills during the epilogue,
-so its store is its own bytes and the window gives up the stage. Both live in
-one body: the split flag selects the instantiation, so the schedule, the store
-placement, and the request size follow it. No launch argument carries them.
+it has nothing to walk and nothing but the pipeline to spend shared memory on.
+Its producer has issued every slice before the epilogue starts, so its store
+lies over the window, as the fourth stage always did, and the two consumers
+order themselves with one barrier. A walk call's producer refills during the
+epilogue, so its store is its own bytes and the window gives up the stage.
+Both live in one body: the split flag selects the instantiation, so the
+schedule, the store placement, and the request size follow it. No launch
+argument carries them.
 
 | Split call | four stages, store over the window, one bf16 or two fp32 passes |
 |---|---|
@@ -888,23 +909,26 @@ placement, and the request size follow it. No launch argument carries them.
 | Split four stages, store over, two passes | **1.012** | **0.983** | **0.885** |
 | The same binary, a second run | **1.022** | **0.994** | 0.875 |
 
-The build that ships is the third, and the split's stage count is what these two
-rows want: it beats the half region by more than that build's own confound, and it
-needs no fourth store pass. `linear:dgrad:cls` is the one row of the sweep this
-session cannot pin, at 0.980 and 0.866 on two runs of one binary.
+The build that ships is the third, and the split's stage count is what these
+two rows want: it beats the half region by more than that build's own
+confound, and it needs no fourth store pass. `linear:dgrad:cls` is the one row
+of the sweep this session cannot pin, at 0.980 and 0.866 on two runs of one
+binary.
 
 **Measured, and refused: two schedules for the walk that writes fp32 C.** The
-rows that write fp32 lost 5 to 11 percent when the walk took the third stage. Two
-builds tried to buy the stage back, and the GPU refused both. Their controls
-agree. The twelve rows that neither build touched move by at most 4.7 and 3.0
-percent, at a mean under 0.5 percent. Each session therefore carries no offset.
+rows that write fp32 lost 5 to 11 percent when the walk took the third stage.
+Two builds tried to buy the stage back, and the GPU refused both. Their
+controls agree. The twelve rows that neither build touched move by at most 4.7
+and 3.0 percent, at a mean under 0.5 percent. Each session therefore carries
+no offset.
 
-The first build halved the fp32 store pair from 65,536 B to 32,768 B and took a
-fourth stage. Four stages beside that pair are 230,400 B, and the launch asks
-231,424 B with its window alignment, inside the 232,448 B limit. The epilogue
-then needs four passes instead of two, and the passes cost more than the stage
-returns. The second build went the other way: the whole pair, one store pass, and
-two stages. It loses more on the depth than it gains on the pass.
+The first build halved the fp32 store pair from 65,536 B to 32,768 B and took
+a fourth stage. Four stages beside that pair are 230,400 B, and the launch
+asks 231,424 B with its window alignment, inside the 232,448 B limit. The
+epilogue then needs four passes instead of two, and the passes cost more than
+the stage returns. The second build went the other way: the whole pair, one
+store pass, and two stages. It loses more on the depth than it gains on the
+pass.
 
 | `linear:wgrad:` row | `fc` | `cproj` | `cls` |
 |---|---:|---:|---:|
@@ -912,45 +936,46 @@ two stages. It loses more on the depth than it gains on the pass.
 | Four stages, halved pair, four passes | 0.582 | 0.634 | 0.592 |
 | Two stages, whole pair, one pass | 0.554 | 0.566 | 0.599 |
 
-So the shipped schedule is the best of the three, and each alternative spends one
-knob that the GPU charges more for than the stage it buys. The
-`gemm_wgmma_fp32_walk` entry of [baselines.json](baselines.json) holds all 15 rows
-of both runs, with the command that produced them.
+So the shipped schedule is the best of the three, and each alternative spends
+one knob that the GPU charges more for than the stage it buys. The
+`gemm_wgmma_fp32_walk` entry of [baselines.json](baselines.json) holds all 15
+rows of both runs, with the command that produced them.
 
 **What is left for these rows.** Nothing in the schedule. The three knobs are the
-depth, the store pair, and the pass count, and this table states all four corners
-of them. The next lever is the store itself. `linear:wgrad:cls` reads 0.799, and
-its 168 MB of fp32 leaves through two passes over a 64 KiB pair. A store path that
-moved it once per tile at fp32 would change the epilogue and not the schedule, and
-it needs its own measurement.
+depth, the store pair, and the pass count, and this table states all four
+corners of them. The next lever is the store itself. `linear:wgrad:cls` reads
+0.799, and its 168 MB of fp32 leaves through two passes over a 64 KiB pair. A
+store path that moved it once per tile at fp32 would change the epilogue and
+not the schedule, and it needs its own measurement.
 
 **One defect the emulation caught.** The first draft of the walk arrived twice on
-the stage handoff at a tile boundary, once for the previous slice and once at the
-end of the tile, and the nine-tile raster case deadlocked. One `pending` slice
-now states the arrival, so a tile of one slice and a tile of twenty state the
-same count.
+the stage handoff at a tile boundary, once for the previous slice and once at
+the end of the tile, and the nine-tile raster case deadlocked. One `pending`
+slice now states the arrival, so a tile of one slice and a tile of twenty
+state the same count.
 
-#### 6.4 The launch-bound Muon group
+#### The launch-bound Muon group
 
-The three Muon 5 by 12 rows stay on cuBLAS, because the warpgroup body refuses a
-shape below its tile. They are launch overhead and not rate, so they belong to
-the fused Muon kernel of Part 1 and to no GEMM tile.
+The three Muon 5 by 12 rows stay on cuBLAS, because the warpgroup body refuses
+a shape below its tile. They are launch overhead and not rate, so they belong
+to the fused Muon kernel of Part 1 and to no GEMM tile.
 
-#### 6.5 The partition for a rounded wave
+#### The partition for a rounded wave
 
 **The premise.** `linear:wgrad:fc` and `linear:wgrad:cproj` hold 200 tiles on a
 GPU of 132 blocks. The walk rounds that to two waves, so 264 slots serve 200
-tiles and the wave is 0.758 full. That is the `wave` term of section 6.1. It is
-also the whole of those two rows' gap: they read 0.760 and 0.775 against a
-ceiling of 0.758.
+tiles and the wave is 0.758 full. That is the `wave` term of [the two rows
+that are tile problems](#the-two-rows-that-are-tile-problems). It is also the
+whole of those two rows' gap: they read 0.760 and 0.775 against a ceiling of
+0.758.
 
 **The lever.** A balanced partition of the flattened (tile, slice) space. Each
-block takes a contiguous range of units, so the 200 tiles spread over 132 blocks
-at 1.52 tiles each, which is 1.52 waves instead of two. A tile the range boundary
-falls inside is written by two blocks into two partial planes, and the reduction
-pass sums them. The plane count is what separates this lever from an integer
-split. Three whole splits of the same call reach 1.67 waves and write 600 planes.
-The partition reaches 1.52 with 331.
+block takes a contiguous range of units, so the 200 tiles spread over 132
+blocks at 1.52 tiles each, which is 1.52 waves instead of two. A tile the
+range boundary falls inside is written by two blocks into two partial planes,
+and the reduction pass sums them. The plane count is what separates this lever
+from an integer split. Three whole splits of the same call reach 1.67 waves
+and write 600 planes. The partition reaches 1.52 with 331.
 
 **Measured, and refused.** The emulation returns the reference answer on five
 partition cases, including a boundary inside a tile, both stores, and a ragged
@@ -959,78 +984,82 @@ and `linear:wgrad:cproj` reads 0.700 against 0.775. The thirteen rows the mode
 never reaches move by at most 4.3 percent, so the sessions carry no offset.
 
 **Why, and it is the raster.** `RasterTile` hands a wave of blocks one compact
-group of tiles, so the group's B panels stay in the second-level cache while the
-wave reads them. For `linear:wgrad:fc` that group is 26 rows by 5 columns, which
-is 130 slots, one wave. For `linear:wgrad:cproj` it is 6 by 10, which is 60 slots,
-half a wave. A contiguous range puts the 132 blocks at 132 positions spread over
-the whole tile space, so a wave reads every panel and the cache stops serving the
-traffic. The row with the wave-sized group loses 46 percent and the row with the
-half-wave group loses 11, which is the order the mechanism predicts.
+group of tiles, so the group's B panels stay in the second-level cache while
+the wave reads them. For `linear:wgrad:fc` that group is 26 rows by 5 columns,
+which is 130 slots, one wave. For `linear:wgrad:cproj` it is 6 by 10, which is
+60 slots, half a wave. A contiguous range puts the 132 blocks at 132 positions
+spread over the whole tile space, so a wave reads every panel and the cache
+stops serving the traffic. The row with the wave-sized group loses 46 percent
+and the row with the half-wave group loses 11, which is the order the
+mechanism predicts.
 
 **What the fix is, and what it is not.** It is not a wider rule: one that
-streamed more shapes would lose more. The fix is a two-level partition. It keeps
-one whole wave per raster group and streams the blocks of the last group only, so
-the group stays compact and the rounding still pays. That is a change to the
-raster as well as to the partition, and it is the next attempt on these two
-rows. The
-`gemm_wgmma_stream` entry of [baselines.json](baselines.json) holds all 15 rows of
-the run, and the patch is not in the tree.
+streamed more shapes would lose more. The fix is a two-level partition. It
+keeps one whole wave per raster group and streams the blocks of the last group
+only, so the group stays compact and the rounding still pays. That is a change
+to the raster as well as to the partition, and it is the next attempt on these
+two rows. The `gemm_wgmma_stream` entry of [baselines.json](baselines.json)
+holds all 15 rows of the run, and the patch is not in the tree.
 
-## Part 4. Two kernel designs, and what landed
+## Two kernel designs, and what landed
 
-The arithmetic below is agreed. Both changes keep the frozen seam's meaning and
-neither adds a family. Each section states what shipped, what the gate is, and
-what is left.
+The arithmetic below is agreed. Both changes keep the frozen seam's meaning
+and neither adds a family. Each section states what shipped, what the gate is,
+and what is left.
 
-### 1. Vectorized row kernels
+### Vectorized row kernels
 
 **The pointwise family's own class.** A row or elementwise pass reuses no
 operand, so its arithmetic intensity is one or two FLOP for each byte by
-construction: `relu^2` over the `big` MLP reads 0.5 against a GEMM's 961. Judged
-by the GEMM's bound, every pass in the tree would be refused, and a rule that
-fails a well-formed memory-bound pass measures the wrong resource. So the family
-states its own rule, `backends/cuda/kernels/pointwise_class.h`.
+construction: `relu^2` over the `big` MLP reads 0.5 against a GEMM's 961.
+Judged by the GEMM's bound, every pass in the tree would be refused, and a
+rule that fails a well-formed memory-bound pass measures the wrong resource.
+So the family states its own rule, `backends/cuda/kernels/pointwise_class.h`.
 
 A pass is read against the memory rate and it breaks on the dispatch. The seam
-states one contiguous run and no strides, so a pass cannot lose the vector unit
-to a layout; it can only be too small. The rule is therefore one condition: a
-pass must move at least one launch of traffic, which is 10.05 MB on the H100. The
-second number, `kMemoryShare = 0.8`, is the share of the memory peak a pass that
-clears the floor should reach. It is a target and not a gate: the recorded entry
-`pointwise_bf16` reads 0.57 to 0.80 over the four production passes, so three of
-them are under it and a kernel change closes that gap, not a threshold change.
+states one contiguous run and no strides, so a pass cannot lose the vector
+unit to a layout; it can only be too small. The rule is therefore one
+condition: a pass must move at least one launch of traffic, which is 10.05 MB
+on the H100. The second number, `kMemoryShare = 0.8`, is the share of the
+memory peak a pass that clears the floor should reach. It is a target and not
+a gate: the recorded entry `pointwise_bf16` reads 0.57 to 0.80 over the four
+production passes, so three of them are under it and a kernel change closes
+that gap, not a threshold change.
 
 **This rule stops a step, and it does not stop a kernel.** The rule lives above
-the seam (`include/nanochat/pointwise_class.h`), and `src/ops.cc` applies it at
-every pointwise call the graph issues: a pass under the floor ends the process
-with `fatal: unsupported pointwise pass`, the code, both numbers, and the count
-that would clear it. It is applied on a device only, because the reference
-backend declares no rate and states no budget.
+the seam (`include/nanochat/pointwise_class.h`), and `src/ops.cc` applies it
+at every pointwise call the graph issues: a pass under the floor ends the
+process with `fatal: unsupported pointwise pass`, the code, both numbers, and
+the count that would clear it. It is applied on a device only, because the
+reference backend declares no rate and states no budget.
 
-The rule cannot live in the kernel seam, and the reason is the family's own gate:
-`//backends/cuda/kernels:pointwise_gpu_test` calls the kernel with a few thousand
-elements and compares every one against a host reference, so a stop there would
-refuse the test that proves the kernel this rule is calibrated against.
+The rule cannot live in the kernel seam, and the reason is the family's own
+gate: `//backends/cuda/kernels:pointwise_gpu_test` calls the kernel with a few
+thousand elements and compares every one against a host reference, so a stop
+there would refuse the test that proves the kernel this rule is calibrated
+against.
 
 **The consequence is a shape floor on a run, and it is large.** The binding pass
 of a step is the narrowest one, which is `rows * hidden` for the norm and the
 residual add: that pass moves `4 * rows * hidden` bytes at bf16. So a run on a
-GPU needs `rows * hidden` of at least 2.51 million. The `big` profile clears it
-at 16,384 rows of hidden 1280. The `demo`, `standard`, and `h100` profiles do
-not: `h100` at batch 16 is 2.10 million, which is 16 percent short, and batch
-20 at a 256-token sequence is the smallest count that clears it. A run at one of
-those three profiles now stops at its first elementwise pass. `//backends/cuda/kernels:pointwise_benchmark` states the rate
-of the passes that clear the floor, and
-`//backends/cuda/kernels:pointwise_class_test` states the rule.
+GPU needs `rows * hidden` of at least 2.51 million. The `big` profile clears
+it at 16,384 rows of hidden 1280. The `demo`, `standard`, and `h100` profiles
+do not: `h100` at batch 16 is 2.10 million, which is 16 percent short, and
+batch 20 at a 256-token sequence is the smallest count that clears it. A run
+at one of those three profiles now stops at its first elementwise pass.
+`//backends/cuda/kernels:pointwise_benchmark` states the rate of the passes
+that clear the floor, and `//backends/cuda/kernels:pointwise_class_test`
+states the rule.
 
 
 **State.** Shipped for five families and refused for the sixth. The helper is
-header-only in `backends/cuda/kernels/device_utils.cuh`, so it inlines and never
-merges a kernel boundary, and it landed as `ComputeVector`, `FloatVector`,
-`VectorReady`, and `VectorGrid`. This section previously named a `Packed<T>`
-with `LoadPacked` and `StorePacked`; no such symbol exists, so a reader of an
-older note looks for the wrong name. `ComputeVector` is `alignas(16)` and holds
-`16 / sizeof(ComputeType)` elements, so the fp32 build packs four.
+header-only in `backends/cuda/kernels/device_utils.cuh`, so it inlines and
+never merges a kernel boundary, and it landed as `ComputeVector`,
+`FloatVector`, `VectorReady`, and `VectorGrid`. This section previously named
+a `Packed<T>` with `LoadPacked` and `StorePacked`; no such symbol exists, so a
+reader of an older note looks for the wrong name. `ComputeVector` is
+`alignas(16)` and holds `16 / sizeof(ComputeType)` elements, so the fp32 build
+packs four.
 
 | Family | State | What moves in a vector |
 |---|---|---|
@@ -1044,56 +1073,58 @@ older note looks for the wrong name. `ComputeVector` is `alignas(16)` and holds
 
 **No reduction moves.** Every family in the table keeps its scalar reduction
 helper. Only the element-wise traffic is packed. A packed call is therefore
-identical to the scalar one in every bit, and not merely close. This is stricter
-than the plan asked for: the plan accepted a moved per-thread sum and let the
-oracle tolerance decide. The tree does not need to accept that, because no
-reduction has to be packed to reach the bytes.
+identical to the scalar one in every bit, and not merely close. This is
+stricter than the plan asked for: the plan accepted a moved per-thread sum and
+let the oracle tolerance decide. The tree does not need to accept that,
+because no reduction has to be packed to reach the bytes.
 
 **`grad_norm.cu` is the one refusal, and the reason is arithmetic.** Its partial
-kernel accumulates the sum of squares in double, and that norm is the value the
-clip scale divides every gradient by. A packed load re-maps a thread onto four
-consecutive elements instead of a strided set, so the double accumulation order
-changes and the norm moves in its last bits. That is a change to every update of
-the step, and it is not a change the plan's "Low" risk column priced in. The
-read is also already coalesced: one warp reads 32 consecutive floats, so the
-vector form saves one instruction per four elements and not one byte of traffic.
-It buys no bandwidth and spends the reference, so it stays out until a GPU
-measurement asks for it.
+kernel accumulates the sum of squares in double, and that norm is the value
+the clip scale divides every gradient by. A packed load re-maps a thread onto
+four consecutive elements instead of a strided set, so the double accumulation
+order changes and the norm moves in its last bits. That is a change to every
+update of the step, and it is not a change the plan's "Low" risk column priced
+in. The read is also already coalesced: one warp reads 32 consecutive floats,
+so the vector form saves one instruction per four elements and not one byte of
+traffic. It buys no bandwidth and spends the reference, so it stays out until
+a GPU measurement asks for it.
 
 **The byte rate is in, and now it is a field.** A row states the algorithm's
 traffic of one call, and the report writes the byte rate and the share of the
 GPU's memory peak beside the row's time (`nanochat/bench.h`). A kernel that
-reads a row twice counts that read once, because the second pass is the one the
-cache absorbs. Without the number a packed loop shows up as a time with no
+reads a row twice counts that read once, because the second pass is the one
+the cache absorbs. Without the number a packed loop shows up as a time with no
 denominator, which is why the plan put the rate first.
 
 **The three conditions hold in every family.** The pointer is 16-byte aligned,
-the row width divides by the vector width, and the row's own base is aligned by
-that divisibility. `VectorReady` states the first two for the caller, and the
-scalar kernel is the fallback. A buffer the caller does not own is therefore
-never read past its end, and a shape the tests use can never reach a packed loop
-by accident.
+the row width divides by the vector width, and the row's own base is aligned
+by that divisibility. `VectorReady` states the first two for the caller, and
+the scalar kernel is the fallback. A buffer the caller does not own is
+therefore never read past its end, and a shape the tests use can never reach a
+packed loop by accident.
 
 **What the gates are.** The existing family tests ride the GPU tiers. They now
-cover both paths: a tiny shape whose row width is 4 or 8 takes the packed loop,
-and a shape whose width is odd takes the scalar one. The CPU suite is unchanged,
-because the CPU backend has one loop and that loop is the reference.
+cover both paths: a tiny shape whose row width is 4 or 8 takes the packed
+loop, and a shape whose width is odd takes the scalar one. The CPU suite is
+unchanged, because the CPU backend has one loop and that loop is the
+reference.
 
 The CPU leg ran and passed. `tools/nanochat test --profile h100`
-compiles the same `.cu` sources with the host compiler, and it runs each block as
-a set of fibers. Three tests therefore compare every packed path with the CPU
-reference: `//tests:oracle_test`, `//tests:train_parity_test`, and
+compiles the same `.cu` sources with the host compiler, and it runs each block
+as a set of fibers. Three tests therefore compare every packed path with the
+CPU reference: `//tests:oracle_test`, `//tests:train_parity_test`, and
 `//tests:numerics_trace_test`. All three passed.
 
 What is left is the on-GPU tier, which measures and does not re-derive the
 arithmetic. This part is therefore `Correct off device, and the GPU tiers are
 pending a GPU run`.
 
-### 2. The classifier statistics hand-off
+### The classifier statistics hand-off
 
 The classifier holds `raw_logits_` and `dlogits_`, each 4.3 GB at `R = 32768`
-and `padded_vocab = 32768` in fp32. The logits buffer moves six times per step,
-and two of those passes rebuild statistics that the forward pass already had.
+and `padded_vocab = 32768` in fp32. The logits buffer moves six times per
+step, and two of those passes rebuild statistics that the forward pass already
+had.
 
 Two independent changes remove most of that traffic.
 
@@ -1157,24 +1188,25 @@ keeps the arithmetic it had.
 **One caveat, stated so no one chases it.** The CPU arm accumulates `sum_exp` in
 double, so the pair it stores is the float-rounded sum and the rebuild is the
 double one. The two paths there agree to the last bit of a float and not past
-it, which the test states as a `1e-6` tolerance. On a device both paths call the
-same float reduction, so the test compares those two for exact equality.
+it, which the test states as a `1e-6` tolerance. On a device both paths call
+the same float reduction, so the test compares those two for exact equality.
 
 **What this session did not measure, and what decides it.** The 17 GB and the
 step time are the design's arithmetic and not a recorded run. The gate is the
-step protocol of `docs/performance.md`. It takes two untraced runs of 200 steps
-on `base` at the H100, one before and one after. Each run reports the step time
-and the Model FLOPs share. A `base` row enters [baselines.json](baselines.json)
-only when the two runs agree on a direction.
+step protocol of `docs/performance.md`. It takes two untraced runs of 200
+steps on `base` at the H100, one before and one after. Each run reports the
+step time and the Model FLOPs share. A `base` row enters
+[baselines.json](baselines.json) only when the two runs agree on a direction.
 
-The correctness gate ran here, and it needs no GPU. `//backends/cpu:kernels_test`
-compares the two paths. `tools/nanochat test --profile h100` runs the fused
-classifier through the emulator, because the declared `h100` mask carries
-`override_classifier`, so `//tests:train_parity_test` and
-`//tests:numerics_trace_test` compare the hand-off with the CPU reference and
-both passed. `//backends/cuda/kernels:classifier_gpu_test` is the on-GPU check.
-It compares the two paths for exact equality, beside a `vocab` that divides by
-the vector width and one that does not, and it did not run here.
+The correctness gate ran here, and it needs no GPU.
+`//backends/cpu:kernels_test` compares the two paths. `tools/nanochat test
+--profile h100` runs the fused classifier through the emulator, because the
+declared `h100` mask carries `override_classifier`, so
+`//tests:train_parity_test` and `//tests:numerics_trace_test` compare the
+hand-off with the CPU reference and both passed.
+`//backends/cuda/kernels:classifier_gpu_test` is the on-GPU check. It compares
+the two paths for exact equality, beside a `vocab` that divides by the vector
+width and one that does not, and it did not run here.
 
 **The rejected option.** `llm.c` overwrites the logits buffer with the gradients,
 which would remove `dlogits_` and 4.3 GB of arena. This tree cannot do it.

@@ -1,8 +1,8 @@
 # Precision policy
 
-One build has one compute type. The tree uses fp32 and bf16 only, holds no fp16
-code, and keeps every persistent buffer in fp32. The fp8 tier is opt-in on
-Hopper and Ada, and it computes in bf16.
+One build has one compute type. The tree uses fp32 and bf16 only, holds no
+fp16 code, and keeps every persistent buffer in fp32. The fp8 tier is opt-in
+on Hopper and Ada, and it computes in bf16.
 
 Select the tier with a build configuration:
 
@@ -14,7 +14,7 @@ tools/nanochat test --config=bf16
 tools/nanochat roofline --device h100 --precision bf16 --layers 20
 ```
 
-## 1. The rule
+## The rule
 
 Use one rule for every device:
 
@@ -23,7 +23,7 @@ Use one rule for every device:
 3. Keep the persistent state in fp32 on every device.
 4. Do not use loss scaling. Neither fp32 nor bf16 needs it.
 
-### 1.1 Where a precision decision lives
+### Where a precision decision lives
 
 The build selects the precision, so a source must not test the numeric define.
 Use one of these three forms, and no other:
@@ -35,16 +35,16 @@ Use one of these three forms, and no other:
 | `#if` on a compiler fact | `__CUDACC__`, `__CUDA_ARCH__`, or an include guard | `backends/cuda/kernels/attention_flash.cu` |
 
 A precision set is not a boolean. Each package names the precisions its family
-serves in its own `BUILD.bazel`, so a fourth precision changes the packages that
-serve it and no other file. `//backends/cuda/kernels:attention` shows the shape:
-one key per precision in the `select()`, plus a stand-in source for the builds
-where the caller must still link a symbol.
+serves in its own `BUILD.bazel`, so a fourth precision changes the packages
+that serve it and no other file. `//backends/cuda/kernels:attention` shows the
+shape: one key per precision in the `select()`, plus a stand-in source for the
+builds where the caller must still link a symbol.
 
-`tools/nanochat lint` rejects a preprocessor test of `NANOCHAT_PRECISION` outside
-`include/nanochat/tensor.h`. That header holds the range and the extension steps
-for a new value.
+`tools/nanochat lint` rejects a preprocessor test of `NANOCHAT_PRECISION`
+outside `include/nanochat/tensor.h`. That header holds the range and the
+extension steps for a new value.
 
-## 2. Why fp16 is gone
+## Why fp16 is gone
 
 fp16 is the only format with a small exponent range.
 
@@ -55,13 +55,13 @@ fp16 is the only format with a small exponent range.
 - On Turing, fp16 is the only accelerated format and there is no bf16. The fp16
   peak is 65 TFLOP/s against 8.1 TFLOP/s in fp32.
 
-One GPU gains from fp16: the Turing T4. The gain costs a second compute type, a
-second storage tag, a loss-scaling project, an emulator header, and a second
+One GPU gains from fp16: the Turing T4. The gain costs a second compute type,
+a second storage tag, a loss-scaling project, an emulator header, and a second
 test leg. The bf16 path replaces that build and needs no loss scaling. The
 PyTorch reference makes the same choice and uses fp32 on pre-Ampere hardware
 (`nanochat/common.py:17-32`).
 
-## 3. Device capabilities
+## Device capabilities
 
 The table is from `src/device_profile.cc`. The rates are dense.
 
@@ -72,7 +72,7 @@ The table is from `src/device_profile.cc`. The rates are dense.
 
 The device table carries no fp16 field, and the estimator has no fp16 mode.
 
-## 4. Policy per target
+## Policy per target
 
 | Target | Arch | Compute | Persistent state | Config |
 |---|---|---|---|---|
@@ -81,10 +81,10 @@ The device table carries no fp16 field, and the estimator has no fp16 mode.
 | H100 | sm_90 | bf16 | fp32 | `--config=hopper` |
 
 A simulated Hopper build adds the engine to the device build:
-`--config=hopper --config=sim`. `--config=bf16` selects the bf16 compute type on
-any architecture.
+`--config=hopper --config=sim`. `--config=bf16` selects the bf16 compute type
+on any architecture.
 
-## 5. The storage rule
+## The storage rule
 
 This rule applies to fp32, bf16, and fp8.
 
@@ -96,8 +96,8 @@ Keep these buffers in fp32:
 - the norm statistics and the attention statistics;
 - the loss, the softmax, and the row reductions.
 
-Use the compute dtype for the activations, the GEMM operands, and the key/value
-cache.
+Use the compute dtype for the activations, the GEMM operands, and the
+key/value cache.
 
 bf16 has seven mantissa bits, and a parameter update needs more precision than
 that. bf16 has the fp32 exponent range, so no scale is necessary.
@@ -108,15 +108,16 @@ canonical checkpoint in fp32. A bf16 container is a derived compact artifact.
 The `DType` codes 0, 1, and 2 stay; code 3 belonged to `kFp16` and stays
 reserved.
 
-This rule is stricter than the reference. The reference keeps matrix parameters
-in fp32 but casts the embeddings to the compute dtype (`gpt.py:262-266`), so its
-embedding gradients are bf16. This tree keeps every parameter gradient in fp32.
+This rule is stricter than the reference. The reference keeps matrix
+parameters in fp32 but casts the embeddings to the compute dtype
+(`gpt.py:262-266`), so its embedding gradients are bf16. This tree keeps every
+parameter gradient in fp32.
 
 A bf16 build needs a mixed GEMM. The weight-gradient GEMM reads bf16 operands
 and writes an fp32 result, through `cublasGemmEx` with `Atype = Btype =
 CUDA_R_16BF`, `Ctype = CUDA_R_32F`, and `CUBLAS_COMPUTE_32F`.
 
-## 6. The bf16 compute path
+## The bf16 compute path
 
 The tree has the `Bf16` type, the `DType::kBf16` tag, device-profile bf16
 support, and bf16 peak rates. The compute path follows this contract:
@@ -152,29 +153,30 @@ The mechanism:
 - `Model.dtype` and `TensorView.dtype` report the compute type, and the
   parameter view reads and writes Python floats in both builds.
 
-## 7. Testing a bf16 build
+## Testing a bf16 build
 
 A bf16 build cannot reproduce a committed fp32 golden, so a test that compares
-against one prints a skip. Those tests keep full strength in the fp32 build. The
-skipped legs are the numeric trace, the oracle, the training parity, the scoring
-parity, the model oracle, the model gradient, and the two Python fixtures.
+against one prints a skip. Those tests keep full strength in the fp32 build.
+The skipped legs are the numeric trace, the oracle, the training parity, the
+scoring parity, the model oracle, the model gradient, and the two Python
+fixtures.
 
-A bf16 build still runs every one of those code paths through the tests that do
-not compare against a golden. The in-build two-path checks run in both builds
-with a precision-aware bound.
+A bf16 build still runs every one of those code paths through the tests that
+do not compare against a golden. The in-build two-path checks run in both
+builds with a precision-aware bound.
 
-The numeric trace has its own bf16 leg. The fixture carries an fp32, a bf16, and
-an fp8 section, and a bf16 build compares its own section byte for byte through
-`tools/dump_fixtures.py numerics`.
+The numeric trace has its own bf16 leg. The fixture carries an fp32, a bf16,
+and an fp8 section, and a bf16 build compares its own section byte for byte
+through `tools/dump_fixtures.py numerics`.
 
 The integration leg is the chain:
-`python/nanochat_cpp/pipeline.py` runs base, SFT, RL, and eval on a bf16 build,
-and the Modal H100 leg of `tools/modal/app.py` runs that chain on real Hopper
-silicon at `sm_90`. The T4 leg is the fp32 control: the same job at fp32 on
-`sm_75`, so the two reports differ in precision and in nothing else the job
-sets.
+`python/nanochat_cpp/pipeline.py` runs base, SFT, RL, and eval on a bf16
+build, and the Modal H100 leg of `tools/modal/app.py` runs that chain on real
+Hopper silicon at `sm_90`. The T4 leg is the fp32 control: the same job at
+fp32 on `sm_75`, so the two reports differ in precision and in nothing else
+the job sets.
 
-## 8. Limits
+## Limits
 
 - **The T4 is the Kaggle target, and Turing has no bf16.** It runs fp32 at 8.1
   TFLOP/s. Do not restore fp16 and do not start a loss-scaling project; reduce
@@ -186,33 +188,33 @@ sets.
 - **The precision is a build decision.** There is no runtime precision switch
   ([../README.md](../README.md) § What this is not).
 
-## Part 1. The fp8 tier
+## The fp8 tier
 
-The fp8 tier is `--config=fp8`. It computes in bf16 with fp8 GEMM operands, and
-it requires compute capability 8.9 or 9.0. Hopper reports 9.0 and Ada reports
-8.9. Ampere reports 8.0, and its tensor cores have no fp8 mode.
+The fp8 tier is `--config=fp8`. It computes in bf16 with fp8 GEMM operands,
+and it requires compute capability 8.9 or 9.0. Hopper reports 9.0 and Ada
+reports 8.9. Ampere reports 8.0, and its tensor cores have no fp8 mode.
 
-### 1. Goal and scope
+### Goal and scope
 
-Apply fp8 to the matrix multiplies, keep every other layer in bf16 or fp32, and
-keep every persistent value in fp32. The parity target is the reference
+Apply fp8 to the matrix multiplies, keep every other layer in bf16 or fp32,
+and keep every persistent value in fp32. The parity target is the reference
 `--fp8` path in `nanochat/fp8.py`.
 
-### 2. What the tree holds
+### What the tree holds
 
 `backends/cuda/kernels/fp8.cu` holds the quantize side and the shared rounding
 function. `GemmScaledFp8` runs through `cublasLt` in `backends/cuda/gemm.cu`.
 `src/fp8_policy.h` decides which operation is eligible. The CPU backend rounds
 fp8 values without a GPU
-([emulation-engine.md](emulation-engine.md#6-bf16-and-fp8)).
+([emulation-engine.md](emulation-engine.md#bf16-and-fp8)).
 
-### 3. The precision tier
+### The precision tier
 
-#### 3.1 The storage tags
+#### The storage tags
 
 `DType` gains `kFp8E4M3` and `kFp8E5M2`, one byte each. The existing tags keep
-their values, and `kComputeDType` does not change, so the on-disk contract does
-not change. The checkpoint container stays fp32.
+their values, and `kComputeDType` does not change, so the on-disk contract
+does not change. The checkpoint container stays fp32.
 
 | Format | Exponent bits | Mantissa bits | Largest value | Use |
 |---|---|---|---|---|
@@ -221,22 +223,23 @@ not change. The checkpoint container stays fp32.
 
 Use the finite encoding. The reference calls it `torch.float8_e4m3fn`, and
 cuBLAS names it `CUDA_R_8F_E4M3`. This form has no infinity. `E4M3FNUZ` is a
-different encoding with a different bias and no negative zero, and the two must
-never mix.
+different encoding with a different bias and no negative zero, and the two
+must never mix.
 
-#### 3.2 The rule that keeps the rest in fp32
+#### The rule that keeps the rest in fp32
 
-The rule of section 5 applies unchanged: master weights, parameter gradients,
-optimizer moments, and every statistic stay fp32. Use fp8 only for the GEMM
-operands and the activations that feed them.
+The rule of [the GEMM seam](#the-gemm-seam) applies unchanged: master weights,
+parameter gradients, optimizer moments, and every statistic stay fp32. Use fp8
+only for the GEMM operands and the activations that feed them.
 
 An fp8 value carries a scale, and the scale is a separate fp32 device scalar.
 Never fold the scale into the loss. The logits tensor takes the compute type,
-and the softcap, the softmax, the cross-entropy, and every reduction stay fp32.
+and the softcap, the softmax, the cross-entropy, and every reduction stay
+fp32.
 
-### 4. Scaling
+### Scaling
 
-#### 4.1 The scale rule
+#### The scale rule
 
 fp8 has few mantissa bits, so a raw cast loses most of the range. Apply one
 scale to each operand, derived from the largest absolute value of the tensor.
@@ -267,14 +270,14 @@ default and the only recipe the reference implements. A rowwise scale needs a
 kernel of its own and is later work.
 
 The GEMM receives the scale as a pointer, so the tensor core applies it during
-the multiply and the host pays for no second pass. Round to nearest with ties to
-even, once, in the shared function of `include/nanochat/fp8.h`, so the central
-processing unit, the emulator, and the device agree.
+the multiply and the host pays for no second pass. Round to nearest with ties
+to even, once, in the shared function of `include/nanochat/fp8.h`, so the
+central processing unit, the emulator, and the device agree.
 
-#### 4.2 The amax source: dynamic
+#### The amax source: dynamic
 
-The scale comes from the amax of the operand in the same step. The tree keeps no
-amax history and no decay:
+The scale comes from the amax of the operand in the same step. The tree keeps
+no amax history and no decay:
 
 1. Measure the amax of the tensor on the device.
 2. Derive the scale on the device, with the floor above.
@@ -287,19 +290,19 @@ prices the cast at five bytes of traffic per element: measure, then read and
 write. There is no persistent state, so a resume reproduces exactly.
 
 The host never reads the amax, so no device synchronization occurs. A delayed
-amax history with a decay is the NVIDIA Transformer Engine scheme. It saves one
-read of the operand and needs its own parity record.
+amax history with a decay is the NVIDIA Transformer Engine scheme. It saves
+one read of the operand and needs its own parity record.
 
-#### 4.3 Where the scales live
+#### Where the scales live
 
 Store the fp8 operand and its scale in the workspace beside the tensor they
 describe. The slot list stays static, with one byte slot per quantized tensor
 and one fp32 slot per scale. The checkpoint stores no scale state, because the
 scale is derived within the step.
 
-### 5. The GEMM seam
+### The GEMM seam
 
-#### 5.1 The new entry point
+#### The new entry point
 
 The existing entry point takes `ComputeType` pointers. A second entry point
 carries scaled fp8, so the Turing and CPU backends keep one code path:
@@ -331,7 +334,7 @@ Four design points matter:
 additive, so it follows the evolution rules of
 [model-bringup.md](model-bringup.md).
 
-#### 5.2 The cuBLASLt call
+#### The cuBLASLt call
 
 Only `cublasLtMatmul` accepts the scale pointers:
 
@@ -350,18 +353,20 @@ Only `cublasLtMatmul` accepts the scale pointers:
 | Scale attribute | `CUBLASLT_MATMUL_DESC_A_SCALE_POINTER`, `..._B_SCALE_POINTER` |
 | Fast accumulation | `CUBLASLT_MATMUL_DESC_FAST_ACCUM`: on in the forward, off in the backward |
 
-Fast accumulation changes the numerics. The reference sets `use_fast_accum=True`
-in the forward and `False` in the two backward GEMMs, and the fp8 parity bounds
-record the setting. `cublasLt` ships with the CUDA toolkit, so it is not a new
-third-party dependency. The backend gains one link edge, `@cuda//:cublasLt`.
+Fast accumulation changes the numerics. The reference sets
+`use_fast_accum=True` in the forward and `False` in the two backward GEMMs,
+and the fp8 parity bounds record the setting. `cublasLt` ships with the CUDA
+toolkit, so it is not a new third-party dependency. The backend gains one link
+edge, `@cuda//:cublasLt`.
 
 `cublasLtMatmul` needs a workspace for some algorithms. Use the existing
 workspace allocator, and size the request from the heuristic.
 
-#### 5.3 The capability gate
+#### The capability gate
 
-Add the gate in three places: `Caps::supports_fp8`, `DeviceProfile::supports_fp8`,
-and the model-creation check in `Model::Create`, beside the compute-dtype check.
+Add the gate in three places: `Caps::supports_fp8`,
+`DeviceProfile::supports_fp8`, and the model-creation check in
+`Model::Create`, beside the compute-dtype check.
 
 A build with fp8 on a device without support must fail when the model is
 created. Do not fall back at runtime, because
@@ -369,9 +374,9 @@ created. Do not fall back at runtime, because
 branch. The host toolkit must be CUDA 11.8 or newer, and the pinned toolkit is
 CUDA 12.0.
 
-### 6. The layer set
+### The layer set
 
-#### 6.1 The rule from the reference
+#### The rule from the reference
 
 The reference applies `--fp8` through a module filter. A matrix multiply
 converts when all three conditions hold:
@@ -380,15 +385,16 @@ converts when all three conditions hold:
 2. both dimensions are divisible by 16;
 3. the smaller dimension is at least 128.
 
-The first condition excludes the gather, the row kernels, and the optimizer. The
-second is a hardware requirement of the fp8 tensor core. The third excludes the
-small gate matrices, which lose more than they gain.
+The first condition excludes the gather, the row kernels, and the optimizer.
+The second is a hardware requirement of the fp8 tensor core. The third
+excludes the small gate matrices, which lose more than they gain.
 
-The token embedding and the value embeddings are gathers, so they never convert.
-The reference casts them to the compute type for the forward and keeps the fp32
-master. `src/fp8_policy.h` implements the rule as the one assignment.
+The token embedding and the value embeddings are gathers, so they never
+convert. The reference casts them to the compute type for the forward and
+keeps the fp32 master. `src/fp8_policy.h` implements the rule as the one
+assignment.
 
-#### 6.2 The assignment at depth 24
+#### The assignment at depth 24
 
 | Operation | Precision | Reason |
 |---|---|---|
@@ -408,10 +414,10 @@ master. `src/fp8_policy.h` implements the rule as the one assignment.
 | the gradient all-reduce | fp32 | the reduction operand stays fp32 |
 
 A weight has three forms: the fp32 master, the fp8 operand, and the fp8 scale.
-Keep the fp8 operand and the scale as workspace slots, and rebuild them once per
-step. Do not build a separate bf16 copy of an eligible weight.
+Keep the fp8 operand and the scale as workspace slots, and rebuild them once
+per step. Do not build a separate bf16 copy of an eligible weight.
 
-#### 6.3 The two costs that come with fp8
+#### The two costs that come with fp8
 
 1. **The cast.** One kernel per operand measures the amax, computes the scale,
    and writes the fp8 value. A fused kernel moves about five bytes per element.
@@ -421,14 +427,14 @@ step. Do not build a separate bf16 copy of an eligible weight.
    B column-major. Store each weight in the layout the GEMM wants, once at load
    time, and never copy it every step.
 
-#### 6.4 The evaluation precision
+#### The evaluation precision
 
 Evaluation and generation run in the compute type, not in fp8. The reference
 disables fp8 around every evaluation call, because an fp8 forward changes the
 sampled logits. Match it: do not build fp8 operands on the evaluation path. An
 `eval` path that runs fp8 needs a new decision and a new parity record.
 
-### 7. The backward pass
+### The backward pass
 
 The backward pass has two matrix multiplies per weight. Both need fp8 operands
 for the rate, and both need an fp32 accumulator.
@@ -470,18 +476,18 @@ Four hazards follow:
    GEMMs of a layer. Quantize it once per layer, and pass the same tensor and
    scale to both.
 
-Set fast accumulation off in both backward GEMMs. Keep the parameter gradient in
-fp32 from the moment the fp32 accumulator writes it, and never quantize it.
+Set fast accumulation off in both backward GEMMs. Keep the parameter gradient
+in fp32 from the moment the fp32 accumulator writes it, and never quantize it.
 
-#### 7.1 A staged choice
+#### A staged choice
 
 A safe first implementation uses fp8 in the forward only and bf16 in the
-backward, because the backward carries the smaller arithmetic share and the bf16
-path already exists. Add fp8 to the backward after the forward gates pass, and
-measure both. [performance-model.md](performance-model.md) holds the bound for
-each option.
+backward, because the backward carries the smaller arithmetic share and the
+bf16 path already exists. Add fp8 to the backward after the forward gates
+pass, and measure both. [performance-model.md](performance-model.md) holds the
+bound for each option.
 
-### 8. The optimizer and the checkpoint
+### The optimizer and the checkpoint
 
 The optimizer needs no change. The master weight, the moments, and the update
 stay fp32, and the fp8 operand is a derived buffer the optimizer never reads.
@@ -492,7 +498,7 @@ The checkpoint needs no addition, because the tree keeps no scale state: a
 resume reproduces every scale exactly. An fp8 build writes an fp32 checkpoint,
 and `src/train.cc` already converts a non-fp32 compute type to fp32 on save.
 
-### 9. Invariants
+### Invariants
 
 1. The loss, the optimizer state, the norms, and the statistics are fp32.
 2. No runtime precision switch exists. The precision is a build decision.
@@ -506,7 +512,7 @@ and `src/train.cc` already converts a non-fp32 compute type to fp32 on save.
 9. The fp8 cast saturates: a value above `fp8_max` clamps to `fp8_max`.
 10. Evaluation and generation run in the compute type.
 
-### 10. Validation
+### Validation
 
 The first six checks need no GPU.
 
@@ -526,7 +532,7 @@ The first six checks need no GPU.
 7. One H100 run of `--config=fp8` on the depth-24 shape, with the step time and
    the loss in [baselines.json](baselines.json).
 
-### 11. Non-goals
+### Non-goals
 
 - A rowwise scale, which needs a kernel of its own.
 - A delayed amax history with a decay.

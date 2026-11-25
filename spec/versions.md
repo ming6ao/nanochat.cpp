@@ -28,7 +28,7 @@ Related material:
 - [../docs/checkpoint-format.md](../docs/checkpoint-format.md) — the
   `NCHKPT01` reader policy this file copies.
 
-## 1. The four contracts
+## The four contracts
 
 | Contract | The version word lives in | Authority for the values | What it covers |
 |---|---|---|---|
@@ -38,12 +38,12 @@ Related material:
 | Fixture format | The `version` word of the record header, written through `src/record_file.h` and read by `tests/oracle_fixture.h` | this file | The record encoding (name, dtype, shape, payload), the record header layout, and the meaning of a record name. It does not cover the set of magic words: a magic names a container, and the version word describes the bytes inside one container |
 
 The four are independent on purpose. Adding a block kind moves the spec format
-and leaves the seam alone. Adding an op code moves the seam and leaves the spec
-format alone. A model package pinned at spec format 2 runs on a device pinned
-at seam 1 without either side learning the other's number: the two vocabularies
-meet only through [capability_bits.md](capability_bits.md).
+and leaves the seam alone. Adding an op code moves the seam and leaves the
+spec format alone. A model package pinned at spec format 2 runs on a device
+pinned at seam 1 without either side learning the other's number: the two
+vocabularies meet only through [capability_bits.md](capability_bits.md).
 
-## 2. Current versions
+## Current versions
 
 | Contract | Current | Previous | Reader acceptance |
 |---|---|---|---|
@@ -52,11 +52,11 @@ meet only through [capability_bits.md](capability_bits.md).
 | Kernel seam | 4 | 3 | A backend accepts seam 4, seam 3, seam 2 and seam 1. Seam 4 adds `SumFp32` and makes `SmearParams::lambda` a `ScalarArg`. Seam 3 adds the `kAffine`, `kSigmoid` and `kRotatePair` op codes and the `table`, `heads` and `seq` fields of `PointwiseParams`. Seam 2 added the two reductions and the `PointwiseParams` block. Seam 1 is the numbered header before that |
 | Fixture format | 1 | — (version 1 is the only number ever written) | A reader accepts fixture format 1. The first bump makes 1 the previous version and the acceptance set becomes {2, 1} |
 
-### 2.1 Seam 3: the three op codes that end the host staging
+### Seam 3: the three op codes that end the host staging
 
-Seam 3 adds three op codes to the closed `PointwiseOp` list and three fields to
-`PointwiseParams`. It adds no entry point, so the required bring-up cost does
-not change (see [docs/model-bringup.md](../docs/model-bringup.md)).
+Seam 3 adds three op codes to the closed `PointwiseOp` list and three fields
+to `PointwiseParams`. It adds no entry point, so the required bring-up cost
+does not change (see [docs/model-bringup.md](../docs/model-bringup.md)).
 
 - **`kAffine`.** `out = alpha * (a - beta)`. It replaces the per-call
   `ConstantVector` upload, which was the only way a composition could add a
@@ -69,15 +69,17 @@ not change (see [docs/model-bringup.md](../docs/model-bringup.md)).
   through a synchronous copy.
 
 The reason is [docs/kernels.md](../docs/model-bringup.md):
-when a composition needs an operation the primitive set lacks, the answer is the
-missing primitive and not a host leg. The measured cost of the host legs is in
-[pointwise_ops.md](pointwise_ops.md) §3.2 and in the note at the top of
-`src/ops.cc`.
+when a composition needs an operation the primitive set lacks, the answer is
+the missing primitive and not a host leg. The measured cost of the host legs
+is in [pointwise_ops.md](pointwise_ops.md) [a removal needs one deprecation
+release](#a-removal-needs-one-deprecation-release) and in the note at the top
+of `src/ops.cc`.
 
-The two bounds these codes add are `8e-6` for `kAffine`, `4e-6` for `kSigmoid`,
-and `1e-5` for `kRotatePair`, each over the envelope
-[pointwise_ops.md](pointwise_ops.md) §4 states. They are new bounds beside the
-existing rows, so no earlier bound moves.
+The two bounds these codes add are `8e-6` for `kAffine`, `4e-6` for
+`kSigmoid`, and `1e-5` for `kRotatePair`, each over the envelope
+[pointwise_ops.md](pointwise_ops.md) [what a reader can detect, per
+contract](#what-a-reader-can-detect-per-contract) states. They are new bounds
+beside the existing rows, so no earlier bound moves.
 
 **The seam version this campaign bumps is 1.** The header preamble of
 `include/nanochat/kernels.h` states the version, and the one bump covers the
@@ -91,15 +93,15 @@ Reads: 1, 0
 
 The two new reduction entry points, the `PointwiseParams` block, the four new
 op codes, and the accuracy-bound obligation of
-[pointwise_ops.md](pointwise_ops.md) are all seam-1 content. A reader of seam 0
-is the header before this campaign; a backend that still implements only seam 0
-entry points is a seam-0 backend and must not claim seam 1. Nothing in the tree
-declares seam 0 after this campaign, so the acceptance set is stated for the
-benefit of an out-of-tree backend and of a downstream fork, exactly as
+[pointwise_ops.md](pointwise_ops.md) are all seam-1 content. A reader of seam
+0 is the header before this campaign; a backend that still implements only
+seam 0 entry points is a seam-0 backend and must not claim seam 1. Nothing in
+the tree declares seam 0 after this campaign, so the acceptance set is stated
+for the benefit of an out-of-tree backend and of a downstream fork, exactly as
 [docs/checkpoint-format.md](../docs/checkpoint-format.md) keeps accepting
 `NCHKPT01` version 0 after every in-tree writer moved to version 1.
 
-### 2.2 Seam 4: the loss sum, and the smear coefficient
+### Seam 4: the loss sum, and the smear coefficient
 
 Seam 4 adds one entry point and changes one field's type. Both close the last
 blocking host traffic of a training step
@@ -118,29 +120,29 @@ blocking host traffic of a training step
 Neither change moves a pointer's type or alters a composition's arithmetic. A
 seam-3 backend still resolves, and one without `SumFp32` fails to link.
 
-## 3. The rules
+## The rules
 
 Four rules govern every one of the four contracts. They are the rules of
 [docs/model-bringup.md](../docs/model-bringup.md)
 written out for a reviewer to cite.
 
-### 3.1 Additions are free
+### Additions are free
 
-A new field, a new block kind, a new bit, a new entry point, a new op code, or a
-new magic word costs no deprecation release and no migration. It costs one
+A new field, a new block kind, a new bit, a new entry point, a new op code, or
+a new magic word costs no deprecation release and no migration. It costs one
 thing: the new name must have a stated meaning that the existing names cannot
-express, and a reader must be able to see the name and refuse it by name when it
-does not implement it.
+express, and a reader must be able to see the name and refuse it by name when
+it does not implement it.
 
 An addition raises the version number (rule 4) but breaks nothing, because
-forward compatibility is refused on purpose. A reader that meets a spec field it
-does not know, a block kind it does not implement, a bit it does not define, or
-an op code it does not compile rejects it with the name in the message. It never
-drops the unknown field, never rounds the unknown kind to a default, and never
-treats an unknown code as the nearest one it has: a silence is worse than a
-rejection, because a silence produces a run-time lie.
+forward compatibility is refused on purpose. A reader that meets a spec field
+it does not know, a block kind it does not implement, a bit it does not
+define, or an op code it does not compile rejects it with the name in the
+message. It never drops the unknown field, never rounds the unknown kind to a
+default, and never treats an unknown code as the nearest one it has: a silence
+is worse than a rejection, because a silence produces a run-time lie.
 
-### 3.2 A removal needs one deprecation release
+### A removal needs one deprecation release
 
 To retire a name — a block kind, a bit, an op code, an entry point, a fixture
 record, or a field:
@@ -158,7 +160,7 @@ rejected in review for that reason alone.
 A retired name is never reused for a different meaning. It stays burnt, like a
 retired syscall number.
 
-### 3.3 A meaning change needs a new name
+### A meaning change needs a new name
 
 If the computation behind a name changes, the name changes. A block kind that
 computes something else is a new block kind. An op code with a different
@@ -166,24 +168,24 @@ arithmetic is a new op code. A capability bit with a different obligation is a
 new bit. A field whose units or interpretation change is a new field.
 
 The reason is the golden trace. A fixture, a tolerance, and a plan all name a
-meaning. Re-pointing a name at a new meaning silently invalidates every fixture
-that used it, and it turns a numeric regression into an argument about which
-side is wrong. A new name makes the old fixtures refuse to load rather than
-compare against the wrong arithmetic.
+meaning. Re-pointing a name at a new meaning silently invalidates every
+fixture that used it, and it turns a numeric regression into an argument about
+which side is wrong. A new name makes the old fixtures refuse to load rather
+than compare against the wrong arithmetic.
 
-The old name then follows rule 3.2 to its retirement, or it stays in place with
-its original meaning, which is what a compatibility shim looks like here.
+The old name then follows rule 3.2 to its retirement, or it stays in place
+with its original meaning, which is what a compatibility shim looks like here.
 
-### 3.4 A version rises only with a change a reader can detect
+### A version rises only with a change a reader can detect
 
 A version number is not a commit counter. It moves when the input space of a
-reader changed in a way the reader can observe, and it does not move otherwise.
-A re-worded comment, a typo fix, a reordered table, a file move, or a new
-paragraph of prose moves nothing. A new name, a retired name, a changed shape, a
-changed meaning, or a changed numeric obligation moves the number of the
-contract that owns it.
+reader changed in a way the reader can observe, and it does not move
+otherwise. A re-worded comment, a typo fix, a reordered table, a file move, or
+a new paragraph of prose moves nothing. A new name, a retired name, a changed
+shape, a changed meaning, or a changed numeric obligation moves the number of
+the contract that owns it.
 
-## 4. What a reader can detect, per contract
+## What a reader can detect, per contract
 
 | Contract | Rises on | Does not rise on |
 |---|---|---|
@@ -205,10 +207,11 @@ Two consequences worth stating because reviewers ask:
   device that used to pass, so the number must move for the failure to be
   diagnosable.
 
-## 5. The precedent: `NCHKPT01`
+## The precedent: `NCHKPT01`
 
 [docs/checkpoint-format.md](../docs/checkpoint-format.md) already runs this
-policy on a real container, and every one of the four contracts above copies it:
+policy on a real container, and every one of the four contracts above copies
+it:
 
 > One format. Magic `NCHKPT01`. Writers write version 1; readers accept version
 > 0 and version 1.
@@ -226,7 +229,7 @@ Three properties carry over unchanged:
   the current spec format, a backend declares the current vocabulary, and the
   fixture generator writes the current fixture format.
 - **Readers accept the current version and the previous one.** The acceptance
-  set is written down beside the number, in the row of §2, and it shrinks from
+  set is written down beside the number, in the row of [current versions](#current-versions), and it shrinks from
   the bottom one release after each bump. This is what makes rule 3.2's
   deprecation window real rather than ceremonial.
 - **The number is a word in the data, not in a build setting.** A compiler flag
@@ -234,7 +237,7 @@ Three properties carry over unchanged:
   version is the one exception, and it is in a comment in the header precisely
   so that it is read by a human and not by a preprocessor.
 
-## 6. Change log
+## Change log
 
 One row per version movement. A row names the phase of
 [docs/model-bringup.md](../docs/model-bringup.md), the
@@ -248,15 +251,15 @@ movement that was not reviewed.
 | P0 | Kernel seam | 0 → 1 | `RowReduce` and `SpanReduce` added; `PointwiseForward`/`PointwiseBackward` take a `PointwiseParams` block instead of a scalar argument list; `kExp`, `kRsqrt`, `kLog`, `kRowScale` added to the closed `PointwiseOp`; the accuracy bound per code becomes a seam obligation | D-001, D-002, D-003 |
 | P0 | Capability vocabulary | — → 1 | The fifteen bit names of [capability_bits.md](capability_bits.md) replace the ad-hoc booleans on `Caps` | §9 rules 1 to 3: the mask, the declaration, the named rejection |
 | P2 | Spec format | — → 1 | The first `models/nanochat-default/spec.json`: the closed `ModelSpec` field list (§8) and the block kind names of [block_kinds.md](block_kinds.md) | §8, and D-009 for where a kind's implementation lives |
-| after P2 | Kernel seam | 2 → 3 | `kAffine`, `kSigmoid` and `kRotatePair` added to the closed `PointwiseOp`; `table`, `heads` and `seq` added to `PointwiseParams`; three new accuracy bounds in [pointwise_ops.md](pointwise_ops.md) §4. No entry point moves | §7.6 of the design: when a composition needs an operation the primitive set lacks, add the primitive and do not keep a host leg. An addition under §3.1, so no deprecation release and no decision record beyond this row |
-| — | Fixture format | 1 (unchanged) | This campaign changes no fixture byte. If a reader change needs a bump, the Oracle node implements the current-and-previous acceptance and reports the row for §2 and §6 rather than editing this directory | — |
+| after P2 | Kernel seam | 2 → 3 | `kAffine`, `kSigmoid` and `kRotatePair` added to the closed `PointwiseOp`; `table`, `heads` and `seq` added to `PointwiseParams`; three new accuracy bounds in [pointwise_ops.md](pointwise_ops.md) [what a reader can detect, per contract](#what-a-reader-can-detect-per-contract). No entry point moves | §7.6 of the design: when a composition needs an operation the primitive set lacks, add the primitive and do not keep a host leg. An addition under [additions are free](#additions-are-free), so no deprecation release and no decision record beyond this row |
+| — | Fixture format | 1 (unchanged) | This campaign changes no fixture byte. If a reader change needs a bump, the Oracle node implements the current-and-previous acceptance and reports the row for [current versions](#current-versions) and [change log](#change-log) rather than editing this directory | — |
 
 The seam row is deliberately one row, not two. §10.3 of the design puts one
-number on the whole seam, so the reductions and the pointwise change land under
-one bump; a second bump for the second half of the same contract change would
-tell a backend author to do two migrations where there is one.
+number on the whole seam, so the reductions and the pointwise change land
+under one bump; a second bump for the second half of the same contract change
+would tell a backend author to do two migrations where there is one.
 
-## 7. What this file does not do
+## What this file does not do
 
 - It does not list entry points. That inventory is
   [docs/kernels.md](../docs/kernels.md); a second copy here is the drift

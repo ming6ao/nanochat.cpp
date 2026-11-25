@@ -14,6 +14,11 @@
 
 package(default_visibility = ["//visibility:public"])
 
+filegroup(
+    name = "markdown",
+    srcs = glob(["*.md"]),
+)
+
 exports_files([
     "api-surface.md",
     "block_kinds.md",

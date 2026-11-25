@@ -14,8 +14,8 @@ first job is in the tree. The second is the session scope, and the enclave
 below is its design record.
 
 This document states the limits. It does not choose a device.
-[gpu-scheduling.md](gpu-scheduling.md) states who runs a job on the GPU, in what
-order, and how the result comes back.
+[gpu-scheduling.md](gpu-scheduling.md) states who runs a job on the GPU, in
+what order, and how the result comes back.
 
 The sandbox is optional. Set `NANOCHAT_SANDBOX_BACKEND=none` on a host without
 cgroup v2, such as a Kaggle Notebook. The entry point then runs the command
@@ -78,8 +78,8 @@ libraries but not `libcuda.so.1`, and `cudaMalloc` fails without it.
 ## Budget model
 
 The host is 12 vCPU / 7.7 GiB under WSL2. The sandbox budget reserves headroom
-for WSL itself, systemd, the Bazel server, and the agent shells: **≤ 8 CPUs and
-≤ 6 GiB for all nanochat work combined.**
+for WSL itself, systemd, the Bazel server, and the agent shells: **≤ 8 CPUs
+and ≤ 6 GiB for all nanochat work combined.**
 
 Two tiers of limit:
 
@@ -88,15 +88,16 @@ Two tiers of limit:
    `MemoryMax`/`CPUQuota`, so several concurrent T0 jobs cannot add up past the
    host budget even if each is individually small.
 
-`MemoryHigh` (reclaim) sits below `MemoryMax` (OOM), and `MemorySwapMax=0` keeps
-OOM deterministic instead of a slow swap death.
+`MemoryHigh` (reclaim) sits below `MemoryMax` (OOM), and `MemorySwapMax=0`
+keeps OOM deterministic instead of a slow swap death.
 
 ## Session scope
 
 One **session scope** per agent session is the isolation unit. The record is a
-file under `~/.local/state/nanochat/sessions/`, and its slice is a systemd user
-slice named `nanochat-agent-<id>.slice`. The slice sits under `nanochat.slice`
-by the systemd name hierarchy, so the aggregate ceiling stays in force.
+file under `~/.local/state/nanochat/sessions/`, and its slice is a systemd
+user slice named `nanochat-agent-<id>.slice`. The slice sits under
+`nanochat.slice` by the systemd name hierarchy, so the aggregate ceiling stays
+in force.
 
 Every command the session starts goes into that slice: the build, the tests,
 the GPU job, and the shell. The build goes in because the Bazel server leaves
@@ -106,18 +107,19 @@ session that exhausts memory then loses its own work, and not the host.
 A session also owns the network, and one long-lived **supervisor** holds those
 namespaces. The supervisor is a child process of nothing and the parent of
 everything the session runs, so every command inherits one network namespace.
-That namespace is why a denied build is cheap: the Bazel server stays reachable
-between commands, and a repeat build costs 0.5 s instead of a server start.
+That namespace is why a denied build is cheap: the Bazel server stays
+reachable between commands, and a repeat build costs 0.5 s instead of a server
+start.
 
 Two limits hold one session. The slice carries the session memory ceiling, so
 several commands in one session share it. Each scope inside the slice carries
 one profile budget. The verifier writes both and reads both back.
 
-The slice has no wall clock. A Bazel server outlives the client that started it,
-so a wall clock would stop the server in the middle of a later build.
+The slice has no wall clock. A Bazel server outlives the client that started
+it, so a wall clock would stop the server in the middle of a later build.
 
-Stages, in order. Each stage is useful alone, and each one is a separate change
-to `sandbox.py`.
+Stages, in order. Each stage is useful alone, and each one is a separate
+change to `sandbox.py`.
 
 | Stage | Adds | Risk | State |
 |---|---|---|---|
@@ -129,8 +131,8 @@ to `sandbox.py`.
 The interface is `tools/nanochat session start|status|stop`. The record, the
 slice, the placement check, and the supervisor control live in
 `python/nanochat_cpp/session.py`. The supervisor is
-`python/nanochat_cpp/supervisor.py`. The session enclave below gives the design,
-the filesystem contract, and the limits.
+`python/nanochat_cpp/supervisor.py`. The session enclave below gives the
+design, the filesystem contract, and the limits.
 
 ## Install
 
@@ -143,9 +145,9 @@ systemctl --user daemon-reload
 If the slice is not installed, launches still work but only get per-profile
 limits, with no aggregate ceiling.
 
-Install [Bazelisk](https://github.com/bazelbuild/bazelisk) so the Bazel version
-pinned in the tree's `.bazelversion` is honored. `tools/nanochat` prefers it and
-falls back to a system `bazel`.
+Install [Bazelisk](https://github.com/bazelbuild/bazelisk) so the Bazel
+version pinned in the tree's `.bazelversion` is honored. `tools/nanochat`
+prefers it and falls back to a system `bazel`.
 
 ## Profiles
 
@@ -161,15 +163,16 @@ falls back to a system `bazel`.
 
 `build` is the one profile with no wall clock. A Bazel server outlives the
 client that started it, so the server would keep the scope alive past any
-backstop, and the next build would die at that moment. Memory bounds that scope
-instead. Use it through the session, not by hand; see `## Session scope`.
+backstop, and the next build would die at that moment. Memory bounds that
+scope instead. Use it through the session, not by hand; see `## Session
+scope`.
 
 A profile that hosts a Bazel server needs a large `pids` value. On a cold
-output base the Bazel server starts about one hundred `skyframe` threads before
-it loads the first target. A `TasksMax` of 128 kills that start with
+output base the Bazel server starts about one hundred `skyframe` threads
+before it loads the first target. A `TasksMax` of 128 kills that start with
 `pthread_create failed (EAGAIN)`, and Bazel reports it as an out-of-memory
-crash. The `t0-cpu`, `t1-gpu`, `build`, and `eval` profiles therefore carry 512
-tasks. The aggregate ceiling is the `nanochat.slice` value of 1024.
+crash. The `t0-cpu`, `t1-gpu`, `build`, and `eval` profiles therefore carry
+512 tasks. The aggregate ceiling is the `nanochat.slice` value of 1024.
 
 The profile also exports thread-count env (`OMP_NUM_THREADS`,
 `NANOCHAT_NUM_THREADS`) matching `CPUQuota`, because cuBLAS and the OpenMP CPU
@@ -207,14 +210,13 @@ running one, so gpu-scheduling.md states which one routes
 where.
 
 The entry point sits outside the model layers L0 to L6 in
-[build.md](build.md#layers-and-the-one-seam), and it changes neither the kernel
-seam nor the
-public API. The emulation tier rides the same entry point:
-`tools/nanochat test --profile` runs the CPU-only capability, API, collective, and
-emulation checks with no GPU broker
+[build.md](build.md#layers-and-the-one-seam), and it changes neither the
+kernel seam nor the public API. The emulation tier rides the same entry point:
+`tools/nanochat test --profile` runs the CPU-only capability, API, collective,
+and emulation checks with no GPU broker
 ([emulation-engine.md](emulation-engine.md)). The one layering exception that
-the emulation tier needs is in
-[build.md](build.md#dependency-invariants) rule 2.
+the emulation tier needs is in [build.md](build.md#dependency-invariants) rule
+2.
 
 ### Lower-level scripts
 
@@ -236,37 +238,38 @@ python/nanochat_cpp/sandbox.py --no-slice --profile=t3-bench -- ./bench
 `NANOCHAT_SANDBOX=off` on the `none` backend. Executables call
 `nanochat::RequireSandboxOrDie(<task>)` at startup; if the sentinel is absent
 they print the corrective command and exit non-zero. This is the guarantee: a
-binary launched outside the entry point fails instead of running unbounded. The
-guard is declared in `include/nanochat/sandbox.h`.
+binary launched outside the entry point fails instead of running unbounded.
+The guard is declared in `include/nanochat/sandbox.h`.
 
 ## Verification
 
-Before running the command, `python/nanochat_cpp/sandbox.py verify` reads `memory.max`,
-`cpu.max`, `pids.max`, and the CPU affinity back from the process cgroup and
-exits non-zero if they do not match the requested profile. A budget that was
-silently not applied is treated as a failure, not as a sandboxed run. Each
-launch is logged to `/tmp/nanochat-sandbox.log`.
+Before running the command, `python/nanochat_cpp/sandbox.py verify` reads
+`memory.max`, `cpu.max`, `pids.max`, and the CPU affinity back from the
+process cgroup and exits non-zero if they do not match the requested profile.
+A budget that was silently not applied is treated as a failure, not as a
+sandboxed run. Each launch is logged to `/tmp/nanochat-sandbox.log`.
 
-A session launch checks two more claims, and both writes come from the verifier
-because systemd cannot set them from outside:
+A session launch checks two more claims, and both writes come from the
+verifier because systemd cannot set them from outside:
 
 - `memory.oom.group=1` in the scope, so one kill takes the whole compile tree.
 - The session slice `memory.max`, so every command in one session shares one
   ceiling.
 
 Both are written and then read back. The verifier also reads the slice
-name back from the parent cgroup path, so a scope that landed outside its slice
-is a failure.
+name back from the parent cgroup path, so a scope that landed outside its
+slice is a failure.
 
 ## Bazel
 
 Test processes are children of the long-lived Bazel server, so wrapping the
-`bazel` client does not cap them. `tools/nanochat test` handles this by passing
-`--run_under='python/nanochat_cpp/sandbox.py --profile=… --'`, which sandboxes each test
-action, together with `--spawn_strategy=local`, which is required so the
-wrapper can reach the systemd user manager and `/sys/fs/cgroup`. A GPU test
-action uses `--run_under='tools/nanochat gpuq submit --profile=t1-gpu --'`
-instead: the worker sandboxes the test and owns the device.
+`bazel` client does not cap them. `tools/nanochat test` handles this by
+passing `--run_under='python/nanochat_cpp/sandbox.py --profile=… --'`, which
+sandboxes each test action, together with `--spawn_strategy=local`, which is
+required so the wrapper can reach the systemd user manager and
+`/sys/fs/cgroup`. A GPU test action uses `--run_under='tools/nanochat gpuq
+submit --profile=t1-gpu --'` instead: the worker sandboxes the test and owns
+the device.
 
 ```bash
 tools/nanochat test                 # --test_tag_filters=-gpu, per-test sandbox
@@ -285,8 +288,8 @@ the gap between them.
 The Bazel client starts a long-lived server and then exits. The server keeps
 compiling after the client returns, and no cgroup held that server. Its heap
 and its four compile jobs were bounded by flags only, so two worktrees could
-exceed the host together. The kernel then killed a process of its own choosing.
-It often chose one outside the build.
+exceed the host together. The kernel then killed a process of its own
+choosing. It often chose one outside the build.
 
 Three rules close the gap:
 
@@ -347,13 +350,13 @@ profile scope through `--run_under`, so a run is bounded twice.
 The build lock stays, and it stays outside the session. `tools/nanochat build`
 and the build phase of `tools/nanochat test` take an exclusive lock, so
 concurrent sessions queue instead of each running a full action pool. The lock
-descriptor is closed on the Bazel client, so the detached server cannot inherit
-it and hold the lock forever. The lock is the queue for the CPU. The session
-slice is the RAM ceiling.
+descriptor is closed on the Bazel client, so the detached server cannot
+inherit it and hold the lock forever. The lock is the queue for the CPU. The
+session slice is the RAM ceiling.
 
-Two changes belong to S4, and the session enclave below gives them. The first is
-a per-session `--output_user_root`, so the enclave mounts one directory and a
-prune deletes one session. The second is a shared read-only
+Two changes belong to S4, and the session enclave below gives them. The first
+is a per-session `--output_user_root`, so the enclave mounts one directory and
+a prune deletes one session. The second is a shared read-only
 `--repository_cache`, so a build needs no network.
 
 ### Reaping Bazel output bases
@@ -366,9 +369,9 @@ streams through the page cache and inflates the WSL2 `Vmmem` reading.
 `tools/nanochat
 shutdown` stops a server but does not delete its output base.
 
-The coordinator reaps them with one command. It is a dry run by default and only
-removes bases whose recorded workspace (`execroot/DO_NOT_BUILD_HERE`) no longer
-exists; a base a live server holds is never removed.
+The coordinator reaps them with one command. It is a dry run by default and
+only removes bases whose recorded workspace (`execroot/DO_NOT_BUILD_HERE`) no
+longer exists; a base a live server holds is never removed.
 
 ```bash
 # After a node is landed or closed and its worktree directory is removed:
@@ -379,10 +382,10 @@ tools/nanochat prune            # review
 # tools/nanochat prune --apply  # reap
 ```
 
-Steady state is an empty `tools/nanochat prune`: if it lists anything, a worktree
-was removed without reaping its base. Use `--worktree DIR` to restrict the reap
-to bases at or under a just-removed directory, `--sizes` to report bytes, and
-`--json` for machine-readable output. The mechanism is
+Steady state is an empty `tools/nanochat prune`: if it lists anything, a
+worktree was removed without reaping its base. Use `--worktree DIR` to
+restrict the reap to bases at or under a just-removed directory, `--sizes` to
+report bytes, and `--json` for machine-readable output. The mechanism is
 `python/nanochat_cpp/prune.py`; the command wraps it.
 
 ## WSL2 caveats
@@ -434,9 +437,9 @@ the bound with no extra step.
 
 WSL writes a crash dump to Windows when a guest process dies from a fatal
 signal. The folder is `%LOCALAPPDATA%\Temp\wsl-crashes`. On 2026-11-10 a
-`qmd embed` worker aborted eight times, and each abort wrote about 1.8 GB. Eight
-dumps filled 14 GB of the host disk. A dump also holds process memory, which can
-hold a credential token.
+`qmd embed` worker aborted eight times, and each abort wrote about 1.8 GB.
+Eight dumps filled 14 GB of the host disk. A dump also holds process memory,
+which can hold a credential token.
 
 WSL has no switch that turns the capture off. Two settings control it.
 `maxCrashDumpCount` sets how many dumps WSL keeps, and the default is 10.
@@ -477,11 +480,11 @@ working unprivileged on this host.
 ## The session enclave
 
 _A design record. Stages S1 and S2 are in the tree: the record, the slice, the
-build routing, the private network namespace, and the two read-backs. Stages S3
-and S4 are planned. The GPU queue is another subject: it is in
+build routing, the private network namespace, and the two read-backs. Stages
+S3 and S4 are planned. The GPU queue is another subject: it is in
 gpu-scheduling.md, and it moves nothing into a session._
 
-### 1. The problem
+### The problem
 
 An agent session runs as the same user as every other session. It can read,
 write, and delete any file that the user owns. It can write to `main`, to
@@ -500,7 +503,7 @@ The ownership map in `AGENTS.md` is a rule about files. Nothing
 enforces it. A session scope turns three of those rules into enforced rules:
 the worktree, the network, and the process lifetime.
 
-### 2. The boundary
+### The boundary
 
 The supervisor is the **parent** of everything the session runs. Containment
 comes from process inheritance, so no command creates a namespace and no
@@ -519,9 +522,9 @@ The nesting order is fixed, and it is what the supervisor itself starts in:
 2. `unshare --user --map-root-user --mount --net`.
 3. The supervisor process, then its commands as children.
 
-The cgroup is outermost because `systemd-run --user` needs the session bus, and
-a network or mount namespace hides it. A user namespace gives no scope of its
-own, so the scope cannot come from inside.
+The cgroup is outermost because `systemd-run --user` needs the session bus,
+and a network or mount namespace hides it. A user namespace gives no scope of
+its own, so the scope cannot come from inside.
 
 **There is no process namespace.** That was the plan and the measurement
 rejected it. A process namespace makes `systemd-run --user --scope` fail with
@@ -549,15 +552,16 @@ is not root in the namespace that owns it. So a namespace per command cannot
 share its loopback, and Bazel's client and server need one loopback.
 
 The supervisor therefore holds the namespace for the life of the session and
-runs each command as a child. The Bazel server started by the first build stays
-reachable by the second, which is what makes a denied build cheap. Measured:
+runs each command as a child. The Bazel server started by the first build
+stays reachable by the second, which is what makes a denied build cheap.
+Measured:
 
 | Run | Wall clock |
 |---|---|
 | deny, namespace per command (S2) | 21 s, server restart every time |
 | deny, supervisor namespace (S3) | **0.5 s** for a repeat build |
 
-### 3. The writable set (S4)
+### The writable set (S4)
 
 The supervisor gets a mount namespace, so it decides what the session can
 change. One fact decides the plan: **the user namespace already protects the
@@ -577,8 +581,8 @@ What the session can reach is the home directory. The plan protects that:
 | `~/.ssh`, `~/.aws`, `~/.config/gh`, `~/.netrc` | hidden | a build never needs a credential |
 
 A bind mount inherits the read-only flag of its source mount, so the worktree
-needs `mount --bind` and then `-o remount,bind,rw`. Without the second step the
-worktree stays read-only and every build fails.
+needs `mount --bind` and then `-o remount,bind,rw`. Without the second step
+the worktree stays read-only and every build fails.
 
 Every claim is read back before the supervisor serves its first command. The
 test tries the operation itself. It creates a file in each read-only path and
@@ -590,11 +594,11 @@ probe into the worktree and expects success. A claim that does not hold stops
 `--architect` keeps `include/nanochat` writable, because that workstream owns
 those files. The reachable set is the same otherwise.
 
-### 4. The network (S2)
+### The network (S2)
 
 Deny by default. A build in a session runs in a private network namespace with
-one interface, `lo`, and no route. A fetch at build time is a hidden input, and
-the oracle fixtures are committed data.
+one interface, `lo`, and no route. A fetch at build time is a hidden input,
+and the oracle fixtures are committed data.
 
 The mechanism is three facts, and each one was measured on this host:
 
@@ -604,11 +608,12 @@ The mechanism is three facts, and each one was measured on this host:
 | a new namespace has `lo` **down**, so loopback fails | `netprep` runs `ip link set lo up` first |
 | the client and server talk over loopback TCP | they must share one namespace |
 
-The third fact set the shape. Bazel needs loopback, so the user namespace stays
-and `lo` comes up. A `unshare --user --map-user=<uid>` form keeps the user
-identifier but loses `CAP_NET_ADMIN`, so `ip link` fails; `--map-root-user` is
-the form that works. Bazel then runs as root inside its own user namespace.
-That is invisible to Bazel, and file ownership still maps to the same host user.
+The third fact set the shape. Bazel needs loopback, so the user namespace
+stays and `lo` comes up. A `unshare --user --map-user=<uid>` form keeps the
+user identifier but loses `CAP_NET_ADMIN`, so `ip link` fails;
+`--map-root-user` is the form that works. Bazel then runs as root inside its
+own user namespace. That is invisible to Bazel, and file ownership still maps
+to the same host user.
 
 `netprep` refuses to continue when any interface besides `lo` exists. That is
 the read-back: a namespace with a route must not run a build that claims to be
@@ -645,15 +650,15 @@ what a normal run costs:
 Both `build` and `test` deny by default in a session, and the deny costs
 nothing. A denied run that finds no supervisor starts one, so the session's
 network mode always holds: the run takes the supervisor's namespace and the
-server is reused afterwards. The start is idempotent, it clears a stale socket,
-and it keeps the mount role of the record. This replaced a fallback to the host
-network, which announced a policy the run did not keep.
+server is reused afterwards. The start is idempotent, it clears a stale
+socket, and it keeps the mount role of the record. This replaced a fallback to
+the host network, which announced a policy the run did not keep.
 
-Deny has exactly one meaning: the supervisor's namespace. A denied command that
-reaches the host-network path is a logic error and not a fallback, so that path
-refuses it by name. `--net host` means "run this command outside the supervisor,
-on the host network", and it costs one server start, because the server is then
-in the wrong namespace.
+Deny has exactly one meaning: the supervisor's namespace. A denied command
+that reaches the host-network path is a logic error and not a fallback, so
+that path refuses it by name. `--net host` means "run this command outside the
+supervisor, on the host network", and it costs one server start, because the
+server is then in the wrong namespace.
 
 The measured peak of the whole CPU suite is 3.22 GiB against the 4 GiB `build`
 profile, so the ceiling holds for the suite and not for a CUDA suite. A build
@@ -673,15 +678,15 @@ The GPU queue needs no network. It needs the device.
 A proxy with an allowlist is the step after S2. The namespace is what makes it
 an enforcement boundary instead of advice.
 
-### 5. The build goes first
+### The build goes first
 
 `### Builds` gives the mechanism. This section gives the reason the build is
 stage S1.
 
 The build is the only step that can take the whole host down. It is the
 largest memory consumer, it runs for minutes, and it leaves a detached process
-behind. The GPU job is the second largest, and the queue serializes it already.
-So the build is the first thing to put in a boundary.
+behind. The GPU job is the second largest, and the queue serializes it
+already. So the build is the first thing to put in a boundary.
 
 Three rules hold:
 
@@ -697,18 +702,18 @@ instead of a stopped host.
 The measured cost of S1 is one cold rebuild per worktree, because the server
 starts in a new cgroup. After that the tree is warm and nothing changes.
 
-### 6. The GPU stays brokered
+### The GPU stays brokered
 
 The session must not hold `/dev/nvidia*`, and it must not own the device. It
-submits a job to `gpuq`. The worker runs outside every session, and it runs the
-job in a profile scope.
+submits a job to `gpuq`. The worker runs outside every session, and it runs
+the job in a profile scope.
 
 This is the one place where a session stays less privileged than the host, and
 it is the main design error to avoid. Two namespaces cannot share one device
 safely here, and the GPU is below `sm_75` in any case. One device, one owner,
 one record in `/tmp/nanochat-gpu.log`.
 
-### 7. Lifecycle and observability
+### Lifecycle and observability
 
 `tools/nanochat session` is the whole interface:
 
@@ -720,10 +725,10 @@ tools/nanochat session status [--json]      # slice, supervisor, claims, server
 tools/nanochat session stop                 # supervisor, slice, record
 ```
 
-Each of those fields is part of the record: the identity, the network mode, the
-mount role, and the worktree. A supervisor that a command starts on demand reads
-the record, so it keeps the role and the network of the `session start` that
-wrote it.
+Each of those fields is part of the record: the identity, the network mode,
+the mount role, and the worktree. A supervisor that a command starts on demand
+reads the record, so it keeps the role and the network of the `session start`
+that wrote it.
 
 - The record is the session. `--id NAME` names it, and the default is the
   worktree directory name, so `nanochat.cpp` becomes `nanochat-cpp`.
@@ -751,7 +756,7 @@ sequence of `{"stream": "out"|"err", "data": ...}` frames and one
 shows progress. One command at a time, because the build lock already
 serializes Bazel.
 
-### 8. Migration
+### Migration
 
 1. Done: `tools/nanochat shutdown`, then `tools/nanochat session start`. The
    first build after that reports the server inside the slice.
@@ -764,15 +769,15 @@ serializes Bazel.
 6. Add `session stop` beside `shutdown` and `prune` in the worktree retirement
    step.
 
-A host without cgroup v2 keeps `NANOCHAT_SANDBOX_BACKEND=none`, and the session
-is then off: `session start` refuses, and a command skips the routing. A test
-that checks the routing must set `NANOCHAT_SESSION_DIR` to a temporary
+A host without cgroup v2 keeps `NANOCHAT_SANDBOX_BACKEND=none`, and the
+session is then off: `session start` refuses, and a command skips the routing.
+A test that checks the routing must set `NANOCHAT_SESSION_DIR` to a temporary
 directory, so a real session in the worktree cannot reach it.
 
 A tree whose output base holds no external repository needs one run with
 `--net host` first. After that the deny rule costs nothing.
 
-### 9. Decisions
+### Decisions
 
 1. The session is the isolation unit: one session, one record, one slice, one
    supervisor, one log line.
@@ -813,7 +818,7 @@ A tree whose output base holds no external repository needs one run with
 22. `unshare`, `systemd-run`, and the supervisor stay wrapped by
     `python/nanochat_cpp/`. `tools/nanochat` gains subcommands, not scripts.
 
-### 10. Non-goals
+### Non-goals
 
 - A change to the GPU queue, the existing profile budgets, or the fixture
   format. S1 adds one profile and changes no other.
@@ -821,10 +826,10 @@ A tree whose output base holds no external repository needs one run with
 - A container image or an environment per session.
 - A proxy with a domain allowlist. That comes after S2 has run for a while.
 - A virtual machine per session. The host cannot hold them.
-- A process namespace. The measurement in section 2 rejects it.
+- A process namespace. The measurement in [the boundary](#the-boundary) rejects it.
 - A new third-party dependency.
 
-### 11. Limits
+### Limits
 
 - The kernel is shared. A namespace is not a defence against a kernel defect.
 - A bind mount shares storage. A write inside the worktree is a write on the

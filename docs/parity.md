@@ -1,10 +1,10 @@
 # Reference parity: known differences from PyTorch nanochat
 
-`nanochat.cpp` reimplements the architecture and training recipe of the PyTorch
-reference (`scripts/base_train.py`, `nanochat/gpt.py`, `nanochat/optim.py`,
-`nanochat/dataloader.py`). This document tracks every known difference between
-the two. You can then attribute a divergence in a loss curve, a metric, or a
-parameter quickly. It is the companion to
+`nanochat.cpp` reimplements the architecture and training recipe of the
+PyTorch reference (`scripts/base_train.py`, `nanochat/gpt.py`,
+`nanochat/optim.py`, `nanochat/dataloader.py`). This document tracks every
+known difference between the two. You can then attribute a divergence in a
+loss curve, a metric, or a parameter quickly. It is the companion to
 [testing.md](testing.md) (how the project gates parity) and
 [python.md](python.md) (how the harness drives the reference).
 
@@ -67,23 +67,23 @@ tools/nanochat test --gpu //tests:oracle_cuda_test //tests:train_parity_cuda_tes
 
 A third fixture pins the tokenizer. `tests/data/tokenizer_fixture.bin` records
 the reference merges, token bytes, split cases, encode cases, and decode cases
-from `tools/dump_fixtures.py tokenizer`. The two C++ tests match it on the CPU and
-never import Python:
+from `tools/dump_fixtures.py tokenizer`. The two C++ tests match it on the CPU
+and never import Python:
 
 ```bash
 tools/nanochat test //src/tokenizer:tokenizer_parity_test \
     //src/tokenizer:bpe_trainer_test
 ```
 
-Five more fixtures pin the supervised-fine-tuning path. One generator run writes
-them, and `tests/data/sft_fixtures.txt` records what each file holds:
-`tests/data/sft_pack_fixture.bin` (the conversations, the reference render, the
-transcribed packer, the mixture order, and the fixture tokenizer),
+Five more fixtures pin the supervised-fine-tuning path. One generator run
+writes them, and `tests/data/sft_fixtures.txt` records what each file holds:
+`tests/data/sft_pack_fixture.bin` (the conversations, the reference render,
+the transcribed packer, the mixture order, and the fixture tokenizer),
 `tests/data/sft_step_fixture.bin` (an eight-step reference trajectory),
 `tests/data/sft_rows_fixture.nchsft` (the packed row shard),
-`tests/data/sft_base_fixture.ckpt` (the reference parameters and moments at step
-0), and `tests/data/sft_loop_fixture.bin` (the progress stream and the loss
-curve of the same eight steps). The gates are:
+`tests/data/sft_base_fixture.ckpt` (the reference parameters and moments at
+step 0), and `tests/data/sft_loop_fixture.bin` (the progress stream and the
+loss curve of the same eight steps). The gates are:
 
 ```bash
 tools/nanochat test //python:sft_data_parity_test //tests:sft_fixture_load_test \
@@ -91,41 +91,42 @@ tools/nanochat test //python:sft_data_parity_test //tests:sft_fixture_load_test 
 tools/nanochat test --gpu //tests:sft_parity_test
 ```
 
-The first line is T0 and needs no GPU, no torch, and no reference checkout. The
-second line is T2 and runs at a wave boundary.
+The first line is T0 and needs no GPU, no torch, and no reference checkout.
+The second line is T2 and runs at a wave boundary.
 
 ## The staged numeric-trace contract (Path A)
 
 [testing.md](testing.md) defines the staged precision
-contract of the numeric integration test. That document calls the design Path A.
-`//tests:numerics_trace_test` gates the contract against one committed fixture,
-`tests/data/numerics_golden_10l.bin`, and its CPU leg runs the same target
-under `--config=sim`. The trace's device leg is retired: the pointwise floor of
-`include/nanochat/pointwise_class.h` ends a run whose narrowest pointwise pass
-moves less than one launch of traffic, and this trace is pinned to the shape of
-the fixture, so a device run would need a new golden. `docs/testing.md` Part 2,
-section 8 states it.
+contract of the numeric integration test. That document calls the design Path
+A. `//tests:numerics_trace_test` gates the contract against one committed
+fixture, `tests/data/numerics_golden_10l.bin`, and its CPU leg runs the same
+target under `--config=sim`. The trace's device leg is retired: the pointwise
+floor of `include/nanochat/pointwise_class.h` ends a run whose narrowest
+pointwise pass moves less than one launch of traffic, and this trace is pinned
+to the shape of the fixture, so a device run would need a new golden.
+`docs/testing.md` [The numerics integration
+test](testing.md#the-numerics-integration-test), [Commands and wall-clock budget](testing.md#commands-and-wall-clock-budget) states it.
 
-The fixture holds the exact class only: configuration, inputs, token ids, masks,
-greedy identifiers, argmax, and valid-target counts. It carries one section per
-precision, and each build compares its own section. The gate applies the plan as
-follows:
+The fixture holds the exact class only: configuration, inputs, token ids,
+masks, greedy identifiers, argmax, and valid-target counts. It carries one
+section per precision, and each build compares its own section. The gate
+applies the plan as follows:
 
 1. Every leg compares byte for byte. There is no tolerance mode.
 2. The GPU leg repeats across two runs and compares the discrete records again,
    because the atomic scatter-adds make the byte order a non-contract.
 3. The floating-point contract is not here. It is the per-stage parity tests of
    [testing.md](testing.md), each with one bound and one fixture.
-4. Every reported margin must clear the tie rule of section 6.3, or the run
+4. Every reported margin must clear the tie rule of [`tests/data/sft_loop_fixture.bin`](#testsdatasft_loop_fixturebin), or the run
    fails and says the fixture is not usable for that section.
 
 The contract does not cover the SFT loop or the RL loop. It covers the SFT
 arithmetic and the RL arithmetic only, and it covers them in the parity tests.
-The trace records the SFT valid-target and zero-weight counts and the RL rollout
-identifiers and valid-target count. The SFT loss and gradient norm, and the RL
-reward, advantage, and objective, are floating-point results, so
-`//tests:sft_step_parity_test` and `//tests:rl_parity_test` own them. That is the
-`P5` evidence.
+The trace records the SFT valid-target and zero-weight counts and the RL
+rollout identifiers and valid-target count. The SFT loss and gradient norm,
+and the RL reward, advantage, and objective, are floating-point results, so
+`//tests:sft_step_parity_test` and `//tests:rl_parity_test` own them. That is
+the `P5` evidence.
 
 ## Open differences
 
@@ -167,9 +168,10 @@ batch size with the C++ side.
 ### E1 — Sampled evaluation RNG
 
 **Status:** `open`. Evaluation runs its generative modes through the C++
-`GenerateBatch` primitive ([eval.md](eval.md) §4.2, §5.2), so they draw from the
-xorshift64\* source tracked in D4 rather than from the PyTorch global RNG the
-reference uses.
+`GenerateBatch` primitive ([eval.md](eval.md) [samples](eval.md#samples),
+[generative (GSM8K, HumanEval)](eval.md#generative-gsm8k-humaneval)), so they
+draw from the xorshift64\* source tracked in D4 rather than from the PyTorch
+global RNG the reference uses.
 
 Greedy decoding is bit-identical: it is an argmax with no random
 draw, and the generation parity fixture (`tests/data/generate_parity.bin`,
@@ -182,26 +184,26 @@ sampled paths are:
   temperature, top-k, and sample count.
 
 **Impact:** the sampled text differs from the reference, so GSM8K and HumanEval
-pass rates and sample outputs are not run-for-run comparable. The deterministic
-metrics (bpb, CORE, categorical chat) stay unaffected.
+pass rates and sample outputs are not run-for-run comparable. The
+deterministic metrics (bpb, CORE, categorical chat) stay unaffected.
 
-The sampled stream is derived per row, per prompt, and per step: `GenerateBatch`
-mixes the row index and the decode step into the seed before each decode call,
-and `GenerateMultiPrompt` mixes the prompt index, so row `r` of a batch draws the
-same quantile as row `r` of a one-row run at that seed and no two rows draw the
-same one. Every recorded sampled evaluation number therefore moved once, at
-that change.
+The sampled stream is derived per row, per prompt, and per step:
+`GenerateBatch` mixes the row index and the decode step into the seed before
+each decode call, and `GenerateMultiPrompt` mixes the prompt index, so row `r`
+of a batch draws the same quantile as row `r` of a one-row run at that seed
+and no two rows draw the same one. Every recorded sampled evaluation number
+therefore moved once, at that change.
 
-No fixture moved with it. `tests/data/generate_parity.bin` records greedy output
-at temperature 0, which draws no random value, and `tests/data/rl_parity.bin`
-replays recorded rows instead of generating them, so
-`//tests:generate_parity_test` and `//tests:rl_parity_test` hold the same bytes
-they held before the seed mix landed.
+No fixture moved with it. `tests/data/generate_parity.bin` records greedy
+output at temperature 0, which draws no random value, and
+`tests/data/rl_parity.bin` replays recorded rows instead of generating them,
+so `//tests:generate_parity_test` and `//tests:rl_parity_test` hold the same
+bytes they held before the seed mix landed.
 
 **Evidence:** the generation parity fixture covers greedy decoding only. The
-sampled outputs depend on the torch RNG state, so there is no committed fixture
-for them. The T2 chat evaluation gate compares per-task accuracy on a fixed
-subset, not the sampled text.
+sampled outputs depend on the torch RNG state, so there is no committed
+fixture for them. The T2 chat evaluation gate compares per-task accuracy on a
+fixed subset, not the sampled text.
 
 **Fix direction:** none required for parity of the deterministic metrics.
 Reproducing the reference sampled text exactly would mean reimplementing the
@@ -213,8 +215,8 @@ as nanochat.cpp's own seeded distribution.
 **Status:** `open`. The reference `scripts/chat_rl.py` runs a calculator tool
 inside the generation loop. The engine detects a python block between
 `<|python_start|>` and `<|python_end|>`, evaluates the expression, and forces
-the result tokens. The `GenerateBatch` primitive never decodes text, because it
-is tokenizer-agnostic. The MVP cannot force the tool output, so the model
+the result tokens. The `GenerateBatch` primitive never decodes text, because
+it is tokenizer-agnostic. The MVP cannot force the tool output, so the model
 samples its own python blocks. The bridge reads the reward from the final
 `####` answer.
 
@@ -222,12 +224,12 @@ samples its own python blocks. The bridge reads the reward from the final
 reference. The reference supplies exact arithmetic results. The MVP relies on
 the arithmetic of the model.
 
-**Evidence:** none yet. The RL parity fixture (`post-training.md` section 5.1)
+**Evidence:** none yet. The RL parity fixture (`post-training.md` [rollout](post-training.md#rollout))
 is the gate.
 
 **Fix direction:** the streaming `chat_engine` protocol in `post-training.md`
-section 5.1. The bridge receives one token column at a time, decodes python
-blocks, and sends the forced tokens back.
+[data and shape](#data-and-shape). The bridge receives one token column at a
+time, decodes python blocks, and sends the forced tokens back.
 
 ### P2 — File-driven RL step
 
@@ -244,16 +246,16 @@ produced the rollout is one step behind the policy that takes the update.
 **Evidence:** the RL parity fixture is the gate (`post-training.md` section
 12). It is not in the tree yet.
 
-**Fix direction:** the persistent worker in `post-training.md` section 8. The
+**Fix direction:** the persistent worker in `post-training.md` [orchestration and the sandbox](post-training.md#orchestration-and-the-sandbox). The
 worker holds the model and the optimizer and exchanges rollout and advantage
 messages with the bridge over pipes.
 
 ### T3 — Stream decode of an incomplete UTF-8 sequence
 
 **Status:** `open`. `tiktoken` decodes each token by itself. A token that holds
-a partial UTF-8 sequence becomes one replacement character, U+FFFD, and the next
-token cannot repair it. nanochat.cpp's `Tokenizer::Decode` copies that behavior
-exactly, so a per-token consumer is bit-identical.
+a partial UTF-8 sequence becomes one replacement character, U+FFFD, and the
+next token cannot repair it. nanochat.cpp's `Tokenizer::Decode` copies that
+behavior exactly, so a per-token consumer is bit-identical.
 
 The generation path uses `TokenStreamDecoder` instead. `Push` holds an
 incomplete UTF-8 suffix until the next token completes it. `Flush` emits the
@@ -261,20 +263,20 @@ held bytes with replacement at the end of a row. The 32768 vocabulary has 74
 merges with this property, for example the two bytes `\xe2\x80`.
 
 **Impact:** the streamed text of a sampled row can differ from the reference text
-when a row ends in the middle of a UTF-8 sequence. The deterministic metrics are
-unaffected: bits-per-byte tokenizes the bytes, and CORE and categorical chat
-scoring use token ids and logits. The sampled text is not a committed metric,
-the same position as E1.
+when a row ends in the middle of a UTF-8 sequence. The deterministic metrics
+are unaffected: bits-per-byte tokenizes the bytes, and CORE and categorical
+chat scoring use token ids and logits. The sampled text is not a committed
+metric, the same position as E1.
 
 **Evidence:** `//src/tokenizer:tokenizer_parity_test` covers both modes. It checks `Decode`
-per token against the reference and checks that `Push` repairs a split sequence.
-The generate parity fixture is greedy and token-level, so it does not compare
-decoded text.
+per token against the reference and checks that `Push` repairs a split
+sequence. The generate parity fixture is greedy and token-level, so it does
+not compare decoded text.
 
 **Fix direction:** none required. Exact stream parity would mean re-emitting the
-stray U+FFFD for every partial token. The buffer is the documented local choice
-(`docs/data.md` section 8.3). A consumer that needs exact reference text
-calls `Decode` per token.
+stray U+FFFD for every partial token. The buffer is the documented local
+choice (`docs/data.md` [streaming decode](data.md#streaming-decode)). A
+consumer that needs exact reference text calls `Decode` per token.
 
 ## Equivalent differences
 
@@ -295,9 +297,9 @@ unavailable (`nanochat/flash_attention.py` falls back from it, because Flash
 Attention 3 needs SM 80+). nanochat.cpp computes
 the scores, the probability-value product, and every backward product as
 batched cuBLAS GEMMs, with the softmax and its gradient as custom row kernels
-(`backends/cuda/kernels/attention.cu`). Both compute the same causal, optionally
-sliding-window, grouped-query softmax attention with the same mask and the same
-statistics contract; only the summation order differs. See
+(`backends/cuda/kernels/attention.cu`). Both compute the same causal,
+optionally sliding-window, grouped-query softmax attention with the same mask
+and the same statistics contract; only the summation order differs. See
 [performance.md](performance.md).
 
 ### D4 — Initialization RNG
@@ -308,15 +310,16 @@ xorshift64\* source in `src/model.cc` (`InitWeights`).
 The **distributions** are identical (verified against `GPT.init_weights`). The
 values are `wte` normal std 0.8, `lm_head`
 normal std 0.001, attention projections uniform with standard deviation
-`1/sqrt(hidden)`, `c_proj` zero, and `mlp.c_fc` at 0.4× that scale. The scalar,
-smear-gate, value-embedding, and value-gate initializations all match. The
+`1/sqrt(hidden)`, `c_proj` zero, and `mlp.c_fc` at 0.4× that scale. The
+scalar, smear-gate, value-embedding, and value-gate initializations all match.
+The
 **concrete values** differ, so the same seed does not reproduce the reference
 weights; the parity fixtures sidestep this by sharing the initial parameters.
 
 ### D5 — Gradient norm during the optimizer step
 
-The reference does no gradient clipping in `scripts/base_train.py` and does not
-compute a norm. nanochat.cpp's optimizer computes a global norm every step
+The reference does no gradient clipping in `scripts/base_train.py` and does
+not compute a norm. nanochat.cpp's optimizer computes a global norm every step
 (`kernels::GradNorm` with `clip = 0`) so the logger can report it. This is
 numerically the identity (the clip scale is 1) and does not change the update;
 it does add one device-to-host synchronization per step. It is not a
@@ -338,18 +341,20 @@ warmdown length with Python's `round`. Python rounds half to even, so
 The two forms differ only when `warmdown_ratio * num_iterations` is exactly a
 half-integer.
 
-A 5-step `tools/dump_fixtures.py train` run at the section 6.2 shape uses the
-default ratio `0.5`, so the product is `2.5`. The C++ warmdown then started one
-step early and changed the learning rate and the Muon momentum at the last two
-steps. The loss error was `0.146` and the parameter L2 error was `0.372`
-against the PyTorch reference. The fixture is not committed; regenerate it with
-`tools/dump_fixtures.py train --steps 5`.
+A 5-step `tools/dump_fixtures.py train` run at the
+[`tests/data/sft_step_fixture.bin`](#testsdatasft_step_fixturebin) shape uses
+the default ratio `0.5`, so the product is `2.5`. The C++ warmdown then
+started one step early and changed the learning rate and the Muon momentum at
+the last two steps. The loss error was `0.146` and the parameter L2 error was
+`0.372` against the PyTorch reference. The fixture is not committed;
+regenerate it with `tools/dump_fixtures.py train --steps 5`.
 
 `WarmdownIters()` now uses `std::nearbyint` under the default `FE_TONEAREST`
 mode, and it evaluates the product in `double`. This matches Python's `round`.
-The regression test is `TestWarmdownRounding` in `src/optim_test.cc`. Evidence:
-`//tests:train_parity` at the section 6.2 shape passes with a loss error of
-`9.54e-07`.
+The regression test is `TestWarmdownRounding` in `src/optim_test.cc`.
+Evidence: `//tests:train_parity` at the
+[`tests/data/sft_step_fixture.bin`](#testsdatasft_step_fixturebin) shape
+passes with a loss error of `9.54e-07`.
 
 ### E3 — Reference checkpoint conversion
 
@@ -366,32 +371,32 @@ checkpoint reproduces the reference bits-per-byte within the T2 tolerance.
 
 ### E4 — CORE and chat scoring
 
-The reference computes CORE (`nanochat.core_eval`) and categorical chat scoring
-with the torch forward and keeps every task decision in Python. nanochat.cpp
-runs one `ForwardLoss` over a padded batch in `nanochat_cli score`
-(`ScoreBatch`) and
-returns per-position NLL, argmax, and focused logits.
+The reference computes CORE (`nanochat.core_eval`) and categorical chat
+scoring with the torch forward and keeps every task decision in Python.
+nanochat.cpp runs one `ForwardLoss` over a padded batch in `nanochat_cli
+score` (`ScoreBatch`) and returns per-position NLL, argmax, and focused
+logits.
 
-The bridge reproduces the reference task logic unchanged. The logic includes the
-`random.Random(1337)` and `random.Random(1234 + idx)` few-shot sampling, the
-jinja rendering and candidate spans, the lowest-mean-NLL argmin and exact-argmax
-match, the `(accuracy - 0.01 * baseline) / (1 - 0.01 * baseline)` centering, and
-the ChatCORE mean.
+The bridge reproduces the reference task logic unchanged. The logic includes
+the `random.Random(1337)` and `random.Random(1234 + idx)` few-shot sampling,
+the jinja rendering and candidate spans, the lowest-mean-NLL argmin and
+exact-argmax match, the `(accuracy - 0.01 * baseline) / (1 - 0.01 * baseline)`
+centering, and the ChatCORE mean.
 
 Only the forward arithmetic differs, in the same floating-point-order sense as
-D2 and D3; each decision is the same function of the logits. See [eval.md](eval.md)
-§4.3 and §5.
+D2 and D3; each decision is the same function of the logits. See
+[eval.md](eval.md) [CORE](eval.md#core) and [pinned settings](#pinned-settings).
 
 ### P3 — SFT base checkpoint provenance
 
 The reference `scripts/chat_sft.py` loads its base model from the reference
-`base_checkpoints` directory. A reference-comparable nanochat.cpp SFT run loads
-the same base model through the conversion in E3. The conversion re-lays the
-reference weights without recomputation, so the SFT start is the reference
+`base_checkpoints` directory. A reference-comparable nanochat.cpp SFT run
+loads the same base model through the conversion in E3. The conversion re-lays
+the reference weights without recomputation, so the SFT start is the reference
 start. The optimizer-state section carries the reference moments, so the SFT
 warm-start uses the same starting state. The C++ `nanochat_cli train` can also
-pretrain
-a native base checkpoint, and that path is not the parity prerequisite.
+pretrain a native base checkpoint, and that path is not the parity
+prerequisite.
 
 **Impact:** none. The SFT start is the reference start.
 
@@ -409,19 +414,20 @@ carries mask 0.
 
 nanochat.cpp owns the same pieces in `python/nanochat_cpp/chat.py` and
 `python/nanochat_cpp/sft_data.py`. The gate compares them with the reference
-output and every recorded value matches: the renderer produces the same ids and
-the same mask for all eight conversations of the fixture, `pack_rows` makes the
-same largest-fit choice, the same BOS padding, and the same `-1` targets, and
-`TaskMixture` produces the same seed-42 order for the training set and for the
-validation set, including the two `stop` values.
+output and every recorded value matches: the renderer produces the same ids
+and the same mask for all eight conversations of the fixture, `pack_rows`
+makes the same largest-fit choice, the same BOS padding, and the same `-1`
+targets, and `TaskMixture` produces the same seed-42 order for the training
+set and for the validation set, including the two `stop` values.
 
 **Impact:** none. The rows nanochat.cpp trains on are the reference rows.
 
 **Evidence:** `//python:sft_data_parity_test`, the R1 gate, at T0 CPU, against
-`tests/data/sft_pack_fixture.bin`. It loads the fixture, builds a tokenizer from
-the `pieces` table alone, and compares the render, the pack, and the two
-mixtures. The recorded run passed its nine cases. `tests/data/sft_fixtures.txt`
-holds the record layout, the pinned settings, and the file digest.
+`tests/data/sft_pack_fixture.bin`. It loads the fixture, builds a tokenizer
+from the `pieces` table alone, and compares the render, the pack, and the two
+mixtures. The recorded run passed its nine cases.
+`tests/data/sft_fixtures.txt` holds the record layout, the pinned settings,
+and the file digest.
 
 **Limit:** the committed mixture order is the synthetic five-task set of the
 fixture, not the real hub order. The first risk below says how to verify the
@@ -430,17 +436,17 @@ real one.
 ### P5 — SFT arithmetic parity
 
 **Status:** `equivalent`. Run R2 compares the SFT loss, gradient norm, and
-parameter L2 after eight optimizer steps. It uses the reference base parameters
-and moments, the packed rows, the pinned optimizer settings, and the warm
-start. The C++ path computes the same function in a different floating-point
-order, which is the same class as `D2` and `D3`.
+parameter L2 after eight optimizer steps. It uses the reference base
+parameters and moments, the packed rows, the pinned optimizer settings, and
+the warm start. The C++ path computes the same function in a different
+floating-point order, which is the same class as `D2` and `D3`.
 
 The bounds are wider than the pretraining trajectory, and the reason is one
-pinned setting: `adam_eps = 1e-10`. It divides a near-zero gradient's moment by
-`sqrt(v) + 1e-10`, so the last bits of a gradient that the two sides accumulate
-in a different order become a full-size step. The measured maxima of the
-recorded run are `9.05e-4` for the loss, `8.4e-3` for the gradient norm,
-`1.56e-1` absolute for the parameter L2 (`1.3e-3` relative on a norm of
+pinned setting: `adam_eps = 1e-10`. It divides a near-zero gradient's moment
+by `sqrt(v) + 1e-10`, so the last bits of a gradient that the two sides
+accumulate in a different order become a full-size step. The measured maxima
+of the recorded run are `9.05e-4` for the loss, `8.4e-3` for the gradient
+norm, `1.56e-1` absolute for the parameter L2 (`1.3e-3` relative on a norm of
 `1.25e2`), and `5.96e-8` for the schedule. A wrong rate, a wrong epsilon, or a
 wrong parameter grouping moves the total parameter L2 by percent, and the same
 trajectory at `adam_eps = 1e-4` misses the first step by 5 percent.
@@ -461,9 +467,9 @@ claims the CPU backend only.
 
 **Status:** `open`. Run R3 compares the full loss curve and the checkpoints of
 the driver against the reference loop. The driver now has what it needs: the
-native packed-row reader, `nanochat_cli sft` with a progress schedule and a warm
-start,
-the accumulation of section 5.1, and the evaluation cadence of section 5.4.
+native packed-row reader, `nanochat_cli sft` with a progress schedule and a
+warm start, the accumulation of [data and shape](#data-and-shape), and the
+evaluation cadence of [evaluation](#evaluation).
 
 What is pinned: the progress stream, the rate multiplier, the Muon momentum,
 the epoch counter, and the shape of the loss curve. Those are numbers the
@@ -477,9 +483,9 @@ reference while every schedule value still matches.
 
 **Evidence:** `//tests:sft_loop_parity_test` at T0 (the R3 schedule half)
 passed against `tests/data/sft_loop_fixture.bin`; the maximum schedule
-difference is `5.96e-08`. The driver half is `//tests:sft_parity_test`, which is
-built and not yet run. `tests/data/sft_fixtures.txt` section 5 records the trace
-it will compare against.
+difference is `5.96e-08`. The driver half is `//tests:sft_parity_test`, which
+is built and not yet run. `tests/data/sft_fixtures.txt` [pinned
+settings](#pinned-settings) records the trace it will compare against.
 
 **Missing run:** `tools/nanochat test --gpu //tests:sft_parity_test` at a wave
 boundary, and the phase G comparison of section 7 of
@@ -492,14 +498,15 @@ validation rows at the evaluation cadence.
 
 Bits-per-byte is pinned. `EvaluatePackedRows` sums `mean_loss * valid_targets`
 nats and divides by `ln(2) * total_target_bytes`, and the loop fixture records
-the reference value (`0.542344` over the four rows). `//tests:sft_loop_parity_test`
-reproduces it from the recorded token-byte table and the shard.
+the reference value (`0.542344` over the four rows).
+`//tests:sft_loop_parity_test` reproduces it from the recorded token-byte
+table and the shard.
 
 ChatCORE is not measured by any fixture. The loop fixture carries the sentinel
-`-1` at `chatcore/8`, and `config/chatcore_measured` is `0`. The reason is that
-ChatCORE needs the chat bundle, a trained tokenizer, and the downloaded task
-sets, none of which belong in a hermetic T0 fixture. Only the phase G run can
-produce the value, and that run has not happened.
+`-1` at `chatcore/8`, and `config/chatcore_measured` is `0`. The reason is
+that ChatCORE needs the chat bundle, a trained tokenizer, and the downloaded
+task sets, none of which belong in a hermetic T0 fixture. Only the phase G run
+can produce the value, and that run has not happened.
 
 **Impact:** the training loss and the bits-per-byte can be right while the
 ChatCORE path is wrong, which is the metric the reference reports.
@@ -529,7 +536,7 @@ next to the rows they qualify.
   differ at the tail of the decay. A longer fixture, or the phase G run, is the
   check.
 - **The validation-length restart rule.** The evaluator reads one pass and
-  requires `eval_steps * device_batch <= validation rows`. Section 5.4 of the
+  requires `eval_steps * device_batch <= validation rows`. [evaluation](#evaluation) of the
   plan forbids the condition for the pinned run; a new shard size needs its own
   pin.
 - **GPU budget.** `P5` and `P6` have T1 and T2 legs, and `P7` needs the T2 run
@@ -544,15 +551,15 @@ next to the rows they qualify.
 
 ### T1 — Native tokenizer reimplementation
 
-The reference trains the vocabulary with `rustbpe`. It encodes and decodes with
-`tiktoken`. nanochat.cpp reimplements both in C++: `src/tokenizer/bpe_trainer.cc`,
-`src/tokenizer/split_pattern.cc`, and `src/tokenizer/tokenizer.cc`. The two
-implementations are the same function.
+The reference trains the vocabulary with `rustbpe`. It encodes and decodes
+with `tiktoken`. nanochat.cpp reimplements both in C++:
+`src/tokenizer/bpe_trainer.cc`, `src/tokenizer/split_pattern.cc`, and
+`src/tokenizer/tokenizer.cc`. The two implementations are the same function.
 
-The trainer pops the same pair: the largest count first, the smallest pair on a
-tie, and the left id before the right id. The merge index gives the same token
-id. The encoder merges the lowest-rank pair. The Unicode tables use Unicode
-16.0.0, the version inside `tiktoken`.
+The trainer pops the same pair: the largest count first, the smallest pair on
+a tie, and the left id before the right id. The merge index gives the same
+token id. The encoder merges the lowest-rank pair. The Unicode tables use
+Unicode 16.0.0, the version inside `tiktoken`.
 
 The reference fixture pins the merges rank by rank, the token bytes, the split
 cases, the encode cases, and the decode cases. The CPU tests
@@ -566,33 +573,35 @@ tensor. nanochat.cpp defines the little-endian `NCTOKEN1` container
 ([data.md](data.md) section 5). The artifact needs neither `tiktoken`
 nor `torch` to load.
 
-The byte content is the same. The loader derives the token bytes from the ordered
-merge pairs. The native trainer writes the pairs in the reference rank order.
+The byte content is the same. The loader derives the token bytes from the
+ordered merge pairs. The native trainer writes the pairs in the reference rank
+order.
 
-The trainer counts pairs with `int64` instead of the reference `int32`. The wider
-type changes no result below the `int32` limit. The fixture-scale corpora stay
-far below it. This is a container and integer-width difference only.
+The trainer counts pairs with `int64` instead of the reference `int32`. The
+wider type changes no result below the `int32` limit. The fixture-scale
+corpora stay far below it. This is a container and integer-width difference
+only.
 
 ### D6 — Distributed data parallel training
 
 **Status:** `open`. The reference shards documents by rank, reduces the
 gradients with an all-reduce, and makes the ranks agree on `inf` and `nan`
 handling. `nanochat.cpp` runs one process. The project now targets two T4 GPUs
-in a Kaggle Notebook, so data parallel training enters the scope. The design is
-in [distributed.md](distributed.md).
+in a Kaggle Notebook, so data parallel training enters the scope. The design
+is in [distributed.md](distributed.md).
 
 The tree implements the C++ host reference and the harness integration for
 architecture support. The model's loss is a mean, so the harness scales each
-local backward pass by `1 / world_size` and the all-reduce sums the result. The
-global gradient becomes the mean over the global batch, which matches the
+local backward pass by `1 / world_size` and the all-reduce sums the result.
+The global gradient becomes the mean over the global batch, which matches the
 one-rank update.
 
 One difference stays open. `nanochat.cpp` shards documents by a stride. The
-reference splits one global token batch into contiguous rank slices. The stride
-re-partitions the same document pool, so a two-rank run and a one-rank run do
-not produce the same tokens in one step. The CPU gate pins the mean scale and
-the equality of the two ranks. The validation-loss equality needs the P3 and P4
-work.
+reference splits one global token batch into contiguous rank slices. The
+stride re-partitions the same document pool, so a two-rank run and a one-rank
+run do not produce the same tokens in one step. The CPU gate pins the mean
+scale and the equality of the two ranks. The validation-loss equality needs
+the P3 and P4 work.
 
 The NCCL path and the Kaggle notebook stay in P3. A resumed run restarts the
 epoch until the checkpoint stores the document index (P4).
@@ -609,10 +618,10 @@ dispatch cost, not the mathematics, so it is not a parity item here.
 ### E5 — Distributed evaluation
 
 The reference shards evaluation across ranks (each rank scores a slice of the
-token shard or the task set) and reduces the metric. nanochat.cpp evaluates in a
-single process, so one device bounds the evaluated token count and the task
-count. This is the evaluation-side counterpart of D6 and is out of scope
-for the single-GPU target.
+token shard or the task set) and reduces the metric. nanochat.cpp evaluates in
+a single process, so one device bounds the evaluated token count and the task
+count. This is the evaluation-side counterpart of D6 and is out of scope for
+the single-GPU target.
 
 ## Adding a difference
 
@@ -624,13 +633,10 @@ mark it `open` until measured.
 
 ---
 
-## Part 1. Supervised fine-tuning reference parity
+## Supervised fine-tuning reference parity
 
-_Absorbed from the former `sft-parity-plan.md`. Its section numbers are
-unchanged, so a reference to a section of that document resolves to the same
-number here._
 
-### 2. What the label requires
+### What the label requires
 
 [docs/parity.md](parity.md) defines a parity claim. Three items are necessary:
 
@@ -645,12 +651,12 @@ arithmetic, the SFT loop, and the SFT validation. No other row covers those
 items.
 
 `//tests:numerics_trace_test` is a cross-target regression guard on the exact
-class: configuration, inputs, token ids, masks, greedy identifiers, argmax, and
-valid-target counts. Its fixture comes from the C++ emitter, not from torch.
-It records no floating-point result, so it gives no reference evidence for SFT
-arithmetic. That evidence is `//tests:sft_step_parity_test`.
+class: configuration, inputs, token ids, masks, greedy identifiers, argmax,
+and valid-target counts. Its fixture comes from the C++ emitter, not from
+torch. It records no floating-point result, so it gives no reference evidence
+for SFT arithmetic. That evidence is `//tests:sft_step_parity_test`.
 
-### 3. The four rungs
+### The four rungs
 
 | Rung | Claim | Requires | Closeable before the reader and `nanochat_cli sft`? |
 |---|---|---|---|
@@ -666,11 +672,11 @@ One dependency order applies. R2 consumes the packed rows that R1 produces.
 The warm start leans on entry `P3` and on `LoadOptimizerState`
 (`src/optim.cc`). No dependency forces R3 work earlier.
 
-### 5. Pinned settings
+### Pinned settings
 
 The fixture and the loop share these values.
 
-#### 5.1 Data and shape
+#### Data and shape
 
 - The training mixture: SmolTalk train, MMLU `auxiliary_train` times 3, GSM8K
   `main` train times 4.
@@ -697,7 +703,7 @@ The fixture and the loop share these values.
   `total_batch_size / (device_batch_size * max_seq_len * world_size)`.
 - The precision: fp32 for the T0 and T1 gates, the build precision for T2.
 
-#### 5.2 Schedule and rates
+#### Schedule and rates
 
 - The initial learning-rate fraction: 0.8. Apply it to every group.
 - The warmup ratio: 0. The warmdown ratio: 0.5. The final rate fraction: 0.
@@ -721,14 +727,14 @@ The fixture and the loop share these values.
 - The `eps` is `1e-10` for every AdamW group. The `scale` column is the
   `hidden_dim` scale of the third bullet.
 
-#### 5.3 Warm start and checkpoint
+#### Warm start and checkpoint
 
 - The warm start follows D5: weights and moments, fresh rates, step 0.
 - The checkpoint path is `chatsft_checkpoints/<tag>`. It holds the optimizer
   state and the recipe block (D7).
 - The checkpoint stage is `Stage::kSft`.
 
-#### 5.4 Evaluation
+#### Evaluation
 
 - The evaluation interval: 200 steps.
 - The evaluation tokens: `40 * 524288`.
@@ -736,7 +742,7 @@ The fixture and the loop share these values.
 - The ChatCORE categorical cap: -1. The generative cap: 24.
 - The validation metric: bits-per-byte on the packed validation rows, per D6.
 
-#### 5.5 Fixture sizes
+#### Fixture sizes
 
 Keep every fixture small enough for a fast T0 run. Use one tiny model for the
 step, loop, and shard fixtures:
@@ -748,11 +754,12 @@ step, loop, and shard fixtures:
 - Step fixture: 8 steps, `device_batch_size=1`, `grad_accum=2`, `seq_len=32`.
 - Loop fixture: 8 steps, `num_iterations=8`, one evaluation at step 8.
 
-### 6. Fixtures
+### Fixtures
 
-#### 6.1 `tests/data/sft_pack_fixture.bin`
+#### `tests/data/sft_pack_fixture.bin`
 
-The file is `NANCHAT1`, one `uint32` version, and UTF-8 JSON. The object holds:
+The file is `NANCHAT1`, one `uint32` version, and UTF-8 JSON. The object
+holds:
 
 - `settings`: `seq_len`, `buffer_size`, `render_max_tokens`, `rank`,
   `world_size`, and `stop_rule`.
@@ -770,7 +777,7 @@ The reference rows come from a transcription of
 `scripts/chat_sft.py:178-300`. Run it with the pinned `seq_len`, the pinned
 `buffer_size`, `rank=0`, `world_size=1`, and the `last_step` stop rule.
 
-#### 6.2 `tests/data/sft_step_fixture.bin`
+#### `tests/data/sft_step_fixture.bin`
 
 The file uses `fixture_format.FixtureWriter`. The records are:
 
@@ -788,7 +795,7 @@ The test stages the initial parameters and the initial moments from
 `tests/data/sft_base_fixture.ckpt`. The fixture records the reference
 trajectory as data, so the runtime test never reads torch.
 
-#### 6.3 `tests/data/sft_loop_fixture.bin`
+#### `tests/data/sft_loop_fixture.bin`
 
 The file uses `fixture_format.FixtureWriter`. The records are:
 
@@ -797,7 +804,7 @@ The file uses `fixture_format.FixtureWriter`. The records are:
 - `train/loss/<step>` for 8 steps.
 - `val/bpb/8` and `chatcore/8` for the final evaluation.
 
-#### 6.4 `tests/data/sft_rows_fixture.nchsft` and the base checkpoint
+#### `tests/data/sft_rows_fixture.nchsft` and the base checkpoint
 
 The `sft` kind writes two more files from the same tiny model:
 

@@ -102,19 +102,19 @@ link decision rather than as a source change, so a stable interface is the
 default and cheap by construction. Rules 4 and 5 are the isolation promise:
 they keep two workstreams out of each other's files. The evolution rules for a
 frozen header are in
-[model-bringup.md](model-bringup.md#12-evolution-rules).
+[model-bringup.md](model-bringup.md#evolution-rules).
 
 ## Build configurations
 
-Architecture, precision, backend, and device answer are build and link choices,
-and they are not run-time switches. The default build is the CPU backend at
-fp32, for the oldest supported architecture, with no answer override. The
-backends are libraries and not artefacts: the workflow compiles once and links
-either one.
+Architecture, precision, backend, and device answer are build and link
+choices, and they are not run-time switches. The default build is the CPU
+backend at fp32, for the oldest supported architecture, with no answer
+override. The backends are libraries and not artefacts: the workflow compiles
+once and links either one.
 
 A named configuration sets one or more of the four values, and named
-configurations are additive, so `--config=cuda --config=bf16` is one build. The
-table states what each configuration sets, and a dash means that the
+configurations are additive, so `--config=cuda --config=bf16` is one build.
+The table states what each configuration sets, and a dash means that the
 configuration leaves the default value in place. A script generates the table
 from the tracked Bazel configuration, so no row drifts from the build.
 
@@ -135,10 +135,10 @@ capability override, so `GetCaps()` reads the device profile table named by
 computed by the reference loops, so the engine changes capabilities and never
 numerics.
 
-`sim` belongs to the reference backend alone: the override lives in that backend,
-and a CUDA build links the GPU instead, so `--config=cuda --config=sim` reaches
-no target and changes nothing. Device code runs under the emulator, which
-interposes the runtime.
+`sim` belongs to the reference backend alone: the override lives in that
+backend, and a CUDA build links the GPU instead, so `--config=cuda
+--config=sim` reaches no target and changes nothing. Device code runs under
+the emulator, which interposes the runtime.
 
 A warning is an error in both compiler passes of every build, so no
 configuration selects strictness and the log holds no warning that a reader
@@ -147,16 +147,16 @@ own options, because those headers emit warnings the tree does not own.
 
 One device diagnostic is suppressed by number, and it is the only one. `20012`
 reports a redundant `__host__ __device__` annotation on a function that is
-defaulted at its first declaration. `include/nanochat/tensor.h` states the pair
-on the defaulted `Bf16` constructor. The annotation records the intent, and the
-device pass ignores it. A newer toolkit reports that fact as a warning, and
-`nanochat.bzl` names the number and the reason.
+defaulted at its first declaration. `include/nanochat/tensor.h` states the
+pair on the defaulted `Bf16` constructor. The annotation records the intent,
+and the device pass ignores it. A newer toolkit reports that fact as a
+warning, and `nanochat.bzl` names the number and the reason.
 
 `cuda` and `hopper` differ in scope, and not in kind. `cuda` selects the
-backend alone, so the architecture and the precision stay at their defaults and
-the build serves the oldest GPU at fp32. `hopper` is a complete device build
-(the backend, `sm_90`, and bf16), and it is the choice for a check that needs a
-GPU.
+backend alone, so the architecture and the precision stay at their defaults
+and the build serves the oldest GPU at fp32. `hopper` is a complete device
+build (the backend, `sm_90`, and bf16), and it is the choice for a check that
+needs a GPU.
 
 The commands a task usually wants are these.
 
@@ -182,21 +182,22 @@ target, so a binary built here holds no code for one.
 `tools/nanochat build` and `tools/nanochat test --profile` answer different
 questions. `build` compiles the targets you name, with the flags you pass, and
 stops. A profiled run starts from a device declaration. It reads the
-architecture and the precision of that device, compiles the device code for it,
-and then runs a suite under the profile the device names.
-`//backends/cuda:device_compile` carries the compile: it links the whole device
-backend, so every kernel is built for the declared GPU even on a host with no
-GPU. A bf16 device build reaches the hand GEMM's warpgroup body, which compiles
-in about twenty seconds, so `--no-compile` no longer saves a long action.
+architecture and the precision of that device, compiles the device code for
+it, and then runs a suite under the profile the device names.
+`//backends/cuda:device_compile` carries the compile: it links the whole
+device backend, so every kernel is built for the declared GPU even on a host
+with no GPU. A bf16 device build reaches the hand GEMM's warpgroup body, which
+compiles in about twenty seconds, so `--no-compile` no longer saves a long
+action.
 
 ## Resource bounds
 
 One small host serves several agents, and every worktree is its own workspace
 with its own long-lived server. Left unbounded, those servers accumulate, and
 each one sizes its action pool to the whole machine. The tracked Bazel
-configuration therefore bounds the servers, and `tools/nanochat` serializes the
-builds. The tracked file holds the values; this section holds the reason for
-each one.
+configuration therefore bounds the servers, and `tools/nanochat` serializes
+the builds. The tracked file holds the values; this section holds the reason
+for each one.
 
 - The server heap is capped.
 - An idle server exits instead of lingering for the default three hours.
@@ -212,8 +213,8 @@ The host budget that these bounds protect is in [sandbox.md](sandbox.md).
 ### One device compile at a time
 
 A device compile of a large template target holds two to three GiB. Four such
-actions at the default action count exceed the host, and the memory hint of the
-build is a scheduling hint and not a limit. Two rules follow.
+actions at the default action count exceed the host, and the memory hint of
+the build is a scheduling hint and not a limit. Two rules follow.
 
 - Build a heavy template target with one action. A local configuration may
   define its own action cap, so the tracked default stays unchanged.
@@ -230,9 +231,9 @@ A session worktree places the build in the session slice and in a private
 network namespace. The kernel then stops the compile and not the session. An
 external repository that is not already fetched stops a build with no network,
 and one command with the host network fetches it. A repeat build reuses the
-server. The shared headers stay read-only in a session, and one flag makes them
-writable for the workstream that owns them. Outside a session there is no slice
-and no namespace, so a long build wants a hand scope.
+server. The shared headers stay read-only in a session, and one flag makes
+them writable for the workstream that owns them. Outside a session there is no
+slice and no namespace, so a long build wants a hand scope.
 
 ## Third-party code
 
@@ -253,8 +254,8 @@ collective: the native ring needs no vendor library.
 
 A fourth dependency needs a record in
 [dependency-admission.md](dependency-admission.md) before review. The record
-states five facts: an owner, the cost to a binary, a boundary rule, a gate, and
-a rollback. Three limits hold in every record.
+states five facts: an owner, the cost to a binary, a boundary rule, a gate,
+and a rollback. Three limits hold in every record.
 
 1. No dependency reaches a frozen header, the kernel seam, or a device pass.
 2. No dependency type crosses the C ABI in `include/nanochat/capi.h`.
@@ -263,19 +264,19 @@ a rollback. Three limits hold in every record.
 ### The vendor tree is not a dependency
 
 This tree fetches two archives: the ZSTD source that the native parquet reader
-compresses with, and the Abseil source that the host layer calls. It also fetched
-the NVIDIA CUTLASS headers for the Hopper GEMM mainloop, and that arm left the
-tree in this revision (`docs/kernels.md` Part 3 states the removal). The fetch,
-the `MODULE.bazel` repository rule, and the `@cutlass` dependency are gone. A
-device pass therefore compiles no vendor header, and the heaviest device object
-is the hand warpgroup body at nineteen seconds.
+compresses with, and the Abseil source that the host layer calls. It also
+fetched the NVIDIA CUTLASS headers for the Hopper GEMM mainloop, and that arm
+left the tree in this revision (`docs/kernels.md` Part 3 states the removal).
+The fetch, the `MODULE.bazel` repository rule, and the `@cutlass` dependency
+are gone. A device pass therefore compiles no vendor header, and the heaviest
+device object is the hand warpgroup body at nineteen seconds.
 
-A Hopper target still names its own architecture. The rule that compiles a CUDA
-target takes an architecture list, and that value replaces the command-line
-default for that target alone. The warpgroup body needs the Hopper tensor-core
-architecture spelling, so its target states it and the tree's default build
-stays at the oldest supported architecture. No tracked configuration line
-changes, and no command line gains a flag.
+A Hopper target still names its own architecture. The rule that compiles a
+CUDA target takes an architecture list, and that value replaces the
+command-line default for that target alone. The warpgroup body needs the
+Hopper tensor-core architecture spelling, so its target states it and the
+tree's default build stays at the oldest supported architecture. No tracked
+configuration line changes, and no command line gains a flag.
 
 ## Backends, precision, and devices
 
@@ -286,23 +287,23 @@ A backend is selected at build and link time.
 | the CPU backend | every function of the seam, with plain loops | the reference, the correctness baseline, and the fixture producer; the math library and the host thread runtime |
 | the CUDA backend | every function of the seam; cuBLAS for GEMM | fp32 on the oldest GPU, bf16 on newer GPUs; no cuDNN, no vendor collective |
 
-A backend is also the unit of the **library policy**. The policy names the seam
-entries that the backend serves itself. It also names the entries that the
-backend delegates to the CPU backend. `Caps::has_cublas` states it.
+A backend is also the unit of the **library policy**. The policy names the
+seam entries that the backend serves itself. It also names the entries that
+the backend delegates to the CPU backend. `Caps::has_cublas` states it.
 
 The design makes the field part of the backend answer. A declaration says what
 the silicon can do. A backend says how it serves the call.
 
 The emulation engine is a third implementation of the seam, and
-[emulation-engine.md](emulation-engine.md) section 2 states it as the `emu`
+[emulation-engine.md](emulation-engine.md) [The three backends](emulation-engine.md#the-three-backends) states it as the `emu`
 backend. Its section 3.1 marks what the tree does not hold yet.
 
 ### Precision
 
-One precision exists per build, and no run-time type dispatch occurs. The build
-selects the source, or the code reads the build's compute type. No source tests
-the numeric define; the one header that defines the value is the only file that
-may branch on it.
+One precision exists per build, and no run-time type dispatch occurs. The
+build selects the source, or the code reads the build's compute type. No
+source tests the numeric define; the one header that defines the value is the
+only file that may branch on it.
 
 - The oldest GPU and the CPU compute in fp32.
 - Ampere and newer GPUs compute in bf16.
@@ -344,13 +345,13 @@ shapes.
 
 A new kernel family reaches below the replacement boundary of the seam. It
 therefore touches a frozen header, under the evolution rules in
-[model-bringup.md](model-bringup.md#12-evolution-rules).
+[model-bringup.md](model-bringup.md#evolution-rules).
 
 ## The Python distribution
 
 The Python surface is one distribution with two import packages and four
-boundaries. A boundary is a promise about imports, and the base install carries
-every boundary at no third-party cost.
+boundaries. A boundary is a promise about imports, and the base install
+carries every boundary at no third-party cost.
 
 | Boundary | May import | Counted dependencies |
 |---|---|---|
@@ -376,8 +377,8 @@ naming the module.
 
 ### The gates that hold the boundaries
 
-Five gates run in the CPU test loop, so a broken boundary fails a build and not
-a review.
+Five gates run in the CPU test loop, so a broken boundary fails a build and
+not a review.
 
 | Gate | Fails when |
 |---|---|
@@ -410,7 +411,7 @@ install an extra in one environment outside the tree.
 A pure wheel cannot carry one shared library for every architecture, so a
 binary wheel states its architecture in the package name. The search order of
 the loader, the fallback build, and the cache are in
-[python.md](python.md#32-kaggle-delivery). A wrong architecture fails at
+[python.md](python.md#kaggle-delivery). A wrong architecture fails at
 initialization with the corrective command.
 
 ### A container
@@ -421,9 +422,9 @@ new checkpoint costs a download and not an image build.
 
 A build cannot run at image build time against a cold cache, because a volume
 attaches to a function and not to an image. The image therefore copies the
-module graph and the tooling, resolves the external repositories, and the build
-runs inside the container against a cache volume. A warm cache makes the second
-run cheap, so one warm function pays the first compile.
+module graph and the tooling, resolves the external repositories, and the
+build runs inside the container against a cache volume. A warm cache makes the
+second run cheap, so one warm function pays the first compile.
 
 The toolkit is a layer above the source tree, so a source change rebuilds it.
 Keep it out of the image once the binary wheel is the install path.
@@ -449,10 +450,10 @@ adapter extras. It writes the bytes and records that environment. The consumer
 reads the committed file with the standard library only, in the CPU loop.
 
 A fixture record names two things beside its hash and its size. The producer
-record names the interpreter, the reference library versions, and the reference
-revision. The generator record names the module that wrote the bytes. A gate
-fails a record that lacks either one, so a parity claim always names an
-environment that a reader can rebuild.
+record names the interpreter, the reference library versions, and the
+reference revision. The generator record names the module that wrote the
+bytes. A gate fails a record that lacks either one, so a parity claim always
+names an environment that a reader can rebuild.
 
 One command runs a producer: `tools/nanochat parity produce <kind>`. The tool
 resolves the reference environment from the extras of the distribution and
@@ -460,9 +461,9 @@ runs the adapter module. No producer runs under `tools/nanochat test`, so the
 build lock and the sandbox cover every long job.
 
 The producer lives in the adapter package, and the fixture travels as data. A
-new comparison adds a kind to that package and a test that reads the bytes. The
-known differences from the reference implementation, with their status, are in
-[parity.md](parity.md).
+new comparison adds a kind to that package and a test that reads the bytes.
+The known differences from the reference implementation, with their status,
+are in [parity.md](parity.md).
 
 ## Not yet built
 
@@ -481,16 +482,16 @@ both GPUs needs the device mesh and the gradient seam of
 [distributed.md](distributed.md).
 
 **An image with no toolkit.** The container currently holds the source tree,
-the toolchain, and a cache volume. An image that installs only the binary wheel
-needs no toolkit, no Bazel, and no cache, and it shortens every rebuild. The
-change is one install line, and the check is a cold container that trains one
-step.
+the toolchain, and a cache volume. An image that installs only the binary
+wheel needs no toolkit, no Bazel, and no cache, and it shortens every rebuild.
+The change is one install line, and the check is a cold container that trains
+one step.
 
 ## Logs
 
-A dated record of a real run, newest first. An entry states the command and what
-happened. This is a record and not a reference: it holds the measurements that
-no other file holds.
+A dated record of a real run, newest first. An entry states the command and
+what happened. This is a record and not a reference: it holds the measurements
+that no other file holds.
 
 ### 2026-11-13 — the CUTLASS probe does not compile on this host, and the fix
 
@@ -503,41 +504,42 @@ memory guard of `docs/sandbox.md` holds the values it holds.
 `tools/nanochat build --jobs=1 //dev/cutlass:cutlass_probe`.
 
 **Observed.** The one source `dev/cutlass/cutlass_probe.cu` held thirteen
-Hopper mainloop instantiations. The first run went beside the rest of the tree.
-It spent 2,372 s in that action at 3.1 GiB, and the host sat at 78 percent
-memory pressure with 233 MiB free. The second ran alone. It spent 1,018 s of
-processor time in 3,100 s, took 282,000 major page faults, and read 1.5 TB back
-from disk by one compiler process. The third lowered both compiler passes and
-ptxas to `-O1`, and ran 1,743 s without leaving the front end. A profiled run of
-`//tests:sim_api` reached the bf16 GEMM candidate and held it for 829 s before
-it was stopped.
+Hopper mainloop instantiations. The first run went beside the rest of the
+tree. It spent 2,372 s in that action at 3.1 GiB, and the host sat at 78
+percent memory pressure with 233 MiB free. The second ran alone. It spent
+1,018 s of processor time in 3,100 s, took 282,000 major page faults, and read
+1.5 TB back from disk by one compiler process. The third lowered both compiler
+passes and ptxas to `-O1`, and ran 1,743 s without leaving the front end. A
+profiled run of `//tests:sim_api` reached the bf16 GEMM candidate and held it
+for 829 s before it was stopped.
 
 A later run crawled and looked hung. One `cicc` process held 2.88 GiB after
 119 s, and it had used 23 s of processor time, so it ran at 20 percent of a
 processor. The scope read `memory.high` 3 GiB, `memory.max` 4 GiB, and
 `memory.swap.max` 0. The kernel reported 92 percent of the time in full memory
-stall. No run finished, and the guard is the memory of the host, not the flags:
-the same work at full processor time is minutes.
+stall. No run finished, and the guard is the memory of the host, not the
+flags: the same work at full processor time is minutes.
 
 **Cause.** Two sizes were wrong. One Hopper kernel body needs 3.0 GiB resident,
-the same at `-O0`, `-O1`, and `-O2`, so `-O1` never helped: the cost is template
-instantiation and PTX generation. The twelve bodies also sat in one translation
-unit, so one action held about nine minutes of work. The `build` profile allowed
-3 GiB high, which is less than one body beside the Bazel server. The scope has
-no swap, so the compiler made no progress and did not fail either.
+the same at `-O0`, `-O1`, and `-O2`, so `-O1` never helped: the cost is
+template instantiation and PTX generation. The twelve bodies also sat in one
+translation unit, so one action held about nine minutes of work. The `build`
+profile allowed 3 GiB high, which is less than one body beside the Bazel
+server. The scope has no swap, so the compiler made no progress and did not
+fail either.
 
 **Fixed.** `dev/cutlass` compiles one entry per action, so one process holds one
-body (`dev/cutlass/README.md` section 7). The `build` profile carries 4 GiB high
-and 5 GiB max, which holds one body beside the server and stays under the 6 GiB
-aggregate (`docs/sandbox.md`, `## Profiles`).
+body (`dev/cutlass/README.md` section 7). The `build` profile carries 4 GiB
+high and 5 GiB max, which holds one body beside the server and stays under the
+6 GiB aggregate (`docs/sandbox.md`, `## Profiles`).
 
 **Verified.** Each compile runs at 97 percent of a processor. A cold build takes
 603 s at `--jobs=1`, from fourteen actions at about 43 s each, and a repeat build
-is one cached action. Two actions at once held 3.8 GiB and ran at 30 percent of a
-processor each, so the probe's targets are `manual`. A `//...` wildcard skips the
-probe, and its label builds it on purpose. The report and the object are
-unchanged, and `cuobjdump -sass -arch sm_90a` still counts 12 kernels and the
-instruction mix of `dev/cutlass/README.md` section 2.
+is one cached action. Two actions at once held 3.8 GiB and ran at 30 percent
+of a processor each, so the probe's targets are `manual`. A `//...` wildcard
+skips the probe, and its label builds it on purpose. The report and the object
+are unchanged, and `cuobjdump -sass -arch sm_90a` still counts 12 kernels and
+the instruction mix of `dev/cutlass/README.md` section 2.
 
 ### 2026-11-12 — a stalled build is not a slow build
 
@@ -548,8 +550,8 @@ editor processes.
 host of 7.8 GiB had 233 MiB free. One compiler process used 29.7 seconds of
 processor time in 1122 seconds of wall clock, with no error and no
 out-of-memory kill. A restart with one action took the memory pressure from 84
-percent to 3 percent and raised the available memory from 1.7 GiB to 5.2 GiB. A
-high stall share beside a low processor time means that the build waits on
+percent to 3 percent and raised the available memory from 1.7 GiB to 5.2 GiB.
+A high stall share beside a low processor time means that the build waits on
 memory, so stop it and restart with one action.
 
 ### 2026-11-10 — the build cache on a rented volume
@@ -559,9 +561,9 @@ Turing leg inside a container.
 
 **Observed.** The build had 190 actions and read 133 disk cache hits. A warm
 volume took 19.1 seconds and the first read after the warm function took 101.9
-seconds, beside 3.4 seconds from a local disk. The volume's latency per file is
-the cost. One package layer above the source tree cost 215 and 63 seconds of
-installation for a profiler that a GPU job never runs.
+seconds, beside 3.4 seconds from a local disk. The volume's latency per file
+is the cost. One package layer above the source tree cost 215 and 63 seconds
+of installation for a profiler that a GPU job never runs.
 
 ### 2026-11-08 — three device compiles, and the kernel stopped one
 
@@ -570,5 +572,5 @@ installation for a profiler that a GPU job never runs.
 **Observed.** Three device compiles ran at once and held 2.3 to 2.9 GiB each.
 The kernel ran the out-of-memory killer on one compile. The swap file was
 already full, so the host thrashed first. The default action count bounds the
-count and not the memory, so one compile of a large template target is the unit
-that must fit.
+count and not the memory, so one compile of a large template target is the
+unit that must fit.

@@ -6,9 +6,9 @@ network. They exist to keep the mainline auditable and to prove that the
 headers in `include/nanochat/` stay usable from outside `src/`.
 
 Both live in `examples/`, one package per example, and both are tests as well
-as binaries: one source file builds as a `cc_binary` and as a `cc_test`, so the
-documented run command and the guard rail cannot drift apart (design decisions
-E1-E6). The file layout and the Bazel conventions they follow are in
+as binaries: one source file builds as a `cc_binary` and as a `cc_test`, so
+the documented run command and the guard rail cannot drift apart (design
+decisions E1-E6). The file layout and the Bazel conventions they follow are in
 [build.md](build.md). The container they exercise is specified in
 [checkpoint-format.md](checkpoint-format.md).
 
@@ -33,9 +33,10 @@ tools/nanochat test //examples/hello_world:all
 tools/nanochat test //examples/checkpoint_roundtrip:all
 ```
 
-A new package joins `test_suite(name = "all_tests")` in the root `BUILD.bazel`,
-which is the documented rule for a new package, so `tools/nanochat test` covers
-both examples without anyone remembering to run them.
+A new package joins `test_suite(name = "all_tests")` in the root
+`BUILD.bazel`, which is the documented rule for a new package, so
+`tools/nanochat test` covers both examples without anyone remembering to run
+them.
 
 ## `hello_world`
 
@@ -53,9 +54,10 @@ GenerateBatch(model.get(), prompt, len, params, &rows);
 ```
 
 It prints one line per row of token ids. The tiny config passes
-`Config::Validate`: `hidden_dim` is 32, `head_dim` is even (32 / 4), `num_kv_heads`
-divides `num_heads` (4 / 2), and `padded_vocab_size` equals `vocab_size`. There
-is no tokenizer in the path, because the prompt is a fixed list of ids.
+`Config::Validate`: `hidden_dim` is 32, `head_dim` is even (32 / 4),
+`num_kv_heads` divides `num_heads` (4 / 2), and `padded_vocab_size` equals
+`vocab_size`. There is no tokenizer in the path, because the prompt is a fixed
+list of ids.
 
 To try a larger model, change the one line the header comment names
 (`config.hidden_dim` in `TinyConfig()`), keeping `head_dim` even and
@@ -66,11 +68,11 @@ To try a larger model, change the one line the header comment names
 `examples/checkpoint_roundtrip/checkpoint_roundtrip.cc` is the smallest
 container program, and it uses `nanochat/data.h`, `nanochat/tensor.h`, and
 `nanochat/checkpoint_metadata.h`. It builds two records (one fp32 matrix and
-one bf16 vector, so the table covers both storage dtypes the container writes),
-fills a `CheckpointMetadata` through the same struct `Save` takes rather than a
-shortcut, saves a version 1 container to a temporary path, loads it back with
-the parameter-only read, and prints the format, the metadata block, and the
-record table:
+one bf16 vector, so the table covers both storage dtypes the container
+writes), fills a `CheckpointMetadata` through the same struct `Save` takes
+rather than a shortcut, saves a version 1 container to a temporary path, loads
+it back with the parameter-only read, and prints the format, the metadata
+block, and the record table:
 
 ```
 file: /tmp/checkpoint_roundtrip.ckpt
@@ -85,10 +87,10 @@ records:
 ```
 
 It is executable documentation for the metadata work: the printed block is the
-field list of [checkpoint-format.md](checkpoint-format.md) section 5.3, in the
+field list of [checkpoint-format.md](checkpoint-format.md) [The metadata section](checkpoint-format.md#the-metadata-section), in the
 same order, with the stage mapping of open decision O3. `TEST_TMPDIR` is set
-under `tools/nanochat test`, so the write stays inside the sandbox; the file is
-removed before exit either way.
+under `tools/nanochat test`, so the write stays inside the sandbox; the file
+is removed before exit either way.
 
 ## Design decisions
 
@@ -106,19 +108,19 @@ comments cite an answer by its ID.
 
 ## Line budget
 
-An example stays small enough to read in one sitting. The budget is a ceiling on
-lines of code, with the header comment excluded, because the header comment is
-where the run command and the one-line change live:
+An example stays small enough to read in one sitting. The budget is a ceiling
+on lines of code, with the header comment excluded, because the header comment
+is where the run command and the one-line change live:
 
 | Example | Budget | Today |
 |---|---|---|
 | `hello_world/hello_world.cc` | 70 | 66 code lines, 97 with comments and blanks |
 | `checkpoint_roundtrip/checkpoint_roundtrip.cc` | 90 | 194 code lines, 256 with comments and blanks |
 
-`hello_world` sits under its budget. `checkpoint_roundtrip` is over it, and the
-overrun is the printing: the format name, the stage name, the dtype name, and
-the shape text are one small switch or helper each, and the metadata block and
-the record table are one line per field and per record. The plan's 90-line
+`hello_world` sits under its budget. `checkpoint_roundtrip` is over it, and
+the overrun is the printing: the format name, the stage name, the dtype name,
+and the shape text are one small switch or helper each, and the metadata block
+and the record table are one line per field and per record. The plan's 90-line
 target assumed a two-line metadata print. Cutting it back to the budget means
 dropping the table that makes the example useful as documentation, so the file
 keeps the table and the budget for this example is the honest number: treat 90

@@ -1,16 +1,16 @@
 # Block kinds
 
-A block kind is a **named meaning**, not a code path. It says what a position in
-the model's ordered block list computes. It says nothing about which function
-runs there. That distinction is the whole point of the list: the composition
-tier, a backend's fused override, and a model package's own implementation may
-all serve one kind, and all of them must satisfy the same golden trace
-(`docs/model-bringup.md`: one definition of semantics, N
+A block kind is a **named meaning**, not a code path. It says what a position
+in the model's ordered block list computes. It says nothing about which
+function runs there. That distinction is the whole point of the list: the
+composition tier, a backend's fused override, and a model package's own
+implementation may all serve one kind, and all of them must satisfy the same
+golden trace (`docs/model-bringup.md`: one definition of semantics, N
 implementations, one golden trace).
 
-This file is the authority for the kind names. The field list that carries them
-is `include/nanochat/model_spec.h` (§8 of the same document), and the names are
-consumed verbatim as strings by `models/<name>/spec.json`.
+This file is the authority for the kind names. The field list that carries
+them is `include/nanochat/model_spec.h` (§8 of the same document), and the
+names are consumed verbatim as strings by `models/<name>/spec.json`.
 
 Related material:
 
@@ -22,10 +22,10 @@ Related material:
 - [../docs/kernels.md](../docs/kernels.md) — the primitive inventory. This file
   refers to entry points by family name and does not restate the inventory.
 
-## 1. The block entry
+## The block entry
 
-`ModelSpec`'s block list is ordered, and each entry is a record with one kind per
-group:
+`ModelSpec`'s block list is ordered, and each entry is a record with one kind
+per group:
 
 | Group | Field | What the group decides |
 |---|---|---|
@@ -43,10 +43,11 @@ express (§8). This is the guard against the block list drifting into a graph
 intermediate representation.
 
 The list is closed in both directions: every kind a block may name appears
-below, and a kind that does not appear is rejected at spec load with its name in
-the error — never defaulted, never rounded to the nearest kind the reader knows.
+below, and a kind that does not appear is rejected at spec load with its name
+in the error — never defaulted, never rounded to the nearest kind the reader
+knows.
 
-## 2. The kinds
+## The kinds
 
 Six kind names across five groups. Every kind is listed once.
 
@@ -71,10 +72,11 @@ attention over the same rows — is not a variant; it is a new kind.
 
 `Attention` is the one primitive with no composition behind it
 (`docs/kernels.md`): its iteration space is `T x T`, and no
-composition of the other primitives reproduces its tiling without materializing
-a `T x T` tensor. So the attention kind is served by the primitive directly.
-That is not an exception to "a kind is a meaning, not a code path": the meaning
-is fixed and the primitive is one implementation of it.
+composition of the other primitives reproduces its tiling without
+materializing a `T x T` tensor. So the attention kind is served by the
+primitive directly. That is not an exception to "a kind is a meaning, not a
+code path": the meaning is fixed and the primitive is one implementation of
+it.
 
 ### Position
 
@@ -96,12 +98,13 @@ is fixed and the primitive is one implementation of it.
 | `value_gated_residual` | As `plain_residual`, with a ResFormer value gate added into the value rows before attention: `gate = m * sigmoid(dot(h[row, :G], gate_w[kvh, :]))`, `v[row, kvh, :] += gate * ve[row, kvh, :]`. Requires the `value_gate` bit | `ve_values` (the per-row value embedding rows), `ve_gate` (the saved gate, `[rows, num_kv_heads]`), and the hidden rows `h` that fed the gate. The backward reads the saved gate rather than recomputing it, so an override that saves a differently-rounded gate fails even when its `v` rows are right |
 
 `value_gated_residual` is a second kind and not a flag on `plain_residual`
-because it changes what the block computes: it reads an extra embedding, writes
-the value rows, adds a parameter, and saves two slots. Two blocks that differ in
-their slot declaration cannot share one kind, because the slot declaration is
-what a shared workspace is built from (§3).
+because it changes what the block computes: it reads an extra embedding,
+writes the value rows, adds a parameter, and saves two slots. Two blocks that
+differ in their slot declaration cannot share one kind, because the slot
+declaration is what a shared workspace is built from ([saved slots and the
+workspace-sharing rule](#saved-slots-and-the-workspace-sharing-rule)).
 
-## 3. Saved slots and the workspace-sharing rule
+## Saved slots and the workspace-sharing rule
 
 `docs/kernels.md` condition 1:
 
@@ -128,7 +131,7 @@ Three consequences bind this file:
    [versions.md](versions.md), and the consuming override is re-gated in the same
    change.
 
-## 4. Where a kind's implementation lives
+## Where a kind's implementation lives
 
 A kind name does not name an owner:
 
@@ -143,11 +146,11 @@ composition, a kernel, a symbol, or a model-package file. A branch on a model
 name, or a shared `switch` that every new model must edit, is the anti-pattern
 of `docs/model-bringup.md` and is rejected in review.
 
-## 5. Sharing, divergence, and addition
+## Sharing, divergence, and addition
 
 - **Sharing a kind across models is a contract change.** Two models naming
   `rms_norm` means one implementation serves both, so one owner's edit reaches
-  the other model. `AGENTS.md` §6 forbids two owners editing one file, so a
+  the other model. `AGENTS.md` [what is not a block kind](#what-is-not-a-block-kind) forbids two owners editing one file, so a
   shared kind lives above the model packages (the composition tier or a backend
   override), the sharing is recorded here, and it passes the contract owner.
   The fourth open question is record D-009 in [decisions.md](decisions.md); the
@@ -168,7 +171,7 @@ default is the model package.
 The list is closed: six kinds today, and a model that needs a seventh asks for
 it rather than embedding it in a model package under a private name.
 
-## 6. What is not a block kind
+## What is not a block kind
 
 - **A composition that is not a block.** `GradNorm` and `ScalarDot` are
   compositions (§7.1 of the bring-up document) but no block list names them;

@@ -89,8 +89,11 @@ test_suite(
 # beside the module declaration so a reviewer can pin the resolved repository
 # set from the root package.
 exports_files([
+    "AGENTS.md",
+    "CONTRIBUTING.md",
     "MODULE.bazel",
     "MODULE.bazel.lock",
+    "README.md",
     ".bazelrc",
     ".clang-format",
     "duckdb.BUILD",

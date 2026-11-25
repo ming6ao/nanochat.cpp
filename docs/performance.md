@@ -1,16 +1,18 @@
 # Performance: measurement, the optimization loop, and the CPU backend
 
-This document describes how to measure a performance gap in `nanochat.cpp`, how
-to run the optimization loop that follows a measurement, and what the CPU
+This document describes how to measure a performance gap in `nanochat.cpp`,
+how to run the optimization loop that follows a measurement, and what the CPU
 backend measured. The general method is in the `performance-investigation`
-skill. Part 1 is the loop. Part 2 is the CPU backend record.
+skill. [The profile-guided optimization
+loop](#the-profile-guided-optimization-loop) is the loop. [CPU backend
+performance](#cpu-backend-performance) is the CPU backend record.
 
 The host is one WSL2 machine whose GPU is below `sm_75`, so the tree no longer
 supports it and no device number here came from this host any more. A device
 measurement needs a Turing GPU or newer, on this host or on another one. CUPTI
 is not available under WSL2. Kernel counters need native Linux.
 
-## 1. Measure through the entry point
+## Measure through the entry point
 
 Run every timing through `tools/nanochat`. The entry point applies the sandbox
 and submits the job to the single-GPU queue. Do not run a benchmark binary
@@ -31,7 +33,7 @@ directly.
 Record the revision, the build configuration, the precision, and the device
 with each number. `tools/nanochat doctor` prints most of them.
 
-## 2. The measurement protocol
+## The measurement protocol
 
 1. Confirm the device is idle (`tools/nanochat doctor`).
 2. Warm up. Then time a batch with one synchronization at the end.
@@ -43,32 +45,35 @@ with each number. `tools/nanochat doctor` prints most of them.
 Every device benchmark of this tree times through
 `backends/cuda/kernels/testing/bench_protocol.h`. The header states one window
 of calls between one event pair, the flush of the second-level cache and the
-measured cost of that flush, and the three statistics of one measurement. A row
-states one of them, and the default is the minimum. A row of one benchmark is
-therefore comparable with a row of another.
+measured cost of that flush, and the three statistics of one measurement. A
+row states one of them, and the default is the minimum. A row of one benchmark
+is therefore comparable with a row of another.
 
 The same header decides whether a row is measured cold. `RowFlushPolicy` reads
 the row's own roofline time. A call shorter than one quarter of a flush is
 measured with the flush once before the window. A subtraction of two large
-numbers would otherwise be the measurement. Every benchmark takes that decision
-here, so one rule covers every row of the tree.
+numbers would otherwise be the measurement. Every benchmark takes that
+decision here, so one rule covers every row of the tree.
 
 **One row, one number.** `AddTiming` writes the statistic the report carries. The
-default is the minimum, which is the number a rate gate reads, and a run states
-the median or both with `--statistic`. A row therefore costs one number, and a
-report that compares two settings is twice as short as one that stated the pair.
+default is the minimum, which is the number a rate gate reads, and a run
+states the median or both with `--statistic`. A row therefore costs one
+number, and a report that compares two settings is twice as short as one that
+stated the pair.
 
-### 2.1 The launch, barrier, and elementwise budget of one stage
+### The launch, barrier, and elementwise budget of one stage
 
 The protocol above applied to a stage: before a campaign fuses an optimizer
-stage into one kernel, it measures three things separately -- what the dispatch
-costs, what an elementwise pass costs, and what the arithmetic it displaces
-costs in a hand-written kernel. The Muon optimizer stage is the worked example
-(`docs/kernels.md` Part 1 section 3 has the arithmetic of the bet).
+stage into one kernel, it measures three things separately -- what the
+dispatch costs, what an elementwise pass costs, and what the arithmetic it
+displaces costs in a hand-written kernel. The Muon optimizer stage is the
+worked example (`docs/kernels.md` Part 1 [the GEMM: the warpgroup body and
+cuBLAS](kernels.md#the-gemm-the-warpgroup-body-and-cublas) has the arithmetic
+of the bet).
 
 The recorded rows for this stage were measured on a GPU the tree no longer
-supports, so they are removed. Measure them again on a supported GPU before you
-cite a number. The commands and the shape are still correct:
+supports, so they are removed. Measure them again on a supported GPU before
+you cite a number. The commands and the shape are still correct:
 
 ```bash
 tools/nanochat bench muon_bench -- --parts sync --json
@@ -77,12 +82,13 @@ tools/nanochat bench muon_bench -- --parts stage --sizes big --muon --json
 ```
 
 **Dispatch.** Time an empty launch at one block, at the resident grid, and at a
-full batched-GEMM grid. Then time a cooperative launch of the resident grid and
-one cooperative grid barrier at two grid sizes. The conclusion from the removed
-rows is that a launch of a full batched grid costs about one order of magnitude
-more than a grid barrier. One fused iteration therefore removes launch gaps that
-are a rounding error against the elementwise passes it also removes. That is the
-measurement that decided where the rest of the effort went.
+full batched-GEMM grid. Then time a cooperative launch of the resident grid
+and one cooperative grid barrier at two grid sizes. The conclusion from the
+removed rows is that a launch of a full batched grid costs about one order of
+magnitude more than a grid barrier. One fused iteration therefore removes
+launch gaps that are a rounding error against the elementwise passes it also
+removes. That is the measurement that decided where the rest of the effort
+went.
 
 **The elementwise passes, as a share of the step.** Three existing rows give the
 share with no new kernel. `polar:<shape>:step` is the loop's fifteen batched
@@ -95,18 +101,19 @@ launch + elementwise = loop - polar:step
 share of the step     = (launch + elementwise) / muon:step(ns=5)
 ```
 
-The removed rows put the share above the 2 percent floor of the section 3
-inequality at both profiles. The batched GEMM was therefore written instead of
-stopping on a negative result.
+The removed rows put the share above the 2 percent floor of the [the
+cause](#the-cause) inequality at both profiles. The batched GEMM was therefore
+written instead of stopping on a negative result.
 
 **The pass savings, measured end to end.** The fusion folds three elementwise
 passes into their neighbours and drops one buffer, which takes the stage
 workspace from `2·total + 3·min_total` to `2·total + 2·min_total`. Compare the
-`muon_fused:` row against the `muon:` row over the same buffers. The conclusion
-from the removed rows is that the fused path loses to the shipped multi-launch
-path at every large shape, and that the `ns=0` control row carries the same
-loss. The loss is therefore the cost of one block size for sixteen phases and
-not the cost of the folded passes, and the shipped path stays.
+`muon_fused:` row against the `muon:` row over the same buffers. The
+conclusion from the removed rows is that the fused path loses to the shipped
+multi-launch path at every large shape, and that the `ns=0` control row
+carries the same loss. The loss is therefore the cost of one block size for
+sixteen phases and not the cost of the folded passes, and the shipped path
+stays.
 
 **The hand GEMM, against cuBLAS.** The benchmark times the three products of one
 iteration -- `A`, `A·A`, and `prod` -- as hand GEMM and as `kernels::Gemm`, at
@@ -115,39 +122,39 @@ the cuBLAS rate, by a small margin on the largest group and a large one on the
 targeted group. The targeted group missed the 85 percent gate. The one group
 that met the gate met it because cuBLAS is weak there, not because the hand
 kernel is fast. A rate gate against cuBLAS is therefore a poor selector on its
-own. The end-to-end `muon_fused:` row against the `muon:` row is the measurement
-that decides.
+own. The end-to-end `muon_fused:` row against the `muon:` row is the
+measurement that decides.
 
-## 3. The debugging interface
+## The debugging interface
 
-### 3.1 The attention benchmark
+### The attention benchmark
 
 `backends/cuda/kernels/attention_benchmark.cc` times `AttentionForward` and
 `AttentionBackward` with CUDA events. The shapes are the `d8_s512` training
-shape, a sliding-window variant, a grouped-query variant, the production `SSSL`
-mixed-window pattern, and a head-dimension sweep.
+shape, a sliding-window variant, a grouped-query variant, the production
+`SSSL` mixed-window pattern, and a head-dimension sweep.
 
 The head-dimension sweep shows the redundancy in `OnlineSoftmaxTile` and
-`SoftmaxGradTile`. The tile recomputes the query-key dot product for each owned
-output dimension. The issued work grows with the square of the head dimension.
-The necessary work grows with the head dimension.
+`SoftmaxGradTile`. The tile recomputes the query-key dot product for each
+owned output dimension. The issued work grows with the square of the head
+dimension. The necessary work grows with the head dimension.
 
 A steeper exponent in the sweep confirms the redundancy. A flatter exponent
-after a change confirms the fix. See the `roofline` reference in the skill. The
-benchmark reports the rate against the necessary operation count. A correct
-implementation approaches the device ceiling.
+after a change confirms the fix. See the `roofline` reference in the skill.
+The benchmark reports the rate against the necessary operation count. A
+correct implementation approaches the device ceiling.
 
-### 3.2 Validate a candidate fix
+### Validate a candidate fix
 
-Do not edit the shipped tile first. Build the candidate under `dev/kernels` with
-the same seam signatures. Check it against
+Do not edit the shipped tile first. Build the candidate under `dev/kernels`
+with the same seam signatures. Check it against
 `backends/cuda/kernels/testing/sequence_ref.h`. Time it with
 `backends/cuda/kernels/testing/bench_utils.h` at the same shapes. Promote it
 into `device_utils.cuh` after the correctness check passes and the sweep
 exponent flattens. The `summarize_times.py` script and the exponent snippet in
 the skill produce the numbers.
 
-### 3.3 Add a benchmark
+### Add a benchmark
 
 Follow `backends/cuda/kernels/README.md`. Use
 `backends/cuda/kernels/testing/bench_utils.h` for the report and
@@ -188,7 +195,7 @@ Follow `backends/cuda/kernels/README.md`. Use
 Build the target as a `cuda_binary` next to the code it measures. Do not add a
 benchmark to the `all` test suite.
 
-### 3.4 Machine-readable output
+### Machine-readable output
 
 `BenchReport` in `nanochat/bench.h` is the one writer of the
 `nanochat.bench.v3` schema:
@@ -212,41 +219,43 @@ benchmark to the `all` test suite.
 }
 ```
 
-`gflops` is the rate against the necessary operation count. `work_ratio` is the
-issued work over the necessary work. `device`, `precision`, `peak_flops`, and
-`peak_bandwidth` appear only when the report states them, and `mfu` is the row's
-`gflops` over that `peak_flops`, clamped to `[0, 1]`. The share belongs to the
-precision the report names, so a bf16 run divides by the tensor-core rate and an
-fp32 run by the CUDA-core rate ([precision.md](precision.md)). A row that issues
-no arithmetic states `0`, and the table prints `-` for it.
+`gflops` is the rate against the necessary operation count. `work_ratio` is
+the issued work over the necessary work. `device`, `precision`, `peak_flops`,
+and `peak_bandwidth` appear only when the report states them, and `mfu` is the
+row's `gflops` over that `peak_flops`, clamped to `[0, 1]`. The share belongs
+to the precision the report names, so a bf16 run divides by the tensor-core
+rate and an fp32 run by the CUDA-core rate ([precision.md](precision.md)). A
+row that issues no arithmetic states `0`, and the table prints `-` for it.
 
-`bytes` and `memory_share` are the other limit of the roofline. A row states the
-traffic of one measured call in `bytes`, and the report writes the traffic over
-its `peak_bandwidth` as `memory_share`, clamped as `mfu` is. A row that states no
-traffic omits both keys, so a compute-bound report reads as it did before these
-two keys existed. The share of a memory-bound family was a console number before
-these keys, and one benchmark drew it from the device table itself. It is now a
-field of the row, so a reader of the document takes it and needs no rate.
+`bytes` and `memory_share` are the other limit of the roofline. A row states
+the traffic of one measured call in `bytes`, and the report writes the traffic
+over its `peak_bandwidth` as `memory_share`, clamped as `mfu` is. A row that
+states no traffic omits both keys, so a compute-bound report reads as it did
+before these two keys existed. The share of a memory-bound family was a
+console number before these keys, and one benchmark drew it from the device
+table itself. It is now a field of the row, so a reader of the document takes
+it and needs no rate.
 
 One header writes the document for every benchmark. A device benchmark reaches
 it through `backends/cuda/kernels/testing/bench_utils.h`, and the forward-only
-harness benchmark `src/eval_bench_command.cc` reaches it directly and times with
-a steady clock, so that target links no CUDA runtime. A benchmark adds rows.
-Where its report carries a field that is not a row, the benchmark adds one extra
-top-level field with `SetExtra`. It does not format JSON itself.
+harness benchmark `src/eval_bench_command.cc` reaches it directly and times
+with a steady clock, so that target links no CUDA runtime. A benchmark adds
+rows. Where its report carries a field that is not a row, the benchmark adds
+one extra top-level field with `SetExtra`. It does not format JSON itself.
 
 In the table, the denominators stand above the header as one comment line. The
 `GB/s` column appears only when a row states its traffic. The `MFU` and `mem`
 columns appear only when a row reports that share. A benchmark that states no
-peak prints the three-column table of the earlier reports. Feed the file to the
-skill's `summarize_times.py`.
+peak prints the three-column table of the earlier reports. Feed the file to
+the skill's `summarize_times.py`.
 
 The four identity keys join a measured row to a predicted one: `family`,
-`phase`, `precision`, and `shape`. The model names the family and the phase, and
-the benchmark names the same family and adds the shape
-([performance-model.md](performance-model.md) section 7.4). Both sides state
-`ms` in milliseconds and both state `work_ratio`, so a predicted row and a
-measured row compare field by field with no conversion step:
+`phase`, `precision`, and `shape`. The model names the family and the phase,
+and the benchmark names the same family and adds the shape
+([performance-model.md](performance-model.md) [the numbers a benchmark
+reports](performance-model.md#the-numbers-a-benchmark-reports)). Both sides
+state `ms` in milliseconds and both state `work_ratio`, so a predicted row and
+a measured row compare field by field with no conversion step:
 
 ```bash
 tools/nanochat roofline --device h100 --json > roof.json
@@ -256,28 +265,30 @@ tools/nanochat attain --bench bench.json --roofline roof.json
 
 `attain` prints the fraction of the bound each family reached, the binding
 limit, and the gap. Its output is the attainment record of
-performance-model.md section 10.
+performance-model.md [the attainment
+record](performance-model.md#the-attainment-record).
 
 **A family is a join key, so a pair joins only work both sides state.** A
-per-kernel benchmark states the kernel it times. One model row can cover several
-kernels: `norms_and_pointwise` prices the norms, the pointwise steps, the QkPrep,
-and the value gate in one traffic count. No single-kernel row states that count,
-so each reads `no bound row`. A kernel renamed to the aggregate would read the
-whole step against one pass, a fraction far above 1.0.
+per-kernel benchmark states the kernel it times. One model row can cover
+several kernels: `norms_and_pointwise` prices the norms, the pointwise steps,
+the QkPrep, and the value gate in one traffic count. No single-kernel row
+states that count, so each reads `no bound row`. A kernel renamed to the
+aggregate would read the whole step against one pass, a fraction far above
+1.0.
 
 `grad_norm` and `decode` join nothing for the same reason: the model states no
-clip row, and it prices a decode step with `EstimateDecodeFlops` and not with a
-row. A family that matches no model row is reported unjoined.
+clip row, and it prices a decode step with `EstimateDecodeFlops` and not with
+a row. A family that matches no model row is reported unjoined.
 
 **An aggregate row is compared against the sum of its members.** `AGGREGATES` in
-`python/nanochat_cpp/attain.py` states the member families of an aggregate row,
-and `attain` sums their rows of the same phase and precision. The sum is the
-aggregate's own unit, so one bound meets one measurement. A group states a
+`python/nanochat_cpp/attain.py` states the member families of an aggregate
+row, and `attain` sums their rows of the same phase and precision. The sum is
+the aggregate's own unit, so one bound meets one measurement. A group states a
 fraction only when every member is present once and the summed traffic is the
 bound's traffic within one percent. Otherwise it states the member that is
 missing, or how far the traffic falls short, and it states no fraction.
 
-## 4. Root-cause checklist
+## Root-cause checklist
 
 Split the step before you choose a fix:
 
@@ -293,28 +304,30 @@ Split the step before you choose a fix:
 - Host-side gaps: data loading, logging, checkpointing, and evaluation.
 
 Benchmarks to use, one per family and one file per family: the per-family
-`<family>_benchmark` binaries of `backends/cuda/kernels/` (`rms_norm_benchmark`,
-`pointwise_benchmark`, `grad_norm_benchmark`, `attention_benchmark`,
-`muon_benchmark`, `gemm_benchmark`), the prototype row sets under `dev/kernels/`
-(`qk_prep_bench`, `decode_fused_bench`, `wgmma_bench`), and
-`nanochat_cli eval_bench`. `tools/nanochat bench` names each of them.
+`<family>_benchmark` binaries of `backends/cuda/kernels/`
+(`rms_norm_benchmark`, `pointwise_benchmark`, `grad_norm_benchmark`,
+`attention_benchmark`, `muon_benchmark`, `gemm_benchmark`), the prototype row
+sets under `dev/kernels/` (`qk_prep_bench`, `decode_fused_bench`,
+`wgmma_bench`), and `nanochat_cli eval_bench`. `tools/nanochat bench` names
+each of them.
 
 The checklist orders the parts by hand. For the loop that measures the split
 from a device trace and lands the two largest items, read
 [performance.md](performance.md). The loop writes
-its artifacts under `profiles/`, which git ignores: a trace is a measurement of
-one host on one day, and it is hundreds of megabytes.
+its artifacts under `profiles/`, which git ignores: a trace is a measurement
+of one host on one day, and it is hundreds of megabytes.
 
-## 5. Profiling limits
+## Profiling limits
 
 CUPTI does not initialize under WSL2. `torch.profiler`, Nsight Systems, and
-Nsight Compute cannot attribute device time on this host. The reference profile
-report (`profiles/d8_s512/PROFILE_REPORT.md`) contains host operator time only.
+Nsight Compute cannot attribute device time on this host. The reference
+profile report (`profiles/d8_s512/PROFILE_REPORT.md`) contains host operator
+time only.
 
 Use the CUDA event benchmarks for device time. Profile on native Linux for
 occupancy, bandwidth, and warp stall reasons. Record the revision.
 
-## 6. Eval GEMM attribution
+## Eval GEMM attribution
 
 A measured eval gap shows one dominant cause. The workload is d12, `B=16`,
 `T=1024`, and fp32. The reference is PyTorch nanochat.
@@ -329,12 +342,12 @@ The language-model head GEMM was the cause. The shape is `M=16384`, `N=32768`,
 and `K=768`.
 
 `cublasGemmStridedBatchedEx` with `CUBLAS_GEMM_DEFAULT` reached 3.6 TFLOP/s.
-`cublasSgemm` reached 8.8 TFLOP/s. The two calls take the same operands and the
-same flags.
+`cublasSgemm` reached 8.8 TFLOP/s. The two calls take the same operands and
+the same flags.
 
-`backends/cuda/gemm.cu` now uses `cublasSgemm` for a single fp32 GEMM. The full
-forward dropped to 679 ms. The reference is 687 ms. Reproduce the numbers with
-`nanochat_cli eval_bench`:
+`backends/cuda/gemm.cu` now uses `cublasSgemm` for a single fp32 GEMM. The
+full forward dropped to 679 ms. The reference is 687 ms. Reproduce the numbers
+with `nanochat_cli eval_bench`:
 
 ```bash
 tools/nanochat build --config=cuda //src:nanochat_cli
@@ -343,56 +356,54 @@ tools/nanochat bench -- bazel-bin/src/nanochat_cli eval_bench --batch 16 --seq 1
   --vocab 32768 --padded-vocab 32768
 ```
 
-## 7. Baselines
+## Baselines
 
 Keep a committed baseline of the `nanochat.bench.v3` output for the production
 shape. Then a regression is visible without a new measurement. Update the
 baseline only with the revision and the configuration that produced it. The
-merge-gate benchmark is one `tools/nanochat bench attention_bench --json` run at
-a wave boundary.
+merge-gate benchmark is one `tools/nanochat bench attention_bench --json` run
+at a wave boundary.
 
-Every named benchmark has an entry. The attention one is `attention_tile`, which
-states the tile beside the cuBLAS baseline, and `attention_ladder` states the
-floor diagnostics. `muon_stage_and_sync` states both parts of the optimizer step
-in one document. `gemm_wgmma_production` and `gemm_wgmma_measurement` state the
-hand body against cuBLAS. `pointwise_bf16`, `rms_norm_bf16`, `grad_norm_bf16`,
-`qk_prep_bf16`, and `decode_bf16` state the four families below the ridge point,
-the fusion boundary, and the batch-1 decode step. Each names the command that produced it, so a reader runs it again
-instead of trusting a number.
+Every named benchmark has an entry. The attention one is `attention_tile`,
+which states the tile beside the cuBLAS baseline, and `attention_ladder`
+states the floor diagnostics. `muon_stage_and_sync` states both parts of the
+optimizer step in one document. `gemm_wgmma_production` and
+`gemm_wgmma_measurement` state the hand body against cuBLAS. `pointwise_bf16`,
+`rms_norm_bf16`, `grad_norm_bf16`, `qk_prep_bf16`, and `decode_bf16` state the
+four families below the ridge point, the fusion boundary, and the batch-1
+decode step. Each names the command that produced it, so a reader runs it
+again instead of trusting a number.
 
 ---
 
-## Part 1. The profile-guided optimization loop
+## The profile-guided optimization loop
 
-_Absorbed from the former `profile-guided-optimization.md`. Its section numbers
-are unchanged, so a reference to a section of that document resolves to the
-same number here._
 
 One stage runs on one GPU, one iteration produces a pair of measurements, and
-the pair decides the next guess. The Python surface owns `pgo.py` and the Modal
-functions, the Harness owns the stage loggers, and the architect owns this
-document and the skill.
+the pair decides the next guess. The Python surface owns `pgo.py` and the
+Modal functions, the Harness owns the stage loggers, and the architect owns
+this document and the skill.
 
-This document specifies a loop that measures one stage on one GPU, reads a CUDA
-activity trace, and lands the two largest optimizations that the trace supports.
+This document specifies a loop that measures one stage on one GPU, reads a
+CUDA activity trace, and lands the two largest optimizations that the trace
+supports.
 
-### 1. Goal
+### Goal
 
-Two facts start the loop. Before the gradient norm moved to the device, the GPU
-was idle for 81 percent of a base step on the H100, so that step was not
+Two facts start the loop. Before the gradient norm moved to the device, the
+GPU was idle for 81 percent of a base step on the H100, so that step was not
 arithmetic bound. The record is `profiles/h100-base-20step/REPORT.md`, a local
-artifact.
-CUPTI does not initialise on the local GPU under WSL2 and it does initialise in
-the Modal container, so the trace must come from the container
-(performance.md section 5).
+artifact. CUPTI does not initialise on the local GPU under WSL2 and it does
+initialise in the Modal container, so the trace must come from the container
+(performance.md [the scheduling graph](#the-scheduling-graph)).
 
 Read performance.md for the measurement protocol and the
 root-cause checklist. Read [post-training.md](post-training.md)
 for the two Modal legs and gates G2 and G3.
 
-One command runs one loop for one target. A target is a stage and a device: the
-stage is `base`, `sft`, `rl`, or `eval`, and the device is `h100` or `t4`. One
-run uses one GPU on Modal.
+One command runs one loop for one target. A target is a stage and a device:
+the stage is `base`, `sft`, `rl`, or `eval`, and the device is `h100` or `t4`.
+One run uses one GPU on Modal.
 
 The loop does five things. It runs the stage for 50 steps or 3 minutes,
 whichever ends first, and it collects a Nsight Systems trace of that run. It
@@ -401,11 +412,11 @@ optimizations with the largest measured ceiling, implements both, and measures
 the pair. It repeats.
 
 The pair must account for at least 5 percent of the step time, or 5 percent of
-the throughput, together. One idea of the pair may be smaller than the bar. The
-loop stops at the iteration cap, or when the best remaining pair falls below the
-bar.
+the throughput, together. One idea of the pair may be smaller than the bar.
+The loop stops at the iteration cap, or when the best remaining pair falls
+below the bar.
 
-### 2. What the tree holds today
+### What the tree holds today
 
 | Part | Path | State |
 |---|---|---|
@@ -421,9 +432,9 @@ bar.
 | The stage-generic tracer and measurer | `tools/modal/app.py`, `profile_stage` and `measure_stage` | Done. Four stages, both devices, the 180 second cap, one driver |
 | The procedure | `.agents/skills/pgo/` | Done. `SKILL.md`, three references, four wrappers, one wrapper test |
 | The entry point | `tools/nanochat pgo` | Done. A forwarder, so the loop obeys the one-command rule |
-| A Bazel disk cache for the image | `.bazelrc`, `tools/modal/app.py` | **Landed as a run-time cache.** The image holds no build, and each container builds once against `NANOCHAT_BAZEL_CACHE` on the `nanochat-build-cache` Volume. Section 2.1 records why the image cannot hold it |
+| A Bazel disk cache for the image | `.bazelrc`, `tools/modal/app.py` | **Landed as a run-time cache.** The image holds no build, and each container builds once against `NANOCHAT_BAZEL_CACHE` on the `nanochat-build-cache` Volume. [the traps this work already hit](#the-traps-this-work-already-hit) records why the image cannot hold it |
 
-#### 2.1 The traps this work already hit
+#### The traps this work already hit
 
 | Trap | Fact |
 |---|---|
@@ -437,9 +448,9 @@ bar.
 | `--sample` in 2023.4.4 | Valid, and it needs `--backtrace` to name a function. The default trace takes no sample |
 | A stage that needs a warm start | `sft`, `rl`, and `eval` run here on a fresh model. The trace measures a throughput, and the shapes do not change |
 
-### 3. The loop
+### The loop
 
-#### 3.1 The phases
+#### The phases
 
 | Phase | Command | Artifact |
 |---|---|---|
@@ -452,18 +463,18 @@ bar.
 | 6 apply and measure | apply both patches, then `measure --point after` | `after/measurement.json` |
 | 7 compare and record | `tools/nanochat pgo compare --stage base --device h100` | `verdict.json`, `loop.json` |
 
-`tools/nanochat pgo status --stage S --device D` prints the phase the loop needs
-next, so an interrupted session resumes in one command. The `pgo` rows forward
-to `python -m nanochat_cpp.pgo`, and the skill's four wrappers forward there too.
-`pgo trace` runs `modal run tools/modal/app.py::profile_stage`, and `pgo measure`
-runs `::measure_stage`; each one then copies the artifacts home with
-`modal volume get`.
+`tools/nanochat pgo status --stage S --device D` prints the phase the loop
+needs next, so an interrupted session resumes in one command. The `pgo` rows
+forward to `python -m nanochat_cpp.pgo`, and the skill's four wrappers forward
+there too. `pgo trace` runs `modal run tools/modal/app.py::profile_stage`, and
+`pgo measure` runs `::measure_stage`; each one then copies the artifacts home
+with `modal volume get`.
 
 The orchestrator runs phases 0, 1, 2, 6, and 7 as scripts, so a number in the
 state file never comes from a language model. Phases 3, 4, and 5 are the three
-agent roles of section 5.
+agent roles of [the scheduling graph](#the-scheduling-graph).
 
-#### 3.2 The measurement protocol
+#### The measurement protocol in the profile-guided optimization loop
 
 The trace window and the scored window are different, on purpose:
 
@@ -473,23 +484,24 @@ The trace window and the scored window are different, on purpose:
 - **The scored run** uses the full 180 seconds of budget, untraced, with no
   profiler. Fifty steps is about 20 seconds here, and its median is noise.
 
-The step median is the median of the steady window: the driver's first two steps
-and its last one stay out, because they carry start-up and the checkpoint write.
+The step median is the median of the steady window: the driver's first two
+steps and its last one stay out, because they carry start-up and the
+checkpoint write.
 
-Two runs per measurement point. Take the minimum, because interference only ever
-slows a run. The pair wins only when both conditions hold:
+Two runs per measurement point. Take the minimum, because interference only
+ever slows a run. The pair wins only when both conditions hold:
 
 1. the gain is at least 5 percent on `step_ms` or on `tokens/s`;
 2. the two runs before and the two runs after do not overlap.
 
 Condition 2 is not decoration. The measured steady steps of the reference run
-spread from 0.397 to 0.443 seconds, which is 11 percent, and the decision bar is
-5 percent. A single run cannot carry a 5 percent decision.
+spread from 0.397 to 0.443 seconds, which is 11 percent, and the decision bar
+is 5 percent. A single run cannot carry a 5 percent decision.
 
-#### 3.3 The pair goes in together
+#### The pair goes in together
 
-The loop applies both ideas as one change and measures once. It does not measure
-one idea at a time, so the verdict is the verdict of the pair.
+The loop applies both ideas as one change and measures once. It does not
+measure one idea at a time, so the verdict is the verdict of the pair.
 
 This has three consequences. They are the price of the shorter loop, and each
 one has a rule:
@@ -500,15 +512,15 @@ one has a rule:
 - **The two patches must merge.** The analyst states the file set of each idea.
   When the two sets intersect, one implementer writes both ideas as one patch in
   one worktree, and the loop loses nothing but wall clock.
-- **The gate reads the merged tree.** The correctness check of section 6 runs
+- **The gate reads the merged tree.** The correctness check of [the per-stage contract](#the-per-stage-contract) runs
   once, on the tree that carries both patches, and its numbers compare against
   the `before` run.
 
-#### 3.4 The ranking and the stop rule
+#### The ranking and the stop rule
 
 The analyzer emits a signature table with a ceiling for each signature. The
-ceiling is the share of the step time that the signature owns, measured from the
-trace:
+ceiling is the share of the step time that the signature owns, measured from
+the trace:
 
 | Signature | Idea shape | Ceiling |
 |---|---|---|
@@ -530,12 +542,13 @@ The ranking rule:
 
 A signature that no idea answers never takes a slot. `idle_unexplained` is the
 device time that no stall accounts for, so the next trace must sample the CPU.
-`pgo.py` keeps it in the table, reports it as unactionable, and leaves it out of
-the ranking.
+`pgo.py` keeps it in the table, reports it as unactionable, and leaves it out
+of the ranking.
 
 The ceilings are not additive in truth. They are an upper bound, and the
-measurement decides. The loop therefore records both numbers, the predicted pair
-ceiling and the measured gain, so a reader sees how good the forecast was.
+measurement decides. The loop therefore records both numbers, the predicted
+pair ceiling and the measured gain, so a reader sees how good the forecast
+was.
 
 The loop stops when any of these is true:
 
@@ -543,12 +556,12 @@ The loop stops when any of these is true:
 - the best remaining pair ceiling is below 5 percent;
 - two consecutive iterations each gained less than 5 percent.
 
-### 4. The artifact contract
+### The artifact contract
 
 One target is one folder directly under the root, and its name carries the
 shape, the stage, and the device. The name is one path component, such as
-`nanochat-d20-base-h100`, so a path tells a reader which model it measures. The
-`--name` option sets it, and `<stage>-<device>` is the default.
+`nanochat-d20-base-h100`, so a path tells a reader which model it measures.
+The `--name` option sets it, and `<stage>-<device>` is the default.
 
 ```
 profiles/pgo/<name>/
@@ -604,10 +617,10 @@ ls -d iter-* | sort | head -n -2 |
   xargs -r -I{} rm -rf {}/before/trace {}/before/chrome.json {}/after/trace
 ```
 
-The Chrome trace is the largest file: `iter-01` of `nanochat-d8-base-h100` held
-150 MB in `before/chrome.json`. The directory `profiles/` held 915 MB in three
-targets. The budget for the whole directory is 2 GB. Run the command when the
-directory passes that budget, or when a campaign closes.
+The Chrome trace is the largest file: `iter-01` of `nanochat-d8-base-h100`
+held 150 MB in `before/chrome.json`. The directory `profiles/` held 915 MB in
+three targets. The budget for the whole directory is 2 GB. Run the command
+when the directory passes that budget, or when a campaign closes.
 
 The schemas carry a version, and the tests read them:
 
@@ -642,7 +655,7 @@ The schemas carry a version, and the tests read them:
  "rejected": [{"id": "pgo-9", "pair_ceiling": 0.003, "why": "below the bar"}]}
 ```
 
-### 5. The scheduling graph
+### The scheduling graph
 
 ```
         measure, two runs ---+
@@ -675,18 +688,18 @@ The rules that keep the graph safe in this repository:
 
 - An implementer never touches a GPU and never calls Modal. It builds its
   worktree and runs the T0 tier. Measurement stays in the orchestrator, so the
-  loop keeps the single-GPU discipline of `AGENTS.md` section 5.
+  loop keeps the single-GPU discipline of `AGENTS.md` [the scheduling graph](#the-scheduling-graph).
 
   It never edits a frozen header, `MODULE.bazel`, `.bazelrc`, or another
   workstream's directory. A patch that needs one comes back rejected.
-- One writer per worktree, per `AGENTS.md` section 2. Two implementers run in
+- One writer per worktree, per `AGENTS.md` [what the tree holds today](#what-the-tree-holds-today). Two implementers run in
   parallel only when the analyst's file sets do not intersect.
 - The two verifiers run in parallel on the two patches. The combined gate is
   one run, in the orchestrator, because it reads the merged tree.
 - No role commits. The orchestrator applies the patches to the working tree and
   asks the operator before a commit.
 
-### 6. The per-stage contract
+### The per-stage contract
 
 | Stage | Launch | Scored metric | Correctness gate |
 |---|---|---|---|
@@ -695,17 +708,17 @@ The rules that keep the graph safe in this repository:
 | `rl` | `rl.run(steps=50)` | `rollout_ms`, `optim_ms`, `tokens/s`; MFU of the optimizer phase, named as such | mean reward and loss, `//tests:oracle_cuda_test` |
 | `eval` | `pipeline.stage_eval`, in process | `samples/s` and `tokens/s`. No MFU, because no training | `bpb_base` and `bpb_rl` within tolerance |
 
-Two stages need words. `rl` mixes a Python rollout with device work in a worker,
-so its trace needs `--sample=cpu` and its MFU describes one phase only. `eval`
-has no MFU at all, so the 5 percent bar applies to `samples/s` and the report
-must say so.
+Two stages need words. `rl` mixes a Python rollout with device work in a
+worker, so its trace needs `--sample=cpu` and its MFU describes one phase
+only. `eval` has no MFU at all, so the 5 percent bar applies to `samples/s`
+and the report must say so.
 
-The gate is a tolerance, not an equality, because two of the likely ideas change
-a reduction order. The idea record states its tolerance before the patch exists.
-A change that cannot state a tolerance is not an optimization, and it does not
-enter the loop.
+The gate is a tolerance, not an equality, because two of the likely ideas
+change a reduction order. The idea record states its tolerance before the
+patch exists. A change that cannot state a tolerance is not an optimization,
+and it does not enter the loop.
 
-### 8. The measurement
+### The measurement
 
 The first trace gives the forecast the loop must beat. One steady base step on
 the H100, traced:
@@ -722,8 +735,9 @@ the H100, traced:
 | Kernels shorter than 3 us | 94049 of 190317 in the whole trace |
 
 The analyzer reports this signature table for that step, and
-`docs/performance.md` Part 1, section 12 records the command that writes
-it again:
+`docs/performance.md` [The profile-guided optimization
+loop](#the-profile-guided-optimization-loop), [reproduction](#reproduction)
+records the command that writes it again:
 
 | Signature | Ceiling |
 |---|---|
@@ -733,21 +747,21 @@ it again:
 | `blocking_dtoh_scalars` | 0.0958 |
 | `idle_unexplained` | 0.0890 |
 
-The pair ceiling is 0.668, so the loop proceeds. The pair is the host side of the
-step twice over: the code the host runs while the device waits, and the driver
-calls it sits inside. Those two are disjoint, so their ceilings add.
+The pair ceiling is 0.668, so the loop proceeds. The pair is the host side of
+the step twice over: the code the host runs while the device waits, and the
+driver calls it sits inside. Those two are disjoint, so their ceilings add.
 
-The first idea of that pair has landed: commit `8b71b0c` moved the gradient norm
-to `kernels::GradNorm`, so the 374 MB of host staging per step left the tree. The
-second idea the loop took from the same trace is the per-layer blocking scalar
-read, and it stays open. Iteration 2 of this target needs a fresh trace of the
-current tree, because the signature table has moved.
+The first idea of that pair has landed: commit `8b71b0c` moved the gradient
+norm to `kernels::GradNorm`, so the 374 MB of host staging per step left the
+tree. The second idea the loop took from the same trace is the per-layer
+blocking scalar read, and it stays open. Iteration 2 of this target needs a
+fresh trace of the current tree, because the signature table has moved.
 
-### 8.1 The first iteration, measured
+### The first iteration, measured
 
-The loop ran on `base` on the H100 with a cap of one iteration. The tree before
-the iteration measured 69.18 ms per step, 59209 tokens per second, and 1.4845
-percent MFU.
+The loop ran on `base` on the H100 with a cap of one iteration. The tree
+before the iteration measured 69.18 ms per step, 59209 tokens per second, and
+1.4845 percent MFU.
 
 The trace put the host side of the step first: `driver_call_overhead` 0.3241,
 `blocking_dtoh_scalars` 0.3197, `host_own_code` 0.2726, and `tiny_gemm_tile`
@@ -759,37 +773,39 @@ The trace put the host side of the step first: `driver_call_overhead` 0.3241,
    `backends/cuda/kernels/attention.cu`, replacing 2048 launches per step with a
    call per head.
 
-The measurement returned 42.90 ms per step, 95496 tokens per second, and 2.3512
-percent MFU. The gain was 38.0 percent of the step and 58.4 percent of the MFU.
-The two points of the comparison do not overlap. Idea 1 alone measured 64.76
-ms and 1.5704 percent, which is 6.4 percent of the step.
+The measurement returned 42.90 ms per step, 95496 tokens per second, and
+2.3512 percent MFU. The gain was 38.0 percent of the step and 58.4 percent of
+the MFU. The two points of the comparison do not overlap. Idea 1 alone
+measured 64.76 ms and 1.5704 percent, which is 6.4 percent of the step.
 
 Two things about the tree came out of the iteration and belong in the plan.
 
-The first is the noise floor of the correctness gate. Two runs of the unchanged
-tree differ by 9.1e-4 relative on the loss over 200 steps. The cublasLt plan
-cache picks its algorithm by timing (`R2-D4`), so the reduction order follows the
-run. A declared tolerance of 1e-4 therefore sits below the tree's own spread, and
-it fails for every patch. The gate now compares against the measured floor, which
-`references/gates.md` of the skill records.
+The first is the noise floor of the correctness gate. Two runs of the
+unchanged tree differ by 9.1e-4 relative on the loss over 200 steps. The
+cublasLt plan cache picks its algorithm by timing (`R2-D4`), so the reduction
+order follows the run. A declared tolerance of 1e-4 therefore sits below the
+tree's own spread, and it fails for every patch. The gate now compares against
+the measured floor, which `references/gates.md` of the skill records.
 
 The second is the cost of the profiler. It was 28 percent of an older 322 ms
-step, and it was 1.7 times a 69 ms step. The step issues about 16000 driver calls
-either way, and each call costs about 3 microseconds to instrument. The overhead
-therefore follows the call count, so a faster step carries a larger multiple.
-Nothing in the loop compares a traced millisecond with a measured one, which is
-why section 3.2 holds.
+step, and it was 1.7 times a 69 ms step. The step issues about 16000 driver
+calls either way, and each call costs about 3 microseconds to instrument. The
+overhead therefore follows the call count, so a faster step carries a larger
+multiple. Nothing in the loop compares a traced millisecond with a measured
+one, which is why [the measurement protocol in the profile-guided optimization
+loop](#the-measurement-protocol-in-the-profile-guided-optimization-loop)
+holds.
 
 `iter-01/ideas.json` records the candidate the pair did not take. Both
-`ops::SmearForward` and `ops::SmearBackward` run on the host and stage the whole
-activation. They own the 25 ms stall of the trace, and their ceiling is 0.2726. A
-device path needs a new seam entry or a new `PointwiseOp` code. Such a change
-edits `include/nanochat/kernels.h`, a frozen header, so the architect must
-approve it before iteration 2 takes it. [kernels.md](kernels.md) Part 2
+`ops::SmearForward` and `ops::SmearBackward` run on the host and stage the
+whole activation. They own the 25 ms stall of the trace, and their ceiling is
+0.2726. A device path needs a new seam entry or a new `PointwiseOp` code. Such
+a change edits `include/nanochat/kernels.h`, a frozen header, so the architect
+must approve it before iteration 2 takes it. [kernels.md](kernels.md) Part 2
 carries the related design, which removes the two per-layer scalar readbacks
 without touching the Smear path.
 
-### 9. Cost and wall clock
+### Cost and wall clock
 
 | Item | Per iteration |
 |---|---|
@@ -799,11 +815,11 @@ without touching the Smear path.
 | Build | dominated by the image rebuild until row PGO.5 lands |
 | Agent work | one analyst, two implementers, two verifiers, one gate |
 
-Five iterations cost about six dollars of GPU time and one working day of agent
-time. The build cost, not the GPU cost, is the reason row 5 is a
+Five iterations cost about six dollars of GPU time and one working day of
+agent time. The build cost, not the GPU cost, is the reason row 5 is a
 prerequisite.
 
-### 11. Non-goals
+### Non-goals
 
 - Attribution between two ideas of one pair.
 - A search over hyperparameters, batch sizes, or model shapes. The job file, the
@@ -815,10 +831,8 @@ prerequisite.
 - A scheduler for several loops at once. Two loops for two targets may run in
   parallel on Modal, and that is all this document allows.
 
-## Part 2. CPU backend performance
+## CPU backend performance
 
-_Absorbed from the former `cpu-performance.md`. The three sections below were
-its three parts, and the section numbers inside them are unchanged._
 
 ### The measured baseline
 
@@ -873,7 +887,7 @@ families. The scalar baseline and the promoted baseline are both below.
 
 4. Run the `nanochat.cpp` CPU backend. Build `//src:nanochat_cli` and run the
    binary under the sandbox. Derive the model shape and the horizon with
-   `nanochat_cpp.plan` ([python.md](python.md) section 4).
+   `nanochat_cpp.plan` ([python.md](python.md) [planning layer](python.md#planning-layer)).
 
    ```bash
    cd ~/repos/nanochat.cpp
@@ -910,9 +924,10 @@ The ratios are:
 #### Promoted baseline (Phase 4)
 
 Phase 4 of this document promotes the Phase 1 to 3 changes and
-records the new baseline. The measurement follows the protocol in Cause, design, and plan, section 9.
-The device was idle. The GPU had no compute process. The `nanochat.slice`
-sandbox had no task.
+records the new baseline. The measurement follows the protocol in Cause,
+design, and plan, [measurement protocol](#measurement-protocol). The device
+was idle. The GPU had no compute process. The `nanochat.slice` sandbox had no
+task.
 
 One warmup run precedes three measured runs. Each run is the bridge command in
 step 4 above under the `train` profile. The profile gives 8 CPU threads. The
@@ -935,7 +950,7 @@ The revision is `124ceb0`. The raw log is
 `/tmp/cpu-gap-p4b-run2.log`. The machine-readable value is
 `/tmp/cpu-gap-p4b-e2e.json`.
 
-The three correctness tests in section 8 pass:
+The three correctness tests in [correctness gates](#correctness-gates) pass:
 
 ```bash
 tools/nanochat test --nocache_test_results \
@@ -984,7 +999,7 @@ in `/tmp/`:
 | `torch_10step.log` | The first PyTorch run, with `MKL_NUM_THREADS` unset. |
 | `cpu-gap-p4-run*.log` | The promoted `nanochat.cpp` runs. |
 | `cpu-gap-p4b-run*.log` | The Phase 4 re-measurement runs. |
-| `cpu-gap-p4-section8.log` | The section 8 correctness tests. |
+| `cpu-gap-p4-section8.log` | The [correctness gates](#correctness-gates) correctness tests. |
 
 ### Cause, design, and plan
 
@@ -992,8 +1007,9 @@ This document turns the CPU gap analysis into a work order. It states the
 measured problem, the design of the fix, the work phases, the owner of each
 phase, and the numeric gate that closes it.
 
-Status at writing: a proposal. No code change existed then, and the analysis had
-measurements but no measured predictions. The phase results record them below.
+Status at writing: a proposal. No code change existed then, and the analysis
+had measurements but no measured predictions. The phase results record them
+below.
 
 Related documents:
 
@@ -1006,7 +1022,7 @@ Related documents:
 
 ---
 
-#### 1. Purpose
+#### Purpose
 
 The CPU backend is the correctness reference. It is also 182 times slower than
 the PyTorch reference for base training. This plan closes most of that gap
@@ -1017,7 +1033,7 @@ The later phases are optional.
 
 ---
 
-#### 2. The measured problem
+#### The measured problem
 
 The gap and the configuration are in The measured baseline, above.
 
@@ -1028,8 +1044,8 @@ The gap and the configuration are in The measured baseline, above.
 
 The ratio is 182 times.
 
-The table gives the cost of each family for one training step. Each number is a
-measured best-of-N.
+The table gives the cost of each family for one training step. Each number is
+a measured best-of-N.
 
 | Component | ms per step | Share | Rate |
 |---|---:|---:|---:|
@@ -1053,7 +1069,7 @@ The three language-model head GEMMs alone are 113 s. The shapes are:
 
 ---
 
-#### 3. The cause
+#### The cause
 
 `Gemm` in `backends/cpu/kernels.cc` is a scalar triple loop. The loop order is
 `i`, `j`, `l`. The code reads operand `b` as `b[l * ldb + j]`. The inner loop
@@ -1063,16 +1079,16 @@ the worst pattern and runs at 0.24 GFLOP/s.
 The same code has no threads and no single-instruction-multiple-data
 vectorization.
 
-A first try used `gprof`. The flat profile blamed `AttentionForward` for 89% of
-the time. The direct measurement showed that attention is 1% of the step. The
-`-O2` inlining breaks the `gprof` call graph. Do not use `gprof` for this
-backend. Use the microbenchmark in section 12.
+A first try used `gprof`. The flat profile blamed `AttentionForward` for 89%
+of the time. The direct measurement showed that attention is 1% of the step.
+The `-O2` inlining breaks the `gprof` call graph. Do not use `gprof` for this
+backend. Use the microbenchmark in [reproduction](#reproduction).
 
 ---
 
-#### 4. Design
+#### Design
 
-##### 4.1 The GEMM change
+##### The GEMM change
 
 Change only the body of `kernels::Gemm`. Keep the signature and the operand
 semantics. The new body does this:
@@ -1087,9 +1103,9 @@ This order makes the `b` read contiguous in `j`. It removes the cache-line
 stride of the shipped order. The `a` read becomes a scalar broadcast.
 
 The `double` accumulator stays. It is the arithmetic of the shipped code. It
-avoids the parity risk in section 4.3.
+avoids the parity risk in [numerics](#numerics).
 
-##### 4.2 Threading contract
+##### Threading contract
 
 Parallelize the output-row loop with OpenMP. `docs/build.md` already lists
 OpenMP as an allowed CPU dependency.
@@ -1106,7 +1122,7 @@ OpenMP manage the pool.
 The build must add `-fopenmp` to the CPU backend. The file is
 `backends/cpu/BUILD.bazel`, which the Runtime workstream owns.
 
-##### 4.3 Numerics
+##### Numerics
 
 The `double` accumulator keeps the summation precision of the shipped code.
 The reordered summation changes the rounding slightly, but at `double`
@@ -1116,7 +1132,7 @@ Do not switch to an fp32 accumulator in Phase 1. At `K=4096` the fp32
 accumulator differs from the shipped code by 5.7e-5. The oracle tolerance is
 1e-5. An fp32 accumulator needs a full parity check first.
 
-##### 4.4 Later stages
+##### Later stages
 
 Phase 2 adds register blocking and operand packing. This is the path to the
 OpenBLAS rate.
@@ -1126,7 +1142,7 @@ the largest items after Phase 1.
 
 ---
 
-#### 5. Ownership and interfaces
+#### Ownership and interfaces
 
 The frozen seam does not change. `include/nanochat/kernels.h` keeps every
 signature. The public API and the model do not change.
@@ -1139,11 +1155,11 @@ signature. The public API and the model do not change.
 | This document and the baseline documents | Architect (`docs/`) |
 
 One writer per file. Coordinate before a change to a shared file. See
-AGENTS.md section 1.
+AGENTS.md [purpose](#purpose).
 
 ---
 
-#### 8. Correctness gates
+#### Correctness gates
 
 Run these tests after every phase:
 
@@ -1152,8 +1168,8 @@ Run these tests after every phase:
 - `tools/nanochat test //tests:train_parity_test`
 
 The `train_parity` gate is the strict one. It compares the loss, the gradient,
-and the parameter trajectory against the PyTorch reference. A fast wrong answer
-is not progress.
+and the parameter trajectory against the PyTorch reference. A fast wrong
+answer is not progress.
 
 Also run the full CPU suite before a merge:
 
@@ -1161,7 +1177,7 @@ Also run the full CPU suite before a merge:
 
 ---
 
-#### 9. Measurement protocol
+#### Measurement protocol
 
 1. Record the revision with `tools/nanochat doctor`.
 2. Confirm the device is idle and no other CPU job runs.
@@ -1173,7 +1189,7 @@ Also run the full CPU suite before a merge:
 
 ---
 
-#### 11. Alternatives considered and rejected
+#### Alternatives considered and rejected
 
 - **Link a CPU BLAS as the first step.** A BLAS reaches 258 to 414 GFLOP/s.
   It also adds a third-party runtime dependency, which the design avoids.
@@ -1189,7 +1205,7 @@ Also run the full CPU suite before a merge:
 
 ---
 
-#### 12. Reproduction
+#### Reproduction
 
 The microbenchmark sources are in `/tmp/nanochat-cpu-bench/`. Compile and run
 them against the CPU backend:
@@ -1206,7 +1222,7 @@ The end-to-end run is the bridge command in The measured baseline, step 4.
 
 ---
 
-#### 13. References
+#### References
 
 - The shipped GEMM: `backends/cpu/kernels.cc`, function `Gemm`.
 - The kernel seam: `include/nanochat/kernels.h`, function `Gemm`.

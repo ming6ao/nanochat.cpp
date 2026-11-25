@@ -1,43 +1,42 @@
 # Model bring-up: the slot, the description, and the checklist
 
-The tree holds one model, and it holds the slot for a second one. This document
-states the slot: what a model package contains, what a new model may edit, and
-what proves that adding one leaves the first model unchanged.
+The tree holds one model, and it holds the slot for a second one. This
+document states the slot: what a model package contains, what a new model may
+edit, and what proves that adding one leaves the first model unchanged.
 
 The device axis is closed. A new backend is not planned, so the two GPUs this
 tree runs on are the two it will run on. Their declaration is
 `backends/*/caps.json`, and the four layers behind it are in
-[emulation-engine.md](emulation-engine.md). The tiers of the kernel seam are in
-[kernels.md](kernels.md#the-seam-and-its-four-tiers).
+[emulation-engine.md](emulation-engine.md). The tiers of the kernel seam are
+in [kernels.md](kernels.md#the-seam-and-its-four-tiers).
 
-## 1. Purpose and scope
+## Purpose and scope
 
 A second model must cost one directory and no shared edit. A change for one
 model must not affect the other, in source, in build, in test, or at run time.
 
-In scope: the directory contract, the model description format and its migration
-from `Config`, the factory selector, the isolation gates, the conformance matrix
-row a model owns, and the checklist.
+In scope: the directory contract, the model description format and its
+migration from `Config`, the factory selector, the isolation gates, the
+conformance matrix row a model owns, and the checklist.
 
-Out of scope: a second model implementation, which this document does not write;
-dynamic shapes, because the plan is resolved once when it is built; and the
-executable container, the driver interface, and the compiler contract, which
-stay below this document.
+Out of scope: a second model implementation, which this document does not
+write; dynamic shapes, because the plan is resolved once when it is built; and
+the executable container, the driver interface, and the compiler contract,
+which stay below this document.
 
-## 2. The slot and the contract party
+## The slot and the contract party
 
 | Party | Owns | Varies by |
 |---|---|---|
 | Model | `models/<name>/**` | architecture, block kinds, dtype policy |
 | Contract | `include/nanochat/*.h`, `spec/**`, this document | version numbers and capability bits |
 
-The contract party exists so the model never negotiates with a backend. A model
-declares requirements as capability bits. A backend declares support in its
-`caps.json`. The contract defines both vocabularies, and the rules of the
-resolution are in emulation-engine.md. Neither side names
-the other.
+The contract party exists so the model never negotiates with a backend. A
+model declares requirements as capability bits. A backend declares support in
+its `caps.json`. The contract defines both vocabularies, and the rules of the
+resolution are in emulation-engine.md. Neither side names the other.
 
-## 3. The two rules
+## The two rules
 
 **Rule 1: no cross naming.** Nothing above the kernel seam may name a specific
 model. Nothing below the seam may name a graph. The seam names neither.
@@ -48,10 +47,10 @@ test file, and no other directory.
 
 Rule 2 is the isolation promise in operational form. If a model needs an edit
 outside its directory, the contract is incomplete, and the contract owner
-extends it once. That extension is additive, under the version rules of section
-7.3.
+extends it once. That extension is additive, under the version rules of
+[Contract versioning](#contract-versioning).
 
-## 4. Why a second model touches the first
+## Why a second model touches the first
 
 | Coupling point | Evidence | Effect on the second model |
 |---|---|---|
@@ -63,22 +62,23 @@ The kernel seam is a third coupling point, and the tier structure of
 backend supplies primitives, and the compositions above the seam serve every
 model.
 
-## 5. The model directory contract
+## The model directory contract
 
 ```text
 models/<name>/
-  spec.json                       the architecture description (section 6)
+  spec.json                       the architecture description (see [The model description](#the-model-description))
   fixtures/                       numeric fixtures for this model
-  tolerances.json                 per-fixture tolerances (section 8)
+  tolerances.json                 per-fixture tolerances (see [The conformance matrix](#the-conformance-matrix))
   block_kinds/                    optional; a block kind only this model needs
   BUILD.bazel                     exports the package label
 ```
 
 `block_kinds/` is per model by default. A kind shared by two models moves to a
-shared package only as a contract change, because `AGENTS.md` section 6 forbids
-two model owners editing one file.
+shared package only as a contract change, because `AGENTS.md` [the model
+description](#the-model-description) forbids two model owners editing one
+file.
 
-## 6. The model description
+## The model description
 
 `Config` is the wrong place for model identity, because it is one struct. It
 stays the right place for derived dimensions, because `head_dim()`,
@@ -108,23 +108,24 @@ blocks cannot express. This is the guard against drift toward the graph
 Intermediate Representation that `README.md` What this is not rejects.
 
 The block list is the topological part. A block kind is a named meaning, not a
-code path: `spec/block_kinds.md` defines what each kind computes, and the model
-package that needs the kind holds the implementation.
+code path: `spec/block_kinds.md` defines what each kind computes, and the
+model package that needs the kind holds the implementation.
 
-### 6.1 One definition of semantics
+### One definition of semantics
 
-The flagship model may keep a hand-written fast path. It must match the generic
-path's fixture. State this as a rule and gate it:
+The flagship model may keep a hand-written fast path. It must match the
+generic path's fixture. State this as a rule and gate it:
 
 > One definition of semantics. N implementations. One golden trace.
 
 Without this rule, model owners silently diverge, and a shared fixture becomes
-ambiguous. With it, a fast path is always an optimization of a known reference.
+ambiguous. With it, a fast path is always an optimization of a known
+reference.
 
-### 6.2 The factory needs a selector
+### The factory needs a selector
 
-`Model::Create(const Config&, std::string*)` in `include/nanochat/model.h` takes
-no selector, so a registry needs one additive argument:
+`Model::Create(const Config&, std::string*)` in `include/nanochat/model.h`
+takes no selector, so a registry needs one additive argument:
 
 ```cpp
 static std::unique_ptr<Model> Create(const Config& config,
@@ -135,24 +136,26 @@ static std::unique_ptr<Model> Create(const Config& config,
 A null name selects the built-in default. The overload keeps every existing
 call site unchanged.
 
-## 7. Isolation
+## Isolation
 
-Isolation has four parts. Each needs a gate, because each is otherwise a claim.
+Isolation has four parts. Each needs a gate, because each is otherwise a
+claim.
 
-### 7.1 Source isolation
+### Source isolation
 
 A model package exports exactly one symbol: its factory. The runtime never
 includes a model header, and a backend never includes one. The build graph
 enforces both with visibility rules, the same mechanism that
 [build.md](build.md#dependency-invariants) already uses.
 
-### 7.2 Build and test isolation
+### Build and test isolation
 
 Each model package has its own target and its own tests. A diff inside one
 package rebuilds and retests only that package's targets, plus its conformance
-matrix row. Slow or flagship suites carry `manual`, as the GPU suites do today.
+matrix row. Slow or flagship suites carry `manual`, as the GPU suites do
+today.
 
-### 7.3 Contract versioning
+### Contract versioning
 
 Four independent version numbers, one per contract:
 
@@ -163,13 +166,13 @@ Four independent version numbers, one per contract:
 | Kernel seam | `include/nanochat/kernels.h` header comment | An entry point appears, changes, or retires |
 | Fixture format | `tests/oracle_fixture.h` | The record layout changes |
 
-Rules: additions are free, removals need one deprecation release, and a meaning
-change needs a new name. A version number rises only with a change that a reader
-can detect. The `NCHKPT01` policy in
-[checkpoint-format.md](checkpoint-format.md) is the model to copy: writers write
-the current version and readers accept the current and the previous one.
+Rules: additions are free, removals need one deprecation release, and a
+meaning change needs a new name. A version number rises only with a change
+that a reader can detect. The `NCHKPT01` policy in
+[checkpoint-format.md](checkpoint-format.md) is the model to copy: writers
+write the current version and readers accept the current and the previous one.
 
-### 7.4 Cross-package non-interference
+### Cross-package non-interference
 
 The gate is a regenerate-and-diff check. For a diff that touches
 `models/<name>/**`:
@@ -181,17 +184,18 @@ The gate is a regenerate-and-diff check. For a diff that touches
 Step 3 is the isolation proof. It costs nothing, because both the fixture
 comparison and the reference trace run on the CPU.
 
-A contract extension is the one legitimate exception. When a change moves every
-model, the commit declares the affected rows in the matrix and states the
-reason. The contract owner reviews it and records it in `spec/versions.md`.
-Without the exception the gate either blocks every contract change or gets
-ignored.
+A contract extension is the one legitimate exception. When a change moves
+every model, the commit declares the affected rows in the matrix and states
+the reason. The contract owner reviews it and records it in
+`spec/versions.md`. Without the exception the gate either blocks every
+contract change or gets ignored.
 
-## 8. The conformance matrix
+## The conformance matrix
 
 The matrix is the one place where a model and a device meet. Its tier axis is
-the four conformance tiers of [testing.md](testing.md#the-four-conformance-tiers),
-and the rule that a tier is chosen per device and not per model keeps it small.
+the four conformance tiers of
+[testing.md](testing.md#the-four-conformance-tiers), and the rule that a tier
+is chosen per device and not per model keeps it small.
 
 Four things belong to a model rather than to this document:
 
@@ -209,9 +213,10 @@ Four things belong to a model rather than to this document:
   `python3 tools/gen_matrix.py` and validated by the same program with
   `--check`. `//tests:matrix_gate_test` runs the check in the T0 loop.
 
-`tools/isolation_gate.py` is the companion gate of section 7.4.
+`tools/isolation_gate.py` is the companion gate of [cross-package
+non-interference](#cross-package-non-interference).
 
-## 9. The model checklist
+## The model checklist
 
 1. Write `models/<name>/spec.json`.
 2. Confirm that the required block kinds exist in `spec/block_kinds.md`. A
@@ -226,7 +231,7 @@ Four things belong to a model rather than to this document:
 Definition of done: the new model passes its own matrix rows, and every other
 model's fixtures are unchanged.
 
-## 10. What a model bring-up may not change
+## What a model bring-up may not change
 
 Reject a change under review if it does any of these, without a contract
 extension first:
@@ -240,7 +245,7 @@ extension first:
 - Adds a capability as a boolean instead of a named bit.
 - Puts a model name in a preprocessor condition.
 
-## 11. Anti-patterns
+## Anti-patterns
 
 - A preprocessor condition on a model name.
 - One operation enumeration with one large switch in a shared file. Each new
@@ -251,11 +256,12 @@ extension first:
 - A matrix row added by hand.
 - A model owner loosens a tolerance to pass a gate.
 
-## 12. Evolution rules
+## Evolution rules
 
 The public API (`model.h`, `config.h`, `tensor.h`, `kernels.h`) is stable by
 default. Prefer an additive change. Keep an edit to a frozen header
-architect-owned and local to the seam, as `AGENTS.md` section 1 requires.
+architect-owned and local to the seam, as `AGENTS.md` [purpose and
+scope](#purpose-and-scope) requires.
 
 - **Add a model**: add `models/<name>/` that ships a `spec.json`. No layer above
   it changes.

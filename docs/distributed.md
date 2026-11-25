@@ -2,12 +2,12 @@
 
 Two or more devices train one model with data parallelism. The model has one
 seam for it, and the seam is small. Every gradient is reachable through
-`ParamView`, so a collective needs the `grad` pointer and the `count` field and
-no change to a frozen header.
+`ParamView`, so a collective needs the `grad` pointer and the `count` field
+and no change to a frozen header.
 
-This page states the seam, both implementations, the training-loop integration,
-the data sharding, and the resume rule. It also states the two ways to run a
-group: one process per rank, or one process with a device mesh.
+This page states the seam, both implementations, the training-loop
+integration, the data sharding, and the resume rule. It also states the two
+ways to run a group: one process per rank, or one process with a device mesh.
 
 ```bash
 # One process per rank.
@@ -17,11 +17,15 @@ tools/nanochat dist --nproc-per-node 2 -- nanochat_cli train --preset track3
 tools/nanochat client --profile train --mesh 2 -- nanochat_cli train --layers 12
 ```
 
-Sections 1 to 13 cover the model, the loop, and the data. Part 1 is the seam
-between Python and C++, Part 2 is the native collective, and Part 3 is the
-single-client runtime.
+Sections 1 to 13 cover the model, the loop, and the data. [The training seam
+between Python and C++](#the-training-seam-between-python-and-c) is the seam
+between Python and C++, [Native collectives over NVLink and
+RDMA](#native-collectives-over-nvlink-and-rdma) is the native collective, and
+[The single-client multi-device
+runtime](#the-single-client-multi-device-runtime) is the single-client
+runtime.
 
-## 1. Goal
+## Goal
 
 Run the modded-nanogpt Track 3 model on two T4 GPUs in a Kaggle notebook, and
 the same model on eight H100 GPUs. The GPUs train one model with data
@@ -30,7 +34,7 @@ parallel, in C++ with no Python framework.
 This document covers the gradient synchronization seam and the launch. It does
 not cover the FineWeb10B data stream.
 
-## 2. Scope
+## Scope
 
 In scope:
 
@@ -49,23 +53,24 @@ Out of scope:
 - Tensor parallel and pipeline parallel.
 - More than one node.
 
-## 3. The reference and the mean
+## The reference and the mean
 
-The PyTorch reference splits one global token batch into contiguous rank slices.
-Each rank computes a loss sum over its slice. The ranks sum the gradients with
-`all_reduce(SUM)`. Every rank then applies the same optimizer step. The global
-batch stays constant, so the number of ranks changes only the work per rank.
+The PyTorch reference splits one global token batch into contiguous rank
+slices. Each rank computes a loss sum over its slice. The ranks sum the
+gradients with `all_reduce(SUM)`. Every rank then applies the same optimizer
+step. The global batch stays constant, so the number of ranks changes only the
+work per rank.
 
 nanochat.cpp computes a mean loss, not a sum. So the equivalent operation is a
 mean over the ranks. The harness scales each local backward pass by
 `1 / world_size`, and the all-reduce sums the result. The global gradient is
 then the mean over the global batch.
 
-## 4. The seam
+## The seam
 
-The model exposes every gradient through `ParamView`. The `grad` pointer and the
-`count` field are all the synchronization needs. So the seam is small and it
-needs no change to a frozen header.
+The model exposes every gradient through `ParamView`. The `grad` pointer and
+the `count` field are all the synchronization needs. So the seam is small and
+it needs no change to a frozen header.
 
 New header `src/distributed.h`:
 
@@ -103,7 +108,7 @@ Rules:
   factor through the backward scale, so the seam stays a standard sum.
 - A `world_size` of 1 returns a no-op object.
 
-## 5. Implementations
+## Implementations
 
 Two implementations ship. The build selects one, and the selection follows the
 backend. There is no host-reference fallback on the CUDA path.
@@ -115,24 +120,25 @@ backend. There is no host-reference fallback on the CUDA path.
 
 The native ring runs a ring reduce-scatter + all-gather over
 a completion-based `Transport`. The selection is per ring edge
-(section 3.2 of the native plan): NVLink when `cudaDeviceCanAccessPeer` passes,
-RDMA when an adapter reaches the peer, and host staging otherwise. The 2x T4
-pair has no peer access, so it exercises the host-staged path; the fast path is
-the 8x H100 node.
+([pairwise transports and the selection
+rule](#pairwise-transports-and-the-selection-rule) of the native plan): NVLink
+when `cudaDeviceCanAccessPeer` passes, RDMA when an adapter reaches the peer,
+and host staging otherwise. The 2x T4 pair has no peer access, so it exercises
+the host-staged path; the fast path is the 8x H100 node.
 
-The host reference uses a TCP exchange. Rank 0 receives each rank's buffer, sums
-the buffers, and broadcasts the result. This parameter server is enough for a
-small rank count. The code includes POSIX sockets and the standard library
-only. The [dependency
-invariants](build.md#dependency-invariants) permit
-host POSIX headers in `src`; the rule forbids vendor headers.
+The host reference uses a TCP exchange. Rank 0 receives each rank's buffer,
+sums the buffers, and broadcasts the result. This parameter server is enough
+for a small rank count. The code includes POSIX sockets and the standard
+library only. The [dependency invariants](build.md#dependency-invariants)
+permit host POSIX headers in `src`; the rule forbids vendor headers.
 
-The seam also has an asynchronous form, `AllReduceSumAsync` and `Wait`. The host
-reference treats it as synchronous, so the CPU behavior does not change. The
-native ring runs the reduction on a side stream. It synchronizes at `Wait`, so the pack copy
-of the next bucket overlaps the reduction of the current one (section 6).
+The seam also has an asynchronous form, `AllReduceSumAsync` and `Wait`. The
+host reference treats it as synchronous, so the CPU behavior does not change.
+The native ring runs the reduction on a side stream. It synchronizes at
+`Wait`, so the pack copy of the next bucket overlaps the reduction of the
+current one (section 6).
 
-## 6. Training loop integration
+## Training loop integration
 
 `TrainLoop::Run` scales the local backward pass and then reduces the gradients
 once per step.
@@ -173,7 +179,7 @@ Properties:
 - If `CreateGradientSync` returns null at a `world_size` above 1, the
   constructor stops the process. The run never continues without reduction.
 
-## 7. Data sharding
+## Data sharding
 
 `TrainConfig` gains `rank` and `world_size`. The document source factory uses
 both.
@@ -183,8 +189,8 @@ nanochat.cpp shards documents by a stride: rank `r` takes document `i` when
 
 The stride is not the reference rule. The reference splits one global token
 batch into contiguous slices. The stride re-partitions the same document pool.
-So a two-rank run and a one-rank run do not produce the same tokens in one step.
-The CPU gate pins the mean scale and the equality of the two ranks. The
+So a two-rank run and a one-rank run do not produce the same tokens in one
+step. The CPU gate pins the mean scale and the equality of the two ranks. The
 validation-loss equality on the fixed validation set is the later gate.
 
 The global batch stays 524288 tokens for Track 3. Each rank owns
@@ -197,7 +203,7 @@ Example for two ranks and sequence 1024:
 - Per-rank batch: 256 sequences.
 - `grad_accum` of 4: four microbatches of 64 sequences.
 
-## 8. Model configuration for Track 3
+## Model configuration for Track 3
 
 The `Config` maps to the Track 3 baseline as follows.
 
@@ -230,10 +236,10 @@ The native tokenizer has 32768 entries, so the loss target is not 3.28. This
 work supports the architecture, not the published number.
 
 The C ABI mirror `nanochat_config` and the Python `Config` expose the field.
-`--preset track3`, the C++ API, and `nanochat_cpp.Config(value_embedding=False)`
-all select the Track 3 shape.
+`--preset track3`, the C++ API, and
+`nanochat_cpp.Config(value_embedding=False)` all select the Track 3 shape.
 
-## 9. Optimizer and schedule mapping
+## Optimizer and schedule mapping
 
 Track 3 uses AdamW plus Muon. `OptimizerConfig` exposes the learning rates,
 `adam_eps`, and the weight-decay schedule.
@@ -251,24 +257,24 @@ uses a weight decay of 0.05.
 Two values are not representable. `src/optim.cc` hardcodes the AdamW betas and
 the AdamW weight decay, and `OptimizerConfig::weight_decay` has no effect. So
 the preset sets the learning rates, `adam_eps`, and the schedule, and records
-the gap in a comment. A follow-up must express the betas and the AdamW decay, or
-the architect must confirm that the difference is acceptable.
+the gap in a comment. A follow-up must express the betas and the AdamW decay,
+or the architect must confirm that the difference is acceptable.
 
-The schedule is stable first, then a linear decay over the last 70 percent. Set
-`warmdown_ratio` to 0.7 and `final_lr_frac` to 0.0. The `Scheduler` supports
-this shape.
+The schedule is stable first, then a linear decay over the last 70 percent.
+Set `warmdown_ratio` to 0.7 and `final_lr_frac` to 0.0. The `Scheduler`
+supports this shape.
 
-Initialization is an open item. The reference zeroes the projection weights and
-uses a different normal distribution. nanochat.cpp uses its own xorshift
+Initialization is an open item. The reference zeroes the projection weights
+and uses a different normal distribution. nanochat.cpp uses its own xorshift
 generator. This difference changes the loss curve.
 
-## 10. Launch
+## Launch
 
 `nanochat_cli train` owns one rank, and the launcher owns the process group.
 `tools/nanochat dist` starts the group, applies one sandbox scope, and submits
 one queue job, so a multi-GPU host never serializes the ranks.
 
-### 10.1 The launch command
+### The launch command
 
 ```text
 tools/nanochat dist [--nproc-per-node N] [--device LIST] [--profile P]
@@ -296,7 +302,7 @@ job already runs it, and when the sandbox backend is `none`, as on Kaggle.
 `--world-size`, `--master`, and `--port`. The preset sets the Track 3 model,
 optimizer, and scheduler fields, so pass it before the other flags.
 
-### 10.2 The environment contract
+### The environment contract
 
 `nanochat_cli train` reads five variables. The resolution order is the flag,
 then the `NANOCHAT_*` variable, then the default.
@@ -309,19 +315,20 @@ then the `NANOCHAT_*` variable, then the default.
 | `NANOCHAT_MASTER_ADDR` | the rank 0 host | `--master` |
 | `NANOCHAT_MASTER_PORT` | the rank 0 port | `--port` |
 
-The names follow `torchrun`, so `nanochat_cli train` also runs under `torchrun`,
-`mpirun`, or a shell loop. On one node `NANOCHAT_LOCAL_RANK` equals
-`NANOCHAT_RANK`; the variable exists for a later multi-node change.
+The names follow `torchrun`, so `nanochat_cli train` also runs under
+`torchrun`, `mpirun`, or a shell loop. On one node `NANOCHAT_LOCAL_RANK`
+equals `NANOCHAT_RANK`; the variable exists for a later multi-node change.
 `src/cli.h` holds the two helpers `EnvInt` and `EnvString`.
 
-A C++ launcher would move host tooling into L6 and would run before the sandbox,
-so it could not apply the sandbox itself. The project does not add one
-([sandbox.md](sandbox.md) § Entry point).
+A C++ launcher would move host tooling into L6 and would run before the
+sandbox, so it could not apply the sandbox itself. The project does not add
+one ([sandbox.md](sandbox.md) § Entry point).
 
-### 10.3 The Python wrapper
+### The Python wrapper
 
 `python/nanochat_cpp/distributed.py` is an optional notebook wrapper. It never
-starts a process: it calls `tools/nanochat dist --json` and parses the summary.
+starts a process: it calls `tools/nanochat dist --json` and parses the
+summary.
 
 ```python
 @dataclasses.dataclass(frozen=True)
@@ -343,21 +350,22 @@ def parse_log(path) -> list[dict]: ...
 def loss_rows(result) -> list[dict]: ...
 ```
 
-The summary carries the per-rank return code, the log path, the stdio path, and
-the seconds. `Logger::Log` in `src/train.cc` writes the log line, and one
+The summary carries the per-rank return code, the log path, the stdio path,
+and the seconds. `Logger::Log` in `src/train.cc` writes the log line, and one
 fixture test pins the format.
 
-### 10.4 When to use the mesh instead
+### When to use the mesh instead
 
 The two-GPU notebook uses the single-client multi-device runtime, not this
-launch: one process, one `MeshRuntime`, and the in-process collective (Part 3).
+launch: one process, one `MeshRuntime`, and the in-process collective ([The
+single-client multi-device runtime](#the-single-client-multi-device-runtime)).
 The mesh removes the rank from the user program, so the notebook opens no port
 and sets no rank variable.
 
 The launch stays for the process-isolation case: some drivers forbid two CUDA
 contexts in one process, and one bad device then stops one worker only.
 
-### 10.5 The best fit and the measured run
+### The best fit and the measured run
 
 The model-fit skill (`.agents/skills/model-fit/`) computes the shape and the
 memory. The best fit for the two T4 GPUs is `L16 C1024 H8 KV4 T4096 b1`: about
@@ -382,42 +390,43 @@ It runs `--grad-accum 8`. The global batch is 65536 tokens, not the reference
 
 The backward still dominates the step. Two changes raise the MFU above the
 30% target. The windowed attention backward
-(`backends/cuda/kernels/attention.cu`) runs the banded query-block schedule, so
-the `SSSL` sliding-window layers no longer pay for a dense `seq x seq` backward;
-that cut the backward by about a quarter. The host-staged ring uses pinned host
-memory, which cut the sync from about 2.5 s to about 0.7 s per step. The 70 W
-T4 power cap holds the sustained SM clock near 900 MHz, so the achievable MFU
-stays below the boost-clock peak.
+(`backends/cuda/kernels/attention.cu`) runs the banded query-block schedule,
+so the `SSSL` sliding-window layers no longer pay for a dense `seq x seq`
+backward; that cut the backward by about a quarter. The host-staged ring uses
+pinned host memory, which cut the sync from about 2.5 s to about 0.7 s per
+step. The 70 W T4 power cap holds the sustained SM clock near 900 MHz, so the
+achievable MFU stays below the boost-clock peak.
 
 The remaining headroom is the overlap of the reduction with the backward and a
 fused windowed attention forward on the backward path.
 
-## 11. Determinism and resume
+## Determinism and resume
 
-The two ranks produce the same parameter update, because the gradient sum is the
-same. The optimizer state stays equal on both ranks.
+The two ranks produce the same parameter update, because the gradient sum is
+the same. The optimizer state stays equal on both ranks.
 
-`Checkpointer` saves the model and the optimizer state. A resumed run reads the
-same file on both ranks.
+`Checkpointer` saves the model and the optimizer state. A resumed run reads
+the same file on both ranks.
 
-The data cursor rides in a sidecar file beside the checkpoint. The sidecar holds
-the epoch, the source position, and the encoded, not-yet-packed buffer. The
-buffer is part of the cursor. The reference best-fit packing takes the largest
-document that fits, so it reorders documents inside the buffer. A document
-index alone cannot reproduce it. A snapshot takes the producer gate, so it
-never records a read that has not reached the buffer.
+The data cursor rides in a sidecar file beside the checkpoint. The sidecar
+holds the epoch, the source position, and the encoded, not-yet-packed buffer.
+The buffer is part of the cursor. The reference best-fit packing takes the
+largest document that fits, so it reorders documents inside the buffer. A
+document index alone cannot reproduce it. A snapshot takes the producer gate,
+so it never records a read that has not reached the buffer.
 
 A resumed run applies the stored source position on the source the loader's
 constructor creates, and the constructor primes the epoch and the buffer from
-the sidecar. The packing then continues where it stopped, so the documents that
-were packed but not consumed are not skipped. The epochs before the stored one
-are never opened, so a resume costs no replay. A `Reset` after that opens the
-next epoch, and it starts at position 0. Both drivers resume this way: the
-in-process `MeshTrainDriver` and the multi-process `TrainLoop`. The sidecar
-keeps the main checkpoint byte-identical across ranks, so the checkpoint hash
-check stays valid, and `//src:train_parallel_test` pins the exact resume.
+the sidecar. The packing then continues where it stopped, so the documents
+that were packed but not consumed are not skipped. The epochs before the
+stored one are never opened, so a resume costs no replay. A `Reset` after that
+opens the next epoch, and it starts at position 0. Both drivers resume this
+way: the in-process `MeshTrainDriver` and the multi-process `TrainLoop`. The
+sidecar keeps the main checkpoint byte-identical across ranks, so the
+checkpoint hash check stays valid, and `//src:train_parallel_test` pins the
+exact resume.
 
-## 12. Tests
+## Tests
 
 | Tier | Test | Gate |
 |---|---|---|
@@ -429,18 +438,20 @@ check stays valid, and `//src:train_parallel_test` pins the exact resume.
 | T2 GPU | A two-rank run versus one rank | The validation loss matches one rank |
 
 The host reference uses two processes on the CPU backend. This test needs no
-GPU. The ring schedule runs on the CPU with the memory transport. The T1 and T2
-gates run on Kaggle, because the WSL2 host has one GPU (section 13).
+GPU. The ring schedule runs on the CPU with the memory transport. The T1 and
+T2 gates run on Kaggle, because the WSL2 host has one GPU (section 13).
 
 The per-step parameter equality of a two-rank run and a one-rank run needs the
 data split of section 7. Until then, the T2 gate is the validation loss on the
 fixed validation set.
 
-## 13. The two-GPU Kaggle session
+## The two-GPU Kaggle session
 
 **The two-GPU notebook is retired.** A session repeats its steps by hand. They
 use the single-client multi-device runtime, so one process owns both GPUs
-(Part 3). The multi-process plan is section 10.
+([The single-client multi-device
+runtime](#the-single-client-multi-device-runtime)). The multi-process plan is
+section 10.
 
 The steps are:
 
@@ -457,19 +468,17 @@ The runtime stages the gradients through the kernel seam, so the CUDA build
 needs no vendor collective. The T4 GPUs do not have a peer link, so the
 peer-to-peer fast path waits (section 10.1).
 
-## Part 1. The training seam between Python and C++
+## The training seam between Python and C++
 
-_Absorbed from the former `training-seam.md`. Its section numbers are
-unchanged, so a reference to a section of that document resolves to the same
-number here._
 
 This part states the boundary between the Python surface and the C++ training
-driver. Section 6.6 extends the boundary to the mesh training driver.
+driver. [the mesh path uses one C++ driver](#the-mesh-path-uses-one-c-driver)
+extends the boundary to the mesh training driver.
 
 `post-training.md` stays the design of record for the post-training
 features. This document is the authority for the Python and C++ boundary. It
-revises section 4.1 of [post-training.md](post-training.md) on the owner of the
-packer.
+revises section 4.1 of [post-training.md](post-training.md) on the owner of
+the packer.
 
 The companion documents are:
 
@@ -479,7 +488,7 @@ The companion documents are:
 - [eval](eval.md) for the evaluation seam.
 - [model](model.md) for the model interface.
 
-### 1. Purpose
+### Purpose
 
 [build.md](build.md#layers-and-the-one-seam) puts the training driver at level
 L5. Level L5
@@ -495,19 +504,21 @@ fine-tune writes the loop by hand, as the Kaggle notebook does. That loop
 duplicates `TrainLoop`.
 
 The mesh client repeated the same defect. `notebooks/mesh_train.py` owned the
-step loop, the metric record, the MFU, the summary, and the job serializer. The
-C++ mesh runtime provided one step and no loop. Section 5.8 records the defect,
-and section 6.6 gives the target.
+step loop, the metric record, the MFU, the summary, and the job serializer.
+The C++ mesh runtime provided one step and no loop. Section 5.8 records the
+defect, and [the mesh path uses one C++
+driver](#the-mesh-path-uses-one-c-driver) gives the target.
 
-This document defines the correct split. It then proposes the smallest interface
-that removes the duplication.
+This document defines the correct split. It then proposes the smallest
+interface that removes the duplication.
 
-### 2. The seam rule
+### The seam rule
 
 The repository already states the rule for evaluation. eval.md
-section 2 says "metric in Python, compute in C++." Python owns the datasets, the
-prompt rendering, the answer extraction, the code execution, and the metric
-reduction. C++ owns the model compute behind a few primitives.
+[the seam rule](#the-seam-rule) says "metric in Python, compute in C++."
+Python owns the datasets, the prompt rendering, the answer extraction, the
+code execution, and the metric reduction. C++ owns the model compute behind a
+few primitives.
 
 This document proposes the same shape for training. The proposed rule is:
 
@@ -516,11 +527,12 @@ This document proposes the same shape for training. The proposed rule is:
 - Python owns policy and data. Policy is the dataset choice, the chat template,
   the reward, and the task metric.
 
-Mechanism and policy meet at one interface. The interface carries data. It does
-not carry the per-step control flow, with one exception for reinforcement
-learning (section 6.4).
+Mechanism and policy meet at one interface. The interface carries data. It
+does not carry the per-step control flow, with one exception for reinforcement
+learning ([the reinforcement-learning path is a message
+loop](#the-reinforcement-learning-path-is-a-message-loop)).
 
-### 3. What C++ owns
+### What C++ owns
 
 The step arithmetic already lives in C++ and is correct.
 
@@ -541,10 +553,11 @@ The step arithmetic already lives in C++ and is correct.
 The gaps are in the driver, not in the arithmetic. `TrainLoop` reads parquet
 documents through `DataLoader` and uses the unweighted path only. The mesh
 driver gained a packed `NCSFT001` shard path and a weights-only warm start
-(section 6.2). The `TrainLoop` packed-row source and the weighted step remain
-open.
+([the packed-row data path (partly
+done)](#the-packed-row-data-path-partly-done)). The `TrainLoop` packed-row
+source and the weighted step remain open.
 
-### 4. What Python owns
+### What Python owns
 
 Python owns four items. None of them needs tensor math.
 
@@ -558,35 +571,37 @@ Python owns four items. None of them needs tensor math.
 The planning layer in `python/nanochat_cpp/plan.py` also stays in Python. It
 needs two numbers from C and no tensors.
 
-The split of item 2 is precise. Python owns the renderer and the mask. C++ owns
-the row packing, the padding, and the batching.
+The split of item 2 is precise. Python owns the renderer and the mask. C++
+owns the row packing, the padding, and the batching.
 
-### 5. The seam as it stands
+### The seam as it stands
 
-The C ABI carries one call per stage, so a Python driver never reimplements the
-arithmetic: `nanochat_train_step`, `nanochat_backward_accumulate`, and the
+The C ABI carries one call per stage, so a Python driver never reimplements
+the arithmetic: `nanochat_train_step`, `nanochat_backward_accumulate`, and the
 public `render_conversation` in `python/nanochat_cpp/chat.py`. `TrainLoop`
 persists the step counter, so a driver owns the schedule and `Optimizer::Step`
 stays in C++.
 
-Two gaps remain. `Trainer` still owns gradient accumulation and the epoch reset
-in Python, and only a per-step loss fixture gates it against `src/train.cc`. The
-supervised and reinforcement-learning stages have no `SftTrainer` and no
-`RlTrainer`; post-training.md section 5.5 lists what those need.
+Two gaps remain. `Trainer` still owns gradient accumulation and the epoch
+reset in Python, and only a per-step loss fixture gates it against
+`src/train.cc`. The supervised and reinforcement-learning stages have no
+`SftTrainer` and no `RlTrainer`; post-training.md [a standalone run on a
+GPU](post-training.md#a-standalone-run-on-a-gpu) lists what those need.
 
-#### 5.7 The reinforcement-learning divisor
+#### The reinforcement-learning divisor
 
 `Model::BackwardWeighted(row_weights, scale)` takes raw per-row weights, and
 post-training.md gives the divisor as the product of the
 valid count, the pass count, and the example count per rank. Python would
-compute that divisor today, so the normalization would not be the single source
-of truth. The divisor moves into C++ with the reinforcement-learning step.
-### 6. Target design
+compute that divisor today, so the normalization would not be the single
+source of truth. The divisor moves into C++ with the reinforcement-learning
+step.
+### Target design
 
-#### 6.1 Extend the C interface
+#### Extend the C interface
 
-Add the calls below to `include/nanochat/capi.h`. Each call maps to one existing
-C++ method or one new driver method.
+Add the calls below to `include/nanochat/capi.h`. Each call maps to one
+existing C++ method or one new driver method.
 
 | Call | Maps to |
 |---|---|
@@ -600,33 +615,34 @@ backward already carries the per-row weight for reinforcement learning
 (`include/nanochat/model.h:76`). A separate mask field would create two mask
 channels with no precedence rule.
 
-#### 6.2 The packed-row data path (partly done)
+#### The packed-row data path (partly done)
 
 `DocumentSource` yields raw text (`include/nanochat/dataloader.h:22`). The
 `DataLoader` tokenizes and packs that text. A supervised fine-tuning source
-cannot use `DocumentSource`, because Python already rendered the text into token
-ids and targets.
+cannot use `DocumentSource`, because Python already rendered the text into
+token ids and targets.
 
 The mesh driver now reads one packed `NCSFT001` shard. Python writes the shard
 with `nanochat_cpp.sft.pack`. The shard is a typed-record file
-(`src/record_file.h`) with two `int32` records, `tokens` and `targets`, each of
-shape `[rows, seq]`. A target of `-1` marks an ignored position. The file is
-self-describing and versioned, so `src/sft_shard.h` holds only the typed view,
-and the `nanochat_cli sft` stage and the mesh driver share one loader. The
-driver loads the shard and cycles the rows, so it needs no reader thread.
+(`src/record_file.h`) with two `int32` records, `tokens` and `targets`, each
+of shape `[rows, seq]`. A target of `-1` marks an ignored position. The file
+is self-describing and versioned, so `src/sft_shard.h` holds only the typed
+view, and the `nanochat_cli sft` stage and the mesh driver share one loader.
+The driver loads the shard and cycles the rows, so it needs no reader thread.
 
 `TrainLoop` still reads parquet only. A packed-row source beside
 `DocumentSource` in `include/nanochat/dataloader.h` remains open, so a
 parquet-free `TrainLoop` can run. The header is harness-owned, so that change
 needs no frozen-header edit.
 
-#### 6.3 Explicit rates and the warm start (partly done)
+#### Explicit rates and the warm start (partly done)
 
 The mesh driver takes an explicit optimizer and schedule, so a fine-tuning run
 passes its own rates and does not use the `track3` preset. It also takes a
 weights-only warm start: the driver loads the parameter records of a base
 checkpoint and keeps the fresh optimizer state
-(`docs/checkpoint-format.md` section 9.1).
+(`docs/checkpoint-format.md` [the runtime
+load](checkpoint-format.md#the-runtime-load)).
 
 `TrainLoop` (`src/train.h`) still lacks the packed-row source and these items
 from post-training.md section 12:
@@ -640,13 +656,15 @@ The driver owns the step counter. The caller must not pass a step number for
 the schedule. `Checkpointer` must also restore the counter, or the resume will
 restart the schedule.
 
-#### 6.4 The reinforcement-learning path is a message loop
+#### The reinforcement-learning path is a message loop
 
-Reinforcement learning differs from supervised fine-tuning. The reward lives in
-Python, and Python must compute it for each rollout. Python is therefore in the
-control loop for every step. This is the one exception to the data-only rule.
+Reinforcement learning differs from supervised fine-tuning. The reward lives
+in Python, and Python must compute it for each rollout. Python is therefore in
+the control loop for every step. This is the one exception to the data-only
+rule.
 
-The design follows post-training.md section 8:
+The design follows post-training.md [orchestration and the
+sandbox](post-training.md#orchestration-and-the-sandbox):
 
 - The `rl_step` subcommand consumes rollouts and advantages from a
   fixture. It is the correctness gate for the objective, and it uses
@@ -654,9 +672,11 @@ The design follows post-training.md section 8:
 - A persistent worker holds the model and the optimizer. It exchanges rollout
   and advantage messages with the Python bridge over pipes.
 
-The divisor from section 5.7 lives in the C++ step, not in Python.
+The divisor from [the reinforcement-learning
+divisor](#the-reinforcement-learning-divisor) lives in the C++ step, not in
+Python.
 
-#### 6.5 Keep the Python surface thin
+#### Keep the Python surface thin
 
 Python keeps four jobs:
 
@@ -684,7 +704,8 @@ nc.sft.run(shard, "chatsft.nchkpt01", num_iterations=1000)
 
 A workstation run therefore obeys the entry-point rule in `AGENTS.md` section
 8. A Kaggle notebook uses the `none` sandbox backend, as python
-section 3.1 describes.
+[token lifetime and slot ownership](#token-lifetime-and-slot-ownership)
+describes.
 
 `render_conversation` becomes a public function in `nanochat_cpp.chat`. The
 underscore helpers stay internal.
@@ -694,7 +715,7 @@ mixture is SmolTalk, MMLU, and GSM8K. `sft_data.pack_rows` implements the
 BOS-aligned best-fit packer with BOS padding and a `-1` mask. It mirrors
 `sft_data_generator_bos_bestfit` in `scripts/chat_sft.py`.
 
-#### 6.6 The mesh path uses one C++ driver
+#### The mesh path uses one C++ driver
 
 The mesh path follows the same split. The C++ `src/mesh_train.cc` driver owns
 the loop, the metric record, the summary, the checkpoint interval, and the
@@ -706,10 +727,10 @@ caller-owned config struct and calls one run function. The run call takes the
 struct, not a file. Python owns the job file for the child process, so the C
 interface carries no serializer and no parser.
 
-`notebooks/mesh_train.py` keeps four jobs. It builds the driver config from the
-notebook arguments, writes the job file, launches the child through
-`tools/nanochat client`, and polls `metrics.jsonl` and `worker.log`. It does not
-step the optimizer, compute the MFU, or write the summary.
+`notebooks/mesh_train.py` keeps four jobs. It builds the driver config from
+the notebook arguments, writes the job file, launches the child through
+`tools/nanochat client`, and polls `metrics.jsonl` and `worker.log`. It does
+not step the optimizer, compute the MFU, or write the summary.
 
 The notebook builds the Python driver config directly, so no second config
 class exists. The phase removes `iterate()`, `mfu()`, `format_row()`, `job()`,
@@ -718,9 +739,9 @@ because they read and display a file that C++ wrote. A file reader is not
 mechanism.
 
 The C interface carries data only. No callback from C++ into Python exists, as
-section 7 states.
+[non-goals](#non-goals) states.
 
-### 7. Non-goals
+### Non-goals
 
 - A distributed supervised fine-tuning run. The C++ workflow has no distributed
   mode ([hosts.md](hosts.md)).
@@ -732,7 +753,7 @@ section 7 states.
 - Autograd. The graph stays fixed (model.md
   § No autograd engine).
 
-### 9. Invariants
+### Invariants
 
 - One step implementation. The C++ driver is the only place that advances the
   optimizer for a training run. The mesh driver is the mesh form of the same
@@ -753,33 +774,30 @@ section 7 states.
 - The model does not replace its weights between steps. A persistent worker
   holds the model and the optimizer.
 
-## Part 2. Native collectives over NVLink and RDMA
+## Native collectives over NVLink and RDMA
 
-_Absorbed from the former `distributed-native-plan.md`. Its section numbers are
-unchanged, so a reference to a section of that document resolves to the same
-number here._
 
-This document is the execution plan for a native all-reduce backend. The backend
-is the one collective on the CUDA path. this page
-holds the current seam design.
+This document is the execution plan for a native all-reduce backend. The
+backend is the one collective on the CUDA path. this page holds the current
+seam design.
 
 The ring schedule, the host-staged transport, the transfer-window pool, and
 `NativeGradientSync` are in `backends/cuda/collective/`. The 2x T4 pair has no
-peer access, so the ring stages through pinned host memory; the NVLink and RDMA
-transports await the H100 node. Phases 3 to 5 remain.
+peer access, so the ring stages through pinned host memory; the NVLink and
+RDMA transports await the H100 node. Phases 3 to 5 remain.
 
 Phase 6 removed the transition machinery: `--define=collective=native` is the
 only value, `backends/cuda/nccl_sync.cu`, `third_party/nccl.bzl`, and the
-`@nccl` repository are gone, and the NCCL mock and `//tests:collective_sim_test`
-went with them.
+`@nccl` repository are gone, and the NCCL mock and
+`//tests:collective_sim_test` went with them.
 
-### 1. Goal and scope
+### Goal and scope
 
 **Goal.** Remove NCCL as a hard dependency of the CUDA build. Provide a native
 all-reduce behind the existing `GradientSync` seam. The training loop calls
 `AllReduceSumAsync` and later `Wait` on that asynchronous seam. Use NVLink
-inside one node. Use remote direct memory access (RDMA) as the second transport
-to reach 8 ranks on one H100 node.
+inside one node. Use remote direct memory access (RDMA) as the second
+transport to reach 8 ranks on one H100 node.
 
 **In scope.**
 
@@ -808,18 +826,18 @@ to reach 8 ranks on one H100 node.
   how to confirm this.
 - The reduction operand is single precision. The collective does not use fp16.
 
-### 2. Why the transport is completion-based
+### Why the transport is completion-based
 
-A CUDA stream does not describe an RDMA transfer. RDMA posts a work request and
-polls a completion queue. So the transport must not take a `cudaStream_t` in its
-main interface. The interface exposes a completion token instead. The NVLink
-transport implements the token with stream events. The RDMA transport implements
-the token with a work completion.
+A CUDA stream does not describe an RDMA transfer. RDMA posts a work request
+and polls a completion queue. So the transport must not take a `cudaStream_t`
+in its main interface. The interface exposes a completion token instead. The
+NVLink transport implements the token with stream events. The RDMA transport
+implements the token with a work completion.
 
 This is the most important choice in the plan. A stream-shaped interface would
 force the RDMA path into a poor design.
 
-### 3. The private interface
+### The private interface
 
 New directory `backends/cuda/collective/`. The interface header is backend
 private. It is not part of the frozen seam, so it may include CUDA headers.
@@ -885,15 +903,16 @@ processing unit test, and it is
 `backends/cuda/collective/memory_transport.cc`: one mailbox for each pair of
 ranks and each slot, with no GPU and no broker.
 
-#### 3.1 Token lifetime and slot ownership
+#### Token lifetime and slot ownership
 
 A slot is a receive-side resource. `Recv(slot, ...)` posts into the local
 receive slot. `Send(slot, ...)` targets the peer's receive slot with the same
 index. One index pairs a send with its matching receive.
 
-Each direction owns its own slots. The NVLink transport keeps two receive slots
-for each stream. The RDMA transport keeps two receive slots for each queue pair.
-The send side has no slot. The caller owns the send buffer until completion.
+Each direction owns its own slots. The NVLink transport keeps two receive
+slots for each stream. The RDMA transport keeps two receive slots for each
+queue pair. The send side has no slot. The caller owns the send buffer until
+completion.
 
 A token has three states.
 
@@ -915,10 +934,11 @@ Rules:
 - The schedule must release every issued token exactly once. A leaked receive
   slot stalls the ring.
 
-#### 3.2 Pairwise transports and the selection rule
+#### Pairwise transports and the selection rule
 
 The ring needs two peers. The next rank is the send direction. The previous
-rank is the receive direction. The group holds one transport for each neighbor.
+rank is the receive direction. The group holds one transport for each
+neighbor.
 
 ```cpp
 // Holds the two ring neighbors. It builds the neighbor table at Connect.
@@ -936,11 +956,11 @@ class RingTransports {
 2. An RDMA adapter reaches the peer: RDMA.
 3. Otherwise: host staging.
 
-The selection is per neighbor. So one group can use NVLink on one edge and RDMA
-on the other. A mixed group is the normal case at a node boundary. Section 11.2
-records the rule.
+The selection is per neighbor. So one group can use NVLink on one edge and
+RDMA on the other. A mixed group is the normal case at a node boundary.
+Section 11.2 records the rule.
 
-### 4. The control plane
+### The control plane
 
 The socket rendezvous becomes a small, vendor-free helper in
 `src/rendezvous.{h,cc}`. It exposes one class.
@@ -967,17 +987,19 @@ The helper includes only POSIX sockets. No vendor header reaches it. The
 backend links the helper. The host reference in `src/distributed.cc` uses the
 same helper.
 
-### 5. The schedule
+### The schedule
 
 Use a ring reduce-scatter, then an all-gather. It is bandwidth-optimal. Each
-rank moves about `2 * (N - 1) / N` of the buffer. For 8 ranks that is 1.75 times
-the buffer.
+rank moves about `2 * (N - 1) / N` of the buffer. For 8 ranks that is 1.75
+times the buffer.
 
 The schedule is pure host logic. It sends on the `Next` transport and receives
-on the `Prev` transport (section 3.2). It calls `Send`, `Recv`, `Done`, `Wait`,
-`Release`, and one device add. A memory transport exercises it exactly.
+on the `Prev` transport ([pairwise transports and the selection
+rule](#pairwise-transports-and-the-selection-rule)). It calls `Send`, `Recv`,
+`Done`, `Wait`, `Release`, and one device add. A memory transport exercises it
+exactly.
 
-#### 5.1 Double buffering
+#### Double buffering
 
 Split the bucket into `N` chunks. Each direction keeps two receive slots, so
 `SlotCount()` is 2. Slot reuse gives the pipeline. A send has no slot. Its
@@ -991,14 +1013,15 @@ For each ring step `s`:
 3. Send the local chunk to the next rank, into the peer's receive slot
    `s % 2`. The send waits until the add for that chunk completed.
 
-#### 5.2 Two streams
+#### Two streams
 
 The NVLink transport uses two streams.
 
 - `recv_stream`: every incoming copy and every add.
 - `send_stream`: every outgoing copy.
 
-A receive slot belongs to one direction and one stream, as section 3.1 states.
+A receive slot belongs to one direction and one stream, as [token lifetime and
+slot ownership](#token-lifetime-and-slot-ownership) states.
 
 The dependency rules:
 
@@ -1008,20 +1031,20 @@ The dependency rules:
 - After the add of step `s`, record an event on `recv_stream`.
 - Before `Send(chunk c)`, `send_stream` waits on the event for chunk `c`.
 
-The two streams let the outgoing copy of one chunk overlap the incoming copy of
-the next. One stream would serialize them and halve the link use.
+The two streams let the outgoing copy of one chunk overlap the incoming copy
+of the next. One stream would serialize them and halve the link use.
 
 The RDMA transport keeps the same schedule. Each direction uses its own queue
-pair, so the work requests overlap without stream events. `Done` and `Wait` poll
-the completion queue.
+pair, so the work requests overlap without stream events. `Done` and `Wait`
+poll the completion queue.
 
-#### 5.3 Small messages
+#### Small messages
 
 The ring latency is `2 * (N - 1)` steps. For a small bucket, use a direct
 exchange or a recursive-doubling schedule. Add this only after the measurement
 shows a need. Keep the ring as the default.
 
-#### 5.4 The registered transfer window
+#### The registered transfer window
 
 The NVLink transport moves bytes between two processes. A device pointer from
 one process is not valid in another process. The transport must export the
@@ -1053,9 +1076,9 @@ The pool size matches the harness bucket count. `train.cc` uses four to eight
 buckets, so eight windows let every bucket be in flight. A reduction in excess
 of the pool drains one completion first. That case is rare.
 
-The window holds one bucket. The adapter copies the caller's bucket into a free
-window, runs the ring, and copies the sum back. Both copies are device-to-device
-on the local GPU. They cost local bandwidth only.
+The window holds one bucket. The adapter copies the caller's bucket into a
+free window, runs the ring, and copies the sum back. Both copies are
+device-to-device on the local GPU. They cost local bandwidth only.
 
 A window grows when a reduction is larger than the window.
 
@@ -1066,7 +1089,7 @@ A window grows when a reduction is larger than the window.
   the exchange is rare.
 - The host-staging transport has no window. It stages through host memory.
 
-#### 5.5 The GradientSync adapter
+#### The GradientSync adapter
 
 `NativeGradientSync` implements `GradientSync` and drives the ring schedule.
 The adapter is the bridge between the contiguous seam and the chunked token
@@ -1083,7 +1106,7 @@ schedule.
   6. Append the request to a FIFO queue and return at once.
 - `Wait()`:
   1. Drain the FIFO in order. For each request, poll `Done`, then call `Wait`
-     with the watchdog deadline (section 5.6).
+     with the watchdog deadline ([the watchdog](#the-watchdog)).
   2. After a ring completes, copy its window back into the caller buffer on the
      adapter stream. Return the window to the pool.
   3. Synchronize the adapter streams.
@@ -1091,15 +1114,15 @@ schedule.
 The ring runs on the adapter's streams, so the main stream is free. The pack
 copy of the next bucket overlaps the reduction of the current bucket. This is
 the overlap the asynchronous seam promises (docs/distributed.md
-section 6).
+[single precision only](#single-precision-only)).
 
 The adapter also implements `AllReduceSum` for a synchronous caller. The call
 issues `AllReduceSumAsync` and then `Wait`.
 
-#### 5.6 The watchdog
+#### The watchdog
 
-A rank failure must not hang the group. The seam `Wait()` takes no deadline, so
-the adapter enforces one.
+A rank failure must not hang the group. The seam `Wait()` takes no deadline,
+so the adapter enforces one.
 
 - `DistributedConfig` gains a `timeout_ms` field. The default is 600000
   milliseconds. That value gives one bucket ample time.
@@ -1107,9 +1130,9 @@ the adapter enforces one.
 - On `kTimeout`, the adapter prints the rank, the step, the slot, and the peer,
   then calls `Die`. A missing peer is a fatal group error, not a retry.
 - The memory transport returns `kTimeout` on demand, so the CPU test covers the
-  path. Section 13 adds the test.
+  path. [test matrix](#test-matrix) adds the test.
 
-### 6. Single precision only
+### Single precision only
 
 The collective reduces single precision only. `ComputeType` is `float`. The
 fp16 dtype branch is gone from the collective ([precision.md](precision.md)).
@@ -1122,7 +1145,7 @@ the persistent state single precision (precision.md). The device
 target for this work is `--config=hopper`, which computes in bf16 and adds the
 native ring. A simulated run of the same build adds `sim`.
 
-### 9. Broker and launch
+### Broker and launch
 
 The local GPU queue serves one GPU. It is not the broker for an 8x H100
 node. Treat the node as one resource.
@@ -1139,7 +1162,7 @@ node. Treat the node as one resource.
 - One rank per GPU. Set `CUDA_VISIBLE_DEVICES` to the rank, as the ring
   already does.
 - The T1 and T2 gates run on the node, under the broker. Keep the GPU tiers
-  serialized, as `AGENTS.md` section 5.1 requires.
+  serialized, as `AGENTS.md` [double buffering](#double-buffering) requires.
 - Deploy the broker on the node. Do not point the node at the WSL2 broker
   configuration.
 
@@ -1150,13 +1173,13 @@ against the scheduler.
 If the node has no broker and no scheduler, run the T1 and T2 gates through a
 managed job on the node. Record the result with the commit hash.
 
-### 10. The schedule trace
+### The schedule trace
 
 The two-stream event logic is the largest correctness risk. Build a trace, and
 check it on the central processing unit.
 
-The interposer already has the pattern: `tools/cuda_sim/cuda_sim_log.h` exposes
-the JSONL record writer and reader the emulator suites use.
+The interposer already has the pattern: `tools/cuda_sim/cuda_sim_log.h`
+exposes the JSONL record writer and reader the emulator suites use.
 
 Extend the pattern. The schedule emits one record per send, receive, and add.
 Each record carries the rank, the direction, the transport kind, the step, the
@@ -1171,7 +1194,7 @@ with the memory transport replays the records and checks four rules.
 The Simulator workstream owns the trace convention. The oracle agent owns the
 test.
 
-### 13. Test matrix
+### Test matrix
 
 | Tier | Target | What it checks |
 |---|---|---|
@@ -1185,30 +1208,27 @@ test.
 The schedule test is the primary new gate. It carries the algorithm. The
 transport tests carry only data movement.
 
-## Part 3. The single-client multi-device runtime
+## The single-client multi-device runtime
 
-_Absorbed from the former `distributed.md`. Its section numbers are
-unchanged, so a reference to section K of that document resolves to section K
-here._
 
 The tree implements and CPU-tests the C++ mesh runtime, the in-process
-collective, the C application binary interface, the mesh training driver, and the
-Python `mesh`/`runtime` client. The CUDA thread-local change, the loader
-integration, and the compatibility process
-runtime are later phases. The kernel seam and the public model API do not
-change.
+collective, the C application binary interface, the mesh training driver, and
+the Python `mesh`/`runtime` client. The CUDA thread-local change, the loader
+integration, and the compatibility process runtime are later phases. The
+kernel seam and the public model API do not change.
 
-The mesh training driver is C++ by decision (section 20.5). The driver owns the
-step loop, the metric record, the summary, and the resume. Python calls one
-driver function per run. Phase 6 delivers the driver, so
-`notebooks/mesh_train.py` is a thin launcher over it.
+The mesh training driver is C++ by decision ([the C++ driver owns the mesh
+loop](#the-c-driver-owns-the-mesh-loop)). The driver owns the step loop, the
+metric record, the summary, and the resume. Python calls one driver function
+per run. Phase 6 delivers the driver, so `notebooks/mesh_train.py` is a thin
+launcher over it.
 
 Related: this page,
 this page, python.md,
 [build.md](build.md#layers-and-the-one-seam), and
 [model-bringup.md](model-bringup.md).
 
-### 1. Purpose
+### Purpose in the single-client multi-device runtime
 
 This document gives a design for one client program that controls every local
 accelerator. The client sees all devices as one system. The user starts one
@@ -1223,7 +1243,7 @@ The design keeps two properties:
 The reference model is JAX on one host. The API shape follows
 `jax.devices()`, `Mesh`, `NamedSharding`, and `PartitionSpec`.
 
-### 2. Scope
+### Scope in the single-client multi-device runtime
 
 In scope:
 
@@ -1243,13 +1263,13 @@ Out of scope:
 - An autograd engine.
 - Dynamic shapes and runtime dtype dispatch.
 
-### 3. The current model and its cost
+### The current model and its cost
 
 The project uses a single program, multiple data model today.
 `tools/nanochat dist` starts one process per device. The launcher sets
 `CUDA_VISIBLE_DEVICES` and the `NANOCHAT_*` variables for each process.
-`src/train_command.cc` reads those variables. The gradient-sync seam reduces the
-gradients.
+`src/train_command.cc` reads those variables. The gradient-sync seam reduces
+the gradients.
 
 The user pays a cost for this model:
 
@@ -1262,24 +1282,24 @@ The user pays a cost for this model:
 The client design removes the rank from the user program. The runtime owns the
 rank.
 
-### 4. Decision
+### Decision
 
 Two runtimes can give a single control point.
 
-#### 4.1 Runtime A: one process, one device thread
+#### Runtime A: one process, one device thread
 
 One process owns every device. One host thread binds to one device. The thread
-calls `cudaSetDevice` one time. The CUDA runtime then uses that device for every
-later call on that thread. Each thread builds one model replica on its device.
-The collective runs between threads in one address space.
+calls `cudaSetDevice` one time. The CUDA runtime then uses that device for
+every later call on that thread. Each thread builds one model replica on its
+device. The collective runs between threads in one address space.
 
-#### 4.2 Runtime B: one process, one device process
+#### Runtime B: one process, one device process
 
 One client process owns every device. The client starts one worker process per
 device. The workers use the current runtime. The client is a supervisor. The
 client sets the device variables for each worker.
 
-#### 4.3 The choice
+#### The choice
 
 The project selects Runtime A as the target. Runtime A gives a true unified
 address space. It removes the rendezvous and the rank variables.
@@ -1287,22 +1307,23 @@ address space. It removes the rendezvous and the rank variables.
 Runtime B stays as a compatibility backend behind the same client interface.
 Use Runtime B when a driver forbids more than one CUDA context in one process.
 
-The rest of this document describes Runtime A. Section 15 describes Runtime B.
+The rest of this document describes Runtime A. [the compatibility
+runtime](#the-compatibility-runtime) describes Runtime B.
 
-### 5. Programming model
+### Programming model
 
 The client exposes four concepts. They match JAX.
 
-#### 5.1 Device list
+#### Device list
 
-`nanochat.devices()` returns every local accelerator. The call does not create a
-CUDA context. The runtime reads the device count and the device properties.
+`nanochat.devices()` returns every local accelerator. The call does not create
+a CUDA context. The runtime reads the device count and the device properties.
 
 ```python
 devices = nanochat.devices()
 ```
 
-#### 5.2 Mesh
+#### Mesh
 
 `Mesh(devices, axis_names)` binds a named axis to the device list.
 
@@ -1317,9 +1338,10 @@ an unknown axis name at construction time. The error names the supported axis.
 
 The project puts tensor parallel and pipeline parallel out of scope (section
 2). A second axis has no executor, because the kernel seam has no device
-argument. Section 20.1 records this decision.
+argument. [the mesh has one axis](#the-mesh-has-one-axis) records this
+decision.
 
-#### 5.3 Placement
+#### Placement
 
 `PartitionSpec` names the sharded axes of one tensor. A value of `None` means
 replicated. A name means sharded along that mesh axis.
@@ -1331,7 +1353,7 @@ params = nanochat.NamedSharding(mesh, P())        # replicated
 batch = nanochat.NamedSharding(mesh, P("data"))   # sharded on 'data'
 ```
 
-#### 5.4 Supported placements
+#### Supported placements
 
 The project has a fixed graph. It has no sharding compiler. So the runtime
 supports a small placement set.
@@ -1345,10 +1367,12 @@ supports a small placement set.
 | Gradients | derived | Follow the parameter placement |
 
 The runtime rejects any other placement at construction time. The error names
-the supported set. Parameter sharding is tensor parallel. Section 2 puts that
-work out of scope.
+the supported set. Parameter sharding is tensor parallel. [scope in the
+single-client multi-device
+runtime](#scope-in-the-single-client-multi-device-runtime) puts that work out
+of scope.
 
-#### 5.5 The program
+#### The program
 
 A training program mentions no rank.
 
@@ -1367,16 +1391,17 @@ print(result.mean_loss)
 ```
 
 The `MeshTrainConfig.run` call returns when the run stops. It writes
-`metrics.jsonl`, `summary.json`, and the canonical checkpoint in `out_dir`. The
-client never names a rank and never steps the optimizer. Section 20.5 records
-this decision.
+`metrics.jsonl`, `summary.json`, and the canonical checkpoint in `out_dir`.
+The client never names a rank and never steps the optimizer. [the C++ driver
+owns the mesh loop](#the-c-driver-owns-the-mesh-loop) records this decision.
 
 The lower-level `MeshRuntime` stays. `MeshRuntime.train_step()` splits one
-global batch across the mesh, reduces the gradients in process, and returns one
-loss. A test and a custom loop use it. `MeshRuntime.metrics()` returns the
-per-device breakdown and the timing fields. Section 20.4 records that decision.
+global batch across the mesh, reduces the gradients in process, and returns
+one loss. A test and a custom loop use it. `MeshRuntime.metrics()` returns the
+per-device breakdown and the timing fields. [one loss, with a per-device
+breakdown](#one-loss-with-a-per-device-breakdown) records that decision.
 
-### 6. What the model is not
+### What the model is not
 
 The client is not a general parallel array library.
 
@@ -1388,10 +1413,10 @@ The client is not a general parallel array library.
 The runtime reduces the gradients itself. The parallel entry points are the
 fixed operations: `forward_loss`, `step`, `generate`, and `evaluate`.
 
-### 7. Architecture
+### Architecture
 
-The runtime adds one host layer. The layer sits above the per-replica driver. It
-never touches the kernel seam.
+The runtime adds one host layer. The layer sits above the per-replica driver.
+It never touches the kernel seam.
 
 ```text
 App / CLI        train.py   (one process, one program)
@@ -1417,13 +1442,14 @@ New files:
 | `python/nanochat_cpp/mesh.py` | `devices`, `Mesh`, `NamedSharding`, `PartitionSpec` | Python surface |
 | `python/nanochat_cpp/runtime.py` | `MeshRuntime`, and the coarse driver client | Python surface |
 
-The frozen header `kernels.h` does not change. Section 8 explains why.
+The frozen header `kernels.h` does not change. [thread-affine device
+selection](#thread-affine-device-selection) explains why.
 
-### 8. Thread-affine device selection
+### Thread-affine device selection
 
 The seam has no device argument. Every kernel call carries a pointer and a
-shape. The runtime does not change the seam. The runtime uses one rule instead:
-one device thread owns one device.
+shape. The runtime does not change the seam. The runtime uses one rule
+instead: one device thread owns one device.
 
 - The thread calls `cudaSetDevice(index)` one time.
 - The CUDA runtime uses that device for every later call on the thread.
@@ -1434,7 +1460,7 @@ one device thread owns one device.
 
 This rule keeps the seam frozen.
 
-#### 8.1 Backend state that is thread-local
+#### Backend state that is thread-local
 
 The CUDA backend holds process-global state in the first draft. Each item is
 thread-local now:
@@ -1448,26 +1474,26 @@ thread-local now:
 | Attention scratch | `backends/cuda/kernels/attention.cu` |
 
 The device globals in `backends/cuda/kernels/grad_norm.cu` stay device
-globals. Each device has its own copy of the module state. One thread drives one
-device, so the order is safe.
+globals. Each device has its own copy of the module state. One thread drives
+one device, so the order is safe.
 
-#### 8.2 The seam stays frozen
+#### The seam stays frozen
 
 A thread-local change is invisible above the seam. The `src/**` layer sees no
 change. The `kernels.h` contract is unchanged. The evolution rules in
 model-bringup.md permit this class
 of change.
 
-### 9. The in-process collective
+### The in-process collective
 
 The in-process collective replaces the TCP host reference on one host.
 
-#### 9.1 Interface
+#### Interface
 
 The collective satisfies `GradientSync` in `src/distributed.h`. The seam does
 not change.
 
-#### 9.2 Structure
+#### Structure
 
 One `CollectiveGroup` holds every device thread.
 
@@ -1480,20 +1506,20 @@ One `CollectiveGroup` holds every device thread.
 The sum order is the rank order. Every replica sees the same bytes. So every
 optimizer step is identical.
 
-#### 9.3 Memory
+#### Memory
 
 One bucket holds a fixed element count. The staging buffer holds `world_size`
 slots. A large gradient needs several buckets. The current harness already
 buckets the gradients. The runtime reuses that code.
 
-#### 9.4 The fast path
+#### The fast path
 
 When a device pair has peer access, the runtime can copy between devices with
 `cudaMemcpyPeerAsync`. The ring schedule in
 `backends/cuda/collective/ring_schedule.cc` already exists. A later phase can
 reuse it. The host path is correct first.
 
-### 10. One training step
+### One training step
 
 1. The controller reads one global micro-batch from the loader.
 2. The controller splits the batch into `world_size` contiguous slices.
@@ -1501,14 +1527,14 @@ reuse it. The host path is correct first.
 4. Each device thread runs `forward_loss` and `backward_accumulate` with the
    scale `1 / (accum * world_size)`.
 5. Each device thread packs its gradient buckets.
-6. The collective sums every bucket. Section 9.2 gives the order.
+6. The collective sums every bucket. [structure](#structure) gives the order.
 7. Each device thread runs one optimizer step with the same reduced gradient.
 8. The controller collects the per-device losses and returns the global mean.
 
 The global batch stays constant on any device count. Only the work per device
 changes. This matches `docs/distributed.md` section 3.
 
-#### 10.1 The training driver owns the loop
+#### The training driver owns the loop
 
 `MeshRuntime::TrainStep` is one step. It is the mechanism. A separate C++
 driver owns the run around it. The driver is `src/mesh_train.cc`.
@@ -1522,10 +1548,11 @@ The driver owns five items:
 5. The interrupt path: the driver saves a checkpoint before the error leaves.
 
 The driver owns the loader. It accepts an injected `DocumentSourceFactory`, so
-a test supplies documents without parquet. Section 11 gives the loader rule.
+a test supplies documents without parquet. [data and the
+loader](#data-and-the-loader) gives the loader rule.
 
-The driver writes one record shape. The shape follows the `LogRecord` fields in
-`src/train.cc` and adds one loss entry per device:
+The driver writes one record shape. The shape follows the `LogRecord` fields
+in `src/train.cc` and adds one loss entry per device:
 
 ```json
 {"version": 2, "step": 1, "loss": 4.1, "grad_norm": 0.9,
@@ -1537,46 +1564,49 @@ The driver writes one record shape. The shape follows the `LogRecord` fields in
 Schema 2 adds `data_seconds` and writes `compute_seconds`, which schema 1
 measured and printed only to the human log. The three timing fields split one
 step: `step_seconds` is the wall clock between two step starts, `data_seconds`
-is the batch load, and `compute_seconds` is the training call. The report reads
-them instead of dividing the stage wall clock by the step count, because that
-quotient charges the build and the corpus copy to every step.
+is the batch load, and `compute_seconds` is the training call. The report
+reads them instead of dividing the stage wall clock by the step count, because
+that quotient charges the build and the corpus copy to every step.
 
 The summary holds `version`, `checkpoint`, `steps`, `mean_loss`,
 `steady_mfu`, and `replica_digests`. The driver owns both files. Python reads
 the files and displays the rows. Python does not compute a record.
 
 The `version` field is one integer. A consumer ignores an unknown field and
-rejects an unknown version. Section 20.5 records this decision.
+rejects an unknown version. [the C++ driver owns the mesh
+loop](#the-c-driver-owns-the-mesh-loop) records this decision.
 
-### 11. Data and the loader
+### Data and the loader
 
-The loader yields a global batch. The runtime owns the split. The user does not
-see a rank.
+The loader yields a global batch. The runtime owns the split. The user does
+not see a rank.
 
 In phase 2 the controller reads one global batch and slices it. This path
-matches the reference rule in `docs/distributed.md` section 7: one global
-token batch splits into contiguous slices. The CPU mesh test needs no overlap,
-so the simple path is enough. The host batch is small. A 524288-token batch
-needs about 4 MiB for the tokens and the targets.
+matches the reference rule in `docs/distributed.md`
+[architecture](#architecture): one global token batch splits into contiguous
+slices. The CPU mesh test needs no overlap, so the simple path is enough. The
+host batch is small. A 524288-token batch needs about 4 MiB for the tokens and
+the targets.
 
-The controller path needs a small interface change. The per-replica `TrainLoop`
-gains an entry point that accepts an injected batch. The current `Run()` reads
-its own data, so it cannot serve the mesh. Section 17 phase 2 covers this
-change.
+The controller path needs a small interface change. The per-replica
+`TrainLoop` gains an entry point that accepts an injected batch. The current
+`Run()` reads its own data, so it cannot serve the mesh. Section 17 phase 2
+covers this change.
 
 In phase 5 the read moves behind the runtime. Each device thread reads its own
-shard through a pinned double buffer. That change helps the overlap of the data
-read with the step. It is not necessary for correctness. Section 20.2 records
-this decision.
+shard through a pinned double buffer. That change helps the overlap of the
+data read with the step. It is not necessary for correctness. [the controller
+reads the global batch in phase
+2](#the-controller-reads-the-global-batch-in-phase-2) records this decision.
 
-### 12. Checkpoints
+### Checkpoints
 
 One checkpoint is canonical. The runtime writes the checkpoint from replica 0.
 The runtime loads a checkpoint into every replica. The replicas stay
 byte-identical. The current design already gives this property. The runtime
 keeps the sidecar data cursor for an exact resume.
 
-### 13. Inference and evaluation
+### Inference and evaluation
 
 Replicated inference: every device holds a full copy of the model. The runtime
 puts one prompt on each device and fans out the rows. `GenerateBatch` and
@@ -1585,10 +1615,10 @@ puts one prompt on each device and fans out the rows. `GenerateBatch` and
 Evaluation: the runtime splits the validation set across the devices and
 reduces the byte-per-byte totals.
 
-These cases need no gradient reduction. They use the barrier and a small scalar
-reduction only.
+These cases need no gradient reduction. They use the barrier and a small
+scalar reduction only.
 
-### 14. The entry point and the sandbox
+### The entry point and the sandbox
 
 The client is the entry point. The runtime keeps the sandbox rule.
 
@@ -1604,7 +1634,7 @@ fails fast.
 The worker owns the full device set, for example `0,1,2,3`. One job covers the
 group. A second job on the same set waits.
 
-### 15. The compatibility runtime
+### The compatibility runtime
 
 Runtime B starts one worker process per device behind the same client
 interface.
@@ -1614,7 +1644,8 @@ interface.
 - The client uses `tools/nanochat dist` today.
 - The reduction uses the native ring.
 
-The user program does not change. The runtime backend is a construction option.
+The user program does not change. The runtime backend is a construction
+option.
 
 ```python
 runtime = nanochat.Runtime(mesh, backend="inproc")     # default
@@ -1629,9 +1660,10 @@ it:
 - One bad device stops one worker, not the whole client.
 
 Runtime B shares the mesh code and the placement code. So the extra cost is
-small. Section 20.3 records this decision.
+small. [the compatibility runtime stays](#the-compatibility-runtime-stays)
+records this decision.
 
-### 16. Determinism and parity
+### Determinism and parity
 
 - The reduction sums the buckets in rank order.
 - The gradient is the mean over the global batch.
@@ -1639,9 +1671,11 @@ small. Section 20.3 records this decision.
 - The validation loss of a multi-device run equals the validation loss of a
   one-device run on the fixed set.
 
-Section 18 pins these properties.
+[tests in the single-client multi-device
+runtime](#tests-in-the-single-client-multi-device-runtime) pins these
+properties.
 
-### 18. Tests
+### Tests in the single-client multi-device runtime
 
 | Tier | Test | Gate |
 |---|---|---|
@@ -1656,46 +1690,46 @@ Section 18 pins these properties.
 
 The CPU tests carry the mesh logic. The development host has one GPU, so the
 CPU path is the main gate. This matches [kernels.md](kernels.md) § Compute
-strategy and `AGENTS.md` section 5.1.
+strategy and `AGENTS.md` [device list](#device-list).
 
-### 20. Resolved decisions
+### Resolved decisions
 
 This section answers the four questions that the first draft left open. Each
 answer gives the decision and the reason.
 
-#### 20.1 The mesh has one axis
+#### The mesh has one axis
 
 Decision: the runtime accepts a rank-1 mesh. The one axis is named `"data"`. A
 rank-N mesh is rejected at construction time.
 
 Reasons:
 
-- Tensor parallel and pipeline parallel stay out of scope (section 2).
+- Tensor parallel and pipeline parallel stay out of scope ([scope in the single-client multi-device runtime](#scope-in-the-single-client-multi-device-runtime)).
 - The kernel seam has no device argument, so a second axis has no executor.
 - The current collective reduces one gradient group along one axis.
 
 `MeshSpec` already carries vectors for the shape and the names. So a later
 second axis is an additive change. The first axis keeps the name `"data"`.
 
-#### 20.2 The controller reads the global batch in phase 2
+#### The controller reads the global batch in phase 2
 
-Decision: in phase 2 the controller reads one global batch and slices it. Phase
-5 moves the read behind the runtime.
+Decision: in phase 2 the controller reads one global batch and slices it.
+Phase 5 moves the read behind the runtime.
 
 Reasons:
 
 - The contiguous global slice matches the reference rule in
-  `docs/distributed.md` section 7.
+  `docs/distributed.md` [architecture](#architecture).
 - The CPU mesh test needs no overlap, and phase 2 must stay small.
 - The host batch is small. A 524288-token batch needs about 4 MiB.
 
 Phase 5 adds a pinned double buffer per device and reads each shard on its
 device thread. That change is an optimization. It does not change the result.
 
-#### 20.3 The compatibility runtime stays
+#### The compatibility runtime stays
 
-Decision: Runtime B stays a supported backend. It is a construction option, not
-a second API. The project does not remove it at phase 5.
+Decision: Runtime B stays a supported backend. It is a construction option,
+not a second API. The project does not remove it at phase 5.
 
 Reasons:
 
@@ -1706,7 +1740,7 @@ Reasons:
 Runtime B shares the mesh code and the placement code. So the cost is small. A
 later removal needs a design review.
 
-#### 20.4 One loss, with a per-device breakdown
+#### One loss, with a per-device breakdown
 
 Decision: `MeshRuntime.train_step()` returns one global mean loss. A later
 `metrics()` accessor returns the per-device split and the timing fields.
@@ -1722,16 +1756,16 @@ tokens. The delivered client returns one loss, and `MeshRuntime.param_read`
 exposes one replica at a time. A later `metrics()` follows the `LogRecord`
 fields in `src/train.cc` and adds one loss entry per device.
 
-#### 20.5 The C++ driver owns the mesh loop
+#### The C++ driver owns the mesh loop
 
-Decision: a C++ driver owns the mesh step loop, the metric record, the summary,
-and the resume. Python calls one driver function per run. Python keeps the data
-choice, the tokenizer path, the MFU inputs, and the display.
+Decision: a C++ driver owns the mesh step loop, the metric record, the
+summary, and the resume. Python calls one driver function per run. Python
+keeps the data choice, the tokenizer path, the MFU inputs, and the display.
 
 Reasons:
 
-- `docs/distributed.md` Part 2, section 2 already fixes the split. C++ owns mechanism.
-  Python owns policy and data. Section 9 of that document states the invariant.
+- `docs/distributed.md` [Native collectives over NVLink and RDMA](#native-collectives-over-nvlink-and-rdma), [scope in the single-client multi-device runtime](#scope-in-the-single-client-multi-device-runtime) already fixes the split. C++ owns mechanism.
+  Python owns policy and data. [the in-process collective](#the-in-process-collective) of that document states the invariant.
 - `notebooks/mesh_train.py` rebuilds the harness layer. It repeats the step
   loop, the MFU, the log format, and the summary.
 - The two log formats already differ. `Logger::Log` and `format_row` print
@@ -1741,8 +1775,8 @@ Reasons:
 
 The driver config mirrors the existing `TrainConfig` and `MeshRuntimeConfig`
 fields. Python owns the job file for the child process, so the C interface
-carries no serializer. The notebook keeps the child-process launch and the file
-polling, because those are process policy.
+carries no serializer. The notebook keeps the child-process launch and the
+file polling, because those are process policy.
 
 This decision does not change the seam, the frozen headers, or the runtime
 step arithmetic. It moves the loop and the record only.

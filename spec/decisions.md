@@ -2,18 +2,18 @@
 
 One record per decision. A record holds the question, the options, the answer,
 the evidence that decided it, and the phase it lands in. The purpose is narrow
-and worth stating plainly: a settled question is not re-litigated in review, and
-a new device team reads nine records instead of reconstructing an argument from
-the design document.
+and worth stating plainly: a settled question is not re-litigated in review,
+and a new device team reads nine records instead of reconstructing an argument
+from the design document.
 
 The records below belong to
 [docs/model-bringup.md](../docs/model-bringup.md) and the contract. They
 are the vocabulary's memory: every version rise in
 [versions.md](versions.md) cites one, and every meaning in
-[capability_bits.md](capability_bits.md), [block_kinds.md](block_kinds.md), and
-[pointwise_ops.md](pointwise_ops.md) is downstream of one.
+[capability_bits.md](capability_bits.md), [block_kinds.md](block_kinds.md),
+and [pointwise_ops.md](pointwise_ops.md) is downstream of one.
 
-## 1. How to use this file
+## How to use this file
 
 - **Read it before a bring-up.** A device bring-up that reopens D-001 has
   already been answered in §7.2; the review cites the record.
@@ -32,7 +32,7 @@ are the vocabulary's memory: every version rise in
 - **A new record takes the next free number** and names its phase. A decision
   with no record is a decision that was not reviewed.
 
-## 2. The nine records at a glance
+## The nine records at a glance
 
 Dependency order. D-006 comes first because the primitive set it produces is
 what D-007, D-008, and every composition depend on; D-005 comes last among the
@@ -92,10 +92,10 @@ entry point with modes, or two entry points?
   device without the fused family cannot run the graph at all (§7.4).
 
 **Consequences.** `RowReduce` is the highest-risk line in the tier, because one
-descriptor serves three call sites with different combine ops and offsets; D-006
-is the test that decides whether the descriptor's fields suffice.
-`SpanReduce` is the lower-risk line and no test decides it because nothing in the
-tree is ambiguous about a ragged list.
+descriptor serves three call sites with different combine ops and offsets;
+D-006 is the test that decides whether the descriptor's fields suffice.
+`SpanReduce` is the lower-risk line and no test decides it because nothing in
+the tree is ambiguous about a ragged list.
 
 ---
 
@@ -147,8 +147,8 @@ statement of the width's meaning are in
 P1. **Bumps:** kernel seam 0 → 1.
 
 **Question.** The compositions need four more codes (`kExp`, `kRsqrt`, `kLog`,
-`kRowScale`). Should the enum become an open, stably numbered table? And what is
-a device's numeric obligation for a code?
+`kRowScale`). Should the enum become an open, stably numbered table? And what
+is a device's numeric obligation for a code?
 
 **Options.**
 
@@ -159,7 +159,8 @@ a device's numeric obligation for a code?
 3. Separate entry points per arithmetic operation, with no codes at all.
 
 **Answer.** Option 2. The closed enum is
-[pointwise_ops.md](pointwise_ops.md) §1; the bounds are its §4.
+[pointwise_ops.md](pointwise_ops.md) [how to use this
+file](#how-to-use-this-file); the bounds are its §4.
 
 **Evidence.**
 
@@ -168,10 +169,10 @@ a device's numeric obligation for a code?
   safety net available (§7.7 decision 1).
 - A stable numeric table is needed only when a program carrying a code can
   arrive from a different build than the runtime. That is the executable
-  container's problem and it is out of scope (§2).
+  container's problem and it is out of scope ([the nine records at a glance](#the-nine-records-at-a-glance)).
 - `exp`, `tanh`, and `rsqrt` are not bit-exact across devices, so without a
   declared bound a device's fast `expf` shifts the loss and the tolerance gate
-  blames the wrong layer (§7.7 decision 4). `docs/testing.md` Part 1, §3.2 is
+  blames the wrong layer (§7.7 decision 4). `docs/testing.md` Part 1, [The shared rounding header](../docs/testing.md#the-shared-rounding-header) is
   the precedent: share the rule, not the implementation.
 - `alpha` and `beta` already carry three meanings across five codes, and the row
   broadcast needs a width, so the scalar argument list has to become a block
@@ -191,9 +192,9 @@ and the numeric values' non-contractual status are in
 composition hits a gap.
 
 **Question.** A composition's backward sometimes needs an operation the
-primitive set lacks. `QkPrepBackward` today recovers the norm statistics from the
-saved forward `q` and `k`; `ClassifierBackward` reads the saved logits. Keep the
-fused family, stage on the host, or extend the primitive set?
+primitive set lacks. `QkPrepBackward` today recovers the norm statistics from
+the saved forward `q` and `k`; `ClassifierBackward` reads the saved logits.
+Keep the fused family, stage on the host, or extend the primitive set?
 
 **Options.**
 
@@ -219,14 +220,14 @@ fused family, stage on the host, or extend the primitive set?
   composition's numeric behaviour depend on the host's libm, which is the
   opposite of a declared bound.
 - Two conditions bound the rule and both are properties of this directory: a
-  composition declares its saved slots ([block_kinds.md](block_kinds.md) §3), so
+  composition declares its saved slots ([block_kinds.md](block_kinds.md) [what is deliberately not decided here](#what-is-deliberately-not-decided-here)), so
   an override and a composition can share one workspace; and `Attention` is the
   documented exception, because it is already primitive.
 
 **Consequences.** A composition that hits a gap reports the missing primitive
-instead of reintroducing a fused family. The report goes to the contract owner,
-because a new primitive is a seam change. Before a fused override is removed,
-its composition's backward must match the fused backward's trace at
+instead of reintroducing a fused family. The report goes to the contract
+owner, because a new primitive is a seam change. Before a fused override is
+removed, its composition's backward must match the fused backward's trace at
 `T1 GPU correctness` shapes, within tolerance (§7.6).
 
 ---
@@ -279,9 +280,10 @@ capability bit, never against a graph.
 "the declared fields suffice"; a second seam change if it is not.
 
 **Question.** D-001 fixed two entries. The remaining question is the per-segment
-descriptor itself: is one call carrying a combine op and an offset enough for all
-three call sites, or does a call site need a field the descriptor does not have —
-a per-segment output stride, a second operand, a mask, or a third entry point?
+descriptor itself: is one call carrying a combine op and an offset enough for
+all three call sites, or does a call site need a field the descriptor does not
+have — a per-segment output stride, a second operand, a mask, or a third entry
+point?
 
 **Options.**
 
@@ -306,10 +308,10 @@ comparison, at `B=2, T=8`:
 
 The diff answers the question: a field the composition needs and does not have
 is a field to add; a field it never touches is a field to consider dropping; a
-workaround is a missing field wearing a disguise. Two further call sites are part
-of the evidence and not a separate record: the `Classifier` row reduction with a
-vocabulary offset (the offset case) and the `kRowScale` backward (the dot case,
-[pointwise_ops.md](pointwise_ops.md) §3.1).
+workaround is a missing field wearing a disguise. Two further call sites are
+part of the evidence and not a separate record: the `Classifier` row reduction
+with a vocabulary offset (the offset case) and the `kRowScale` backward (the
+dot case, [pointwise_ops.md](pointwise_ops.md) §3.1).
 
 **What happens with the answer.** "The declared fields suffice" closes the
 record with no header change. "A field is missing, or is superfluous" is a
@@ -343,9 +345,10 @@ bound. In what form: units in the last place, or an absolute bound per code?
 code.
 
 **Evidence that will settle it.** The loss-curve comparison at the tolerance the
-tree already commits, `kLossRtol = 1e-5` in `tests/numerics_trace.h`: substitute
-one device code's implementation for the reference one at a time and require the
-trace's `train_loss` and `train_grad_norm` records to stay inside per step.
+tree already commits, `kLossRtol = 1e-5` in `tests/numerics_trace.h`:
+substitute one device code's implementation for the reference one at a time
+and require the trace's `train_loss` and `train_grad_norm` records to stay
+inside per step.
 
 Three arguments already point the same way and are recorded here so the
 experiment is a confirmation and not a survey:
@@ -363,12 +366,12 @@ experiment is a confirmation and not a survey:
 
 **Cost of the answer, stated so it is not a surprise.** Every bound needs an
 operand envelope, and an envelope is a claim about the graph. The claim is
-checked: the trace asserts every operand stays inside its envelope and fails with
-the record name when it does not.
+checked: the trace asserts every operand stays inside its envelope and fails
+with the record name when it does not.
 
 **What happens with the answer.** If the comparison holds, the record closes with
-the table as written. If one substitution leaves `kLossRtol`, the answer is not
-"loosen the tolerance" (§11: a loosened tolerance turns the gate into
+the table as written. If one substitution leaves `kLossRtol`, the answer is
+not "loosen the tolerance" (§11: a loosened tolerance turns the gate into
 self-certification) — it is either a tighter device implementation or a bound
 that says what is true, recorded here first.
 
@@ -379,8 +382,9 @@ that says what is true, recorded here first.
 **Status:** **Open.** **Phase:** P2.
 
 **Question.** §7.6 condition 2 exempts `Attention`, because its backward needs a
-`T x T` intermediate and it is already primitive. If a second composition turns
-up whose backward needs the same pattern, does it become a second primitive?
+`T x T` intermediate and it is already primitive. If a second composition
+turns up whose backward needs the same pattern, does it become a second
+primitive?
 
 **Options.**
 
@@ -402,16 +406,18 @@ today: `Attention` is the only case, and it is already one. The answer is what
 will happen the first time a second case appears.
 
 **Evidence that will settle it.** Attempt every composition's backward over the
-P0 primitive set in a scratch branch and count the gaps (§7.6): a gap that is a
-`T x T` pattern is option 1's first real case; a gap that is anything else is
-D-004's missing primitive. Today the count of `T x T` gaps beyond `Attention` is
-zero, which is why no second primitive is added in this campaign.
+P0 primitive set in a scratch branch and count the gaps (§7.6): a gap that is
+a `T x T` pattern is option 1's first real case; a gap that is anything else
+is D-004's missing primitive. Today the count of `T x T` gaps beyond
+`Attention` is zero, which is why no second primitive is added in this
+campaign.
 
 **Why not options 2 or 3.** Option 2 buys a workspace buffer that scales with
-`seq^2` and a second tiling convention to keep in agreement with the primitive's,
-for an operation the device implements natively anyway. Option 3 reintroduces the
-fused family that D-004 forbids, and it is the configuration §7.4 condition 1
-cannot check: with no composition there is nothing for the override to match.
+`seq^2` and a second tiling convention to keep in agreement with the
+primitive's, for an operation the device implements natively anyway. Option 3
+reintroduces the fused family that D-004 forbids, and it is the configuration
+§7.4 condition 1 cannot check: with no composition there is nothing for the
+override to match.
 
 ---
 
@@ -420,8 +426,8 @@ cannot check: with no composition there is nothing for the override to match.
 **Status:** **Open.** **Phase:** P2.
 
 **Question.** A block kind is a named meaning ([block_kinds.md](block_kinds.md)).
-Does its implementation live in the model package that needs it, or in a shared
-package from the start?
+Does its implementation live in the model package that needs it, or in a
+shared package from the start?
 
 **Options.**
 
@@ -433,10 +439,10 @@ package from the start?
    tier in `src/ops.cc`.
 
 **Working answer.** Option 1, and specifically "option 1 with option 3 as the
-default implementation": the composition tier defines every kind's semantics and
-serves it for every model; `models/<name>/block_kinds/` exists only for a kind
-with no shared implementation, and sharing a kind across models is a contract
-change.
+default implementation": the composition tier defines every kind's semantics
+and serves it for every model; `models/<name>/block_kinds/` exists only for a
+kind with no shared implementation, and sharing a kind across models is a
+contract change.
 
 **Evidence.**
 
@@ -462,7 +468,7 @@ record.
 
 ---
 
-## 3. What is deliberately not decided here
+## What is deliberately not decided here
 
 - **A tolerance value.** Per-model tolerances live in
   `models/<name>/tolerances.json`. The *review rule* is decided (a tolerance
@@ -471,7 +477,7 @@ record.
   caller, not a contract ([capability_bits.md](capability_bits.md) §5).
 - **The numeric values of the op-code enum, the bit values in the mask, and the
   magic words.** These are build artifacts, not contracts
-  ([pointwise_ops.md](pointwise_ops.md) §1, [capability_bits.md](capability_bits.md)
-  §1).
-- **The executable container.** Out of scope by §2 of the bring-up document, and
+  ([pointwise_ops.md](pointwise_ops.md) [how to use this file](#how-to-use-this-file), [capability_bits.md](capability_bits.md)
+  [how to use this file](#how-to-use-this-file)).
+- **The executable container.** Out of scope by [the nine records at a glance](#the-nine-records-at-a-glance) of the bring-up document, and
   the reason the numeric tables above are not contractual.

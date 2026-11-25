@@ -11,8 +11,8 @@
 | Emulation (CPU only) | one device declaration, and the three backends that answer as a device in it: `cpu`, `emu`, and the API interposer | ms-s | `t0-cpu`, no broker |
 
 Rule: **the inner development loop is T0.** GPU tiers are gates, not iteration
-tools. If you are waiting on the GPU to test logic, that logic should have been
-tested on CPU. All tiers run under a resource profile; see
+tools. If you are waiting on the GPU to test logic, that logic should have
+been tested on CPU. All tiers run under a resource profile; see
 [sandbox.md](sandbox.md).
 
 ### The four conformance tiers
@@ -41,21 +41,21 @@ models × devices × tiers from growing into a slow gate:
 
 **Graph coverage is a column of every row.** A row names which of the five
 graphs of [model.md](model.md) it proves. The minimum for a passing row is the
-train step *and* decode; a complete row covers all five, and a row that skips a
-graph names the one it skips. Without that column a model that runs its train
-step and breaks in prefill looks green.
+train step *and* decode; a complete row covers all five, and a row that skips
+a graph names the one it skips. Without that column a model that runs its
+train step and breaks in prefill looks green.
 
 **The matrix is generated and checked, never maintained.** It is rendered by
 `python3 tools/gen_matrix.py` from `models/*/spec.json` and
-`backends/*/caps.json`, and a document is validated against the derivation with
-`python3 tools/gen_matrix.py --check --matrix docs/conformance-matrix.md`. A
-row for an undeclared model, a tier the tier rule does not produce, a duplicate
-row, and a passing row that skips the train step or decode all fail, with the
-offending label named. `//tests:matrix_gate_test` runs the check in the T0 loop,
-so a hand-edited row breaks a gate instead of drifting, and
-`tools/isolation_gate.py` is the companion gate of §10.4: it regenerates a
-model's fixtures, diffs them against the committed bytes, and confirms every
-other model is unchanged.
+`backends/*/caps.json`, and a document is validated against the derivation
+with `python3 tools/gen_matrix.py --check --matrix
+docs/conformance-matrix.md`. A row for an undeclared model, a tier the tier
+rule does not produce, a duplicate row, and a passing row that skips the train
+step or decode all fail, with the offending label named.
+`//tests:matrix_gate_test` runs the check in the T0 loop, so a hand-edited row
+breaks a gate instead of drifting, and `tools/isolation_gate.py` is the
+companion gate of §10.4: it regenerates a model's fixtures, diffs them against
+the committed bytes, and confirms every other model is unchanged.
 
 ### Emulation: the CPU-only tier
 
@@ -86,12 +86,14 @@ The reference-engine suites add `--config=sim` and pass
 `--test_env=NANOCHAT_SIM_PROFILE=<device>`, which makes `kernels::GetCaps()`
 answer from `include/nanochat/device_profile.h` while every value is still
 computed by the CPU reference loops. `//tests:sim_numerics_test` asserts that
-the caps change and the numerics do not, so a profile can never silently move a
-result.
+the caps change and the numerics do not, so a profile can never silently move
+a result.
 
 The emulation tier runs the CPU backend once, and every suite compares against
 the committed fp32 fixtures. The numeric trace covers fp32 only
-(`docs/testing.md` Part 2, section 6.2). The simulated device reports the
+(`docs/testing.md` [The numerics integration
+test](#the-numerics-integration-test), [reference
+configuration](#reference-configuration)). The simulated device reports the
 bf16 capability of its profile through `Caps::supports_bf16`
 ([precision.md](precision.md) section 6).
 
@@ -109,16 +111,18 @@ per-neighbor selection, including a mixed group.
 `//backends/cuda/collective:nvlink_test` (tags `gpu`, `manual`) reduces across
 two GPUs. On a host without NVLink peer access the T1 test exercises the
 host-staged fallback. See
-[distributed.md](distributed.md) Part 2, section 13.
+[distributed.md](distributed.md) [Native collectives over NVLink and
+RDMA](distributed.md#native-collectives-over-nvlink-and-rdma), section 13.
 
-The suite targets carry the `sim` tag. They are CPU-only and fast, so they stay
-in the default `tools/nanochat test` loop; the tag exists so a merge gate can
-select or exclude them by name. Two exceptions carry `manual`.
-`//tests:cuda_sim_preload_test` links the real CUDA backend, and its own runner
-supplies `LD_PRELOAD`, `NANOCHAT_SIM_LOG`, and the profile, so
-`tools/nanochat test //tests:sim_api` reaches it. `//tests:numerics_trace_test`
-replays a 10-layer trace, which is too slow for the inner loop; run it through
-`tools/nanochat test --suite correctness` or by name.
+The suite targets carry the `sim` tag. They are CPU-only and fast, so they
+stay in the default `tools/nanochat test` loop; the tag exists so a merge gate
+can select or exclude them by name. Two exceptions carry `manual`.
+`//tests:cuda_sim_preload_test` links the real CUDA backend, and its own
+runner supplies `LD_PRELOAD`, `NANOCHAT_SIM_LOG`, and the profile, so
+`tools/nanochat test //tests:sim_api` reaches it.
+`//tests:numerics_trace_test` replays a 10-layer trace, which is too slow for
+the inner loop; run it through `tools/nanochat test --suite correctness` or by
+name.
 
 The fabricated `cudaDeviceProp` layout is pinned by
 `//tests:cuda_device_prop_abi_test`, a compile-time cross-check of
@@ -128,23 +132,23 @@ toolkit headers but no device.
 ## How tests are sandboxed
 
 `tools/nanochat test` runs Bazel with
-`--run_under='python/nanochat_cpp/sandbox.py --profile=… --'`, so every test action gets its
-own cgroup, and forces `--spawn_strategy=local` so the wrapper can reach the
-systemd user manager. A GPU suite uses
+`--run_under='python/nanochat_cpp/sandbox.py --profile=… --'`, so every test
+action gets its own cgroup, and forces `--spawn_strategy=local` so the wrapper
+can reach the systemd user manager. A GPU suite uses
 `--run_under='tools/nanochat gpuq submit --profile=t1-gpu --'` instead: the
-queue worker sandboxes each test action and owns the device
-(sandbox.md). Sandboxing per test action means the
-result does not depend on whether a Bazel server is already running. The
-trade-off is that Bazel's own filesystem sandbox is disabled for these runs;
-the resource sandbox is the priority. See sandbox.md.
+queue worker sandboxes each test action and owns the device (sandbox.md).
+Sandboxing per test action means the result does not depend on whether a Bazel
+server is already running. The trade-off is that Bazel's own filesystem
+sandbox is disabled for these runs; the resource sandbox is the priority. See
+sandbox.md.
 
 One level up, a test run in a session worktree rides the session boundary. The
 client and its Bazel server start inside `nanochat-agent-<id>.slice`, so the
-build phase of the suite has a memory ceiling. Test actions still get their own
-profile scope, so a run is bounded twice. The network is denied by default,
-because the session supervisor holds one namespace and the suite then costs
-what a normal run costs, 2.8 s measured. A run that finds no supervisor starts
-one, so the deny holds and the run does not degrade to the host network
+build phase of the suite has a memory ceiling. Test actions still get their
+own profile scope, so a run is bounded twice. The network is denied by
+default, because the session supervisor holds one namespace and the suite then
+costs what a normal run costs, 2.8 s measured. A run that finds no supervisor
+starts one, so the deny holds and the run does not degrade to the host network
 (sandbox.md).
 
 ## Fixture generator commands
@@ -156,10 +160,11 @@ the script name.
 |---|---|
 | `tools/dump_fixtures.py` | `oracle`, `train`, `rl`, `generate`, `eval`, `plan`, `tokenizer`, `loader`, `chat`, `api`, `numerics`, `checkpoint`, `sft`, `sft_loop` |
 
-For example, run `python3 tools/dump_fixtures.py oracle --out tests/data/debug_state.bin`.
-The shared `tools/fixture_format.py` writer keeps the common record layouts stable,
-and `tools/fixture_common.py` holds the shared helpers.
-Each fixture kind keeps its own format and runtime requirements.
+For example, run `python3 tools/dump_fixtures.py oracle --out
+tests/data/debug_state.bin`. The shared `tools/fixture_format.py` writer keeps
+the common record layouts stable, and `tools/fixture_common.py` holds the
+shared helpers. Each fixture kind keeps its own format and runtime
+requirements.
 
 ### The two SFT fixture kinds
 
@@ -174,8 +179,8 @@ mixture order, and the fixture tokenizer.
 settings and the per-step loss, gradient norm, parameter L2, rate multiplier,
 and Muon momentum of an eight-step reference trajectory.
 
-`tests/data/sft_rows_fixture.nchsft` is the `NCSFT001` packed row shard that the
-same packer produced.
+`tests/data/sft_rows_fixture.nchsft` is the `NCSFT001` packed row shard that
+the same packer produced.
 
 `tests/data/sft_base_fixture.ckpt` is the `NCHKPT01` checkpoint with the
 reference parameters and the reference optimizer moments at step 0.
@@ -188,14 +193,16 @@ Both kinds are hermetic. They read a reference checkout to generate the bytes
 and never again afterwards: every gate that consumes a fixture imports no
 torch, opens no network socket, and needs no tokenizer artifact. `sft_loop`
 reads the shard, the base checkpoint, and the pack fixture, so it runs second.
-The pinned settings live in one module, `tools/sft_fixture.py`, which both kinds
-import, so the step and the loop fixtures cannot disagree.
+The pinned settings live in one module, `tools/sft_fixture.py`, which both
+kinds import, so the step and the loop fixtures cannot disagree.
 
 The layout of every record, its dtype, its shape, the pinned settings, and the
 SHA-256 of each file are recorded in `tests/data/sft_fixtures.txt`, because a
-binary cannot carry a header comment. `docs/parity.md` Part 1, section 6 is the
-design. Both kinds print the digest of each file they write, so a re-pin is
-copied from the generator's output instead of derived a second time.
+binary cannot carry a header comment. `docs/parity.md` [Supervised fine-tuning
+reference parity](parity.md#supervised-fine-tuning-reference-parity),
+[fixtures](parity.md#fixtures) is the design. Both kinds print the digest of
+each file they write, so a re-pin is copied from the generator's output
+instead of derived a second time.
 
 ## Oracle fixtures
 
@@ -207,10 +214,10 @@ per backend: fp32 CUDA ~1e-5.
 The multi-step trajectory is a strict gate (loss `1e-5`, parameter `1e-4`).
 `tools/dump_fixtures.py oracle` records the AdamW `eps` it used as
 `config/opt/adam_eps` (currently `1e-4`), and the C++ test matches it. Several
-fixture parameters have a true gradient of exactly zero at this initialization.
-At nanochat's default `eps=1e-10` their fp32 roundoff would be amplified into
-unreproducible updates. Regenerate the fixture with
-`python tools/dump_fixtures.py oracle --adam-eps 1e-4`.
+fixture parameters have a true gradient of exactly zero at this
+initialization. At nanochat's default `eps=1e-10` their fp32 roundoff would be
+amplified into unreproducible updates. Regenerate the fixture with `python
+tools/dump_fixtures.py oracle --adam-eps 1e-4`.
 
 Fixtures are data, so GPU tests never need torch at runtime. Use fixed seeds.
 
@@ -229,12 +236,12 @@ catches a bug that only appears after the first update, when the
 zero-initialized output projections activate the attention and MLP backward.
 
 The committed fixture `tests/data/train_parity.bin` is the compact CPU case,
-with `--nonzero-projections`, so the whole graph is active at step 0. It runs as
-`//tests:train_parity_test` (CPU) and `//tests:train_parity_cuda_test` (GPU).
-Because the fixture shares the exact batches, this gate covers the model,
-backward pass, optimizer, and schedules. It does **not** cover the data
-pipeline, and the loader difference is entry D1 in [parity.md](parity.md).
-The same source builds as the standalone `//tests:train_parity` binary for an
+with `--nonzero-projections`, so the whole graph is active at step 0. It runs
+as `//tests:train_parity_test` (CPU) and `//tests:train_parity_cuda_test`
+(GPU). Because the fixture shares the exact batches, this gate covers the
+model, backward pass, optimizer, and schedules. It does **not** cover the data
+pipeline, and the loader difference is entry D1 in [parity.md](parity.md). The
+same source builds as the standalone `//tests:train_parity` binary for an
 arbitrary production fixture:
 
 ```bash
@@ -254,9 +261,10 @@ generated on the CPU with torch and the runtime tests never import torch.
 
 ## SFT parity gates
 
-The supervised-fine-tuning rungs of `docs/parity.md` Part 1, section 3 have one
-gate each. Every one compares one backend against one committed fixture, as
-`docs/parity.md` requires.
+The supervised-fine-tuning rungs of `docs/parity.md` [Supervised fine-tuning
+reference parity](parity.md#supervised-fine-tuning-reference-parity), [the
+four rungs](parity.md#the-four-rungs) have one gate each. Every one compares
+one backend against one committed fixture, as `docs/parity.md` requires.
 
 | Gate | Tier | Fixture | What it compares |
 |---|---|---|---|
@@ -285,9 +293,9 @@ recorded values, not against each other:
   accumulation, the progress stream, the evaluation cadence, and the `Recipe`
   block of the checkpoint it writes.
 
-`//tests:sft_parity_test` carries the `gpu` and `manual` tags, so the default T0
-loop and the wildcard GPU sweep both skip it. Run it by name at a wave boundary.
-`//tests:sft_step_parity_gpu_test` carries the same two tags.
+`//tests:sft_parity_test` carries the `gpu` and `manual` tags, so the default
+T0 loop and the wildcard GPU sweep both skip it. Run it by name at a wave
+boundary. `//tests:sft_step_parity_gpu_test` carries the same two tags.
 
 State of the gates, as of the last recorded run in this tree:
 
@@ -330,19 +338,20 @@ drift is visible even when it passes. The measured values of the recorded run
 are `9.05e-4` for the loss, `8.4e-3` for the gradient norm, `1.56e-1` absolute
 (`1.3e-3` relative) for the parameter L2, and `5.96e-8` for the schedule.
 
-The total parameter L2 is the gate, and the per-parameter norms are diagnostics.
-A few scalars do disagree by percent-scale relative differences
-(`x0_lambdas` `4.2e-1`, `backout_lambda` at a norm of `0.058` against `0.404`),
-because the reference gradient of those parameters is itself roundoff at this
-scale. A wrong rate, a wrong epsilon, or a wrong parameter grouping moves the
-total parameter L2 by percent, not by `1e-3`: the same trajectory at
-`adam_eps = 1e-4` misses the first step's parameter L2 by 5 percent.
+The total parameter L2 is the gate, and the per-parameter norms are
+diagnostics. A few scalars do disagree by percent-scale relative differences
+(`x0_lambdas` `4.2e-1`, `backout_lambda` at a norm of `0.058` against
+`0.404`), because the reference gradient of those parameters is itself
+roundoff at this scale. A wrong rate, a wrong epsilon, or a wrong parameter
+grouping moves the total parameter L2 by percent, not by `1e-3`: the same
+trajectory at `adam_eps = 1e-4` misses the first step's parameter L2 by 5
+percent.
 
 ## Tokenizer tests
 
 The tokenizer, the trainer, and the parquet reader are host
-utilities. Every test is tier T0. The tests need no GPU and no broker. The exact
-commands are:
+utilities. Every test is tier T0. The tests need no GPU and no broker. The
+exact commands are:
 
 ```bash
 # The tokenizer package: round trip, splitter, reference parity, trainer,
@@ -372,8 +381,8 @@ tools/nanochat run t0-cpu -- <tok_train_main> --parquet 'data/*.parquet' \
     --vocab-size 512 --max-chars 2000000 --out /tmp/tokenizer.nctoken
 ```
 
-The Python tests need the system `python3` only. A full run needs the reference
-virtual environment (torch, pyarrow) and the parquet dataset; see
+The Python tests need the system `python3` only. A full run needs the
+reference virtual environment (torch, pyarrow) and the parquet dataset; see
 [python.md](python.md).
 
 ## Python API tests
@@ -410,8 +419,9 @@ test. Both ride `//:all_tests` and the default `tools/nanochat test`.
 
 The notebooks directory adds two T0 tests:
 `//notebooks:args_test` for the model and training argument data classes, and
-`//notebooks:kaggle_setup_test` for the host-contract parser. `//notebooks:all`
-runs both. They ride `//:all_tests` and the default `tools/nanochat test`.
+`//notebooks:kaggle_setup_test` for the host-contract parser.
+`//notebooks:all` runs both. They ride `//:all_tests` and the default
+`tools/nanochat test`.
 
 The Python targets use the local `python3` toolchain from `rules_python`, so
 they need no third-party wheel. `tools/dump_fixtures.py api`,
@@ -445,11 +455,8 @@ cc_test(
 
 ---
 
-## Part 1. Correctness gates: the emulation tier and the Hopper startup check
+## Correctness gates: the emulation tier and the Hopper startup check
 
-_Absorbed from the former `correctness-gates.md`. Its section numbers are
-unchanged, so a reference to a section of that document resolves to the same
-number here._
 
 This part states the correctness gates for the emulation tier and the Hopper
 check. Parts 1 to 7 are in [emulation-engine.md](emulation-engine.md).
@@ -464,7 +471,7 @@ This document answers three questions:
 The reference designs are [precision.md](precision.md), this document, and
 [attention.md](attention.md).
 
-### 1. The split
+### The split
 
 The emulation tier is CPU-only and it takes no GPU queue (section "Emulation:
 the CPU-only tier"). It computes real values on the CPU backend. It cannot
@@ -478,7 +485,7 @@ The plan therefore has two halves:
 
 The third part keeps the tier fast.
 
-### 2. The coverage boundary
+### The coverage boundary
 
 The table states which surface proves which claim. The last column names the
 only gate that can prove the claim.
@@ -498,17 +505,18 @@ only gate that can prove the claim.
 | The arena and the workspace size | The size model only | Proven |
 | The collective numerics | The host reference, exact | Confirm on NVLink |
 
-Two limits are load bearing. Section 5.3 states that the interposer proves the
-call shape and computes nothing. Section 14 states that only hardware proves a
+Two limits are load bearing. [the reason this stays
+fast](#the-reason-this-stays-fast) states that the interposer proves the call
+shape and computes nothing. Section 14 states that only hardware proves a
 tensor-core layout.
 
-### 3. Extend the tier
+### Extend the tier
 
 This part follows phases P0 to P6 of
 emulation-engine.md. Each subsection names the
 deliverable and the gate.
 
-#### 3.1 The profile and the capability fields
+#### The profile and the capability fields
 
 The `peak_fp8_flops` field already exists at
 `include/nanochat/device_profile.h:47`. Add the rest:
@@ -518,7 +526,7 @@ The `peak_fp8_flops` field already exists at
   (`include/nanochat/tensor.h:199`).
 
 Extend `//tests:device_profile_test` with the assertions in
-[emulation-engine.md](emulation-engine.md#63-the-scaled-gemm).
+[emulation-engine.md](emulation-engine.md#the-scaled-gemm).
 Two assertions hold today: a nonzero fp8 rate matches the flag, and an fp8
 device reports compute capability 8.9 or higher. The third assertion, the
 startup rejection of an fp8
@@ -526,7 +534,7 @@ build on a device without support, needs the fp8 build, so it lands in A3.
 
 Gate: the test passes.
 
-#### 3.2 The shared rounding header
+#### The shared rounding header
 
 The header is `include/nanochat/fp8.h`. It sits under `include/nanochat/`, so
 the CPU backend and the emulation engine both reach it below the seam. This
@@ -539,9 +547,9 @@ formats:
 - `Fp8E5M2Encode`, `Fp8E5M2Decode`, `Fp8E5M2Round`.
 
 Both formats round to nearest with ties to even. Both saturate at the format
-maximum, 448 for E4M3 and 57344 for E5M2. The emulation engine needs the encode
-and the decode for the CUDA conversion intrinsics
-([emulation-engine.md](emulation-engine.md#62-the-conversion-intrinsics)).
+maximum, 448 for E4M3 and 57344 for E5M2. The emulation engine needs the
+encode and the decode for the CUDA conversion intrinsics
+([emulation-engine.md](emulation-engine.md#the-conversion-intrinsics)).
 
 The invariants of `emulation-engine.md` require one implementation. Two
 implementations would break the exact emulation leg.
@@ -552,25 +560,25 @@ independent direct scan, saturation, the infinity, the NaN, and the sign bit.
 
 Gate: the test passes. It passes today.
 
-#### 3.3 The fp8 graph in the CPU backend
+#### The fp8 graph in the CPU backend
 
 Add the storage tags and the scaled GEMM seam
 (precision.md sections 3 and 5). Implement
 `GemmScaledFp8` in `backends/cpu/kernels.cc`. The implementation quantizes,
 accumulates in fp32, and dequantizes.
 
-The seam and both engines are present, except the operand reuse across calls. The seam, both
-backends, the build config, and the model plumbing are in. `--config=fp8` and
-`test --config=fp8` select the fp8 build. `src/ops.cc` quantizes the
-eligible forward and backward matmuls, and `src/model.cc` owns the workspace
-slots (one byte per operand, one fp32 per scale, rebuilt per step).
-`//tests:fp8_graph_test` compares the fp8 forward and backward against the dense
-path at an eligible shape.
+The seam and both engines are present, except the operand reuse across calls.
+The seam, both backends, the build config, and the model plumbing are in.
+`--config=fp8` and `test --config=fp8` select the fp8 build. `src/ops.cc`
+quantizes the eligible forward and backward matmuls, and `src/model.cc` owns
+the workspace slots (one byte per operand, one fp32 per scale, rebuilt per
+step). `//tests:fp8_graph_test` compares the fp8 forward and backward against
+the dense path at an eligible shape.
 
 The operand reuse, rules 2 to 4 of precision.md
 section 7, is the remaining follow-up: the code quantizes a tensor again even
-when the same step already quantized it. The result is correct; the extra casts
-are a cost only.
+when the same step already quantized it. The result is correct; the extra
+casts are a cost only.
 
 Gate:
 
@@ -579,101 +587,105 @@ tools/nanochat test --profile h100 --suite correctness --config=fp8
 ```
 
 The run must reach the committed fp8 golden. The golden is the CPU emitter's
-output (section 3.6), so the CPU and emulation legs hold today. The device leg
-waits for a Hopper measurement.
+output ([the fp8 trace leg](#the-fp8-trace-leg)), so the CPU and emulation
+legs hold today. The device leg waits for a Hopper measurement.
 
-#### 3.4 The `cublasLt` coverage
+#### The `cublasLt` coverage
 
 The fp8 path calls `cublasLtMatmul`. Add the 15 symbols of
-[emulation-engine.md](emulation-engine.md#31-the-symbols-it-exports) to
-`tools/cuda_sim/cuda_sim.map` under the `libcublasLt.so.12` node. Add the eight
-validation rules in section 5.2.
+[emulation-engine.md](emulation-engine.md#the-symbols-it-exports) to
+`tools/cuda_sim/cuda_sim.map` under the `libcublasLt.so.12` node. Add the
+eight validation rules in [the speed measures](#the-speed-measures).
 
 The map exports the family, the mock implements it in
 `tools/cuda_sim/interposer.cc`, and the ABI lives in
-`tools/cuda_sim/cuda_sim_abi.h`. `//tests:cuda_sim_preload_test` issues a scaled
-GEMM through the real `gemm.cu` and asserts the recorded call shape.
+`tools/cuda_sim/cuda_sim_abi.h`. `//tests:cuda_sim_preload_test` issues a
+scaled GEMM through the real `gemm.cu` and asserts the recorded call shape.
 `check_symbols.py` resolves 57 required symbols.
 
-Gate: `tools/cuda_sim/check_symbols.py` resolves every symbol, and the negative
-case still fails. Both hold today.
+Gate: `tools/cuda_sim/check_symbols.py` resolves every symbol, and the
+negative case still fails. Both hold today.
 
-#### 3.5 The emulation engine
+#### The emulation engine
 
 Add `tools/cuda_sim/emu/cuda_fp8.h` with the six intrinsics of
-[emulation-engine.md](emulation-engine.md#62-the-conversion-intrinsics). Each
+[emulation-engine.md](emulation-engine.md#the-conversion-intrinsics). Each
 intrinsic
 uses the shared rounding header.
 
 Map `extern __shared__`. This mapping unblocks the value gate and the fused
 attention forward. Map `mma` to a scalar loop for one narrow case only. Record
-in attention.md Part 6, section 6, that the
-tile still needs hardware.
+in attention.md [The bf16 tensor-core
+tile](attention.md#the-bf16-tensor-core-tile), section 6, that the tile still
+needs hardware.
 
-The tree holds it except the `mma` scalar loop. `cuda_fp8.h` maps the conversion
-intrinsics to `nanochat/fp8.h`. `cuda_emu.h` carries a per-block dynamic shared
-buffer, and the BUILD file rewrites the `extern __shared__` declaration in the
-emulated copy of `value_gate.cu` and `attention.cu`. The device sources do not
-change; only the copies do.
+The tree holds it except the `mma` scalar loop. `cuda_fp8.h` maps the
+conversion intrinsics to `nanochat/fp8.h`. `cuda_emu.h` carries a per-block
+dynamic shared buffer, and the BUILD file rewrites the `extern __shared__`
+declaration in the emulated copy of `value_gate.cu` and `attention.cu`. The
+device sources do not change; only the copies do.
 
 `//tests:kernel_emu_test` compares the emulated cast, the value gate, and the
-attention forward (the cuBLAS path and the fused windowed path) against the CPU
-reference. It also asserts that the dynamic shared path ran.
+attention forward (the cuBLAS path and the fused windowed path) against the
+CPU reference. It also asserts that the dynamic shared path ran.
 
 The `mma` scalar loop for fp8 stays open: that instruction needs hardware
-(attention.md Part 6, section 6). `mma.h` itself is mapped, and
-`//tools/cuda_sim/emu:gemm_wgmma_emu_test` is the leg that uses it: it runs the
-bf16 warpgroup body of `backends/cuda/gemm/` through the block runtime over the
-three operand forms, both stores, a k tail, and a ragged column panel. It sits in
-its own target because the body is bf16 by construction and this test is fp32,
-and `tools/nanochat test --suite sim_gemm` runs it.
+(attention.md [The bf16 tensor-core
+tile](attention.md#the-bf16-tensor-core-tile), section 6). `mma.h` itself is
+mapped, and `//tools/cuda_sim/emu:gemm_wgmma_emu_test` is the leg that uses
+it: it runs the bf16 warpgroup body of `backends/cuda/gemm/` through the block
+runtime over the three operand forms, both stores, a k tail, and a ragged
+column panel. It sits in its own target because the body is bf16 by
+construction and this test is fp32, and `tools/nanochat test --suite sim_gemm`
+runs it.
 
 Gate: the emulated cast, the value gate, and the attention forward match the
 CPU reference. All three hold today.
 
-#### 3.6 The fp8 trace leg
+#### The fp8 trace leg
 
-The fixture carries an fp8 section beside the fp32 and bf16 sections, so the fp8
-build compares the discrete records byte for byte. The section is produced by the
-CPU emitter under `--config=fp8`, through `tools/dump_fixtures.py numerics`.
+The fixture carries an fp8 section beside the fp32 and bf16 sections, so the
+fp8 build compares the discrete records byte for byte. The section is produced
+by the CPU emitter under `--config=fp8`, through `tools/dump_fixtures.py
+numerics`.
 
 The fixture is the **CPU emitter's output**, not a PyTorch fixture. The trace
 compares the discrete results across targets; the PyTorch parity gates are the
 oracle and the training parity. The floating-point fp8 bound is
-[emulation-engine.md](emulation-engine.md#64-the-numeric-trace), applied by the
+[emulation-engine.md](emulation-engine.md#the-numeric-trace), applied by the
 fp8 parity tests, and not by this gate.
 
-The tie rule of testing.md Part 2, section 6.4
-guards the fp32 leg. A bf16 or fp8 build has ties at the bf16 resolution. The
-test prints the margin and does not fail on it for a bf16 or fp8 build. The
-greedy identifiers are still compared exactly against the fp8 section.
+The tie rule of testing.md [The numerics integration
+test](#the-numerics-integration-test), [trace inputs](#trace-inputs) guards
+the fp32 leg. A bf16 or fp8 build has ties at the bf16 resolution. The test
+prints the margin and does not fail on it for a bf16 or fp8 build. The greedy
+identifiers are still compared exactly against the fp8 section.
 
 Gate: every leg compares its own section byte for byte.
 
-### 4. The Hopper startup gate
+### The Hopper startup gate
 
-#### 4.1 The goal
+#### The goal
 
 Prove, once per fresh run on the real GPU, the four things that the tier
-cannot. Abort before the first optimizer step on a mismatch. Do not fall back to
-bf16, because [../README.md](../README.md) § What this is not forbids a runtime
-precision branch.
+cannot. Abort before the first optimizer step on a mismatch. Do not fall back
+to bf16, because [../README.md](../README.md) § What this is not forbids a
+runtime precision branch.
 
 `src/hw_gate.cc` implements the cases and a host reference.
-`src/train.cc` runs it before the first step when the device is real, and exits
-with code 2 on a mismatch. `nanochat_cli train --hw-check {auto,on,off}` selects
-the
-behaviour. `//tests:hw_gate_cuda_test` is the standalone twin. There is no
-stamp, by decision: the gate always runs on a fresh run.
+`src/train.cc` runs it before the first step when the device is real, and
+exits with code 2 on a mismatch. `nanochat_cli train --hw-check {auto,on,off}`
+selects the behaviour. `//tests:hw_gate_cuda_test` is the standalone twin.
+There is no stamp, by decision: the gate always runs on a fresh run.
 
-#### 4.2 The shape of the gate
+#### The shape of the gate
 
 Write one function, `RunHardwareCorrectnessGate`, in `src/hw_gate.cc` with its
 header in `src/hw_gate.h`. The Harness workstream owns `src/`. The same source
 also builds as a standalone test target, so the project tests the logic once.
 
-The gate uses the real workspace and the real seam calls. Every case uses a tiny
-shape: `B=2`, `T=8`, `hidden=64`, `vocab=128`.
+The gate uses the real workspace and the real seam calls. Every case uses a
+tiny shape: `B=2`, `T=8`, `hidden=64`, `vocab=128`.
 
 | Step | Check | Bound |
 |---|---|---|
@@ -687,14 +699,14 @@ shape: `B=2`, `T=8`, `hidden=64`, `vocab=128`.
 | 8 | A two-step training step: the loss and the gradient norm | 1e-2 relative |
 
 Step 5 uses a non-square matrix, so a wrong stride shows. Step 6 is the
-fast-accumulation contract. Step 7 is the tensor-core attention. Step 8 ties the
-graph to the device.
+fast-accumulation contract. Step 7 is the tensor-core attention. Step 8 ties
+the graph to the device.
 
 The golden values come from the CPU reference with a fixed seed. They live in
-`src/hw_gate.cc`, not in a committed fixture, so the gate needs no torch at run
-time.
+`src/hw_gate.cc`, not in a committed fixture, so the gate needs no torch at
+run time.
 
-#### 4.3 The integration into training
+#### The integration into training
 
 `nanochat_cli train` gains `--hw-check {auto,on,off}`. The default is `auto`.
 
@@ -707,8 +719,8 @@ time.
 `auto` skips the gate on a resume when the checkpoint carries a passing stamp
 for the same commit and the same device.
 
-Put the call in `src/train.cc` inside `Train()`. Put it after the model and the
-workspace exist, and before the first step. The analytic bound report at
+Put the call in `src/train.cc` inside `Train()`. Put it after the model and
+the workspace exist, and before the first step. The analytic bound report at
 `src/train.cc:973` is the place to put it beside.
 
 On a mismatch, the gate logs the failing case with the two values. The process
@@ -720,7 +732,7 @@ The gate writes three fields into the checkpoint: `hw_check/commit`,
 The gate is in-process. It reuses the CUDA context and the `cublasLt` handle
 that training needs. A separate process would pay a second context setup.
 
-#### 4.4 The cost budget
+#### The cost budget
 
 | Item | Cost |
 |---|---|
@@ -732,38 +744,38 @@ that training needs. A separate process would pay a second context setup.
 | The two training steps at depth 2 | About 50 ms |
 | **Total added to a fresh run** | **Less than 1 s** |
 
-The gate runs once per fresh run. The cost is far below one training step at the
-production shape.
+The gate runs once per fresh run. The cost is far below one training step at
+the production shape.
 
-#### 4.5 The warmup variant
+#### The warmup variant
 
 The learning-rate warmup is a schedule, not a correctness phase
 (`src/optim.cc:638`). Keep it separate.
 
-If the operator wants a live check, add `--hw-check=warmup`. That mode logs the
-loss and the gradient norm of the first `N` steps. The operator compares them
-against the golden offline. Keep it off by default, because it costs the
+If the operator wants a live check, add `--hw-check=warmup`. That mode logs
+the loss and the gradient norm of the first `N` steps. The operator compares
+them against the golden offline. Keep it off by default, because it costs the
 production step time.
 
-#### 4.6 The continuous integration twin
+#### The continuous integration twin
 
 Add `//tests:hw_gate_cuda_test` with the tags `gpu` and `manual`. The target
 links the same `src/hw_gate.cc`. Run it through
-`tools/nanochat test --gpu`. It is the same check, without a training run around
-it.
+`tools/nanochat test --gpu`. It is the same check, without a training run
+around it.
 
-#### 4.7 The fault injection
+#### The fault injection
 
 The gate needs a way to prove that it fails. Add a debug flag,
 `--hw-check-inject=case`, that corrupts one golden value. The test asserts the
 exit code 2.
 
-### 5. Keep the tier fast
+### Keep the tier fast
 
-#### 5.1 The suite split
+#### The suite split
 
-Do not put the fp8 work into the slow `correctness` suite alone. Split the work
-by cost.
+Do not put the fp8 work into the slow `correctness` suite alone. Split the
+work by cost.
 
 | Suite | Contents | Target | When |
 |---|---|---|---|
@@ -773,7 +785,7 @@ by cost.
 | `api` | The `cublasLt` call shape, the symbol gate | Less than 30 s | Merge gate only |
 | `compile` | `sm_90` under `-Werror` | The build time | Merge gate only |
 
-#### 5.2 The speed measures
+#### The speed measures
 
 1. **One process per suite.** Build the model once and run every fp8 case in it.
    The current `correctness` suite runs four separate binaries.
@@ -795,18 +807,15 @@ by cost.
 9. **Record the time.** Print the wall time per suite from the profiled run, so
    a regression is visible.
 
-#### 5.3 The reason this stays fast
+#### The reason this stays fast
 
 The CPU backend computes every value. Its cost scales with the
 shape, the number of steps, and the number of layers. The fast suite pays none
 of that, because it checks the rounding and one tiny GEMM. The heavy graph
 checks move to the merge gate.
 
-## Part 2. The numerics integration test
+## The numerics integration test
 
-_Absorbed from the former `numerics-integration.md`. Its section numbers are
-unchanged, so a reference to a section of that document resolves to the same
-number here._
 
 This document defines an integration test for numeric agreement across three
 targets. The three targets are the CPU backend, the emulated CUDA build, and a
@@ -822,11 +831,11 @@ holds
 one section per precision. The optional `--trace` option of the harness is not
 implemented.
 
-### 1. The reduction, stated first
+### The reduction, stated first
 
 Path A does not compare floating-point results across targets. It compares the
-results that two arithmetic implementations can agree on. State them before the
-design.
+results that two arithmetic implementations can agree on. State them before
+the design.
 
 1. Every leg compares the fixture byte for byte. There is one comparison mode,
    and a difference is a failure.
@@ -846,12 +855,13 @@ design.
    again. The device kernels use atomic scatter-add operations, so a byte order
    is not a contract, but a discrete result is.
 
-The status table in [post-training.md](post-training.md) marks the SFT renderer,
-the SFT packer, the SFT loop, the `rl_step` subcommand, and the RL fixture as
+The status table in [post-training.md](post-training.md) marks the SFT
+renderer, the SFT packer, the SFT loop, the `rl_step` subcommand, and the RL
+fixture as
 **Done**. This trace gives kernel-level coverage of the discrete results only.
 The SFT arithmetic evidence is `//tests:sft_step_parity_test`, not this test.
 
-### 2. What the recon established
+### What the recon established
 
 Five facts shape the design.
 
@@ -874,10 +884,10 @@ Five facts shape the design.
 
 One more fact fixes the architecture. Bazel selects the backend at link time
 (see `src/BUILD.bazel`). The CPU backend and the CUDA backend define the same
-`nanochat::kernels::*` symbols. One process cannot hold both. Each leg compares
-its own section of one committed fixture.
+`nanochat::kernels::*` symbols. One process cannot hold both. Each leg
+compares its own section of one committed fixture.
 
-### 3. The contract
+### The contract
 
 The contract has four clauses.
 
@@ -889,9 +899,9 @@ The contract has four clauses.
 
 Clause 3 uses parity entry `E1`. parity.md records greedy
 generation as bit-identical. Clause 3 holds only for a peaked model head.
-Section 6.3 defines the tie rule.
+[greedy tie rule](#greedy-tie-rule) defines the tie rule.
 
-### 4. Record classes and where the bounds live
+### Record classes and where the bounds live
 
 The fixture has one class of record, and two kinds of value that are not
 records.
@@ -899,7 +909,7 @@ records.
 | Value | Where it lives | Comparison |
 |---|---|---|
 | Configuration, inputs, token ids, masks, greedy identifiers, argmax, valid-target counts | The fixture | Byte for byte, on every backend and every precision |
-| Logit margins | The run, printed | The tie rule of section 6.3. The fp32 leg fails below `1e-5` |
+| Logit margins | The run, printed | The tie rule of [greedy tie rule](#greedy-tie-rule). The fp32 leg fails below `1e-5` |
 | Loss, gradient norm, parameter L2, bits per byte, reward, advantage | The parity fixtures | One bound per test, below |
 
 | Artifact | Test | Bound |
@@ -909,12 +919,12 @@ records.
 | Evaluation bits per byte and per-batch loss | `//tests:score_parity_test` | testing.md |
 | SFT loss, gradient norm, parameter L2, learning rate, momentum | `//tests:sft_step_parity_test` | testing.md |
 | RL reward, advantage, loss, gradient norm | `//tests:rl_parity_test` | Exact against `tests/data/rl_parity.bin` |
-| The fp8 floating-point bounds | The fp8 parity tests | [emulation-engine.md](emulation-engine.md#64-the-numeric-trace) |
+| The fp8 floating-point bounds | The fp8 parity tests | [emulation-engine.md](emulation-engine.md#the-numeric-trace) |
 
 This gate applies no numeric tolerance. It has no per-group table, no skip, no
 warning path, and no host pin. A record mismatch is a failure.
 
-### 5. Test architecture: fixture replay
+### Test architecture: fixture replay
 
 The test follows the existing `oracle_test` pattern. One source file builds as
 two Bazel targets. One committed fixture is the reference.
@@ -933,11 +943,11 @@ two Bazel targets. One committed fixture is the reference.
 - The **comparison runs in process**, by record name.
 
 The fixture is portable by construction. Every record is an integer or a fixed
-constant, so the same bytes come out of any host. A re-emission that differs is
-a real change, not a host difference. The generator checks this: a re-emission
-on this host reproduced the committed sha256 byte for byte.
+constant, so the same bytes come out of any host. A re-emission that differs
+is a real change, not a host difference. The generator checks this: a
+re-emission on this host reproduced the committed sha256 byte for byte.
 
-#### 5.1 Fixture format
+#### Fixture format
 
 The fixture reuses the little-endian record layout of `src/container.h` under
 its own magic `NANONUM1`. The container is `[8-byte magic][u32 version][u32
@@ -959,38 +969,39 @@ sections in the order `fp32`, `bf16`, `fp8`, and each section carries the same
 | SFT | `sft/valid_targets`, `sft/zero_weights` |
 | RL | `rl/prompt/<r>`, `rl/ids/<r>`, `rl/valid_targets` |
 
-The trace pins the host thread count to one. The CPU reference reductions depend
-on the thread count, and a pinned count keeps a re-emission stable.
+The trace pins the host thread count to one. The CPU reference reductions
+depend on the thread count, and a pinned count keeps a re-emission stable.
 
 The schema check runs before any value is compared. It requires all three
-sections to exist, requires the three suffix lists to be identical, and requires
-the dtype and the shape of every record to match the run.
+sections to exist, requires the three suffix lists to be identical, and
+requires the dtype and the shape of every record to match the run.
 
-#### 5.2 Re-emission
+#### Re-emission
 
-One command builds the emitter under each precision and writes the single file.
+One command builds the emitter under each precision and writes the single
+file.
 
 ```bash
 python3 tools/dump_fixtures.py numerics
 ```
 
-The generator runs the emitter through `tools/nanochat run t0-cpu --`, prefixes
-each record name with its section, and writes the container. `--check`
-regenerates into a temporary directory and compares the bytes with the committed
-file. The manifest records the size, the SHA-256, the FNV-1a digest, the record
-count, the record names, and the producer facts.
+The generator runs the emitter through `tools/nanochat run t0-cpu --`,
+prefixes each record name with its section, and writes the container.
+`--check` regenerates into a temporary directory and compares the bytes with
+the committed file. The manifest records the size, the SHA-256, the FNV-1a
+digest, the record count, the record names, and the producer facts.
 
-A change to the graph, the configuration, the seed, or the tokenizer changes the
-fixture. Re-emit it in the same change, and update the manifest and
+A change to the graph, the configuration, the seed, or the tokenizer changes
+the fixture. Re-emit it in the same change, and update the manifest and
 `tolerances.json` with it. A change that moves only the floating-point results
 does not touch this fixture.
 
-### 6. Trace contents and model configuration
+### Trace contents and model configuration
 
-#### 6.1 Trace contents
+#### Trace contents
 
-The trace drives five optimizer steps, then records the discrete results of the
-four phases.
+The trace drives five optimizer steps, then records the discrete results of
+the four phases.
 
 - The header holds the magic string, the seed, and the step count.
 - The configuration holds the `Config` values and the parameter count.
@@ -1000,7 +1011,7 @@ four phases.
 - The SFT section holds the valid-target count and the zero-weight count.
 - The RL section holds four rollouts and the valid-target count.
 
-#### 6.2 Reference configuration
+#### Reference configuration
 
 The device leg needs a CUDA GPU at `sm_75` or newer, so it runs on the Kaggle
 T4 or the H100 node. The sandbox caps memory at 5 GiB high and 6 GiB max.
@@ -1024,13 +1035,14 @@ steps = 5
 the test leaves the field at the default 32768, the classifier stays wide and
 the logits use about 268 MB.
 
-Use `fp32` only. Keep the shapes small. The test measures agreement, not speed.
+Use `fp32` only. Keep the shapes small. The test measures agreement, not
+speed.
 
-#### 6.3 Greedy tie rule
+#### Greedy tie rule
 
 A random 10-layer model can produce near-ties at the argmax. One unit of
-roundoff can flip the result. The test records the logit margin and requires the
-margin to exceed a threshold.
+roundoff can flip the result. The test records the logit margin and requires
+the margin to exceed a threshold.
 
 The implementation measures the margin at the position that predicts each
 sampled token. It reads the logits from the training graph over the whole row,
@@ -1045,11 +1057,11 @@ measured minima of the committed fixture are:
 
 The fp32 head is peaked, so the rule passes. A bf16 or fp8 build rounds the
 logits to 7 mantissa bits, so the top two logits can be exactly equal and the
-margin is exactly zero. The test prints the margin for those builds and does not
-fail on it. The discrete records still compare byte for byte, and the committed
-sections are stable.
+margin is exactly zero. The test prints the margin for those builds and does
+not fail on it. The discrete records still compare byte for byte, and the
+committed sections are stable.
 
-#### 6.4 Trace inputs
+#### Trace inputs
 
 Every input comes from the seed 42 and the committed tokenizer, so the fixture
 needs no data file. The trace records no batch and no weight vector.
@@ -1074,28 +1086,28 @@ needs no data file. The trace records no batch and no weight vector.
   and 0 elsewhere. The scale is `1 / (num_passes * examples_per_rank)`, so the
   normalizer is `num_valid * num_passes * examples_per_rank`.
 
-### 8. Commands and wall-clock budget
+### Commands and wall-clock budget
 
 ```bash
 tools/nanochat test //tests:numerics_trace_test
 tools/nanochat test --profile t4 --suite correctness
 ```
 
-A 10-layer CPU run with `double` GEMM over five steps is the slow part. It takes
-about 60 seconds under the `t0-cpu` profile. The GPU leg takes about 10 seconds,
-including the repeat run of clause 2.
+A 10-layer CPU run with `double` GEMM over five steps is the slow part. It
+takes about 60 seconds under the `t0-cpu` profile. The GPU leg takes about 10
+seconds, including the repeat run of clause 2.
 
 The CPU target carries the `manual` tag, so it stays out of the default test
 loop. `tools/nanochat test --suite correctness` runs it, and
 `tools/nanochat test //tests:numerics_trace_test` runs it alone. Keep the
 per-merge GPU budget in [AGENTS.md](../AGENTS.md) section 5.5.
 
-### 9. Risks
+### Risks
 
 - The discrete results are derived from floats, so a change that flips one
   argmax changes the fixture. That is a real change and a re-emission, not a
   host difference.
-- A low-precision build can tie at the argmax. Section 6.3 records the measured
+- A low-precision build can tie at the argmax. [greedy tie rule](#greedy-tie-rule) records the measured
   margins. If a tie becomes unstable, the fixture is not usable for that
   section.
 - A cuBLAS version change can change the device floating-point results. The
@@ -1108,11 +1120,11 @@ per-merge GPU budget in [AGENTS.md](../AGENTS.md) section 5.5.
 - The GPU's memory and the 5 GiB sandbox cap bound the sequence length and the
   vocabulary. Keep `seq_len` at or below 256.
 
-### 10. Open questions
+### Open questions
 
 1. Does clause 3 hold on a CUDA GPU for a 10-layer model? Resolved by Phase 3:
    the identifiers agree on all three targets.
-2. Does the operator accept the reduction in section 1? If the operator needs
+2. Does the operator accept the reduction in [the reduction, stated first](#the-reduction-stated-first)? If the operator needs
    bit equality on the device leg, choose Path B.
 3. Should the comparison run in continuous integration, or only at merge? The
    GPU tier suggests merge only, and section 5.5 settles it. The `manual` tag

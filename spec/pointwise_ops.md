@@ -1,8 +1,8 @@
 # Pointwise op codes
 
 `PointwiseOp` is one closed C++ enum, one entry point pair, and one declared
-accuracy bound per code. The codes are the legs of the composition tier that the
-primitive set cannot express otherwise: without them `RmsNorm`, `QkPrep`,
+accuracy bound per code. The codes are the legs of the composition tier that
+the primitive set cannot express otherwise: without them `RmsNorm`, `QkPrep`,
 `Classifier`, and `ValueGate` cannot be written over primitives, and with them
 they can (`docs/kernels.md`, and this document).
 
@@ -23,18 +23,19 @@ Related material:
 - [../docs/kernels.md](../docs/kernels.md) — the tier the family sits in. This
   file does not restate the inventory.
 
-## 1. Why the enum stays closed
+## Why the enum stays closed
 
 One build links the runtime and every backend into one binary, so an op code
-cannot skew between the caller and the implementation: the caller's constant and
-the backend's `switch` label are the same enumerator. A device that misses a code
-fails to **compile**, which is the cheapest safety net available and the only one
-that costs no run time.
+cannot skew between the caller and the implementation: the caller's constant
+and the backend's `switch` label are the same enumerator. A device that misses
+a code fails to **compile**, which is the cheapest safety net available and
+the only one that costs no run time.
 
 A stable numeric table would be needed only if a program carrying an op code
 could arrive from a different build than the runtime — a serialized kernel
 descriptor, an executable format, a plugin boundary. That belongs to the
-executable container, which is out of scope (`docs/model-bringup.md`). The enum's underlying values (0 to 11 in declaration order) are therefore
+executable container, which is out of scope (`docs/model-bringup.md`). The
+enum's underlying values (0 to 11 in declaration order) are therefore
 **not** a contract: no file, fixture, or `caps.json` records one, and a reader
 must never compare a stored integer against a code. What is a contract is the
 name and the meaning.
@@ -42,7 +43,7 @@ name and the meaning.
 The same code drives forward and backward, so the two cannot drift apart
 (`docs/model.md` § No autograd engine).
 
-## 2. The parameter block
+## The parameter block
 
 `PointwiseForward` and `PointwiseBackward` take a `PointwiseParams` block
 instead of the scalar argument list they take today. The block is:
@@ -62,8 +63,8 @@ instead of the scalar argument list they take today. The block is:
 The block exists because the argument list had already grown one scalar beyond
 its meaning: `kSoftcap` reads its cap from `alpha`, so `alpha` carries three
 different jobs across five codes, and the row broadcast needs a width that has
-no place in a scalar list. A struct with one documented field per meaning is the
-only shape that survives the next four codes.
+no place in a scalar list. A struct with one documented field per meaning is
+the only shape that survives the next four codes.
 
 Rules that apply to every code:
 
@@ -77,12 +78,12 @@ Rules that apply to every code:
   in the backward, which means "this operand's gradient is not wanted".
 - **The backward reads `a` and `b` only.** It never reads `out`, because a
   composition's declared saved slot for a pointwise leg is its input `a`
-  ([block_kinds.md](block_kinds.md) §3). A backend that wants to reconstruct
+  ([block_kinds.md](block_kinds.md) [the codes](#the-codes)). A backend that wants to reconstruct
   from `out` may, but the declaration stays `a`, so a fused override and a
   composition can share one workspace. A code that is linear in `a` reads only
   `dy`, which is what `kScale` and `kRotatePair` do.
 
-## 3. The codes
+## The codes
 
 The list is closed. Three codes arrived with the seam-3 contract extension.
 
@@ -99,15 +100,16 @@ The list is closed. Three codes arrived with the seam-3 contract extension.
 | `kRowScale` | `out[i] = a[i / row_width] * b[i]` | `da[r] = sum_c dy[r,c] * b[r,c]`, `db[i] = dy[i] * a[i / row_width]` | `row_width` |
 | `kAffine` | `out[i] = alpha * (a[i] - beta)` | `da = alpha * dy` | `alpha`, `beta` |
 | `kSigmoid` | `out[i] = sigmoid(a[i])` | `da = dy * s * (1 - s)`, with `s = sigmoid(a)` | none |
-| `kRotatePair` | The half-split pair rotation, §3.2 | The transposed rotation of `dy`, §3.2 | `alpha`, `row_width`, `cos_table`, `sin_table`, `heads`, `seq`. It reads no element operand `b` |
+| `kRotatePair` | The half-split pair rotation, [`kRotatePair`: the half-split pair rotation](#krotatepair-the-half-split-pair-rotation) | The transposed rotation of `dy`, [`kRotatePair`: the half-split pair rotation](#krotatepair-the-half-split-pair-rotation) | `alpha`, `row_width`, `cos_table`, `sin_table`, `heads`, `seq`. It reads no element operand `b` |
 
-`kGateMul` reads no scalar on purpose. The ResFormer value gate multiplies by a
-gate factor `m` (`gate = m * sigmoid(dot)`, [block_kinds.md](block_kinds.md) §2),
-and that factor is applied by a following `kScale` with `alpha = m` rather than
-by giving `kGateMul` a third meaning for `alpha`. A code that quietly reads a
-field for one call site is how an enum loses its meaning.
+`kGateMul` reads no scalar on purpose. The ResFormer value gate multiplies by
+a gate factor `m` (`gate = m * sigmoid(dot)`, [block_kinds.md](block_kinds.md)
+[the parameter block](#the-parameter-block)), and that factor is applied by a
+following `kScale` with `alpha = m` rather than by giving `kGateMul` a third
+meaning for `alpha`. A code that quietly reads a field for one call site is
+how an enum loses its meaning.
 
-### 3.1 `kRowScale`: the row width, and why a code and not an entry point
+### `kRowScale`: the row width, and why a code and not an entry point
 
 **What `row_width` means.** `row_width` is the number of elements in one row of
 the dense operand, so for the flat element index `i`:
@@ -118,10 +120,10 @@ the dense operand, so for the flat element index `i`:
   order, and `b` and `out` hold `count` values.
 
 `count % row_width != 0`, a `row_width` of 0 on a `kRowScale` call, or a
-`row_width` greater than `count` is a **declared error**: the call rejects with
-a message naming the count and the width. It is not rounded, clamped, or guessed,
-because a wrong width silently reads the wrong row and every number downstream
-still looks plausible.
+`row_width` greater than `count` is a **declared error**: the call rejects
+with a message naming the count and the width. It is not rounded, clamped, or
+guessed, because a wrong width silently reads the wrong row and every number
+downstream still looks plausible.
 
 The code computes `out[r, c] = a[r] * b[r, c]` with no materialized
 `rows x width` operand. Two call sites depend on it in this release:
@@ -158,7 +160,7 @@ The code computes `out[r, c] = a[r] * b[r, c]` with no materialized
   reuses the primitive the tier already gained, and it is a third piece of
   evidence for the descriptor question in D-006.
 
-### 3.2 `kRotatePair`: the half-split pair rotation
+### `kRotatePair`: the half-split pair rotation
 
 The code applies the rotary rotation (`RoPE`) to one tensor of head rows, and
 its backward applies the transposed rotation. Its operand and its iteration
@@ -166,22 +168,22 @@ space differ from the flat codes in one way each, and both are stated here.
 
 **The layout.** `a`, `out` and `dy` hold head rows of `row_width` elements, in
 the order `[batch, seq, heads, row_width]`. `row_width` is even, and `h` is
-`row_width / 2`. Rows are grouped `heads` at a time, and the group index repeats
-every `seq` rows: for head row `r`, the table position is
-`t = (r / heads) % seq`.
+`row_width / 2`. Rows are grouped `heads` at a time, and the group index
+repeats every `seq` rows: for head row `r`, the table position is `t = (r /
+heads) % seq`.
 
 **The tables.** `cos_table` and `sin_table` are each `[seq, h]`, one row per
 position, so the entry of a pair is `cos_table[t * h + d]` and
 `sin_table[t * h + d]` for `d` in `[0, h)`. This is the layout of the model's
 own tables, so a caller passes them through and copies nothing. Both are
-`float` on every device: a rotary table is a constant of the graph, in the same
-family as `rstd` and the master weights, so a bf16 build does not narrow it and
-the code does not read them through `b`.
+`float` on every device: a rotary table is a constant of the graph, in the
+same family as `rstd` and the master weights, so a bf16 build does not narrow
+it and the code does not read them through `b`.
 
 **The iteration space.** The family's flat codes run one thread per element.
 This code runs **one thread per pair**: the pair `(base + d, base + h + d)` of
-row `r = j / h`, column `d = j % h`, with `base = r * row_width`. A pair is one
-thread's whole job, and that is what keeps `out` allowed to alias `a`: an
+row `r = j / h`, column `d = j % h`, with `base = r * row_width`. A pair is
+one thread's whole job, and that is what keeps `out` allowed to alias `a`: an
 element-flat grid would let one thread overwrite the pair half that another
 thread is still reading.
 
@@ -198,11 +200,11 @@ with a gradient. The rotation is linear, so the backward reads `dy` and never
 
 The code exists because no combination of the flat codes and the row broadcast
 expresses it. A pair rotation reads two elements `h` apart, and its multiplier
-varies with the table position and not with the row, so neither `out[i] = f(a[i])`
-nor `out[i] = a[i / row_width] * b[i]` can state it. The only other expression
-was a host loop, which cost a blocking copy of the whole activation in each
-direction (`docs/kernels.md`, which asks for the missing
-primitive instead).
+varies with the table position and not with the row, so neither `out[i] =
+f(a[i])` nor `out[i] = a[i / row_width] * b[i]` can state it. The only other
+expression was a host loop, which cost a blocking copy of the whole activation
+in each direction (`docs/kernels.md`, which asks for the missing primitive
+instead).
 
 **Degenerate and rejected calls.** `row_width < 2`, an odd `row_width`, a
 `row_width` larger than `count`, a `count` that is not a multiple of
@@ -213,10 +215,10 @@ The call rejects with a message naming the values and writes nothing, as
 `kRowScale` does. A wrong `heads` or `seq` reads the wrong table position for
 every row and every number downstream still looks plausible.
 
-## 4. The accuracy bounds
-Every code carries **one declared absolute bound per element**, asserted over a
-stated operand envelope. This is the absolute-per-code form, taken as the working
-answer to `docs/model-bringup.md` open question 2 (record D-007).
+## The accuracy bounds
+Every code carries **one declared absolute bound per element**, asserted over
+a stated operand envelope. This is the absolute-per-code form, taken as the
+working answer to `docs/model-bringup.md` open question 2 (record D-007).
 
 | Code | Declared bound (absolute, per element) | Operand envelope the bound is asserted over |
 |---|---|---|
@@ -235,11 +237,12 @@ answer to `docs/model-bringup.md` open question 2 (record D-007).
 
 Each bound is roughly two units in the last place at the envelope's largest
 magnitude, which is what one correctly rounded arithmetic step costs plus the
-allowance for a device that contracts a multiply and an add, or that computes a
-transcendental in an approximation rather than in a library call. The envelope is
-part of the declaration: an absolute bound with no envelope is meaningless,
-because the smallest difference a float can represent scales with the magnitude,
-and a bound tight enough to be useful at `1e-3` is impossible at `1e3`.
+allowance for a device that contracts a multiply and an add, or that computes
+a transcendental in an approximation rather than in a library call. The
+envelope is part of the declaration: an absolute bound with no envelope is
+meaningless, because the smallest difference a float can represent scales with
+the magnitude, and a bound tight enough to be useful at `1e-3` is impossible
+at `1e3`.
 
 Outside the envelope a caller owns the bound, and the rule is `2 ulp` of its
 output magnitude. Two of the envelopes are load bearing and worth stating
@@ -258,7 +261,7 @@ explicitly:
   the norm keeps the operand off zero, so the reciprocal square root never sees
   an infinite result.
 
-### 4.1 How a gate asserts a bound
+### How a gate asserts a bound
 
 A test for a code asserts the bound, never bit equality:
 
@@ -271,14 +274,14 @@ and the tier's shapes:
 ```
 
 Bit equality is the wrong gate for a transcendental: a device `expf` and a CPU
-`std::exp` are both correct and disagree in the last place. It is the right gate
-for the codes that contain no transcendental (`kScale`, `kScaleAdd`,
-`kReluSquare`, `kRowScale`, `kAffine` and `kRotatePair` contain only multiplies
-and adds), and the table above
-is loose enough to admit both a contracted and an uncontracted implementation of
-them, which is deliberate: the gate is a numeric contract, not a build flag.
+`std::exp` are both correct and disagree in the last place. It is the right
+gate for the codes that contain no transcendental (`kScale`, `kScaleAdd`,
+`kReluSquare`, `kRowScale`, `kAffine` and `kRotatePair` contain only
+multiplies and adds), and the table above is loose enough to admit both a
+contracted and an uncontracted implementation of them, which is deliberate:
+the gate is a numeric contract, not a build flag.
 
-### 4.2 Why absolute per code, and not units in the last place
+### Why absolute per code, and not units in the last place
 
 The evidence is a loss-curve comparison at the tolerance the tree already
 commits: `kLossRtol = 1e-5`, `kParamL2Rtol = 1e-4`, `kMarginAtol = 1e-5` in
@@ -310,12 +313,12 @@ one. An envelope is a claim about the graph, and a claim about the graph is
 checkable: the trace asserts every operand stays inside it, and a violation
 fails with the record name rather than quietly widening the bound.
 
-### 4.3 Moving a bound
+### Moving a bound
 
 A tightening is free and still rises the seam version, because a reader can
 detect it: the tighter bound is what will fail a device that used to pass. A
 loosening rises the version **and** needs the contract-owner review of
 `docs/model-bringup.md`, because a loosened numeric obligation is
 how a gate turns into decoration. Both movements are recorded in
-[versions.md](versions.md), and a bound change never renames a code: the code's
-meaning is unchanged, only its numeric promise moved.
+[versions.md](versions.md), and a bound change never renames a code: the
+code's meaning is unchanged, only its numeric promise moved.

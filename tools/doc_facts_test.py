@@ -30,11 +30,17 @@ from pathlib import Path
 #: The script under test, relative to the repository root.
 TOOL = "tools/doc_facts.py"
 
-#: The files ``--check`` reads, relative to the same root.
+#: The directories whose documents the rules read in full.
+CHECKED_DIRS = ("docs", "spec")
+
+#: The single files the check reads, relative to the same root.
 CHECKED_FILES = (
-    "docs/build.md",
     ".bazelrc",
     "src/commands.cc",
+    "README.md",
+    "AGENTS.md",
+    "CONTRIBUTING.md",
+    "tools/doc_baseline.txt",
 )
 
 #: The log heading, before which a calendar date is a failure.
@@ -72,7 +78,8 @@ class DocFactsTest(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.root = _runfiles_root()
 
-    def run_tool(self, root: Path, *arguments: str) -> subprocess.CompletedProcess:
+    def run_tool(self, root: Path,
+                 *arguments: str) -> subprocess.CompletedProcess:
         command = [sys.executable, str(self.root / TOOL), *arguments,
                    "--root", str(root)]
         return subprocess.run(command, cwd=str(root), capture_output=True,
@@ -80,9 +87,13 @@ class DocFactsTest(unittest.TestCase):
                               stdin=subprocess.DEVNULL, check=False)
 
     def copy_tree(self, target: Path) -> Path:
-        """A working tree that holds the three files the check reads."""
-        names = list(CHECKED_FILES) + _linked(self.root, self.root / "docs/build.md")
-        for name in names:
+        """A working tree that holds every file the check reads."""
+        for directory in CHECKED_DIRS:
+            for source in sorted((self.root / directory).glob("*.md")):
+                destination = target / directory / source.name
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(source, destination)
+        for name in CHECKED_FILES:
             destination = target / name
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(_find(self.root, name), destination)
@@ -166,7 +177,8 @@ class DocFactsTest(unittest.TestCase):
     def test_changed_subcommand_summary_fails(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:
             root = self.copy_tree(Path(scratch))
-            self.mutate(root, "| `train` | one training run over packed parquet rows |",
+            self.mutate(
+                root, "| `train` | one training run over packed parquet rows |",
                         "| `train` | one training run |")
             self.check_fails(root, "subcommand `train` reads")
 
@@ -262,7 +274,7 @@ class DocFactsTest(unittest.TestCase):
     def test_broken_document_anchor_fails(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:
             root = self.copy_tree(Path(scratch))
-            self.mutate(root, "(python.md#32-kaggle-delivery)",
+            self.mutate(root, "(python.md#kaggle-delivery)",
                         "(python.md#no-such-heading)")
             self.check_fails(root, "no heading for #no-such-heading")
 
@@ -304,6 +316,77 @@ class DocFactsTest(unittest.TestCase):
                 self.assertIn(f"| `--config={name}` |", table,
                               f"the write dropped the row of {name}")
 
+    # -- the structure rules ------------------------------------------------
+
+    def test_numbered_heading_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            root = self.copy_tree(Path(scratch))
+            self.mutate(root, "## Layers and the one seam",
+                        "## 1. Layers and the one seam")
+            self.check_fails(root, "carries a number; name the subject instead")
+
+    def test_section_reference_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            root = self.copy_tree(Path(scratch))
+            self.mutate(root, PROSE_ANCHOR,
+                        "See section 6 of testing.md.\n\n" + PROSE_ANCHOR)
+            self.check_fails(root, "names a section by number")
+
+    def test_numeric_anchor_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            root = self.copy_tree(Path(scratch))
+            self.mutate(root, PROSE_ANCHOR,
+                        "The seam is "
+                        "[here](build.md#1-layers-and-the-one-seam).\n\n"
+                        + PROSE_ANCHOR)
+            self.check_fails(root, "uses a numeric anchor")
+    def test_a_label_defined_here_passes(self) -> None:
+        """A document may use a label that its own table defines."""
+        with tempfile.TemporaryDirectory() as scratch:
+            root = self.copy_tree(Path(scratch))
+            self.mutate(root, PROSE_ANCHOR,
+                        "| ID | Rule |\n|---|---|\n| D9 | A local rule. |\n\n"
+                        "D9 decides it.\n\n" + PROSE_ANCHOR)
+            result = self.run_tool(root, "--check")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_a_label_defined_elsewhere_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            root = self.copy_tree(Path(scratch))
+            self.mutate(root, PROSE_ANCHOR,
+                        "Decision D9 settles it.\n\n" + PROSE_ANCHOR)
+            self.check_fails(root, "is a decision or difference label")
+
+    # -- the baseline -------------------------------------------------------
+
+    def test_a_new_violation_fails_check_baseline(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            root = self.copy_tree(Path(scratch))
+            self.mutate(root, PROSE_ANCHOR,
+                        "See section 4 of kernels.md.\n\n" + PROSE_ANCHOR)
+            result = self.run_tool(root, "--check-baseline")
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("this row is new", result.stdout)
+
+    def test_a_fixed_violation_needs_a_baseline_write(self) -> None:
+        """A baseline row that no longer fails is stale, not passing."""
+        with tempfile.TemporaryDirectory() as scratch:
+            root = self.copy_tree(Path(scratch))
+            baseline = root / "tools/doc_baseline.txt"
+            rows = baseline.read_text(encoding="utf-8").splitlines()
+            stale = "docs/build.md|label|none|0"
+            baseline.write_text("\n".join(rows + [stale]), encoding="utf-8")
+            self.check_fails(root, "no longer a violation")
+
+    def test_check_all_needs_no_baseline(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            root = self.copy_tree(Path(scratch))
+            (root / "tools/doc_baseline.txt").unlink()
+            result = self.run_tool(root, "--check-all")
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertTrue(result.stdout.strip(), "the mode reports violations")
+            self.assertNotIn("baseline", result.stdout)
+
     def test_write_touches_no_prose(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:
             root = self.copy_tree(Path(scratch))
@@ -316,16 +399,6 @@ class DocFactsTest(unittest.TestCase):
             result = self.run_tool(root, "--write")
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn(marker, doc.read_text(encoding="utf-8"))
-
-
-def _linked(root: Path, doc: Path) -> list[str]:
-    """Every local document the build document links to, as a relative path."""
-    names = []
-    for match in re.finditer(r"\[[^\]]*\]\(([^)\s]+)\)", doc.read_text()):
-        target = match.group(1).split("#", 1)[0]
-        if target and not target.startswith(("http://", "https://")):
-            names.append(str((doc.parent / target).relative_to(root)))
-    return names
 
 
 def _find(root: Path, name: str) -> Path:

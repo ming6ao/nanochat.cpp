@@ -7,14 +7,14 @@ book per host.
 The limits a process runs under are [sandbox.md](sandbox.md)'s subject. The
 device a job runs on is [gpu-scheduling.md](gpu-scheduling.md)'s.
 
-## 1. Goals
+## Goals
 
 - Keep one source tree for every host.
 - Keep the compute code free of host concerns.
 - Let each host choose its compiler, its sandbox, and its devices.
 - Fail loudly when a binary runs outside the entry point.
 
-## 2. Host differences
+## Host differences
 
 | Concern | Workstation | Kaggle Notebook | Mechanism |
 |---|---|---|---|
@@ -25,14 +25,15 @@ device a job runs on is [gpu-scheduling.md](gpu-scheduling.md)'s.
 | GPU count | one | two | `NANOCHAT_GPU_DEVICES` |
 | Build jobs | four | two | `.bazelrc.local` |
 
-## 3. Toolchain
+## Toolchain
 
-### 3.1 The current defect
+### The current defect
 
-The tracked `.bazelrc` pins `CC` to `/usr/bin/gcc-12`. That path is correct for
-the WSL2 host. It is wrong for every other host, and it stops the build there.
+The tracked `.bazelrc` pins `CC` to `/usr/bin/gcc-12`. That path is correct
+for the WSL2 host. It is wrong for every other host, and it stops the build
+there.
 
-### 3.2 Decision: keep gcc, do not switch to clang
+### Decision: keep gcc, do not switch to clang
 
 Do not switch the host compiler to clang. The reasons follow.
 
@@ -48,7 +49,7 @@ measurement shows a clear benefit.
 Clang can compile CUDA source directly, without `nvcc`. That path needs a
 different `rules_cuda` toolchain. It is a separate project with its own risk.
 
-### 3.3 Fix
+### Fix
 
 - Remove `CC` and `CXX` from the tracked `.bazelrc`.
 - Add `try-import %workspace%/.bazelrc.local` at the end of `.bazelrc`.
@@ -56,7 +57,7 @@ different `rules_cuda` toolchain. It is a separate project with its own risk.
 - Let each host write its own `.bazelrc.local`.
 - Set `CUDA_HOME` in the host file when autodetection fails.
 
-### 3.4 Named configs
+### Named configs
 
 | Config | Arch | Precision | Backend |
 |---|---|---|---|
@@ -65,30 +66,32 @@ different `rules_cuda` toolchain. It is a separate project with its own risk.
 | `hopper` | sm_90 | bf16 | cuda |
 
 A Turing build passes `--config=cuda --@rules_cuda//cuda:archs=sm_75`, because
-Turing has no bf16 and the T4 runs fp32 ([precision.md](precision.md)). The tree
-keeps no named Turing config: the build helper emits the flags.
+Turing has no bf16 and the T4 runs fp32 ([precision.md](precision.md)). The
+tree keeps no named Turing config: the build helper emits the flags.
 
 The `hopper` config selects the bf16 CUDA build for a Hopper GPU, `sm_90`. It
 is the hand-run form of the same build the chain's H100 leg runs. A simulated
 build adds the engine: `--config=hopper --config=sim` answers from the device
-profile table instead of the GPU ([build.md](build.md#backends-precision-and-devices)).
-It is a hand-run shorthand only: `_build._build_command` still emits its explicit flag triple,
-`--config=cuda --define=precision=<p> --@rules_cuda//cuda:archs=<a>`, and never
-a named config, so the H100 leg and a hand run are the same build.
+profile table instead of the GPU
+([build.md](build.md#backends-precision-and-devices)). It is a hand-run
+shorthand only: `_build._build_command` still emits its explicit flag triple,
+`--config=cuda --define=precision=<p> --@rules_cuda//cuda:archs=<a>`, and
+never a named config, so the H100 leg and a hand run are the same build.
 
 The Kaggle host file sets the arch to sm_75 and the resource budget. It does
 not set the backend. The backend stays per-command, so the CPU test loop keeps
 the CPU backend and fp32.
 
-## 4. The sandbox on a host without cgroups
+## The sandbox on a host without cgroups
 
 A host without cgroup v2, such as a Kaggle Notebook, sets
-`NANOCHAT_SANDBOX_BACKEND=none`. The entry point then runs the command directly
-and keeps the guard. The selection, the behaviour of `none`, the verifier, and the
-forwarding of the choice to a test action are in [sandbox.md](sandbox.md). The
-GPU is [gpu-scheduling.md](gpu-scheduling.md)'s subject.
+`NANOCHAT_SANDBOX_BACKEND=none`. The entry point then runs the command
+directly and keeps the guard. The selection, the behaviour of `none`, the
+verifier, and the forwarding of the choice to a test action are in
+[sandbox.md](sandbox.md). The GPU is [gpu-scheduling.md](gpu-scheduling.md)'s
+subject.
 
-## 5. Build resources
+## Build resources
 
 The tracked `.bazelrc` sizes the Bazel server for the 12 vCPU workstation. A
 host with fewer cores must lower `--jobs` and `--local_resources`.
@@ -101,15 +104,16 @@ host with fewer cores must lower `--jobs` and `--local_resources`.
 
 Put the host values in `.bazelrc.local`.
 
-## 6. Kaggle
+## Kaggle
 
-Design and procedure for `nanochat.cpp` and `pi` on a Kaggle Notebook. Sections
-1 to 7 define the toolchain, the optional sandbox, and the device selection.
+Design and procedure for `nanochat.cpp` and `pi` on a Kaggle Notebook.
+Sections 1 to 7 define the toolchain, the optional sandbox, and the device
+selection.
 
 `tools/kaggle/bootstrap.sh` prepares the host and
 `tools/kaggle/github-setup.sh` prepares the clone.
 
-### 6.1 Host description
+### Host description
 
 | Property | Value |
 |---|---|
@@ -126,7 +130,7 @@ Design and procedure for `nanochat.cpp` and `pi` on a Kaggle Notebook. Sections
 The notebook uses one container. The container has no systemd and no cgroup v2
 user manager. The resource sandbox in sandbox.md cannot run here.
 
-### 6.2 Sandbox decision
+### Sandbox decision
 
 Do not use the sandbox on Kaggle. Set `NANOCHAT_SANDBOX_BACKEND=none`. The
 container is the resource boundary, and the notebook quota is the ceiling.
@@ -138,11 +142,11 @@ Do not set `NANOCHAT_SANDBOX` by hand. The entry point handles the
 configuration. The sentinel is only for a manual one-off run.
 
 An agent session is also off on this host, because the session is a systemd
-slice. `tools/nanochat session start` refuses with a message, and a build skips
-the session routing instead of failing the read-back. The container quota is
-the build's only ceiling.
+slice. `tools/nanochat session start` refuses with a message, and a build
+skips the session routing instead of failing the read-back. The container
+quota is the build's only ceiling.
 
-### 6.3 Setup
+### Setup
 
 The bootstrap script `tools/kaggle/bootstrap.sh` prepares one session. It does
 this:
@@ -170,10 +174,10 @@ build --local_resources=memory=2048
 startup --host_jvm_args=-Xmx1024m
 ```
 
-The backend and the precision stay per-command. The CPU test loop keeps the CPU
-backend and fp32. A GPU command adds `--config=cuda`.
+The backend and the precision stay per-command. The CPU test loop keeps the
+CPU backend and fp32. A GPU command adds `--config=cuda`.
 
-#### 3.1 The setup module
+#### The setup module
 
 The notebook loader cell clones the repository and adds `python/` and
 `notebooks/` to `sys.path`. The module `notebooks/kaggle_setup.py` does the
@@ -191,7 +195,7 @@ effect on the next run, so you do not import the notebook again.
 Set the notebook to GPU T4 x2 and Internet on. The committed notebook metadata
 requests both. Confirm them in the notebook settings.
 
-### 6.4 Build and test
+### Build and test
 
 Run every command through `tools/nanochat`, as on the workstation.
 
@@ -214,7 +218,7 @@ The first session must prove the toolchain. Do this in order:
 The entry point gains a `--config NAME` option for `build` and `test`. It
 forwards the named config to Bazel.
 
-### 6.5 Data and persistence
+### Data and persistence
 
 The repository lives under `/kaggle/working/nanochat.cpp`. The directory is
 writable. It does not persist between sessions unless the notebook saves it.
@@ -225,7 +229,7 @@ writable. It does not persist between sessions unless the notebook saves it.
 - Commit the notebook to save the output. The session stops when the time
   limit expires, and the running processes stop with it.
 
-### 6.6 Running pi
+### Running pi
 
 `pi` needs Node.js 22.19 or newer. The bootstrap installs it. Then run pi in
 the repository directory.
@@ -243,9 +247,9 @@ Example print-mode call:
 pi --print "Run tools/nanochat doctor and summarize the device state."
 ```
 
-### 6.7 Clone, commit, and merge pull requests
+### Clone, commit, and merge pull requests
 
-#### 7.1 Credentials
+#### Credentials
 
 Use one fine-grained personal access token for the `nanochat.cpp` repository.
 Give the token these permissions:
@@ -260,7 +264,7 @@ secrets belong to the notebook and stay out of the repository.
 A deploy key can push a branch. A deploy key cannot call the pull-request API.
 Use the token for both push and merge.
 
-#### 7.2 Session setup
+#### Session setup
 
 A Python cell reads the secret and exports it. Child shells and `pi` then
 inherit the value.
@@ -281,7 +285,7 @@ tools/kaggle/bootstrap.sh
 tools/kaggle/github-setup.sh
 ```
 
-#### 7.3 The GitHub helper
+#### The GitHub helper
 
 `tools/kaggle/github-setup.sh` does this:
 
@@ -323,7 +327,7 @@ git -C "$dest" fetch --all --prune
 Set `NANOCHAT_REPO` to the account and the repository, for example
 `owner/nanochat.cpp`.
 
-#### 7.4 Branch, commit, push, and pull request
+#### Branch, commit, push, and pull request
 
 ```bash
 cd /kaggle/working/nanochat.cpp
@@ -334,7 +338,7 @@ git push -u origin agent/t4-kaggle
 gh pr create --fill --base main
 ```
 
-#### 7.5 Merge
+#### Merge
 
 ```bash
 gh pr merge --squash --delete-branch
@@ -342,18 +346,18 @@ gh pr merge --auto --squash     # wait for the checks
 ```
 
 GitHub does not let a user approve their own pull request. When `main`
-requires an approving review, the token cannot supply it. Use a second account,
-a machine user, or `--admin`. When only status checks gate `main`,
+requires an approving review, the token cannot supply it. Use a second
+account, a machine user, or `--admin`. When only status checks gate `main`,
 `gh pr merge --auto --squash` waits for the checks.
 
-#### 7.6 What pi may do
+#### What pi may do
 
 - The project `AGENTS.md` stops the main agent from a commit without approval.
 - A prompt can grant the approval for the session. Example: "Commit to a
   branch and open a pull request. Do not merge."
 - Keep the merge as a human step. The agent opens the pull request.
 
-#### 7.7 Session lifetime
+#### Session lifetime
 
 A Kaggle session ends at the time limit. The container and its processes stop.
 
@@ -363,14 +367,14 @@ A Kaggle session ends at the time limit. The container and its processes stop.
   repository again, or keep it in a Kaggle dataset.
 - The `pi` session directory is ephemeral. Put durable notes in the repository.
 
-#### 7.8 Security
+#### Security
 
 - Use a fine-grained token for one repository, with a short expiry.
 - Do not put the token in a remote URL. Use `gh auth setup-git`.
 - Do not print the environment. The token enters the model context.
 - Rotate the token after a shared session.
 
-### 6.8 Two T4 GPUs
+### Two T4 GPUs
 
 The model is single-device. One job uses one GPU. Two GPUs give two options.
 
@@ -381,10 +385,10 @@ gpu-scheduling.md: one job per free device subset.
 Option B: data-parallel training. One process owns each GPU. The processes
 all-reduce their gradients with the native ring, then each process steps its
 optimizer.
-The design is in [python.md](python.md) section 10. Start it only after
-the single-GPU path is fast.
+The design is in [python.md](python.md) [migration](python.md#migration).
+Start it only after the single-GPU path is fast.
 
-### 6.9 Limits and risks
+### Limits and risks
 
 | Risk | Effect | Response |
 |---|---|---|
@@ -397,7 +401,7 @@ the single-GPU path is fast.
 | `rules_cuda` autodetect | The toolkit path is not found | Set `CUDA_HOME` |
 | No CUDA toolkit | The CUDA build cannot compile | Use the emulation tier: `tools/nanochat test --profile h100` needs no toolkit |
 
-### 6.10 Definition of done
+### Definition of done
 
 1. `tools/kaggle/bootstrap.sh` prepares a fresh session.
 2. `tools/nanochat build` succeeds with the `none` sandbox.
@@ -408,31 +412,33 @@ the single-GPU path is fast.
 7. `gh pr create` opens a pull request from the session.
 8. `gh pr merge` merges the pull request on the origin.
 
-## 7. The pipeline chain
+## The pipeline chain
 
-The chain runs on three hosts, and each one contributes what its runtime fixes.
-The stages, the per-host procedure, the gates, and the host block of a run's
-report are in [post-training.md](post-training.md) Part 2, section 6. The setup
-of the Kaggle host is section 6 above, and the H100 node is section 8.
+The chain runs on three hosts, and each one contributes what its runtime
+fixes. The stages, the per-host procedure, the gates, and the host block of a
+run's report are in [post-training.md](post-training.md) [One chain on three
+hosts](post-training.md#one-chain-on-three-hosts), section 6. The setup of the
+Kaggle host is [kaggle](#kaggle) above, and the H100 node is [the H100 node
+run book](#the-h100-node-run-book).
 
-## 8. The H100 node run book
+## The H100 node run book
 
-A run book for one depth-24 pretraining run on eight H100 GPUs. It states the memory plan, the batch plan, the data plan, the launch, the
-acceptance criteria, and the record to keep. The designs it depends on are
-precision.md, [attention.md](attention.md),
-[performance-model.md](performance-model.md), and
-[emulation-engine.md](emulation-engine.md).
+A run book for one depth-24 pretraining run on eight H100 GPUs. It states the
+memory plan, the batch plan, the data plan, the launch, the acceptance
+criteria, and the record to keep. The designs it depends on are precision.md,
+[attention.md](attention.md), [performance-model.md](performance-model.md),
+and [emulation-engine.md](emulation-engine.md).
 
-### 8.1 Goal
+### Goal
 
 Train one depth-24 model on eight H100 GPUs, and compare the result and the
 step time against the reference.
 
-The reference is the nanochat leaderboard entry for commit `a825e63`: a depth-24
-model with fp8 training, a token-to-parameter ratio of 8, and an average of
-1.65 hours over five runs.
+The reference is the nanochat leaderboard entry for commit `a825e63`: a
+depth-24 model with fp8 training, a token-to-parameter ratio of 8, and an
+average of 1.65 hours over five runs.
 
-### 8.2 The node
+### The node
 
 | Item | Value |
 |---|---|
@@ -448,12 +454,14 @@ Prerequisites:
    ring has its NVLink transport.
 2. The bf16 compute path from `docs/precision.md` Stage 2a.
 3. The fp8 path from precision.md, if fp8 is used.
-4. The acceptance criteria in section 8. Agree them before the run starts.
+4. The acceptance criteria in [the H100 node run book](#the-h100-node-run-book). Agree them before the run starts.
 
 Record the `nvlink` view of the node with `nvidia-smi topo -m`. The
-`docs/distributed.md` Part 3 discovery step owns the probe list.
+`docs/distributed.md` [The single-client multi-device
+runtime](distributed.md#the-single-client-multi-device-runtime) discovery step
+owns the probe list.
 
-### 8.3 The memory plan
+### The memory plan
 
 Every number below is for depth 24, sequence 2048, batch 16 per GPU, and the
 value embeddings on. The source is the model-fit engine, which mirrors
@@ -479,16 +487,16 @@ Two points are load bearing:
    workspaces. A bf16 run at batch 16 fits, and only just. Measure the free
    memory after the first step, before a long run.
 
-The fp8 activation path removes the tight margin. It also allows batch 32, at a
-total of 76.1 GiB. Prefer batch 32 with fp8 activations over batch 16 with bf16
-activations, if the step time allows it.
+The fp8 activation path removes the tight margin. It also allows batch 32, at
+a total of 76.1 GiB. Prefer batch 32 with fp8 activations over batch 16 with
+bf16 activations, if the step time allows it.
 
-The Track 3 preset turns the value embeddings off. That drops the parameter and
-optimizer rows to 7.3 GiB and 3.3 GiB. The arena is unchanged. Use the preset
-only if the model change is acceptable, because the value embeddings help the
-reference result.
+The Track 3 preset turns the value embeddings off. That drops the parameter
+and optimizer rows to 7.3 GiB and 3.3 GiB. The arena is unchanged. Use the
+preset only if the model change is acceptable, because the value embeddings
+help the reference result.
 
-### 8.4 The batch and step plan
+### The batch and step plan
 
 | Quantity | Value |
 |---|---|
@@ -499,9 +507,9 @@ reference result.
 | Total batch | 1,048,576 |
 | Gradient accumulation | 4 |
 
-The total batch follows the reference formula in `python/nanochat_cpp/plan.py`:
-`B_REF * (D / D_REF) ** 0.383`, rounded to a power of two. At depth 24 the
-result is 1,048,576 for both horizons below.
+The total batch follows the reference formula in
+`python/nanochat_cpp/plan.py`: `B_REF * (D / D_REF) ** 0.383`, rounded to a
+power of two. At depth 24 the result is 1,048,576 for both horizons below.
 
 | Token-to-parameter ratio | Tokens | Optimizer steps | Total arithmetic |
 |---|---:|---:|---:|
@@ -509,16 +517,16 @@ result is 1,048,576 for both horizons below.
 | 12:1 | 8.76 billion | 8,356 | 4.18 times 10^19 FLOPs |
 
 The arithmetic count comes from `EstimateFlopsPerToken` in
-`src/performance_model.cc`, which returns 4.775 billion FLOPs per token for this
-configuration.
+`src/performance_model.cc`, which returns 4.775 billion FLOPs per token for
+this configuration.
 
 Use the 8:1 ratio for the GPT-2 comparison. The reference uses ratio 8 for the
 same target, and a 12:1 run needs about 50 percent more time.
 
-### 8.5 The data plan
+### The data plan
 
-The run needs 5.84 billion tokens at ratio 8. The reference uses NVIDIA ClimbMix
-shards, and it downloads about 150 shards for a GPT-2 capability run.
+The run needs 5.84 billion tokens at ratio 8. The reference uses NVIDIA
+ClimbMix shards, and it downloads about 150 shards for a GPT-2 capability run.
 
 1. Download the shards with the dataset helper.
 2. Train the tokenizer on about 2 billion characters, and write one `NCTOKEN1`
@@ -535,7 +543,7 @@ sustain at least that rate across eight reading ranks, or the GPUs idle.
 The native parquet reader matches `pyarrow` on real ClimbMix shards. See
 [data.md](data.md). Measure the rate before the long run.
 
-### 8.6 The launch
+### The launch
 
 One process per rank, one queue job for the group:
 
@@ -567,11 +575,11 @@ overrides a variable.
 
 Run one step first, then check the free memory, then start the full run.
 
-### 8.7 The broker and the sandbox on a native host
+### The broker and the sandbox on a native host
 
-The sandbox profiles in `tools/sandbox/profiles.json` are host-local. They were
-written for a 12 vCPU and 7.7 GiB WSL2 host. The H100 node has a different CPU
-and memory budget.
+The sandbox profiles in `tools/sandbox/profiles.json` are host-local. They
+were written for a 12 vCPU and 7.7 GiB WSL2 host. The H100 node has a
+different CPU and memory budget.
 
 Before the run:
 
@@ -588,7 +596,7 @@ Do not run the training outside the entry point. Every executable calls
 `nanochat::RequireSandboxOrDie` at startup, and it exits with a corrective
 command.
 
-### 8.8 The acceptance run
+### The acceptance run
 
 The acceptance run has four criteria. Agree them before the run.
 
@@ -610,7 +618,7 @@ Run the pipeline in this order:
 3. The full run.
 4. The evaluation in section 9.
 
-### 8.9 The evaluation
+### The evaluation
 
 | Metric | Tool | Side |
 |---|---|---|
@@ -632,7 +640,7 @@ Compare against the reference:
 The bits-per-byte value is comparable only on the same dataset and the same
 tokenizer. Record both.
 
-### 8.10 The run record
+### The run record
 
 Record one row per run. The broker log and the sandbox log hold the rest.
 

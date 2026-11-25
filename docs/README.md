@@ -12,7 +12,7 @@ New here? Start with [../README.md](../README.md) for the quickstart, then
 | Document | Contents |
 |---|---|
 | [build.md](build.md) | What the build produces, the layers and the dependency invariants, the build configurations, the resource bounds, the third-party code, the backends and their precision, the Python distribution, the parity seam, what is not built yet, and the log of measured runs |
-| [kernels.md](kernels.md) | The backend seam: the kernel inventory, the tier column and the bring-up cost, the fusion boundary rule, the compute strategy, the API, `ScalarArg`, and the two kernel designs the tree does not implement. Part 3 is the GEMM: the warpgroup body, the record of the vendor mainloop that left the tree, and the rate backlog |
+| [kernels.md](kernels.md) | The backend seam: the kernel inventory, the tier column and the bring-up cost, the fusion boundary rule, the compute strategy, the API, `ScalarArg`, and the two kernel designs the tree does not implement. The GEMM section holds the warpgroup body, the record of the vendor mainloop that left the tree, and the rate backlog |
 | [model.md](model.md) | The five graphs, the no-autograd policy, the model description and its block kinds, the workspace and recompute, the public API, and the Muon step with its cuBLAS seam |
 | [model-bringup.md](model-bringup.md) | The model slot: its directory, its description format, isolation, the conformance matrix row it owns, the checklist, and the evolution rules. The device axis is closed |
 | [conformance-matrix.md](conformance-matrix.md) | The model/device/tier/graph matrix. **Generated** by `tools/gen_matrix.py`; do not edit a row |
@@ -23,18 +23,18 @@ New here? Start with [../README.md](../README.md) for the quickstart, then
 
 | Document | Contents |
 |---|---|
-| [precision.md](precision.md) | The precision policy: fp32, bf16, and the fp8 tier. Part 1 is fp8: the storage tags, the scale rule, the scaled GEMM, the layer set, and the backward pass |
-| [testing.md](testing.md) | The test tiers, the oracle harness, the finite-difference checks, and the parity gates. Part 1: the correctness gates. Part 2: the numerics integration test |
+| [precision.md](precision.md) | The precision policy: fp32, bf16, and the fp8 tier, with the storage tags, the scale rule, the scaled GEMM, the layer set, and the fp8 backward pass |
+| [testing.md](testing.md) | The test tiers, the oracle harness, the finite-difference checks, the parity gates, the correctness gates, and the numerics integration test |
 | [emulation-engine.md](emulation-engine.md) | The emulation tier, and the layers it rests on: one device declaration, one resolver, the seam, and the library policy. The three backends, the engine's vocabulary and one rule, the status of each part, and the limits. bf16 and fp8 |
-| [parity.md](parity.md) | Known differences from the PyTorch reference, with status. Part 1: supervised fine-tuning reference parity |
+| [parity.md](parity.md) | Known differences from the PyTorch reference, with status, including supervised fine-tuning reference parity |
 
 ## Data, training, and the pipeline
 
 | Document | Contents |
 |---|---|
-| [data.md](data.md) | The data path: the native parquet reader, the tokenizer, the artifact format, row packing, and the command-line flags. Part 1: the reader design |
-| [post-training.md](post-training.md) | Supervised fine-tuning and reinforcement learning. Part 1: RL in a notebook. Part 2: one chain on three hosts. Part 3: the scale-up of that chain |
-| [distributed.md](distributed.md) | Data-parallel training and the device mesh: the gradient seam, both implementations, sharding, resume, and launch. Part 1: the Python/C++ seam. Part 2: native collectives. Part 3: the single-client runtime |
+| [data.md](data.md) | The data path: the native parquet reader, the tokenizer, the artifact format, row packing, and the command-line flags, including the parquet reader design |
+| [post-training.md](post-training.md) | Supervised fine-tuning and reinforcement learning, RL in a notebook, one chain on three hosts, and the scale-up of that chain |
+| [distributed.md](distributed.md) | Data-parallel training and the device mesh: the gradient seam, both implementations, sharding, resume, launch, the Python/C++ seam, the native collectives, and the single-client runtime |
 | [eval.md](eval.md) | Base and chat evaluation, and the forward-only workspace |
 | [python.md](python.md) | The single Python surface: the in-process compute API, planning, chat evaluation, checkpoints, and the self-evolution loop |
 
@@ -42,9 +42,9 @@ New here? Start with [../README.md](../README.md) for the quickstart, then
 
 | Document | Contents |
 |---|---|
-| [performance.md](performance.md) | How to measure, and the debugging interface. Part 1: the profile-guided optimization loop. Part 2: the CPU backend record |
+| [performance.md](performance.md) | How to measure, the debugging interface, the profile-guided optimization loop, and the CPU backend record |
 | [performance-model.md](performance-model.md) | The analytic throughput model: the operation counters, the device rates, the roofline, and the prediction record |
-| [attention.md](attention.md) | The three attention paths, the window saving, the tensor-core decision, and the bf16 tile with its H100 measurement. Part 8 is the Hopper path, its section 6 holds the phases and gates, its section 9 is the rate backlog, the measured dead ends, and the floor of a block, and its section 10 is the plan of the backward tile |
+| [attention.md](attention.md) | The three attention paths, the window saving, the tensor-core decision, the bf16 tile with its H100 measurement, the Hopper path with its phases and gates, the rate backlog, the measured dead ends, the floor of a block, and the plan of the backward tile |
 
 ## Hosts and tools
 
@@ -67,10 +67,10 @@ behaves today.
 ## The contract vocabulary, `spec/`
 
 This directory is the architect-owned reference: it says what the tree does.
-[`../spec/`](../spec/) beside it holds the *vocabulary* — the names the two axes
-declare against, and the authority a declaration is reviewed by. Where a name
-matters, the document here links into `spec/` instead of copying the table. A
-second copy of a closed list is the drift that
+[`../spec/`](../spec/) beside it holds the *vocabulary* — the names the two
+axes declare against, and the authority a declaration is reviewed by. Where a
+name matters, the document here links into `spec/` instead of copying the
+table. A second copy of a closed list is the drift that
 [model-bringup.md](model-bringup.md) warns about.
 
 | File | Contents |
@@ -106,9 +106,9 @@ command and what happened, and nothing else.
 
 ## How to add a document, and to retire one
 
-Add a document only when a subject has no home. One document covers one subject.
-An unimplemented design lives as a clearly marked section of the document that
-owns its subject, not in a separate plan file.
+Add a document only when a subject has no home. One document covers one
+subject. An unimplemented design lives as a clearly marked section of the
+document that owns its subject, not in a separate plan file.
 
 Cite a document from another file by its name, or by the heading it names. A
 section number breaks on every edit and no gate reads it. The numbers stay

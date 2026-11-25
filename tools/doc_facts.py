@@ -1,28 +1,40 @@
 #!/usr/bin/env python3
-"""Check the fact tables and the prose rules of ``docs/build.md``.
+"""Check the fact tables and the prose rules of the document set.
 
-The build document states design, and it holds two tables that a reader can
-also derive from the build itself: the subcommand table of the one stage
+The script holds two kinds of check.
+
+The first kind compares a generated table with the tree it describes.
+``docs/build.md`` holds two such tables: the subcommand table of the stage
 binary, and the table of named build configurations. Both sit between a
 ``BEGIN GENERATED`` and an ``END GENERATED`` marker pair, so this script can
 compare them without touching the prose around them.
 
-    tools/doc_facts.py --check          # compare, and name every disagreement
-    tools/doc_facts.py --write          # rewrite the two marked regions
+The second kind holds the rules of ``docs/README.md`` over every document. A
+document states design, so it holds no file position, no calendar date outside
+its ``Logs`` section, and no label that a reader must resolve in another
+document. A heading names its subject, so it carries no number. A reference to
+another place is a link with a named fragment, so it names no section number and
+no numeric anchor. Every link with a fragment reaches a heading of its target.
+
+Labels are document-local. ``docs/parity.md`` names its differences ``D1`` to
+``D9``, and ``docs/data.md`` names its own decisions ``D1`` to ``D7``. So the
+rule is not a global owner: a label is allowed in a document that defines it, in
+a heading or in the first cell of a table row. Any other use must be a link.
+
+During the restructure the set holds known violations.
+``tools/doc_baseline.txt`` records them, one row per violation, and ``--check``
+requires the observed set and the baseline to agree. A change removes its own rows, and the editor
+regenerates the file with ``--write``. The last phase deletes the file.
+
+    tools/doc_facts.py --check           # regions and rules, against baseline
+    tools/doc_facts.py --check-all       # every violation, ignoring baseline
+    tools/doc_facts.py --check-baseline  # fail on a violation baseline lacks
+    tools/doc_facts.py --write           # rewrite the regions and the baseline
     tools/doc_facts.py --check --root <a copy of the tree>
 
-``--check`` also holds four prose rules. The document states design, so it
-holds no file position, no calendar date outside its ``Logs`` section, and no
-label that a reader must resolve in another document. Every link with a
-fragment resolves to a heading.
-
-The rules are deliberate. A file position and a date go stale, and a bare label
-such as a zone name hides its meaning in a table that a reader has to find
-first. The log is the one exception: it records a real run, and a run has a day.
-
-Exit status: 0 when the document agrees with the tree, 1 with one line per
-disagreement, 2 for a usage error. Standard library only. See
-``docs/build.md`` and ``docs/README.md``.
+Exit status: 0 when the tree agrees, 1 with one line per disagreement, 2 for a
+usage error. Standard library only.
+See ``docs/build.md`` and ``docs/README.md``.
 """
 
 from __future__ import annotations
@@ -35,7 +47,7 @@ __all__ = ["main"]
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
-#: The document this script owns, relative to the repository root.
+#: The document that holds the generated build tables, relative to the root.
 DOC = "docs/build.md"
 
 #: The tracked Bazel configuration: the authority for the configuration table.
@@ -43,6 +55,25 @@ BAZELRC = ".bazelrc"
 
 #: The subcommand table of the stage binary: the authority for section one.
 COMMANDS = "src/commands.cc"
+
+#: The document that owns each generated region. A region moves on its own, so
+#: a document that gains one keeps the other where it was.
+REGIONS = {
+    "subcommands": "docs/build.md",
+    "build-configurations": "docs/build.md",
+}
+
+#: The directory whose documents hold prose as well as structure.
+PROSE_DIR = "docs"
+
+#: The directories whose documents hold headings and links.
+STRUCTURE_DIRS = ("docs", "spec")
+
+#: The documents outside those directories that hold links into them.
+LINK_ONLY = ("README.md", "AGENTS.md", "CONTRIBUTING.md")
+
+#: The known violations. The file empties, then it is deleted.
+BASELINE = "tools/doc_baseline.txt"
 
 #: The build values the configuration table states, in column order, beside the
 #: simulator. A configuration states only what it sets, so a cell of
@@ -100,26 +131,44 @@ DEFINE_KEY = {
     "simulator_gate": "simulator_gate",
 }
 
-#: The retired labels: a short form whose meaning lives in another document.
-RETIRED = (
+#: The short labels a reader would otherwise have to resolve elsewhere. A label
+#: is allowed in the document that defines it, and banned everywhere else.
+#: ``T0`` to ``T3`` are absent on purpose: ``docs/testing.md`` defines the four
+#: live tiers, and every workstream writes the term.
+LABELS = (
     (re.compile(r"\bZ[0-3]\b"), "a retired zone label"),
-    (re.compile(r"\bP[4-7]\b"), "a retired plan row label"),
-    (re.compile(r"\bD\d{1,2}\b"), "a retired decision label"),
-    (re.compile(r"\bR\d{1,2}\b"), "a retired review row label"),
-    (re.compile(r"\bE[1-4]\b"), "a retired layer label"),
-    (re.compile(r"\bG[1-5]\b"), "a retired gate label"),
-    (re.compile(r"\bS\d\b"), "a retired stage label"),
-    (re.compile(r"\bT[0-3]\b"), "a retired test tier label"),
+    (re.compile(r"\bD\d{1,2}\b"), "a decision or difference label"),
+    (re.compile(r"\bP[4-7]\b"), "a parity row label"),
+    (re.compile(r"\bR\d{1,2}\b"), "a review row or run label"),
+    (re.compile(r"\bE[1-4]\b"), "an entry label"),
+    (re.compile(r"\bG[1-5]\b"), "a gate label"),
+    (re.compile(r"\bS\d\b"), "a stage label"),
 )
 
 #: A prose position in a file, which goes stale.
 LINE_REFERENCE = re.compile(r"\bline[s]?\s+\d+\b", re.I)
+
+#: A file position, which goes stale.
 FILE_POSITION = re.compile(
     r"[\w./-]+\.(?:py|cc|h|cu|cuh|md|json|toml|bzl|bazelrc|txt|sh):\d+"
 )
 
 #: A calendar date, which belongs in the log and nowhere else.
 DATE = re.compile(r"\b20\d\d-\d\d-\d\d\b")
+
+#: A heading that carries a number instead of naming its subject.
+NUMBERED_HEADING = re.compile(
+    r"^(?P<hashes>#{2,6})\s+(?:Part\s+)?\d+(?:\.\d+)*\.?\s+\S"
+)
+
+#: A prose reference to a numbered section of a document.
+SECTION_REFERENCE = re.compile(
+    r"(?:\u00a7\s*\d+(?:\.\d+)*)"
+    r"|\b(?:Parts?|section)\s+\d+(?:\.\d+)*",
+)
+
+#: A link whose fragment carries a number instead of a heading name.
+ANCHOR = re.compile(r"\]\((?:[A-Za-z0-9_./-]+\.md)?#\d[^)]*\)")
 
 #: A Markdown link, with its target.
 LINK = re.compile(r"\[(?P<text>[^\]]*)\]\((?P<target>[^)\s]+)\)")
@@ -157,6 +206,232 @@ def _prose_scope(text: str) -> tuple[str, int]:
         if line.strip() == f"## {LOG_HEADING}":
             return "\n".join(lines[:index]), index + 1
     return text, len(lines) + 1
+
+
+def _enclosing(text: str) -> list[str]:
+    """The fragment of the heading that owns each line, in line order."""
+    owners: list[str] = []
+    current = ""
+    for line in text.splitlines():
+        match = HEADING.match(line)
+        if match:
+            current = _slug(match.group("text"))
+        owners.append(current)
+    return owners
+
+
+def _defined_labels(text: str) -> set[str]:
+    """The labels this document defines in a heading or a table row."""
+    defined: set[str] = set()
+    for _, heading, _ in _headings(text):
+        defined.update(match.group(0)
+                       for pattern, _ in LABELS
+                       for match in pattern.finditer(heading))
+    for line in text.splitlines():
+        if not line.lstrip().startswith("|"):
+            continue
+        cell = line.strip().strip("|").split("|")[0].strip().strip("`").strip()
+        defined.update(match.group(0)
+                       for pattern, _ in LABELS
+                       for match in pattern.finditer(cell))
+    return defined
+
+
+def _documents(root: Path) -> list[tuple[str, str]]:
+    """Every document the rules read, as ``(relative path, kind)`` pairs."""
+    found: list[tuple[str, str]] = []
+    for directory in sorted(STRUCTURE_DIRS):
+        kind = "prose" if directory == PROSE_DIR else "structure"
+        for path in sorted((root / directory).glob("*.md")):
+            found.append((path.relative_to(root).as_posix(), kind))
+    for name in LINK_ONLY:
+        if (root / name).is_file():
+            found.append((name, "link"))
+    return found
+
+
+class Violation:
+    """One rule failure, with a stable key so the baseline can name it."""
+
+    __slots__ = ("doc", "rule", "subject", "message", "ordinal")
+
+    def __init__(self, doc: str, rule: str, subject: str, message: str) -> None:
+        self.doc = doc
+        self.rule = rule
+        self.subject = subject
+        self.message = message
+        self.ordinal = 0
+
+    @property
+    def key(self) -> str:
+        return f"{self.doc}|{self.rule}|{self.subject}|{self.ordinal}"
+
+
+def _label_rules(doc: str, text: str) -> list[Violation]:
+    """A label is allowed only in the document that defines it."""
+    failures: list[Violation] = []
+    scope, _ = _prose_scope(text)
+    owners = _enclosing(text)
+    defined = _defined_labels(scope)
+
+    for number, line in enumerate(scope.splitlines(), start=1):
+        subject = owners[number - 1] if number - 1 < len(owners) else ""
+        for pattern, hint in LABELS:
+            for match in pattern.finditer(line):
+                if match.group(0) in defined:
+                    continue
+                failures.append(Violation(
+                    doc, "label", subject,
+                    f"{doc}:{number}: `{match.group(0)}` is {hint}; "
+                    f"name the subject instead"))
+    return failures
+
+
+def _position_rules(doc: str, text: str) -> list[Violation]:
+    """The design text holds no stale position and no date before the log."""
+    failures: list[Violation] = []
+    scope, _ = _prose_scope(text)
+    owners = _enclosing(text)
+
+    for number, line in enumerate(scope.splitlines(), start=1):
+        subject = owners[number - 1] if number - 1 < len(owners) else ""
+        for pattern, rule, hint in (
+                (LINE_REFERENCE, "line-number", "a line number"),
+                (FILE_POSITION, "file-position", "a file position"),
+                (DATE, "date", "a calendar date before the log")):
+            for match in pattern.finditer(line):
+                failures.append(Violation(
+                    doc, rule, subject,
+                    f"{doc}:{number}: {hint} (`{match.group(0)}`); the "
+                    f"document states design, and the log holds a dated run"))
+    return failures
+
+
+def _structure_rules(doc: str, text: str) -> list[Violation]:
+    """A heading names its subject, and a reference is a link."""
+    failures: list[Violation] = []
+    owners = _enclosing(text)
+
+    for number, line in enumerate(text.splitlines(), start=1):
+        subject = owners[number - 1] if number - 1 < len(owners) else ""
+        match = NUMBERED_HEADING.match(line)
+        if match:
+            failures.append(Violation(
+                doc, "numbered-heading", subject,
+                f"{doc}:{number}: the heading `{line.strip()}` carries a "
+                f"number; name the subject instead"))
+            continue
+        for found in SECTION_REFERENCE.finditer(line):
+            failures.append(Violation(
+                doc, "section-reference", subject,
+                f"{doc}:{number}: `{found.group(0)}` names a section by "
+                f"number; link the heading instead"))
+        for found in ANCHOR.finditer(line):
+            failures.append(Violation(
+                doc, "anchor", subject,
+                f"{doc}:{number}: the link `{found.group(0)}` uses a numeric "
+                f"anchor; link the heading by name instead"))
+    return failures
+
+
+def _link_rules(doc: str, text: str, root: Path) -> list[Violation]:
+    """Every link with a fragment reaches a heading of its target."""
+    failures: list[Violation] = []
+    source = root / doc
+    owners = _enclosing(text)
+
+    for match in LINK.finditer(text):
+        target = match.group("target")
+        if "#" not in target:
+            continue
+        path, fragment = target.split("#", 1)
+        if not fragment:
+            continue
+        number = text.count("\n", 0, match.start()) + 1
+        subject = owners[number - 1] if number - 1 < len(owners) else ""
+        if path:
+            destination = (source.parent / path).resolve()
+            if not destination.is_file():
+                failures.append(Violation(
+                    doc, "link", subject,
+                    f"{doc}: link target {target} has no file"))
+                continue
+            body = destination.read_text(encoding="utf-8")
+            where = path
+        else:
+            body = text
+            where = doc
+        known = {fragment_of for _, _, fragment_of in _headings(body)}
+        if fragment not in known:
+            failures.append(Violation(
+                doc, "link", subject,
+                f"{doc}:{number}: {where} has no heading for #{fragment}"))
+    return failures
+
+
+def _check_log_order(doc: str, text: str) -> list[Violation]:
+    """The log holds its entries newest first, so a reader meets the last."""
+    failures: list[Violation] = []
+    log = text.partition(f"## {LOG_HEADING}")[2]
+    dates = [match.group("date") for match in LOG_ENTRY.finditer(log)]
+    for newer, older in zip(dates, dates[1:]):
+        if older >= newer:
+            failures.append(Violation(
+                doc, "log-order", f"log-{older}",
+                f"{doc}: the entry of {older} follows the entry of {newer}; "
+                f"the log holds its entries newest first"))
+    return failures
+
+
+def _violations(root: Path) -> list[Violation]:
+    """Every rule failure in the set, in document and line order."""
+    failures: list[Violation] = []
+    for doc, kind in _documents(root):
+        path = root / doc
+        if not path.is_file():
+            continue
+        text = path.read_text(encoding="utf-8")
+        if kind == "prose":
+            failures += _label_rules(doc, text)
+            failures += _position_rules(doc, text)
+        if kind in ("prose", "structure"):
+            failures += _structure_rules(doc, text)
+        failures += _link_rules(doc, text, root)
+        if kind == "prose":
+            failures += _check_log_order(doc, text)
+
+    seen: dict[tuple[str, str, str], int] = {}
+    for failure in failures:
+        slot = (failure.doc, failure.rule, failure.subject)
+        failure.ordinal = seen.get(slot, 0)
+        seen[slot] = failure.ordinal + 1
+    failures.sort(key=lambda failure: (failure.doc, failure.rule,
+                                       failure.subject, failure.ordinal))
+    return failures
+
+
+def _read_baseline(root: Path) -> set[str]:
+    path = root / BASELINE
+    if not path.is_file():
+        return set()
+    body = path.read_text(encoding="utf-8").splitlines()
+    return {line.strip() for line in body
+            if line.strip() and not line.startswith("#")}
+
+
+def _write_baseline(root: Path, failures: list[Violation]) -> None:
+    path = root / BASELINE
+    header = (
+        "# The known violations of the document rules, one row per failure.\n"
+        "# A row is `document|rule|subject|ordinal`. A change deletes its own\n"
+        "# rows and regenerates this file with `tools/doc_facts.py --write`.\n"
+        "# The file empties, and then it is deleted.\n"
+    )
+    if not failures:
+        path.write_text(header, encoding="utf-8")
+        return
+    rows = "\n".join(failure.key for failure in failures)
+    path.write_text(f"{header}{rows}\n", encoding="utf-8")
 
 
 def _configurations(
@@ -260,7 +535,7 @@ def _label(name: str) -> str:
     return f"`--config={name}`" if name else "_the default build_"
 
 
-def _check_configurations(text: str, default: dict[str, str],
+def _check_configurations(doc: str, text: str, default: dict[str, str],
                           overlay: dict[str, dict],
                           order: list[str]) -> list[str]:
     """Every row states exactly what its configuration sets.
@@ -271,7 +546,7 @@ def _check_configurations(text: str, default: dict[str, str],
     failures: list[str] = []
     region = _region(text, "build-configurations")
     if region is None:
-        return [f"{DOC}: no build-configurations region"]
+        return [f"{doc}: no build-configurations region"]
 
     seen: set[str] = set()
     for row in _rows(region):
@@ -279,16 +554,16 @@ def _check_configurations(text: str, default: dict[str, str],
             continue
         name = _config_name(row[0])
         if name in seen:
-            failures.append(f"{DOC}: two rows for {_label(name)}")
+            failures.append(f"{doc}: two rows for {_label(name)}")
         seen.add(name)
         if name and name not in order:
             failures.append(
-                f"{DOC}: row {_label(name)} names a configuration that "
+                f"{doc}: row {_label(name)} names a configuration that "
                 f"{BAZELRC} does not declare")
             continue
         if len(row) < 1 + len(BUILD_VALUES):
             failures.append(
-                f"{DOC}: row {_label(name)} holds {len(row)} cells, the table "
+                f"{doc}: row {_label(name)} holds {len(row)} cells, the table "
                 f"needs {1 + len(BUILD_VALUES)}")
             continue
         values = default if not name else overlay.get(name, {})
@@ -299,28 +574,30 @@ def _check_configurations(text: str, default: dict[str, str],
             column = COLUMN[BUILD_VALUES[offset - 1]]
             if want == UNSET:
                 failures.append(
-                    f"{DOC}: row {_label(name)} states {got} for {column}; "
+                    f"{doc}: row {_label(name)} states {got} for {column}; "
                     f"the configuration sets none")
             else:
                 failures.append(
-                    f"{DOC}: row {_label(name)} states {got}, the "
+                    f"{doc}: row {_label(name)} states {got}, the "
                     f"configuration sets {want}")
 
     if "" not in seen:
-        failures.append(f"{DOC}: no row for {_label('')}")
+        failures.append(f"{doc}: no row for {_label('')}")
     for name in order:
         if name not in seen:
             failures.append(
-                f"{DOC}: no row for `--config={name}`, which {BAZELRC} declares")
+                f"{doc}: no row for `--config={name}`, "
+                f"which {BAZELRC} declares")
     return failures
 
 
-def _check_commands(text: str, commands: list[tuple[str, str]]) -> list[str]:
+def _check_commands(doc: str, text: str,
+                    commands: list[tuple[str, str]]) -> list[str]:
     """The subcommand table matches the source, in order and in summary."""
     failures: list[str] = []
     region = _region(text, "subcommands")
     if region is None:
-        return [f"{DOC}: no subcommands region"]
+        return [f"{doc}: no subcommands region"]
 
     rows = [(row[0].strip().strip("`"), row[1] if len(row) > 1 else "")
             for row in _rows(region) if len(row) > 1]
@@ -330,84 +607,21 @@ def _check_commands(text: str, commands: list[tuple[str, str]]) -> list[str]:
         for index, (got, want) in enumerate(zip(names, expected)):
             if got != want:
                 failures.append(
-                    f"{DOC}: subcommand row {index + 1} is `{got}`, "
+                    f"{doc}: subcommand row {index + 1} is `{got}`, "
                     f"{COMMANDS} has `{want}`")
                 break
         else:
             extra = names[len(expected):] or expected[len(names):]
             failures.append(
-                f"{DOC}: {len(names)} subcommand rows, {COMMANDS} has "
+                f"{doc}: {len(names)} subcommand rows, {COMMANDS} has "
                 f"{len(expected)}; the difference starts at `{extra[0]}`")
         return failures
 
     for (name, summary), (_, want) in zip(rows, commands):
         if summary != want:
             failures.append(
-                f"{DOC}: subcommand `{name}` reads \"{summary}\", "
+                f"{doc}: subcommand `{name}` reads \"{summary}\", "
                 f"{COMMANDS} says \"{want}\"")
-    return failures
-
-
-def _check_prose(text: str) -> list[str]:
-    """The design text holds no stale position, date, or bare label."""
-    failures: list[str] = []
-    scope, _ = _prose_scope(text)
-    lines = scope.splitlines()
-
-    for number, line in enumerate(lines, start=1):
-        for pattern, hint in RETIRED:
-            for match in pattern.finditer(line):
-                failures.append(
-                    f"{DOC}:{number}: `{match.group(0)}` is {hint}; "
-                    f"name the subject instead")
-        for pattern, hint in ((LINE_REFERENCE, "a line number"),
-                              (FILE_POSITION, "a file position"),
-                              (DATE, "a calendar date before the log")):
-            for match in pattern.finditer(line):
-                failures.append(
-                    f"{DOC}:{number}: {hint} (`{match.group(0)}`); the "
-                    f"document states design, and the log holds a dated run")
-    return failures
-
-
-def _check_log_order(text: str) -> list[str]:
-    """The log holds its entries newest first, so a reader meets the last run."""
-    failures: list[str] = []
-    log = text.partition(f"## {LOG_HEADING}")[2]
-    dates = [match.group("date") for match in LOG_ENTRY.finditer(log)]
-    for newer, older in zip(dates, dates[1:]):
-        if older >= newer:
-            failures.append(
-                f"{DOC}: the entry of {older} follows the entry of {newer}; "
-                f"the log holds its entries newest first")
-    return failures
-
-
-def _check_links(text: str, root: Path) -> list[str]:
-    """Every link with a fragment reaches a heading of its target."""
-    failures: list[str] = []
-    source = root / DOC
-    for match in LINK.finditer(text):
-        target = match.group("target")
-        if "#" not in target:
-            continue
-        path, fragment = target.split("#", 1)
-        if not fragment:
-            continue
-        if path:
-            destination = (source.parent / path).resolve()
-            if not destination.is_file():
-                failures.append(f"{DOC}: link target {target} has no file")
-                continue
-            body = destination.read_text(encoding="utf-8")
-            where = path
-        else:
-            body = text
-            where = DOC
-        if fragment not in {fragment_of for _, _, fragment_of in _headings(body)}:
-            line = text.count("\n", 0, match.start()) + 1
-            failures.append(
-                f"{DOC}:{line}: {where} has no heading for #{fragment}")
     return failures
 
 
@@ -448,6 +662,49 @@ def _replace_region(text: str, name: str, body: str) -> str:
     return REGION.sub(swap, text)
 
 
+def _check_regions(root: Path) -> list[str]:
+    """The generated tables agree with the tree, document by document."""
+    failures: list[str] = []
+    commands = _commands(root / COMMANDS)
+    default, overlay, order = _configurations(
+        (root / BAZELRC).read_text(encoding="utf-8").splitlines())
+
+    for name, doc in sorted(REGIONS.items()):
+        path = root / doc
+        if not path.is_file():
+            failures.append(f"{doc}: missing")
+            continue
+        text = path.read_text(encoding="utf-8")
+        if name == "subcommands":
+            failures += _check_commands(doc, text, commands)
+        elif name == "build-configurations":
+            failures += _check_configurations(doc, text, default, overlay, order)
+    return failures
+
+
+def _write_regions(root: Path) -> bool:
+    """Rewrite every generated region, and say whether anything changed."""
+    commands = _commands(root / COMMANDS)
+    default, overlay, order = _configurations(
+        (root / BAZELRC).read_text(encoding="utf-8").splitlines())
+    bodies = {
+        "subcommands": _write_subcommands(commands),
+        "build-configurations": _write_configurations(default, overlay, order),
+    }
+
+    changed = False
+    for name, doc in sorted(REGIONS.items()):
+        path = root / doc
+        if not path.is_file():
+            continue
+        text = path.read_text(encoding="utf-8")
+        updated = _replace_region(text, name, bodies[name])
+        if updated != text:
+            path.write_text(updated, encoding="utf-8")
+            changed = True
+    return changed
+
+
 def _report(failures: list[str]) -> int:
     for failure in failures:
         print(failure)
@@ -459,7 +716,7 @@ def main(argv: list[str]) -> int:
     mode = "check"
     argument = iter(argv)
     for flag in argument:
-        if flag in ("--check", "--write"):
+        if flag in ("--check", "--check-all", "--check-baseline", "--write"):
             mode = flag[2:]
         elif flag in ("-h", "--help"):
             print(__doc__)
@@ -472,35 +729,53 @@ def main(argv: list[str]) -> int:
             print(f"doc_facts: unknown argument {flag}", file=sys.stderr)
             return 2
 
-    doc = root / DOC
-    if not doc.is_file():
+    if not (root / DOC).is_file():
         print(f"{DOC}: missing", file=sys.stderr)
         return 1
-    text = doc.read_text(encoding="utf-8")
-    commands = _commands(root / COMMANDS)
-    default, overlay, order = _configurations(
-        (root / BAZELRC).read_text(encoding="utf-8").splitlines())
 
     if mode == "write":
-        updated = _replace_region(
-            text, "subcommands", _write_subcommands(commands))
-        updated = _replace_region(
-            updated, "build-configurations",
-            _write_configurations(default, overlay, order))
-        if updated == text:
+        changed = _write_regions(root)
+        failures = _violations(root)
+        _write_baseline(root, failures)
+        if changed:
+            print(f"{DOC}: rewrote the marked regions")
+        else:
             print(f"{DOC}: the marked regions already agree with the tree")
-            return 0
-        doc.write_text(updated, encoding="utf-8")
-        print(f"{DOC}: rewrote the marked regions")
+        print(f"{BASELINE}: holds {len(failures)} known violations")
         return 0
 
-    failures = _check_commands(text, commands)
-    failures += _check_configurations(text, default, overlay, order)
-    failures += _check_prose(text)
-    failures += _check_log_order(text)
-    failures += _check_links(text, root)
+    failures = _check_regions(root)
+    violations = _violations(root)
+
+    if mode == "check-all":
+        failures += [violation.message for violation in violations]
+        if not failures:
+            print(f"the documents agree with the tree")
+        return _report(failures)
+
+    baseline = _read_baseline(root)
+    observed = {violation.key: violation for violation in violations}
+
+    if mode == "check-baseline":
+        for key in sorted(set(observed) - baseline):
+            failures.append(
+                f"{observed[key].message}\n  and this row is new: {key}")
+        if not failures:
+            print(f"no violation is new; {len(observed)} known violations "
+                  f"remain")
+        return _report(failures)
+
+    for key in sorted(set(observed) - baseline):
+        failures.append(
+            f"{observed[key].message}\n  and the baseline lacks this row: {key}")
+    for key in sorted(baseline - set(observed)):
+        failures.append(
+            f"the baseline holds a row that is no longer a violation: {key}; "
+            f"run tools/doc_facts.py --write")
+
     if not failures:
-        print(f"{DOC}: the tables and the links agree with the tree")
+        print(f"the documents agree with the tree; "
+              f"{len(baseline)} known violations match the baseline")
     return _report(failures)
 
 

@@ -3,7 +3,7 @@
 The package is one Python surface for `nanochat.cpp`. It replaced
 `python-bridge.md` and `python-api.md`, which the project removed.
 
-## 1. Purpose
+## Purpose
 
 The package supports one Python surface with three layers. Two layers run in
 the notebook process. The third layer uses the shell entry point.
@@ -19,7 +19,7 @@ and `chat_eval`) are not part of the surface. The `tools/nanochat_cpp` wrapper
 is not part of the surface. The shell tool `tools/nanochat` stays the only
 process entry point. `AGENTS.md` requires that.
 
-## 2. Package layout
+## Package layout
 
 ```text
 python/nanochat_cpp/
@@ -43,13 +43,13 @@ python/nanochat_cpp/
   _build.py          on-demand builder (internal)
 ```
 
-## 3. Compute layer
+## Compute layer
 
 The compute layer holds `Config`, `Tokenizer`, `Model`,
 `Optimizer`, `TokenData`, `Trainer`, `Evaluator`, `no_grad`, and `build`. It
 loads the shared library with `ctypes`. It never imports `torch`.
 
-### 3.1 Sandbox rule
+### Sandbox rule
 
 The C entry points call `nanochat::RequireSandboxOrDie`. The shared library
 keeps the same guarantee. `nanochat_init` checks two conditions at start:
@@ -60,20 +60,22 @@ keeps the same guarantee. `nanochat_init` checks two conditions at start:
 The second condition serves a wheel that a notebook loads with no launcher.
 The library stops with a corrective message when neither holds. A Kaggle
 Notebook records the `none` backend. A workstation run goes through
-`tools/nanochat`. Section 5.4 gives the chat evaluation route.
+`tools/nanochat`. [sandbox route](#sandbox-route) gives the chat evaluation
+route.
 
 The same rule holds one level up, at the facades. A facade that launches a
 child from a process that already holds a scope must run that child directly,
-because the entry point is not a passthrough and because the entry point already
-skips its own scope when a sentinel is set. `Toolchain._dispatch` is the one
-statement of that rule: when `NANOCHAT_SANDBOX` or `NANOCHAT_GPU_QUEUED` is set
-it runs the child and its arguments as a child of this process, and otherwise it
-runs the command through `tools/nanochat`. `train`, `rl`, `eval`, `bench`,
-`verify`, `gpu`, and `profile` all call it, so a stage of the chain keeps the
-scope it was given (blocker B5 of `docs/post-training.md`; the comment there
-holds the two commands that show why).
+because the entry point is not a passthrough and because the entry point
+already skips its own scope when a sentinel is set. `Toolchain._dispatch` is
+the one statement of that rule: when `NANOCHAT_SANDBOX` or
+`NANOCHAT_GPU_QUEUED` is set it runs the child and its arguments as a child of
+this process, and otherwise it runs the command through `tools/nanochat`.
+`train`, `rl`, `eval`, `bench`, `verify`, `gpu`, and `profile` all call it, so
+a stage of the chain keeps the scope it was given (blocker B5 of
+`docs/post-training.md`; the comment there holds the two commands that show
+why).
 
-### 3.2 Kaggle delivery
+### Kaggle delivery
 
 The Kaggle install cell sets the library, the cache, and the sandbox backend:
 
@@ -88,8 +90,8 @@ import nanochat_cpp as nc
 ```
 
 `tools/kaggle/bootstrap.sh` writes the same keys to `~/.nanochat.env` for a
-session that builds from source. Source the file in the terminal, or read it in
-the notebook.
+session that builds from source. Source the file in the terminal, or read it
+in the notebook.
 
 The library search order is the one `nanochat_cpp._lib.load` implements:
 
@@ -101,7 +103,7 @@ The library search order is the one `nanochat_cpp._lib.load` implements:
 5. an installed `nanochat_cpp_cuda_<arch>` wheel, which is how a host that
    installed a binary wheel finds its library without a clone
    (`docs/build.md`, the Python distribution);
-6. the cache, or an on-demand build from the sources (section 3.3).
+6. the cache, or an on-demand build from the sources ([on-demand build](#on-demand-build)).
 
 The two stage executables of the chain follow the same shape, through
 `nanochat_cpp._build.stage_binary(name)`, which is the one resolver a facade
@@ -121,7 +123,7 @@ message and not with a file-not-found from the launcher (decision D8).
 one `tools/nanochat build` call, so `_build._build_command` keeps one home for
 the command line (B6).
 
-### 3.3 On-demand build
+### On-demand build
 
 The compute layer builds the shared library when no prebuilt or cached copy
 exists. The function `build` takes explicit options and reads the environment
@@ -148,11 +150,12 @@ The call expands `cache` with `expanduser`. An argument left as `None` comes
 from the environment. So `nc.build()` keeps the environment behavior.
 
 `arch` sets the CUDA target with `--@rules_cuda//cuda:archs=`, and it also
-partitions the cache key. `cache` selects the CPU cache directory. A CUDA build
-returns the `bazel-bin` path, because the library needs the runpath beside it.
+partitions the cache key. `cache` selects the CPU cache directory. A CUDA
+build returns the `bazel-bin` path, because the library needs the runpath
+beside it.
 
-`bazel_cache` names the Bazel cache, which is a different thing from `cache`: it
-holds the compiler's outputs and the external archives, not the finished
+`bazel_cache` names the Bazel cache, which is a different thing from `cache`:
+it holds the compiler's outputs and the external archives, not the finished
 library. A directory becomes `--disk_cache` and `--repository_cache` under it,
 and a URL becomes `--remote_cache`. An empty value passes no flag, so a host
 that names none builds as it did before the seam existed. The builder creates
@@ -171,7 +174,7 @@ The fp32 build trains on the T4. Each parameter keeps one fp32 weight, and the
 optimizer updates that weight in place. fp32 covers the gradient range, so the
 build needs no loss scaling ([precision.md](precision.md)).
 
-### 3.4 The stage facades, the model flags, and the load path
+### The stage facades, the model flags, and the load path
 
 Two facades launch a stage executable: `nc.sft.run` and `nc.rl.run`. Each one
 takes the model shape as a `Config`, and each one hands it to
@@ -185,13 +188,14 @@ def model_flags(config: Config | None = None) -> list[str]:
 ```
 
 `nanochat::cli::IsModelFlag` and `nanochat::cli::ApplyModelFlag` (`src/cli.h`)
-are the same list on the C++ side, and every binary that prints the model flags
-prints `--value-embedding` too, so a stage command line reproduces a base run
-with the value embeddings off as well as on (B2). `--seq` is among the ten flags
-because a packed shard owns the sequence length: `sft.run` raises `ValueError`
-when `config.seq_len` and `seq_len` disagree rather than letting the driver
-build a model the rows do not fit. `None` answers an empty list, so a caller
-that owns no shape sends no flag and the driver's own defaults apply.
+are the same list on the C++ side, and every binary that prints the model
+flags prints `--value-embedding` too, so a stage command line reproduces a
+base run with the value embeddings off as well as on (B2). `--seq` is among
+the ten flags because a packed shard owns the sequence length: `sft.run`
+raises `ValueError` when `config.seq_len` and `seq_len` disagree rather than
+letting the driver build a model the rows do not fit. `None` answers an empty
+list, so a caller that owns no shape sends no flag and the driver's own
+defaults apply.
 
 ```python
 nc.sft.run(shard, checkpoint, *, config=None, warm_start=None, ...) -> int
@@ -202,27 +206,29 @@ nc.rl.run(task, prompts, ..., *, warm_start=None, config=None, ...) -> RlReport
 facades. The SFT driver names them `--warm-start` and `--checkpoint`, and it
 rejects a run that names a warm start and a `resume` at once. The RL worker
 loads `warm_start` through its `--checkpoint` flag and writes `checkpoint` on
-the `save` message. The RL facade used to derive its load from `checkpoint` when
-that file existed, so a warm start overwrote its parent; that derivation is
-removed, because a save path never becomes a load path. This is the breaking
-change a caller of `nc.rl.run` must act on:
+the `save` message. The RL facade used to derive its load from `checkpoint`
+when that file existed, so a warm start overwrote its parent; that derivation
+is removed, because a save path never becomes a load path. This is the
+breaking change a caller of `nc.rl.run` must act on:
 
 | Before | After |
 |---|---|
 | `nc.rl.run(..., checkpoint="sft.ckpt")` loaded `sft.ckpt` and then saved over it | it loads nothing and saves to `sft.ckpt` |
 | a warm start was implicit, from the save path | `nc.rl.run(..., warm_start="sft.ckpt", checkpoint="rl.ckpt")` names both paths |
 
-`checkpoint` remains optional for a run that only reports, and `config` remains
-optional for a caller that owns no shape. A stage that warm starts and saves
-must pass both arguments, which is what `nanochat_cpp.pipeline` does at every
-stage ([post-training.md](post-training.md) Part 1, section 9).
+`checkpoint` remains optional for a run that only reports, and `config`
+remains optional for a caller that owns no shape. A stage that warm starts and
+saves must pass both arguments, which is what `nanochat_cpp.pipeline` does at
+every stage ([post-training.md](post-training.md) [Reinforcement learning in a
+notebook](post-training.md#reinforcement-learning-in-a-notebook), section 9).
 
 Both facades resolve their child with `_build.stage_binary`, in the order of
-section 3.2, so a tree checkout, a runfiles tree, and a future wheel are one
-rule. `binary=` and `worker=` override the resolver, and `toolchain=` injects the
-orchestration object, so a test pins the argv with a fake.
+[kaggle delivery](#kaggle-delivery), so a tree checkout, a runfiles tree, and
+a future wheel are one rule. `binary=` and `worker=` override the resolver,
+and `toolchain=` injects the orchestration object, so a test pins the argv
+with a fake.
 
-### 3.5 Tokenizer handles
+### Tokenizer handles
 
 A tokenizer is a C resource, and the Python object owns one handle. Two doors
 produce it: `nanochat_cpp.tokenizer(path)` and `Tokenizer.load(path)`. Both
@@ -230,19 +236,20 @@ return a `Tokenizer` that closes itself, and both are fine to use, because
 `pipeline` hands out a tokenizer as a path.
 
 The constructor is not a door. It accepts only the handle that
-`nanochat_cpp._core` mints, because an opaque pointer is an `int` in Python and
-`ctypes` converts a string for a `c_void_p` argument without complaint. A path
-in that position reached the encoder as a character pointer and killed the
-process with `SIGSEGV`. A plain integer is worse, because two objects would own
-one pointer and free it twice. A path, an integer, another object's handle, and
-a freed handle all raise `TypeError`, and the message names the door to use.
+`nanochat_cpp._core` mints, because an opaque pointer is an `int` in Python
+and `ctypes` converts a string for a `c_void_p` argument without complaint. A
+path in that position reached the encoder as a character pointer and killed
+the process with `SIGSEGV`. A plain integer is worse, because two objects
+would own one pointer and free it twice. A path, an integer, another object's
+handle, and a freed handle all raise `TypeError`, and the message names the
+door to use.
 
-`close()` releases the tokenizer and is safe to call twice. `Tokenizer` is also
-a context manager. `encode`, `decode`, and the `handle` property raise
-`ValueError` after a close, before any C call runs, because a freed address may
-already belong to another object.
+`close()` releases the tokenizer and is safe to call twice. `Tokenizer` is
+also a context manager. `encode`, `decode`, and the `handle` property raise
+`ValueError` after a close, before any C call runs, because a freed address
+may already belong to another object.
 
-## 4. Planning layer
+## Planning layer
 
 The reference plan needs two model-derived numbers:
 
@@ -253,12 +260,12 @@ The reference computes both in PyTorch. The package must not import PyTorch.
 So these two numbers come from C. The rest of the plan is arithmetic with no
 torch, so it stays in `plan.py`.
 
-### 4.1 The C surface
+### The C surface
 
 Add one struct and one function to `include/nanochat/capi.h`:
 
 ```c
-// Model-derived planning inputs (docs/python.md section 4.1). `total` counts
+// Model-derived planning inputs (docs/python.md [The C surface](#the-c-surface)). `total` counts
 // every allocated parameter, including the token and value embeddings.
 // `transformer_matrices` and `lm_head` mirror the reference
 // GPT.num_scaling_params().
@@ -303,7 +310,7 @@ functions, and they can drift. A fixture pins both.
 parameter names. It lands in harness-owned `src/train.cc`, beside the
 file-local `NumMatmulParams`.
 
-### 4.2 Build wiring
+### Build wiring
 
 The narrow call keeps the build wiring small.
 
@@ -318,7 +325,7 @@ The narrow call keeps the build wiring small.
 | `src/BUILD.bazel` | No change when `CountParams` lands in `src/train.cc`. |
 | `bindings/BUILD.bazel` | No change. `//bindings:nanochat_shared` already deps `//src:model`. |
 
-### 4.3 Parameter categories and parity fixture
+### Parameter categories and parity fixture
 
 `CountParams` mirrors the reference `num_scaling_params`. `NumMatmulParams`
 mirrors `num_matmul_params`. The two functions use different groups, and they
@@ -350,11 +357,11 @@ Two traps follow from the reference:
 
 A new tool `tools/dump_fixtures.py plan` writes `tests/data/plan_fixture.bin`
 from the reference. The Oracle workstream owns the tool and the fixture
-(`AGENTS.md` section 1). The test `plan_test.py` compares every field. The
-existing `tools/dump_fixtures.py train` holds token and loss data only, so it
-cannot pin the plan.
+(`AGENTS.md` [purpose](#purpose)). The test `plan_test.py` compares every
+field. The existing `tools/dump_fixtures.py train` holds token and loss data
+only, so it cannot pin the plan.
 
-### 4.4 The Python surface
+### The Python surface
 
 ```python
 @dataclasses.dataclass(frozen=True)
@@ -403,34 +410,35 @@ model = nc.Model(plan.config)
 optimizer = nc.Optimizer(model, **plan.optimizer, **plan.scheduler)
 ```
 
-`Config` carries a `value_embedding` flag. The default keeps the ResFormer value
-embeddings; `Config(value_embedding=False)` matches the Track 3 preset.
+`Config` carries a `value_embedding` flag. The default keeps the ResFormer
+value embeddings; `Config(value_embedding=False)` matches the Track 3 preset.
 `Model.save` writes the self-describing parameter-only checkpoint container,
 version 1. `Model.load` accepts that container, either version of it, and the
 legacy `NCMDL001` file, so a distributed run's checkpoint loads in process
 (`docs/model.md`).
 
-`Model.params()` returns a `ParamView` for each parameter. `ParamView.value` and
-`ParamView.grad` are `TensorView` objects that read and write Python floats
-through the C surface, and `ParamView.grad` is `None` for a parameter without a
-gradient buffer. `Model.dtype` and `TensorView.dtype` report the build compute
-type: `bf16` or `fp32` for a value, and always `fp32` for a gradient
-([precision.md](precision.md) section 5). A `bf16` value view decodes and encodes
-bfloat16 at the boundary, so a caller never sees a two-byte element.
+`Model.params()` returns a `ParamView` for each parameter. `ParamView.value`
+and `ParamView.grad` are `TensorView` objects that read and write Python
+floats through the C surface, and `ParamView.grad` is `None` for a parameter
+without a gradient buffer. `Model.dtype` and `TensorView.dtype` report the
+build compute type: `bf16` or `fp32` for a value, and always `fp32` for a
+gradient ([precision.md](precision.md) section 5). A `bf16` value view decodes
+and encodes bfloat16 at the boundary, so a caller never sees a two-byte
+element.
 
 `Model.bits_per_byte`-style comparisons against a committed reference fixture
 are fp32 gates. A bf16 build cannot reproduce an fp32 golden, so the fixture
-comparison is skipped in a bf16 build and the leg is recorded in the test output
-(precision.md section 6).
+comparison is skipped in a bf16 build and the leg is recorded in the test
+output (precision.md section 6).
 
-## 5. Chat evaluation
+## Chat evaluation
 
 The chat evaluation becomes part of the Python API. The Python side owns the
 task datasets, the prompt rendering, the answer extraction, and the metric
 rules. The C side owns the forward pass. This split is the current behavior of
 `chat_eval.py`, moved under the API.
 
-### 5.1 The Python surface
+### The Python surface in chat evaluation
 
 ```python
 class ChatEvaluator:
@@ -464,7 +472,7 @@ The default task list is `ARC-Easy`, `ARC-Challenge`, `MMLU`, `GSM8K`, and
 `HumanEval`. The baselines are ARC and MMLU `0.25`, and GSM8K and HumanEval
 `0.0`. These rules mirror the reference post-training loop.
 
-### 5.2 The two task paths
+### The two task paths
 
 | Task type | Tasks | C call |
 |---|---|---|
@@ -476,15 +484,16 @@ The default task list is `ARC-Easy`, `ARC-Challenge`, `MMLU`, `GSM8K`, and
 
 `nanochat_cpp/sft_data.py` holds the supervised fine-tuning data. It has the
 reference mixture (SmolTalk, MMLU, and GSM8K), the deterministic task mixture,
-and the BOS-aligned best-fit packer with BOS padding and a `-1` mask. It reuses
-`tasks.load_hub_dataset`. See `docs/post-training.md` section 4.1.
+and the BOS-aligned best-fit packer with BOS padding and a `-1` mask. It
+reuses `tasks.load_hub_dataset`. See `docs/post-training.md` section 4.1.
 
-### 5.3 HumanEval and failure isolation
+### HumanEval and failure isolation
 
 HumanEval runs generated code. The runner calls
 `nanochat.execution.execute_code` from the reference package. That import is
 lazy. `docs/eval.md:167-173` documents it as the vetted guarded executor. A
-local runner needs its own sandbox story, so it is a later change (section 12).
+local runner needs its own sandbox story, so it is a later change (section
+12).
 
 The reference checkout can be absent. `reference.find_reference_repo` raises
 `SystemExit` at `python/nanochat_cpp/reference.py:43-46`. `SystemExit` is not
@@ -499,15 +508,15 @@ per-task handler, so one unavailable task stops the other four.
 - record a `TaskReport` with `skipped=True` and an `error` string;
 - continue to the next task, and return normally.
 
-`chat_core` is a mean over all five tasks (`chat_eval.py:303-310`, `:429-434`).
-So `chat_core` stays `None` when any task reports a skip. `categorical_core`
-stays valid when its three tasks ran. Both stay `None` rather than averaging
-over fewer tasks.
+`chat_core` is a mean over all five tasks (`chat_eval.py:303-310`,
+`:429-434`). So `chat_core` stays `None` when any task reports a skip.
+`categorical_core` stays valid when its three tasks ran. Both stay `None`
+rather than averaging over fewer tasks.
 
 The same isolation policy covers the other stop sites: the vocabulary mismatch
 at `python/nanochat_cpp/chat_eval.py:399-402`, and a library load failure.
 
-### 5.4 Sandbox route
+### Sandbox route
 
 A workstation evaluation must run under the sandbox. The module
 `nanochat_cpp/chat.py` keeps a `main()` entry point for that purpose. The
@@ -521,16 +530,16 @@ An in-process call also obeys the `nanochat_init` rule. So a bare
 `ChatEvaluator` on a workstation stops unless a sandbox is active. A Kaggle
 Notebook uses the `none` backend and calls `ChatEvaluator` directly.
 
-## 6. Orchestration layer
+## Orchestration layer
 
 The host tool has two Python layers, and one command table.
 
 `python/nanochat_cpp/cli.py` is the command line. It owns the dispatch, the
 argument assembly, the Bazel wiring, the build lock, and the sandbox and queue
-routing. `tools/nanochat` is the Python entry point that starts it, so the path
-stays stable for the Bazel `--run_under` strings. The resource launcher is
-`python/nanochat_cpp/sandbox.py`. See `docs/python.md`
-(section 4, decisions 1 and 10) and `docs/sandbox.md`.
+routing. `tools/nanochat` is the Python entry point that starts it, so the
+path stays stable for the Bazel `--run_under` strings. The resource launcher
+is `python/nanochat_cpp/sandbox.py`. See `docs/python.md` ([the network
+(S2)](sandbox.md#the-network-s2), decisions 1 and 10) and `docs/sandbox.md`.
 
 `nanochat_cpp.toolchain` is the typed client. It exposes every command as a
 Python function, builds the argument list, runs `tools/nanochat` through
@@ -557,9 +566,9 @@ GPU queue directly. `cli.py` is the only place that does.
 | `commands()` | the command list |
 
 The command table in `_entry.py` is the single source of truth. It holds the
-command list, the help lines, and the summary of each row. `cli.py` renders the
-usage block from it and dispatches one handler per row. `toolchain.py` reads it
-for `commands()` and `dispatch()`. A new subcommand is one row.
+command list, the help lines, and the summary of each row. `cli.py` renders
+the usage block from it and dispatches one handler per row. `toolchain.py`
+reads it for `commands()` and `dispatch()`. A new subcommand is one row.
 
 `CommandResult` holds `argv`, `returncode`, `stdout`, `stderr`, and `seconds`.
 `ToolError` carries the failing `argv`, the return code, and `stderr`.
@@ -572,7 +581,7 @@ When the process already runs inside a sandbox or a queued job, the layer must
 not submit another job. `cli.py` reads `NANOCHAT_SANDBOX` and
 `NANOCHAT_GPU_QUEUED`. This rule removed `launcher.py`.
 
-## 7. Checkpoint conversion
+## Checkpoint conversion
 
 `nanochat_cpp/checkpoint.py` stays. It converts a reference `.pt` state
 dictionary to the checkpoint container. It imports `torch` on use only. The
@@ -587,7 +596,7 @@ record lists, and one call reads them back. The module keeps the torch-side
 work: the name remap, the path resolution, the optimizer reassembly, and the
 dtype policy.
 
-### 7.1 The run metadata read
+### The run metadata read
 
 `read_metadata(path)` returns the run metadata block of the container as one
 mapping. It calls `nanochat_checkpoint_metadata_read` and the flat getters
@@ -601,16 +610,16 @@ without a second parser, and `stage` and `precision` are the names in
 
 A version 0 file carries no metadata block, so it reports the defaults of
 every key, taken from the C values rather than invented here.
-`detect_format(path)` answers the one question the C surface does not: it reads
-the header prefix (the magic and the version word) and returns `"version-0"` or
-`"version-1"`. `parse_checkpoint` keeps its two-element tuple, so
-`read_metadata` is additive and no existing caller changes (`docs/checkpoint-format.md`
-sections 5.3 and 5.4 for the block itself).
+`detect_format(path)` answers the one question the C surface does not: it
+reads the header prefix (the magic and the version word) and returns
+`"version-0"` or `"version-1"`. `parse_checkpoint` keeps its two-element
+tuple, so `read_metadata` is additive and no existing caller changes
+(`docs/checkpoint-format.md` sections 5.3 and 5.4 for the block itself).
 
-## 8. Removed files
+## Removed files
 
-This section is the historical migration record. The project removed the listed
-files, and the migration is complete.
+This section is the historical migration record. The project removed the
+listed files, and the migration is complete.
 
 | Path | Action |
 |---|---|
@@ -625,12 +634,13 @@ files, and the migration is complete.
 | `docs/python-bridge.md` | Remove. This document replaces it. |
 | `docs/python-api.md` | Remove. This document replaces it. |
 
-## 9. Documentation
+## Documentation
 
 This document must also carry the content that the removed documents hold
-today. Section 3.1 carries the `nanochat_init` sandbox rule. Section 3.2
-carries the Kaggle install cell and the library search order. A later edit
-adds the C ABI contract from `python-api.md` section 4.
+today. [sandbox rule](#sandbox-rule) carries the `nanochat_init` sandbox rule.
+[kaggle delivery](#kaggle-delivery) carries the Kaggle install cell and the
+library search order. A later edit adds the C ABI contract from
+`python-api.md` [planning layer](#planning-layer).
 
 Update these references.
 
@@ -648,7 +658,7 @@ Update these references.
 | `tools/check_tokenizer_parity.py` at line 12 | Point at `python.md`. |
 | `tools/convert_checkpoint.py` | Point at `python.md`. |
 
-## 10. Migration
+## Migration
 
 This section is the historical migration record. The steps are complete.
 
@@ -662,13 +672,13 @@ This section is the historical migration record. The steps are complete.
 3. Add `chat.py` and a fixture test.
 4. Add `toolchain.py`, `_entry.py`, and `doctor --json`.
 5. Write this document. Mark the two old documents as deprecated.
-6. Remove the files in section 8 and their build targets.
-7. Delete the two old documents and fix the references in section 9.
+6. Remove the files in [removed files](#removed-files) and their build targets.
+7. Delete the two old documents and fix the references in [documentation](#documentation).
 8. Run `tools/nanochat check`.
 
 Steps 1 to 4 add the replacement. Steps 6 and 7 remove the old surface.
 
-## 11. Tests
+## Tests
 
 | Test | Task |
 |---|---|
@@ -678,12 +688,12 @@ Steps 1 to 4 add the replacement. Steps 6 and 7 remove the old surface.
 | `python/tests/sft_test.py` | `sft.run` pins its argv, including `api.model_flags(config)`, with a fake toolchain. |
 | `python/tests/rl_test.py` | The RL worker argv and the message protocol, including `warm_start` as the load path. |
 | `python/tests/build_test.py` | `_build.stage_binary` over a fake tree, and the one `build_stages` command line. |
-| `python/tests/pipeline_test.py` | The base, SFT, and RL chain over the `demo` profile: assertions A1 to A9 of `docs/post-training.md` Part 2, section 7. |
+| `python/tests/pipeline_test.py` | The base, SFT, and RL chain over the `demo` profile: assertions A1 to A9 of `docs/post-training.md` [One chain on three hosts](post-training.md#one-chain-on-three-hosts), section 7. |
 | `python/tests/toolchain_test.py` | The argv for every command, against a fake entry script. |
 | `python/tests/api_test.py` | The tokenizer handle guard, the two doors, and the closed-tokenizer error. |
 | `python/tests/core_test.py` | Unchanged. |
 
-### 11.1 Coverage from the removed self-test
+### Coverage from the removed self-test
 
 The change removes `selftest.py`. Assign each check to a target:
 
@@ -701,7 +711,7 @@ at line 139 when the targets land.
 The `toolchain_test.py` target is hermetic. It needs no library, no Bazel, and
 no GPU.
 
-## 13. Decisions
+## Decisions
 
 The design decisions are closed:
 
@@ -710,34 +720,35 @@ The design decisions are closed:
    `plan.py`. Reason: only two functions need torch, and
    `EstimateFlopsPerToken` already exists in C.
 2. **D2, HumanEval.** Keep the lazy reference `execute_code`. Add the per-task
-   isolation in section 5.3.
+   isolation in [humanEval and failure isolation](#humaneval-and-failure-isolation).
 3. **D3, ownership.** `CountParams` lands in harness-owned `src/train.cc`.
    `include/nanochat/*.h` and `capi.h` stay architect-owned.
-4. **The parameter categories.** Section 4.3 pins `total` and the category for
+4. **The parameter categories.** [parameter categories and parity fixture](#parameter-categories-and-parity-fixture) pins `total` and the category for
    every C++ name.
 
-## 14. The self-evolution loop (not implemented)
+## The self-evolution loop (not implemented)
 
 The loop accepts a goal, reasons with a checkpoint, acts on the tree, measures
 the result, and asks for help when it is stuck. It records each help event,
-trains on the record, and publishes a new checkpoint. Six jobs follow: accept a
-goal; reason and act with a checkpoint; detect a stuck state; record every
+trains on the record, and publishes a new checkpoint. Six jobs follow: accept
+a goal; reason and act with a checkpoint; detect a stuck state; record every
 transition as training data; train and evaluate a new checkpoint; publish and
 fetch through the Hugging Face Hub.
 
 **The layers.** Four layers sit above the L0 to L6 stack of
-[build.md](build.md#layers-and-the-one-seam), and they do not renumber it. E4 is the human
-surface: goal intake, approvals, answers, and stop. E3 is the loop: controller,
-stuck detector, and safety gate. E2 holds the services: teacher gateway,
-trajectory store, dataset builder, checkpoint registry, verifier, and code
-editor. E1 is the existing toolchain and API. The dependencies point down.
+[build.md](build.md#layers-and-the-one-seam), and they do not renumber it. E4
+is the human surface: goal intake, approvals, answers, and stop. E3 is the
+loop: controller, stuck detector, and safety gate. E2 holds the services:
+teacher gateway, trajectory store, dataset builder, checkpoint registry,
+verifier, and code editor. E1 is the existing toolchain and API. The
+dependencies point down.
 
 **The principles.** The checkpoint is the substrate and the controller is only
-process. The teacher is a scaffold that the trajectory dataset removes. A human
-is the top tier. Every transition is data, a failed step and a human correction
-included. Each resource has one writer, and a failed build discards the edit.
-Every child job runs under `tools/nanochat`. The controller is the one exception:
-it runs for hours and blocks on human input, so it sets
+process. The teacher is a scaffold that the trajectory dataset removes. A
+human is the top tier. Every transition is data, a failed step and a human
+correction included. Each resource has one writer, and a failed build discards
+the edit. Every child job runs under `tools/nanochat`. The controller is the
+one exception: it runs for hours and blocks on human input, so it sets
 `NANOCHAT_SANDBOX_BACKEND=none` for itself.
 
 | Role | Responsibility | Model |
@@ -753,50 +764,51 @@ The controller never generates text. It selects an action.
 
 **The control loop.** One iteration is one step through `IDLE`, `PLAN`, `REASON`,
 `ACT`, `OBSERVE`, `VERIFY`, `REFLECT`, and then one of `STUCK`, `ESCALATE`,
-`WAIT_HUMAN`, `TRAIN`, `DEPLOY`, `DONE`, or `FAILED`. `ACT` runs the action under
-the sandbox, `WAIT_HUMAN` blocks durably so that a restart resumes the goal, and
-`TRAIN` unloads the reason model first. The controller enforces a budget of
-tokens, teacher calls, GPU seconds, and wall clock at each transition, and a
-spent budget parks the goal.
+`WAIT_HUMAN`, `TRAIN`, `DEPLOY`, `DONE`, or `FAILED`. `ACT` runs the action
+under the sandbox, `WAIT_HUMAN` blocks durably so that a restart resumes the
+goal, and `TRAIN` unloads the reason model first. The controller enforces a
+budget of tokens, teacher calls, GPU seconds, and wall clock at each
+transition, and a spent budget parks the goal.
 
 **The components.** The controller selects the state, enforces the budget, calls
 the safety gate, and writes one trajectory record per transition. The goal
 manager persists each goal with its budget and status. The policy has two
-backends: `NanochatPolicy` loads a checkpoint through `api.py` on the local GPU,
-and `TeacherPolicy` calls one configurable remote model. Either returns a shell
-action, a code patch, a question, or a stop, and the executor runs it through
-`toolchain.py`, never through Bazel or a binary directly. The stuck detector
-fires on a repeated error, a flat verifier score, a step or budget limit, no
-valid action, or a repeated action with no state change. The escalation manager
-routes the event to the teacher, then to the human, and blocks the goal durably.
-The trajectory store is an append-only JSON Lines log with a SQLite index and a
-content hash per record, and the dataset builder renders it with `chat.py` for
-the template and the loss mask and `sft_data.py` for the mixture. The verifier
-treats a build or lint failure as a hard failure, then scores the
-`tools/nanochat check` and `tasks.py` pass rates over a pre-populated cache, so a
-scored goal needs no network. The code editor applies a patch, builds and tests
-it, restores the previous revision on failure, and records the failed patch as a
-negative sample. The lifecycle manager owns the GPU tenure and frees the model
-with `nanochat_model_free` before it releases the GPU. The registry holds the
-version graph, marks one version current, and restores the parent when a metric
-does not improve. The Hub transport publishes the container through the `hf`
-command line interface. The safety gate checks every action against a short rule
-list and a small denylist, and the observer writes one log line per step.
+backends: `NanochatPolicy` loads a checkpoint through `api.py` on the local
+GPU, and `TeacherPolicy` calls one configurable remote model. Either returns a
+shell action, a code patch, a question, or a stop, and the executor runs it
+through `toolchain.py`, never through Bazel or a binary directly. The stuck
+detector fires on a repeated error, a flat verifier score, a step or budget
+limit, no valid action, or a repeated action with no state change. The
+escalation manager routes the event to the teacher, then to the human, and
+blocks the goal durably. The trajectory store is an append-only JSON Lines log
+with a SQLite index and a content hash per record, and the dataset builder
+renders it with `chat.py` for the template and the loss mask and `sft_data.py`
+for the mixture. The verifier treats a build or lint failure as a hard
+failure, then scores the `tools/nanochat check` and `tasks.py` pass rates over
+a pre-populated cache, so a scored goal needs no network. The code editor
+applies a patch, builds and tests it, restores the previous revision on
+failure, and records the failed patch as a negative sample. The lifecycle
+manager owns the GPU tenure and frees the model with `nanochat_model_free`
+before it releases the GPU. The registry holds the version graph, marks one
+version current, and restores the parent when a metric does not improve. The
+Hub transport publishes the container through the `hf` command line interface.
+The safety gate checks every action against a short rule list and a small
+denylist, and the observer writes one log line per step.
 
 **The data model.** A trajectory record carries `id` (the content hash),
 `goal_id`, `step`, `state` (the chat history and a bounded workspace digest),
-`action`, `observation` (exit code, output, and duration), `score`, `stuck`, the
-`intervention` or null, `policy`, `checkpoint`, `revision`, and `time`. The data
-splits into a positive set, an intervention set of teacher or human answers,
-which has the highest value, and a negative set for a later preference method. A
-checkpoint version carries `version`, `parent`, `revision`, `dataset` (the
-training-set hash), `metrics`, and `hub_path`.
+`action`, `observation` (exit code, output, and duration), `score`, `stuck`,
+the `intervention` or null, `policy`, `checkpoint`, `revision`, and `time`.
+The data splits into a positive set, an intervention set of teacher or human
+answers, which has the highest value, and a negative set for a later
+preference method. A checkpoint version carries `version`, `parent`,
+`revision`, `dataset` (the training-set hash), `metrics`, and `hub_path`.
 
 **The teacher exit.** Each intervention is a labeled example, and each training
 round distills the teacher into the checkpoint. The loop drops the online
-teacher when a checkpoint stays within 5 percent of the teacher pass rate over 20
-consecutive held-out tasks with no escalation. The teacher returns only for a
-new task type.
+teacher when a checkpoint stays within 5 percent of the teacher pass rate over
+20 consecutive held-out tasks with no escalation. The teacher returns only for
+a new task type.
 
 **GPU tenure.** There is one GPU, so the work is serial. Reasoning and training
 both hold it, an evaluation holds it briefly, and a teacher call uses only the
@@ -813,22 +825,23 @@ so the unload step is mandatory.
 | The GPU is busy | wait in the queue |
 
 **Safety.** The sandbox protects the host, not the goal, so a separate gate
-applies. A code edit outside the owned directory, a Hub upload, and a Hub delete
-each need human approval. The caps are 200k policy tokens, 10 teacher calls, one
-GPU hour, and six hours of wall clock by default. One action writes one
-immutable audit record. A stop file is checked at every transition, and `SIGINT`
-stops a blocked controller.
+applies. A code edit outside the owned directory, a Hub upload, and a Hub
+delete each need human approval. The caps are 200k policy tokens, 10 teacher
+calls, one GPU hour, and six hours of wall clock by default. One action writes
+one immutable audit record. A stop file is checked at every transition, and
+`SIGINT` stops a blocked controller.
 
 **The layout.** One package `python/nanochat_cpp/evolve/` holds the modules named
 above, plus one tool, `tools/evolve`. The state lives outside the tree under
 `~/.cache/nanochat_cpp/evolve/`, and one goal is active at a time. The system
-adds no C++ kernel and no public C function; it reuses `toolchain.py`, `api.py`,
-`chat.py`, `sft.py`, `sft_data.py`, `rl.py`, `tasks.py`, `checkpoint.py`, the C
-ABI in `include/nanochat/capi.h`, the `tools/nanochat` entry point, and
-`notebooks/pi_agent.py`, which is the precedent for the teacher path.
+adds no C++ kernel and no public C function; it reuses `toolchain.py`,
+`api.py`, `chat.py`, `sft.py`, `sft_data.py`, `rl.py`, `tasks.py`,
+`checkpoint.py`, the C ABI in `include/nanochat/capi.h`, the `tools/nanochat`
+entry point, and `notebooks/pi_agent.py`, which is the precedent for the
+teacher path.
 
 **The one open risk.** A weak verifier lets the loop drift, so keep held-out
 tests against reward hacking. The other risks have a control in the table
-above: the teacher spend has a hard cap, an unsafe edit has a rollback gate, SFT
-keeps a mixed dataset and a regression suite, and the controller relies on
+above: the teacher spend has a hard cap, an unsafe edit has a rollback gate,
+SFT keeps a mixed dataset and a regression suite, and the controller relies on
 `nanochat.slice` for its host limit.

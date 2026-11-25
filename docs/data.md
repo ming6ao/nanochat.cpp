@@ -1,7 +1,7 @@
 # Data input and tokenization
 
-Training and evaluation read parquet documents and tokenize them during the run.
-There is no shard pre-pass, no Python at runtime, and no DuckDB.
+Training and evaluation read parquet documents and tokenize them during the
+run. There is no shard pre-pass, no Python at runtime, and no DuckDB.
 
 ```text
 parquet -> native reader -> on-the-fly tokenizer -> packed rows -> train step
@@ -22,11 +22,11 @@ tools/nanochat train -- ./bazel-bin/src/nanochat_cli train \
   --tokenizer tok.bin --layers 12 --seq 1024
 ```
 
-The checkpoint format is in [checkpoint-format.md](checkpoint-format.md). Known
-divergences from the reference are in [parity.md](parity.md). The chat template
-stays in the bridge ([post-training.md](post-training.md) section 9).
+The checkpoint format is in [checkpoint-format.md](checkpoint-format.md).
+Known divergences from the reference are in [parity.md](parity.md). The chat
+template stays in the bridge ([post-training.md](post-training.md) section 9).
 
-## 1. Scope
+## Scope
 
 The tokenizer supplies these functions:
 
@@ -45,40 +45,42 @@ These functions stay out of scope:
 - Distributed training.
 - The Python bridge policy.
 
-## 2. Reference behavior
+## Reference behavior
 
-The port copies the reference behavior. The reference is `rustbpe` for training
-and `tiktoken` for inference.
+The port copies the reference behavior. The reference is `rustbpe` for
+training and `tiktoken` for inference.
 
-### 2.1 Training
+### Training
 
 `rustbpe` runs three steps: split each document with the split pattern, count
 each unique chunk, and run the merge loop.
 
-The merge loop keeps a max-heap of pair counts. The loop pops the pair with the
-largest count. A tie breaks on the smallest pair. A pair compares the left id
-first and the right id second. The loop merges every occurrence in each affected
-chunk. It then refreshes the counts and the positions with a lazy update.
+The merge loop keeps a max-heap of pair counts. The loop pops the pair with
+the largest count. A tie breaks on the smallest pair. A pair compares the left
+id first and the right id second. The loop merges every occurrence in each
+affected chunk. It then refreshes the counts and the positions with a lazy
+update.
 
 The output is an ordered list of merges. The merge index gives the token id.
 The base vocabulary holds 256 byte tokens plus one token per merge.
 
-### 2.2 Encoding
+### Encoding
 
 `tiktoken` keeps a dictionary from token bytes to rank. The rank is the token
-id. Encoding splits the text, maps each piece to its bytes, and merges the pair
-with the lowest rank. The loop stops when no pair matches.
+id. Encoding splits the text, maps each piece to its bytes, and merges the
+pair with the lowest rank. The loop stops when no pair matches.
 
-### 2.3 Decoding
+### Decoding
 
 `tiktoken` concatenates the bytes of every token. It then converts the byte
-string to UTF-8 with the `replace` error mode. This conversion is lossy. A token
-that holds a partial UTF-8 sequence becomes one replacement character, U+FFFD.
+string to UTF-8 with the `replace` error mode. This conversion is lossy. A
+token that holds a partial UTF-8 sequence becomes one replacement character,
+U+FFFD.
 
 A special token decodes to its own name. For example, the id for `<|bos|>`
 decodes to the seven bytes `<|bos|>`.
 
-### 2.4 Special tokens
+### Special tokens
 
 The reference tokenizer assigns the ids in this order, directly after the base
 vocabulary.
@@ -95,20 +97,21 @@ vocabulary.
 | 7 | `<|output_start|>` |
 | 8 | `<|output_end|>` |
 
-The base vocabulary size is `vocab_size - 9`. For the shipped 32768 vocabulary,
-the base holds 32759 tokens. The special ids run from 32759 to 32767.
+The base vocabulary size is `vocab_size - 9`. For the shipped 32768
+vocabulary, the base holds 32759 tokens. The special ids run from 32759 to
+32767.
 
-### 2.5 The split pattern
+### The split pattern
 
-The pattern below is the nanochat pattern. It differs from the GPT-4 pattern in
-one detail: the number group holds one or two digits, not one to three.
+The pattern below is the nanochat pattern. It differs from the GPT-4 pattern
+in one detail: the number group holds one or two digits, not one to three.
 
 ```text
 '(?i:[sdmt]|ll|ve|re)|[^\r\n\p{L}\p{N}]?+\p{L}+|\p{N}{1,2}| ?[^\s\p{L}\p{N}]++[\r\n]*|\s*[\r\n]|\s+(?!\S)|\s+
 ```
 
-The pattern has seven alternatives. A match picks the leftmost alternative. The
-alternatives are, in order:
+The pattern has seven alternatives. A match picks the leftmost alternative.
+The alternatives are, in order:
 
 1. An apostrophe plus a contraction (`'s`, `'ll`, `'ve`, and similar).
 2. An optional symbol, then one or more letters.
@@ -121,7 +124,7 @@ alternatives are, in order:
 `tiktoken` uses the `fancy-regex` engine. That engine supports the possessive
 quantifiers (`?+`, `++`) and the lookahead (`(?!\S)`) in the pattern.
 
-## 3. Design decisions
+## Design decisions
 
 | ID | Decision | Reason |
 |---|---|---|
@@ -138,13 +141,14 @@ nanochat pattern only. The generator writes the pattern into the artifact, so
 the loader can check it.
 
 D2 pins one Unicode version. The splitter needs three predicates: letter
-(`\p{L}`), digit (`\p{N}`), and whitespace (`\s`). The letter table holds about
-694 ranges, the digit table about 148, and the whitespace table 10.
+(`\p{L}`), digit (`\p{N}`), and whitespace (`\s`). The letter table holds
+about 694 ranges, the digit table about 148, and the whitespace table 10.
 
-## 4. Architecture and file layout
+## Architecture and file layout
 
 The tokenizer is a host utility. It uses the C++ standard library and OpenMP.
-It does not include `nanochat/kernels.h`. Every test runs on the CPU (tier T0).
+It does not include `nanochat/kernels.h`. Every test runs on the CPU (tier
+T0).
 
 | File | Contents |
 |---|---|
@@ -157,15 +161,16 @@ It does not include `nanochat/kernels.h`. Every test runs on the CPU (tier T0).
 | `src/tokenizer/unicode_tables.inc` | The generated range tables (Unicode 16.0.0). |
 | `src/tokenizer/bpe_trainer.cc` | The chunk counts and the merge loop. |
 | `src/tokenizer/tok_train_main.cc` | The training command line. |
-| `src/parquet/reader.{h,cc}` | The native parquet reader. Part 1 holds its design. |
+| `src/parquet/reader.{h,cc}` | The native parquet reader. [The native parquet reader](#the-native-parquet-reader) holds its design. |
 | `tools/gen_unicode_tables.py` | The table generator. |
 | `tools/dump_fixtures.py tokenizer` | The reference fixture generator. |
 | `tools/check_tokenizer_parity.py` | The full-vocabulary parity gate. |
 
-## 5. Artifact format
+## Artifact format
 
 The container is the only runtime tokenizer artifact. The native trainer
-`tok_train_main` is the only producer. The runtime never reads a Python pickle.
+`tok_train_main` is the only producer. The runtime never reads a Python
+pickle.
 
 The artifact is little-endian. The loader checks the magic and the version. It
 returns an error for a bad file, and `LoadTokenizer` returns `null`.
@@ -186,21 +191,21 @@ The loader derives the token bytes from the merge pairs. A byte token has one
 byte. A merge token has the bytes of its two parts. A special token has zero
 bytes.
 
-## 6. The splitter
+## The splitter
 
-`src/tokenizer/split_pattern.cc` implements the pattern as a scanner over UTF-8
-codepoints. The scanner holds one start position. At each start it tries the
-seven alternatives in order, and it takes the first match. It then advances the
-start past the match.
+`src/tokenizer/split_pattern.cc` implements the pattern as a scanner over
+UTF-8 codepoints. The scanner holds one start position. At each start it tries
+the seven alternatives in order, and it takes the first match. It then
+advances the start past the match.
 
 The scanner must copy the possessive quantifiers. In alternative 2, the
 optional symbol never gives back its match. For the string `" !abc"`, the
 scanner returns `" !"` then `"abc"`. Alternative 4 wins for the first piece.
 
-The scanner classifies each codepoint with the generated tables. The tables list
-the ranges in ascending order, and a lookup uses a binary search.
+The scanner classifies each codepoint with the generated tables. The tables
+list the ranges in ascending order, and a lookup uses a binary search.
 
-## 7. The encoder
+## The encoder
 
 Encoding runs two steps for each piece from the splitter:
 
@@ -211,19 +216,20 @@ Step 2 is the standard BPE loop. The reference and the port pick the same pair
 because the rank order does not change. The encoder reads the ranks from the
 artifact.
 
-## 8. The decoder and on-the-fly decode
+## The decoder and on-the-fly decode
 
 nanochat decodes a token column during generation. `nanochat/engine.py` yields
-one token per row per step. The consumer prints the text for that token at once.
+one token per row per step. The consumer prints the text for that token at
+once.
 
-### 8.1 The `Decode` primitive
+### The `Decode` primitive
 
 `Tokenizer::Decode` copies the bytes of each token into one buffer. It then
 converts the buffer to a C++ `std::string`. The conversion mirrors the lossy
 UTF-8 mode of `tiktoken`, so a bad byte becomes U+FFFD. A special token
 contributes its name bytes.
 
-### 8.2 Per-token bytes
+### Per-token bytes
 
 The stream needs the bytes of one token. The interface has one method:
 
@@ -235,12 +241,12 @@ virtual bool AppendTokenBytes(int id, std::string* out) const = 0;
 `TokenBytes()` reports the byte length of each token for bits per byte. A
 special token has length zero.
 
-### 8.3 Streaming decode
+### Streaming decode
 
-A single token can end in the middle of a UTF-8 sequence. The reference decodes
-that token to U+FFFD, and the next token repairs nothing. A reader then sees a
-stray replacement character. The 32768 vocabulary has 74 merges with this
-property, for example the two bytes `\xe2\x80`.
+A single token can end in the middle of a UTF-8 sequence. The reference
+decodes that token to U+FFFD, and the next token repairs nothing. A reader
+then sees a stray replacement character. The 32768 vocabulary has 74 merges
+with this property, for example the two bytes `\xe2\x80`.
 
 The port offers a small buffer to avoid the stray character:
 
@@ -267,14 +273,14 @@ UTF-8 prefix. It holds the rest. `Flush` emits the held bytes at the end of a
 row.
 
 The stream decoder is a local choice, not reference behavior. A consumer that
-needs exact parity calls `Decode` per token instead. The parity test covers both
-modes.
+needs exact parity calls `Decode` per token instead. The parity test covers
+both modes.
 
-### 8.4 Special tokens in a stream
+### Special tokens in a stream
 
 The stream decodes a special token to its name, like the reference. A chat
-consumer often wants to hide or to highlight a special token. The interface has
-a predicate for that case:
+consumer often wants to hide or to highlight a special token. The interface
+has a predicate for that case:
 
 ```cpp
 virtual bool IsSpecial(int id) const = 0;
@@ -283,7 +289,7 @@ virtual bool IsSpecial(int id) const = 0;
 The consumer reads the id before the text. It can drop the token, or it can
 print the name.
 
-### 8.5 The generation loop
+### The generation loop
 
 The C++ generation loop decodes as it samples. For each step:
 
@@ -292,11 +298,11 @@ The C++ generation loop decodes as it samples. For each step:
 3. Push the id into the stream decoder.
 4. Write the returned text to the output.
 
-The loop in `nanochat/engine.py` also decodes a Python block for the calculator
-tool. That path decodes a full token list, then encodes a result string. The
-same two primitives serve it: `Decode` and `Encode`.
+The loop in `nanochat/engine.py` also decodes a Python block for the
+calculator tool. That path decodes a full token list, then encodes a result
+string. The same two primitives serve it: `Decode` and `Encode`.
 
-## 9. The trainer
+## The trainer
 
 `BpeTrainer` ports `rustbpe`'s `train_core_incremental`:
 
@@ -315,13 +321,14 @@ class BpeTrainer {
 ```
 
 The trainer splits each document with the same scanner as the encoder. It adds
-the count of each unique chunk, and `Train` runs the merge loop. The merge loop
-stays single-threaded, because the result must not depend on thread order. The
-split and count step can use OpenMP, because the reduction is commutative.
+the count of each unique chunk, and `Train` runs the merge loop. The merge
+loop stays single-threaded, because the result must not depend on thread
+order. The split and count step can use OpenMP, because the reduction is
+commutative.
 
-The pair counter uses `int64`. The reference uses `int32`, and a real corpus can
-come close to the `int32` limit. The wider type changes no result below the
-limit.
+The pair counter uses `int64`. The reference uses `int32`, and a real corpus
+can come close to the `int32` limit. The wider type changes no result below
+the limit.
 
 ```bash
 # One document per line, or a parquet dataset.
@@ -334,7 +341,7 @@ limit.
 `--doc-cap` is the per-document character cap. `--max-chars` is the total
 character budget.
 
-## 10. The loader and row packing
+## The loader and row packing
 
 `DocumentSource` sits beside `DataLoader` in `include/nanochat/dataloader.h`:
 
@@ -352,14 +359,14 @@ text source serves the tests.
 
 `DataLoader` takes a `DocumentSource` and a `Tokenizer`. A producer thread
 encodes documents and packs rows. The packer is the reference best-fit rule:
-every row starts with `BOS`, the largest fitting document wins, and the shortest
-document fills the last gap. The token byte lengths for bits-per-byte come from
-`Tokenizer::TokenBytes()`, not from a sidecar file.
+every row starts with `BOS`, the largest fitting document wins, and the
+shortest document fills the last gap. The token byte lengths for bits-per-byte
+come from `Tokenizer::TokenBytes()`, not from a sidecar file.
 
-`DataLoader::Reset` cycles epochs, so a resumed run starts at the first row of a
-new epoch.
+`DataLoader::Reset` cycles epochs, so a resumed run starts at the first row of
+a new epoch.
 
-## 11. Command-line use
+## Command-line use
 
 | Flag | Meaning |
 |---|---|
@@ -370,12 +377,12 @@ new epoch.
 | `--buffer-docs <n>` | the bounded document buffer |
 | `--packed-rows <path>` | read pre-packed rows instead of documents |
 
-`nanochat_cli train` and `nanochat_cli eval` take these flags. The Python layer
-passes parquet paths and the `NCTOKEN1` path when that artifact exists, so no
-shard is written. The former shard producer (`tok_shard_main`), its writer, and
-the `NANO` shard reader are gone.
+`nanochat_cli train` and `nanochat_cli eval` take these flags. The Python
+layer passes parquet paths and the `NCTOKEN1` path when that artifact exists,
+so no shard is written. The former shard producer (`tok_shard_main`), its
+writer, and the `NANO` shard reader are gone.
 
-## 12. Tests and parity
+## Tests and parity
 
 Every test is tier T0. The tests need no GPU and no broker.
 
@@ -403,15 +410,15 @@ The fixture is data, so the C++ test never imports Python. The script runs the
 reference twice, and it checks that the two merge hashes agree.
 
 `tools/check_tokenizer_parity.py` is the full-vocabulary gate. It builds a
-corpus from the parquet shards, trains the reference `rustbpe`, runs the native
-`tok_train_main` on the same corpus, and compares every base token. On a
-40M-character ClimbMix corpus at `vocab_size` 32768, both reach 32503 merges and
-all 32759 base tokens match.
+corpus from the parquet shards, trains the reference `rustbpe`, runs the
+native `tok_train_main` on the same corpus, and compares every base token. On
+a 40M-character ClimbMix corpus at `vocab_size` 32768, both reach 32503 merges
+and all 32759 base tokens match.
 
-The reader matches `pyarrow` byte for byte on three real ClimbMix shards: count
-`254976`, bytes `757805763`, and an identical FNV-1a hash.
+The reader matches `pyarrow` byte for byte on three real ClimbMix shards:
+count `254976`, bytes `757805763`, and an identical FNV-1a hash.
 
-## 13. Limits
+## Limits
 
 - **Unicode drift.** The tables must come from Unicode 16.0.0, the version inside
   `tiktoken`. The random corpus test catches a difference.
@@ -426,12 +433,12 @@ The reader matches `pyarrow` byte for byte on three real ClimbMix shards: count
 - **ZSTD is the one host dependency of the reader.** It links the parquet package
   only, so the model and the kernels stay vendor-free.
 
-## Part 1. The native parquet reader
+## The native parquet reader
 
 The data path is `parquet -> native reader -> on-the-fly tokenizer -> training
 rows`. Two results follow: no shard pre-pass, and no DuckDB.
 
-### 1. Why a native reader is feasible
+### Why a native reader is feasible
 
 One writer produced every dataset file: `parquet-cpp-arrow version 21.0.0`. A
 scan of 33 ClimbMix shards and 2732 column chunks shows one fixed shape:
@@ -452,7 +459,7 @@ The reader supports this subset and rejects everything else with an error. The
 supported subset is small. The container is not: it needs a Thrift compact
 footer, page headers, RLE bit-packed levels, and ZSTD frames.
 
-### 2. The dependency
+### The dependency
 
 - ZSTD comes from the Bazel Central Registry: `bazel_dep(name = "zstd", version =
   "1.5.7")`, target `@zstd//:zstd`.
@@ -463,7 +470,7 @@ footer, page headers, RLE bit-packed levels, and ZSTD frames.
   `duckdb_static_loader.cc` all left the tree. ZSTD is about 1 MB and DuckDB was
   about 78 MB.
 
-### 3. Package layout
+### Package layout
 
 ```
 src/parquet/
@@ -474,7 +481,7 @@ src/parquet/
   *_test.cc
 ```
 
-### 4. The reader API
+### The reader API
 
 ```cpp
 class ParquetReader {
@@ -491,18 +498,20 @@ class ParquetReader {
 ```
 
 `Open` takes a file glob or a file list. `Next` streams one bounded batch of
-documents. The reader selects the text column, orders the rows by file name and
-row number, and preserves the dataset order. A small batch size bounds memory.
+documents. The reader selects the text column, orders the rows by file name
+and row number, and preserves the dataset order. A small batch size bounds
+memory.
 
-The reader rejects each unsupported feature with its own error and its own test.
-The list is another codec, a dictionary page, `DATA_PAGE_V2`, a nested column,
-more than one leaf, a null value, and another value encoding.
+The reader rejects each unsupported feature with its own error and its own
+test. The list is another codec, a dictionary page, `DATA_PAGE_V2`, a nested
+column, more than one leaf, a null value, and another value encoding.
 
-### 5. What a new dataset needs
+### What a new dataset needs
 
 A new writer must keep the shape above or the reader rejects its file. When a
 producer changes the shape, regenerate the packed-row parity fixture from that
-producer, so `//tests:loader_parity_test` compares the same bytes on both sides.
+producer, so `//tests:loader_parity_test` compares the same bytes on both
+sides.
 
 ## See also
 

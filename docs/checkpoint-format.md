@@ -1,14 +1,14 @@
 # Checkpoint format and notebook lifecycle
 
 Every writer writes version 1, which adds the run metadata block between the
-header and the parameter count (section 5.3), and the reader accepts version 0
-and version 1. The fp32, bf16,
-and reserved int8 codes and the attribute block are unchanged. The C++ writer
-stores the true tensor shape. The record byte layout lives only in `src/data.cc`,
-the metadata block in `src/fields.cc` and `src/checkpoint_metadata.cc`, and a
-host tool reaches both through the `nanochat_checkpoint_*` C surface. The
-parameter-only read is in the tree: the flag on
-`Checkpoint::Load`, the `Checkpointer::LoadModel` choice, the
+header and the parameter count ([the metadata
+section](#the-metadata-section)), and the reader accepts version 0 and version
+1. The fp32, bf16, and reserved int8 codes and the attribute block are
+unchanged. The C++ writer stores the true tensor shape. The record byte layout
+lives only in `src/data.cc`, the metadata block in `src/fields.cc` and
+`src/checkpoint_metadata.cc`, and a host tool reaches both through the
+`nanochat_checkpoint_*` C surface. The parameter-only read is in the tree: the
+flag on `Checkpoint::Load`, the `Checkpointer::LoadModel` choice, the
 `nanochat_runtime_load_weights` C entry point, and the Python
 `MeshRuntime.load(path, optimizer=)` argument. Part B is in the tree: the two
 shared modules, the three notebooks, and the one-device runtime masked-loss
@@ -18,7 +18,7 @@ The document has two parts. Part A specifies the checkpoint container. Part B
 specifies the three notebooks that use it. The container format is the shared
 contract, so Part A comes first.
 
-## 1. Goals
+## Goals
 
 - Split the single two-T4 notebook into three notebooks: pretraining,
   evaluation, and post-training.
@@ -28,14 +28,14 @@ contract, so Part A comes first.
 - Store every checkpoint on the Hugging Face Hub.
 - Publish the container schema in one place.
 
-## 2. Decisions
+## Decisions
 
 | Topic | Decision |
 |---|---|
 | File set | `setup.ipynb`, `pretrain.ipynb`, `eval.ipynb`, `posttrain.ipynb` |
 | Name prefix | No `nanochat-cpp-` prefix on any notebook |
 | Container | One format. Magic `NCHKPT01`. Writers write version 1; readers accept version 0 and version 1. |
-| Run metadata | One visitor block between the header and the parameter count (section 5.3), with the drift rules of section 5.4 |
+| Run metadata | One visitor block between the header and the parameter count ([the metadata section](#the-metadata-section)), with the drift rules of [compatibility rules](#compatibility-rules) |
 | Storage | fp32 for the canonical artifact. bf16 for a compact artifact. |
 | File suffix | `.ckpt` |
 | Writer | The notebooks save through the training runtime |
@@ -49,13 +49,13 @@ contract, so Part A comes first.
 The `.ckpt` suffix names the `NCHKPT01` container. The suffix is cosmetic:
 the reader detects the container by the eight magic bytes. `nc.Model.save`
 writes a parameter-only `NCHKPT01` file, so every writer uses one format. See
-section 4.
+[writers](#writers).
 
-### 2.1 Run metadata decisions
+### Run metadata decisions
 
-These eight decisions shaped the run metadata block. Each answer is the one the
-implementers took, and the code that carries it is named. The prefix `O` means
-open decision, and the code cites an answer by its ID.
+These eight decisions shaped the run metadata block. Each answer is the one
+the implementers took, and the code that carries it is named. The prefix `O`
+means open decision, and the code cites an answer by its ID.
 
 | ID | Question | Answer |
 |---|---|---|
@@ -66,13 +66,13 @@ open decision, and the code cites an answer by its ID.
 | O5 | New magic `NCHKPT02`, or version 1 only? | Version 1 only, with the existing `NCHKPT01` magic. `DetectFormat` reads the magic and then the version word. An unknown version word is the hard error `unsupported checkpoint version`. |
 | O6 | How does a 64-bit `step` fit the 32-bit word stream? | Two words, the low 32 bits first and then bits 32-63. The order is part of the contract, and the word-stream comment of `include/nanochat/fields.h` states it. The full range is kept, because a capped step loses a long run that a resume schedule needs. |
 | O7 | What does the Python surface return? | `checkpoint.parse_checkpoint` keeps its two-element tuple, and `read_metadata(path)` is added in `python/nanochat_cpp/checkpoint.py`. It returns one mapping keyed by `METADATA_KEYS`, and a version 0 file reports the defaults, so no caller breaks. |
-| O8 | How does the release check old-code rejection? | One command against a fixed parent commit, as a release gate. It is not an automated test in this tree. Section 10 records it. |
+| O8 | How does the release check old-code rejection? | One command against a fixed parent commit, as a release gate. It is not an automated test in this tree. [versioning](#versioning) records it. |
 
 ---
 
 # Part A: the checkpoint container
 
-## 3. File naming
+## File naming
 
 The canonical name is `checkpoint.ckpt`. The magic is independent of the file
 name. A reader detects the container by the eight magic bytes, not by the
@@ -84,7 +84,7 @@ says which layout inside it a file carries: 1 for a file this tree writes, and
 `tests/data/checkpoint_v0.ckpt` pins. Reads accept both versions. They also
 still accept the legacy `NCMDL001` container, and no writer produces it.
 
-## 4. Writers
+## Writers
 
 The notebooks save through the training runtime, and every writer writes
 version 1, so every file a notebook, a script, or a test produces carries the
@@ -100,49 +100,51 @@ they all use the one container.
 | `nc.Model.save` (`nanochat_save`) | the defaults | empty count | no |
 
 `Checkpointer::SaveModel` fills the block from `model.config()` and from the
-`CheckpointSaveOptions` the caller passes (open decision O1), and validates the
-config before the write, so an impossible config fails at the save and at the
-load instead of at the first GEMM. `created_utc` stays empty: a save has to be
-reproducible, and the field is informational, so a tool that wants a timestamp
-writes one. `src/sft_command.cc` records `Stage::kSft` and
+`CheckpointSaveOptions` the caller passes (open decision O1), and validates
+the config before the write, so an impossible config fails at the save and at
+the load instead of at the first GEMM. `created_utc` stays empty: a save has
+to be reproducible, and the field is informational, so a tool that wants a
+timestamp writes one. `src/sft_command.cc` records `Stage::kSft` and
 `RlWorker::SaveCheckpoint` records `Stage::kRl`, so a reader tells the stages
 apart without a side file.
 
 `nc.Model.save` writes the parameters only. The project no longer writes
-`NCMDL001`; `Checkpointer::LoadModel` still reads a legacy file. The pretraining
-and post-training notebooks call `MeshRuntime.save`. The post-training loop uses
-a one-device `MeshRuntime`, so a save has the same code path as pretraining.
+`NCMDL001`; `Checkpointer::LoadModel` still reads a legacy file. The
+pretraining and post-training notebooks call `MeshRuntime.save`. The
+post-training loop uses a one-device `MeshRuntime`, so a save has the same
+code path as pretraining.
 
-## 5. Byte layout
+## Byte layout
 
 The container is a flat little-endian byte stream. It uses no pickle, no
 language runtime, and no object graph. The writer is `Checkpoint::Save` in
 `src/data.cc`.
 
-### 5.1 Header and sections
+### Header and sections
 
-Version 0 is the container with no run metadata block. The tree wrote it before
-the metadata work, and every artifact that already sits on the Hub is one.
+Version 0 is the container with no run metadata block. The tree wrote it
+before the metadata work, and every artifact that already sits on the Hub is
+one.
 
 | Offset | Size | Field | Notes |
 |---|---|---|---|
 | 0 | 8 | magic | the ASCII bytes `NCHKPT01` |
 | 8 | 4 | version | `uint32`, the value 0 |
 | 12 | 4 | parameter count | `uint32` |
-| 16 | variable | the parameter records | see section 6 |
+| 16 | variable | the parameter records | see [record layout](#record-layout) |
 | after the parameters | 4 | optimizer count | `uint32` |
-| after the count | variable | the optimizer records | see section 6 |
+| after the count | variable | the optimizer records | see [record layout](#record-layout) |
 
-Version 1 is what every writer in section 4 produces. It adds the metadata word
-count and the metadata words directly after the header, and nothing below them
-moves.
+Version 1 is what every writer in [writers](#writers) produces. It adds the
+metadata word count and the metadata words directly after the header, and
+nothing below them moves.
 
 | Offset | Size | Field | Notes |
 |---|---|---|---|
 | 0 | 8 | magic | the ASCII bytes `NCHKPT01`, the same family word in both versions |
 | 8 | 4 | version | `uint32`, the value 1 |
 | 12 | 4 | metadata word count | `uint32`, above zero and at most `kMaxBlockWords` (64 KiB) |
-| 16 | `4 * count` | the metadata words | `uint32` each, see section 5.3 |
+| 16 | `4 * count` | the metadata words | `uint32` each, see [the metadata section](#the-metadata-section) |
 | after the metadata | 4 | parameter count | `uint32` |
 | then | variable | the parameter records | byte identical to the version 0 layout above |
 | then | 4 | optimizer count | `uint32` |
@@ -156,25 +158,26 @@ parameter-only read keeps its early stop: the optimizer section stays last.
 The parameter section is always first. The optimizer section is optional. A
 parameter-only file writes an optimizer count of zero.
 
-### 5.2 Integer encoding
+### Integer encoding
 
 Every integer is little-endian. The helper functions `WriteU16`, `WriteU32`,
 `WriteU64`, and `WriteI64` in `src/data.cc` serialize the values by hand. A
-`uint32` value is four bytes, least significant byte first. An `int64` value is
-the two's-complement form of a `uint64`.
+`uint32` value is four bytes, least significant byte first. An `int64` value
+is the two's-complement form of a `uint64`.
 
 The metadata words are `uint32` values in the same encoding, and each one is
-four bytes: the block is a word stream, not a byte stream. Section 5.3 says how
-a type that does not fit one word is carried.
+four bytes: the block is a word stream, not a byte stream. [the metadata
+section](#the-metadata-section) says how a type that does not fit one word is
+carried.
 
-### 5.3 The metadata section
+### The metadata section
 
 The block is one `IFields` word stream (`include/nanochat/fields.h`), written
 and read by `CheckpointMetadata` (`include/nanochat/checkpoint_metadata.h`).
-The container writes the block's word count first, so a reader bounds the block
-before it visits a word and rejects an oversized one early. A version 1 file
-always writes the block, so a word count of zero is a corrupted header and not
-a file from an older writer.
+The container writes the block's word count first, so a reader bounds the
+block before it visits a word and rejects an oversized one early. A version 1
+file always writes the block, so a word count of zero is a corrupted header
+and not a file from an older writer.
 
 The word stream rules (`include/nanochat/fields.h`):
 
@@ -216,11 +219,12 @@ it stays 1.
 The config block carries the `Config` members in the order
 `VisitConfig` writes them (`src/checkpoint_metadata.cc`): `num_layers`,
 `num_heads`, `num_kv_heads`, `hidden_dim`, `seq_len`, `vocab_size`,
-`padded_vocab_size`, `rope_base`, `window_pattern`, `value_embedding`. `Config`
-stays the one declaration of the model shape: there is no mirror struct, so no
-field is duplicated and no drift test is needed (open decision O4). The load
-validates the recorded config, and a mismatch between the file config and the
-runtime config fails with a message instead of at the first GEMM.
+`padded_vocab_size`, `rope_base`, `window_pattern`, `value_embedding`.
+`Config` stays the one declaration of the model shape: there is no mirror
+struct, so no field is duplicated and no drift test is needed (open decision
+O4). The load validates the recorded config, and a mismatch between the file
+config and the runtime config fails with a message instead of at the first
+GEMM.
 
 The stage mapping (open decision O3) is the notebook vocabulary. The stored
 value is the enumerator, so a new stage is a new field and never an inserted
@@ -248,15 +252,15 @@ The caps (rule 3 of the block):
 | the whole block | 64 KiB, `kMaxBlockWords` | hard error before any word is visited |
 
 The block is a few dozen words in practice, beside gigabytes of weights, so
-these caps bound a malformed file and not a real one. They are the same kind of
-bound as the container's `kMaxAttributes = 64`, and they keep the block from
-growing into a second config file.
+these caps bound a malformed file and not a real one. They are the same kind
+of bound as the container's `kMaxAttributes = 64`, and they keep the block
+from growing into a second config file.
 
-### 5.4 Compatibility rules
+### Compatibility rules
 
 The rules come from design decisions D5, D6, and D7. Together they are the
-reason a checkpoint that already sits on the Hub keeps loading after a field is
-added, in both directions.
+reason a checkpoint that already sits on the Hub keeps loading after a field
+is added, in both directions.
 
 | Case | Rule | What the reader does |
 |---|---|---|
@@ -275,7 +279,7 @@ field is always defined: `schema` 1, `stage` base, `step` 0, `world_size` 1,
 `created_utc` and `git_revision` are informational only (rule 4), so no load
 decision depends on them.
 
-## 6. Record layout
+## Record layout
 
 Every parameter record and every optimizer record uses the same layout.
 
@@ -283,11 +287,11 @@ Every parameter record and every optimizer record uses the same layout.
 |---|---|---|
 | `uint16` | name length | the byte count, clipped to 65535 |
 | variable | name | raw bytes, not null terminated |
-| `uint32` | storage dtype code | see section 7 |
+| `uint32` | storage dtype code | see [dtype codes](#dtype-codes) |
 | `uint32` | ndim | the tensor rank, at most 8 |
 | `int64 * ndim` | dimensions | the full, unsharded shape |
 | `uint32` | attribute count | zero or more |
-| variable | the attribute records | see section 6.1 |
+| variable | the attribute records | see [attribute records](#attribute-records) |
 | `uint64` | payload byte count | |
 | variable | payload | little-endian elements |
 
@@ -296,14 +300,14 @@ rejects an ndim above 8, a negative dimension, an unknown dtype code, and a
 truncated payload.
 
 `ndim` is the tensor rank, not a data-parallel rank. The dimensions are the
-full shape. FSDP and tensor parallel are out of scope, so the record carries no
-shard metadata. The C++ writer stores the true shape: `[rows, cols]` for a
+full shape. FSDP and tensor parallel are out of scope, so the record carries
+no shard metadata. The C++ writer stores the true shape: `[rows, cols]` for a
 matrix and `[count]` for a vector.
 
 `TensorRecord` in `include/nanochat/data.h` mirrors the record in memory. The
 `numel()` method multiplies the dimensions.
 
-### 6.1 Attribute records
+### Attribute records
 
 An attribute record is non-recursive. It has no attribute count.
 
@@ -311,7 +315,7 @@ An attribute record is non-recursive. It has no attribute count.
 |---|---|---|
 | `uint16` | attribute name length | the byte count, clipped to 65535 |
 | variable | attribute name | raw bytes, not null terminated |
-| `uint32` | storage dtype code | see section 7 |
+| `uint32` | storage dtype code | see [dtype codes](#dtype-codes) |
 | `uint32` | ndim | the tensor rank, at most 8 |
 | `int64 * ndim` | dimensions | each dimension is zero or more |
 | `uint64` | payload byte count | |
@@ -321,7 +325,7 @@ An fp32 or bf16 record carries an attribute count of zero. An int8 record
 carries one attribute, `quant.scale`. A later feature adds an attribute with
 no layout change.
 
-## 7. Dtype codes
+## Dtype codes
 
 The record dtype is a storage dtype. It is separate from the build compute
 dtype. The writer stores the chosen storage dtype. The reader converts the
@@ -339,7 +343,7 @@ The C values are `DType::kFp32`, `DType::kBf16`, and `DType::kInt8` in
 `include/nanochat/tensor.h`. A host tool enumerates them through
 `nanochat_checkpoint_dtype`, so no Python copy of the codes exists.
 
-### 7.1 Storage dtype policy
+### Storage dtype policy
 
 Use fp32 for the canonical artifact. An fp32 container is exact and portable.
 Use bf16 for a compact artifact. A bf16 container halves the payload.
@@ -353,11 +357,11 @@ one value for each tensor or one value for each channel. int8 is storage only.
 int8 compute is out of scope.
 
 The optimizer step rides in one fp32 record. Its four payload bytes are the
-raw little-endian `int32` step. See section 8.2.
+raw little-endian `int32` step. See [optimizer records](#optimizer-records).
 
-## 8. Record names
+## Record names
 
-### 8.1 Parameter records
+### Parameter records
 
 The parameter names are the names the model registers. The source of truth is
 `TrainModel` in `src/model.cc` and the canonical patterns in
@@ -383,7 +387,7 @@ The parameter names are the names the model registers. The source of truth is
 record order does not matter to a reader. The writer uses the model parameter
 order.
 
-### 8.2 Optimizer records
+### Optimizer records
 
 The optimizer records live in the separate optimizer list. The names do not
 collide with a parameter record.
@@ -404,7 +408,7 @@ and `KindName` in `src/optim.cc`.
 The step record uses dtype code 0 and shape `[1]`, but its four payload bytes
 are an integer, not a float. The reader must not read the step as a float.
 
-## 9. Reader modes
+## Reader modes
 
 The container has two read modes, and both read either version.
 
@@ -441,7 +445,7 @@ A caller that passes no optimizer gets the parameter-only read. Therefore
 also reads the optimizer section, so the step record stays reachable
 (`src/optimizer_state_test.cc`).
 
-### 9.1 The runtime load
+### The runtime load
 
 `MeshRuntime::Load` always passes the optimizer, because a resumed pretraining
 run needs the moments. A fine-tuning warm start must not inherit the
@@ -471,7 +475,7 @@ The change is additive. The bump in `bindings/nanochat_capi.cc` is in the
 tree, so the current value is `0.12.0`. Part B adds no C entry point and does
 not bump the version again.
 
-## 10. Versioning
+## Versioning
 
 The `version` word names the layout inside the magic's layout family. A reader
 accepts the values 0 and 1, and rejects any other value with `unsupported
@@ -481,7 +485,7 @@ instead of a misparse.
 | Version | Layout | Written by | Read by |
 |---|---|---|---|
 | 0 | the header, then the parameter and optimizer records, with no metadata block | the tree before the metadata work; pinned by the committed fixture `tests/data/checkpoint_v0.ckpt` | every build from here on |
-| 1 | the metadata block between the header and the parameter count, then the version 0 record stream unchanged | every writer in section 4 | this tree |
+| 1 | the metadata block between the header and the parameter count, then the version 0 record stream unchanged | every writer in [writers](#writers) | this tree |
 
 Version 0 needs no compatibility branch beyond "read no metadata block, then
 report the member initializers", so the load of an old artifact is the same
@@ -498,9 +502,9 @@ A new optimizer buffer becomes one more record, so that addition needs no
 version change. A new record attribute needs no version change, because the
 attribute block is already present. A new metadata field needs no version
 change either, because the block carries its own length and its own drift
-counters (section 5.4). A new dtype code needs a reader branch. A change to the
-header, to the record layout, or to the meaning of a metadata field needs a
-version change.
+counters ([compatibility rules](#compatibility-rules)). A new dtype code needs
+a reader branch. A change to the header, to the record layout, or to the
+meaning of a metadata field needs a version change.
 
 The magic names the layout family and `version` names the layout inside it, so
 a pair that disagrees is a hard error. This tree writes one magic for both
@@ -512,14 +516,14 @@ layout gate.
 Old `NCMDL001` files stay readable. `Checkpointer::LoadModel` routes on
 `DetectFormat`: `kContainerV0` and `kContainerV1` go to `Checkpoint`, and
 `kLegacyModel` goes to the legacy reader. A version word above 1 reads as
-`kContainerV1` from `DetectFormat` and is then rejected by the reader, which is
-the one hard error the gate needs.
+`kContainerV1` from `DetectFormat` and is then rejected by the reader, which
+is the one hard error the gate needs.
 
 The check that old code rejects a new file is a release gate and not an
 automated test in this tree (open decision O8): one build of a fixed parent
 commit, one version 1 file, and the error message expected.
 
-## 11. The schema in machine-readable form
+## The schema in machine-readable form
 
 The bytes are the contract. The decoded view is one object, and a version 1
 file adds the `metadata` member:
@@ -574,9 +578,9 @@ block.
 
 The C source of truth is `src/data.cc` plus `include/nanochat/data.h`. The C
 surface exposes it, so a host tool does not repeat it (`docs/python.md`
-section 7).
+[dtype codes](#dtype-codes)).
 
-## 12. Size
+## Size
 
 The parameter section holds the storage copy of the weights. The storage dtype
 sets the size. For a 252 million parameter model, an fp32 parameter section is
@@ -585,23 +589,25 @@ section holds the fp32 master and the moments. That section is larger, because
 AdamW keeps two moments and Muon keeps two buffers.
 
 A parameter-only read avoids the optimizer section. That is the reason for the
-flag in section 9.
+flag in [reader modes](#reader-modes).
 
 The metadata block is negligible beside the weights: a full one is a few dozen
 words, and the cap is 64 KiB. Version 0 has no block at all.
 
 ---
 
-## 13. Distributed checkpoints
+## Distributed checkpoints
 
 The container and the runtime support replicated data parallel only. They do
 not support a sharded checkpoint. They do not support Fully Sharded Data
 Parallel (FSDP).
 
-### 13.1 The current placement policy
+### The current placement policy
 
 The runtime keeps one full model replica per device. It shards only the batch.
-`docs/distributed.md Part 3` section 5.4 states the policy:
+`docs/distributed.md [The single-client multi-device
+runtime](distributed.md#the-single-client-multi-device-runtime)` section 5.4
+states the policy:
 
 | Object | Placement |
 |---|---|
@@ -622,7 +628,7 @@ returns one path, `checkpoint.ckpt`. Only rank 0 writes it. The other ranks
 write nothing, because each rank holds a full replica. The file is canonical,
 not a sharded checkpoint.
 
-### 13.2 What the container lacks
+### What the container lacks
 
 An `NCHKPT01` record holds a name, a storage dtype, a shape, a payload, and an
 attribute block. The block holds a quantization scale only. It has no shard
@@ -636,7 +642,7 @@ rank shard, not a single-rank shard". The check runs when
 the reference optimizer group stacks a different number of buffers than the
 group holds.
 
-### 13.3 What FSDP would need
+### What FSDP would need
 
 1. A shard attribute for each tensor: the global shape, the local shape, the
    shard index, and the mesh axis.
@@ -650,14 +656,14 @@ group holds.
 6. A gather path. Under FSDP, no rank holds the full model. A single-file
    publish must gather first.
 
-### 13.4 Why the format can accept the change
+### Why the format can accept the change
 
 The record is self-describing. A shard attribute is an additive change,
 because the attribute block is already present. The version field gates a
 layout change. A load that matches by name already skips a record it does not
 find, so a partial record set stays loadable.
 
-### 13.5 Effect on the notebooks
+### Effect on the notebooks
 
 Part B publishes one canonical checkpoint from replica 0. That is correct
 today, because every device holds a full parameter copy.
@@ -674,7 +680,7 @@ mode must reshard to the target layout.
 
 # Part B: the three notebooks
 
-## 14. File set
+## File set
 
 | File | Purpose |
 |---|---|
@@ -691,7 +697,7 @@ mode must reshard to the target layout.
 | `notebooks/pi_agent.py` | the setup notebook agent |
 | `notebooks/kaggle_setup.py`, `kaggle_demo.py` | the Kaggle session helpers and the SFT mixture helper |
 
-## 15. Shared setup
+## Shared setup
 
 Every notebook runs the setup first. A reader can run any one notebook alone.
 The body lives in `notebooks/session.py`, so the code has one home.
@@ -765,7 +771,7 @@ notebook its parameter report.
 `session.py` imports `kaggle_secrets` and `huggingface_hub` inside the
 functions. The tests then run without either package.
 
-## 16. Shared Hub helper
+## Shared Hub helper
 
 `notebooks/hub_checkpoint.py` holds every Hugging Face Hub call.
 
@@ -802,7 +808,7 @@ def load_stage(repo_id, stage, dest, *, revision="main", token=None,
 `api` and `download` arguments default to the real Hugging Face calls. A test
 passes a fake object instead.
 
-### 16.1 Upload
+### Upload
 
 Every Hugging Face import stays inside the function, so the CPU test imports
 the module without the wheel. The caller can pass `api`. The default builds
@@ -838,7 +844,7 @@ def push_file(repo_id, path_in_repo, local_path, *, token=None,
                     commit_message=commit_message, token=token)
 ```
 
-### 16.2 Download
+### Download
 
 ```python
 def pull_stage(repo_id, stage, dest, *, revision="main", token=None,
@@ -856,7 +862,7 @@ def pull_stage(repo_id, stage, dest, *, revision="main", token=None,
 `STAGE_PATTERNS` holds the three files a load needs. The evaluation notebook
 does not download `metrics.jsonl` or `summary.json`.
 
-### 16.3 Load
+### Load
 
 The evaluation notebook loads into an `nc.Model`:
 
@@ -898,7 +904,7 @@ loop and the retired `nc.Model` loop cannot drift. The runtime schedule reads
 `optimizer=False` skips the pretraining moments. The fine-tuning warm start
 then uses fresh optimizer state.
 
-## 17. Repository model
+## Repository model
 
 One repository holds the model family.
 
@@ -910,7 +916,7 @@ One repository holds the model family.
 - Upload to `main`. Create one tag per run, for example `base-500`. A tag gives
   the evaluation notebook a stable revision.
 
-### 17.1 Folder layout
+### Folder layout
 
 ```
 <repo_id>/
@@ -929,14 +935,14 @@ One repository holds the model family.
     <stage>-<revision>.json   # one evaluation report per stage and revision
 ```
 
-### 17.2 Metadata files
+### Metadata files
 
 `model.json` holds `args.ModelArgs.to_json()` output. The container does not
 store the shape, so this file is mandatory.
 
-`train.json` holds the training knobs. For pretraining it holds the mesh driver
-job, which the notebook writes from the job dictionary. For post-training it
-holds `args.TrainArgs.to_json()` output.
+`train.json` holds the training knobs. For pretraining it holds the mesh
+driver job, which the notebook writes from the job dictionary. For
+post-training it holds `args.TrainArgs.to_json()` output.
 
 `run.json` holds the provenance record:
 
@@ -957,7 +963,7 @@ holds `args.TrainArgs.to_json()` output.
 
 The `sft` record names the base repository and the base tag.
 
-## 18. Notebook: `pretrain.ipynb`
+## Notebook: `pretrain.ipynb`
 
 | Cell | Content |
 |---|---|
@@ -973,7 +979,7 @@ The `sft` record names the base repository and the base tag.
 | 10 | Markdown: notes and the next notebook |
 
 `MeshTrainConfig.checkpoint_path()` returns `checkpoint.ckpt` after the rename
-in section 24.
+in [sequencing](#sequencing).
 
 The tokenizer lives in one repository per namespace:
 `<namespace>/nanochat-tokenizer`. Each vocabulary size is one file at the
@@ -986,7 +992,7 @@ The pretrain notebook builds the file name from `ModelArgs.vocab_size`, so no
 manifest lookup is needed. The model stage still holds the container as
 `tokenizer.nctoken`.
 
-## 19. Notebook: `eval.ipynb`
+## Notebook: `eval.ipynb`
 
 | Cell | Content |
 |---|---|
@@ -1004,7 +1010,7 @@ manifest lookup is needed. The model stage still holds the container as
 download still fetches the whole `checkpoint.ckpt`, but the reader does not
 parse the optimizer section.
 
-## 20. Notebook: `posttrain.ipynb`
+## Notebook: `posttrain.ipynb`
 
 | Cell | Content |
 |---|---|
@@ -1021,10 +1027,10 @@ parse the optimizer section.
 | 11 | Markdown: notes |
 
 The driver uses one GPU, `world_size=1`, `per_rank_batch=1`, `grad_accum=1`,
-and `seq=SFT_SEQ`. The warm start loads the base parameters only, so the reader
-skips the pretraining optimizer section. The masked targets use `-1` for ignored
-positions. The driver reads the `NCSFT001` shard that `nc.sft.pack` wrote, so
-Python never steps the optimizer.
+and `seq=SFT_SEQ`. The warm start loads the base parameters only, so the
+reader skips the pretraining optimizer section. The masked targets use `-1`
+for ignored positions. The driver reads the `NCSFT001` shard that
+`nc.sft.pack` wrote, so Python never steps the optimizer.
 
 The runtime takes its optimizer and schedule from `args.TrainArgs`:
 
@@ -1044,21 +1050,23 @@ optimizer_config = nc.optimizer_config(**SFT_TRAIN.optimizer_kwargs())
 and falls back to the offline conversation set.
 
 `ForwardLoss` and `BackwardAccumulate` already ignore `-1`, so the runtime
-handles the supervised loss. Add one test that drives a one-device runtime with
-a `-1` target and checks that the loss ignores it.
+handles the supervised loss. Add one test that drives a one-device runtime
+with a `-1` target and checks that the loss ignores it.
 
-The save writes the parameters plus the SFT optimizer state, so the SFT run can
-resume. The base load reads the parameter section only. The full chat
+The save writes the parameters plus the SFT optimizer state, so the SFT run
+can resume. The base load reads the parameter section only. The full chat
 evaluation stays in `eval.ipynb` with `STAGE = "sft"`.
 
-The scripted `nc.sft.run` bridge and `nanochat_cli sft` stay for a one-shot job.
-`docs/post-training.md` section 8 already names both entries: the bridge and
-the in-process one-device `MeshRuntime` loop in `notebooks/posttrain.ipynb`.
-Keep the section as it stands. The notebook entry is now in the tree, so the
-architect should add it to the status table in `docs/post-training.md`
-section 11.
+The scripted `nc.sft.run` bridge and `nanochat_cli sft` stay for a one-shot
+job. `docs/post-training.md` [orchestration and the
+sandbox](post-training.md#orchestration-and-the-sandbox) already names both
+entries: the bridge and the in-process one-device `MeshRuntime` loop in
+`notebooks/posttrain.ipynb`. Keep the section as it stands. The notebook entry
+is now in the tree, so the architect should add it to the status table in
+`docs/post-training.md` [the schema in machine-readable
+form](#the-schema-in-machine-readable-form).
 
-## 21. Failure handling
+## Failure handling
 
 - A missing `HF_TOKEN` stops an upload with the corrective message. It does not
   stop training.
@@ -1074,7 +1082,7 @@ section 11.
 - A private repository needs the token for the download too.
 - Never print the token.
 
-## 22. Tests
+## Tests
 
 `notebooks/BUILD.bazel` adds:
 
@@ -1124,10 +1132,10 @@ to read before changing this layout. It loads the committed fixture
 `tests/data/checkpoint_v0.ckpt` and asserts the exact record names, storage
 dtypes, shapes, and payload checksums, so a change that moves a version 0 byte
 fails there instead of on a Hub artifact. It round-trips a version 1 file,
-accepts and counts both drift directions of section 5.4, and pins the hard
-errors of that table. It runs in the T0 loop and under `--config=bf16` and
-`--config=fp8`, because the recorded `precision` must never change a load
-decision:
+accepts and counts both drift directions of [compatibility
+rules](#compatibility-rules), and pins the hard errors of that table. It runs
+in the T0 loop and under `--config=bf16` and `--config=fp8`, because the
+recorded `precision` must never change a load decision:
 
 ```
 tools/nanochat test //tests:checkpoint_compat_test
@@ -1140,11 +1148,11 @@ tools/nanochat test //tests:checkpoint_compat_test --config=fp8
 code over new data, an invalid float, an invalid string, a second write, the
 vector cap, and the enum check.
 
-## 24. Sequencing
+## Sequencing
 
 Steps 1 and 2 are in the tree, and so is step 9. Steps 3 to 7 are implemented;
-each notebook needs one Kaggle session to verify end to end. Step 8 records the
-handoff to the architect.
+each notebook needs one Kaggle session to verify end to end. Step 8 records
+the handoff to the architect.
 
 1. The version 0 container, the storage dtype codes, the attribute block, and
    the `checkpoint.ckpt` rename are in the tree. The C surface bump landed with
@@ -1169,16 +1177,16 @@ thereafter.
    block. The layout is sections 5.3 and 5.4 of this file, and the two examples
    in `examples/` are the runnable form of it.
 
-## 25. Open items
+## Open items
 
 1. Resolved. The one-device runtime masked-loss test is in
    `src/mesh_runtime_test.cc` (`TestMaskedTargetsIgnoreLoss`), so the runtime
    loop is the fine-tuning path. `nc.Model` plus `nc.Optimizer` is not needed.
-2. `docs/post-training.md` section 8 already records the in-process notebook
-   entry beside the `nanochat_cli sft` bridge. Section 8 needs no further
+2. `docs/post-training.md` [orchestration and the sandbox](post-training.md#orchestration-and-the-sandbox) already records the in-process notebook
+   entry beside the `nanochat_cli sft` bridge. [record names](#record-names) needs no further
    revision to
    needed. The architect should add the notebook entry to the status table in
-   section 11.
+   [the schema in machine-readable form](#the-schema-in-machine-readable-form).
 3. The model card template needs a final list of fields.
 4. Decision: the tokenizer stays in a separate repository. The name is
    `<namespace>/nanochat-tokenizer`. Each vocabulary size is one root file,

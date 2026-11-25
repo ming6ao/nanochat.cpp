@@ -4,7 +4,7 @@ A capability bit is a named promise a device makes and a named requirement a
 model states. The two axes never talk to each other and never name each other
 (`docs/model-bringup.md`, Rule 1). They declare against this
 vocabulary, and the planner resolves the two declarations into one plan
-(§9 of the same document).
+([`primitive_tier_complete`](#primitive_tier_complete) of the same document).
 
 Version: **capability vocabulary 1** (the format is
 [versions.md](versions.md); the numbers of every contract live there).
@@ -22,7 +22,7 @@ Related material:
 - [../docs/kernels.md](../docs/kernels.md) — the entry-point inventory the
   `primitive_tier_complete` bit refers to. This file does not restate it.
 
-## 1. The four places a bit name appears
+## The four places a bit name appears
 
 | Place | Holds | Authority for |
 |---|---|---|
@@ -35,11 +35,11 @@ Related material:
 `supports_fp8`, `Supports(DType)`, `has_cublas`, `has_tensor_cores`,
 `total_memory_bytes`, `device_name`, `device_index`, `compute_major`,
 `compute_minor`, `is_device`. The mask names the ones that are contractual
-promises and adds the rest. A backend fills the mask from its `caps.json`-derived
-profile entry plus what the device runtime reports, never from a second
-hand-written list.
+promises and adds the rest. A backend fills the mask from its
+`caps.json`-derived profile entry plus what the device runtime reports, never
+from a second hand-written list.
 
-## 2. The naming rule
+## The naming rule
 
 A bit has exactly one spelling everywhere it appears:
 
@@ -49,18 +49,18 @@ A bit has exactly one spelling everywhere it appears:
 | C++ constant in `include/nanochat/tensor.h` | `kFeature` + upper camel case of the same name | `kFeatureSlidingWindow` |
 
 The mapping is mechanical: split the vocabulary name on `_`, upper-case the
-first letter of each part, join, prefix `kFeature`. No aliases, no abbreviations,
-no second spelling for a bit whose meaning grew.
+first letter of each part, join, prefix `kFeature`. No aliases, no
+abbreviations, no second spelling for a bit whose meaning grew.
 
 This matters more than it looks. A bit name that differs by one character
-between this file and `tensor.h` is a compile-time silence — the header's bit is
-never set, nobody notices — and a run-time lie: the planner reads a device that
-offers a capability as a device that does not, or the reverse. Both failures are
-silent and both are diagnosed as "the wrong implementation was chosen". A review
-compares the list below against the header constant by constant, and a name that
-does not match is a blocker, not a nit.
+between this file and `tensor.h` is a compile-time silence — the header's bit
+is never set, nobody notices — and a run-time lie: the planner reads a device
+that offers a capability as a device that does not, or the reverse. Both
+failures are silent and both are diagnosed as "the wrong implementation was
+chosen". A review compares the list below against the header constant by
+constant, and a name that does not match is a blocker, not a nit.
 
-## 3. The bits
+## The bits
 
 Fifteen bits, in five groups. Every bit is listed once.
 
@@ -84,16 +84,16 @@ Fifteen bits, in five groups. Every bit is listed once.
 
 A model states requirements (`requires`). A device states offerings
 (`caps.json`). A model never requires an `override_*` bit and never requires a
-stateful bit it does not train with: a model states what its semantics need, and
-an implementation choice is not a semantic. The planner is the only place the
-two lists meet.
+stateful bit it does not train with: a model states what its semantics need,
+and an implementation choice is not a semantic. The planner is the only place
+the two lists meet.
 
 Every numeric obligation below is stated as a relation over shapes, never as a
 constant of the flagship model. The contract does not know the model (Rule 1).
 
 ---
 
-### 1. `gqa`
+### `gqa`
 
 | | |
 |---|---|
@@ -103,7 +103,7 @@ constant of the flagship model. The contract does not know the model (Rule 1).
 | **Owning layer** | Backend — the attention primitive (`AttentionForward`, `AttentionBackward`) |
 | **Declared by** | model `requires`; device `caps.json` |
 
-### 2. `rope`
+### `rope`
 
 | | |
 |---|---|
@@ -113,7 +113,7 @@ constant of the flagship model. The contract does not know the model (Rule 1).
 | **Owning layer** | Backend arithmetic. The rotate-pair arithmetic runs inside the pointwise family (see [pointwise_ops.md](pointwise_ops.md)); the position block kind that uses it is in [block_kinds.md](block_kinds.md). No entry point exists for `rope` alone, and none is added |
 | **Declared by** | model `requires`; device `caps.json` |
 
-### 3. `sliding_window`
+### `sliding_window`
 
 | | |
 |---|---|
@@ -123,7 +123,7 @@ constant of the flagship model. The contract does not know the model (Rule 1).
 | **Owning layer** | Backend — the attention primitive, the same entry points as `gqa`. A device that implements full context only cannot run a model whose spec names a sliding variant, so it is non-conformant and not partially conformant (§7.2) |
 | **Declared by** | model `requires`; device `caps.json` |
 
-### 4. `value_gate`
+### `value_gate`
 
 | | |
 |---|---|
@@ -133,7 +133,7 @@ constant of the flagship model. The contract does not know the model (Rule 1).
 | **Owning layer** | Composition tier (`src/ops.cc`) over the device's primitives; an optional backend override behind bit 15 |
 | **Declared by** | model `requires`; device `caps.json` |
 
-### 5. `fp32`
+### `fp32`
 
 | | |
 |---|---|
@@ -143,7 +143,7 @@ constant of the flagship model. The contract does not know the model (Rule 1).
 | **Owning layer** | Backend, plus the build precision selected in `nanochat.bzl` (`--config=fp32`) |
 | **Declared by** | device `caps.json`; a model may state it in `requires` when its numeric contract assumes it |
 
-### 6. `bf16`
+### `bf16`
 
 | | |
 |---|---|
@@ -153,17 +153,17 @@ constant of the flagship model. The contract does not know the model (Rule 1).
 | **Owning layer** | Backend, plus the build precision (`--config=bf16`) |
 | **Declared by** | model `requires` (the common case); device `caps.json` |
 
-### 7. `fp8_storage`
+### `fp8_storage`
 
 | | |
 |---|---|
 | **Name** | `fp8_storage` — `Caps::kFeatureFp8Storage` |
 | **Meaning** | The device can quantize a tensor to one byte per element with one tensorwise scale and report the dequantization value: `QuantizeFp8` with E4M3 for forward operands and E5M2 for backward operands |
-| **Numeric obligation** | The rounding is the shared header `include/nanochat/fp8.h`, so the device and the CPU emulator agree **exactly** and not within a tolerance (`docs/testing.md` Part 1, §3.2: share the rule, not the implementation). The amax floor applies, because an all-zero tensor would otherwise produce an infinite scale. The declared dequantization value is the reciprocal of the scale the quantizer chose. The quantization bytes match the emulator bit for bit |
+| **Numeric obligation** | The rounding is the shared header `include/nanochat/fp8.h`, so the device and the CPU emulator agree **exactly** and not within a tolerance (`docs/testing.md` Part 1, [The shared rounding header](../docs/testing.md#the-shared-rounding-header): share the rule, not the implementation). The amax floor applies, because an all-zero tensor would otherwise produce an infinite scale. The declared dequantization value is the reciprocal of the scale the quantizer chose. The quantization bytes match the emulator bit for bit |
 | **Owning layer** | Backend — `QuantizeFp8`, the optional half of the fp8 pair |
 | **Declared by** | device `caps.json`; model `requires` only when the model's numeric contract is an fp8 contract |
 
-### 8. `fp8_gemm`
+### `fp8_gemm`
 
 | | |
 |---|---|
@@ -173,7 +173,7 @@ constant of the flagship model. The contract does not know the model (Rule 1).
 | **Owning layer** | Backend — `GemmScaledFp8` |
 | **Declared by** | device `caps.json` |
 
-### 9. `primitive_tier_complete`
+### `primitive_tier_complete`
 
 | | |
 |---|---|
@@ -183,7 +183,7 @@ constant of the flagship model. The contract does not know the model (Rule 1).
 | **Owning layer** | Backend, and the planner that reads it |
 | **Declared by** | device `caps.json` |
 
-### 10. `stateful_adamw`
+### `stateful_adamw`
 
 | | |
 |---|---|
@@ -193,7 +193,7 @@ constant of the flagship model. The contract does not know the model (Rule 1).
 | **Owning layer** | Backend — the stateful tier (`AdamWUpdate`), owned by the Optimizer workstream below the seam |
 | **Declared by** | device `caps.json`, and only when the device claims training |
 
-### 11. `stateful_muon`
+### `stateful_muon`
 
 | | |
 |---|---|
@@ -203,7 +203,7 @@ constant of the flagship model. The contract does not know the model (Rule 1).
 | **Owning layer** | Backend — the stateful tier (`MuonUpdate`) |
 | **Declared by** | device `caps.json`, and only when the device claims training |
 
-### 12. `override_rms_norm`
+### `override_rms_norm`
 
 | | |
 |---|---|
@@ -213,7 +213,7 @@ constant of the flagship model. The contract does not know the model (Rule 1).
 | **Owning layer** | The backend that writes it, registered against the composition name and this bit. The composition stays in the tree either way |
 | **Declared by** | device `caps.json` only. A model never requires an override |
 
-### 13. `override_qk_prep`
+### `override_qk_prep`
 
 | | |
 |---|---|
@@ -223,7 +223,7 @@ constant of the flagship model. The contract does not know the model (Rule 1).
 | **Owning layer** | The backend that writes it |
 | **Declared by** | device `caps.json` only |
 
-### 14. `override_classifier`
+### `override_classifier`
 
 | | |
 |---|---|
@@ -233,7 +233,7 @@ constant of the flagship model. The contract does not know the model (Rule 1).
 | **Owning layer** | The backend that writes it |
 | **Declared by** | device `caps.json` only |
 
-### 15. `override_value_gate`
+### `override_value_gate`
 
 | | |
 |---|---|
@@ -243,12 +243,12 @@ constant of the flagship model. The contract does not know the model (Rule 1).
 | **Owning layer** | The backend that writes it |
 | **Declared by** | device `caps.json` only |
 
-## 4. Precision is declared like anything else
+## Precision is declared like anything else
 
 A device that offers no fp8 path **declares neither `fp8_storage` nor
-`fp8_gemm`** and accepts a named rejection. It does not declare a bit it cannot
-honour, it does not declare a "partial" fp8, and nothing in the tree assumes the
-pair is present because a neighbouring device has it.
+`fp8_gemm`** and accepts a named rejection. It does not declare a bit it
+cannot honour, it does not declare a "partial" fp8, and nothing in the tree
+assumes the pair is present because a neighbouring device has it.
 
 The rejection has a fixed shape (`docs/emulation-engine.md` rule 5):
 
@@ -273,7 +273,7 @@ plan records the declined path instead of a rejection. The plan is observable
 (`tools/nanochat doctor`), so the user sees the same sentence whether the
 resolution succeeded or failed.
 
-## 5. What is not a bit
+## What is not a bit
 
 - **A tuning parameter.** Tile size, tile shape, thread count, cache hint. These
   vary per device and per launch and no caller can detect them. A parameter that
@@ -305,7 +305,7 @@ resolution succeeded or failed.
   does not exist, because the planner would never resolve it and the backend
   would ship dead code that looks live.
 
-## 6. Changing this vocabulary
+## Changing this vocabulary
 
 The vocabulary is closed. A new bit is an addition and costs one deprecation
 release only if it later retires; a bit's meaning never changes, because a
