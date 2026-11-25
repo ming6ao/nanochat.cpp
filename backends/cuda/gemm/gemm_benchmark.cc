@@ -35,12 +35,11 @@
 // families of `bench_shapes.h`, which say how a kernel scales. `--rows all`
 // runs both.
 //
-// **The report.** One row for each measurement, named `gemm:<row>:<arm>`, and a
-// `:median` companion row. The primary row states the minimum, so a row
-// compares with the committed entry of `docs/baselines.json`. The companion row
-// states the median, which is the statistic a decision reads. A measured arm
-// that the check rejects states no row at all, and the reason is on standard
-// error.
+// **The report.** One row for each measurement, named `gemm:<row>:<arm>`. The
+// row states the minimum, so it compares with the committed entry of
+// `docs/baselines.json`, and `--statistic median` or `--statistic both` states
+// the middle window instead or beside it. A measured arm that the check rejects
+// states no row at all, and the reason is on standard error.
 //
 // **The check.** A small row compares every element on the host. A big row
 // reduces the squared norm of the difference and of the reference on the
@@ -540,12 +539,11 @@ void PrintMeasurement(const std::string& row, const std::string& arm,
 
 void Usage(const char* program) {
   std::fprintf(stderr,
-               "usage: %s [--rows production|measurement|all] [--row NAME] "
-               "[--arms cublas,wgmma,seam,all] "
-               "[--auto-iters] [--no-flush] [--no-check] [--self-test] "
-               "[--iters N] [--rounds N] [--warmup N] [--json] "
-               "[--out PATH]\n",
-               program);
+               "usage: %s [--shapes production|measurement,all] [--row NAME] "
+               "[--paths cublas,wgmma,seam,all] "
+               "[--auto-iters] [--no-flush] [--no-check] [--self-test]\n"
+               "%s\n",
+               program, nanochat::kBenchControlsUsage);
 }
 
 }  // namespace
@@ -555,21 +553,23 @@ int main(int argc, char** argv) {
 
   Options options;
   for (int i = 1; i < argc; ++i) {
+    const nanochat::BenchParse parsed =
+        nanochat::ConsumeBenchOption(argc, argv, &i, &options.bench);
+    if (parsed == nanochat::BenchParse::kConsumed) continue;
+    if (parsed != nanochat::BenchParse::kNotMine) {
+      Usage(argv[0]);
+      return parsed == nanochat::BenchParse::kHelp ? 1 : 2;
+    }
     const std::string arg = argv[i];
-    auto next_int = [&](int* out) {
-      if (i + 1 >= argc) {
-        Usage(argv[0]);
-        std::exit(2);
-      }
-      *out = std::atoi(argv[++i]);
-    };
+    // `--rows` and `--arms` are the older spellings of `--shapes` and
+    // `--paths`, kept so a recorded command runs.
     if (arg == "--row" && i + 1 < argc) {
       options.row = argv[++i];
-    } else if (arg == "--rows" && i + 1 < argc) {
+    } else if ((arg == "--shapes" || arg == "--rows") && i + 1 < argc) {
       options.rows = argv[++i];
-    } else if (arg == "--arms" && i + 1 < argc) {
-      // The one spelling of the arm list. A run measures the arms it names, in
-      // one session, so a fraction has a denominator from the same card.
+    } else if ((arg == "--paths" || arg == "--arms") && i + 1 < argc) {
+      // The one spelling of the path list. A run measures the paths it names,
+      // in one session, so a fraction has a denominator from the same card.
       options.arms = argv[++i];
     } else if (arg == "--auto-iters") {
       // Accepted and ignored: the count follows the work for every row.
@@ -580,16 +580,6 @@ int main(int argc, char** argv) {
       options.check = false;
     } else if (arg == "--self-test") {
       options.self_test = true;
-    } else if (arg == "--iters") {
-      next_int(&options.bench.iters);
-    } else if (arg == "--rounds") {
-      next_int(&options.bench.rounds);
-    } else if (arg == "--warmup") {
-      next_int(&options.bench.warmup);
-    } else if (arg == "--json") {
-      options.bench.json = true;
-    } else if (arg == "--out" && i + 1 < argc) {
-      options.bench.out = argv[++i];
     } else {
       Usage(argv[0]);
       return 2;

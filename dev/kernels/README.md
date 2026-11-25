@@ -22,16 +22,12 @@ tools/nanochat bench -- <benchmark>       # T3-style micro-benchmark under the b
 |---|---|
 | `qk_prep_fused.h`, `qk_prep_fused.cu` | Combined fused QkPrep prototype (one launch over q and k) plus the explicit decomposed baseline. |
 | `qk_prep_fused_test.cc` | Fusion prototype correctness against the host `row_ref.h` and the seam `QkPrep`. |
-| `qk_prep_bench.cc` | Decomposed vs seam-fused vs combined-fused QkPrep, tiny and medium shapes. |
+| `qk_prep_bench.cc` | Decomposed vs seam-fused vs combined-fused QkPrep, tiny and medium shapes, one row per arm. |
 | `decode_kernels.h`, `decode_kernels.cu` | Capture-safe (stream-taking) mirrors of the decode-path seam ops. |
-| `decode_fused_bench.cc` | Batch-1 decode baseline: eager seam path vs `cuBLAS + CUDA Graphs`. |
+| `decode_fused_bench.cc` | Batch-1 decode baseline: eager seam path vs `cuBLAS + CUDA Graphs`, as two rows. |
 | `build_config_test.cc` | CPU smoke test for the precision config and the sandbox guard. |
-| `cpu_gemm_bench.cc` | CPU reference GEMM micro-benchmark over the four dominant training shapes plus the model-layout forward shapes; emits `nanochat.bench.v3`. |
-| `cpu_linear_layout_probe.cc` | CPU GEMM probe over the model operand layouts (`transpose_b` true and false); emits `nanochat.bench.v3`. |
 | `muon_fused_gemm.h`, `muon_fused_gemm.cuh`, `muon_fused_gemm.cu` | Muon fusion prototype (Phase 1): the device-side batched fp32 GEMM of one Polar Express iteration, all five operand forms. |
 | `muon_fused_gemm_test.cc` | Five-form correctness of the prototype against the seam GEMM (cuBLAS), including the wide-branch side selector. |
-| `muon_fused_gemm_bench.cc` | Hand GEMM versus cuBLAS at the groups the fusion targets, with the section 4 gate share. |
-| `muon_launch_sync_bench.cu` | Phase 0 sync term: launch gap versus cooperative grid-barrier cost on this card. |
 | `wgmma_bench.cu` | Phase 0 of [docs/kernels.md](../../docs/kernels.md) Part 3 and Phase H1 of [docs/attention.md](../../docs/attention.md) Part 8, in one binary: the `wgmma:` ceiling rows of the warpgroup rate on a resident tile, the accumulator, operand, and register maps of `wgmma.mma_async.m64n128k16` checked one element at a time, and the `attention-wgmma:` rows of a staged key tile. The staged rows sweep the arithmetic that one staged byte buys: the warpgroups of one block, the query tiles of each, and the width of the key tile, over two copy orders and two source windows, beside a copy-only row and the depth of the ring. It also carries the `attention-flash:` rows of the H2 prototype, which check their product against the sequence reference for both a dense and a causal boundary tile, and price the serialized score-softmax-value chain twice: with no copy path, and behind a ring of key tiles and a ring of value tiles, beside the copy rows of both rings at both depths. `--rows phase0|h1|flash|all` selects a row set, and `--shapes` prints the shape space without a card. Needs `sm_90a`. |
 
 
@@ -45,61 +41,16 @@ the benchmark report.
 These prototypes are dev-only. The CUDA backend does not depend on this
 directory.
 
-## CPU GEMM micro-benchmark (Phase 0)
-
-`cpu_gemm_bench.cc` times the four dominant GEMM shapes from
-Part 2, section 2 of [docs/performance.md](../../docs/performance.md). The rows are
-`gemm_forward`, `gemm_wgrad`, `gemm_dgrad`, and `mlp_gemm`. The benchmark warms
-up, then keeps the best of N rounds. It calls `kernels::Gemm` directly and
-prints the `nanochat.bench.v3` schema on standard output. The shipped CPU GEMM
-is scalar, so the run is single-threaded until Phase 1 adds OpenMP.
-
-```bash
-tools/nanochat build //dev/kernels:cpu_gemm_bench
-tools/nanochat bench -- ./bazel-bin/dev/kernels/cpu_gemm_bench
-tools/nanochat bench -- ./bazel-bin/dev/kernels/cpu_gemm_bench \
-  --json --out /tmp/cpu-gemm.json
-```
-
-The `--json` flag suppresses the human-readable table and emits the report on
-standard output. The `--out PATH` flag also writes the report to `PATH`.
-
-The `gemm_dgrad` shape is the slowest at roughly 70 seconds per call, so a
-small `--rounds` keeps a full run short. The benchmark reports the active GEMM
-thread count in the `threads` field and on standard error. Phase 0 is scalar,
-so the value is 1.
-
-## CPU operand-layout probe (Phase 1)
-
-`cpu_linear_layout_probe.cc` times the same logical GEMM under
-`transpose_b = false` and `transpose_b = true`. The model uses
-`transpose_b = true`: `ops::LinearForward` stores weights as `[out, in]`.
-
-Phase 1 first read `b` contiguously only when `transpose_b` is false. That run
-failed the end-to-end gate at 44.1 seconds per step. The model-layout fix
-rewrites the `transpose_b = true` branch as a dot product, so both reads are
-contiguous.
-
-The probe now confirms that the two layouts agree. The model `lm_head` forward
-reaches 19.35 GFLOP/s and the benchmark layout reaches 19.55 GFLOP/s (12
-threads). The Phase 1 gate passes at 22.3 seconds per step. See
-[docs/performance.md](../../docs/performance.md).
-
-```bash
-tools/nanochat build //dev/kernels:cpu_linear_layout_probe
-tools/nanochat bench -- ./bazel-bin/dev/kernels/cpu_linear_layout_probe \
-  --rounds 5 --warmup 2 --json --out /tmp/cpu-gap-p1-layout.json
-```
-
 ## Fusion results (Wave 8, commit `62706c0`)
 
 Measured with `tools/nanochat bench -- ./bazel-bin/dev/kernels/qk_prep_bench`.
 Tiny is `B=2, T=8, heads=2, kv_heads=2, d=4` (200 iterations); medium is
-`B=8, T=512, heads=8, kv_heads=8, d=64` (100 iterations). Each timing is the best
-of three rounds. "decomposed" is `RmsNormForward` + a standalone RoPE/scale
-kernel (4 launches for q and k); "seam fused" is the shipped
-`kernels::QkPrepForward`/`Backward` (2 launches); "combined fused" is the
-dev/kernels prototype (1 launch over q and k).
+`B=8, T=512, heads=8, kv_heads=8, d=64` (100 iterations). Each arm is a row of
+one `nanochat.bench.v3` report, timed through the shared protocol, so the ratio
+of two arms is the ratio of two rows of the same shape. "decomposed" is
+`RmsNormForward` + a standalone RoPE/scale kernel (4 launches for q and k);
+"seam fused" is the shipped `kernels::QkPrepForward`/`Backward` (2 launches);
+"combined fused" is the dev/kernels prototype (1 launch over q and k).
 
 The rows were measured on a card the tree no longer supports, so they are
 removed. The conclusions they carried are:
@@ -136,11 +87,14 @@ per-layer RMSNorm/QKV GEMM/QkPrep/KV-cache append/attention/output GEMM/residual
 MLP GEMM + relu^2 + residual, final norm, and the language-model head.
 
 The benchmark compares the eager seam path on the legacy default stream against
-the same step captured on a private stream as `cuBLAS + CUDA Graphs`. The rows
-were measured on a card the tree no longer supports, so they are removed. The
-conclusion they carried is a speedup of about a tenth for the graph path, with
-the graph path numerically identical to the eager seam path (max abs logit
-error `0`).
+the same step captured on a private stream as `cuBLAS + CUDA Graphs`. The two
+paths are two rows of one report, timed through the shared protocol with no
+flush, and the row states the FLOP and the traffic of one step, so a reader
+takes the graph's advantage and its distance from the memory peak from the
+document. The rows were measured on a card the tree no longer supports, so they
+are removed. The conclusion they carried is a speedup of about a tenth for the
+graph path, with the graph path numerically identical to the eager seam path
+(max abs logit error `0`).
 
 CUDA forbids capturing the legacy default stream, and the CUDA backend hardcodes
 it (`backends/cuda/device.cu`), so the graph is built with direct cuBLAS on a
@@ -227,11 +181,11 @@ result.
 
 ### Phase 0: the sync term
 
-The launch gap and the cooperative grid barrier are measured with
-`muon_launch_sync_bench`:
+The launch gap and the cooperative grid barrier are the sync part of the Muon
+benchmark, because a launch is a device property of the same step:
 
 ```bash
-tools/nanochat bench -- bazel-bin/dev/kernels/muon_launch_sync_bench --json
+tools/nanochat bench muon_bench -- --parts sync --json
 ```
 
 The removed rows show that a dependent launch of a full batched grid costs
@@ -260,17 +214,17 @@ transpose flag. `muon_fused_gemm_test.cc` checks all five against the seam
 `kernels::Gemm`, which is the cuBLAS call `MuonUpdate` issues, on six groups
 (tall, wide, whole 128 by 64 tiles so the `float4` loader path runs, ragged
 tiles so the scalar gather runs, and a square group), at the family tolerance.
-The benchmark:
+The gate, and the stage rows that measure the same question end to end:
 
 ```bash
-tools/nanochat build //dev/kernels:muon_fused_gemm_bench
 tools/nanochat test --gpu //dev/kernels:muon_fused_gemm_gpu_test
-tools/nanochat bench -- bazel-bin/dev/kernels/muon_fused_gemm_bench --json
+tools/nanochat bench muon_bench -- --parts stage --sizes h100 --muon --json
 ```
 
-`hand` is the prototype and `cublas` is the seam GEMM; `A`, `A2`, and `prod` are
-the three products of one iteration at the group's shapes, and `iter` runs the
-three in sequence.
+The prototype states no benchmark of its own. It is not promoted, so the rows a
+decision reads are `muon:` against `muon_fused:` in the stage part of
+`muon_benchmark`, over the same buffers, and the product-level comparison lives
+in this section as a record.
 
 **Gate verdict: FAIL on the target group.** The section 4 gate asks for at least
 85 percent of the cuBLAS rate on a group the fusion targets. The 640x1280
@@ -354,9 +308,8 @@ window, and `--rounds` windows give the samples.
 
 The flush is on by default, because a staged window of 512 key tiles is 16 MiB
 and stays warm across calls. Its own cost is measured once and removed from the
-window. Each row states the minimum under its own name and the median in a
-`:median` companion row. The console prints both numbers on one line, and the
-JSON document holds the pair as two rows.
+window. Each row states the minimum, and `--statistic median` or `--statistic
+both` states the middle window instead or beside it.
 
 ```bash
 tools/nanochat build //dev/kernels:wgmma_bench

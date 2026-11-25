@@ -16,6 +16,10 @@
 namespace nanochat {
 namespace kernels {
 
+AttentionArm NamedAttentionArm() { return AttentionArm::kAuto; }
+
+void SelectAttentionArm(AttentionArm) {}
+
 bool UseHopperAttention(const AttentionParams&) { return false; }
 
 void LaunchHopperAttention(const AttentionParams&, const ComputeType*,

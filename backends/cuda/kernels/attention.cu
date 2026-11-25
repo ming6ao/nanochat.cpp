@@ -975,23 +975,32 @@ void AttentionForward(const AttentionParams& params, const ComputeType* q,
   }
   const int kv_len = params.kv_len > 0 ? params.kv_len : params.seq;
   if (kv_len <= 0) return;
-  // The Hopper tile first: its predicate is a subset of the flash family's, so
-  // a card that takes it takes the family too and the order is what gives the
-  // tile the shapes it covers (docs/attention.md Part 8, section 7).
+  // The forward arm. A shipped run takes the Hopper tile where the card and the
+  // shape take it and the batched decomposition everywhere else, so one card's
+  // forward is one fused tile and one fallback (docs/attention.md Part 8,
+  // section 7). The flash family's forward and the bf16 `wmma` tile are
+  // reachable by a measurement arm and by no other route: `kFamily` names the
+  // family for a comparison, and `kCublas` names the baseline.
+  const AttentionArm arm = NamedAttentionArm();
   if (UseHopperAttention(params)) {
     LaunchHopperAttention(params, q, k, v, out, stats);
     return;
   }
-  if (UseFusedAttentionFlash(params)) {
-    LaunchFlashAttention(params, q, k, v, out, stats);
-    return;
+  if (arm == AttentionArm::kFamily) {
+    // The fused forward of the two parts before the tile, in the order those
+    // parts introduced them: the family of Part 7, then the bf16 `wmma` tile of
+    // Part 6 for the shapes the family leaves to it.
+    if (UseFusedAttentionFlash(params)) {
+      LaunchFlashAttention(params, q, k, v, out, stats);
+      return;
+    }
+    if (UseFusedAttentionBf16(params)) {
+      LaunchBf16Attention(params, q, k, v, out, stats);
+      return;
+    }
   }
-  if (FusedAttentionFp32Covers(params)) {
+  if (arm == AttentionArm::kAuto && FusedAttentionFp32Covers(params)) {
     LaunchFusedAttention(params, q, k, v, out, stats);
-    return;
-  }
-  if (UseFusedAttentionBf16(params)) {
-    LaunchBf16Attention(params, q, k, v, out, stats);
     return;
   }
   const int heads = params.num_heads;

@@ -436,35 +436,6 @@ cuda_test(
     ],
 )
 
-# The rate report of the Hopper tile over the production rows of the family.
-# One row here and one row of `attention_benchmark` are one number twice at the
-# same shape, so a gate reads the two runs and no prose. It is a `cuda_binary` at
-# `sm_90a` and not an arm of `attention_benchmark`, because that target is built
-# at the leg's own architecture and would link the stand-in.
-#
-#   modal run tools/modal/app.py::card_job --name attention_hopper_bench \
-#     --argv '["--json"]'
-cuda_binary(
-    name = "attention_hopper_benchmark",
-    srcs = ["attention_hopper_benchmark.cu"],
-    archs = ["sm_90a"],
-    copts = nanochat_cuda_copts(),
-    defines = precision_defines(),
-    tags = [
-        "gpu",
-        "manual",
-    ],
-    deps = [
-        ":attention_hopper",
-        "//backends/cuda:device",
-        # The event timer and the report writer, and the device buffer the
-        # operands are built in.
-        "//backends/cuda/kernels/testing:bench_utils",
-        "//backends/cuda/kernels/testing:sequence_test_utils",
-        "//include/nanochat:nanochat",
-    ],
-)
-
 # Classifier: logit softcap + cross-entropy over the vocab slice.
 cuda_library(
     name = "classifier",
@@ -873,14 +844,40 @@ cc_test(
 # `tools/nanochat bench` / `tools/nanochat profile`.
 # ---------------------------------------------------------------------------
 
-# Row/elementwise families on tiny and medium shapes.
-cc_binary(
-    name = "row_benchmark",
-    srcs = ["row_benchmark.cc"],
-    copts = nanochat_copts(),
+# One benchmark per family, named for the family it measures, so a reader of a
+# file name knows its subject. Every row states its byte rate and its share of
+# the card's memory peak, and every row is timed through the shared protocol, so
+# a row here joins a row of `pointwise_benchmark` (`docs/performance.md` section
+# 3.3). A family whose rows are the whole step of one op rather than a row of
+# the model lives in `dev/kernels/`.
+
+# The row normalisation family: one `RmsNormForward` call per row.
+cuda_binary(
+    name = "rms_norm_benchmark",
+    srcs = ["rms_norm_benchmark.cc"],
+    copts = nanochat_cuda_copts(),
+    host_copts = nanochat_copts(),
     defines = precision_defines(),
+    host_defines = precision_defines(),
     deps = [
-        ":row_kernels",
+        ":rms_norm",
+        "//backends/cuda/kernels/testing:bench_utils",
+        "//backends/cuda/kernels/testing:row_test_utils",
+        "//include/nanochat:nanochat",
+    ],
+)
+
+# The global gradient-norm clip: one span reduced to one norm and one scale.
+cuda_binary(
+    name = "grad_norm_benchmark",
+    srcs = ["grad_norm_benchmark.cc"],
+    copts = nanochat_cuda_copts(),
+    host_copts = nanochat_copts(),
+    defines = precision_defines(),
+    host_defines = precision_defines(),
+    deps = [
+        ":grad_norm",
+        "//backends/cuda/kernels/testing:bench_utils",
         "//backends/cuda/kernels/testing:row_test_utils",
         "//include/nanochat:nanochat",
     ],
@@ -921,26 +918,43 @@ cuda_binary(
         ":muon_fused",
         ":muon_gemm",
         ":optimizer_kernels",
+        # The launch and grid-barrier rows of `--parts sync`, which dispatch an
+        # empty kernel and a cooperative launch through the backend's own call.
+        "//backends/cuda:device",
         "//backends/cuda/kernels/testing:bench_utils",
         "//backends/cuda/kernels/testing:optim_test_utils",
         "//include/nanochat:nanochat",
     ],
 )
 
-# Attention forward/backward device-event timing at `d8_s512`, with a
-# head-dimension sweep. The acceptance binary of `tools/nanochat profile`.
+# The rate report of the attention family: the Hopper tile and the cuBLAS
+# decomposition over the model's own shapes, and the floor ladders of the tile.
+# One binary states both arms, so a tile row and its baseline row are one
+# measurement of one workload (docs/attention.md Part 8, docs/performance.md).
+#
+# **It builds at `sm_90a` and nowhere else.** The tile is architecture
+# conditional, and the tile's own target states the architecture, so this one
+# states it too. The source refuses a build that names no fused arm, and
+# `manual` keeps the default loop from trying it at the tree's architecture,
+# where the tile is the stand-in. `tools/nanochat bench attention_bench` builds
+# it at the leg's precision and architecture.
 cuda_binary(
     name = "attention_benchmark",
     srcs = ["attention_benchmark.cc"],
+    archs = ["sm_90a"],
     copts = nanochat_cuda_copts(),
     host_copts = nanochat_copts(),
     defines = precision_defines(),
     host_defines = precision_defines(),
+    tags = [
+        "gpu",
+        "manual",
+    ],
     deps = [
-        # The `--twin` rows ask whether the family covers a shape before they
-        # measure the second form of its backward (docs/attention.md Part 8
-        # section 9.6).
+        # The tile and the two arms the report compares: the family's own
+        # predicate, and the tile's.
         ":attention_flash",
+        ":attention_hopper",
         ":sequence_kernels",
         "//backends/cuda/kernels/testing:bench_utils",
         "//backends/cuda/kernels/testing:sequence_test_utils",

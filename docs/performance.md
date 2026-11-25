@@ -18,13 +18,15 @@ directly.
 
 - `tools/nanochat doctor` reports the revision, the toolchain, the device, the
   sandbox limits, and the queue state. Use it before a measurement.
-- `tools/nanochat profile [opts]` builds and submits the attention benchmark
-  under the `t3-bench` profile. The worker holds the GPU for the job. The
-  options are `--json`, `--out PATH`, `--warmup N`, `--iters N`, `--rounds N`,
-  and `--twin`, which times the second form of an arm in the same run and
-  reports it as a row of its own.
-- `tools/nanochat bench -- <binary> ...` runs another benchmark under the
-  `t3-bench` profile.
+- `tools/nanochat bench <name>` builds and submits one named benchmark under the
+  `t3-bench` profile. The name is the one `tools/modal/app.py` spells, and the
+  command states the build inputs the target needs, so an `sm_90a` or bf16-only
+  arm is not a reader's problem. `bench all` runs every one the card takes.
+  `--out DIR` keeps one document per binary, and `--merge PATH` joins them.
+- `tools/nanochat bench -- <binary> ...` runs any binary under the `t3-bench`
+  profile, for a measurement the registry does not name.
+- `tools/nanochat profile [opts]` is the older spelling of that attention run.
+  It takes the same controls and is an alias.
 
 Record the revision, the build configuration, the precision, and the device
 with each number. `tools/nanochat doctor` prints most of them.
@@ -41,9 +43,20 @@ with each number. `tools/nanochat doctor` prints most of them.
 Every device benchmark of this tree times through
 `backends/cuda/kernels/testing/bench_protocol.h`. The header states one window
 of calls between one event pair, the flush of the second-level cache and the
-measured cost of that flush, and the two samples of one measurement. It states
-the minimum under the row's own name and the median in a `:median` companion
-row. A row of one benchmark is therefore comparable with a row of another.
+measured cost of that flush, and the three statistics of one measurement. A row
+states one of them, and the default is the minimum. A row of one benchmark is
+therefore comparable with a row of another.
+
+The same header decides whether a row is measured cold. `RowFlushPolicy` reads
+the row's own roofline time. A call shorter than one quarter of a flush is
+measured with the flush once before the window. A subtraction of two large
+numbers would otherwise be the measurement. Every benchmark takes that decision
+here, so one rule covers every row of the tree.
+
+**One row, one number.** `AddTiming` writes the statistic the report carries. The
+default is the minimum, which is the number a rate gate reads, and a run states
+the median or both with `--statistic`. A row therefore costs one number, and a
+report that compares two settings is twice as short as one that stated the pair.
 
 ### 2.1 The launch, barrier, and elementwise budget of one stage
 
@@ -58,13 +71,9 @@ supports, so they are removed. Measure them again on a supported card before you
 cite a number. The commands and the shape are still correct:
 
 ```bash
-tools/nanochat bench -- bazel-bin/dev/kernels/muon_launch_sync_bench --json
-tools/nanochat bench -- bazel-bin/backends/cuda/kernels/muon_benchmark \
-  --profile h100 --muon --json
-tools/nanochat bench -- bazel-bin/backends/cuda/kernels/muon_benchmark \
-  --profile big --muon --json
-tools/nanochat build //dev/kernels:muon_fused_gemm_bench
-tools/nanochat bench -- bazel-bin/dev/kernels/muon_fused_gemm_bench --json
+tools/nanochat bench muon_bench -- --parts sync --json
+tools/nanochat bench muon_bench -- --parts stage --sizes h100 --muon --json
+tools/nanochat bench muon_bench -- --parts stage --sizes big --muon --json
 ```
 
 **Dispatch.** Time an empty launch at one block, at the resident grid, and at a
@@ -144,23 +153,35 @@ Follow `backends/cuda/kernels/README.md`. Use
 `backends/cuda/kernels/testing/bench_utils.h` for the report and
 `backends/cuda/kernels/testing/bench_protocol.h` for the timing:
 
-- `BenchOptions` sets the warm-up, the iterations, the rounds, and the JSON
-  output.
+- `BenchOptions` holds the warm-up, the iterations, the rounds, the JSON flag,
+  the output path, and the statistic. Do not read those six controls in the
+  benchmark. `ParseBenchOptions` reads them for a benchmark with no other flag.
+  `ConsumeBenchOption` reads them one argument at a time in a benchmark that has
+  flags of its own. `BenchUsage` prints the accepted set.
 - `Harness::Time` runs the calls of one measurement. It takes the warm-up, the
-  rounds, and the flush from `BenchOptions`, and it returns a `Timing`.
-- `AddTiming` writes the two rows of that measurement: the minimum under the
-  row's name, and the median in a `:median` companion. The caller states the
-  row in full, so the family and the phase travel with both rows.
-- `EventTimer::Time` returns the best mean milliseconds per call. It uses
-  device events on the default stream.
+  rounds, and the flush from `BenchOptions`, and it returns a `Timing`. A row
+  whose call needs its own iteration count passes that count as the third
+  argument.
+- `RowFlushPolicy` decides whether one row is measured with the flush before
+  every call or once before the window.
+- `AddTiming` writes the rows of that measurement: the minimum under the row's
+  name by default, or the median, or the pair. The caller states the row in
+  full, so the family, the phase, and the traffic travel with it.
+- `RowPolicy` chooses the flush policy of one row from its own traffic, and
+  `MeasureRow` runs one measurement through `AddTiming`. A memory-bound family
+  calls `MeasureRow` and states nothing else.
 - `BenchReport::Add` collects a row.
-- `BenchReport::UseDevicePeak` states the denominator of the model FLOPs
-  utilization of every row: the running card's declared rate at a precision.
+- `BenchReport::UseDevicePeak` states the two denominators of every row: the
+  running card's declared rate at a precision, and its declared peak bandwidth.
   One call, and no benchmark names a device or a table.
-- `BenchReport::SetPeakFlops` states the denominator by hand, in FLOP/s, for a
-  card the table does not hold.
+- `BenchReport::SetPeakFlops` and `SetPeakBandwidth` state a denominator by
+  hand, for a card the table does not hold.
 - `BenchReport::Print` prints a table. It writes JSON to `options.out` when
   set.
+- A memory-bound family states `row.bytes` and no rate. The report then writes
+  the row's byte rate and its share of the memory peak. A row of a row kernel
+  and a row of the attention tile then answer the same question about two limits
+  of the roofline.
 
 Build the target as a `cuda_binary` next to the code it measures. Do not add a
 benchmark to the `all` test suite.
@@ -176,32 +197,47 @@ benchmark to the `all` test suite.
   "device": "h100",
   "precision": "bf16",
   "peak_flops": 989000000000000.0,
+  "peak_bandwidth": 3350000000000.0,
   "rows": [
     {"name": "attention_fwd:d8_s512", "family": "attention", "phase": "forward",
      "precision": "bf16", "shape": "B=8 T=512 H=4 KV=4 D=128 wl=-1",
-     "ms": 12.3, "gflops": 45.6, "work_ratio": 2.0, "mfu": 0.33}
+     "ms": 12.3, "gflops": 45.6, "work_ratio": 2.0, "mfu": 0.33},
+    {"name": "rms_norm:r=4096:d=768", "family": "rms_norm", "phase": "forward",
+     "precision": "bf16", "shape": "R=4096 D=768", "ms": 0.0621, "gflops": 0.0,
+     "work_ratio": 0.0, "mfu": 0.0, "bytes": 12632064.0,
+     "memory_share": 0.0607}
   ]
 }
 ```
 
 `gflops` is the rate against the necessary operation count. `work_ratio` is the
-issued work over the necessary work. `device`, `precision`, and `peak_flops`
-appear only when the report states them, and `mfu` is the row's `gflops` over
-that `peak_flops`, clamped to `[0, 1]`. The share belongs to the precision the
-report names, so a bf16 run divides by the tensor-core rate and an fp32 run by
-the CUDA-core rate ([precision.md](precision.md)). A row that issues no
-arithmetic states `0`, and the table prints `-` for it.
+issued work over the necessary work. `device`, `precision`, `peak_flops`, and
+`peak_bandwidth` appear only when the report states them, and `mfu` is the row's
+`gflops` over that `peak_flops`, clamped to `[0, 1]`. The share belongs to the
+precision the report names, so a bf16 run divides by the tensor-core rate and an
+fp32 run by the CUDA-core rate ([precision.md](precision.md)). A row that issues
+no arithmetic states `0`, and the table prints `-` for it.
 
-One header writes the document for every benchmark, whether it links the CUDA
-runtime (`backends/cuda/kernels/testing/bench_utils.h`) or a host clock
-(`src/eval_bench_command.cc`, `dev/kernels/`). A benchmark adds rows. Where
-its report carries a field that is not a row, the benchmark adds one extra
+`bytes` and `memory_share` are the other limit of the roofline. A row states the
+traffic of one measured call in `bytes`, and the report writes the traffic over
+its `peak_bandwidth` as `memory_share`, clamped as `mfu` is. A row that states no
+traffic omits both keys, so a compute-bound report reads as it did before these
+two keys existed. The share of a memory-bound family was a console number before
+these keys, and one benchmark drew it from the device table itself. It is now a
+field of the row, so a reader of the document takes it and needs no rate.
+
+One header writes the document for every benchmark. A device benchmark reaches
+it through `backends/cuda/kernels/testing/bench_utils.h`, and the forward-only
+harness benchmark `src/eval_bench_command.cc` reaches it directly and times with
+a steady clock, so that target links no CUDA runtime. A benchmark adds rows.
+Where its report carries a field that is not a row, the benchmark adds one extra
 top-level field with `SetExtra`. It does not format JSON itself.
 
-In the table, the denominator stands above the header as one comment line, and
-the `MFU` column appears only when a row reports a share. A benchmark that
-states no peak prints the three-column table of the earlier reports. Feed the
-file to the skill's `summarize_times.py`.
+In the table, the denominators stand above the header as one comment line. The
+`GB/s` column appears only when a row states its traffic. The `MFU` and `mem`
+columns appear only when a row reports that share. A benchmark that states no
+peak prints the three-column table of the earlier reports. Feed the file to the
+skill's `summarize_times.py`.
 
 The four identity keys join a measured row to a predicted one: `family`,
 `phase`, `precision`, and `shape`. The model names the family and the phase, and
@@ -235,8 +271,12 @@ Split the step before you choose a fix:
 - Launch overhead and the backward `Memset` of the query/key/value gradients.
 - Host-side gaps: data loading, logging, checkpointing, and evaluation.
 
-Benchmarks to use: `row_benchmark`, `qk_prep_bench`, `decode_fused_bench`,
-`attention_benchmark`, and `nanochat_cli eval_bench`.
+Benchmarks to use, one per family and one file per family: the per-family
+`<family>_benchmark` binaries of `backends/cuda/kernels/` (`rms_norm_benchmark`,
+`pointwise_benchmark`, `grad_norm_benchmark`, `attention_benchmark`,
+`muon_benchmark`, `gemm_benchmark`), the prototype row sets under `dev/kernels/`
+(`qk_prep_bench`, `decode_fused_bench`, `wgmma_bench`), and
+`nanochat_cli eval_bench`. `tools/nanochat bench` names each of them.
 
 The checklist orders the parts by hand. For the loop that measures the split
 from a device trace and lands the two largest items, read
@@ -1066,7 +1106,6 @@ signature. The public API and the model do not change.
 | `kernels::Gemm` body and `backends/cpu/BUILD.bazel` | Runtime (`backends/cpu/`) |
 | `MuonUpdate` body | Runtime (`backends/cpu/`) |
 | Classifier and attention bodies | Runtime (`backends/cpu/`) |
-| CPU microbenchmark and baseline JSON | Kernel agents (`dev/kernels/`) |
 | This document and the baseline documents | Architect (`docs/`) |
 
 One writer per file. Coordinate before a change to a shared file. See

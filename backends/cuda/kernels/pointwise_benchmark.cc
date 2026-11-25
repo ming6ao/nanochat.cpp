@@ -9,10 +9,10 @@
 //
 // **One family, one resource.** The rows are the shapes the model issues: the
 // MLP activation and the residual add at two production row counts, and one toy
-// count that the class refuses. `nanochat.bench.v3` has no byte-rate field, so
-// a row states `ms` and the pass's elementwise work, and the console states the
-// bytes, the rate, and the share of the memory peak that the row's count
-// derives. The baseline entry quotes those figures.
+// count that the class refuses. A row states `bytes`, so the report writes its
+// byte rate and its share of the card's memory peak beside its share of the
+// arithmetic peak (`nanochat/bench.h`), and the console repeats the rate and
+// the class the family's rule gives it. The baseline entry quotes the report.
 //
 // The timing is the shared protocol: one event pair around a window of calls,
 // the second-level cache flushed before every call, its cost measured and
@@ -27,7 +27,6 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
-#include <cstring>
 #include <string>
 
 #include "backends/cuda/kernels/pointwise_class.h"
@@ -86,6 +85,8 @@ constexpr Row kRows[] = {
 
 constexpr int kRowCount = static_cast<int>(sizeof(kRows) / sizeof(kRows[0]));
 
+constexpr char kUsage[] = "usage: pointwise_benchmark";
+
 // The elementwise work of one code, in FLOP. It is not the bound of this
 // family, but the report's rate fields divide by a FLOP count, so the count is
 // the code's own arithmetic and the console states the byte rate that matters.
@@ -119,40 +120,21 @@ double ShareOfMemoryPeak(double bytes, double ms, const Budget& budget) {
   return bytes / (ms * 1e6) / budget.bandwidth_bytes_per_second;
 }
 
-void Usage(const char* program) {
-  std::fprintf(stderr,
-               "usage: %s [--json] [--out PATH] [--rounds N] [--warmup N] "
-               "[--iters N]\n",
-               program);
-}
-
 }  // namespace
 
 int main(int argc, char** argv) {
   nanochat::RequireSandboxOrDie("bench");
 
   BenchOptions options;
+  // Zero here, and not the default of three, so this benchmark can tell an
+  // explicit count from the default: a row derives its own count from its
+  // memory time unless the caller states one.
+  options.iters = 0;
+  const int status = nanochat::ParseBenchOptions(argc, argv, &options, kUsage);
+  if (status != 0) return status;
   // The caller's count, or zero for the one each row derives from its own
-  // memory time. `BenchOptions::iters` has a default of three, so a row cannot
-  // tell an explicit three from the default and the two are kept apart here.
-  int explicit_iters = 0;
-  for (int i = 1; i < argc; ++i) {
-    if (std::strcmp(argv[i], "--json") == 0) {
-      options.json = true;
-    } else if (std::strcmp(argv[i], "--out") == 0 && i + 1 < argc) {
-      options.out = argv[++i];
-    } else if (std::strcmp(argv[i], "--rounds") == 0 && i + 1 < argc) {
-      options.rounds = std::atoi(argv[++i]);
-    } else if (std::strcmp(argv[i], "--warmup") == 0 && i + 1 < argc) {
-      options.warmup = std::atoi(argv[++i]);
-    } else if (std::strcmp(argv[i], "--iters") == 0 && i + 1 < argc) {
-      options.iters = std::atoi(argv[++i]);
-      explicit_iters = options.iters;
-    } else {
-      Usage(argv[0]);
-      return 2;
-    }
-  }
+  // memory time.
+  const int explicit_iters = options.iters;
 
   const Budget budget =
       nanochat::kernels::pointwise_class::BudgetForDevice(BenchDeviceName());
@@ -211,12 +193,12 @@ int main(int argc, char** argv) {
         explicit_iters > 0 ? explicit_iters : IterationsFor(bytes, budget);
 
     // The flush policy of this row: a pass cheaper than one flush is measured
-    // with the flush once before the window, which is the row's own state.
+    // with the flush once before the window, which is the row's own state. The
+    // rule is the shared one, so this row and a row of another benchmark that
+    // sits as far below the memory peak are measured the same way.
     const double ideal_ms = bytes / budget.bandwidth_bytes_per_second * 1e3;
     const FlushPolicy policy =
-        (flushing && ideal_ms * nanochat::dev::kFlushDominatesFactor < flush_ms)
-            ? FlushPolicy::kOnce
-            : FlushPolicy::kPerCall;
+        nanochat::dev::RowFlushPolicy(ideal_ms, flush_ms, flushing);
 
     std::fprintf(stderr, "pointwise benchmark: %-34s flush %-8s iters %4d\n",
                  row.shape, FlushPolicyName(policy), iters);
@@ -233,6 +215,9 @@ int main(int argc, char** argv) {
     base.shape = row.shape;
     base.family = "pointwise";
     base.phase = row.phase;
+    // The traffic travels with the row, so the report states the byte rate and
+    // the share of the memory peak that this family is bound by.
+    base.bytes = bytes;
     AddTiming(&report, base, timing, CodeFlops(row.op, row.count));
     std::fprintf(stderr,
                  "pointwise benchmark: %-34s %9.4f ms  %8.1f GB/s  %5.1f %% of "

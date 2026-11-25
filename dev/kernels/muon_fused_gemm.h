@@ -25,7 +25,9 @@
 //   * one flat `(matrix, tile_i, tile_j)` index per block, so a launch is a
 //     single integer grid however many matrices the batch holds.
 //
-// The benchmark binary is `muon_fused_gemm_bench`, the correctness test is
+// The prototype states no benchmark of its own: the rows a decision reads are
+// the `muon:` and `muon_fused:` rows of
+// `//backends/cuda/kernels:muon_benchmark`. The correctness test is
 // `muon_fused_gemm_gpu_test`, and the measured gate is in
 // dev/kernels/README.md.
 

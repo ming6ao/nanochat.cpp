@@ -13,12 +13,11 @@ See [docs/kernels.md](../../../docs/kernels.md) for the kernel inventory and
 |---|---|
 | `<family>.cu` | The production kernel. |
 | `<family>_test.cc` | Tiny-shape correctness and finite differences against the host reference. |
-| `<family>_benchmark.cc` | Device-event timing. A benchmark, not a test. |
+| `<family>_benchmark.cc` | Device-event timing of that one family. A benchmark, not a test. One file per family, so the file name states the subject. |
 | `muon_fused.h`, `muon_fused.cu` | The fused Muon update: one phase-parameterised device function, its 16 phases and three epilogue folds, and the two drivers over one device body. |
 | `muon_fused_test.cc` | Three implementations of one Muon step on one input: the host reference, the shipped multi-launch `MuonUpdate`, and the fused path through both drivers, plus the workspace check and the forced cooperative refusal. |
-| `attention_hopper.h`, `attention_hopper.cu` | The Hopper forward tile of `docs/attention.md` Part 8: the warpgroup product over a key ring and a value ring the copy engine fills, one producer warpgroup, and two consumers. States `archs = ["sm_90a"]` on its own target, and every other build links `attention_hopper_absent.cc`. |
+| `attention_hopper.h`, `attention_hopper.cu` | The Hopper forward tile of `docs/attention.md` Part 8: the warpgroup product over a key ring and a value ring the copy engine fills, one producer warpgroup, and two consumers. States `archs = ["sm_90a"]` on its own target, and every other build links `attention_hopper_absent.cc`. Also holds the arm vocabulary: `NamedAttentionArm`, and `SelectAttentionArm` for a measurement that states two arms in one process. |
 | `attention_hopper_test.cu` | The tile against `seqref::AttentionForward` over both query layouts, the four masks, the tail block, and the grouped-query heads. Also `sm_90a`, and `manual`. |
-| `attention_hopper_benchmark.cu` | The forward rows of the family on the tile, at the same shapes as `attention_benchmark`, so a row of each is one number twice; plus the `floor_`, `ladder_`, and `grid_` rows that separate a floor of a block from a rate, and the host time of a call beside its device time. |
 | `row_kernels_test.cc` | Smoke test for the row families over the sealed seam. |
 | `precision_test.cc` | Float reference for the elementwise, norm, attention, and embedding families, in both precisions. |
 | `sequence_oracle_test.cc` | Classifier and Embedding against `tests/data/debug_state.bin`. |
@@ -27,7 +26,7 @@ See [docs/kernels.md](../../../docs/kernels.md) for the kernel inventory and
 | `testing/optim_ref.h` | Host reference for AdamW and Muon. |
 | `testing/gpu_test_utils.h` | Device buffer, deterministic random source, tolerance check, finite-difference helper. |
 | `testing/bench_utils.h` | CUDA-event timer, and the `BenchReport` alias for the `nanochat.bench.v3` report in `nanochat/bench.h`. |
-| `testing/bench_protocol.h` | The measurement protocol: one event pair around a window of calls, the flush of the second-level cache and the measured cost of that flush, the minimum and the median of the rounds, and the two rows one measurement states. Both device benchmarks time through it. |
+| `testing/bench_protocol.h` | The measurement protocol: one event pair around a window of calls, the flush of the second-level cache and the measured cost of that flush, the rule that picks the flush policy of a row, the minimum and the median of the rounds, and the two rows one measurement states. Every device benchmark times through it. |
 
 ## The fused Muon path
 
@@ -163,6 +162,19 @@ above a group's element count is the whole promotion.
   `nanochat::dev::Harness`, so a row of one benchmark compares with a row of
   another. Run them through `tools/nanochat bench` or `tools/nanochat profile`.
   Do not add a benchmark to the `all` test suite.
+- **Read the five shared controls in one place.** Take `--json`, `--out`,
+  `--warmup`, `--iters`, and `--rounds` from `nanochat::ParseBenchOptions` or
+  from `nanochat::ConsumeBenchOption`, and print the accepted set with
+  `nanochat::BenchUsage`. A benchmark that writes its own branch for one of them
+  gives that control a second spelling and a second default.
+- **A memory-bound family states its traffic.** Set `row.bytes` and the report
+  writes the byte rate and the share of the card's memory peak beside the row.
+  A family below the ridge point states no rate at all, and then the byte rate
+  is the only denominator its row has.
+- **Name the workloads and the paths, not the rows.** `--shapes` names the
+  workload list and `--paths` names the implementation measured on it, so one
+  run states one candidate beside its baseline. `rows` is the report's word for a
+  measured row and not a flag.
 - **A `wmma` fragment stays opaque.** Pass a fragment only to `fill_fragment`,
   `load_matrix_sync`, `mma_sync`, and `store_matrix_sync`. The emulator of
   [simulator.md](../../../docs/simulator.md) section 9.4 holds one whole
@@ -185,7 +197,7 @@ above a group's element count is the whole promotion.
 ```bash
 tools/nanochat test                                    # T0 CPU tests
 tools/nanochat test --gpu //backends/cuda/kernels/...  # T1 GPU tests
-tools/nanochat bench -- ./bazel-bin/backends/cuda/kernels/row_benchmark
+tools/nanochat bench -- ./bazel-bin/backends/cuda/kernels/rms_norm_benchmark
 tools/nanochat profile                                 # the attention benchmark
 ```
 

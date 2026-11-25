@@ -1,0 +1,99 @@
+// Micro-benchmark for the row normalisation family: one RmsNormForward call per
+// row of the report, at a tiny attention shape and at a medium training shape.
+//
+// The family is memory bound, so a row states the traffic of one call and the
+// report writes its byte rate and its share of the card's memory peak. A row
+// whose traffic is small against one launch reports the dispatch cost and not a
+// rate, and the byte rate that sits beside it is what says so.
+//
+// The timing is the shared protocol and the report is the shared writer
+// (`backends/cuda/kernels/testing/bench_protocol.h`). Correctness is not
+// checked here: `//backends/cuda/kernels:rms_norm_gpu_test` is the card's gate.
+//
+//   tools/nanochat bench -- <rms_norm_benchmark binary> [--json]
+//
+// See backends/cuda/kernels/README.md and docs/performance.md.
+
+#include <cstdio>
+#include <string>
+
+#include "backends/cuda/kernels/testing/bench_protocol.h"
+#include "backends/cuda/kernels/testing/gpu_test_utils.h"
+#include "nanochat/bench.h"
+#include "nanochat/kernels.h"
+#include "nanochat/sandbox.h"
+
+namespace {
+
+using nanochat::BenchOptions;
+using nanochat::BenchReport;
+using nanochat::BenchRow;
+using nanochat::ComputeType;
+using nanochat::dev::BenchDeviceName;
+using nanochat::dev::DevBuf;
+using nanochat::dev::Harness;
+using nanochat::dev::MeasureRow;
+using nanochat::dev::RandomVec;
+using nanochat::dev::Rng;
+using nanochat::dev::ToStorage;
+
+constexpr char kUsage[] = "usage: rms_norm_benchmark";
+
+// One measured call, as one row's worth of the report.
+void BenchShape(BenchReport* report, Harness* harness, Rng* rng, int rows,
+                int dim, int iters) {
+  nanochat::RmsNormParams p;
+  p.rows = rows;
+  p.dim = dim;
+  p.eps = 1e-6f;
+  DevBuf<ComputeType> x(ToStorage(RandomVec(rows * dim, rng)));
+  DevBuf<ComputeType> out(rows * dim);
+  DevBuf<float> rstd(rows);
+  // The input is read, the output is written, and one reciprocal standard
+  // deviation is written per row.
+  const double bytes =
+      2.0 * rows * dim * sizeof(ComputeType) + rows * sizeof(float);
+
+  char fields[64];
+  std::snprintf(fields, sizeof(fields), "r=%d:d=%d", rows, dim);
+  BenchRow row;
+  row.name = std::string("rms_norm:") + fields;
+  row.family = "rms_norm";
+  row.phase = "forward";
+  row.bytes = bytes;
+  char shape[64];
+  std::snprintf(shape, sizeof(shape), "R=%d D=%d", rows, dim);
+  row.shape = shape;
+
+  MeasureRow(report, harness, row, /*flops=*/0.0, iters, [&] {
+    nanochat::kernels::RmsNormForward(p, x.ptr, out.ptr, rstd.ptr);
+  });
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  nanochat::RequireSandboxOrDie("bench");
+
+  BenchOptions options;
+  const int status = nanochat::ParseBenchOptions(argc, argv, &options, kUsage);
+  if (status != 0) return status;
+
+  BenchReport report;
+  // The rows are memory bound, so the share a reader needs is the one against
+  // the card's memory peak. One call states both denominators.
+  report.UseDevicePeak(BenchDeviceName());
+
+  Harness harness(options);
+  harness.Init();
+
+  Rng rng;
+  BenchShape(&report, &harness, &rng, 16, 4, 200);     // tiny attention shape
+  BenchShape(&report, &harness, &rng, 4096, 768, 50);  // medium training shape
+
+  report.SetExtraInt("flush_bytes",
+                     static_cast<long long>(harness.flush_bytes()));
+  report.SetExtra("flush_ms", harness.flush_ms());
+  report.Print(options);
+  return 0;
+}

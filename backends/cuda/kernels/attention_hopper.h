@@ -18,6 +18,29 @@
 namespace nanochat {
 namespace kernels {
 
+// The forward arm a run takes. A shipped run leaves `kAuto` unset, so the arm
+// is the tile on a card and a shape that take it. `kFamily` and `kCublas` are
+// measurement arms: the flash family of `docs/attention.md` Part 7 and the
+// batched decomposition that is the baseline and the fallback.
+//
+// `NANOCHAT_ATTENTION_LIB` names an arm for a process, and `SelectAttentionArm`
+// names one for a part of a run. A benchmark needs the second, because one
+// process states the tile and the baseline of the same shape.
+enum class AttentionArm {
+  kAuto = 0,
+  kTile = 1,
+  kFamily = 2,
+  kCublas = 3,
+};
+
+// The arm this program takes: the selector's value when a measurement set one,
+// and the environment's answer otherwise.
+AttentionArm NamedAttentionArm();
+
+// Names the arm for the rest of the process. Only a measurement calls it: a
+// shipped run never does, so its arm stays `kAuto` and the environment's rule.
+void SelectAttentionArm(AttentionArm arm);
+
 // Whether this build and this device take the tile for this shape. The shape
 // conditions are in `attention_dispatch.h`; this adds the device answers: the
 // card runs the warpgroup instruction, and its shared window accepts one block

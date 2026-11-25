@@ -1,62 +1,75 @@
-// Standalone attention-family benchmark. It measures the shipped
-// `AttentionForward` and `AttentionBackward` with device events at the
-// `d8_s512` training shape, a sliding-window variant, a grouped-query variant,
-// the production `SSSL` mixed-window pattern, a sequence-2048 window, and a
-// head-dimension sweep.
+// The rate report of the attention family (docs/attention.md), on the one
+// architecture that carries a fused forward tile.
 //
-// A windowed shape also runs its head-major twin. In an fp32 or fp8 build of
-// Part 6 a head-major query keeps the batched path, so the twin measures the
-// dense forward; in a bf16 build the flash family of `docs/attention.md` Part 7
-// reads both layouts, so the twin measures the same family in the other layout
-// and the dense comparison is the recorded entry of `docs/baselines.json`.
+// **One binary, two arms, one build.** The forward is measured on the Hopper
+// tile (`docs/attention.md` Part 8) and on the batched cuBLAS decomposition,
+// which is the baseline and the fallback. `--paths` names them, `--shapes`
+// names the workloads, and one run states one document. The backward is
+// measured once, because the family of Part 7 is the shipped backward and the
+// tile has no backward of its own.
 //
-// Every row carries an "issue/need" column: the work the shipped path issues
-// over the work the visible (causal or windowed) query-key pairs need. The
-// shipped path runs dense cuBLAS GEMMs and masks afterwards, so a windowed
-// layer costs the same as a full layer and the ratio shows the mask waste. See
-// docs/attention.md for the frozen Phase 0 numbers.
+// **The build.** The tile states `archs = ["sm_90a"]` on its own target and
+// compiles only in a bf16 or fp8 build, so this target states the same
+// architecture and a build of another precision stops at the assertion below.
+// The target carries `manual`, so the default loop of `//...` never tries it at
+// the tree's own architecture.
 //
-// The head-dimension sweep is the diagnostic that matters for the known
-// redundancy in `OnlineSoftmaxTile` (backends/cuda/kernels/device_utils.cuh):
-// the forward tile recomputes the query-key dot product once per owned output
-// dimension, so the issued work scales about quadratically with `head_dim`
-// while the necessary work scales linearly. Fitting the sweep exponent
-// confirms or rejects that root cause before any fix.
+//   tools/nanochat bench attention_bench
+//   tools/nanochat bench attention_bench -- --shapes production,ladder --json
 //
-// Run it through the project entry point (which takes the GPU broker):
+// **The necessary work.** A row's rate divides by the query-key pairs the mask
+// leaves visible, so `work_ratio` states the dense pairs over the necessary
+// ones and a tile that recomputes shows it.
 //
-//   tools/nanochat profile --json --out /tmp/attention.json
-//
-// See docs/performance.md.
+// See backends/cuda/kernels/README.md and docs/performance.md.
 
-#include <cmath>
-#include <cstddef>
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <map>
 #include <string>
+#include <vector>
 
 #include "backends/cuda/kernels/attention_flash.h"
-#include "backends/cuda/kernels/testing/bench_utils.h"
+#include "backends/cuda/kernels/attention_hopper.h"
+#include "backends/cuda/kernels/testing/bench_protocol.h"
 #include "backends/cuda/kernels/testing/gpu_test_utils.h"
+#include "nanochat/bench.h"
 #include "nanochat/kernels.h"
 #include "nanochat/sandbox.h"
 
 namespace {
 
 using nanochat::AttentionParams;
+using nanochat::BenchOptions;
+using nanochat::BenchReport;
+using nanochat::BenchRow;
 using nanochat::ComputeType;
-using nanochat::dev::BenchOptions;
-using nanochat::dev::BenchReport;
+using nanochat::dev::BenchDeviceName;
 using nanochat::dev::DevBuf;
-using nanochat::dev::EventTimer;
+using nanochat::dev::Harness;
+using nanochat::dev::MeasureRow;
 using nanochat::dev::RandomVec;
 using nanochat::dev::Rng;
 using nanochat::dev::ToStorage;
+using nanochat::kernels::AttentionArm;
+using nanochat::kernels::NamedAttentionArm;
+using nanochat::kernels::SelectAttentionArm;
+using nanochat::kernels::UseFusedAttentionFlash;
+using nanochat::kernels::UseHopperAttention;
 
-// Visible query-key pairs summed over query rows for the causal and optional
-// sliding-window mask. This is independent of the head dimension, so it
-// isolates the per-pair arithmetic when the sweep varies `head_dim`.
+constexpr char kUsage[] =
+    "usage: attention_benchmark [--shapes production|ladder|all] "
+    "[--paths tile|cublas|family|all] [--twin]";
+
+// The tile's source is selected on the build's precision, so a build that names
+// none of the two can reach neither the tile nor this report of it.
+static_assert(nanochat::kComputeIsBf16,
+              "attention_benchmark needs a bf16 or fp8 build: the Hopper tile "
+              "compiles only in one, so an fp32 build has no arm to measure");
+
+// The visible query-key pairs summed over the query rows of one head: the
+// necessary work of a row, with the causal and window masks applied.
 long long VisiblePairs(const AttentionParams& p) {
   const long long kv_len = p.kv_len > 0 ? p.kv_len : p.seq;
   long long pairs = 0;
@@ -72,191 +85,380 @@ long long VisiblePairs(const AttentionParams& p) {
   return pairs;
 }
 
-// Measured cost of one attention call plus the work accounting.
-struct ShapeResult {
-  double fwd_ms = 0.0;
-  double bwd_ms = 0.0;
-  // The second form of the backward, when the run asked for it. Zero means the
-  // run did not measure it, or the shape does not take the family.
-  double bwd_twin_ms = 0.0;
-  double fwd_gflop = 0.0;  // total necessary forward GFLOP
-  double bwd_gflop = 0.0;  // total necessary backward GFLOP
-  double issued_pairs = 0.0;
-  double necessary_pairs = 0.0;
-};
-
-// Time one attention shape. `issued_pairs` counts the dense query-key pairs
-// the shipped GEMMs touch; `necessary_pairs` counts only the visible pairs.
-// Their ratio is the mask waste the fused kernel must remove.
-ShapeResult MeasureShape(Rng* rng, const BenchOptions& opt,
-                         const AttentionParams& p) {
-  const int dim = p.head_dim;
-  const int heads = p.num_heads;
-  const int kv_heads = p.num_kv_heads > 0 ? p.num_kv_heads : heads;
-  const int kv_len = p.kv_len > 0 ? p.kv_len : p.seq;
-  const int q_count = p.batch * p.seq * heads * dim;
-  const int kv_count = p.batch * kv_len * kv_heads * dim;
-  const int stats_count = nanochat::AttentionStatsCount(p);
-
-  // A head-major query keeps the batched path in an fp32 or fp8 build, and the
-  // flash family of Part 7 reads it in a bf16 build (`docs/attention.md` Part
-  // 4, Part 6 section 5, and Part 7 section 5). Either way the permutation runs
-  // outside the timed region, so a twin measures only the branch or the layout.
-  std::vector<float> q_host = RandomVec(q_count, rng);
-  if (p.q_head_major) {
-    std::vector<float> permuted(q_host.size());
-    for (int b = 0; b < p.batch; ++b) {
-      for (int t = 0; t < p.seq; ++t) {
-        for (int h = 0; h < heads; ++h) {
-          for (int d = 0; d < dim; ++d) {
-            const std::size_t stream =
-                ((static_cast<std::size_t>(b) * p.seq + t) * heads + h) * dim +
-                d;
-            const std::size_t head_major =
-                ((static_cast<std::size_t>(b) * heads + h) * p.seq + t) * dim +
-                d;
-            permuted[head_major] = q_host[stream];
-          }
-        }
-      }
-    }
-    q_host = permuted;
-  }
-  DevBuf<ComputeType> q(ToStorage(q_host));
-  DevBuf<ComputeType> k(ToStorage(RandomVec(kv_count, rng)));
-  DevBuf<ComputeType> v(ToStorage(RandomVec(kv_count, rng)));
-  DevBuf<ComputeType> out(q_count);
-  DevBuf<float> stats(stats_count);
-  DevBuf<ComputeType> dout(ToStorage(RandomVec(q_count, rng)));
-  DevBuf<ComputeType> dq(q_count);
-  DevBuf<ComputeType> dk(kv_count);
-  DevBuf<ComputeType> dv(kv_count);
-
-  EventTimer timer;
-  ShapeResult r;
-  r.fwd_ms = timer.Time(
-      [&] {
-        nanochat::kernels::AttentionForward(p, q.ptr, k.ptr, v.ptr, out.ptr,
-                                            stats.ptr);
-      },
-      opt);
-  r.bwd_ms = timer.Time(
-      [&] {
-        nanochat::kernels::AttentionBackward(p, q.ptr, k.ptr, v.ptr, stats.ptr,
-                                             dout.ptr, out.ptr, dq.ptr, dk.ptr,
-                                             dv.ptr);
-      },
-      opt);
-  // The row-dot form of the backward: one element-wise pass states the row dot
-  // from the forward output, so the query kernel takes one pass over its key
-  // tiles instead of two (docs/attention.md Part 7 section 4.1). The variable
-  // is read per call, so this process states both forms.
-  if (opt.twin_arm && nanochat::kernels::UseFusedAttentionFlash(p)) {
-    setenv("NANOCHAT_ATTENTION_BWD", "rowdot", 1);
-    r.bwd_twin_ms = timer.Time(
-        [&] {
-          nanochat::kernels::AttentionBackward(p, q.ptr, k.ptr, v.ptr,
-                                               stats.ptr, dout.ptr, out.ptr,
-                                               dq.ptr, dk.ptr, dv.ptr);
-        },
-        opt);
-    unsetenv("NANOCHAT_ATTENTION_BWD");
-  }
-
-  r.necessary_pairs = static_cast<double>(p.batch) * heads *
-                      static_cast<double>(VisiblePairs(p));
-  r.issued_pairs = static_cast<double>(p.batch) * heads *
-                   static_cast<double>(p.seq) * static_cast<double>(kv_len);
-  // Necessary floating-point operations per query-key pair: one dot product
-  // (2*dim) plus one value accumulation (2*dim) = 4*dim for the forward. The
-  // backward adds about twice that, matching the reference 12 = 4 + 8
-  // accounting. Reporting efficiency against the necessary count makes the
-  // redundancy visible: a correct tile should approach the device ceiling.
-  r.fwd_gflop = 4.0 * r.necessary_pairs * dim / 1e9;
-  r.bwd_gflop = 8.0 * r.necessary_pairs * dim / 1e9;
-  return r;
-}
-
-void BenchShape(BenchReport* report, Rng* rng, const BenchOptions& opt,
-                const AttentionParams& p, const char* label) {
-  const ShapeResult r = MeasureShape(rng, opt, p);
-  const double ratio =
-      r.necessary_pairs > 0.0 ? r.issued_pairs / r.necessary_pairs : 0.0;
+// The shape string every arm of one shape states, so a tile row and its
+// baseline row join on one identity.
+std::string ShapeOf(const AttentionParams& p) {
   const int kv_heads = p.num_kv_heads > 0 ? p.num_kv_heads : p.num_heads;
-
   char shape[128];
   std::snprintf(shape, sizeof(shape), "B=%d T=%d H=%d KV=%d D=%d wl=%d",
                 p.batch, p.seq, p.num_heads, kv_heads, p.head_dim,
                 p.window_left);
-  char name[96];
-  std::snprintf(name, sizeof(name), "attention_fwd:%s", label);
-  // The join identity of the roofline report's attention rows: one family, one
-  // phase per row, the same shape spelling (docs/performance-model.md section
-  // 7.4).
-  report->SetRowIdentity("attention", "forward");
-  report->Add(name, shape, r.fwd_ms, r.fwd_gflop / (r.fwd_ms / 1e3), ratio);
-  std::snprintf(name, sizeof(name), "attention_bwd:%s", label);
-  report->SetRowIdentity("attention", "backward");
-  report->Add(name, shape, r.bwd_ms, r.bwd_gflop / (r.bwd_ms / 1e3), ratio);
-  if (r.bwd_twin_ms > 0.0) {
-    std::snprintf(name, sizeof(name), "attention_bwd_rowdot:%s", label);
-    report->SetRowIdentity("attention", "backward_rowdot");
-    report->Add(name, shape, r.bwd_twin_ms, r.bwd_gflop / (r.bwd_twin_ms / 1e3),
-                ratio);
-  }
+  return shape;
 }
 
-// Average per-layer cost over a mixed window pattern such as the production
-// `SSSL`. The shipped path is dense, so every layer costs the same; the pattern
-// changes only the necessary work. The row reports the mean over one pattern
-// cycle, which is the per-layer cost the model pays. `S` maps to the short
-// window (a quarter of the context, rounded up to a tile) and every other
-// letter maps to full context; the final entry is always full, matching
-// `Config::window_left`.
-void BenchPattern(BenchReport* report, Rng* rng, const BenchOptions& opt,
-                  const AttentionParams& base, const std::string& pattern,
-                  const char* label) {
+// The element counts of one shape: the query rows, and the key and value rows.
+int QueryCount(const AttentionParams& p) {
+  return p.batch * p.seq * p.num_heads * p.head_dim;
+}
+
+int KeyValueCount(const AttentionParams& p) {
+  const int kv_heads = p.num_kv_heads > 0 ? p.num_kv_heads : p.num_heads;
+  const int kv_len = p.kv_len > 0 ? p.kv_len : p.seq;
+  return p.batch * kv_len * kv_heads * p.head_dim;
+}
+
+// The query in the layout the run asked for. The permutation runs on the host
+// before the measurement, so a head-major row states the kernel's time.
+std::vector<float> QueryHost(const AttentionParams& p, Rng* rng) {
+  const int dim = p.head_dim;
+  const int heads = p.num_heads;
+  const int count = QueryCount(p);
+  std::vector<float> host = RandomVec(count, rng);
+  if (!p.q_head_major) return host;
+  std::vector<float> permuted(host.size());
+  for (int b = 0; b < p.batch; ++b) {
+    for (int t = 0; t < p.seq; ++t) {
+      for (int h = 0; h < heads; ++h) {
+        for (int d = 0; d < dim; ++d) {
+          const std::size_t stream =
+              ((static_cast<std::size_t>(b) * p.seq + t) * heads + h) * dim + d;
+          const std::size_t head_major =
+              ((static_cast<std::size_t>(b) * heads + h) * p.seq + t) * dim + d;
+          permuted[head_major] = host[stream];
+        }
+      }
+    }
+  }
+  return permuted;
+}
+
+// The operands of one shape. Every arm of the shape reads the same buffers, so
+// the arms of one run are one measurement of one workload.
+struct Operands {
+  DevBuf<ComputeType> q;
+  DevBuf<ComputeType> k;
+  DevBuf<ComputeType> v;
+  DevBuf<ComputeType> out;
+  DevBuf<ComputeType> dout;
+  DevBuf<ComputeType> dq;
+  DevBuf<ComputeType> dk;
+  DevBuf<ComputeType> dv;
+  DevBuf<float> stats;
+  // The traffic of one forward call: the query and the output, and the key and
+  // the value cache the call reads.
+  double forward_bytes = 0.0;
+
+  Operands(const AttentionParams& p, Rng* rng)
+      : q(ToStorage(QueryHost(p, rng))),
+        k(ToStorage(RandomVec(KeyValueCount(p), rng))),
+        v(ToStorage(RandomVec(KeyValueCount(p), rng))),
+        out(QueryCount(p)),
+        dout(ToStorage(RandomVec(QueryCount(p), rng))),
+        dq(QueryCount(p)),
+        dk(KeyValueCount(p)),
+        dv(KeyValueCount(p)),
+        stats(nanochat::AttentionStatsCount(p)) {
+    forward_bytes =
+        (2.0 * QueryCount(p) + 2.0 * KeyValueCount(p)) * sizeof(ComputeType) +
+        stats.count * sizeof(float);
+  }
+};
+
+// The paths a run names. `family` is a measurement arm: a shipped run's forward
+// is the tile and the fallback, and the family's forward is reachable only when
+// a run asks for it.
+struct Paths {
+  bool tile = true;
+  bool cublas = true;
+  bool family = false;
+};
+
+// Reads a comma list of path names. Returns false on a name this benchmark does
+// not state.
+bool ParsePaths(const std::string& value, Paths* paths) {
+  Paths named;
+  named.tile = false;
+  named.cublas = false;
+  named.family = false;
+  std::string current;
+  const auto take = [&]() {
+    if (current.empty()) return true;
+    if (current == "tile") {
+      named.tile = true;
+    } else if (current == "cublas") {
+      named.cublas = true;
+    } else if (current == "family") {
+      named.family = true;
+    } else if (current == "all") {
+      named.tile = true;
+      named.cublas = true;
+      named.family = true;
+    } else {
+      return false;
+    }
+    current.clear();
+    return true;
+  };
+  for (char c : value) {
+    if (c == ',') {
+      if (!take()) return false;
+    } else if (c != ' ') {
+      current.push_back(c);
+    }
+  }
+  if (!take()) return false;
+  *paths = named;
+  return true;
+}
+
+// The work accounting of one shape, in the necessary and the issued pairs.
+struct Work {
+  double necessary = 0.0;
+  double issued = 0.0;
+};
+
+Work WorkOf(const AttentionParams& p) {
+  const int heads = p.num_heads;
+  const int kv_len = p.kv_len > 0 ? p.kv_len : p.seq;
+  Work work;
+  work.necessary = static_cast<double>(p.batch) * heads *
+                   static_cast<double>(VisiblePairs(p));
+  work.issued = static_cast<double>(p.batch) * heads *
+                static_cast<double>(p.seq) * static_cast<double>(kv_len);
+  return work;
+}
+
+// One forward call of one arm, as one row. `flops` is the necessary count: one
+// dot product and one value accumulation per visible pair, each two operations
+// of the head width.
+void MeasureForward(BenchReport* report, Harness* harness,
+                    const AttentionParams& p, const Operands& operands,
+                    const char* label, AttentionArm arm) {
+  const char* path = arm == AttentionArm::kCublas ? "cublas" : "tile";
+  SelectAttentionArm(arm);
+  if (arm != AttentionArm::kCublas && !UseHopperAttention(p)) {
+    // A row of the stand-in would be a launch that did nothing, so the run
+    // refuses instead of stating a rate for it.
+    std::fprintf(stderr,
+                 "attention_benchmark: %s does not take the tile at %s, so the "
+                 "run stops instead of stating a stand-in rate\n",
+                 label, ShapeOf(p).c_str());
+    std::exit(3);
+  }
+
+  const Work work = WorkOf(p);
+  const double flops = 4.0 * work.necessary * p.head_dim;
+  BenchRow row;
+  row.name = std::string("attention:") + label + ":" + path;
+  row.shape = ShapeOf(p);
+  row.family = "attention";
+  row.phase = "forward";
+  row.bytes = operands.forward_bytes;
+  row.work_ratio = work.necessary > 0.0 ? work.issued / work.necessary : 0.0;
+  MeasureRow(report, harness, row, flops, /*iters=*/3, [&] {
+    nanochat::kernels::AttentionForward(p, operands.q.ptr, operands.k.ptr,
+                                        operands.v.ptr, operands.out.ptr,
+                                        operands.stats.ptr);
+  });
+}
+
+// One backward call, as one row. The family of Part 7 is the shipped backward,
+// so one arm states it. `twin` adds the row-dot form of the same call, which
+// reads the per-row dot product from the forward output instead of recomputing
+// it (`docs/attention.md` Part 7 section 4.1), so one run times both forms on
+// one clock over one set of operands.
+void MeasureBackward(BenchReport* report, Harness* harness,
+                     const AttentionParams& p, const Operands& operands,
+                     const char* label, bool twin) {
+  SelectAttentionArm(AttentionArm::kAuto);
+  if (!UseFusedAttentionFlash(p)) {
+    std::fprintf(stderr,
+                 "attention_benchmark: the family does not cover %s, so the "
+                 "backward row is absent\n",
+                 label);
+    return;
+  }
+  const Work work = WorkOf(p);
+  const double flops = 8.0 * work.necessary * p.head_dim;
+  BenchRow row;
+  row.name = std::string("attention:") + label + ":bwd";
+  row.shape = ShapeOf(p);
+  row.family = "attention";
+  row.phase = "backward";
+  row.work_ratio = work.necessary > 0.0 ? work.issued / work.necessary : 0.0;
+  // The gradient buffers are read once and written once, and the stats and the
+  // cache are read.
+  row.bytes = 2.0 *
+                  (operands.dq.count + operands.dk.count + operands.dv.count) *
+                  sizeof(ComputeType) +
+              operands.stats.count * sizeof(float);
+  MeasureRow(report, harness, row, flops, /*iters=*/3, [&] {
+    nanochat::kernels::AttentionBackward(
+        p, operands.q.ptr, operands.k.ptr, operands.v.ptr, operands.stats.ptr,
+        operands.dout.ptr, operands.out.ptr, operands.dq.ptr, operands.dk.ptr,
+        operands.dv.ptr);
+  });
+
+  if (!twin) return;
+  row.name = std::string("attention:") + label + ":bwd_rowdot";
+  row.phase = "backward_rowdot";
+  setenv("NANOCHAT_ATTENTION_BWD", "rowdot", 1);
+  MeasureRow(report, harness, row, flops, /*iters=*/3, [&] {
+    nanochat::kernels::AttentionBackward(
+        p, operands.q.ptr, operands.k.ptr, operands.v.ptr, operands.stats.ptr,
+        operands.dout.ptr, operands.out.ptr, operands.dq.ptr, operands.dk.ptr,
+        operands.dv.ptr);
+  });
+  unsetenv("NANOCHAT_ATTENTION_BWD");
+}
+
+// One shape: the arms the run named, then the backward.
+void BenchShape(BenchReport* report, Harness* harness, Rng* rng,
+                const AttentionParams& p, const char* label, const Paths& paths,
+                bool backward, bool twin) {
+  Operands operands(p, rng);
+  if (paths.tile)
+    MeasureForward(report, harness, p, operands, label, AttentionArm::kTile);
+  if (paths.cublas)
+    MeasureForward(report, harness, p, operands, label, AttentionArm::kCublas);
+  if (paths.family)
+    MeasureForward(report, harness, p, operands, label, AttentionArm::kFamily);
+  if (backward) MeasureBackward(report, harness, p, operands, label, twin);
+}
+
+// The base shape of the model: eight layers, batch 8, sequence 512, four query
+// heads, full context, head width 128.
+AttentionParams BaseShape() {
+  AttentionParams p;
+  p.batch = 8;
+  p.seq = 512;
+  p.num_heads = 4;
+  p.num_kv_heads = 4;
+  p.head_dim = 128;
+  p.causal = true;
+  p.window_left = -1;
+  p.window_right = 0;
+  p.kv_len = 0;
+  return p;
+}
+
+// The shapes the model issues, and the baseline beside each one.
+void RunProduction(BenchReport* report, Harness* harness, Rng* rng,
+                   const Paths& paths, bool twin) {
+  const AttentionParams base = BaseShape();
+  BenchShape(report, harness, rng, base, "d8_s512", paths, /*backward=*/true,
+             twin);
+
+  // The sliding window over a quarter of the context.
+  AttentionParams windowed = base;
+  windowed.window_left = 128;
+  BenchShape(report, harness, rng, windowed, "d8_s512_win128", paths,
+             /*backward=*/true, twin);
+
+  // The layout the fused `qk_prep` writes, which is the layout the model runs.
+  AttentionParams head_major = windowed;
+  head_major.q_head_major = true;
+  BenchShape(report, harness, rng, head_major, "d8_s512_win128_head_major",
+             paths, /*backward=*/false, false);
+
+  // Grouped-query attention: eight query heads over two key/value heads.
+  AttentionParams gqa = base;
+  gqa.batch = 2;
+  gqa.num_heads = 8;
+  gqa.num_kv_heads = 2;
+  BenchShape(report, harness, rng, gqa, "gqa_b2_t512_h8_kv2", paths,
+             /*backward=*/true, twin);
+
+  // The long shape the tile is argued at.
+  AttentionParams long_shape = base;
+  long_shape.batch = 4;
+  long_shape.seq = 2048;
+  long_shape.num_heads = 8;
+  long_shape.num_kv_heads = 8;
+  long_shape.window_left = 512;
+  BenchShape(report, harness, rng, long_shape, "b4_s2048_h8_win512", paths,
+             /*backward=*/true, twin);
+
+  // The production mixed window pattern: three sliding-window layers to one
+  // full layer. The row is the mean over one cycle, which is the per-layer cost
+  // the model pays, and it states no backward because the pattern changes only
+  // the necessary work.
   const int short_window = ((base.seq / 4 + 127) / 128) * 128;
   std::map<int, int> counts;
+  const std::string pattern = "SSSL";
   for (std::size_t i = 0; i < pattern.size(); ++i) {
     const bool full = (i + 1 == pattern.size()) || pattern[i] != 'S';
     counts[full ? -1 : short_window] += 1;
   }
-
-  const double n = static_cast<double>(pattern.size());
-  double fwd_ms = 0.0;
-  double bwd_ms = 0.0;
-  double fwd_gflop = 0.0;
-  double bwd_gflop = 0.0;
-  double issued = 0.0;
-  double necessary = 0.0;
   for (const auto& entry : counts) {
     AttentionParams p = base;
     p.window_left = entry.first;
-    const ShapeResult r = MeasureShape(rng, opt, p);
-    const double weight = static_cast<double>(entry.second) / n;
-    fwd_ms += weight * r.fwd_ms;
-    bwd_ms += weight * r.bwd_ms;
-    fwd_gflop += weight * r.fwd_gflop;
-    bwd_gflop += weight * r.bwd_gflop;
-    issued += weight * r.issued_pairs;
-    necessary += weight * r.necessary_pairs;
+    char label[64];
+    std::snprintf(label, sizeof(label), "d8_s512_sssl_wl%d", entry.first);
+    BenchShape(report, harness, rng, p, label, paths, /*backward=*/false,
+               false);
+    std::fprintf(stderr, "attention_benchmark: %s covers %d of %d layers\n",
+                 label, entry.second, static_cast<int>(pattern.size()));
   }
+}
 
-  const double ratio = necessary > 0.0 ? issued / necessary : 0.0;
-  const int kv_heads =
-      base.num_kv_heads > 0 ? base.num_kv_heads : base.num_heads;
-  char shape[160];
-  std::snprintf(shape, sizeof(shape), "B=%d T=%d H=%d KV=%d D=%d pattern=%s",
-                base.batch, base.seq, base.num_heads, kv_heads, base.head_dim,
-                pattern.c_str());
-  char name[96];
-  std::snprintf(name, sizeof(name), "attention_fwd:%s", label);
-  report->SetRowIdentity("attention", "forward");
-  report->Add(name, shape, fwd_ms, fwd_gflop / (fwd_ms / 1e3), ratio);
-  std::snprintf(name, sizeof(name), "attention_bwd:%s", label);
-  report->SetRowIdentity("attention", "backward");
-  report->Add(name, shape, bwd_ms, bwd_gflop / (bwd_ms / 1e3), ratio);
+// The floor diagnostics of the tile. They state whether a row's time is the
+// products or the launch, which a production shape cannot: the key count, the
+// block count, and the key tiles a block walks each rise alone.
+void RunLadder(BenchReport* report, Harness* harness, Rng* rng,
+               const Paths& paths) {
+  const AttentionParams base = BaseShape();
+  if (!paths.tile) return;
+
+  // The key-count ladder at one grid size: each row holds 128 blocks, which is
+  // one wave on the card, and the keys of a block rise from 512 to 2048, so the
+  // key tiles a block walks rise from four to sixteen.
+  AttentionParams ladder = base;
+  ladder.batch = 8;
+  ladder.seq = 512;
+  ladder.kv_len = ladder.seq;
+  BenchShape(report, harness, rng, ladder, "ladder_t512_4tiles", paths, false,
+             false);
+  ladder.batch = 4;
+  ladder.seq = 1024;
+  ladder.kv_len = ladder.seq;
+  BenchShape(report, harness, rng, ladder, "ladder_t1024_8tiles", paths, false,
+             false);
+  ladder.batch = 2;
+  ladder.seq = 2048;
+  ladder.kv_len = ladder.seq;
+  BenchShape(report, harness, rng, ladder, "ladder_t2048_16tiles", paths, false,
+             false);
+
+  // The floor ladder at one wave: 128 blocks whose longest block walks one,
+  // two, or four key tiles. A row that reads the same at one tile as at four
+  // states a floor of the block and not of the products.
+  AttentionParams floor = base;
+  floor.batch = 32;
+  floor.seq = 128;
+  floor.kv_len = floor.seq;
+  BenchShape(report, harness, rng, floor, "floor_1tile", paths, false, false);
+  floor.batch = 16;
+  floor.seq = 256;
+  floor.kv_len = floor.seq;
+  BenchShape(report, harness, rng, floor, "floor_2tile_causal", paths, false,
+             false);
+  floor.window_left = 128;
+  BenchShape(report, harness, rng, floor, "floor_2tile_window", paths, false,
+             false);
+
+  // The grid ladder: one shape and one longest block, and a block count that
+  // rises from one wave to four. A time that rises with the waves is a cost of
+  // a block, and a time that does not is a cost of the launch.
+  AttentionParams grid = base;
+  grid.seq = 512;
+  grid.kv_len = grid.seq;
+  grid.batch = 8;
+  BenchShape(report, harness, rng, grid, "grid_1wave", paths, false, false);
+  grid.batch = 16;
+  BenchShape(report, harness, rng, grid, "grid_2waves", paths, false, false);
+  grid.batch = 32;
+  BenchShape(report, harness, rng, grid, "grid_4waves", paths, false, false);
 }
 
 }  // namespace
@@ -264,117 +466,89 @@ void BenchPattern(BenchReport* report, Rng* rng, const BenchOptions& opt,
 int main(int argc, char** argv) {
   nanochat::RequireSandboxOrDie("bench");
 
-  BenchOptions opt;
+  BenchOptions options;
+  Paths paths;
+  bool production = true;
+  bool ladder = false;
+  bool twin = false;
+
   for (int i = 1; i < argc; ++i) {
-    const std::string arg = argv[i];
-    if (arg == "--json") {
-      opt.json = true;
-    } else if (arg == "--out" && i + 1 < argc) {
-      opt.out = argv[++i];
-    } else if (arg == "--warmup" && i + 1 < argc) {
-      opt.warmup = std::atoi(argv[++i]);
-    } else if (arg == "--iters" && i + 1 < argc) {
-      opt.iters = std::atoi(argv[++i]);
-    } else if (arg == "--rounds" && i + 1 < argc) {
-      opt.rounds = std::atoi(argv[++i]);
+    const nanochat::BenchParse parsed =
+        nanochat::ConsumeBenchOption(argc, argv, &i, &options);
+    if (parsed == nanochat::BenchParse::kConsumed) continue;
+    if (parsed != nanochat::BenchParse::kNotMine) {
+      return nanochat::BenchUsage(kUsage, parsed);
+    }
+    const std::string arg(argv[i]);
+    if ((arg == "--paths" || arg == "--arms") && i + 1 < argc) {
+      if (!ParsePaths(argv[++i], &paths)) {
+        return nanochat::BenchUsage(kUsage, nanochat::BenchParse::kBadValue);
+      }
+    } else if ((arg == "--shapes" || arg == "--rows") && i + 1 < argc) {
+      // `--arms` and `--rows` are the older spellings, kept so a recorded
+      // command still runs.
+      const std::string value(argv[++i]);
+      if (value == "production") {
+        production = true;
+        ladder = false;
+      } else if (value == "ladder") {
+        production = false;
+        ladder = true;
+      } else if (value == "all") {
+        production = true;
+        ladder = true;
+      } else {
+        return nanochat::BenchUsage(kUsage, nanochat::BenchParse::kBadValue);
+      }
     } else if (arg == "--twin") {
-      opt.twin_arm = true;
+      twin = true;
     } else {
-      std::fprintf(stderr,
-                   "usage: attention_bench [--json] [--out PATH] "
-                   "[--warmup N] [--iters N] [--rounds N] [--twin]\n");
-      return 2;
+      return nanochat::BenchUsage(kUsage, nanochat::BenchParse::kBadValue);
     }
   }
 
-  if (!opt.json) {
-    std::printf("attention benchmark: device events, best of %d rounds\n",
-                opt.rounds);
+  if (paths.tile || paths.family) {
+    // A build or a card that takes no tile states no tile row, and the run says
+    // so before it measures anything.
+    const AttentionParams base = BaseShape();
+    SelectAttentionArm(AttentionArm::kTile);
+    const bool tile_ok = UseHopperAttention(base);
+    SelectAttentionArm(AttentionArm::kAuto);
+    if (paths.tile && !tile_ok) {
+      std::fprintf(
+          stderr,
+          "attention_benchmark: this build or this card does not take "
+          "the tile, so no tile row exists; run --paths cublas for the "
+          "baseline\n");
+      return 3;
+    }
   }
 
   Rng rng;
   BenchReport report;
-  // Every row states its share of the card's declared peak rate at the build's
-  // compute precision, so a reader sees how far the family sits from the roof
-  // of the unit it runs on.
-  report.UseDevicePeak(nanochat::dev::BenchDeviceName());
+  report.UseDevicePeak(BenchDeviceName());
+  report.SetStatistic(options.statistic);
 
-  // The production `d8_s512` training shape: 8 layers, batch 8, sequence 512,
-  // 4 query heads, full context.
-  AttentionParams base;
-  base.batch = 8;
-  base.seq = 512;
-  base.num_heads = 4;
-  base.num_kv_heads = 4;
-  base.head_dim = 128;
-  base.causal = true;
-  base.window_left = -1;
-  base.window_right = 0;
-  base.kv_len = 0;
-  BenchShape(&report, &rng, opt, base, "d8_s512");
+  Harness harness(options);
+  harness.Init();
 
-  // Sliding window over a quarter of the context.
-  AttentionParams windowed = base;
-  windowed.window_left = 128;
-  BenchShape(&report, &rng, opt, windowed, "d8_s512_win128");
+  if (production) RunProduction(&report, &harness, &rng, paths, twin);
+  if (ladder) RunLadder(&report, &harness, &rng, paths);
 
-  // The head-major twin of the window row: the same shape and the same build,
-  // with a head-major query. An fp32 or fp8 build sends it to the batched path,
-  // which is the forward the fused tile replaces (`docs/attention.md` Part 6,
-  // section 7); a bf16 build sends both layouts to the flash family of Part 7,
-  // so the twin then measures the layout and not the branch.
-  AttentionParams windowed_dense = windowed;
-  windowed_dense.q_head_major = true;
-  BenchShape(&report, &rng, opt, windowed_dense, "d8_s512_win128_cublas");
-
-  // Grouped-query attention: 8 query heads sharing 2 key/value heads.
-  AttentionParams gqa = base;
-  gqa.batch = 2;
-  gqa.num_heads = 8;
-  gqa.num_kv_heads = 2;
-  BenchShape(&report, &rng, opt, gqa, "gqa_b2_t512_h8_kv2");
-
-  // Production mixed pattern: three sliding-window layers to one full layer.
-  // The shipped path is dense, so the time matches a single layer while the
-  // necessary work drops; the row is the mean over one `SSSL` cycle.
-  BenchPattern(&report, &rng, opt, base, "SSSL", "d8_s512_sssl");
-
-  // The production shape at the sequence length the tile is argued at: a
-  // quarter-context window over 2048 positions, and its dense twin.
-  AttentionParams long_shape = base;
-  long_shape.batch = 4;
-  long_shape.seq = 2048;
-  long_shape.num_heads = 8;
-  long_shape.num_kv_heads = 8;
-  long_shape.window_left = 512;
-  BenchShape(&report, &rng, opt, long_shape, "b4_s2048_h8_win512");
-  AttentionParams long_dense = long_shape;
-  long_dense.q_head_major = true;
-  BenchShape(&report, &rng, opt, long_dense, "b4_s2048_h8_win512_cublas");
-
-  // The same mixed pattern on the dense twin.
-  AttentionParams sssl_dense = base;
-  sssl_dense.q_head_major = true;
-  BenchPattern(&report, &rng, opt, sssl_dense, "SSSL", "d8_s512_sssl_cublas");
-
-  // Head-dimension sweep. Small batch and sequence length keep the sweep
-  // quick; the point is the exponent, not the absolute time.
-  for (int dim : {32, 64, 128, 256}) {
-    AttentionParams sweep;
-    sweep.batch = 2;
-    sweep.seq = 128;
-    sweep.num_heads = 4;
-    sweep.num_kv_heads = 4;
-    sweep.head_dim = dim;
-    sweep.causal = true;
-    sweep.window_left = -1;
-    sweep.window_right = 0;
-    sweep.kv_len = 0;
-    char label[32];
-    std::snprintf(label, sizeof(label), "dim_sweep_d%d", dim);
-    BenchShape(&report, &rng, opt, sweep, label);
-  }
-
-  report.Print(opt);
+  SelectAttentionArm(AttentionArm::kAuto);
+  report.SetExtraInt("flush_bytes",
+                     static_cast<long long>(harness.flush_bytes()));
+  report.SetExtra("flush_ms", harness.flush_ms());
+  std::string named;
+  const auto add = [&named](bool on, const char* name) {
+    if (!on) return;
+    if (!named.empty()) named += ",";
+    named += name;
+  };
+  add(paths.tile, "tile");
+  add(paths.cublas, "cublas");
+  add(paths.family, "family");
+  report.SetExtraText("paths", named);
+  report.Print(options);
   return 0;
 }

@@ -90,9 +90,6 @@ struct BenchOptions {
   std::string out;  // optional path to also write the JSON report
   // The statistic every row states. One number per row is the default.
   BenchStatistic statistic = BenchStatistic::kMin;
-  // The older control of the attention benchmark's second form. It stays until
-  // the rewrite of that benchmark lands, which is the next commit.
-  bool twin_arm = false;
 };
 
 // The shared controls as a usage line. A benchmark prints it under its own

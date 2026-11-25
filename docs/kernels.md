@@ -915,11 +915,12 @@ vector form saves one instruction per four elements and not one byte of traffic.
 It buys no bandwidth and spends the reference, so it stays out until a card
 measurement asks for it.
 
-**The byte-rate column is in.** `row_benchmark.cc` reports `GB/s` beside
-`ms/iter`. The count is the algorithmic traffic of one call. A kernel that reads
-a row twice counts that read once, because the second pass is the one the cache
-absorbs. Without the column a packed loop shows up as a time with no
-denominator, which is why the plan put the column first.
+**The byte rate is in, and now it is a field.** A row states the algorithm's
+traffic of one call, and the report writes the byte rate and the share of the
+card's memory peak beside the row's time (`nanochat/bench.h`). A kernel that
+reads a row twice counts that read once, because the second pass is the one the
+cache absorbs. Without the number a packed loop shows up as a time with no
+denominator, which is why the plan put the rate first.
 
 **The three conditions hold in every family.** The pointer is 16-byte aligned,
 the row width divides by the vector width, and the row's own base is aligned by

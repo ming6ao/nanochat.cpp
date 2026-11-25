@@ -237,6 +237,16 @@ py_test(
     size = "medium",
 )
 
+# T0: the named benchmarks of the entry point (`tools/nanochat bench`). The
+# registry is a table and the merge is arithmetic over documents, so the test
+# needs no build, no device, and no queue.
+py_test(
+    name = "bench_test",
+    srcs = ["tests/bench_test.py"],
+    deps = [":nanochat_cpp"],
+    size = "small",
+)
+
 # T0: the attainment join (docs/performance-model.md section 10). Hermetic and
 # arithmetic only: two JSON documents and no device, so it rides the same fast
 # loop as the rest of the CPU tests.
@@ -608,5 +618,6 @@ test_suite(
         ":gate_provenance_test",
         ":gate_core_independence_test",
         ":parity_dispatch_test",
+        ":bench_test",
     ],
 )

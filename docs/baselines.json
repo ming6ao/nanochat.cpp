@@ -787,69 +787,6 @@
       "origin": "docs/baselines.json",
       "validated_on": "host CPU (12 vCPU)"
     },
-    "cpu_gemm": {
-      "note": "Frozen Phase 0 baseline of the shipped CPU GEMM. The rows are the measured benchmark report of dev/kernels/cpu_gemm_bench at that revision. The shipped kernels::Gemm is a scalar triple loop with a double accumulator, so the run is single-threaded. Compare a later phase against these numbers with the same configuration.",
-      "date": "2026-10-03",
-      "revision": "4133998",
-      "threads": 1,
-      "device": "CPU",
-      "validated_on": "CPU",
-      "precision": "fp32",
-      "sandbox_profile": "t3-bench",
-      "measurement": "tools/nanochat bench -- ./bazel-bin/dev/kernels/cpu_gemm_bench --rounds 3 --warmup 1 --json --out /tmp/cpu-gap-p0.json",
-      "config": {
-        "depth": 4,
-        "model_dim": 256,
-        "heads": 2,
-        "kv_heads": 2,
-        "head_dim": 128,
-        "context": 512,
-        "window_pattern": "L",
-        "device_batch": 2,
-        "total_batch": 1024,
-        "grad_accum": 1,
-        "tokens_per_step": 1024,
-        "vocab": 32768,
-        "mlp_dim": 1024
-      },
-      "reference_rates_gflops": {
-        "note": "The Part 2, section 2 rates in docs/performance.md. The benchmark must reproduce each rate within 10 percent.",
-        "forward": 0.98,
-        "wgrad": 0.75,
-        "dgrad": 0.24
-      },
-      "rows": [
-        {
-          "name": "gemm_forward",
-          "shape": "M=1024 N=32768 K=256 ta=0",
-          "ms": 17366.477736,
-          "gflops": 0.989255,
-          "work_ratio": 1.0
-        },
-        {
-          "name": "gemm_wgrad",
-          "shape": "M=32768 N=256 K=1024 ta=1",
-          "ms": 23625.108755,
-          "gflops": 0.727187,
-          "work_ratio": 1.0
-        },
-        {
-          "name": "gemm_dgrad",
-          "shape": "M=1024 N=256 K=32768 ta=0",
-          "ms": 71650.412284,
-          "gflops": 0.239773,
-          "work_ratio": 1.0
-        },
-        {
-          "name": "mlp_gemm",
-          "shape": "M=1024 N=1024 K=256 ta=0",
-          "ms": 443.081883,
-          "gflops": 1.211674,
-          "work_ratio": 1.0
-        }
-      ],
-      "origin": "docs/baselines.json"
-    },
     "gemm_bf16": {
       "note": "**The hand tile is a retired arm.** It left the tree on 2026-11-23, so no build reproduces the hand column and the cuBLAS column is the citable number; this record states what the tile did while it was in the tree. The hand-written bf16 tensor-core GEMM of docs/kernels.md Part 3, over the closed shape list: the five Muon Polar Express groups of the twenty-layer profile and the Linear forward, dgrad, and wgrad shapes of the `big` profile at one micro-batch of sixteen sequences of 1024 tokens. Every row is one run of one binary: the shipped kernels::Gemm and GemmWgrad with NANOCHAT_GEMM_LIB at `cublas` and then at `hand`, the latter on the schedule the row owns, which is the schedule the four-schedule sweep chose for it. fraction_of_cublas is the cuBLAS time over the hand time, which is the quantity gate G4 asks to be at least 0.70; hand_mfu is the tile's rate over the card's bf16 peak. No row takes the hand path: every bit of the shape table is off, and cuBLAS serves every shape. The sweep itself, which measures each row on all five schedules, is section 6 of backends/cuda/gemm/README.md.",
       "device": "NVIDIA H100 80GB HBM3 (sm_90)",
@@ -3852,12 +3789,12 @@
       ]
     },
     "attention_hopper": {
-      "note": "The Hopper attention forward tile of docs/attention.md Part 8, from the attention_hopper_fwd: rows of backends/cuda/kernels:attention_hopper_benchmark on an NVIDIA H100 80GB HBM3 at bf16. The rows are the forward half of attention_bench at the same shapes, so a row here and a row there are one number twice. The family rows of the same session, at the same protocol and the same revision, read d8_s512 0.042611 ms and 50496.4 GFLOP/s, d8_s512_win128 0.029734 and 31844.7, d8_s512_win128_cublas 0.029153 and 32478.8, gqa_b2_t512_h8_kv2 0.041560 and 25886.2, and b4_s2048_h8_win512 0.200276 and 75204.8, from the command `--name attention_bench` with the same argv. So the tile is ahead of the family on every production row, by 1.98 times on d8_s512, 1.56 on d8_s512_win128, 1.56 on its head-major twin, 1.98 on the grouped-query shape, and 1.76 at b4_s2048_h8_win512, and `kPromoted` is what that sets. The tile answers for compute capability 9.0 only, because its target compiles sm_90a and no other architecture. The floor_ ladder holds one wave and states the floor of a block: one key tile 0.0127 ms, two 0.0151, two masked 0.0183, four 0.0210, so a block cannot finish faster than about thirteen microseconds and a windowed layer gives a block two tiles to pay it with. The ladder_ rows hold one wave and raise the sequence, and above four tiles they are a rate of 2.7 microseconds a tile. The grid_ rows hold the shape and raise the block count, and their rate is flat at 99 to 108 TFLOP/s, so the cost is a block and not a launch. gflops is the necessary work over the time and mfu is that rate over the 989 TFLOP/s of backends/cuda/caps.json. work_ratio is the dense issued work over the necessary work, which is the label of the shape and not a count of what the tile issues, because the tile walks only the key range its window names. The device gate of the same build, //backends/cuda/kernels:attention_hopper_test, passed at the bf16 tolerance of docs/testing.md on all ten cases, read 0 errors under `compute-sanitizer --tool memcheck`, and its last case runs the seam and the tile on one set of operands and requires them to agree bit for bit.",
+      "note": "The Hopper attention forward tile of docs/attention.md Part 8, from the attention:...:tile rows of //backends/cuda/kernels:attention_benchmark on an NVIDIA H100 80GB HBM3 at bf16. The rows were measured before the two attention benchmarks became one, from the command `--name attention_hopper_bench`, which the tree no longer builds; the same rows are now `attention_bench --paths tile`, and the identity of every row is unchanged. The Hopper attention forward tile of docs/attention.md Part 8, from the attention_hopper_fwd: rows of backends/cuda/kernels:attention_hopper_benchmark on an NVIDIA H100 80GB HBM3 at bf16. The rows are the forward half of attention_bench at the same shapes, so a row here and a row there are one number twice. The family rows of the same session, at the same protocol and the same revision, read d8_s512 0.042611 ms and 50496.4 GFLOP/s, d8_s512_win128 0.029734 and 31844.7, d8_s512_win128_cublas 0.029153 and 32478.8, gqa_b2_t512_h8_kv2 0.041560 and 25886.2, and b4_s2048_h8_win512 0.200276 and 75204.8, from the command `--name attention_bench` with the same argv. So the tile is ahead of the family on every production row, by 1.98 times on d8_s512, 1.56 on d8_s512_win128, 1.56 on its head-major twin, 1.98 on the grouped-query shape, and 1.76 at b4_s2048_h8_win512, and `kPromoted` is what that sets. The tile answers for compute capability 9.0 only, because its target compiles sm_90a and no other architecture. The floor_ ladder holds one wave and states the floor of a block: one key tile 0.0127 ms, two 0.0151, two masked 0.0183, four 0.0210, so a block cannot finish faster than about thirteen microseconds and a windowed layer gives a block two tiles to pay it with. The ladder_ rows hold one wave and raise the sequence, and above four tiles they are a rate of 2.7 microseconds a tile. The grid_ rows hold the shape and raise the block count, and their rate is flat at 99 to 108 TFLOP/s, so the cost is a block and not a launch. gflops is the necessary work over the time and mfu is that rate over the 989 TFLOP/s of backends/cuda/caps.json. work_ratio is the dense issued work over the necessary work, which is the label of the shape and not a count of what the tile issues, because the tile walks only the key range its window names. The device gate of the same build, //backends/cuda/kernels:attention_hopper_test, passed at the bf16 tolerance of docs/testing.md on all ten cases, read 0 errors under `compute-sanitizer --tool memcheck`, and its last case runs the seam and the tile on one set of operands and requires them to agree bit for bit.",
       "device": "NVIDIA H100 80GB HBM3 (sm_90a)",
       "validated_on": "NVIDIA H100 80GB HBM3 (sm_90a)",
       "precision": "bf16",
       "revision": "61a313e",
-      "measurement": "modal run tools/modal/app.py::card_job --name attention_hopper_bench --argv '[\"--json\",\"--iters\",\"50\",\"--rounds\",\"5\",\"--warmup\",\"10\"]'",
+      "measurement": "modal run tools/modal/app.py::card_job --name attention_bench --argv '[\"--paths\",\"tile\",\"--json\",\"--iters\",\"50\",\"--rounds\",\"5\",\"--warmup\",\"10\"]'",
       "origin": "docs/attention.md Part 8 section 9.1",
       "rows": [
         {

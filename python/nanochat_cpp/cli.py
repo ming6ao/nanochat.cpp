@@ -40,6 +40,7 @@ import contextlib
 import fcntl
 import io
 import json
+from dataclasses import dataclass
 import os
 import re
 import shutil
@@ -68,7 +69,7 @@ BAZEL_BIN = REPO_ROOT / "bazel-bin"
 BUILD_LOCK = os.environ.get("NANOCHAT_BUILD_LOCK", "/tmp/nanochat-build.lock")
 
 #: The commands that `--dry-run` covers.
-DRY_RUN_COMMANDS = ("build", "test", "check", "run")
+DRY_RUN_COMMANDS = ("build", "test", "check", "run", "bench")
 
 #: The `doctor --json` keys, in output order. Append-only.
 DOCTOR_KEYS = ("repo", "revision", "branch", "nvcc", "bazel", "gpu",
@@ -1001,6 +1002,229 @@ def _nvidia_smi_indices() -> str:
     return indices or "0"
 
 
+#: One named benchmark: the label, the binary under ``bazel-bin``, the build
+#: inputs its target needs, and the card it needs. The name is the one
+#: ``tools/modal/app.py`` spells in ``CARD_JOBS``, so a local run and a Modal run
+#: name a benchmark one way.
+@dataclass(frozen=True)
+class Benchmark:
+    label: str
+    binary: str
+    #: The precision the target links its arm at, or ``None`` for the session's
+    #: own. The attention and GEMM arms are bf16-only sources.
+    precision: str | None = None
+    #: The architecture the build needs, or ``None`` for the session's own.
+    arch: str | None = None
+    #: The card the rows need, in words, for the message a skip prints.
+    card: str = "any CUDA card"
+
+
+#: The benchmarks ``tools/nanochat bench`` can name. One entry per binary, and
+#: the build inputs of an entry are the ones its target refuses to be built
+#: without, so the command is the one place a reader has to name them.
+BENCHMARKS = {
+    "attention_bench": Benchmark(
+        "//backends/cuda/kernels:attention_benchmark",
+        "backends/cuda/kernels/attention_benchmark",
+        precision="bf16", arch="sm_90",
+        card="a Hopper card: the tile is sm_90a code"),
+    "muon_bench": Benchmark(
+        "//backends/cuda/kernels:muon_benchmark",
+        "backends/cuda/kernels/muon_benchmark"),
+    "rms_norm_bench": Benchmark(
+        "//backends/cuda/kernels:rms_norm_benchmark",
+        "backends/cuda/kernels/rms_norm_benchmark"),
+    "grad_norm_bench": Benchmark(
+        "//backends/cuda/kernels:grad_norm_benchmark",
+        "backends/cuda/kernels/grad_norm_benchmark"),
+    "pointwise_bench": Benchmark(
+        "//backends/cuda/kernels:pointwise_benchmark",
+        "backends/cuda/kernels/pointwise_benchmark"),
+    "gemm_bench": Benchmark(
+        "//backends/cuda/gemm:gemm_benchmark",
+        "backends/cuda/gemm/gemm_benchmark",
+        precision="bf16", arch="sm_90", card="a card with a warpgroup product"),
+    "qk_prep_bench": Benchmark(
+        "//dev/kernels:qk_prep_bench", "dev/kernels/qk_prep_bench"),
+    "decode_fused_bench": Benchmark(
+        "//dev/kernels:decode_fused_bench", "dev/kernels/decode_fused_bench"),
+    "wgmma_bench": Benchmark(
+        "//dev/kernels:wgmma_bench", "dev/kernels/wgmma_bench",
+        precision="bf16", arch="sm_90", card="a Hopper card"),
+}
+
+
+def _bench_build_argv(name: str, entry: Benchmark) -> list[str]:
+    """The ``build`` argument list of one named benchmark."""
+    from . import _build  # noqa: PLC0415 - the build path only
+
+    options = _build.BuildOptions.resolve(
+        backend="cuda", precision=entry.precision, arch=entry.arch)
+    command = _build._build_command(ENTRY, options, (entry.label,))
+    del name
+    # ``command`` is [`tools/nanochat`, `build`, ...], and the entry point wants
+    # the Bazel arguments alone.
+    return command[2:]
+
+
+def _bench_run(name: str, entry: Benchmark, argv: list[str], ctx: Context,
+               replace: bool) -> int:
+    """Build one named benchmark, then submit it to the queue.
+
+    ``replace`` hands the process to the queue for a single run. A run that
+    states several benchmarks keeps the process, because it has to come back for
+    the next one and for the merge.
+    """
+    code = ctx.bazel(_bench_build_argv(name, entry))
+    if ctx.dry_run:
+        return code
+    if code != 0:
+        return code
+    binary = BAZEL_BIN / entry.binary
+    submit = [str(ENTRY), "gpuq", "submit", "--profile", "t3-bench", "--",
+              str(binary), *argv]
+    if replace:
+        return exec_replace(submit)
+    return _run(submit).returncode
+
+
+def _bench_names() -> str:
+    return " ".join(sorted(BENCHMARKS))
+
+
+def cmd_bench(argv: list[str], ctx: Context) -> int:
+    """Run one named benchmark, every named benchmark, or a bare binary.
+
+    ``bench -- <binary> ...`` is the pass-through: the binary runs under the
+    ``t3-bench`` profile, and the caller names it. ``bench <name>`` builds the
+    label the entry states with the inputs its target needs, so the architecture
+    and the precision of a bf16-only or sm_90a-only arm are not a reader's
+    problem. ``bench all`` runs every entry the card can take and says why it
+    skipped the others.
+
+    ``--out DIR`` writes one document per binary, and ``--merge PATH`` writes one
+    document whose rows name their source. A merge refuses two documents that
+    disagree on the card or the precision, because a merged document states one
+    device and half its rows would not have run on it.
+    """
+    out_dir = ""
+    merge_path = ""
+    kept: list[str] = []
+    index = 0
+    while index < len(argv):
+        argument = argv[index]
+        if argument in ("--out", "--merge") and index + 1 < len(argv):
+            if argument == "--out":
+                out_dir = argv[index + 1]
+            else:
+                merge_path = argv[index + 1]
+            index += 2
+        elif argument.startswith("--out="):
+            out_dir, index = argument.split("=", 1)[1], index + 1
+        elif argument.startswith("--merge="):
+            merge_path, index = argument.split("=", 1)[1], index + 1
+        elif argument == "--":
+            # A pass-through run keeps everything after the separator.
+            kept += argv[index:]
+            index = len(argv)
+        else:
+            kept.append(argument)
+            index += 1
+
+    if kept[:1] == ["--"]:
+        # The pass-through form: the caller names the binary.
+        return exec_replace([str(ENTRY), "gpuq", "submit", "--profile",
+                             "t3-bench", "--", *kept[1:]])
+
+    if not kept:
+        die(f"bench: name a benchmark ({_bench_names()}), `all`, or `-- "
+            f"<binary> ...`")
+    named = kept[0]
+    own = kept[1:]
+    if named == "all":
+        wanted = list(BENCHMARKS)
+    elif named in BENCHMARKS:
+        wanted = [named]
+    else:
+        die(f"bench: unknown benchmark '{named}' ({_bench_names()})")
+
+    documents: list[tuple[str, str]] = []
+    for name in wanted:
+        entry = BENCHMARKS[name]
+        run_argv = list(own)
+        if out_dir:
+            import os  # noqa: PLC0415 - a path operation, not a session one
+            os.makedirs(out_dir, exist_ok=True)
+            run_argv = ["--json", "--out", f"{out_dir}/{name}.json", *run_argv]
+            documents.append((name, f"{out_dir}/{name}.json"))
+        replace = len(wanted) == 1 and not merge_path and not out_dir
+        code = _bench_run(name, entry, run_argv, ctx, replace)
+        if code != 0:
+            if len(wanted) == 1:
+                return code
+            print(f"bench: {name} failed with status {code}", file=sys.stderr)
+    if merge_path and documents:
+        return _bench_merge(documents, merge_path)
+    return 0
+
+
+def _bench_merge(documents: list[tuple[str, str]], out_path: str) -> int:
+    """Merge per-binary documents into one, with the source in every row name.
+
+    The four identity keys are shared by design, so one document cannot tell two
+    arms apart by identity alone. The merge therefore prefixes the row name with
+    the binary that measured it, and a reader joins on the prefix. A document
+    that disagrees with another on the card, the precision, or a stated
+    denominator is refused instead of merged.
+    """
+    reports = []
+    for name, path in documents:
+        try:
+            with open(path, encoding="utf-8") as handle:
+                report = json.load(handle)
+        except (OSError, ValueError) as failure:
+            die(f"bench: cannot read {path}: {failure}")
+        reports.append((name, report))
+    if not reports:
+        return 0
+
+    def field(key: str) -> str | float | None:
+        values = {round(float(report[key]), 3) if isinstance(report.get(key),
+                                                          float)
+                  else report.get(key) for _, report in reports
+                  if report.get(key) is not None}
+        if len(values) > 1:
+            die(f"bench: the documents disagree on {key}: "
+                f"{sorted(str(value) for value in values)}")
+        return next(iter(values)) if values else None
+
+    merged: dict = {"schema": reports[0][1].get("schema",
+                                                "nanochat.bench.v3")}
+    for key in ("device", "precision", "peak_flops", "peak_bandwidth"):
+        value = field(key)
+        if value is not None:
+            merged[key] = value
+    rows = []
+    sources = []
+    for name, report in reports:
+        sources.append(name)
+        for row in report.get("rows", []):
+            copy = dict(row)
+            copy["name"] = f"{name}:{row.get('name', '')}"
+            rows.append(copy)
+    merged["rows"] = rows
+    merged["sources"] = sources
+    try:
+        with open(out_path, "w", encoding="utf-8") as handle:
+            json.dump(merged, handle, indent=1, sort_keys=False)
+            handle.write("\n")
+    except OSError as failure:
+        die(f"bench: cannot write {out_path}: {failure}")
+    print(f"bench: {len(rows)} row(s) from {len(sources)} document(s) "
+          f"in {out_path}")
+    return 0
+
+
 def cmd_profile(argv: list[str], ctx: Context) -> int:
     code = ctx.bazel(["build", "//backends/cuda/kernels:attention_benchmark"])
     if ctx.dry_run:
@@ -1405,7 +1629,7 @@ COMMANDS = {
     "train": _alias("train"),
     "rl": _alias("train"),
     "eval": _alias("eval"),
-    "bench": _alias("t3-bench"),
+    "bench": cmd_bench,
     "profile": cmd_profile,
     "roofline": cmd_roofline,
     "attain": cmd_attain,

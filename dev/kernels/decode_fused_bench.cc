@@ -13,12 +13,14 @@
 // Turing-and-newer (`sm_75` and up) experiment, so only the baseline is
 // reported here.
 //
-// Because backends/cuda hardcodes the legacy default stream, the seam kernels
-// are *not* CUDA-graph capturable; the graph path therefore uses the local
-// stream-taking mirrors. The two paths are cross-checked for numerical
-// agreement. Run it through the broker:
+// The two paths are two rows of one report, so a reader takes the graph's
+// advantage from two rows of the same shape. The timing is the shared protocol
+// without a flush, because one step reads weights that no flush of the
+// second-level cache can displace from a card's memory, and the report is the
+// shared writer (`nanochat/bench.h`). The two paths are cross-checked for
+// numerical agreement, and a mismatch fails the run.
 //
-//   tools/nanochat bench -- <decode_fused_bench binary>
+//   tools/nanochat bench -- <decode_fused_bench binary> [--json]
 //
 // See dev/kernels/README.md and docs/kernels.md, compute strategy.
 
@@ -26,15 +28,17 @@
 #include <cuda_runtime.h>
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <string>
 #include <vector>
 
+#include "backends/cuda/kernels/testing/bench_protocol.h"
 #include "backends/cuda/kernels/testing/gpu_test_utils.h"
 #include "dev/kernels/decode_kernels.h"
+#include "nanochat/bench.h"
 #include "nanochat/kernels.h"
 #include "nanochat/sandbox.h"
 
@@ -400,35 +404,48 @@ std::vector<float> EagerLogits(DecodeModel* m, int token, int pos, int iters) {
   return FromStorage(m->logits.Download());
 }
 
-double TimeEager(DecodeModel* m, int token, int pos, int iters) {
-  RunEagerSeam(m, token, pos);
-  nanochat::kernels::Synchronize();
-  cudaEvent_t start;
-  cudaEvent_t end;
-  cudaEventCreate(&start);
-  cudaEventCreate(&end);
-  // Best of a few rounds: the seam path stages host ids and does synchronous
-  // copies, so a single round is noisier than the graph replay.
-  double best = 1e30;
-  for (int round = 0; round < 3; ++round) {
-    cudaEventRecord(start, nullptr);
-    for (int i = 0; i < iters; ++i) RunEagerSeam(m, token, pos);
-    cudaEventRecord(end, nullptr);
-    cudaEventSynchronize(end);
-    float ms = 0.0f;
-    cudaEventElapsedTime(&ms, start, end);
-    best = std::min(best, static_cast<double>(ms) / iters);
-  }
-  cudaEventDestroy(start);
-  cudaEventDestroy(end);
-  return best;
+// The arithmetic of one decode step, in FLOP. Every product is one multiply and
+// one add per output element: the fused query-key-value projection, the two
+// attention products at `kv_len` keys, the output projection, the two MLP
+// projections, and the language-model head.
+double StepFlops(const Config& c, int kv_len) {
+  const double d_model = c.d_model;
+  const double qdim = static_cast<double>(c.heads) * c.head_dim;
+  const double kvdim = static_cast<double>(c.kv_heads) * c.head_dim;
+  const double qkv_dim = qdim + 2.0 * kvdim;
+  const double mlp_dim = 4.0 * d_model;
+  const double attention = 4.0 * c.heads * kv_len * c.head_dim;
+  const double per_layer = 2.0 * d_model * qkv_dim + attention +
+                           2.0 * qdim * d_model + 4.0 * d_model * mlp_dim;
+  return c.layers * per_layer + 2.0 * d_model * c.vocab;
+}
+
+// The traffic of one decode step, in bytes: every weight is read once, and the
+// step reads the key and value caches it attends over. A batch-1 decode step is
+// bound by this traffic and not by its arithmetic, which is why the row states
+// it.
+double StepBytes(const Config& c, int kv_len) {
+  const double d_model = c.d_model;
+  const double qdim = static_cast<double>(c.heads) * c.head_dim;
+  const double kvdim = static_cast<double>(c.kv_heads) * c.head_dim;
+  const double qkv_dim = qdim + 2.0 * kvdim;
+  const double mlp_dim = 4.0 * d_model;
+  const double weights =
+      static_cast<double>(c.vocab) * d_model +
+      c.layers * (qkv_dim * d_model + d_model * qdim + 2.0 * mlp_dim * d_model);
+  const double cache = c.layers * 2.0 * kv_len * kvdim;
+  return (weights + cache) * sizeof(ComputeType);
 }
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
   nanochat::RequireSandboxOrDie("bench");
-  std::printf("decode fusion baseline (batch-1, cuBLAS + CUDA Graphs)\n");
+
+  nanochat::BenchOptions options;
+  const int status = nanochat::ParseBenchOptions(
+      argc, argv, &options, "usage: decode_fused_bench [options]");
+  if (status != 0) return status;
 
   Config cfg;
   DecodeModel m(cfg);
@@ -441,18 +458,28 @@ int main() {
   m.k_cache.Upload(ToStorage(RandomVec(m.k_cache.count, &rng)));
   m.v_cache.Upload(ToStorage(RandomVec(m.v_cache.count, &rng)));
 
-  std::printf(
-      "  cfg layers=%d d_model=%d heads=%d head_dim=%d kv_heads=%d d_ff=%d "
-      "vocab=%d seq_len=%d\n",
-      cfg.layers, cfg.d_model, cfg.heads, cfg.head_dim, cfg.kv_heads, cfg.d_ff,
-      cfg.vocab, cfg.seq_len);
+  char shape[128];
+  std::snprintf(shape, sizeof(shape), "B=1 T=1 KV=%d L=%d C=%d H=%d D=%d V=%d",
+                cfg.seq_len, cfg.layers, cfg.d_model, cfg.heads, cfg.head_dim,
+                cfg.vocab);
+  const int kv_len = pos + 1;
+  const double flops = StepFlops(cfg, kv_len);
+  const double bytes = StepBytes(cfg, kv_len);
 
-  const int iters = 200;
+  nanochat::BenchReport report;
+  report.UseDevicePeak(nanochat::dev::BenchDeviceName());
+  report.SetExtraText("config", shape);
+
+  // No flush: one step reads the weight set of the model, and no second-level
+  // cache holds it. The two paths are timed through one harness, so the two
+  // rows are one measurement of two arms.
+  nanochat::dev::Harness harness(options, /*flush=*/false);
+  harness.Init();
 
   // --- Eager seam baseline ---------------------------------------------
   const std::vector<float> eager_logits = EagerLogits(&m, token, pos, 5);
-  const double eager_ms = TimeEager(&m, token, pos, iters);
-  const double eager_tok_s = 1000.0 / eager_ms;
+  const nanochat::dev::Timing eager =
+      harness.Time([&] { RunEagerSeam(&m, token, pos); });
 
   // --- cuBLAS + CUDA Graphs baseline -----------------------------------
   cudaStream_t stream = nullptr;
@@ -474,14 +501,16 @@ int main() {
   cudaGraphExec_t graph_exec = nullptr;
   cudaError_t cap = cudaStreamBeginCapture(stream, cudaStreamCaptureModeGlobal);
   if (cap != cudaSuccess) {
-    std::printf("  CUDA graph capture failed: %s\n", cudaGetErrorString(cap));
+    std::fprintf(stderr, "decode_fused_bench: CUDA graph capture failed: %s\n",
+                 cudaGetErrorString(cap));
     return 1;
   }
   RunGraphPath(&m, handle, stream, token, pos);
   cap = cudaStreamEndCapture(stream, &graph);
   if (cap != cudaSuccess) {
-    std::printf("  CUDA graph end-capture failed: %s\n",
-                cudaGetErrorString(cap));
+    std::fprintf(stderr,
+                 "decode_fused_bench: CUDA graph end-capture failed: %s\n",
+                 cudaGetErrorString(cap));
     return 1;
   }
   cudaGraphInstantiate(&graph_exec, graph, 0);
@@ -489,47 +518,41 @@ int main() {
   for (int i = 0; i < 5; ++i) cudaGraphLaunch(graph_exec, stream);
   cudaStreamSynchronize(stream);
 
-  cudaEvent_t start;
-  cudaEvent_t end;
-  cudaEventCreate(&start);
-  cudaEventCreate(&end);
-  double graph_ms_per = 1e30;
-  for (int round = 0; round < 3; ++round) {
-    cudaEventRecord(start, stream);
-    for (int i = 0; i < iters; ++i) cudaGraphLaunch(graph_exec, stream);
-    cudaEventRecord(end, stream);
-    cudaEventSynchronize(end);
-    float graph_ms = 0.0f;
-    cudaEventElapsedTime(&graph_ms, start, end);
-    const double round_ms = static_cast<double>(graph_ms) / iters;
-    graph_ms_per = std::min(graph_ms_per, round_ms);
-  }
-  const double graph_tok_s = 1000.0 / graph_ms_per;
+  // The events are recorded on the legacy default stream, which synchronizes
+  // with the private stream the graph replays on, so the window holds the
+  // replay and nothing else.
+  const nanochat::dev::Timing graph_time =
+      harness.Time([&] { cudaGraphLaunch(graph_exec, stream); });
 
   // Cross-check the graph path against the eager seam path.
   const std::vector<float> graph_logits = FromStorage(m.logits.Download());
   CheckVectorClose(graph_logits, eager_logits, 1e-3, "graph vs eager logits");
 
-  std::printf("  eager seam      : %.4f ms/token  %.1f token/s\n", eager_ms,
-              eager_tok_s);
-  std::printf("  cuBLAS+graphs   : %.4f ms/token  %.1f token/s\n", graph_ms_per,
-              graph_tok_s);
-  std::printf("  graph speedup   : %.2fx\n", eager_ms / graph_ms_per);
-  std::printf(
-      "  note: persistent/MMA decode megakernel is sm_75+ only, so only the "
-      "baseline is reported.\n");
+  nanochat::BenchRow eager_row;
+  eager_row.name = "decode:eager";
+  eager_row.shape = shape;
+  eager_row.family = "decode";
+  eager_row.phase = "forward";
+  eager_row.bytes = bytes;
+  nanochat::dev::AddTiming(&report, eager_row, eager, flops);
+
+  nanochat::BenchRow graph_row = eager_row;
+  graph_row.name = "decode:graph";
+  nanochat::dev::AddTiming(&report, graph_row, graph_time, flops);
+
+  report.SetExtraInt("graph_check_failures", Failures());
+  report.Print(options);
 
   cudaGraphExecDestroy(graph_exec);
   cudaGraphDestroy(graph);
-  cudaEventDestroy(start);
-  cudaEventDestroy(end);
   cublasDestroy(handle);
   cudaStreamDestroy(stream);
 
   if (Failures() != 0) {
-    std::printf("decode_fused_bench: %d check(s) failed\n", Failures());
+    std::fprintf(stderr, "decode_fused_bench: %d check(s) failed\n",
+                 Failures());
     return 1;
   }
-  std::printf("decode_fused_bench: graph matches eager\n");
+  std::fprintf(stderr, "decode_fused_bench: graph matches eager\n");
   return 0;
 }

@@ -211,9 +211,6 @@ ATTENTION_TEST_BIN = _bazel_bin(ATTENTION_TEST_TARGET)
 #: builder before it runs it, as the WGMMA probe does.
 ATTENTION_HOPPER_TEST_TARGET = "//backends/cuda/kernels:attention_hopper_test"
 ATTENTION_HOPPER_TEST_BIN = _bazel_bin(ATTENTION_HOPPER_TEST_TARGET)
-#: The rate report of the same tile, over the forward rows of the family.
-ATTENTION_HOPPER_BENCH_TARGET = "//backends/cuda/kernels:attention_hopper_benchmark"
-ATTENTION_HOPPER_BENCH_BIN = _bazel_bin(ATTENTION_HOPPER_BENCH_TARGET)
 
 #: The hand tensor-core GEMM and its two card jobs
 #: (``docs/kernels.md`` Part 3 section 5). The body is bf16
@@ -1317,39 +1314,21 @@ def check_attention_hopper_h100() -> str:
     return prototype_probe(ATTENTION_HOPPER_TEST_TARGET, ATTENTION_HOPPER_TEST_BIN)
 
 
-@_job(H100, 3600)
-def bench_attention_hopper_h100(argv_json: str = "[]") -> str:
-    """Build and run the Hopper forward tile's rate report on the H100 leg.
-
-    The rows are the forward half of ``attention_bench`` at the same shapes, so
-    one row here and one row there are one number twice: ``gflops`` is the
-    necessary work over the time and ``mfu`` is that rate over the card's
-    declared peak. The build comes first and inside the container, because the
-    tile states ``archs = ["sm_90a"]`` and the image's own build emits
-    ``sm_90``.
-
-    ``argv_json`` is the benchmark's own arguments, such as
-    ``["--json"]``.
-    """
-    return prototype_probe(ATTENTION_HOPPER_BENCH_TARGET,
-                           ATTENTION_HOPPER_BENCH_BIN, argv_json)
-
-
 @_job(H100, 1800)
 def bench_attention_h100(argv_json: str = "[]") -> str:
-    """Time the attention benchmark on the H100 leg and return what it printed.
+    """Build and run the attention benchmark on the H100 leg.
 
-    The mirror of :func:`bench_h100` for the attention family. The benchmark
-    runs in the H100 image, so every row belongs to the library that image
-    built: ``sm_90`` at bf16, the same build the chain runs, which is the build
-    in which the tensor-core tile replaces the dense cuBLAS forward on the
-    windowed layers (``docs/attention.md`` Part 6).
+    One binary states the family's forward on the Hopper tile and on the cuBLAS
+    decomposition, and the backward on the family of Part 7. The target states
+    ``archs = ["sm_90a"]`` and compiles only at bf16, and the image's own build
+    emits ``sm_90``, so the build comes first and inside the container.
 
-    ``argv_json`` is a JSON list of the benchmark's own arguments, so a caller
-    selects the shape without a new deployment.
+    ``argv_json`` is a JSON list of the benchmark's own arguments, such as
+    ``["--paths", "tile,cublas", "--json"]``, so a caller selects the arms and
+    the shape set without a new deployment.
     """
-    return _run_in_image(["tools/nanochat", "bench", "--",
-                          ATTENTION_BENCH_BIN], argv_json, ("attention:",))
+    return prototype_probe(ATTENTION_BENCH_TARGET, ATTENTION_BENCH_BIN,
+                           argv_json)
 
 
 @_job(H100, 1800)
@@ -2953,9 +2932,6 @@ CARD_JOBS = {
                                takes_argv=True),
     "attention_hopper_check": CardJob(check_attention_hopper_h100,
                                       "the Hopper attention tile's device gate"),
-    "attention_hopper_bench": CardJob(bench_attention_hopper_h100,
-                                      "the Hopper attention tile's rate report",
-                                      takes_argv=True),
     "gemm_check": CardJob(check_gemm_h100, "the GEMM device gate"),
     "gemm_bench": CardJob(bench_gemm_h100, "the GEMM benchmark",
                           takes_argv=True),

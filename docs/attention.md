@@ -976,9 +976,10 @@ ring of two stages filled by the copy engine, the transposition pass in the
 producer, and the trimmed exponential. `attention_hopper.h` is what the dispatch
 asks. `//backends/cuda/kernels:attention_hopper_test` compares the tile with
 `seqref::AttentionForward`, over both query layouts, the four masks, the tail
-block, and the grouped-query heads. `attention_hopper_bench` states its rate over
-the forward rows of the family at the same shapes. The rate report answers the
-gate. It is positive on every production row.
+block, and the grouped-query heads. `attention_bench` states its rate over the
+forward rows of the family at the same shapes, with the cuBLAS baseline beside
+each row. The rate report answers the gate. It is positive on every production
+row.
 
 Both runs are at one protocol and one revision. The dense `d8_s512` row reads
 0.0215 ms against the family's 0.0426. The quarter-context window reads 0.0190
@@ -1640,8 +1641,8 @@ and `attention_hopper.h` carries the two questions the dispatch asks. It is
 promoted: the comparison of section 6 puts it ahead of the family on every
 production row by 1.56 to 1.98 times.
 
-**What it reads.** `attention_hopper_bench` states the forward rows of the family
-on the tile. The dense `d8_s512` row reads 0.0215 ms against the family's
+**What it reads.** `attention_bench` states the forward rows of the family on the
+tile. The dense `d8_s512` row reads 0.0215 ms against the family's
 0.0426, the quarter-context window 0.0190 against 0.0297, the grouped-query
 shape 0.0210 against 0.0416, and `b4_s2048_h8_win512` 0.1138 against 0.2003.
 The entry `attention_hopper` of [baselines.json](baselines.json) holds every row
@@ -1659,7 +1660,7 @@ per-thread load spill where the probe's own consumer spilled 88.
 **Measure.** The command below, whose rows are the entry `attention_hopper`.
 
 ```bash
-modal run tools/modal/app.py::card_job --name attention_hopper_bench --argv '["--json","--iters","50","--rounds","5","--warmup","10"]'
+modal run tools/modal/app.py::card_job --name attention_bench --argv '["--paths","tile","--json","--iters","50","--rounds","5","--warmup","10"]'
 ```
 
 #### 9.2 Take the value transposition off the producer's path
@@ -1801,8 +1802,8 @@ baselines entry names.
 A block of this tile cannot finish faster than about thirteen microseconds, and
 the production window gives a block two key tiles, so the floor is most of what
 such a layer costs. The floor is a latency, not a rate: the ladder rows of
-`attention_hopper_bench` state it, and they are part of the report so that a
-later session can check it again.
+`attention_bench --shapes ladder` state it, and they are part of the report so
+that a later session can check it again.
 
 | Row | Key tiles of a block | ms |
 |---|---:|---:|
@@ -1966,7 +1967,7 @@ and pays the two products of section 9.6 back.
 | B4 | The prototype in `dev/kernels/`: the seven products of section 10.3 as probe rows, over a staged key tile and a staged transposed value tile | The product-only geometry reads 500 TFLOP/s or more, which is what section 6 asked of the H1 prototype |
 | B5 | `attention_hopper_backward.cu` with the query-gradient kernel, its predicate and stand-in, the device test, and the benchmark rows | The family test passes at 3e-2 on every case of Part 7 section 7; the query row is measured and reported |
 | B6 | The key and value kernel in the same source, on the transposed-score formulation | The family test passes; the combined backward row is measured and reported |
-| B7 | The dispatch default, this section, and the baselines entry | `tools/nanochat lint`, the CPU suite, the simulator gate, the card test, and `attention_hopper_bench` on the card |
+| B7 | The dispatch default, this section, and the baselines entry | `tools/nanochat lint`, the CPU suite, the simulator gate, the card test, and `attention_bench` on the card |
 
 B3 comes first because both kernels read the pass and the family's one-pass form
 already depends on it, so a stable home removes a second copy before there is

@@ -781,21 +781,36 @@ bool MakePanelMap(CUtensorMap* map, const void* source, int panel, int kv_len,
 //: this turns on.
 constexpr bool kPromoted = true;
 
-//: The measured paths, spelled the way `NANOCHAT_GEMM_LIB` spells the GEMM's.
+//: The measured arms, spelled the way `NANOCHAT_GEMM_LIB` spells the GEMM's.
 //: `kAuto` is what a shipped run leaves unset, so a build never changes which
-//: tile a step takes; `kHopper` is what a measurement names.
-enum class TileChoice { kAuto = 0, kHopper = 1, kFamily = 2 };
-
-TileChoice TileChoiceFromEnv() {
-  static const TileChoice choice = [] {
+//: tile a step takes; the other three are what a measurement names.
+AttentionArm ArmFromEnv() {
+  static const AttentionArm arm = [] {
     const char* setting = std::getenv("NANOCHAT_ATTENTION_LIB");
-    if (setting == nullptr) return TileChoice::kAuto;
-    if (std::strcmp(setting, "hopper") == 0) return TileChoice::kHopper;
-    if (std::strcmp(setting, "family") == 0) return TileChoice::kFamily;
-    return TileChoice::kAuto;
+    if (setting == nullptr) return AttentionArm::kAuto;
+    if (std::strcmp(setting, "hopper") == 0) return AttentionArm::kTile;
+    if (std::strcmp(setting, "family") == 0) return AttentionArm::kFamily;
+    if (std::strcmp(setting, "cublas") == 0) return AttentionArm::kCublas;
+    return AttentionArm::kAuto;
   }();
-  return choice;
+  return arm;
 }
+
+// The arm a measurement named, and `kAuto` until one does. A benchmark sets it
+// per part of a run, because one process states the tile and the baseline of
+// one shape.
+AttentionArm g_named_arm = AttentionArm::kAuto;
+
+}  // namespace
+
+AttentionArm NamedAttentionArm() {
+  if (g_named_arm != AttentionArm::kAuto) return g_named_arm;
+  return ArmFromEnv();
+}
+
+void SelectAttentionArm(AttentionArm arm) { g_named_arm = arm; }
+
+namespace {
 
 // Requests the opt-in shared-memory budget of the tile once, then launches it.
 void ConfigureHopperSharedMemory() {
@@ -836,9 +851,10 @@ bool UseHopperAttention(const AttentionParams& p) {
     return static_cast<std::size_t>(optin) >=
            static_cast<std::size_t>(kSharedBytes);
   }();
-  const TileChoice choice = TileChoiceFromEnv();
-  if (choice == TileChoice::kFamily) return false;
-  if (choice == TileChoice::kAuto && !kPromoted) return false;
+  const AttentionArm arm = NamedAttentionArm();
+  if (arm == AttentionArm::kFamily || arm == AttentionArm::kCublas)
+    return false;
+  if (arm == AttentionArm::kAuto && !kPromoted) return false;
   return ready && FusedAttentionHopperCovers(p, /*tensor_cores=*/true);
 }
 

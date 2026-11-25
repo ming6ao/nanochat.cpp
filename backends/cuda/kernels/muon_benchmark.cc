@@ -1,4 +1,7 @@
-// Standalone micro-benchmark for the Muon optimizer family. Five kinds of row:
+// The rate report of the Muon optimizer family. It states two parts of the
+// optimizer step, and `--parts stage|sync|all` selects them.
+//
+// **The stage part** (phase `optimizer`) states these kinds of row:
 //
 //   polar:<shape>:<rows>x<cols>
 //       the five Polar Express iterations of one stacked shape group: three
@@ -19,22 +22,32 @@
 // and no rate: `BenchReport::UseDevicePeak` reads the card, and `--peak
 // GFLOP/s` overrides it when the table does not hold the card.
 //
-// The shapes default to the two profiles the plan measures
-// (docs/post-training.md Part 3, section 5): `h100` (8 layers, hidden 512,
-// eight heads, four key/value heads) and `big` (20 layers, hidden 1280, ten
-// heads, five key/value heads). `--profile` selects one of the two, and
-// `--layers`, `--hidden`, `--heads`, and `--kv-heads` build another.
-//
 // Every group is the grouped shape `src/optim.cc` builds: the query and output
 // projections of one shape, the key and value projections of another, and the
 // two MLP matrices of two more, plus the value gate. The arithmetic count is
 // the necessary count of the three GEMMs of each iteration, so the rate is
 // what the plan divides by.
 //
+// **The sync part** (phase `sync`) states what one dispatch costs, so a reader
+// can tell a launch floor from a rate: an empty launch at one block, at the
+// resident grid, and at the thousands of blocks a full batched launch needs;
+// one cooperative launch of the resident grid; and one grid barrier at two grid
+// sizes. Its extras state the trade of one Polar Express iteration, which is
+// five launches at the full grid against one launch plus three barriers.
+//
+// One run states one document: the stage rows of every size named, then the
+// sync rows if `--parts` asks for them.
+//
+// The shapes default to the two profiles the plan measures
+// (`docs/post-training.md` Part 3, section 5): `h100` and `big`. `--sizes`
+// selects them, and `--layers`, `--hidden`, `--heads`, and `--kv-heads` build
+// another.
+//
 // Run it through the broker, never directly:
 //
 //   tools/nanochat bench -- bazel-bin/backends/cuda/kernels/muon_benchmark
-//   tools/nanochat bench -- .../muon_benchmark --profile big --json
+//   tools/nanochat bench -- .../muon_benchmark --sizes big --json
+//   tools/nanochat bench -- .../muon_benchmark --parts all --json
 //
 // See backends/cuda/kernels/README.md and docs/performance.md section 3.3.
 
@@ -42,14 +55,20 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include <cooperative_groups.h>
+#include <cuda_runtime.h>
+
+#include "backends/cuda/device.h"
 #include "backends/cuda/kernels/muon_fused.h"
 #include "backends/cuda/kernels/muon_gemm.h"
+#include "backends/cuda/kernels/testing/bench_protocol.h"
 #include "backends/cuda/kernels/testing/bench_utils.h"
 #include "backends/cuda/kernels/testing/gpu_test_utils.h"
 #include "nanochat/kernels.h"
@@ -61,6 +80,7 @@ using nanochat::ComputeType;
 using nanochat::GemmMode;
 using nanochat::GemmParams;
 using nanochat::MuonParams;
+using nanochat::dev::BenchDeviceName;
 using nanochat::dev::BenchOptions;
 using nanochat::dev::BenchReport;
 using nanochat::dev::DevBuf;
@@ -73,6 +93,206 @@ using nanochat::kernels::MuonFusedRun;
 using nanochat::kernels::MuonFusedScratchFloats;
 using nanochat::kernels::MuonFusedUpdate;
 using nanochat::kernels::MuonFusedWorkspaceElements;
+
+// --- The sync part ---------------------------------------------------------
+//
+// The dispatch rank of the optimizer step. It states what one launch costs and
+// what one grid barrier costs, at the grid sizes an optimizer step uses, so a
+// reader can tell a launch floor from a rate. The arithmetic of the step is the
+// stage part's subject; this part measures no product at all.
+
+namespace cg = cooperative_groups;
+
+// The threads of one probe block, and the barriers one cooperative launch runs.
+// The barrier count is large enough that the launch cost is a small part of the
+// difference it divides out.
+constexpr int kSyncThreads = 256;
+constexpr int kBarriersPerLaunch = 64;
+
+// The empty kernel stands in for a real launch: one block, one dependent
+// dispatch. It writes nothing reachable, but the compiler cannot tell.
+__global__ void EmptyKernel(float* sink) {
+  if (blockIdx.x == 0xffffffffu && threadIdx.x == 0) sink[0] = 1.0f;
+}
+
+// `iterations` grid-wide barriers and no arithmetic, so the difference against
+// zero iterations is the barrier itself.
+__global__ void BarrierKernel(int iterations, float* sink) {
+  const cg::grid_group grid = cg::this_grid();
+  for (int i = 0; i < iterations; ++i) grid.sync();
+  if (iterations < 0) sink[0] = 1.0f;
+}
+
+// One measurement with no flush: an empty launch reads no operand, so the
+// second-level cache cannot change its answer.
+template <typename Fn>
+nanochat::dev::Timing TimeNoFlush(nanochat::dev::WindowTimer* timer,
+                                  const BenchOptions& options, int iters,
+                                  Fn&& call) {
+  return nanochat::dev::TimeWithFlush(
+      timer, call, iters, std::max(1, options.rounds),
+      std::max(0, options.warmup), nullptr, 0.0);
+}
+
+// One row of the sync part: the two rows the report states for one timing, with
+// the family's own identity and no rate, because a launch issues no arithmetic.
+void AddSyncRow(BenchReport* report, nanochat::dev::WindowTimer* timer,
+                const BenchOptions& options, const std::string& name,
+                const std::string& shape, int iters, double* micros,
+                std::function<void()> call) {
+  const nanochat::dev::Timing timing = TimeNoFlush(timer, options, iters, call);
+  *micros = 1e3 * timing.min_ms;
+  nanochat::BenchRow row;
+  row.name = name;
+  row.shape = shape;
+  row.family = "muon_orthogonalisation";
+  row.phase = "sync";
+  nanochat::dev::AddTiming(report, row, timing, /*flops=*/0.0);
+}
+
+// The sync part of one run. Allocates its own sink, states its rows in
+// `report`, and prints the console lines unless the run asked for a document
+// alone.
+void RunSync(const BenchOptions& options, BenchReport* report, bool verbose) {
+  int device = 0;
+  nanochat::cuda_backend::CheckCuda(cudaGetDevice(&device), "cudaGetDevice");
+  cudaDeviceProp props{};
+  nanochat::cuda_backend::CheckCuda(cudaGetDeviceProperties(&props, device),
+                                    "cudaGetDeviceProperties");
+  const int sm_count = props.multiProcessorCount;
+
+  int coop_supported = 0;
+  nanochat::cuda_backend::CheckCuda(
+      cudaDeviceGetAttribute(&coop_supported, cudaDevAttrCooperativeLaunch,
+                             device),
+      "cudaDevAttrCooperativeLaunch");
+  // The resident grid: the whole grid a persistent fused kernel may launch, and
+  // the grid a cooperative launch may use.
+  int resident_per_sm = 0;
+  nanochat::cuda_backend::CheckCuda(
+      cudaOccupancyMaxActiveBlocksPerMultiprocessor(
+          &resident_per_sm, BarrierKernel, kSyncThreads, 0),
+      "cudaOccupancyMaxActiveBlocksPerMultiprocessor");
+  const int resident = resident_per_sm * sm_count;
+  const int wide = 4000;
+
+  DevBuf<float> sink(64);
+  nanochat::dev::WindowTimer timer;
+  double empty_one = 0.0;
+  double empty_resident = 0.0;
+  double empty_wide = 0.0;
+
+  // What one dispatch costs, at the three grid sizes a step uses.
+  AddSyncRow(report, &timer, options, "launch:empty:one", "1 block", 200,
+             &empty_one, [&] {
+               nanochat::cuda_backend::Launch(EmptyKernel, dim3(1),
+                                              dim3(kSyncThreads), 0, sink.ptr);
+             });
+  AddSyncRow(report, &timer, options, "launch:empty:resident",
+             std::to_string(resident) + " blocks", 200, &empty_resident, [&] {
+               nanochat::cuda_backend::Launch(EmptyKernel, dim3(resident),
+                                              dim3(kSyncThreads), 0, sink.ptr);
+             });
+  AddSyncRow(report, &timer, options, "launch:empty:wide",
+             std::to_string(wide) + " blocks", 200, &empty_wide, [&] {
+               nanochat::cuda_backend::Launch(EmptyKernel, dim3(wide),
+                                              dim3(kSyncThreads), 0, sink.ptr);
+             });
+
+  if (coop_supported == 0) {
+    if (verbose) {
+      std::printf(
+          "muon sync: no cooperative launch on this card, so no barrier row\n");
+    }
+    return;
+  }
+
+  const auto coop = [&](int blocks, int iterations) {
+    return [&sink, blocks, iterations] {
+      int count = iterations;
+      void* args[] = {&count, &sink.ptr};
+      const cudaError_t status = cudaLaunchCooperativeKernel(
+          reinterpret_cast<void*>(BarrierKernel), dim3(blocks),
+          dim3(kSyncThreads), args, 0, nullptr);
+      (void)status;
+      nanochat::cuda_backend::CheckLastError("cooperative launch");
+    };
+  };
+
+  double coop_zero = 0.0;
+  AddSyncRow(report, &timer, options, "launch:coop:resident",
+             std::to_string(resident) + " blocks, 0 barriers", 3, &coop_zero,
+             coop(resident, 0));
+  double coop_many = 0.0;
+  AddSyncRow(report, &timer, options, "sync:barrier:resident",
+             std::to_string(resident) + " blocks x " +
+                 std::to_string(kBarriersPerLaunch) + " barriers",
+             3, &coop_many, coop(resident, kBarriersPerLaunch));
+  const double barrier_us = (coop_many - coop_zero) / kBarriersPerLaunch;
+
+  // The same barrier at the largest grid a cooperative launch may use, when
+  // that is larger than the probe's own residency.
+  if (resident > resident_per_sm) {
+    double other_zero = 0.0;
+    double other_many = 0.0;
+    const int wide_coop = resident_per_sm * sm_count;
+    AddSyncRow(report, &timer, options, "sync:barrier:max",
+               std::to_string(wide_coop) + " blocks x " +
+                   std::to_string(kBarriersPerLaunch) + " barriers",
+               3, &other_many, coop(wide_coop, kBarriersPerLaunch));
+    AddSyncRow(report, &timer, options, "launch:coop:max",
+               std::to_string(wide_coop) + " blocks, 0 barriers", 3,
+               &other_zero, coop(wide_coop, 0));
+    (void)other_zero;
+  }
+
+  // The trade of one Polar Express iteration: five launches at a full batched
+  // grid, against one launch at the resident grid plus three barriers.
+  const double five_launch_us = 5.0 * empty_wide;
+  const double fused_launch_us = empty_resident + 3.0 * barrier_us;
+  report->SetExtra("us:iteration:five_launch", five_launch_us);
+  report->SetExtra("us:iteration:fused_launch", fused_launch_us);
+  report->SetExtra("us:iteration:sync_gain", five_launch_us - fused_launch_us);
+  report->SetExtraInt("resident_blocks", resident);
+
+  if (verbose) {
+    std::printf(
+        "muon sync: %s, %d SMs (sm_%d%d), %d blocks resident for a %d-thread "
+        "block\n",
+        BenchDeviceName().c_str(), sm_count, props.major, props.minor, resident,
+        kSyncThreads);
+    std::printf("  launch gap, 1 block      : %7.3f us\n", empty_one);
+    std::printf("  launch gap, %-4d blocks   : %7.3f us\n", resident,
+                empty_resident);
+    std::printf("  launch gap, %-4d blocks   : %7.3f us\n", wide, empty_wide);
+    std::printf("  grid barrier, %-4d blocks : %7.3f us\n", resident,
+                barrier_us);
+    std::printf(
+        "  per iteration: five launches %.3f us against one launch plus three "
+        "barriers %.3f us, net %.3f us\n\n",
+        five_launch_us, fused_launch_us, five_launch_us - fused_launch_us);
+  }
+}
+
+// The sizes a run names, in the order it spells them.
+std::vector<std::string> SplitList(const std::string& text) {
+  std::vector<std::string> items;
+  std::string current;
+  for (char c : text) {
+    if (c == ',') {
+      if (!current.empty()) items.push_back(current);
+      current.clear();
+    } else if (c != ' ') {
+      current.push_back(c);
+    }
+  }
+  if (!current.empty()) items.push_back(current);
+  return items;
+}
+
+constexpr char kUsage[] =
+    "usage: muon_benchmark [--parts stage|sync|all] [--sizes h100,big] "
+    "[--layers N --hidden N --heads N --kv-heads N] [--muon] [--peak GFLOP/s]";
 
 // The Polar Express iteration count of the reference recipe.
 constexpr int kPolarIters = 5;
@@ -351,9 +571,9 @@ struct Bench {
     *b = *a + min_total;
   }
 
-  double PolarStepMs(const BenchOptions& opt) {
+  nanochat::dev::Timing PolarStepMs(const BenchOptions& opt) {
     EventTimer timer;
-    return timer.Time(
+    return timer.Measure(
         [&] {
           for (const Group& group : groups) {
             ComputeType *x, *prod, *a, *b;
@@ -367,11 +587,11 @@ struct Bench {
   // One group's fused step, and the whole fused optimizer phase, over the same
   // buffers the multi-launch rows use. The driver that ran is reported, because
   // a card that refuses the cooperative launch answers with the phase driver.
-  double FusedGroupMs(const BenchOptions& opt, std::size_t index, int ns_steps,
-                      MuonFusedDriver* driver) {
+  nanochat::dev::Timing FusedGroupMs(const BenchOptions& opt, std::size_t index,
+                                     int ns_steps, MuonFusedDriver* driver) {
     MuonFusedRun run;
     EventTimer timer;
-    const double ms = timer.Time(
+    const nanochat::dev::Timing ms = timer.Measure(
         [&] {
           run = RunMuonFused(groups[index], *states[index], ns_steps,
                              workspace.ptr, fused_scratch.ptr,
@@ -382,11 +602,11 @@ struct Bench {
     return ms;
   }
 
-  double FusedStepMs(const BenchOptions& opt, int ns_steps,
-                     MuonFusedDriver* driver) {
+  nanochat::dev::Timing FusedStepMs(const BenchOptions& opt, int ns_steps,
+                                    MuonFusedDriver* driver) {
     MuonFusedRun run;
     EventTimer timer;
-    const double ms = timer.Time(
+    const nanochat::dev::Timing ms = timer.Measure(
         [&] {
           for (std::size_t i = 0; i < groups.size(); ++i) {
             run = RunMuonFused(groups[i], *states[i], ns_steps, workspace.ptr,
@@ -399,9 +619,10 @@ struct Bench {
   }
 
   // One group's optimizer phase at `ns_steps` iterations.
-  double MuonGroupMs(const BenchOptions& opt, std::size_t index, int ns_steps) {
+  nanochat::dev::Timing MuonGroupMs(const BenchOptions& opt, std::size_t index,
+                                    int ns_steps) {
     EventTimer timer;
-    return timer.Time(
+    return timer.Measure(
         [&] {
           const Group& group = groups[index];
           GroupState& state = *states[index];
@@ -414,9 +635,9 @@ struct Bench {
   // Polar Express iterations. Zero iterations leaves the momentum, the
   // equilibration, the renormalisation, the variance reduction, and the
   // update, so the difference against five is the loop's own cost.
-  double MuonStepMs(const BenchOptions& opt, int ns_steps) {
+  nanochat::dev::Timing MuonStepMs(const BenchOptions& opt, int ns_steps) {
     EventTimer timer;
-    return timer.Time(
+    return timer.Measure(
         [&] {
           for (std::size_t i = 0; i < groups.size(); ++i) {
             RunMuon(groups[i], *states[i], ns_steps);
@@ -477,6 +698,8 @@ int main(int argc, char** argv) {
   opt.rounds = 3;
   std::vector<std::string> wanted = {"h100", "big"};
   Profile custom = {"custom", 0, 0, 0, 0};
+  bool stage = true;
+  bool sync = false;
   bool muon = false;
   bool verbose = true;
   // The peak rate the MFU column divides by, in GFLOP/s: zero until the card's
@@ -484,12 +707,39 @@ int main(int argc, char** argv) {
   double peak_gflops = 0.0;
 
   for (int i = 1; i < argc; ++i) {
+    const nanochat::BenchParse parsed =
+        nanochat::ConsumeBenchOption(argc, argv, &i, &opt);
+    if (parsed == nanochat::BenchParse::kConsumed) continue;
+    if (parsed != nanochat::BenchParse::kNotMine) {
+      return nanochat::BenchUsage(kUsage, parsed);
+    }
     const std::string arg(argv[i]);
     auto next = [&](int* out) {
       if (i + 1 < argc) *out = std::atoi(argv[++i]);
     };
-    if (arg == "--profile" && i + 1 < argc) {
-      wanted = {argv[++i]};
+    if (arg == "--sizes" || arg == "--profile") {
+      // `--profile` is the older spelling, kept so a recorded command runs.
+      if (i + 1 >= argc) {
+        return nanochat::BenchUsage(kUsage, nanochat::BenchParse::kBadValue);
+      }
+      wanted = SplitList(argv[++i]);
+      if (wanted.empty()) {
+        return nanochat::BenchUsage(kUsage, nanochat::BenchParse::kBadValue);
+      }
+    } else if (arg == "--parts" && i + 1 < argc) {
+      const std::string value(argv[++i]);
+      if (value == "stage") {
+        stage = true;
+        sync = false;
+      } else if (value == "sync") {
+        stage = false;
+        sync = true;
+      } else if (value == "all") {
+        stage = true;
+        sync = true;
+      } else {
+        return nanochat::BenchUsage(kUsage, nanochat::BenchParse::kBadValue);
+      }
     } else if (arg == "--layers") {
       next(&custom.layers);
     } else if (arg == "--hidden") {
@@ -498,148 +748,146 @@ int main(int argc, char** argv) {
       next(&custom.heads);
     } else if (arg == "--kv-heads") {
       next(&custom.kv_heads);
-    } else if (arg == "--iters") {
-      next(&opt.iters);
-    } else if (arg == "--rounds") {
-      next(&opt.rounds);
-    } else if (arg == "--warmup") {
-      next(&opt.warmup);
-    } else if (arg == "--json") {
-      opt.json = true;
-      verbose = false;
-    } else if (arg == "--out" && i + 1 < argc) {
-      opt.out = argv[++i];
     } else if (arg == "--peak" && i + 1 < argc) {
       peak_gflops = std::atof(argv[++i]);
     } else if (arg == "--muon") {
       muon = true;
     } else {
-      std::fprintf(stderr,
-                   "usage: %s [--profile h100|big] [--layers N "
-                   "--hidden N --heads N --kv-heads N] [--iters N] "
-                   "[--rounds N] [--warmup N] [--muon] [--json] "
-                   "[--peak GFLOP/s] [--out PATH]\n",
-                   argv[0]);
-      return 2;
+      return nanochat::BenchUsage(kUsage, nanochat::BenchParse::kBadValue);
     }
   }
+  // A machine-readable document is the report alone, so the console lines are
+  // suppressed beside it.
+  if (opt.json) verbose = false;
   if (custom.layers > 0) {
     custom.name = "custom";
     wanted = {"custom"};
   }
 
-  std::printf("muon benchmark: compute dtype %s, %d Polar Express iterations\n",
-              nanochat::kComputeIsBf16 ? "bf16" : "fp32", kPolarIters);
+  // One report for the run: the stage rows of every size named, then the sync
+  // rows when the parts ask for them. One run states one document.
+  BenchReport report;
+  report.UseDevicePeak(nanochat::dev::BenchDeviceName());
+  report.SetStatistic(opt.statistic);
+  if (peak_gflops > 0.0) report.SetPeakFlops(peak_gflops * 1e9);
+  // The join identity of the roofline report's Muon rows: the family the
+  // counter table names. The phase is stated per part, because one run states
+  // the optimizer phase and the sync phase of the same step.
+  report.SetRowIdentity("muon_orthogonalisation", "optimizer");
 
-  for (const std::string& name : wanted) {
-    const Profile* profile = name == "custom" ? &custom : FindProfile(name);
-    if (profile == nullptr) {
-      std::fprintf(stderr, "muon benchmark: unknown profile %s\n",
-                   name.c_str());
-      return 2;
+  if (stage) {
+    if (verbose) {
+      std::printf(
+          "muon benchmark: compute dtype %s, %d Polar Express iterations\n",
+          nanochat::kComputeIsBf16 ? "bf16" : "fp32", kPolarIters);
     }
-    if (profile->layers <= 0 || profile->hidden <= 0 || profile->heads <= 0 ||
-        profile->kv_heads <= 0) {
-      std::fprintf(stderr,
-                   "muon benchmark: profile %s needs --layers, --hidden, "
-                   "--heads, and --kv-heads\n",
-                   profile->name);
-      return 2;
-    }
+    for (const std::string& name : wanted) {
+      const Profile* profile = name == "custom" ? &custom : FindProfile(name);
+      if (profile == nullptr) {
+        std::fprintf(stderr, "muon benchmark: unknown size %s\n", name.c_str());
+        return 2;
+      }
+      if (profile->layers <= 0 || profile->hidden <= 0 || profile->heads <= 0 ||
+          profile->kv_heads <= 0) {
+        std::fprintf(stderr,
+                     "muon benchmark: size %s needs --layers, --hidden, "
+                     "--heads, and --kv-heads\n",
+                     profile->name);
+        return 2;
+      }
 
-    Bench bench(*profile, GroupsFor(*profile),
-                static_cast<std::size_t>(WorkspaceLen(GroupsFor(*profile))));
-    if (verbose) PrintGroups(bench);
+      Bench bench(*profile, GroupsFor(*profile),
+                  static_cast<std::size_t>(WorkspaceLen(GroupsFor(*profile))));
+      if (verbose) PrintGroups(bench);
 
-    BenchReport report;
-    // The share of every row is the card's own declared rate, and `--peak`
-    // overrides it. The report reads the card and the precision, so this file
-    // names neither.
-    report.UseDevicePeak(nanochat::dev::BenchDeviceName());
-    if (peak_gflops > 0.0) report.SetPeakFlops(peak_gflops * 1e9);
-    // The join identity of the roofline report's Muon row: the family the
-    // counter table names and the phase of the step it belongs to
-    // (docs/performance-model.md section 7.4). The shape is the group set, so a
-    // measured row joins the model row only at a matching group set.
-    report.SetRowIdentity("muon_orthogonalisation", "optimizer");
-    const std::string shape = ShapeLabel(bench.profile);
-    for (std::size_t i = 0; i < bench.groups.size(); ++i) {
-      const Group& group = bench.groups[i];
-      const double flops = IterationFlops(group) * kPolarIters;
-      EventTimer timer;
-      const double ms = timer.Time(
-          [&] {
-            ComputeType *x, *prod, *a, *b;
-            bench.Slice(group, &x, &prod, &a, &b);
-            PolarIteration(group, x, prod, a, b);
-          },
-          opt);
-      const double gflops = 1e-9 * flops / (ms * 1e-3);
-      report.Add("polar:" + shape + ":" + GroupLabel(group),
-                 "batch=" + std::to_string(group.num_params), ms, gflops);
-    }
-
-    const double step_flops = StepFlops(bench.groups);
-    const double polar_ms = bench.PolarStepMs(opt);
-    const double polar_gflops = 1e-9 * step_flops / (polar_ms * 1e-3);
-    report.Add("polar:" + shape + ":step",
-               std::to_string(bench.groups.size()) + " groups", polar_ms,
-               polar_gflops);
-    if (muon) {
+      const std::string shape = ShapeLabel(bench.profile);
       for (std::size_t i = 0; i < bench.groups.size(); ++i) {
         const Group& group = bench.groups[i];
-        const double one_flops = IterationFlops(group) * kPolarIters;
-        const double ms = bench.MuonGroupMs(opt, i, kPolarIters);
-        const double gflops = 1e-9 * one_flops / (ms * 1e-3);
-        report.Add("muon:" + shape + ":" + GroupLabel(group),
-                   "batch=" + std::to_string(group.num_params), ms, gflops);
+        const double flops = IterationFlops(group) * kPolarIters;
+        EventTimer timer;
+        const nanochat::dev::Timing ms = timer.Measure(
+            [&] {
+              ComputeType *x, *prod, *a, *b;
+              bench.Slice(group, &x, &prod, &a, &b);
+              PolarIteration(group, x, prod, a, b);
+            },
+            opt);
+        nanochat::BenchRow row;
+        row.name = "polar:" + shape + ":" + GroupLabel(group);
+        row.shape = "batch=" + std::to_string(group.num_params);
+        nanochat::dev::AddTiming(&report, row, ms, flops);
       }
-      for (int ns_steps : {0, 1, kPolarIters}) {
-        const double muon_ms = bench.MuonStepMs(opt, ns_steps);
-        const double gflops =
-            1e-9 * step_flops * ns_steps / kPolarIters / (muon_ms * 1e-3);
-        report.Add("muon:" + shape + ":step",
-                   std::to_string(bench.groups.size()) +
-                       " groups, ns=" + std::to_string(ns_steps),
-                   muon_ms, gflops);
-      }
-      // The fused schedule is fp32: its workspace is sized in float elements
-      // and its passes load float quads, so a bf16 build must not reach it
-      // (docs/kernels.md Part 1, section 9). One line says why the rows are
-      // absent.
-      if constexpr (!nanochat::kComputeIsBf16) {
-        // The same two measurements through the fused path, over the same
-        // buffers. A reader compares `muon:` with `muon_fused:` row by row: the
-        // group rows are the decision `MuonFusedSelected` is set from, and the
-        // driver in the shape column is the one the card answered with.
+
+      const double step_flops = StepFlops(bench.groups);
+      const nanochat::dev::Timing polar = bench.PolarStepMs(opt);
+      nanochat::BenchRow step_row;
+      step_row.name = "polar:" + shape + ":step";
+      step_row.shape = std::to_string(bench.groups.size()) + " groups";
+      nanochat::dev::AddTiming(&report, step_row, polar, step_flops);
+
+      if (muon) {
         for (std::size_t i = 0; i < bench.groups.size(); ++i) {
           const Group& group = bench.groups[i];
           const double one_flops = IterationFlops(group) * kPolarIters;
-          MuonFusedDriver driver = MuonFusedDriver::kAuto;
-          const double ms = bench.FusedGroupMs(opt, i, kPolarIters, &driver);
-          const double gflops = 1e-9 * one_flops / (ms * 1e-3);
-          report.Add("muon_fused:" + shape + ":" + GroupLabel(group),
-                     "batch=" + std::to_string(group.num_params) +
-                         ", driver=" + MuonFusedDriverName(driver),
-                     ms, gflops);
+          const nanochat::dev::Timing ms =
+              bench.MuonGroupMs(opt, i, kPolarIters);
+          nanochat::BenchRow row;
+          row.name = "muon:" + shape + ":" + GroupLabel(group);
+          row.shape = "batch=" + std::to_string(group.num_params);
+          nanochat::dev::AddTiming(&report, row, ms, one_flops);
         }
         for (int ns_steps : {0, 1, kPolarIters}) {
-          MuonFusedDriver driver = MuonFusedDriver::kAuto;
-          const double fused_ms = bench.FusedStepMs(opt, ns_steps, &driver);
-          const double gflops =
-              1e-9 * step_flops * ns_steps / kPolarIters / (fused_ms * 1e-3);
-          report.Add("muon_fused:" + shape + ":step",
-                     std::to_string(bench.groups.size()) +
-                         " groups, ns=" + std::to_string(ns_steps) +
-                         ", driver=" + MuonFusedDriverName(driver),
-                     fused_ms, gflops);
+          const nanochat::dev::Timing ms = bench.MuonStepMs(opt, ns_steps);
+          const double flops = step_flops * ns_steps / kPolarIters;
+          nanochat::BenchRow row;
+          row.name = "muon:" + shape + ":step";
+          row.shape = std::to_string(bench.groups.size()) +
+                      " groups, ns=" + std::to_string(ns_steps);
+          nanochat::dev::AddTiming(&report, row, ms, flops);
+        }
+        // The fused schedule is fp32: its workspace is sized in float elements
+        // and its passes load float quads, so a bf16 build must not reach it
+        // (docs/kernels.md Part 1, section 9). One line says why the rows are
+        // absent.
+        if constexpr (!nanochat::kComputeIsBf16) {
+          // The same two measurements through the fused path, over the same
+          // buffers. A reader compares `muon:` with `muon_fused:` row by row:
+          // the group rows are the decision `MuonFusedSelected` is set from,
+          // and the driver in the shape column is the one the card answered
+          // with.
+          for (std::size_t i = 0; i < bench.groups.size(); ++i) {
+            const Group& group = bench.groups[i];
+            const double one_flops = IterationFlops(group) * kPolarIters;
+            MuonFusedDriver driver = MuonFusedDriver::kAuto;
+            const nanochat::dev::Timing ms =
+                bench.FusedGroupMs(opt, i, kPolarIters, &driver);
+            nanochat::BenchRow row;
+            row.name = "muon_fused:" + shape + ":" + GroupLabel(group);
+            row.shape = "batch=" + std::to_string(group.num_params) +
+                        ", driver=" + MuonFusedDriverName(driver);
+            nanochat::dev::AddTiming(&report, row, ms, one_flops);
+          }
+          for (int ns_steps : {0, 1, kPolarIters}) {
+            MuonFusedDriver driver = MuonFusedDriver::kAuto;
+            const nanochat::dev::Timing ms =
+                bench.FusedStepMs(opt, ns_steps, &driver);
+            const double flops = step_flops * ns_steps / kPolarIters;
+            nanochat::BenchRow row;
+            row.name = "muon_fused:" + shape + ":step";
+            row.shape = std::to_string(bench.groups.size()) +
+                        " groups, ns=" + std::to_string(ns_steps) +
+                        ", driver=" + MuonFusedDriverName(driver);
+            nanochat::dev::AddTiming(&report, row, ms, flops);
+          }
+        } else if (verbose) {
+          std::printf("muon_fused: skipped, the fused path is fp32 only\n");
         }
       }
-    } else {
-      std::printf("muon_fused: skipped, the fused path is fp32 only\n");
     }
-    report.Print(opt);
-    if (verbose) std::printf("\n");
   }
+
+  if (sync) RunSync(opt, &report, verbose);
+
+  report.Print(opt);
   return 0;
 }

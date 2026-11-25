@@ -101,8 +101,13 @@ COMMANDS = (
         "  eval  -- <cmd...>          alias for: run eval  -- <cmd...>",
     ), alias=True),
     Command("bench", (
-        "  bench -- <cmd...>          alias for: run t3-bench -- <cmd...>",
-    ), alias=True),
+        "  bench <name>|<all>|-- <cmd...>",
+        "                             build and run a named benchmark in the",
+        "                             queue; `all` runs every one the card takes;",
+        "                             `-- <cmd...>` runs a binary the caller",
+        "                             names. --out DIR keeps one document per",
+        "                             binary, --merge PATH joins them",
+    )),
     Command("profile", (
         "  profile [opts]             build + run the attention benchmark in the queue",
     )),

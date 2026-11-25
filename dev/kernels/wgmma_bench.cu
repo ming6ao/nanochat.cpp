@@ -3401,19 +3401,25 @@ struct ProbeOptions {
 
 void PrintUsage(const char* program) {
   std::fprintf(stderr,
-               "usage: %s [--rows phase0|h1|flash|h3|all] [--iters N] "
-               "[--rounds N] [--warmup N] [--no-flush] [--shapes] [--json] "
-               "[--out PATH]\n",
-               program);
+               "usage: %s [--parts phase0|h1|flash|h3|all] [--no-flush] "
+               "[--list-shapes]\n%s\n",
+               program, nanochat::kBenchControlsUsage);
 }
 
 ProbeOptions ParseOptions(int argc, char** argv) {
   ProbeOptions options;
   for (int i = 1; i < argc; ++i) {
+    const nanochat::BenchParse parsed =
+        nanochat::ConsumeBenchOption(argc, argv, &i, &options.bench);
+    if (parsed == nanochat::BenchParse::kConsumed) continue;
+    if (parsed != nanochat::BenchParse::kNotMine) {
+      PrintUsage(argv[0]);
+      std::exit(parsed == nanochat::BenchParse::kHelp ? 0 : 2);
+    }
     const std::string argument(argv[i]);
-    if (argument == "--json") {
-      options.bench.json = true;
-    } else if (argument == "--rows" && i + 1 < argc) {
+    // `--rows` and `--shapes` are the older spellings, kept so a recorded
+    // command runs.
+    if ((argument == "--parts" || argument == "--rows") && i + 1 < argc) {
       const std::string value(argv[++i]);
       if (value == "phase0") {
         options.rows = RowSet::kPhase0;
@@ -3431,16 +3437,8 @@ ProbeOptions ParseOptions(int argc, char** argv) {
       }
     } else if (argument == "--no-flush") {
       options.flush = false;
-    } else if (argument == "--shapes") {
+    } else if (argument == "--list-shapes" || argument == "--shapes") {
       options.shapes_only = true;
-    } else if (argument == "--iters" && i + 1 < argc) {
-      options.bench.iters = std::atoi(argv[++i]);
-    } else if (argument == "--rounds" && i + 1 < argc) {
-      options.bench.rounds = std::atoi(argv[++i]);
-    } else if (argument == "--warmup" && i + 1 < argc) {
-      options.bench.warmup = std::atoi(argv[++i]);
-    } else if (argument == "--out" && i + 1 < argc) {
-      options.bench.out = argv[++i];
     } else {
       PrintUsage(argv[0]);
       std::exit(2);
