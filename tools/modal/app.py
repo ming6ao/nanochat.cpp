@@ -251,8 +251,12 @@ WGMMA_ARCH = "sm_90a"
 #: :func:`bench_h100` times, the two attention jobs, and the two hand GEMM jobs.
 #: The roofline tool and the trainer are the same program and the same label,
 #: so each appears once.
+#: The targets every container builds at the leg's own architecture. The
+#: attention benchmark is not here: it states `archs = ["sm_90a"]` and `manual`,
+#: so `bench_attention_h100` builds it in the container instead of paying for it
+#: in every leg's image.
 BUILD_TARGETS = ("//bindings:nanochat_shared", *STAGE_TARGETS,
-                 TOKENIZER_TARGET, BENCH_TARGET, ATTENTION_BENCH_TARGET,
+                 TOKENIZER_TARGET, BENCH_TARGET,
                  ATTENTION_TEST_TARGET, GEMM_BENCH_TARGET, GEMM_TEST_TARGET,
                  POINTWISE_BENCH_TARGET)
 

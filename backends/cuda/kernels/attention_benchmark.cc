@@ -26,7 +26,6 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
-#include <map>
 #include <string>
 #include <vector>
 
@@ -255,7 +254,9 @@ void MeasureForward(BenchReport* report, Harness* harness,
   row.phase = "forward";
   row.bytes = operands.forward_bytes;
   row.work_ratio = work.necessary > 0.0 ? work.issued / work.necessary : 0.0;
-  MeasureRow(report, harness, row, flops, /*iters=*/3, [&] {
+  // An iteration count of zero takes the run's own, so `--iters` states
+  // every row of the report.
+  MeasureRow(report, harness, row, flops, /*iters=*/0, [&] {
     nanochat::kernels::AttentionForward(p, operands.q.ptr, operands.k.ptr,
                                         operands.v.ptr, operands.out.ptr,
                                         operands.stats.ptr);
@@ -292,7 +293,9 @@ void MeasureBackward(BenchReport* report, Harness* harness,
                   (operands.dq.count + operands.dk.count + operands.dv.count) *
                   sizeof(ComputeType) +
               operands.stats.count * sizeof(float);
-  MeasureRow(report, harness, row, flops, /*iters=*/3, [&] {
+  // An iteration count of zero takes the run's own, so `--iters` states
+  // every row of the report.
+  MeasureRow(report, harness, row, flops, /*iters=*/0, [&] {
     nanochat::kernels::AttentionBackward(
         p, operands.q.ptr, operands.k.ptr, operands.v.ptr, operands.stats.ptr,
         operands.dout.ptr, operands.out.ptr, operands.dq.ptr, operands.dk.ptr,
@@ -303,7 +306,9 @@ void MeasureBackward(BenchReport* report, Harness* harness,
   row.name = std::string("attention:") + label + ":bwd_rowdot";
   row.phase = "backward_rowdot";
   setenv("NANOCHAT_ATTENTION_BWD", "rowdot", 1);
-  MeasureRow(report, harness, row, flops, /*iters=*/3, [&] {
+  // An iteration count of zero takes the run's own, so `--iters` states
+  // every row of the report.
+  MeasureRow(report, harness, row, flops, /*iters=*/0, [&] {
     nanochat::kernels::AttentionBackward(
         p, operands.q.ptr, operands.k.ptr, operands.v.ptr, operands.stats.ptr,
         operands.dout.ptr, operands.out.ptr, operands.dq.ptr, operands.dk.ptr,
@@ -378,28 +383,6 @@ void RunProduction(BenchReport* report, Harness* harness, Rng* rng,
   long_shape.window_left = 512;
   BenchShape(report, harness, rng, long_shape, "b4_s2048_h8_win512", paths,
              /*backward=*/true, twin);
-
-  // The production mixed window pattern: three sliding-window layers to one
-  // full layer. The row is the mean over one cycle, which is the per-layer cost
-  // the model pays, and it states no backward because the pattern changes only
-  // the necessary work.
-  const int short_window = ((base.seq / 4 + 127) / 128) * 128;
-  std::map<int, int> counts;
-  const std::string pattern = "SSSL";
-  for (std::size_t i = 0; i < pattern.size(); ++i) {
-    const bool full = (i + 1 == pattern.size()) || pattern[i] != 'S';
-    counts[full ? -1 : short_window] += 1;
-  }
-  for (const auto& entry : counts) {
-    AttentionParams p = base;
-    p.window_left = entry.first;
-    char label[64];
-    std::snprintf(label, sizeof(label), "d8_s512_sssl_wl%d", entry.first);
-    BenchShape(report, harness, rng, p, label, paths, /*backward=*/false,
-               false);
-    std::fprintf(stderr, "attention_benchmark: %s covers %d of %d layers\n",
-                 label, entry.second, static_cast<int>(pattern.size()));
-  }
 }
 
 // The floor diagnostics of the tile. They state whether a row's time is the

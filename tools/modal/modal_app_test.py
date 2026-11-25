@@ -447,18 +447,18 @@ class ImageTest(unittest.TestCase):
         self.assertIn(self.app.BENCH_TARGET, self.build_argv())
 
     def test_the_container_build_names_the_attention_jobs(self) -> None:
-        # The H100 measurement of docs/attention.md Part 6 runs in the
-        # container, so the build names both its benchmark and the family test
-        # the check job runs.
+        # The family test of docs/attention.md Part 7 runs in the container, so
+        # the image build names it. The benchmark of Part 8 does not: its target
+        # states `sm_90a` and `manual`, so the bench job builds it in the
+        # container and no image pays for it.
         self.assertEqual(self.app.ATTENTION_BENCH_TARGET,
                          "//backends/cuda/kernels:attention_benchmark")
         self.assertEqual(self.app.ATTENTION_TEST_TARGET,
                          "//backends/cuda/kernels:attention_gpu_test")
-        argv = self.build_argv()
-        for target in (self.app.ATTENTION_BENCH_TARGET,
-                       self.app.ATTENTION_TEST_TARGET):
-            self.assertIn(target, self.app.BUILD_TARGETS)
-            self.assertIn(target, argv)
+        self.assertIn(self.app.ATTENTION_TEST_TARGET, self.app.BUILD_TARGETS)
+        self.assertIn(self.app.ATTENTION_TEST_TARGET, self.build_argv())
+        self.assertNotIn(self.app.ATTENTION_BENCH_TARGET,
+                         self.app.BUILD_TARGETS)
 
     def test_the_build_names_the_library_and_the_stage_executables(self) -> None:
         self.assertEqual(self.app.BUILD_TARGETS[0], "//bindings:nanochat_shared")
