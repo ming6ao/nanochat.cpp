@@ -6,9 +6,10 @@ notebook, a Modal container, and a script run the same sequence. This module
 is the host's handle on that home. It keeps only what a host owns:
 
 - the pure helpers the notebook cells and the CPU tests name
-  (``tokenizer_file``, ``repo_id_for``, ``build_run_record``, ``now_utc``,
-  ``stage_dir``), which import nothing outside the standard library;
-- ``write_stage``, which writes the local stage folder beside the container;
+  (``tokenizer_file``, ``repo_id_for``, ``stage_dir``), which import nothing
+  outside the standard library;
+- ``build_run_record``, ``now_utc``, and ``write_stage``, which forward to the
+  adapter module, so a notebook and a container write one body;
 - ``load_stage``, which rebuilds a model from a pulled stage and so needs this
   host's ``args`` module and the released package. A package never imports a
   host (rule 4 of ``docs/build.md``, the Python distribution), which is why the
@@ -22,9 +23,6 @@ See ``docs/checkpoint-format.md`` section 16.
 
 from __future__ import annotations
 
-import datetime
-import json
-import shutil
 from pathlib import Path
 
 from nanochat_cpp_bridge import hf_hub
@@ -54,8 +52,8 @@ __all__ = [
 
 # The patterns, the container magic, the repository prefix, and the shard names
 # come from the adapter Hub module, so a notebook pulls exactly what the same
-# module
-# pushes. One home for the layout of ``docs/checkpoint-format.md`` section 16.
+# module pushes. One home for the layout of
+# ``docs/checkpoint-format.md`` section 16.
 STAGE_PATTERNS = hf_hub.STAGE_PATTERNS
 FULL_STAGE_PATTERNS = hf_hub.FULL_STAGE_PATTERNS
 CONTAINER = hf_hub.CONTAINER
@@ -63,6 +61,12 @@ PREFIX = hf_hub.PREFIX
 CLIMBMIX_REPO = hf_hub.CLIMBMIX_REPO
 TRAIN_SHARD = hf_hub.TRAIN_SHARD
 VAL_SHARD = hf_hub.VAL_SHARD
+
+# The provenance record, the clock, and the local stage write have one body
+# there too, so a notebook and a container cannot write two record formats.
+build_run_record = hf_hub.build_run_record
+now_utc = hf_hub.now_utc
+write_stage = hf_hub.write_stage
 
 
 def tokenizer_file(vocab_size) -> str:

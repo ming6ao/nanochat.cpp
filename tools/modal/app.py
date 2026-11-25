@@ -230,6 +230,18 @@ GEMM_TEST_BIN = _bazel_bin(GEMM_TEST_TARGET)
 POINTWISE_BENCH_TARGET = "//backends/cuda/kernels:pointwise_benchmark"
 POINTWISE_BENCH_BIN = _bazel_bin(POINTWISE_BENCH_TARGET)
 
+#: The three family benchmarks below the ridge point, and the QkPrep fusion
+#: boundary. Each states its rows through the shared protocol, so one job per
+#: family is one document of one workload (docs/performance.md section 3.3).
+RMS_NORM_BENCH_TARGET = "//backends/cuda/kernels:rms_norm_benchmark"
+RMS_NORM_BENCH_BIN = _bazel_bin(RMS_NORM_BENCH_TARGET)
+GRAD_NORM_BENCH_TARGET = "//backends/cuda/kernels:grad_norm_benchmark"
+GRAD_NORM_BENCH_BIN = _bazel_bin(GRAD_NORM_BENCH_TARGET)
+QK_PREP_BENCH_TARGET = "//dev/kernels:qk_prep_bench"
+QK_PREP_BENCH_BIN = _bazel_bin(QK_PREP_BENCH_TARGET)
+DECODE_BENCH_TARGET = "//dev/kernels:decode_fused_bench"
+DECODE_BENCH_BIN = _bazel_bin(DECODE_BENCH_TARGET)
+
 #: Phase 0 of ``docs/kernels.md`` Part 3, Phase H1 of ``docs/attention.md`` Part 8,
 #: and the H2 flash prototype in one program, ``dev/kernels/wgmma_bench.cu``.
 #: It absorbed the standalone ``dev/kernels/wgmma_probe.cu``, so one job builds
@@ -258,7 +270,9 @@ WGMMA_ARCH = "sm_90a"
 BUILD_TARGETS = ("//bindings:nanochat_shared", *STAGE_TARGETS,
                  TOKENIZER_TARGET, BENCH_TARGET,
                  ATTENTION_TEST_TARGET, GEMM_BENCH_TARGET, GEMM_TEST_TARGET,
-                 POINTWISE_BENCH_TARGET)
+                 POINTWISE_BENCH_TARGET, RMS_NORM_BENCH_TARGET,
+                 GRAD_NORM_BENCH_TARGET, QK_PREP_BENCH_TARGET,
+                 DECODE_BENCH_TARGET)
 
 #: The files the module graph reads before it needs a package of the tree. The
 #: fetch layer holds these and the tooling, and nothing else, so a source change
@@ -1379,6 +1393,42 @@ def bench_pointwise_h100(argv_json: str = "[]") -> str:
     """
     return _run_in_image(["tools/nanochat", "bench", "--", POINTWISE_BENCH_BIN],
                          argv_json, ("pointwise:",))
+
+
+@_job(H100, 1800)
+def bench_rms_norm_h100(argv_json: str = "[]") -> str:
+    """Time the row normalisation family on the H100 leg.
+
+    One row per shape, and each row states its byte rate and its share of the
+    card's memory peak, because the family sits below the ridge point.
+    """
+    return _run_in_image(["tools/nanochat", "bench", "--", RMS_NORM_BENCH_BIN],
+                         argv_json, ("rms_norm:",))
+
+
+@_job(H100, 1800)
+def bench_grad_norm_h100(argv_json: str = "[]") -> str:
+    """Time the global gradient-norm clip on the H100 leg."""
+    return _run_in_image(["tools/nanochat", "bench", "--", GRAD_NORM_BENCH_BIN],
+                         argv_json, ("grad_norm:",))
+
+
+@_job(H100, 1800)
+def bench_qk_prep_h100(argv_json: str = "[]") -> str:
+    """Time the three QkPrep arms on the H100 leg.
+
+    The decomposed path, the shipped seam, and the combined fusion are rows of
+    one shape, so a speedup is the ratio of two rows of one document.
+    """
+    return _run_in_image(["tools/nanochat", "bench", "--", QK_PREP_BENCH_BIN],
+                         argv_json, ("qk_prep:",))
+
+
+@_job(H100, 1800)
+def bench_decode_h100(argv_json: str = "[]") -> str:
+    """Time the two batch-1 decode paths on the H100 leg."""
+    return _run_in_image(["tools/nanochat", "bench", "--", DECODE_BENCH_BIN],
+                         argv_json, ("decode:",))
 
 
 def prototype_probe(target: str, binary: str, argv_json: str = "[]") -> str:
@@ -2948,6 +2998,15 @@ CARD_JOBS = {
     "pointwise_bench": CardJob(bench_pointwise_h100,
                                "the pointwise family's byte rate and class",
                                takes_argv=True),
+    "rms_norm_bench": CardJob(bench_rms_norm_h100,
+                              "the row normalisation family", takes_argv=True),
+    "grad_norm_bench": CardJob(bench_grad_norm_h100,
+                               "the global gradient-norm clip",
+                               takes_argv=True),
+    "qk_prep_bench": CardJob(bench_qk_prep_h100,
+                             "the three QkPrep arms", takes_argv=True),
+    "decode_bench": CardJob(bench_decode_h100,
+                            "the two batch-1 decode paths", takes_argv=True),
     "wgmma_bench": CardJob(
         bench_wgmma_h100,
         "the WGMMA probe: the Part 3 ceiling rows, the Part 8 H1 rows, and the "
