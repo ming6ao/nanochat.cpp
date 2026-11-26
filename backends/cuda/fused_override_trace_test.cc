@@ -400,10 +400,10 @@ void TraceValueGate(const char* name) {
 // ---------------------------------------------------------------------------
 //
 // Composition: `SpanReduce` across several spans. There is no fused *override*
-// bit for it in vocabulary 1 (`docs/capability_bits.md` section 5), so nothing
-// is registered -- but the trace comparison lives here all the same, so that
-// the day the family is removed the composition's answer is already the pinned
-// one.
+// bit for it in the capability vocabulary (`docs/capability_bits.md` section
+// 5), so nothing is registered -- but the trace comparison lives here all the
+// same, so that the day the family is removed the composition's answer is
+// already the pinned one.
 void TraceGradNorm(const char* name) {
   Rng rng;
   const std::vector<std::vector<float>> spans = {
@@ -472,10 +472,11 @@ constexpr TraceCoverage kCoverage[] = {
     {"qk_prep", "qk_prep", true, "gated by override_qk_prep"},
     {"classifier", "classifier", true, "gated by override_classifier"},
     {"value_gate", "value_gate", false,
-     "no constant for override_value_gate (vocabulary bit 15) in "
-     "include/nanochat/tensor.h; the registration lands with that constant"},
+     "override_value_gate is deprecated and leaves the vocabulary after one "
+     "release (docs/capability_bits.md); value_gate stays unregistered"},
     {"grad_norm", "grad_norm", false,
-     "vocabulary 1 has no override_grad_norm bit (docs/capability_bits.md "
+     "the capability vocabulary has no override_grad_norm bit "
+     "(docs/capability_bits.md "
      "section 5); no registration is legal"},
 };
 

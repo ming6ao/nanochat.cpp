@@ -136,9 +136,10 @@ The mechanism:
   `NANOCHAT_PRECISION` to `BuildPrecision`: `float` for fp32, and `Bf16` for
   bf16 and fp8.
 - `GradientType` is fp32 in every build, so a parameter gradient is never bf16.
-- `Caps::supports_bf16` comes from the device profile, and the CUDA backend sets
-  it from `major >= 8`. `Model::Create` fails fast when the build compute type
-  is not supported by the device.
+- `Caps::Supports(DType::kBf16)` reads the `bf16` bit in `feature_mask`.
+  `Caps::Supports(DType::kFp8E4M3)` reads `fp8_storage`; the arithmetic gate
+  reads `fp8_gemm`. `DeviceProfile::supports_fp8` describes the scaled fp8 path.
+  `Model::Create` fails fast when the build compute type is not supported.
 - The CPU reference stores bf16 where the compute type is bf16 and accumulates
   in fp32 or double, so the CPU records the same rounding the device does.
 - `Gemm` uses `cublasGemmEx` with `CUDA_R_16BF` operands and
@@ -363,9 +364,9 @@ workspace allocator, and size the request from the heuristic.
 
 #### The capability gate
 
-Add the gate in three places: `Caps::supports_fp8`,
-`DeviceProfile::supports_fp8`, and the model-creation check in
-`Model::Create`, beside the compute-dtype check.
+`Caps::Supports(DType::kFp8E4M3)` reads `fp8_storage`. The scaled GEMM gate
+reads `fp8_gemm`, and `DeviceProfile::supports_fp8` describes the scaled fp8
+path. `Model::Create` checks the build's compute type beside this gate.
 
 A build with fp8 on a device without support must fail when the model is
 created. Do not fall back at runtime, because

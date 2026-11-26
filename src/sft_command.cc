@@ -80,44 +80,6 @@ constexpr int kSftEvalEvery = 200;
 constexpr int kSftEvalTokens = 40 * 524288;
 constexpr int kSftChatcoreEvery = 200;
 
-constexpr char kUsage[] =
-    "usage: nanochat_cli sft [options]   (alias: sft [options])\n"
-    "       [--warm-start PATH | --resume PATH] [--val-rows PATH]\n"
-    "       [--token-bytes PATH] [--num-iterations N] [--batch N]\n"
-    "       [--grad-accum N] [--eval-every N] [--eval-tokens N]\n"
-    "       [--chatcore-every N] [--seq N] [--seed N] [--device NAME]\n"
-    "\n"
-    "  --warm-start PATH  weights and optimizer moments from a base "
-    "checkpoint.\n"
-    "                     The rates are the fresh SFT ones and the step "
-    "counter\n"
-    "                     starts at 0 (design decision D5).\n"
-    "  --resume PATH      weights, moments, and the stored step of this run.\n"
-    "                     Not for a base checkpoint: its stored step breaks "
-    "the\n"
-    "                     SFT schedule, so use --warm-start for a base file.\n"
-    "  --val-rows PATH    the packed validation shard the evaluation reads.\n"
-    "  --token-bytes PATH one little-endian int32 per token id, the source "
-    "bytes\n"
-    "                     the id represents (bits-per-byte, design decision\n"
-    "                     D6). Without a table every target counts one byte.\n"
-    "  --grad-accum N     micro-batches per optimizer step. The default is "
-    "the\n"
-    "                     recipe's total_batch_size / (device_batch_size *\n"
-    "                     max_seq_len * world_size) of section 5.1.\n"
-    "  --eval-every N     bits-per-byte every N steps (default 200, 0 "
-    "disables).\n"
-    "  --eval-tokens N    the token budget of one evaluation pass (default\n"
-    "                     40 * 524288); the pass never reads past one pass of\n"
-    "                     the validation shard.\n"
-    "  --chatcore-every N the ChatCORE interval (default 200, 0 disables). "
-    "The\n"
-    "                     C++ driver does not measure ChatCORE, so it reports\n"
-    "                     the sentinel -1 at the cadence (section 5.4).\n"
-    "  [model flags: --layers --heads --kv-heads --hidden --seq\n"
-    "   --vocab --padded-vocab --window-pattern --rope-base\n"
-    "   --value-embedding <0|1>]\n";
-
 // Reads one little-endian `int32` per token id from `path`. Returns false with
 // a message on a missing, empty, or non-positive table.
 bool LoadTokenBytes(const std::string& path, std::vector<int>* out,
@@ -267,13 +229,12 @@ int RunSft(int argc, char** argv) {
   // otherwise.
   bool seq_pinned = false;
   // -1 means "not given": the pinned setting then applies, or the recipe.
-  int grad_accum = -1;
-  int eval_every = -1;
-  int eval_tokens = -1;
-  int chatcore_every = -1;
+  int grad_accum = 0;
+  int eval_every = 0;
+  int eval_tokens = 0;
+  int chatcore_every = 0;
 
-  cli::FlagParser flags(kProgram);
-  flags.SetUsage(kUsage);
+  cli::FlagParser flags(kProgram, "sft");
   flags.AddString("--rows", &rows_path);
   flags.AddString("--checkpoint", &config.checkpoint_path);
   flags.AddString("--warm-start", &warm_start_path);

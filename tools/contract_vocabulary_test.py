@@ -38,10 +38,27 @@ CHECKED_FILES = (
     "include/nanochat/tensor.h",
     "include/nanochat/kernels.h",
     "src/capability_names.h",
+    "src/device_profile.cc",
     "src/model_spec.cc",
     "backends/cpu/caps.json",
     "backends/cuda/caps.json",
+    "backends/cuda/fused_overrides.cc",
+    "tools/contract_vocabulary.py",
 )
+
+GENERATED_STUBS = {
+    "backends/cpu/caps_names.h": ["kCapabilityNames"],
+    "backends/cuda/caps_names.h": ["kCapabilityNames"],
+    "backends/cpu/caps_test.cc": [
+        "kVocabulary",
+        "kReferenceFeatures",
+        "kPointwiseCodes",
+        "kReduceOps",
+    ],
+}
+
+BEGIN = "// BEGIN GENERATED (tools/contract_vocabulary.py --write)"
+END = "// END GENERATED (tools/contract_vocabulary.py --write)"
 
 
 def _runfiles_root() -> Path:
@@ -70,9 +87,11 @@ class ContractVocabularyTest(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.root = _runfiles_root()
 
-    def run_tool(self, root: Path) -> subprocess.CompletedProcess:
-        command = [sys.executable, str(self.root / TOOL), "--check",
-                   "--root", str(root)]
+    def run_tool(self, root: Path, mode: str = "--check") -> subprocess.CompletedProcess:
+        tool = root / TOOL
+        if not tool.is_file():
+            tool = self.root / TOOL
+        command = [sys.executable, str(tool), mode, "--root", str(root)]
         return subprocess.run(command, cwd=str(root), capture_output=True,
                               text=True, timeout=180,
                               stdin=subprocess.DEVNULL, check=False)
@@ -83,13 +102,21 @@ class ContractVocabularyTest(unittest.TestCase):
             destination = target / relative
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(self.root / relative, destination)
+        for relative, symbols in GENERATED_STUBS.items():
+            destination = target / relative
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            regions = []
+            for symbol in symbols:
+                regions.append(f"{BEGIN}\n// {symbol}\n{END}")
+            destination.write_text("\n".join(regions) + "\n",
+                                   encoding="utf-8")
         return target
 
     def test_the_committed_rows_agree_with_the_spec(self) -> None:
         result = self.run_tool(self.root)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("agree with", result.stderr)
-        self.assertIn("the two directions agree", result.stderr)
+        self.assertIn("all 33 symbols are classified", result.stderr)
         # The one vocabulary bit the frozen header has no constant for is
         # recorded on every run rather than silently dropped.
         self.assertIn("override_value_gate", result.stderr)
@@ -163,6 +190,173 @@ class ContractVocabularyTest(unittest.TestCase):
             self.assertIn("backends/cuda/caps.json", result.stderr)
             self.assertIn("not_a_bit", result.stderr)
 
+    def test_seam_pin_must_match_the_header(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="nanochat-vocabulary-") as tmp:
+            root = self.copy_tree(Path(tmp))
+            path = root / "backends/cpu/caps.json"
+            declaration = json.loads(path.read_text(encoding="utf-8"))
+            declaration["devices"][0]["seam"] = 3
+            path.write_text(json.dumps(declaration, indent=2), encoding="utf-8")
+            result = self.run_tool(root)
+            self.assertNotEqual(result.returncode, 0,
+                                "a stale seam pin must fail")
+            self.assertIn("backends/cpu/caps.json (cpu)", result.stderr)
+            self.assertIn("seam pin is 3", result.stderr)
+            self.assertIn("kKernelSeamVersion to 4", result.stderr)
+
+    def test_declaration_must_use_the_current_vocabulary_version(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="nanochat-vocabulary-") as tmp:
+            root = self.copy_tree(Path(tmp))
+            path = root / "backends/cpu/caps.json"
+            declaration = json.loads(path.read_text(encoding="utf-8"))
+            declaration["capability_vocabulary"] = 1
+            path.write_text(json.dumps(declaration, indent=2), encoding="utf-8")
+            result = self.run_tool(root)
+            self.assertNotEqual(result.returncode, 0,
+                                "a declaration pinned to an old version must fail")
+            self.assertIn("capability_vocabulary is 1", result.stderr)
+            self.assertIn("docs/capability_bits.md states 2", result.stderr)
+
+    def test_declaration_has_no_duplicate_precision_or_stateful_fields(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="nanochat-vocabulary-") as tmp:
+            root = self.copy_tree(Path(tmp))
+            path = root / "backends/cpu/caps.json"
+            declaration = json.loads(path.read_text(encoding="utf-8"))
+            declaration["devices"][0]["supports_bf16"] = True
+            path.write_text(json.dumps(declaration, indent=2), encoding="utf-8")
+            result = self.run_tool(root)
+            self.assertNotEqual(result.returncode, 0,
+                                "a duplicate precision field must fail")
+            self.assertIn("supports_bf16", result.stderr)
+            self.assertIn("duplicates feature data", result.stderr)
+
+    def test_declarations_cannot_repeat_linker_required_arrays(self) -> None:
+        for field in ("utilities", "primitives"):
+            with self.subTest(field=field):
+                with tempfile.TemporaryDirectory(
+                        prefix="nanochat-vocabulary-") as tmp:
+                    root = self.copy_tree(Path(tmp))
+                    path = root / "backends/cpu/caps.json"
+                    declaration = json.loads(path.read_text(encoding="utf-8"))
+                    declaration["devices"][0][field] = []
+                    path.write_text(json.dumps(declaration, indent=2),
+                                    encoding="utf-8")
+                    result = self.run_tool(root)
+                    self.assertNotEqual(result.returncode, 0,
+                                        f"a {field} array must not return")
+                    self.assertIn(field, result.stderr)
+                    self.assertIn("linker-required", result.stderr)
+
+    def test_declaration_cannot_claim_an_unregistered_override(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="nanochat-vocabulary-") as tmp:
+            root = self.copy_tree(Path(tmp))
+            path = root / "backends/cpu/caps.json"
+            declaration = json.loads(path.read_text(encoding="utf-8"))
+            declaration["devices"][0]["features"].append("override_rms_norm")
+            path.write_text(json.dumps(declaration, indent=2), encoding="utf-8")
+            result = self.run_tool(root)
+            self.assertNotEqual(result.returncode, 0,
+                                "an unregistered override claim must fail")
+            self.assertIn("cpu", result.stderr)
+            self.assertIn("override_rms_norm", result.stderr)
+            self.assertIn("declaration -> build", result.stderr)
+
+    def test_registered_override_must_be_declared(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="nanochat-vocabulary-") as tmp:
+            root = self.copy_tree(Path(tmp))
+            path = root / "backends/cuda/caps.json"
+            declaration = json.loads(path.read_text(encoding="utf-8"))
+            features = declaration["devices"][0]["features"]
+            features.remove("override_qk_prep")
+            path.write_text(json.dumps(declaration, indent=2), encoding="utf-8")
+            result = self.run_tool(root)
+            self.assertNotEqual(result.returncode, 0,
+                                "an unclaimed registered override must fail")
+            self.assertIn("cuda", result.stderr)
+            self.assertIn("override_qk_prep", result.stderr)
+            self.assertIn("build -> declaration", result.stderr)
+
+    def test_stateful_declaration_cannot_outlive_its_build_offer(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="nanochat-vocabulary-") as tmp:
+            root = self.copy_tree(Path(tmp))
+            self.mutate(root, "include/nanochat/kernels.h",
+                        "void AdamWUpdate(", "void MissingAdamWUpdate(")
+            result = self.run_tool(root)
+            self.assertNotEqual(result.returncode, 0,
+                                "a stateful claim without a build offer must fail")
+            self.assertIn("stateful_adamw", result.stderr)
+            self.assertIn("declaration -> build", result.stderr)
+
+    def test_stateful_build_offer_must_be_declared(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="nanochat-vocabulary-") as tmp:
+            root = self.copy_tree(Path(tmp))
+            path = root / "backends/cpu/caps.json"
+            declaration = json.loads(path.read_text(encoding="utf-8"))
+            declaration["devices"][0]["features"].remove("stateful_adamw")
+            path.write_text(json.dumps(declaration, indent=2), encoding="utf-8")
+            result = self.run_tool(root)
+            self.assertNotEqual(result.returncode, 0,
+                                "an undeclared stateful build offer must fail")
+            self.assertIn("stateful_adamw", result.stderr)
+            self.assertIn("build -> declaration", result.stderr)
+
+    def test_primitive_declaration_cannot_outlive_its_build_offer(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="nanochat-vocabulary-") as tmp:
+            root = self.copy_tree(Path(tmp))
+            self.mutate(root, "include/nanochat/kernels.h",
+                        "void PointwiseForward(",
+                        "void MissingPointwiseForward(")
+            result = self.run_tool(root)
+            self.assertNotEqual(result.returncode, 0,
+                                "an incomplete primitive tier must fail")
+            self.assertIn("primitive_tier_complete", result.stderr)
+            self.assertIn("declaration -> build", result.stderr)
+
+    def test_generated_build_feature_table_must_match_source(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="nanochat-vocabulary-") as tmp:
+            root = self.copy_tree(Path(tmp))
+            self.mutate(root, "src/device_profile.cc",
+                        '    "override_qk_prep",', "")
+            result = self.run_tool(root)
+            self.assertNotEqual(result.returncode, 0,
+                                "a stale build-feature table must fail")
+            self.assertIn("src/device_profile.cc (cuda)", result.stderr)
+            self.assertIn("override_qk_prep", result.stderr)
+
+    def test_write_repairs_build_feature_table_and_is_idempotent(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="nanochat-vocabulary-") as tmp:
+            root = self.copy_tree(Path(tmp))
+            profile_path = root / "src/device_profile.cc"
+            original_profile = profile_path.read_text(encoding="utf-8")
+            caps_test_path = root / "backends/cpu/caps_test.cc"
+            caps_test_path.write_text(
+                caps_test_path.read_text(encoding="utf-8") +
+                f"{BEGIN}\n// kUtilities\n{END}\n"
+                f"{BEGIN}\n// kCompositionFamilies\n{END}\n",
+                encoding="utf-8")
+            self.mutate(root, "src/device_profile.cc",
+                        '    "override_qk_prep",', "")
+            checked = self.run_tool(root)
+            self.assertNotEqual(checked.returncode, 0,
+                                "check must reject the retired regions before write")
+            self.assertIn("generated kUtilities remains", checked.stderr)
+            self.assertIn("generated kCompositionFamilies remains",
+                          checked.stderr)
+            written = self.run_tool(root, "--write")
+            self.assertEqual(written.returncode, 0, written.stderr)
+            self.assertEqual(profile_path.read_text(encoding="utf-8"),
+                             original_profile)
+            caps_test_text = caps_test_path.read_text(encoding="utf-8")
+            self.assertNotIn("kUtilities", caps_test_text)
+            self.assertNotIn("kCompositionFamilies", caps_test_text)
+            outputs = [profile_path, caps_test_path] + [root / relative
+                                        for relative in GENERATED_STUBS]
+            first_write = {path: path.read_bytes() for path in outputs}
+            repeated = self.run_tool(root, "--write")
+            self.assertEqual(repeated.returncode, 0, repeated.stderr)
+            self.assertEqual({path: path.read_bytes() for path in outputs},
+                             first_write)
+
     def mutate(self, root: Path, relative: str, old: str, new: str) -> None:
         """Replace `old` with `new` once, and refuse to pass on a no-op."""
         path = root / relative
@@ -204,34 +398,48 @@ class ContractVocabularyTest(unittest.TestCase):
             self.assertIn("`geglu`", result.stderr)
             self.assertIn("src/model_spec.cc", result.stderr)
 
-    def test_a_primitives_entry_with_no_seam_symbol_fails(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="nanochat-vocabulary-") as tmp:
-            root = self.copy_tree(Path(tmp))
-            self.mutate(root, "backends/cpu/caps.json",
-                        '"gemm",\n        "gemm_wgrad",',
-                        '"gemm",\n        "flash_attention",\n'
-                        '        "gemm_wgrad",')
-            result = self.run_tool(root)
-            self.assertNotEqual(result.returncode, 0,
-                                "a primitive with no seam symbol must not pass")
-            self.assertIn("backends/cpu/caps.json", result.stderr)
-            self.assertIn("flash_attention", result.stderr)
-            self.assertIn("FlashAttention", result.stderr,
-                          "the failure names the symbol it looked for")
+    def test_linker_required_arrays_cannot_return(self) -> None:
+        for field in ("utilities", "primitives"):
+            with self.subTest(field=field):
+                with tempfile.TemporaryDirectory(
+                        prefix="nanochat-vocabulary-") as tmp:
+                    root = self.copy_tree(Path(tmp))
+                    path = root / "backends/cpu/caps.json"
+                    declaration = json.loads(path.read_text(encoding="utf-8"))
+                    declaration["devices"][0][field] = []
+                    path.write_text(json.dumps(declaration, indent=2),
+                                    encoding="utf-8")
+                    result = self.run_tool(root)
+                    self.assertNotEqual(result.returncode, 0,
+                                        f"a {field} array must fail")
+                    self.assertIn(field, result.stderr)
+                    self.assertIn("linker-required", result.stderr)
 
-    def test_a_primitive_tier_symbol_with_no_entry_fails(self) -> None:
+    def test_a_tier_label_outside_the_closed_set_fails(self) -> None:
         with tempfile.TemporaryDirectory(prefix="nanochat-vocabulary-") as tmp:
             root = self.copy_tree(Path(tmp))
-            self.mutate(root, "backends/cuda/caps.json",
-                        '"row_reduce",\n        "span_reduce",',
-                        '"span_reduce",')
+            self.mutate(root, TOOL,
+                        '    "Gemm": ("primitives",',
+                        '    "Gemm": ("bogus",')
             result = self.run_tool(root)
             self.assertNotEqual(result.returncode, 0,
-                                "a primitive the declaration does not claim "
-                                "must not pass")
-            self.assertIn("backends/cuda/caps.json", result.stderr)
-            self.assertIn("RowReduce", result.stderr)
-            self.assertIn("no primitives[] entry", result.stderr)
+                                "an unrecognized tier label must fail")
+            self.assertIn("`Gemm`", result.stderr)
+            self.assertIn("`bogus`", result.stderr)
+            self.assertIn("invalid label", result.stderr)
+
+    def test_a_tier_row_with_no_seam_symbol_fails(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="nanochat-vocabulary-") as tmp:
+            root = self.copy_tree(Path(tmp))
+            self.mutate(
+                root, TOOL,
+                '    "SumFp32": ("composition",',
+                '    "FlashAttention": ("composition",')
+            result = self.run_tool(root)
+            self.assertNotEqual(result.returncode, 0,
+                                "a tier row without a seam symbol must fail")
+            self.assertIn("FlashAttention", result.stderr)
+            self.assertIn("tier row is stale", result.stderr)
 
     def test_a_seam_symbol_with_no_tier_row_fails(self) -> None:
         with tempfile.TemporaryDirectory(prefix="nanochat-vocabulary-") as tmp:

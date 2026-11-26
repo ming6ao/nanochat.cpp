@@ -288,16 +288,6 @@ Caps GetCaps() {
   cuda_backend::RequireNamedBits(mask, "caps.json / the device profile");
   caps.feature_mask = mask;
 
-  // The three booleans and `Supports(DType)` are one answer spelled twice, so
-  // they are read off the mask rather than recomputed from the part: a caller
-  // that asks `supports_bf16` and a caller that asks `HasFeature(kFeatureBf16)`
-  // cannot disagree. `supports_fp8` is the tensor-core path, which is the pair
-  // (`fp8_gemm` implies `fp8_storage`, docs/capability_bits.md bit 8), so it
-  // asks for both.
-  caps.supports_fp32 = (mask & kFeatureFp32) != 0;
-  caps.supports_bf16 = (mask & kFeatureBf16) != 0;
-  caps.supports_fp8 = (mask & (kFeatureFp8Storage | kFeatureFp8Gemm)) ==
-                      (kFeatureFp8Storage | kFeatureFp8Gemm);
   return caps;
 }
 

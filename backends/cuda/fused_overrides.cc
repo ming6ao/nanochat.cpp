@@ -17,17 +17,11 @@
 // the bit, not the entry, is the switch.
 //
 // This backend implements five fused families, and registers three of them.
-// The other two are blocked on the capability vocabulary, not on the code:
+// `override_value_gate` is deprecated and leaves the vocabulary after one
+// release (`docs/capability_bits.md`). The `value_gate` family stays
+// unregistered. The other unregistered composition is `grad_norm`:
 //
-//   * `value_gate` -- `docs/capability_bits.md` bit 15 is
-//     `override_value_gate`, and `include/nanochat/tensor.h` has no constant
-//     for it. A registration under a bit that no header constant spells would
-//     never be set in any `feature_mask`, so the planner would never resolve
-//     it: dead code that looks live, which `docs/capability_bits.md` section 5
-//     forbids. The one-line follow-up is `kFeatureOverrideValueGate` in the
-//     header plus one row in `backends/cuda/caps_names.h`; the trace test
-//     already covers the family.
-//   * `grad_norm` -- vocabulary 1 has no override bit at all: `GradNorm` is a
+//   * `grad_norm` -- the vocabulary has no override bit at all: `GradNorm` is a
 //     composition with no fused counterpart in the partition, and
 //     `docs/capability_bits.md` section 5 names it explicitly. Nothing is
 //     registered here, and the family keeps its trace comparison against the
@@ -36,7 +30,7 @@
 //
 // `attention` is deliberately unregistered too: `include/nanochat/tensor.h`
 // declares `kFeatureFusedAttention` (the v2 candidate of the fusion rule)
-// and `docs/capability_bits.md` version 1 gives it no name, so no device could
+// and `docs/capability_bits.md` gives it no name, so no device could
 // declare it and no caps file here does.
 //
 // md.
@@ -107,7 +101,7 @@ void VerifyRegistrationsOnce() {
       std::fprintf(
           stderr,
           "fatal: fused override %d (family \"%s\") is gated on a "
-          "capability bit that docs/capability_bits.md version 1 does "
+          "capability bit that docs/capability_bits.md version 2 does "
           "not name (backends/cuda/caps_names.h has no row for it), so "
           "no device can set it and the plan would never resolve the "
           "entry\n",

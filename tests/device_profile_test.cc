@@ -292,8 +292,8 @@ void TestFp8Capability() {
   // The fp8 rows. Three rules hold:
   //   1. A nonzero fp8 rate means `supports_fp8` is true, and the opposite.
   //   2. An fp8 device reports compute capability 8.9 or higher.
-  //   3. The `Caps` projection carries the flag, and `Supports` answers for
-  //      both fp8 operand tags.
+  //   3. `Caps::Supports` reads the storage bit, and the scaled GEMM bit stays
+  //      a separate arithmetic promise.
   for (const DeviceProfile* profile : nanochat::AllDeviceProfiles()) {
     const std::string name = profile->name;
     const bool has_rate = profile->peak_fp8_flops > 0.0;
@@ -309,14 +309,17 @@ void TestFp8Capability() {
                                 name.c_str()));
     }
     const Caps caps = nanochat::CapsFromProfile(*profile);
-    ExpectTrue(caps.supports_fp8 == profile->supports_fp8,
-               Format("caps carry the fp8 flag for \"%s\"", name.c_str()));
+    ExpectTrue(caps.Supports(nanochat::DType::kFp8E4M3) ==
+                   caps.HasFeature(nanochat::kFeatureFp8Storage),
+               Format("Supports(kFp8E4M3) reads fp8_storage for \"%s\"",
+                      name.c_str()));
+    ExpectTrue(caps.Supports(nanochat::DType::kFp8E5M2) ==
+                   caps.HasFeature(nanochat::kFeatureFp8Storage),
+               Format("Supports(kFp8E5M2) reads fp8_storage for \"%s\"",
+                      name.c_str()));
     ExpectTrue(
-        caps.Supports(nanochat::DType::kFp8E4M3) == profile->supports_fp8,
-        Format("Supports(kFp8E4M3) agrees for \"%s\"", name.c_str()));
-    ExpectTrue(
-        caps.Supports(nanochat::DType::kFp8E5M2) == profile->supports_fp8,
-        Format("Supports(kFp8E5M2) agrees for \"%s\"", name.c_str()));
+        caps.HasFeature(nanochat::kFeatureFp8Gemm) == profile->supports_fp8,
+        Format("the profile fp8 flag gates GEMM for \"%s\"", name.c_str()));
   }
   // An fp8 operand is one byte, and it is not a container storage code: the
   // checkpoint stays fp32.
@@ -394,6 +397,20 @@ bool NeedBool(const nanochat::json::Value& entry, const char* key,
   return true;
 }
 
+bool NeedFeature(const nanochat::json::Value& entry, const char* name,
+                 const std::string& where, bool* out) {
+  const nanochat::json::Value* features = entry.Find("features");
+  if (features == nullptr || !features->is_array()) {
+    Fail(where + " declares no features array");
+    return false;
+  }
+  *out = false;
+  for (const nanochat::json::Value& feature : features->array()) {
+    if (feature.is_string() && feature.string() == name) *out = true;
+  }
+  return true;
+}
+
 // Reads one declaration into `out`. Returns false when the file is absent or
 // unparsable; the caller reports that by name.
 bool ReadDeclaredEntries(const char* backend, std::vector<DeclaredEntry>* out) {
@@ -440,12 +457,16 @@ bool ReadDeclaredEntries(const char* backend, std::vector<DeclaredEntry>* out) {
                   &declared.has_tensor_cores)) {
       continue;
     }
-    if (!NeedBool(entry, "supports_bf16", where, &declared.supports_bf16)) {
+    if (!NeedFeature(entry, "bf16", where, &declared.supports_bf16)) {
       continue;
     }
-    if (!NeedBool(entry, "supports_fp8", where, &declared.supports_fp8)) {
+    bool has_fp8_storage = false;
+    bool has_fp8_gemm = false;
+    if (!NeedFeature(entry, "fp8_storage", where, &has_fp8_storage) ||
+        !NeedFeature(entry, "fp8_gemm", where, &has_fp8_gemm)) {
       continue;
     }
+    declared.supports_fp8 = has_fp8_storage && has_fp8_gemm;
     if (!NeedNumber(entry, "peak_fp32_flops", where,
                     &declared.peak_fp32_flops)) {
       continue;

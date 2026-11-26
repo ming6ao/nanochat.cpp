@@ -70,10 +70,10 @@ filegroup(
 
 # The capability vocabulary generator and checker
 # (docs/capability_bits.md).
-# `--write` owns the rows that hold a name, a bit, and a position; `--check`
-# compares the rows that also carry prose. It reads docs/capability_bits.md,
-# include/nanochat/tensor.h, src/capability_names.h, and the two caps.json
-# declarations, so a test that consumes this group lists those as data.
+# `--write` owns the generated name, bit, and backend build-feature rows;
+# `--check` compares the rows that carry prose and each declaration's build
+# claims against the seam and fused registrations. A test lists its source inputs
+# as data.
 filegroup(
     name = "contract_vocabulary",
     srcs = ["contract_vocabulary.py"],
@@ -242,15 +242,13 @@ py_test(
     size = "small",
 )
 
-# T0 gate for the capability vocabulary and the seam inventory
-# (docs/capability_bits.md). `--check` compares the hand-written rows of
-# src/capability_names.h and every caps.json `features[]` array against
-# docs/capability_bits.md section 3 and include/nanochat/tensor.h, the kinds of
-# docs/block_kinds.md section 2 against the spellings src/model_spec.cc accepts,
-# and every caps.json `primitives[]` entry against the seam symbols of
-# include/nanochat/kernels.h. The mutation cases prove each direction fails with
-# the file and the row named. Hermetic and CPU-only: the standard library, no
-# torch, no GPU, no CUDA toolchain, so it rides the default `-gpu` test leg.
+# T0 gate for the capability vocabulary and the seam tiers
+# (docs/capability_bits.md). `--check` compares capability names and values,
+# build claims against the seam and fused registrations, block kinds against
+# src/model_spec.cc, and every seam symbol against the tier table. Mutation
+# cases cover both build-claim directions and tier classification. Hermetic and
+# CPU-only: the standard library, no torch, no GPU, no CUDA toolchain, so it
+# rides the default `-gpu` test leg.
 py_test(
     name = "contract_vocabulary_test",
     srcs = ["contract_vocabulary_test.py"],
@@ -258,11 +256,13 @@ py_test(
         ":contract_vocabulary",
         "//backends/cpu:caps_json",
         "//backends/cuda:caps_json",
+        "//backends/cuda:fused_overrides_source",
         "//include/nanochat:kernels.h",
         "//include/nanochat:tensor.h",
         "//docs:block_kinds.md",
         "//docs:capability_bits.md",
         "//src:capability_names.h",
+        "//src:device_profile.cc",
         "//src:model_spec.cc",
     ],
     size = "small",

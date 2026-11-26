@@ -4,11 +4,8 @@
 // it can be caught by the compiler. This test is the gate instead: every bit it
 // declares is a name from `docs/capability_bits.md` section 3 **and** resolves
 // to a `kFeature*` constant in the frozen `include/nanochat/tensor.h` through
-// `caps_names.h`, the declaration carries no fused-override bit (the
-// section 7.4 consequence: on this backend the planner resolves every
-// composition to the composition path), and the utilities, the primitives, the
-// attention variants, and the stateful entries the reference must supply are
-// all present.
+// `caps_names.h`. The declaration carries no fused-override bit, and it does
+// not duplicate the utility or primitive symbol lists that the linker requires.
 //
 // The file is a flat object of scalars and arrays, so a scan is enough to read
 // it and the backend gains no JSON dependency (dependency invariants: a backend
@@ -122,8 +119,8 @@ const char* const kVocabulary[] = {
 // declares an override offers a single-kernel replacement; the reference
 // deliberately offers none, so every composition is served by the composition
 // path here. The fp8 pair is absent because this backend has no tensor-core fp8
-// path (`supports_fp8` is false): its fp8 emulation is the oracle a GPU's fp8
-// bits are measured against, not a mechanism this device claims to run.
+// path: its fp8 emulation is the oracle a GPU's fp8 bits are measured
+// against, not a mechanism this device claims to run.
 // BEGIN GENERATED (tools/contract_vocabulary.py --write)
 // clang-format off
 const char* const kReferenceFeatures[] = {
@@ -140,21 +137,7 @@ const char* const kReferenceFeatures[] = {
 // clang-format on
 // END GENERATED (tools/contract_vocabulary.py --write)
 
-// The six device utilities (Alloc, Free, Memcpy, Memset, Synchronize, GetCaps).
-// BEGIN GENERATED (tools/contract_vocabulary.py --write)
-// clang-format off
-const char* const kUtilities[] = {
-    "alloc",
-    "free",
-    "memcpy",
-    "memset",
-    "synchronize",
-    "get_caps",
-};
-// clang-format on
-// END GENERATED (tools/contract_vocabulary.py --write)
-
-// The nine op codes of `docs/pointwise_ops.md` section 3.
+// The twelve op codes of `docs/pointwise_ops.md` section 3.
 // BEGIN GENERATED (tools/contract_vocabulary.py --write)
 // clang-format off
 const char* const kPointwiseCodes[] = {
@@ -178,20 +161,6 @@ const char* const kPointwiseCodes[] = {
 // BEGIN GENERATED (tools/contract_vocabulary.py --write)
 // clang-format off
 const char* const kReduceOps[] = {"kSumSq", "kSum", "kMax", "kLogSumExp"};
-// clang-format on
-// END GENERATED (tools/contract_vocabulary.py --write)
-
-// The four families that are compositions on this backend. None of them may be
-// declared as a primitive: a primitive is what a composition is built from, and
-// these are what the composition tier builds.
-// BEGIN GENERATED (tools/contract_vocabulary.py --write)
-// clang-format off
-const char* const kCompositionFamilies[] = {
-    "rms_norm",
-    "qk_prep",
-    "classifier",
-    "value_gate",
-};
 // clang-format on
 // END GENERATED (tools/contract_vocabulary.py --write)
 
@@ -260,43 +229,13 @@ void CheckNameTable() {
         "stateful_muon maps to the header's kFeatureMuon");
 }
 
-void CheckUtilities(const std::vector<std::string>& utilities) {
-  for (const char* name : kUtilities) {
-    Check(Contains(utilities, name), std::string("declared utility: ") + name);
-  }
-  Check(utilities.size() == sizeof(kUtilities) / sizeof(kUtilities[0]),
-        "caps.json declares exactly the six device utilities");
-}
-
-void CheckPrimitives(const std::vector<std::string>& primitives) {
-  // Both reductions are required primitives: a device that omits one
-  // declares no `primitive_tier_complete`.
-  Check(Contains(primitives, "row_reduce"), "declared primitive: row_reduce");
-  Check(Contains(primitives, "span_reduce"), "declared primitive: span_reduce");
-  Check(Contains(primitives, "pointwise"), "declared primitive: pointwise");
-  Check(Contains(primitives, "gemm"), "declared primitive: gemm");
-  Check(Contains(primitives, "attention_forward"),
-        "declared primitive: attention_forward");
-  Check(Contains(primitives, "attention_backward"),
-        "declared primitive: attention_backward");
-  Check(Contains(primitives, "embedding_forward"),
-        "declared primitive: embedding_forward");
-  Check(Contains(primitives, "embedding_backward"),
-        "declared primitive: embedding_backward");
-  // A composition is not a primitive, and the reference does not pretend it is.
-  for (const char* name : kCompositionFamilies) {
-    Check(!Contains(primitives, name),
-          std::string("a composition is not declared as a primitive: ") + name);
-  }
-}
-
 void CheckNames(const std::string& text) {
   const std::vector<std::string> codes = Strings(text, "pointwise_codes");
   for (const char* name : kPointwiseCodes) {
     Check(Contains(codes, name), std::string("declared op code: ") + name);
   }
   Check(codes.size() == sizeof(kPointwiseCodes) / sizeof(kPointwiseCodes[0]),
-        "caps.json declares all nine op codes");
+        "caps.json declares all twelve op codes");
   const std::vector<std::string> reduces = Strings(text, "reduce_ops");
   for (const char* name : kReduceOps) {
     Check(Contains(reduces, name), std::string("declared combine op: ") + name);
@@ -318,32 +257,34 @@ int main() {
   const std::string text = ReadFile(path);
 
   // The declaration's own identity and the two contract versions it belongs to
-  // (docs/versions.md section 2): capability vocabulary 1 and kernel seam 2.
+  // (docs/versions.md section 2): capability vocabulary 2 and kernel seam 4.
   // The file format is shared with every other backend's `caps.json`, so one
   // derivation reads all of them.
   Check(text.find("\"format\": \"nanochat.caps/1\"") != std::string::npos,
         "caps.json declares the shared nanochat.caps/1 format");
-  Check(text.find("\"capability_vocabulary\": 1") != std::string::npos,
-        "caps.json declares capability vocabulary 1");
+  Check(text.find("\"capability_vocabulary\": 2") != std::string::npos,
+        "caps.json declares capability vocabulary 2");
   Check(text.find("\"backend\": \"cpu\"") != std::string::npos,
         "caps.json names the cpu backend");
-  Check(text.find("\"seam\": 2") != std::string::npos,
-        "caps.json declares kernel seam 2");
+  Check(text.find("\"seam\": 4") != std::string::npos,
+        "caps.json pins the kernel seam version");
   Check(text.find("\"devices\"") != std::string::npos,
         "caps.json declares a devices array");
+  Check(text.find("\"supports_bf16\"") == std::string::npos &&
+            text.find("\"supports_fp8\"") == std::string::npos,
+        "caps.json has no copied precision keys");
 
   CheckNameTable();
   CheckBits(Strings(text, "features"));
-  CheckUtilities(Strings(text, "utilities"));
-  CheckPrimitives(Strings(text, "primitives"));
   CheckNames(text);
+  Check(text.find("\"utilities\"") == std::string::npos,
+        "caps.json has no duplicate utilities array");
+  Check(text.find("\"primitives\"") == std::string::npos,
+        "caps.json has no duplicate primitives array");
 
-  // The two stateful entries this device claims (bits 10 and 11).
-  const std::vector<std::string> stateful = Strings(text, "stateful");
-  Check(Contains(stateful, "adamw"), "declared stateful entry: adamw");
-  Check(Contains(stateful, "muon"), "declared stateful entry: muon");
-  Check(stateful.size() == 2,
-        "caps.json declares exactly the two stateful entries");
+  // The stateful array duplicated the two build-owned feature bits.
+  Check(text.find("\"stateful\"") == std::string::npos,
+        "caps.json has no duplicate stateful array");
 
   // Both attention variants at one tile size (`capability_bits.md` bit 3): the
   // variants differ only in the mask, so a device that runs one at a tile runs

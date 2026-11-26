@@ -186,29 +186,6 @@ absl::Status LoadParameters(const std::vector<rf::Record>& records,
   return absl::Status();
 }
 
-constexpr char kUsage[] =
-    "usage: nanochat_cli rl_worker [options]   (alias: rl_worker [options])\n"
-    "  --fixture PATH        load config, optimizer, schedule, and initial\n"
-    "                        parameters from an NANOORC1 RL fixture\n"
-    "  --checkpoint PATH     load parameters and optimizer state from a\n"
-    "                        checkpoint container\n"
-    "  --steps N             fixture smoke mode: replay N recorded rollouts\n"
-    "                        and exit (requires --fixture)\n"
-    "  --out PATH            smoke mode: write the result fixture here\n"
-    "  --save PATH           write a checkpoint on exit\n"
-    "  [model flags: --layers --heads --kv-heads --hidden --seq\n"
-    "   --vocab --padded-vocab --window-pattern --rope-base\n"
-    "   --value-embedding <0|1>]\n"
-    "  [optimizer flags: --embedding-lr --unembedding-lr --matrix-lr\n"
-    "   --scalar-lr --weight-decay --clip --adam-eps --muon-ns-steps\n"
-    "   --muon-beta2]\n"
-    "  [schedule flags: --num-iterations --warmup-steps --warmdown-ratio\n"
-    "   --final-lr-frac --weight-decay-base --muon-momentum-warmup-steps\n"
-    "   --muon-momentum-start --muon-momentum-peak --muon-momentum-final]\n"
-    "\n"
-    "Without --steps the worker serves the pipe protocol on stdin/stdout\n"
-    "(src/rl_worker.h).\n";
-
 // Runs the recorded rollouts of `records` through the shared step.
 int SmokeRun(RlWorker* worker, const std::vector<rf::Record>& records,
              int batch, int seq, int num_passes, int examples_per_rank,
@@ -303,21 +280,18 @@ int RunRlWorker(int argc, char** argv) {
   int requested_steps = 0;
   bool have_steps = false;
 
-  cli::FlagParser flags(kProgram);
-  flags.SetUsage(kUsage);
+  cli::FlagParser flags(kProgram, "rl_worker");
   flags.AddString("--fixture", &fixture_path);
   flags.AddString("--checkpoint", &checkpoint_path);
   flags.AddString("--save", &save_path);
   flags.AddString("--out", &out_path);
-  // `--steps` must be positive, so it is checked here and not by `AddInt`.
-  flags.AddValue(
-      "--steps", [&requested_steps, &have_steps](std::string_view value) {
-        if (!cli::ParseInt(value, &requested_steps) || requested_steps <= 0) {
-          return false;
-        }
-        have_steps = true;
-        return true;
-      });
+  auto parse_steps = [&requested_steps](std::string_view value) {
+    return cli::ParseInt(value, &requested_steps) && requested_steps > 0;
+  };
+  auto set_default_steps = [&requested_steps](std::string_view value) {
+    return cli::ParseInt(value, &requested_steps);
+  };
+  flags.AddValue("--steps", parse_steps, set_default_steps);
   flags.AddFloat("--embedding-lr", &optimizer_config.embedding_lr);
   flags.AddFloat("--unembedding-lr", &optimizer_config.unembedding_lr);
   flags.AddFloat("--matrix-lr", &optimizer_config.matrix_lr);
@@ -325,7 +299,10 @@ int RunRlWorker(int argc, char** argv) {
   flags.AddFloat("--weight-decay", &optimizer_config.weight_decay);
   flags.AddFloat("--clip", &optimizer_config.clip);
   flags.AddFloat("--adam-eps", &optimizer_config.adam_eps);
-  flags.AddInt("--muon-ns-steps", &optimizer_config.muon_ns_steps);
+  auto parse_muon_ns_steps = [&optimizer_config](std::string_view value) {
+    return cli::ParseInt(value, &optimizer_config.muon_ns_steps);
+  };
+  flags.AddValue("--muon-ns-steps", parse_muon_ns_steps, parse_muon_ns_steps);
   flags.AddFloat("--muon-beta2", &optimizer_config.muon_beta2);
   flags.AddInt("--num-iterations", &scheduler_config.num_iterations);
   flags.AddInt("--warmup-steps", &scheduler_config.warmup_steps);
@@ -343,6 +320,11 @@ int RunRlWorker(int argc, char** argv) {
 
   const int parse_status = flags.Parse(argc, argv);
   if (parse_status != -1) return parse_status;
+  have_steps = flags.Saw("--steps");
+  if (have_steps && requested_steps <= 0) {
+    std::fprintf(stderr, "rl_worker: --steps must be positive\n");
+    return 2;
+  }
 
   // --- load the fixture configuration and parameters ---------------------
   std::vector<rf::Record> records;

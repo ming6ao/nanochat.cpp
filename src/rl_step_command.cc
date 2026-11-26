@@ -204,12 +204,6 @@ absl::Status LoadParameters(const std::vector<Record>& records, Model* model) {
   return absl::Status();
 }
 
-constexpr char kUsage[] =
-    "usage: nanochat_cli rl_step [options]   (alias: rl_step [options])\n"
-    "  --fixture PATH   input RL fixture with parameters and "
-    "rollouts\n"
-    "  --out PATH       output fixture with the reported trajectory\n";
-
 }  // namespace
 
 constexpr char kProgram[] = "rl_step";
@@ -218,20 +212,17 @@ int RunRlStep(int argc, char** argv) {
   std::string fixture_path;
   std::string out_path;
 
-  cli::FlagParser flags(kProgram);
-  flags.SetUsage(kUsage);
+  cli::FlagParser flags(kProgram, "rl_step");
   flags.AddString("--fixture", &fixture_path);
-  flags.AddAlias("--in", "--fixture");
-  flags.AddAlias("--input", "--fixture");
   flags.AddString("--out", &out_path);
-  flags.AddAlias("--output", "--out");
 
   const int parse_status = flags.Parse(argc, argv);
   if (parse_status != -1) return parse_status;
 
   if (fixture_path.empty() || out_path.empty()) {
     std::fprintf(stderr, "rl_step: --fixture and --out are required\n");
-    std::fputs(kUsage, stderr);
+    const std::string usage = cli::RenderUsage("rl_step");
+    std::fputs(usage.c_str(), stderr);
     return 2;
   }
 

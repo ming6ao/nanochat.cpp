@@ -19,7 +19,8 @@ this backend trades speed for clarity on purpose.
   composition experiment. Run with `tools/nanochat test
   //backends/cpu:kernels_test`.
 - `caps_test.cc` — the gate on the declaration: `format` and vocabulary, every
-  feature name resolved through `caps_names.h`, and no fused-override bit.
+  feature name resolved through `caps_names.h`, no `stateful` array, and no
+  fused-override claim.
 
 The library target is `//backends/cpu:cpu`.
 
@@ -31,16 +32,13 @@ against. JSON holds no comments, so the reasoning lives here.
 **The format is shared.** The file carries `"format": "nanochat.caps/1"`, the
 capability vocabulary number (`docs/versions.md`), and a `devices` array with one
 entry, so the same derivation in `src/device_profile.cc` reads every backend's
-file. The entry's field names mirror `include/nanochat/device_profile.h` one for
-one; the performance fields are zero because a host device has no launch cost, no
-HBM rate and no tensor cores, and `is_device` is false for the same reason.
+file. The entry has the device facts and rates that `include/nanochat/device_profile.h`
+reads. Precision support comes from `features[]`. The rates are zero because the
+host has no launch cost, HBM rate, or tensor cores, and `is_device` is false.
 
-**What the entry declares.** The six device utilities (`Alloc`, `Free`, `Memcpy`,
-`Memset`, `Synchronize`, `GetCaps`), the arithmetic primitives with both
-reductions (`row_reduce`, `span_reduce`) and both attention variants at one tile
-size, the twelve pointwise op codes, the four combine ops, the two stateful entries
-(`adamw`, `muon`), and the capability bits in the spelling of
-`docs/capability_bits.md` — nine of the fifteen:
+**What the entry declares.** Its `devices[]` row holds device facts, pointwise
+codes, combine ops, attention variants, and `features[]`. The feature list holds
+nine of the fifteen capability names in `docs/capability_bits.md`:
 
 ```text
 gqa  rope  sliding_window  value_gate
@@ -49,6 +47,11 @@ primitive_tier_complete
 stateful_adamw  stateful_muon
 ```
 
+The backend build supplies `primitive_tier_complete`, `stateful_adamw`, and
+`stateful_muon`. The contract check compares those claims with the binary. It
+rejects the duplicate `stateful` array because the feature names already state
+the same two updates.
+
 **It declares no fused-override bit, and that is the point.** The four
 `override_*` bits are absent, so on this backend the planner resolves every
 composition to the composition path: `RmsNorm`, `QkPrep`, `Classifier`, and
@@ -56,14 +59,15 @@ composition to the composition path: `RmsNorm`, `QkPrep`, `Classifier`, and
 replacement. That is section 7.4's consequence expressed as data rather than as
 prose, and `caps_test.cc` fails if an `override_*` name appears in the file.
 
-**The fp8 pair is absent, and it is not an omission.** This backend emulates fp8
-(`QuantizeFp8`, `GemmScaledFp8` with the shared rounding header) because that
-emulation is the oracle a GPU's fp8 bits are measured against, not because the
-host has an fp8 path: `supports_fp8` is false, and a bit says what the device can
-run. Declaring `fp8_storage` here would claim a mechanism this device is never
-asked to execute. The two fp8 entry points are still listed under `primitives`,
-because they resolve and pass their gate; the `features` list, not the entry-point
-list, is the promise the planner reads.
+**The fp8 pair is absent, and it is not an omission.** The CPU backend emulates
+fp8 with `QuantizeFp8` and `GemmScaledFp8`, using the shared rounding header.
+GPU fp8 tests compare their bytes with this emulator. The CPU profile has no
+scaled fp8 path, and `features[]` omits both fp8 bits. A declaration of
+`fp8_storage` would claim a mechanism this device cannot run. The two fp8 entry
+points stay in the seam's primitive tier because they resolve and pass their
+gates; see [the seam inventory](../../docs/kernels.md).
+`features[]` records device claims and expected build offers. The build check
+compares them with the binary mask.
 
 **The strings are the spec's; the mapping to the frozen header is explicit.**
 `docs/capability_bits.md` section 2 makes the vocabulary name the JSON string and

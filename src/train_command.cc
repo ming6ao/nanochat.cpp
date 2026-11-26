@@ -24,56 +24,11 @@ namespace {
 // log pattern already match that word (`tools/dump_fixtures.py`).
 constexpr char kProgram[] = "train_main";
 
-constexpr char kUsage[] =
-    "usage: nanochat_cli train [options]   (alias: train_main [options])\n"
-    "  --preset NAME          config preset (track3)\n"
-    "  --train-parquet GLOB   training parquet (repeatable, csv)\n"
-    "  --val-parquet GLOB     validation parquet (repeatable, csv)\n"
-    "  --tokenizer PATH       NCTOKEN1 artifact (document mode)\n"
-    "  --text-column NAME     parquet text column (default text)\n"
-    "  --tokenizer-threads N  encode workers (default 4)\n"
-    "  --buffer-docs N        encoded documents in memory (default 1000)\n"
-    "  --batch N              batch size\n"
-    "  --grad-accum N         micro-batches per optimizer step\n"
-    "  --num-iterations N     optimizer steps\n"
-    "  --log-every N          log cadence\n"
-    "  --eval-every N         evaluation cadence (0 disables)\n"
-    "  --save-every N         checkpoint cadence (0 disables)\n"
-    "  --eval-steps N         validation batches per evaluation\n"
-    "  --seed N               weight init and data seed\n"
-    "  --checkpoint PATH      write the final checkpoint here\n"
-    "  --resume PATH          resume weights from here\n"
-    "  --log PATH             also write the run log here\n"
-    "  --device NAME          device name for MFU\n"
-    "  --hw-check MODE        startup gate: auto (default), on, or off\n"
-    "  --rank N               data parallel rank (default 0)\n"
-    "  --world-size N         data parallel group size (default 1)\n"
-    "  --master HOST          rank 0 host for the gradient sync\n"
-    "  --port N               rank 0 port for the gradient sync\n"
-    "  [optimizer flags: --embedding-lr --unembedding-lr --matrix-lr\n"
-    "   --scalar-lr --weight-decay --weight-decay-base --clip\n"
-    "   --adam-eps --muon-ns-steps --muon-beta2]\n"
-    "  [schedule flags: --warmup-steps --warmdown-ratio --final-lr-frac\n"
-    "   --muon-momentum-warmup-steps --muon-momentum-start\n"
-    "   --muon-momentum-peak --muon-momentum-final]\n"
-    "  [model flags: --layers --heads --kv-heads --hidden --seq\n"
-    "   --vocab --padded-vocab --window-pattern --rope-base\n"
-    "   --value-embedding <0|1>]\n";
-
 }  // namespace
 
 int RunTrain(int argc, char** argv) {
   TrainConfig config;
-  // The launcher's environment contract. A flag overrides the variable, because
-  // the parser runs after this. The names follow `torchrun`, so the command
-  // also runs under `torchrun`, `mpirun`, or a shell loop.
-  config.rank = cli::EnvInt("NANOCHAT_RANK", config.rank);
-  config.world_size = cli::EnvInt("NANOCHAT_WORLD_SIZE", config.world_size);
-  config.master = cli::EnvString("NANOCHAT_MASTER_ADDR", config.master);
-  config.port = cli::EnvInt("NANOCHAT_MASTER_PORT", config.port);
-
-  cli::FlagParser flags(kProgram);
-  flags.SetUsage(kUsage);
+  cli::FlagParser flags(kProgram, "train");
   // A preset rewrites the model, the optimizer, and the schedule, so it runs at
   // its position on the command line: a later flag still overrides it.
   flags.AddValue("--preset", [&config](std::string_view value) {
@@ -113,9 +68,10 @@ int RunTrain(int argc, char** argv) {
   flags.AddString("--resume", &config.resume_path);
   flags.AddString("--log", &config.log_path);
   flags.AddString("--device", &config.device_name);
-  flags.AddValue("--hw-check", [&config](std::string_view value) {
+  auto parse_hw_check = [&config](std::string_view value) {
     return ParseHwCheck(value, &config.hw_check);
-  });
+  };
+  flags.AddValue("--hw-check", parse_hw_check, parse_hw_check);
   flags.AddInt("--rank", &config.rank);
   flags.AddInt("--world-size", &config.world_size);
   flags.AddString("--master", &config.master);
@@ -125,7 +81,10 @@ int RunTrain(int argc, char** argv) {
   flags.AddFloat("--matrix-lr", &config.optimizer.matrix_lr);
   flags.AddFloat("--scalar-lr", &config.optimizer.scalar_lr);
   flags.AddFloat("--weight-decay", &config.optimizer.weight_decay);
-  flags.AddInt("--muon-ns-steps", &config.optimizer.muon_ns_steps);
+  auto parse_muon_ns_steps = [&config](std::string_view value) {
+    return cli::ParseInt(value, &config.optimizer.muon_ns_steps);
+  };
+  flags.AddValue("--muon-ns-steps", parse_muon_ns_steps, parse_muon_ns_steps);
   flags.AddFloat("--muon-beta2", &config.optimizer.muon_beta2);
   flags.AddFloat("--adam-eps", &config.optimizer.adam_eps);
   flags.AddFloat("--clip", &config.optimizer.clip);
@@ -144,6 +103,20 @@ int RunTrain(int argc, char** argv) {
 
   const int parse_status = flags.Parse(argc, argv);
   if (parse_status != -1) return parse_status;
+
+  // An explicit flag takes precedence over the launcher environment.
+  if (!flags.Saw("--rank")) {
+    config.rank = cli::EnvInt("NANOCHAT_RANK", config.rank);
+  }
+  if (!flags.Saw("--world-size")) {
+    config.world_size = cli::EnvInt("NANOCHAT_WORLD_SIZE", config.world_size);
+  }
+  if (!flags.Saw("--master")) {
+    config.master = cli::EnvString("NANOCHAT_MASTER_ADDR", config.master);
+  }
+  if (!flags.Saw("--port")) {
+    config.port = cli::EnvInt("NANOCHAT_MASTER_PORT", config.port);
+  }
 
   if (config.train_parquet.empty()) {
     std::fprintf(stderr, "train_main: --train-parquet is required\n");

@@ -444,14 +444,13 @@ HardwareGateResult RunHardwareCorrectnessGate() {
   g_cases = 0;
 
   CheckConversion();
-  // The scaled fp8 GEMM needs the Ada tensor-core path, which
-  // `Caps::supports_fp8` declares. Do not ask a device for arithmetic it does
-  // not have. The CPU reference runs every case, because it has no tensor cores
-  // to disagree with.
+  // The scaled fp8 GEMM needs the `fp8_gemm` capability. Do not ask a device
+  // for arithmetic it does not have. The CPU reference runs every case, because
+  // it has no tensor cores to disagree with.
   const Caps caps = kernels::GetCaps();
   int skipped = 0;
   std::string skipped_reason;
-  if (!caps.is_device || caps.supports_fp8) {
+  if (!caps.is_device || caps.HasFeature(kFeatureFp8Gemm)) {
     CheckScaledGemmCases();
   } else {
     skipped = kScaledGemmCases;

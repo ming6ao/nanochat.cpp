@@ -13,9 +13,9 @@ The tier of an entry says who supplies the work.
 
 | Tier | Content | Supplied by |
 |---|---|---|
-| Primitive | the sixteen entries named below | the backend |
+| Primitive | the twenty entries named below | the backend |
 | Stateful | `AdamWUpdate`, `MuonUpdate` | the backend, for training, declared by a bit |
-| Composition | `RmsNorm`, `QkPrep`, `Classifier`, the value gate, `GradNorm`, `ScalarDot` | `src/ops.cc`, once, for every backend |
+| Composition | `RmsNorm`, `QkPrep`, `Classifier`, the value gate, `GradNorm`, `ScalarDot`, `SumFp32` | `src/ops.cc`, once, for every backend |
 | Fused override | a single-kernel replacement for one composition | a backend, optional, behind a capability bit |
 
 The tiers are separate because the owners differ. The composition tier is
@@ -30,9 +30,11 @@ iterations.
 ### The primitive tier
 
 Six utilities: `Alloc`, `Free`, `Memcpy`, `Memset`, `Synchronize`, and
-`GetCaps`. Ten arithmetic entries: `Gemm` and `GemmWgrad`; `RowReduce` and
-`SpanReduce`; `PointwiseForward` and `PointwiseBackward`; `EmbeddingForward`
-and `EmbeddingBackward`; `AttentionForward` and `AttentionBackward`.
+`GetCaps`. Twelve required arithmetic entries: `Gemm` and `GemmWgrad`;
+`RowReduce` and `SpanReduce`; `PointwiseForward` and `PointwiseBackward`;
+`EmbeddingForward` and `EmbeddingBackward`; `AttentionForward` and
+`AttentionBackward`; `SmearForward` and `SmearBackward`. Two optional fp8
+entries add `QuantizeFp8` and `GemmScaledFp8`.
 
 The tier boundary is what a backend supplies, not what it computes by hand. A
 primitive that delegates to a library is still a primitive: `Gemm` calls
@@ -52,8 +54,9 @@ different units.
 
 ### The published partition
 
-Every entry of the seam, with its tier. This table is the copy a backend owner
-implements.
+Every entry of the seam, with its tier. The seam has 33 symbols, and this table
+classifies all 33. `caps.json` carries no utility or primitive inventory because
+the linker requires the complete seam. This table is the readable tier view.
 
 | Entry point | Tier | Note |
 |---|---|---|
@@ -66,6 +69,7 @@ implements.
 | `PointwiseForward`, `PointwiseBackward` | primitive | one closed op-code table, grown additively |
 | `EmbeddingForward` | primitive | the gather |
 | `EmbeddingBackward` | primitive | the scatter-add |
+| `SmearForward`, `SmearBackward` | primitive | the bigram residual and its backward |
 | `QuantizeFp8`, `GemmScaledFp8` | primitive | optional, behind the `fp8_storage` and `fp8_gemm` bits |
 | `AdamWUpdate`, `MuonUpdate` | stateful | required for training |
 | `RmsNormForward`, `RmsNormBackward` | composition, plus fused override | sum of squares through a row reduction, then pointwise |
@@ -74,6 +78,7 @@ implements.
 | `ValueGateForward`, `ValueGateBackward` | composition, plus fused override | a small gate network over pointwise |
 | `GradNorm` | composition | `SpanReduce` across several spans |
 | `ScalarDot` | composition | `SpanReduce` with a second operand |
+| `SumFp32` | composition | the fp32 loss sum with no second operand |
 
 The `RowReduce` descriptor is unproven. The CPU backend wrote `RmsNorm` forward
 and backward as compositions over `RowReduce` and `Pointwise` alone. It compared
@@ -143,12 +148,11 @@ backward's trace at the `T1 GPU correctness` shapes, within tolerance.
 
 ### The seam version
 
-The seam version lives in the `include/nanochat/kernels.h` header comment
-rather than in one symbol, because a backend implements the header as one
-contract. It rises once per change set, under the evolution rules of
-[model-bringup.md](model-bringup.md#evolution-rules), and a bring-up pins the
-number it implements. An addition is free, a removal needs one deprecation
-release, and a meaning change needs a new name.
+The seam version lives in the `include/nanochat/kernels.h` header comment. It
+rises once per change set under the evolution rules of
+[model-bringup.md](model-bringup.md#evolution-rules). An addition is free, a
+removal needs one deprecation release, and a meaning change needs a new name.
+The contract model below states what the one version covers.
 
 ### A parameter check in a debug build
 
@@ -163,16 +167,16 @@ keeps the asynchrony of a release build. A `ScalarArg` that the caller keeps on
 device passes unchecked, because reading it would add the host round trip the
 check exists to avoid.
 
-### The contract model (open)
+### The contract model
 
-The header carries one contract and one version, because a backend implements
-the header as one job. A proposal splits it into one header per family, each
-with its own version, so a backend declares the families it implements and the
-build links a composition fallback for the rest.
+The seam stays one contract with one version. One backend build implements the
+complete `include/nanochat/kernels.h` header. It does not pin a version per
+family. A missing seam symbol fails at link time.
 
-That is a different contract model, so it needs the architect before any header
-changes. The benefit is a bring-up that starts with one family rather than the
-whole seam, which makes the bring-up cost a per-family number
+The header preamble records the seam version. Each in-tree `caps.json` file pins
+the version its backend implements. `tools/contract_vocabulary.py --check`
+compares those pins with `kKernelSeamVersion`. A backend cannot ship a partial
+seam with a composition fallback. Its bring-up cost covers the whole seam
 ([the primitive tier](#the-primitive-tier)).
 
 ## The GEMM: the warpgroup body and cuBLAS
@@ -1066,8 +1070,16 @@ that gap, not a threshold change.
 above the seam (`include/nanochat/pointwise_class.h`), and `src/ops.cc`
 applies it at every pointwise call the graph issues: a pass under the floor
 ends the process with `fatal: unsupported pointwise pass`, the code, both
-numbers, and the count that would clear it. It is applied on a device only,
-because the reference backend declares no rate and states no budget.
+numbers, and the count that would clear it. It is applied on a real device
+only, because the reference backend declares no rate and states no budget.
+
+**A simulated answer states no verdict.** Under `--config=sim` the reference
+engine reports a declared device's launch cost and bandwidth while every loop
+still runs on the host, so the card's cost is not this process's cost. The
+capability fields of that answer drive the plan and its performance fields
+drive the roofline report. Neither one judges a pass, so the build compiles
+the floor out and a fixture shape below one launch still runs its emulation
+leg.
 
 The rule cannot live in the kernel seam, and the reason is the family's own
 gate: `//backends/cuda/kernels:pointwise_gpu_test` calls the kernel with a few

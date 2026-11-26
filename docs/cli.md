@@ -50,20 +50,22 @@ outside `tools/nanochat`. The profiles, and the numbers in them, are in
 label, path, or log pattern keeps working. The alias passes its argument list
 through unchanged, which is why every handler has the shape of a `main`.
 
-## One flag table (open)
+## One flag table
 
-One parser serves every subcommand. The flags themselves are still bound one
-call at a time, and each command carries its own usage literal in
-`src/<name>_command.cc`.
+`src/cli.h` holds one `FlagSpec` row per flag name. Each row states its type,
+default, help line, and accepted commands. The table has a row for each alias.
 
-The target is one declaration per flag, with a type, a default, a help line, and
-the commands that accept it. The usage text would then come from that table, and
-one strictness rule would cover every command.
+A row uses one default when its commands agree. If a flag has different
+existing defaults, the row holds one value per command. Keep each difference in
+that row. The generated usage shows the default for its command.
 
-The guard comes first. One test must pin each command's help text and a sample
-parse of every flag it accepts, so a changed default fails the test instead of
-passing review. `//src:cli_test` pins the parser rules, and it does not pin a
-help text.
+The parser builds its entries and usage text from the same table. Each command
+binds its storage or custom value handler. It does not keep a separate usage
+literal.
+
+`//src:cli_test` pins the generated usage and each command's parser defaults. It
+also parses every flag the command accepts. A changed default, accepted flag, or
+help line fails this test.
 
 ## The subcommands
 

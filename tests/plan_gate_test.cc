@@ -80,9 +80,6 @@ nanochat::Caps FabricatedDevice(std::uint64_t mask,
   caps.is_device = false;
   caps.has_cublas = false;
   caps.has_tensor_cores = false;
-  caps.supports_fp32 = true;
-  caps.supports_bf16 = (mask & nanochat::kFeatureBf16) != 0;
-  caps.supports_fp8 = (mask & nanochat::kFeatureFp8Gemm) != 0;
   caps.device_name = device_name;
   caps.feature_mask = mask;
   return caps;

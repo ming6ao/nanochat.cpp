@@ -32,31 +32,6 @@
 namespace nanochat {
 namespace {
 
-constexpr char kUsage[] =
-    "usage: nanochat_cli roofline [options]   (alias: roofline [options])\n"
-    "  --device NAME          device profile (default h100)\n"
-    "  --list-devices         print the declared device names and exit\n"
-    "  --precision P          fp32|bf16|fp8, or auto (default auto)\n"
-    "  --batch N              micro-batch per device (default 16)\n"
-    "  --grad-accum N         micro-batches per step (default 1)\n"
-    "  --devices N            data-parallel world size (default 1)\n"
-    "  --tokens N             total run tokens; 0 for one step\n"
-    "                         (default 5.84e9, the reference budget)\n"
-    "  --link-gbps N          per-rank link bandwidth (default 0)\n"
-    "  --latency-us N         link latency in microseconds (default 5)\n"
-    "  --overlap F            fraction of the sync hidden (default 0)\n"
-    "  --reference-copies     model the reference per-step weight copies\n"
-    "  --muon-ns-steps N      Muon iteration count; 0 keeps it memory bound\n"
-    "                         (default 5, the shipped stage)\n"
-    "  --json                 write nanochat.roofline.v3 JSON\n"
-    "  --help                 this message\n"
-    "  [model flags: --layers --heads --kv-heads --hidden --seq\n"
-    "   --vocab --padded-vocab --window-pattern --rope-base\n"
-    "   --value-embedding <0|1>]\n"
-    "  [model default: the reference throughput shape, 20 layers of 1280\n"
-    "   wide at 1024 tokens (--layers 20 --heads 10 --kv-heads 5\n"
-    "   --hidden 1280 --seq 1024 --vocab 32768 --window-pattern SSL)]\n";
-
 // Parses a whole token. `std::from_chars` needs no NUL terminator and ignores
 // the locale, which `std::strtod` does not.
 bool ParseDouble(std::string_view text, double* out) {
@@ -93,14 +68,14 @@ int RunRoofline(int argc, char** argv) {
   // states and the shape a test pins cannot drift.
   nanochat::Config config = nanochat::ReferenceThroughputConfig();
   nanochat::ModelPlan plan = nanochat::ReferenceThroughputPlan();
-  std::string device = plan.device_name;
-  std::string precision_name = "auto";
+  std::string device;
+  std::string precision_name;
+  double overlap = 0.0;
   bool json = false;
 
   // `--list-devices` prints the table and stops, so it is read after the parse.
   bool list_devices = false;
-  cli::FlagParser flags(kProgram);
-  flags.SetUsage(kUsage);
+  cli::FlagParser flags(kProgram, "roofline");
   flags.AddSwitch("--list-devices", &list_devices);
   flags.AddSwitch("--json", &json);
   flags.AddSwitchOff("--reference-copies", &plan.transposed_weights);
@@ -108,35 +83,39 @@ int RunRoofline(int argc, char** argv) {
   flags.AddString("--precision", &precision_name);
   flags.AddInt("--batch", &plan.batch);
   flags.AddInt("--grad-accum", &plan.grad_accum);
-  flags.AddValue("--muon-ns-steps", [&plan](std::string_view value) {
+  auto parse_muon_ns_steps = [&plan](std::string_view value) {
     return cli::ParseInt(value, &plan.muon_ns_steps) && plan.muon_ns_steps >= 0;
-  });
+  };
+  flags.AddValue("--muon-ns-steps", parse_muon_ns_steps, parse_muon_ns_steps);
   flags.AddInt("--devices", &plan.world_size);
-  flags.AddValue("--tokens", [&plan](std::string_view value) {
+  auto parse_tokens = [&plan](std::string_view value) {
     double tokens = 0.0;
     if (!ParseDouble(value, &tokens) || tokens < 0.0) return false;
     plan.total_tokens = static_cast<std::int64_t>(tokens);
     return true;
-  });
-  flags.AddValue("--link-gbps", [&plan](std::string_view value) {
+  };
+  flags.AddValue("--tokens", parse_tokens, parse_tokens);
+  auto parse_link_gbps = [&plan](std::string_view value) {
     double gbps = 0.0;
     if (!ParseDouble(value, &gbps) || gbps < 0.0) return false;
     plan.link_bandwidth_bytes_per_second = gbps * 1e9;
     return true;
-  });
-  flags.AddValue("--latency-us", [&plan](std::string_view value) {
+  };
+  flags.AddValue("--link-gbps", parse_link_gbps, parse_link_gbps);
+  auto parse_latency_us = [&plan](std::string_view value) {
     double micros = 0.0;
     if (!ParseDouble(value, &micros) || micros < 0.0) return false;
     plan.link_latency_seconds = micros * 1e-6;
     return true;
-  });
-  flags.AddValue("--overlap", [&plan](std::string_view value) {
-    return ParseDouble(value, &plan.sync_overlap);
-  });
+  };
+  flags.AddValue("--latency-us", parse_latency_us, parse_latency_us);
+  flags.AddDouble("--overlap", &overlap);
   flags.AddModelFlags(&config);
 
   const int parse_status = flags.Parse(argc, argv);
   if (parse_status != -1) return parse_status;
+
+  plan.sync_overlap = overlap;
 
   if (list_devices) {
     std::printf("%s\n", DeviceNameList().c_str());

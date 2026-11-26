@@ -29,27 +29,6 @@ namespace {
 
 constexpr char kProgram[] = "generate_main";
 
-constexpr char kUsage[] =
-    "usage: nanochat_cli generate [options]   (alias: generate_main"
-    " [options])\n"
-    "  --model PATH           checkpoint to load\n"
-    "  --tokenizer PATH       NCTOKEN1 artifact (for text prompts)\n"
-    "  --prompt TEXT          text prompt (needs --tokenizer)\n"
-    "  --text-file PATH       read the text prompt from a file\n"
-    "  --tokens a,b,c         prompt token ids\n"
-    "  --prompt-file PATH     read prompt token ids from a file\n"
-    "  --max-tokens N         number of tokens to generate\n"
-    "  --num-samples N        number of rows to sample (default 1)\n"
-    "  --temperature F        sampling temperature (0 = greedy)\n"
-    "  --top-k N              top-k filter (0 disables)\n"
-    "  --stop-id N            terminal token id (-1 disables)\n"
-    "  --bos-id N             prepended prompt token (-1 disables)\n"
-    "  --seed N               weight init and sampling seed\n"
-    "  --out PATH             write tokens and mask per sample\n"
-    "  [model flags: --layers --heads --kv-heads --hidden --seq\n"
-    "   --vocab --padded-vocab --window-pattern --rope-base\n"
-    "   --value-embedding <0|1>]\n";
-
 std::vector<int> ParseTokenIds(std::string_view text) {
   std::vector<int> ids;
   std::string current;
@@ -92,18 +71,17 @@ int RunGenerate(int argc, char** argv) {
   std::string prompt_file;
   std::string text_file;
   bool has_text_prompt = false;
-  int max_tokens = 16;
-  int num_samples = 1;
-  int stop_id = -1;
+  int max_tokens = 0;
+  int num_samples = 0;
+  int stop_id = 0;
   bool has_stop_id = false;
-  int bos_id = -1;
+  int bos_id = 0;
   int top_k = 0;
-  float temperature = 1.0f;
-  std::uint64_t seed = 42;
+  float temperature = 0.0f;
+  std::uint64_t seed = 0;
   std::string out_path;
 
-  cli::FlagParser flags(kProgram);
-  flags.SetUsage(kUsage);
+  cli::FlagParser flags(kProgram, "generate");
   flags.AddString("--model", &model_path);
   flags.AddString("--tokenizer", &tokenizer_path);
   // `--prompt` marks the text as text, so the tokenizer encodes it. `--tokens`
@@ -115,15 +93,15 @@ int RunGenerate(int argc, char** argv) {
                    return true;
                  });
   flags.AddString("--text-file", &text_file);
-  flags.AddString("--tokens", &prompt_text);
+  auto parse_token_prompt = [&prompt_text](std::string_view value) {
+    prompt_text = value;
+    return true;
+  };
+  flags.AddValue("--tokens", parse_token_prompt, parse_token_prompt);
   flags.AddString("--prompt-file", &prompt_file);
   flags.AddInt("--max-tokens", &max_tokens);
   flags.AddInt("--num-samples", &num_samples);
-  flags.AddValue("--stop-id", [&stop_id, &has_stop_id](std::string_view value) {
-    if (!cli::ParseInt(value, &stop_id)) return false;
-    has_stop_id = true;
-    return true;
-  });
+  flags.AddInt("--stop-id", &stop_id);
   flags.AddInt("--bos-id", &bos_id);
   flags.AddInt("--top-k", &top_k);
   flags.AddFloat("--temperature", &temperature);
@@ -133,6 +111,7 @@ int RunGenerate(int argc, char** argv) {
 
   const int parse_status = flags.Parse(argc, argv);
   if (parse_status != -1) return parse_status;
+  has_stop_id = flags.Saw("--stop-id");
 
   std::unique_ptr<Tokenizer> tokenizer;
   if (!tokenizer_path.empty()) {

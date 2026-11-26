@@ -89,12 +89,18 @@ computed by the CPU reference loops. `//tests:sim_numerics_test` asserts that
 the caps change and the numerics do not, so a profile can never silently move
 a result.
 
+A rate rule states no verdict for that answer. The profile's launch cost and
+bandwidth describe a card the host is not, so `--config=sim` compiles the
+pointwise floor out
+([kernels.md](kernels.md#vectorized-row-kernels)). Capability answers still
+drive the plan, and a fixture pinned below one launch keeps its emulation leg.
+
 The emulation tier runs the CPU backend once, and every suite compares against
 the committed fp32 fixtures. The numeric trace covers fp32 only
 (`docs/testing.md` [The numerics integration
 test](#the-numerics-integration-test), [reference
 configuration](#reference-configuration)). The simulated device reports the
-bf16 capability of its profile through `Caps::supports_bf16`
+bf16 capability of its profile through `Caps::Supports(DType::kBf16)`
 ([precision.md](precision.md) [The bf16 compute
 path](precision.md#the-bf16-compute-path)).
 
@@ -521,12 +527,10 @@ deliverable and the gate.
 
 #### The profile and the capability fields
 
-The `peak_fp8_flops` field already exists at
-`include/nanochat/device_profile.h`. Add the rest:
-
-- `supports_fp8` to `DeviceProfile`.
-- `supports_fp8` to `Caps`, and an fp8 branch in `Caps::Supports`
-  (`include/nanochat/tensor.h`).
+`DeviceProfile` carries `supports_fp8` beside the fp8 peak rate. In
+`include/nanochat/tensor.h`, `Caps::Supports(DType)` reads `feature_mask` and
+uses `fp8_storage` for fp8 dtype tags. The scaled GEMM gate reads
+`fp8_gemm` separately.
 
 Extend `//tests:device_profile_test` with the assertions in
 [emulation-engine.md](emulation-engine.md#the-scaled-gemm).

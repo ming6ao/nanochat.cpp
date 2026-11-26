@@ -191,7 +191,7 @@ int DriveTheRealBackend(const std::string& profile_name) {
   // The scaled fp8 path. The mock records and validates the cublasLt call
   // shape; it does not compute. Only an fp8 profile accepts the call, so the
   // block is guarded by the capability.
-  if (caps.supports_fp8) {
+  if (caps.HasFeature(nanochat::kFeatureFp8Gemm)) {
     constexpr int kFp8 = 16;
     const std::size_t fp8_count = static_cast<std::size_t>(kFp8) * kFp8;
     std::uint8_t* qx =

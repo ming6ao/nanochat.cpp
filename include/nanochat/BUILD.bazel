@@ -8,12 +8,11 @@ load("@rules_cc//cc:defs.bzl", "cc_library")
 package(default_visibility = ["//visibility:public"])
 
 # The two headers a check reads as text rather than compiles:
-# `tools/contract_vocabulary.py --check` compares the capability rows of
-# `src/capability_names.h` and the `features[]` of every `caps.json` against the
-# `kFeature*` constants of `tensor.h`, and compares every `caps.json`
-# `primitives[]` entry against the seam symbols of `kernels.h`. A Bazel test
-# sees only its runfiles, so the file needs a label to travel as `data`. The
-# library below globs the same headers, so the export adds a label and no copy.
+# `tools/contract_vocabulary.py --check` compares `caps.json` feature names with
+# the `kFeature*` constants of `tensor.h`, checks build offers against the seam
+# and registrations, and checks that the tier table covers every kernel symbol.
+# A Bazel test sees only its runfiles, so the file needs a label to travel as
+# `data`. The library below globs the same headers, so the export adds a label.
 exports_files([
     "kernels.h",
     "tensor.h",

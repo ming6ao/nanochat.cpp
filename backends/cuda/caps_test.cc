@@ -193,9 +193,9 @@ int main(int argc, char** argv) {
 
   // --- the declaration's own shape -----------------------------------------
   // //
-  if (text.find("\"capability_vocabulary\": 1") == std::string::npos) {
+  if (text.find("\"capability_vocabulary\": 2") == std::string::npos) {
     Fail(
-        "caps.json does not declare capability vocabulary 1 "
+        "caps.json does not declare capability vocabulary 2 "
         "(docs/versions.md section 2: a backend declares the vocabulary it "
         "speaks)");
   }
@@ -232,31 +232,22 @@ int main(int argc, char** argv) {
               caps.compute_major, caps.compute_minor,
               BitNames(caps.feature_mask).c_str());
 
-  // The three booleans and `Supports(DType)` are one answer spelled twice
-  // (`docs/capability_bits.md` section 1); they may not disagree with the mask.
-  auto expect_bool = [&](bool value, const char* what, std::uint64_t bit) {
+  // Dtype support reads its precision bit from the mask. fp8 dtype tags read
+  // storage support; the scaled GEMM gate remains a separate bit.
+  auto expect_dtype = [&](nanochat::DType dtype, std::uint64_t bit,
+                          const char* what) {
     const bool from_mask = (caps.feature_mask & bit) != 0;
-    if (value != from_mask) {
-      Fail(std::string("Caps::") + what + " is " + (value ? "true" : "false") +
-           " but the bit " + (from_mask ? "is" : "is not") +
-           " set in feature_mask");
+    if (caps.Supports(dtype) != from_mask) {
+      Fail(std::string("Caps::Supports(") + what + ") disagrees with " +
+           "feature_mask");
     }
   };
-  expect_bool(caps.supports_fp32, "supports_fp32", nanochat::kFeatureFp32);
-  expect_bool(caps.supports_bf16, "supports_bf16", nanochat::kFeatureBf16);
-  // `supports_fp8` is the tensor-core pair, so it asks for both fp8 bits.
-  expect_bool(caps.supports_fp8, "supports_fp8",
-              nanochat::kFeatureFp8Storage | nanochat::kFeatureFp8Gemm);
-  if (caps.Supports(nanochat::DType::kBf16) != caps.supports_bf16) {
-    Fail("Supports(kBf16) disagrees with supports_bf16");
-  }
-  if (caps.Supports(nanochat::DType::kFp8E4M3) != caps.supports_fp8 ||
-      caps.Supports(nanochat::DType::kFp8E5M2) != caps.supports_fp8) {
-    Fail("Supports(kFp8E4M3/kFp8E5M2) disagrees with supports_fp8");
-  }
-  if (caps.Supports(nanochat::DType::kFp8E4M3) && !caps.supports_fp8) {
-    Fail("an fp8 dtype is supported while supports_fp8 is false");
-  }
+  expect_dtype(nanochat::DType::kFp32, nanochat::kFeatureFp32, "kFp32");
+  expect_dtype(nanochat::DType::kBf16, nanochat::kFeatureBf16, "kBf16");
+  expect_dtype(nanochat::DType::kFp8E4M3, nanochat::kFeatureFp8Storage,
+               "kFp8E4M3");
+  expect_dtype(nanochat::DType::kFp8E5M2, nanochat::kFeatureFp8Storage,
+               "kFp8E5M2");
 
   // --- the mask's precision bits are the silicon's -------------------------
   // // A declaration may not grant a precision bit the GPU lacks
@@ -311,8 +302,8 @@ int main(int argc, char** argv) {
     if (undeclared != 0) {
       Fail("GetCaps() reports bit(s) caps.json does not declare for \"" +
            join_key + "\": " + BitNames(undeclared) +
-           ". The mask comes from the caps.json-derived profile entry plus the "
-           "silicon's precision bits, so a bit outside the file means a second "
+           ". The mask combines device claims, build-owned features, and the "
+           "silicon's precision bits, so an undeclared bit means a second "
            "capability list grew somewhere.");
     }
     // Direction 2, checked when the derivation has run: the bits the file
@@ -325,10 +316,9 @@ int main(int argc, char** argv) {
         nanochat::cuda_backend::DeclaredFeatureMask(caps.device_name);
     if ((from_profile & ~precision_bits) == 0) {
       std::printf(
-          "  NOTE: the derived profile entry for \"%s\" carries no capability "
+          "  NOTE: the derived profile entry for \"%s\" carries no device "
           "mask, so the caps.json derivation (src/device_profile.cc) has not "
-          "run yet; the tier, stateful and override bits cannot be sourced "
-          "from it and direction 2 is reported instead of asserted: %s\n",
+          "run yet; direction 2 is reported instead of asserted: %s\n",
           join_key.c_str(), BitNames(missing).c_str());
     } else if (missing != 0) {
       Fail("caps.json declares for \"" + join_key + "\" the bit(s) " +

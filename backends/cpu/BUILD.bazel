@@ -6,13 +6,12 @@ load("//:nanochat.bzl", "nanochat_copts", "precision_defines")
 
 package(default_visibility = ["//visibility:public"])
 
-# The reference declaration of this device: the six utilities, the arithmetic
-# primitives (both reductions included), the two stateful entries, both
-# attention variants at one tile size, and the capability bits it offers
-# (docs/capability_bits.md). Exported as a file so the device-profile derivation
-# (`src/device_profile.cc`) and `//backends/cpu:caps_test` read the same bytes
-# rather than a second hand-written copy. It declares no fused-override bit, so
-# the planner resolves every composition to the composition path here.
+# The CPU declaration's device facts and feature claims
+# (`docs/capability_bits.md`). The linked seam supplies its utilities, primitive
+# symbols, and stateful updates, so `caps.json` does not repeat those inventories.
+# Exported as a file so the device-profile derivation (`src/device_profile.cc`)
+# and `//backends/cpu:caps_test` read the same bytes. It declares no override bit,
+# so the planner resolves every composition to the composition path here.
 filegroup(
     name = "caps_json",
     srcs = ["caps.json"],

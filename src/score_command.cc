@@ -64,16 +64,6 @@ bool ReadRecordInt32(const Record* record, std::int64_t expected,
   return true;
 }
 
-constexpr char kUsage[] =
-    "usage: nanochat_cli score [options]   (alias: score_main [options])\n"
-    "  --fixture PATH         input eval fixture with input cases\n"
-    "  --out PATH             output eval fixture with result records\n"
-    "  --model PATH           checkpoint to load\n"
-    "  --seed N               weight init seed when no checkpoint\n"
-    "  [model flags: --layers --heads --kv-heads --hidden --seq\n"
-    "   --vocab --padded-vocab --window-pattern --rope-base\n"
-    "   --value-embedding <0|1>]\n";
-
 }  // namespace
 
 constexpr char kProgram[] = "score_main";
@@ -83,15 +73,11 @@ int RunScore(int argc, char** argv) {
   std::string fixture_path;
   std::string out_path;
   std::string model_path;
-  std::uint64_t seed = 42;
+  std::uint64_t seed = 0;
 
-  cli::FlagParser flags(kProgram);
-  flags.SetUsage(kUsage);
+  cli::FlagParser flags(kProgram, "score");
   flags.AddString("--fixture", &fixture_path);
-  flags.AddAlias("--in", "--fixture");
-  flags.AddAlias("--input", "--fixture");
   flags.AddString("--out", &out_path);
-  flags.AddAlias("--output", "--out");
   flags.AddString("--model", &model_path);
   flags.AddU64("--seed", &seed);
   flags.AddModelFlags(&model_config);
@@ -101,7 +87,8 @@ int RunScore(int argc, char** argv) {
 
   if (fixture_path.empty() || out_path.empty()) {
     std::fprintf(stderr, "score_main: --fixture and --out are required\n");
-    std::fputs(kUsage, stderr);
+    const std::string usage = cli::RenderUsage("score");
+    std::fputs(usage.c_str(), stderr);
     return 2;
   }
 

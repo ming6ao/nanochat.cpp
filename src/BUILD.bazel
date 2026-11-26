@@ -10,13 +10,15 @@ package(default_visibility = ["//visibility:public"])
 # `tools/contract_vocabulary.py --check` compares the capability rows of
 # `capability_names.h` against `docs/capability_bits.md` and
 # `include/nanochat/tensor.h`, and the block kinds of `docs/block_kinds.md`
-# against the spellings `model_spec.cc` accepts; `tools/doc_facts.py --check`
-# compares the subcommand table of against `commands.cc`. A Bazel test sees only
-# its runfiles, so the file needs a label to travel as `data`; the export adds a
-# label and no copy.
+# against the spellings `model_spec.cc` accepts. It also checks the generated
+# backend build-feature table in `device_profile.cc`. `tools/doc_facts.py
+# --check` compares the subcommand table against `commands.cc`. A Bazel test sees
+# only its runfiles, so each file needs a label to travel as `data`; the export
+# adds labels and no copies.
 exports_files([
     "capability_names.h",
     "commands.cc",
+    "device_profile.cc",
     "model_spec.cc",
 ])
 
@@ -345,6 +347,14 @@ cc_library(
     ],
     copts = nanochat_copts(),
     defines = precision_defines(),
+    # `--config=sim` compiles the reference engine's capability override into the
+    # CPU backend, so `ops.cc` answers as a declared device. The define is local
+    # to this library: `ops.cc` reads it to tell a simulated answer from a real
+    # device, and no dependent inherits it.
+    local_defines = select({
+        "//:sim": ["NANOCHAT_SIMULATOR"],
+        "//conditions:default": [],
+    }),
     # Backend selection is a build/link choice: the same workflow sources link
     # the reference CPU backend by default or the CUDA backend under
     # `--config=cuda`. The gradient-sync factory follows the same choice: the

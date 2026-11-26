@@ -52,10 +52,10 @@
 
 namespace nanochat {
 
-// The seam version this header declares. A backend pins the number it
-// implements, so an out-of-tree backend cannot bind an older contract by
-// accident. See the header comment for what each version covers.
-inline constexpr int kKernelSeamVersion = 3;
+// The seam version this header declares. One number covers the whole header;
+// backends do not pin versions per family. See the preamble for what each
+// version covers.
+inline constexpr int kKernelSeamVersion = 4;
 
 enum class CopyDir {
   kHostToDevice = 0,

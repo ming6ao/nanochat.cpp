@@ -392,6 +392,10 @@ accumulation.
 5. The fp8 leg has no GPU leg, so the CPU backend and the engine are its
    whole proof.
 6. The collective operand stays fp32.
+7. A rate rule states no verdict. The engine's answer carries a card's launch
+   cost and bandwidth while the loops run on the host, so the pointwise floor
+   is compiled out of a `--config=sim` build
+   ([kernels.md](kernels.md#vectorized-row-kernels)).
 
 ## Running it
 

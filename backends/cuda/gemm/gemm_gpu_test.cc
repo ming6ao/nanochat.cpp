@@ -240,7 +240,7 @@ int main() {
     std::fprintf(stderr, "gemm gpu test: no device or cuBLAS available\n");
     return 1;
   }
-  if (!caps.supports_bf16) {
+  if (!caps.Supports(nanochat::DType::kBf16)) {
     std::fprintf(
         stderr,
         "gemm gpu test: %s has no bf16 tensor core, so the mainloops cannot "

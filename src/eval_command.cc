@@ -36,25 +36,6 @@ namespace {
 // log pattern already match that word (`tools/dump_fixtures.py`).
 constexpr char kProgram[] = "eval_main";
 
-constexpr char kUsage[] =
-    "usage: nanochat_cli eval [options]   (alias: eval_main [options])\n"
-    "  --train-parquet GLOB   training parquet (repeatable, csv)\n"
-    "  --val-parquet GLOB     validation parquet (repeatable, csv)\n"
-    "  --tokenizer PATH       NCTOKEN1 artifact (parquet mode)\n"
-    "  --text-column NAME     parquet text column (default text)\n"
-    "  --tokenizer-threads N  encode workers (default 4)\n"
-    "  --buffer-docs N        encoded documents in memory (default 1000)\n"
-    "  --steps N              number of batches to evaluate\n"
-    "  --split-tokens N       tokens per split; overrides --steps with\n"
-    "                         N / (batch * seq_len) batches\n"
-    "  --batch N              batch size\n"
-    "  --seq N                sequence length (model flag below)\n"
-    "  --model PATH           checkpoint to load\n"
-    "  --seed N               weight init seed when no checkpoint\n"
-    "  [model flags: --layers --heads --kv-heads --hidden --seq\n"
-    "   --vocab --padded-vocab --window-pattern --rope-base\n"
-    "   --value-embedding <0|1>]\n";
-
 // Builds the document-mode loader factory.
 DocumentSourceFactory MakeParquetFactory(const std::vector<std::string>& files,
                                          const std::string& column) {
@@ -80,17 +61,16 @@ int RunEval(int argc, char** argv) {
   std::vector<std::string> train_parquet;
   std::vector<std::string> val_parquet;
   std::string tokenizer_path;
-  std::string text_column = "text";
-  int tokenizer_threads = 4;
-  int document_buffer = 1000;
+  std::string text_column;
+  int tokenizer_threads = 0;
+  int document_buffer = 0;
   std::string model_path;
-  int batch = 8;
-  int steps = 8;
-  int split_tokens = -1;
-  std::uint64_t seed = 42;
+  int batch = 0;
+  int steps = 0;
+  int split_tokens = 0;
+  std::uint64_t seed = 0;
 
-  cli::FlagParser flags(kProgram);
-  flags.SetUsage(kUsage);
+  cli::FlagParser flags(kProgram, "eval");
   // Both parquet lists accumulate, so a glob can be repeated or comma-joined.
   flags.AddValue("--train-parquet", [&train_parquet](std::string_view value) {
     cli::AppendCsv(value, &train_parquet);
@@ -104,7 +84,10 @@ int RunEval(int argc, char** argv) {
   flags.AddString("--text-column", &text_column);
   flags.AddInt("--tokenizer-threads", &tokenizer_threads);
   flags.AddInt("--buffer-docs", &document_buffer);
-  flags.AddInt("--steps", &steps);
+  auto parse_steps = [&steps](std::string_view value) {
+    return cli::ParseInt(value, &steps);
+  };
+  flags.AddValue("--steps", parse_steps, parse_steps);
   flags.AddInt("--split-tokens", &split_tokens);
   flags.AddInt("--batch", &batch);
   flags.AddString("--model", &model_path);

@@ -50,8 +50,7 @@ std::uint64_t ExpectedReferenceMask() {
          ~(nanochat::kFeatureFp8Storage | nanochat::kFeatureFp8Gemm);
 }
 
-// The declaration is the answer, and the three precision flags are the same
-// answer spelled twice.
+// The declaration is the answer, and dtype support reads its precision bits.
 void TestReportedMask() {
   const nanochat::Caps caps = nanochat::kernels::GetCaps();
   Check(!caps.is_device,
@@ -61,11 +60,41 @@ void TestReportedMask() {
         "minus the four overrides and the fp8 pair)");
   Check(BitCount(caps.feature_mask) == 9,
         "the reference declaration carries nine bits");
-  Check(caps.supports_fp32 == caps.HasFeature(nanochat::kFeatureFp32),
-        "supports_fp32 agrees with the fp32 bit");
-  Check(caps.supports_bf16 == caps.HasFeature(nanochat::kFeatureBf16),
-        "supports_bf16 agrees with the bf16 bit");
-  Check(!caps.supports_fp8, "the reference backend claims no fp8 path");
+  Check(caps.Supports(nanochat::DType::kFp32) ==
+            caps.HasFeature(nanochat::kFeatureFp32),
+        "fp32 dtype support reads the fp32 bit");
+  Check(caps.Supports(nanochat::DType::kBf16) ==
+            caps.HasFeature(nanochat::kFeatureBf16),
+        "bf16 dtype support reads the bf16 bit");
+  Check(!caps.Supports(nanochat::DType::kFp8E4M3),
+        "the reference backend claims no fp8 storage");
+}
+
+void TestFp8StorageBitDoesNotRequireGemm() {
+  nanochat::Caps caps;
+  caps.feature_mask = nanochat::kFeatureFp8Storage;
+  Check(caps.Supports(nanochat::DType::kFp8E4M3),
+        "E4M3 storage support reads fp8_storage");
+  Check(caps.Supports(nanochat::DType::kFp8E5M2),
+        "E5M2 storage support reads fp8_storage");
+  Check(!caps.HasFeature(nanochat::kFeatureFp8Gemm),
+        "fp8 storage does not promise scaled GEMM");
+}
+
+void TestFp32AndBf16ReadTheirOwnBits() {
+  nanochat::Caps fp32_only;
+  fp32_only.feature_mask = nanochat::kFeatureFp32;
+  Check(fp32_only.Supports(nanochat::DType::kFp32),
+        "a fp32-only mask enables fp32");
+  Check(!fp32_only.Supports(nanochat::DType::kBf16),
+        "a fp32-only mask does not enable bf16");
+
+  nanochat::Caps bf16_only;
+  bf16_only.feature_mask = nanochat::kFeatureBf16;
+  Check(!bf16_only.Supports(nanochat::DType::kFp32),
+        "a bf16-only mask does not enable fp32");
+  Check(bf16_only.Supports(nanochat::DType::kBf16),
+        "a bf16-only mask enables bf16");
 }
 
 // No override bit is set, so `ops::` takes the composition, and the planner
@@ -111,6 +140,8 @@ void TestCompositionStaysOnTheReferenceBackend() {
 
 int main() {
   TestReportedMask();
+  TestFp8StorageBitDoesNotRequireGemm();
+  TestFp32AndBf16ReadTheirOwnBits();
   TestCompositionStaysOnTheReferenceBackend();
   if (g_failures != 0) {
     std::fprintf(stderr, "reference caps: %d check(s) failed\n", g_failures);

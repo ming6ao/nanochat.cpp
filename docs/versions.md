@@ -32,7 +32,7 @@ Related material:
 | Contract | The version word lives in | Authority for the values | What it covers |
 |---|---|---|---|
 | Spec format | `spec_version` in `models/<name>/spec.json`; the field list is [docs/model-bringup.md](model-bringup.md) | this file | The closed `ModelSpec` field list, the block kind names of [block_kinds.md](block_kinds.md), and the meaning of each field |
-| Capability vocabulary | [capability_bits.md](capability_bits.md) (the version row at the top of that file) | this file | The bit names the two axes declare and negotiate. The numeric bit *values* live in `include/nanochat/tensor.h` and are not a contract: a program never carries them across a build |
+| Capability vocabulary | [capability_bits.md](capability_bits.md) (the version row at the top of that file) | this file | The bit names a model requirement or a device/build offer. A declaration's build claims are checked against the seam and registrations. Numeric bit *values* live in `include/nanochat/tensor.h` and are not a contract: a program never carries them across a build |
 | Kernel seam | The header comment preamble of `include/nanochat/kernels.h` | this file | The entry points, their parameter blocks, the closed `PointwiseOp` code list, and the declared accuracy bound per code in [pointwise_ops.md](pointwise_ops.md) |
 | Fixture format | The `version` word of the record header, written through `src/record_file.h` and read by `tests/oracle_fixture.h` | this file | The record encoding (name, dtype, shape, payload), the record header layout, and the meaning of a record name. It does not cover the set of magic words: a magic names a container, and the version word describes the bytes inside one container |
 
@@ -47,9 +47,13 @@ vocabularies meet only through [capability_bits.md](capability_bits.md).
 | Contract | Current | Previous | Reader acceptance |
 |---|---|---|---|
 | Spec format | 1 | — (no earlier number was ever written) | A reader accepts spec format 1 and refuses any other number with a named error. There is no previous version to accept yet, because `models/nanochat-default/spec.json` is the first file in the format |
-| Capability vocabulary | 1 | — (the boolean fields on `Caps` carried no number) | A backend declares vocabulary 1 in its `caps.json`. A declaration with a number this build does not know is rejected by name, not by guessing |
+| Capability vocabulary | 2 | 1 | A backend writes vocabulary 2. A reader accepts vocabulary 2 and the previous vocabulary 1, then rejects any other number by name |
 | Kernel seam | 4 | 3 | A backend accepts seam 4, seam 3, seam 2 and seam 1. Seam 4 adds `SumFp32` and makes `SmearParams::lambda` a `ScalarArg`. Seam 3 adds the `kAffine`, `kSigmoid` and `kRotatePair` op codes and the `table`, `heads` and `seq` fields of `PointwiseParams`. Seam 2 added the two reductions and the `PointwiseParams` block. Seam 1 is the numbered header before that |
 | Fixture format | 1 | — (version 1 is the only number ever written) | A reader accepts fixture format 1. The first bump makes 1 the previous version and the acceptance set becomes {2, 1} |
+
+Each in-tree `caps.json` seam pin matches `kKernelSeamVersion`. The contract
+check enforces this rule. An out-of-tree backend may pin any seam version in the
+reader's acceptance set.
 
 ### Seam 3: the three op codes that end the host staging
 
@@ -248,6 +252,7 @@ stating. A movement with no reason is a movement that was not reviewed.
 | before P0 | Fixture format | — → 1 | The record encoding, its version word, and the four magic words (`NANOORC1`, `NANOEVL1`, `NANOTOK1`, `NANONUM1`) | none: predates this campaign |
 | P0 | Kernel seam | 0 → 1 | `RowReduce` and `SpanReduce` added; `PointwiseForward`/`PointwiseBackward` take a `PointwiseParams` block instead of a scalar argument list; `kExp`, `kRsqrt`, `kLog`, `kRowScale` added to the closed `PointwiseOp`; the accuracy bound per code becomes a seam obligation | The primitive tier's first shape: two reductions and the pointwise block |
 | P0 | Capability vocabulary | — → 1 | The fifteen bit names of [capability_bits.md](capability_bits.md) replace the ad-hoc booleans on `Caps` | [the capability negotiation](emulation-engine.md#the-device-answer) rules 1 to 3: the mask, the declaration, the named rejection |
+| after P2 | Capability vocabulary | 1 → 2 | The backend build supplies the primitive-tier, stateful, and registered-override bits. `caps.json` keeps checked feature claims, removes the duplicate `stateful` array and precision booleans, and marks `override_value_gate` deprecated for one release | One mask source per fact, with a two-way check between build offers and declaration claims |
 | P2 | Spec format | — → 1 | The first `models/nanochat-default/spec.json`: the closed `ModelSpec` field list ([the model description](model.md#the-model-description)) and the block kind names of [block_kinds.md](block_kinds.md) | The block kinds, and where a kind's implementation lives |
 | after P2 | Kernel seam | 2 → 3 | `kAffine`, `kSigmoid` and `kRotatePair` added to the closed `PointwiseOp`; `table`, `heads` and `seq` added to `PointwiseParams`; three new accuracy bounds in [pointwise_ops.md](pointwise_ops.md) [what a reader can detect, per contract](#what-a-reader-can-detect-per-contract). No entry point moves | [when a composition cannot express its backward](kernels.md#when-a-composition-cannot-express-its-backward) of the design: when a composition needs an operation the primitive set lacks, add the primitive and do not keep a host leg. An addition under [additions are free](#additions-are-free), so no deprecation release and no decision record beyond this row |
 | — | Fixture format | 1 (unchanged) | This campaign changes no fixture byte. If a reader change needs a bump, the Oracle node implements the current-and-previous acceptance and reports the row for [current versions](#current-versions) and [change log](#change-log) rather than editing this directory | — |

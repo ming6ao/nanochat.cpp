@@ -28,23 +28,19 @@ Shape, one object per device this backend supports:
 | `devices[]` | one entry per target, keyed by `name` — the lowercased join key
   `FindDeviceProfile` and `PeakFlopsForDevice` match |
 | `devices[].compute_major` / `compute_minor` / `total_memory_bytes` /
-  `has_tensor_cores` / `supports_bf16` / `supports_fp8` / `peak_*_flops` /
-  `peak_bandwidth_bytes_per_second` / `warp_size` / `max_threads_per_block` /
-  `max_shared_memory_per_block` / `launch_us` | the profile facts, one field per
-  `DeviceProfile` field so the derivation is a direct mapping |
+  `has_tensor_cores` / `peak_*_flops` / `peak_bandwidth_bytes_per_second` /
+  `warp_size` / `max_threads_per_block` / `max_shared_memory_per_block` /
+  `launch_us` | the profile facts, one field per `DeviceProfile` field |
+| `devices[].features` | Device offers and checked build claims. The build
+  supplies the primitive tier, stateful updates, and registered overrides. The
+  check compares the claims with `docs/capability_bits.md`. |
 | `devices[].is_device` / `devices[].seam` | this backend is a device, and it
-  implements `kKernelSeamVersion` 2 |
-| `devices[].utilities`, `devices[].primitives` | the entry points this backend
-  supplies, by tier (`docs/kernels.md`) — the declaration
-  that makes `primitive_tier_complete` auditable instead of asserted |
+  implements `kKernelSeamVersion` 4 |
 | `devices[].pointwise_codes`, `devices[].reduce_ops` | the closed code lists of
-  `nanochat/kernels.h` that the implementation covers: all nine pointwise codes
-  and all four combine ops |
+  `nanochat/kernels.h` that the implementation covers: all twelve pointwise
+  codes and all four combine ops |
 | `devices[].attention` | the variants (`full`, `sliding`) and the tile size, in
   query rows per block — the "one tile size" the tier requires |
-| `devices[].stateful` | the two stateful entries |
-| `devices[].features` | the capability bits this backend honours **on that
-  device**, as `docs/capability_bits.md` lexical names, one string per bit |
 
 Two rules govern `features`:
 
@@ -53,47 +49,47 @@ Two rules govern `features`:
    table with a compile-time distinctness check. A name that table does not hold
    is a hard error (`ParseCapabilityName` returns false, `caps_test.cc` fails by
    name, `RequireNamedBits` aborts the first `GetCaps()`), never a dropped row.
-   There are fourteen of them today: vocabulary 1 has fifteen, and
-   `override_value_gate` is missing because the frozen header has no constant for
-   it. Declaring a name with no constant would promise the planner a bit it can
-   never see.
-2. **A device declares only what it can honour.** `bf16` appears only on the
-   devices whose silicon has bf16 arithmetic (sm_80 and later) and the fp8 pair
-   only where the E4M3/E5M2 tensor core exists (sm_89 and later, Hopper 9.0).
-   The primitive tier, the two stateful entries, and the three registered
-   override bits appear on every entry, because they are promises about this
-   backend's code and not about a GPU. `docs/capability_bits.md` §4: a device
-   that offers no fp8 path declares neither fp8 bit.
+   There are fourteen spellable names. Vocabulary 2 retains the deprecated
+   `override_value_gate` row for one release, but the header has no constant for
+   it. A declaration cannot claim that name.
+2. **The declaration records device offers and checked build claims.** `bf16`
+   appears only when the silicon has bf16 arithmetic. The fp8 pair appears only
+   when the E4M3/E5M2 tensor core exists. The build supplies the primitive-tier
+   and stateful bits, and its override registrations supply the override bits.
+   `tools/contract_vocabulary.py --check` compares those bits with `features[]`
+   in both directions. A device with no fp8 path declares neither fp8 bit.
 
 ## The capability mask
 
-`kernels::GetCaps()` fills `Caps::feature_mask` from two inputs and no third one:
+`kernels::GetCaps()` combines device offers, the linked backend build, and the
+silicon's precision bits:
 
 ```text
-mask = (caps.json-derived profile entry, minus its precision bits)
+mask = (caps.json features, minus build-owned and precision bits)
+     | (the backend build-feature table)
      | (the four precision bits cudaDeviceProp reports)
 ```
 
-- The **declaration** supplies the architecture (`gqa`, `rope`,
-  `sliding_window`, `value_gate`), tier (`primitive_tier_complete`), stateful
-  (`stateful_adamw`, `stateful_muon`) and override (`override_*`) bits.
-- The **silicon** supplies the precision bits (`fp32` always, `bf16` from
-  sm_80, the fp8 pair from sm_89 when the fp8 path is built), because a profile
-  written for the fastest member of a family must not make a GPU without bf16
-  units claim bf16.
-- `supports_fp32`, `supports_bf16`, `supports_fp8` and `Supports(DType)` are
-  read back off the mask, so the two spellings of one answer cannot disagree.
+- The **device declaration** supplies architecture bits (`gqa`, `rope`,
+  `sliding_window`, `value_gate`) and precision claims.
+- The **backend build** supplies `primitive_tier_complete`, the stateful bits,
+  and each registered override bit. `src/device_profile.cc` reads the generated
+  `kBackendBuildFeatures` table. `python3 tools/contract_vocabulary.py --write`
+  regenerates the table, and `--check` compares it with the seam and override
+  registrations.
+- The **silicon** supplies precision bits. It has fp32, bf16 from sm_80, and
+  the fp8 pair from sm_89 when the fp8 path is built. A profile cannot grant
+  precision the GPU lacks.
+- `Caps::Supports(DType)` reads precision support from the mask. The fp8 dtype
+  tags read `fp8_storage`; the scaled GEMM gate reads `fp8_gemm`.
   `has_tensor_cores` stays a plain boolean: it is a fact about the part, not a
   promise the backend makes (`docs/capability_bits.md` §5).
 
-Until the caps.json derivation has regenerated `src/device_profile.cc`, the
-profile entries carry no mask, so the mask holds only the silicon's precision
-bits and the tier, stateful and override bits are absent — a device that offers
-nothing the planner can read, which is a named rejection rather than a wrong
-answer. `caps_gpu_test` prints exactly that state (with the list of bits the
-derivation must supply) and asserts the other direction, that the mask never
-claims a bit `caps.json` does not declare, so the gap is visible and can never
-silently widen.
+If the `caps.json` profile cannot load, the mask has only the silicon's
+precision bits. The planner then rejects the missing tier and build offers by
+name instead of selecting a path the binary cannot run. `caps_gpu_test` checks
+that the mask never claims an undeclared device bit and that it carries each
+build feature the declaration claims.
 
 `device_name` keeps the driver's spelling verbatim. It is the join key
 `FindDeviceProfile` normalizes (case and whitespace), so `GetCaps().device_name`
@@ -173,12 +169,9 @@ registered:
 
 Two are not, and the reason is the vocabulary rather than the code:
 
-- `value_gate` — vocabulary bit 15 is `override_value_gate` and
-  `include/nanochat/tensor.h` has no constant for it, so no device could ever set
-  the bit and the registration would be dead code that looks live
-  (`docs/capability_bits.md` §5). The follow-up is one header constant plus one
-  row in `caps_names.h`.
-- `grad_norm` — vocabulary 1 has no override bit at all: `GradNorm` is a
+- `value_gate` — `override_value_gate` stays deprecated for one release. The
+  backend leaves this family unregistered, as `docs/capability_bits.md` states.
+- `grad_norm` — the vocabulary has no override bit: `GradNorm` is a
   composition with no fused counterpart (`docs/model-bringup.md`, `docs/capability_bits.md` §5).
 
 `attention` is not registered either: `kFeatureFusedAttention` exists in the

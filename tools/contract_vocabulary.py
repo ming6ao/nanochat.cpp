@@ -9,12 +9,12 @@ A table that holds nothing but a name, a bit and a position is therefore
 derived, and a table that also carries a hand-written sentence is not:
 
 * **emitted** -- ``backends/cpu/caps_names.h``, ``backends/cuda/caps_names.h``,
-  the six closed lists in ``backends/cpu/caps_test.cc``, and ``kBackendNames``
-  in ``src/device_profile.cc``. Each holds a name and a bit and nothing else.
+  the closed lists in ``backends/cpu/caps_test.cc``, ``kBackendNames``, and the
+  backend build-feature table in ``src/device_profile.cc``.
 * **checked** -- the rows of ``src/capability_names.h``, which keep a
   hand-written ``consequence`` sentence per row that the spec does not supply,
-  and the ``features[]`` array of every ``backends/*/caps.json``. The check
-  compares the name, the bit, and the order, and names the file and the row.
+  the ``features[]`` arrays, and their build-owned bits against the seam and
+  fused registrations. The check compares names, bits, and order.
 
 Both modes read the same parse, so a name that is added to the spec and not to
 the header is one failure with one message, not two.
@@ -24,19 +24,17 @@ marker pair, so the prose around it survives a rewrite. ``--write`` replaces the
 bytes between the markers and touches nothing else; running it twice leaves the
 tree unchanged.
 
-The same ``--check`` also runs the two seam inventory checks, because they
-consume the same parse:
+The same ``--check`` also checks the block-kind aliases and the seam tier table,
+which consume the same parse:
 
 * **kind half** -- ``docs/block_kinds.md`` section 2 names a kind that
   ``src/model_spec.cc`` does not accept, or ``src/model_spec.cc`` accepts a
   spelling that has no prose row. The reader is the field-list authority
   (``include/nanochat/model_spec.h``), so the divergences are an explicit alias
   table with a comment per row rather than a silent rename.
-* **primitive half** -- a ``caps.json`` ``primitives[]`` entry has no symbol in
-  ``include/nanochat/kernels.h``, or a primitive-tier seam symbol has no
-  ``primitives[]`` entry. One tier table classifies all thirty-one seam
-  symbols, so
-  a symbol added to the seam without a tier row fails here.
+* **tier table** -- every seam symbol has one tier row, and every tier row names
+  a symbol in ``include/nanochat/kernels.h``. The linker already requires the
+  utility and primitive symbols, so ``caps.json`` does not repeat them.
 
 Usage::
 
@@ -83,6 +81,9 @@ CAPABILITY_NAMES_H = "src/capability_names.h"
 #: The device declarations whose `features[]` array the check mode compares.
 CAPS_JSON = ("backends/cpu/caps.json", "backends/cuda/caps.json")
 
+#: The backend registration source that supplies its fused-override bits.
+FUSED_OVERRIDES_SOURCE = "backends/cuda/fused_overrides.cc"
+
 #: The generated regions, one marker pair per region.
 CPU_CAPS_NAMES_H = "backends/cpu/caps_names.h"
 CUDA_CAPS_NAMES_H = "backends/cuda/caps_names.h"
@@ -91,6 +92,12 @@ DEVICE_PROFILE_CC = "src/device_profile.cc"
 
 BEGIN = "// BEGIN GENERATED (tools/contract_vocabulary.py --write)"
 END = "// END GENERATED (tools/contract_vocabulary.py --write)"
+
+#: Generated caps-test lists whose declaration fields retired.
+RETIRED_GENERATED_REGIONS = (
+    (CPU_CAPS_TEST_CC, "kUtilities"),
+    (CPU_CAPS_TEST_CC, "kCompositionFamilies"),
+)
 
 #: `clang-format` is switched off inside a generated region: the script cannot
 #: reproduce the formatter's column packing, and a generated region must be a
@@ -111,19 +118,14 @@ HEADER_SPELLINGS = {
     "stateful_muon": "kFeatureMuon",
 }
 
-#: The group whose bits a model never requires and the reference backend never
-#: offers (`docs/capability_bits.md` section 3, "Declared by": an override
-#: bit is device-only). The reference feature set excludes it.
+#: The group whose bits a model never requires. A backend's build supplies an
+#: override bit only when its registration table contains that capability.
 OVERRIDE_GROUP = "Override"
 
 #: The precision pair the reference backend does not claim: it has no
 #: tensor-core fp8 path, and its fp8 emulation is the oracle a GPU's fp8 bits
 #: are measured against rather than a mechanism it offers.
 FP8_PAIR = ("fp8_storage", "fp8_gemm")
-
-#: The seam section whose six entries are the device utilities
-#: (`docs/kernels.md`: Alloc, Free, Memcpy, Memset, Synchronize, GetCaps).
-UTILITY_SECTION = "Device / memory"
 
 #: The reader's closed block-entry vocabularies, one per group of
 #: `docs/block_kinds.md` section 1. `kDTypeRows` is deliberately absent: a
@@ -190,22 +192,18 @@ KIND_ALIASES: dict[str, tuple[str | None, str]] = {
 
 #: The tier of every symbol in `include/nanochat/kernels.h`, keyed by symbol.
 #: The tier names are the tree's own (`docs/kernels.md` "Kernel tiers",
-#: `docs/capability_bits.md` section 5), and they say which declaration owns the
-#: symbol: `utilities` and `primitives` and `stateful` are the three `caps.json`
-#: arrays, `override` is a fused single-kernel replacement of a composition,
-#: gated by an `override_*` bit, and `composition` is a composition with no
-#: override bit. The primitive tier is the one this script compares against
-#: `primitives[]`; the other two arrays are gated by each backend's caps test.
+#: `docs/capability_bits.md` section 5). Utilities and primitives are tier
+#: labels only; the linker enforces those symbols. Stateful and override bits
+#: are build claims checked against the seam and backend registration.
 SEAM_TIERS: dict[str, tuple[str, str]] = {
-    # `utilities[]`: the six device utilities of docs/kernels.md.
+    # The six device utilities of docs/kernels.md.
     "Alloc": ("utilities", "device memory"),
     "Free": ("utilities", "device memory"),
     "Memcpy": ("utilities", "device memory"),
     "Memset": ("utilities", "device memory"),
     "Synchronize": ("utilities", "the stream barrier"),
     "GetCaps": ("utilities", "the capability report"),
-    # `primitives[]`: the arithmetic tier every device owes, plus the two
-    # optional fp8 entries (docs/kernels.md "Required bring-up cost").
+    # The arithmetic tier every backend links, plus optional fp8 entries.
     "Gemm": ("primitives", "the forward GEMM"),
     "GemmWgrad": ("primitives", "the weight-gradient GEMM"),
     "QuantizeFp8": ("primitives", "optional: the `fp8_storage` bit"),
@@ -220,7 +218,7 @@ SEAM_TIERS: dict[str, tuple[str, str]] = {
     "EmbeddingBackward": ("primitives", "the scatter-add"),
     "SmearForward": ("primitives", "the bigram residual"),
     "SmearBackward": ("primitives", "its backward"),
-    # `stateful[]`: the two training updates.
+    # The two build-owned training update features.
     "AdamWUpdate": ("stateful", "the `stateful_adamw` bit"),
     "MuonUpdate": ("stateful", "the `stateful_muon` bit"),
     # The four compositions a backend may serve with one fused kernel, one
@@ -240,16 +238,6 @@ SEAM_TIERS: dict[str, tuple[str, str]] = {
     "ScalarDot": ("composition", "built from SpanReduce"),
     "SumFp32": ("composition", "the fp32 form of ScalarDot with no second operand"),
 }
-
-#: The `primitives[]` names that do not resolve to one symbol by spelling. The
-#: pointwise family is one name for a forward/backward pair; every other name
-#: is the upper camel case of the symbol (`gemm_wgrad` -> `GemmWgrad`, which is
-#: the seam's own spelling and not `GemmBackward`).
-PRIMITIVE_FAMILIES = {
-    "pointwise": ("PointwiseForward", "PointwiseBackward"),
-    "smear": ("SmearForward", "SmearBackward"),
-}
-
 
 @dataclass(frozen=True)
 class CapabilityRow:
@@ -317,6 +305,13 @@ def parse_vocabulary(text: str) -> list[tuple[int, str, str]]:
             continue
         rows.append((int(cells[0]), name, cells[2]))
     return rows
+
+
+def parse_kernel_seam_version(text: str) -> int | None:
+    """The seam version constant a linked backend must implement."""
+    match = re.search(r"inline constexpr int kKernelSeamVersion = (\d+);",
+                      text)
+    return int(match.group(1)) if match else None
 
 
 def parse_header_constants(text: str) -> dict[str, tuple[int, int]]:
@@ -388,6 +383,64 @@ def parse_seam(text: str) -> dict[str, str]:
     return symbols
 
 
+def parse_override_constants(text: str) -> list[str]:
+    """The capability bits in a backend's registered fused overrides."""
+    table = re.search(
+        r"constexpr FusedOverride kFusedOverrides\[\] = \{(.*?)\n\};",
+        text, re.DOTALL)
+    if table is None:
+        return []
+    return re.findall(
+        r'\{\s*"[^"]+",\s*"[^"]+",\s*(kFeature\w+)\s*\}',
+        table.group(1))
+
+
+def backend_build_feature_names(root: Path, backend: str,
+                                rows: list[CapabilityRow]) -> list[str]:
+    """The bits supplied by one complete seam and its backend registrations."""
+    seam = parse_seam(_read(root, KERNELS_H))
+    build_names: set[str] = set()
+    primitive_symbols = {
+        symbol for symbol, (tier, _) in SEAM_TIERS.items()
+        if tier == "primitives"
+    }
+    if primitive_symbols and primitive_symbols.issubset(seam):
+        build_names.add("primitive_tier_complete")
+    if "AdamWUpdate" in seam:
+        build_names.add("stateful_adamw")
+    if "MuonUpdate" in seam:
+        build_names.add("stateful_muon")
+
+    registrations = _read(root, f"backends/{backend}/fused_overrides.cc")
+    constants = {row.constant: row for row in rows if row.constant is not None}
+    for constant in parse_override_constants(registrations):
+        row = constants.get(constant)
+        if row is not None and row.group == OVERRIDE_GROUP:
+            build_names.add(row.name)
+    return [row.name for row in rows if row.name in build_names]
+
+
+def render_backend_build_features(root: Path,
+                                  rows: list[CapabilityRow]) -> list[str]:
+    """The generated backend-to-build-feature table in `src/device_profile.cc`."""
+    backends = [Path(path).parent.name for path in CAPS_JSON
+                if (root / path).is_file()]
+    lines: list[str] = []
+    feature_counts: dict[str, int] = {}
+    for backend in backends:
+        names = backend_build_feature_names(root, backend, rows)
+        feature_counts[backend] = len(names)
+        lines.extend(render_string_list(
+            "const char* const", f"k{backend.title()}BuildFeatures", names))
+    lines.append("constexpr BackendBuildFeatures kBackendBuildFeatures[] = {")
+    for backend in backends:
+        name = f"k{backend.title()}BuildFeatures"
+        lines.append(
+            f'    {{"{backend}", {name}, {feature_counts[backend]}}},')
+    lines.append("};")
+    return lines
+
+
 def parse_enum(text: str, name: str) -> list[str]:
     """The member names of `enum class name { ... }`, in declaration order."""
     match = re.search(r"enum class " + name + r" \{(.*?)\n\};", text,
@@ -442,14 +495,6 @@ def parse_reader_kinds(text: str) -> dict[str, list[str]]:
         tables[name] = (re.findall(r'\{"([a-z0-9_]+)",', match.group(1))
                         if match else [])
     return tables
-
-
-def resolve_primitive(name: str) -> tuple[str, ...]:
-    """The seam symbols a `caps.json` `primitives[]` name stands for."""
-    if name in PRIMITIVE_FAMILIES:
-        return PRIMITIVE_FAMILIES[name]
-    return ("".join(part[:1].upper() + part[1:]
-                    for part in name.split("_") if part),)
 
 
 def bit_words(positions: list[int]) -> str:
@@ -507,11 +552,6 @@ def generated_regions(root: Path) -> dict[tuple[str, str], list[str]]:
     vocabulary = [row.name for row in rows]
     reference = [row.name for row in rows
                  if row.group != OVERRIDE_GROUP and row.name not in FP8_PAIR]
-    families = [row.name.removeprefix("override_") for row in rows
-                if row.group == OVERRIDE_GROUP]
-    seam = parse_seam(_read(root, KERNELS_H))
-    utilities = [snake_case(symbol) for symbol, section in seam.items()
-                 if section.startswith(UTILITY_SECTION)]
     kernels = _read(root, KERNELS_H)
     backends = [Path(path).parent.name for path in CAPS_JSON
                 if (root / path).is_file()]
@@ -523,17 +563,15 @@ def generated_regions(root: Path) -> dict[tuple[str, str], list[str]]:
         "const char* const", "kVocabulary", vocabulary)
     regions[(CPU_CAPS_TEST_CC, "kReferenceFeatures")] = render_string_list(
         "const char* const", "kReferenceFeatures", reference)
-    regions[(CPU_CAPS_TEST_CC, "kUtilities")] = render_string_list(
-        "const char* const", "kUtilities", utilities)
     regions[(CPU_CAPS_TEST_CC, "kPointwiseCodes")] = render_string_list(
         "const char* const", "kPointwiseCodes",
         parse_enum(kernels, "PointwiseOp"))
     regions[(CPU_CAPS_TEST_CC, "kReduceOps")] = render_string_list(
         "const char* const", "kReduceOps", parse_enum(kernels, "ReduceOp"))
-    regions[(CPU_CAPS_TEST_CC, "kCompositionFamilies")] = render_string_list(
-        "const char* const", "kCompositionFamilies", families)
     regions[(DEVICE_PROFILE_CC, "kBackendNames")] = render_string_list(
         "constexpr const char*", "kBackendNames", backends)
+    regions[(DEVICE_PROFILE_CC, "kBackendBuildFeatures")] = \
+        render_backend_build_features(root, rows)
     return regions
 
 
@@ -560,6 +598,35 @@ def render_region(body: list[str]) -> str:
     return "\n" + "\n".join([FORMAT_OFF, *body, FORMAT_ON]) + "\n"
 
 
+def remove_region(text: str, symbol: str) -> str:
+    """Remove one retired generated region, including its markers."""
+    bounds = region_bounds(text, symbol)
+    if bounds is None:
+        return text
+    begin = text.rfind(BEGIN, 0, bounds[0])
+    end = text.find(END, bounds[1])
+    if begin == -1 or end == -1:
+        return text
+    line_end = text.find("\n", end + len(END))
+    if line_end == -1:
+        line_end = len(text)
+    else:
+        line_end += 1
+    return text[:begin] + text[line_end:]
+
+
+def check_retired_regions(root: Path) -> list[Mismatch]:
+    """Fail when a generated inventory remains after its source retired."""
+    mismatches: list[Mismatch] = []
+    for path, symbol in RETIRED_GENERATED_REGIONS:
+        text = _read(root, path)
+        if text and region_bounds(text, symbol) is not None:
+            mismatches.append(Mismatch(
+                path, f"generated {symbol} remains; run "
+                f"tools/contract_vocabulary.py --write to retire it"))
+    return mismatches
+
+
 def write_regions(root: Path) -> int:
     """Rewrite every generated region in place. Returns the exit code."""
     regions = generated_regions(root)
@@ -573,6 +640,9 @@ def write_regions(root: Path) -> int:
             failures += 1
             continue
         updated = text
+        for retired_path, symbol in RETIRED_GENERATED_REGIONS:
+            if retired_path == path:
+                updated = remove_region(updated, symbol)
         for (region_path, symbol), body in regions.items():
             if region_path != path:
                 continue
@@ -668,7 +738,18 @@ def check_caps_json(root: Path, rows: list[CapabilityRow]) -> list[Mismatch]:
     """
     order = {row.name: row.position for row in rows}
     bits = {row.name: row.bit for row in rows}
+    spec_text = _read(root, SPEC_BITS)
+    seam_version = parse_kernel_seam_version(_read(root, KERNELS_H))
+    version_match = re.search(
+        r"^Version: \*\*capability vocabulary (\d+)\*\*",
+        spec_text, re.MULTILINE)
     mismatches: list[Mismatch] = []
+    if version_match is None:
+        mismatches.append(Mismatch(
+            SPEC_BITS, "the capability vocabulary version row is missing"))
+        current_version = None
+    else:
+        current_version = int(version_match.group(1))
     for path in CAPS_JSON:
         text = _read(root, path)
         if not text:
@@ -679,12 +760,40 @@ def check_caps_json(root: Path, rows: list[CapabilityRow]) -> list[Mismatch]:
         except json.JSONDecodeError as error:
             mismatches.append(Mismatch(path, f"not JSON: {error}"))
             continue
+        declared_version = declaration.get("capability_vocabulary")
+        if current_version is not None and declared_version != current_version:
+            mismatches.append(Mismatch(
+                path,
+                f"capability_vocabulary is {declared_version}, but "
+                f"{SPEC_BITS} states {current_version}"))
         devices = declaration.get("devices", [])
         if not devices:
             mismatches.append(Mismatch(path, "no devices[] entry to check"))
         for device in devices:
+            name = device.get('name', '?')
+            where = f"{path} ({name})"
+            if seam_version is None:
+                mismatches.append(Mismatch(
+                    KERNELS_H, "kKernelSeamVersion is missing"))
+            elif device.get("seam") != seam_version:
+                mismatches.append(Mismatch(
+                    where,
+                    f"seam pin is {device.get('seam')}, but "
+                    f"include/nanochat/kernels.h sets "
+                    f"kKernelSeamVersion to {seam_version}"))
+            for duplicate in ("stateful", "supports_bf16", "supports_fp8",
+                              "utilities", "primitives"):
+                if duplicate not in device:
+                    continue
+                if duplicate in ("utilities", "primitives"):
+                    message = (f"`{duplicate}` repeats linker-required symbols; "
+                               f"the seam is the inventory")
+                else:
+                    message = (f"`{duplicate}` duplicates feature data; use "
+                               f"`features[]`")
+                mismatches.append(Mismatch(f"{path} ({name})", message))
             features = device.get("features", [])
-            where = f"{path} ({device.get('name', '?')}.features)"
+            where = f"{path} ({name}.features)"
             previous = 0
             for index, feature in enumerate(features):
                 row = f"row {index + 1} (`{feature}`)"
@@ -702,6 +811,114 @@ def check_caps_json(root: Path, rows: list[CapabilityRow]) -> list[Mismatch]:
                         where, f"{row} is out of the spec's order: it follows "
                                f"a bit the spec lists later"))
                 previous = order[feature]
+    return mismatches
+
+
+def check_build_offers(root: Path,
+                       rows: list[CapabilityRow]) -> list[Mismatch]:
+    """Compare build-owned feature claims with the seam and registrations."""
+    mismatches: list[Mismatch] = []
+    rows_by_constant = {
+        row.constant: row for row in rows if row.constant is not None
+    }
+    build_bit_names = {
+        row.name for row in rows
+        if row.name == "primitive_tier_complete" or
+        row.name.startswith("stateful_") or
+        (row.group == OVERRIDE_GROUP and row.constant is not None)
+    }
+    for path in CAPS_JSON:
+        text = _read(root, path)
+        if not text:
+            continue
+        try:
+            declaration = json.loads(text)
+        except json.JSONDecodeError:
+            continue
+        backend = declaration.get("backend", Path(path).parent.name)
+        source = f"backends/{backend}/fused_overrides.cc"
+        for constant in parse_override_constants(_read(root, source)):
+            row = rows_by_constant.get(constant)
+            if row is None or row.group != OVERRIDE_GROUP:
+                mismatches.append(Mismatch(
+                    source,
+                    f"registration supplies {constant}, which has no override "
+                    f"bit in {SPEC_BITS} and {TENSOR_H}"))
+
+        expected = set(backend_build_feature_names(root, backend, rows))
+        for device in declaration.get("devices", []):
+            features = set(device.get("features", []))
+            where = f"{path} ({device.get('name', '?')}.features)"
+            for name in sorted(expected - features):
+                mismatches.append(Mismatch(
+                    where,
+                    f"build supplies `{name}` but the declaration omits it "
+                    f"(build -> declaration)"))
+            for name in sorted((features & build_bit_names) - expected):
+                mismatches.append(Mismatch(
+                    where,
+                    f"declaration claims `{name}` but backend `{backend}` "
+                    f"does not supply it (declaration -> build)"))
+    return mismatches
+
+
+def parse_generated_backend_features(text: str) -> dict[str, list[str]]:
+    """The backend feature names in the generated mask region."""
+    bounds = region_bounds(text, "kBackendBuildFeatures")
+    if bounds is None:
+        return {}
+    body = text[bounds[0]:bounds[1]]
+    arrays = {
+        name: re.findall(r'"([a-z0-9_]+)"', array_body)
+        for name, array_body in re.findall(
+            r"const char\* const (k\w+BuildFeatures)\[\] = \{(.*?)\n\};",
+            body, re.DOTALL)
+    }
+    result: dict[str, list[str]] = {}
+    for backend, array_name in re.findall(
+            r'\{"([a-z0-9_]+)",\s*(k\w+BuildFeatures),', body):
+        result[backend] = arrays.get(array_name, [])
+    return result
+
+
+def check_generated_backend_features(
+        root: Path, rows: list[CapabilityRow]) -> list[Mismatch]:
+    """Check the emitted build mask against the same source used by --write."""
+    text = _read(root, DEVICE_PROFILE_CC)
+    if not text:
+        return [Mismatch(DEVICE_PROFILE_CC, "the file is missing")]
+    regions = generated_regions(root)
+    body = regions[(DEVICE_PROFILE_CC, "kBackendBuildFeatures")]
+    expected_text = render_region(body)
+    bounds = region_bounds(text, "kBackendBuildFeatures")
+    if bounds is None:
+        return [Mismatch(DEVICE_PROFILE_CC,
+                         "no generated backend build-feature table was found")]
+
+    expected = {
+        Path(path).parent.name: backend_build_feature_names(
+            root, Path(path).parent.name, rows)
+        for path in CAPS_JSON if (root / path).is_file()
+    }
+    actual = parse_generated_backend_features(text)
+    mismatches: list[Mismatch] = []
+    for backend, expected_names in expected.items():
+        actual_names = actual.get(backend, [])
+        for name in sorted(set(expected_names) - set(actual_names)):
+            mismatches.append(Mismatch(
+                f"{DEVICE_PROFILE_CC} ({backend})",
+                f"generated build-feature table omits `{name}` supplied by "
+                f"the seam or registration"))
+        for name in sorted(set(actual_names) - set(expected_names)):
+            mismatches.append(Mismatch(
+                f"{DEVICE_PROFILE_CC} ({backend})",
+                f"generated build-feature table claims `{name}` without a "
+                f"seam symbol or registration"))
+    if text[bounds[0]:bounds[1]] != expected_text and not mismatches:
+        mismatches.append(Mismatch(
+            DEVICE_PROFILE_CC,
+            "generated backend build-feature table is stale; run "
+            "tools/contract_vocabulary.py --write"))
     return mismatches
 
 
@@ -758,26 +975,27 @@ def check_block_kinds(root: Path) -> list[Mismatch]:
     return mismatches
 
 
-def check_seam_inventory(root: Path) -> list[Mismatch]:
-    """`include/nanochat/kernels.h` against every `caps.json` `primitives[]`.
-
-    Three directions fail: a seam symbol with no tier row (the seam grew a
-    symbol and nobody said who supplies it), a `primitives[]` entry with no
-    symbol (the declaration promises a primitive the seam does not name), and
-    a primitive-tier symbol with no `primitives[]` entry (the seam owes a
-    primitive the declaration does not claim).
-    """
+def check_seam_tiers(root: Path) -> list[Mismatch]:
+    """Check that the tier table classifies every seam symbol once."""
     seam = parse_seam(_read(root, KERNELS_H))
     if not seam:
         return [Mismatch(KERNELS_H, "no seam symbol was found")]
+    allowed_tiers = {
+        "utilities", "primitives", "stateful", "override", "composition"
+    }
     mismatches: list[Mismatch] = []
+    for symbol, (tier, _) in SEAM_TIERS.items():
+        if tier not in allowed_tiers:
+            mismatches.append(Mismatch(
+                KERNELS_H,
+                f"tier row for `{symbol}` has invalid label `{tier}`; expected "
+                f"utilities, primitives, stateful, override, or composition"))
     for symbol in seam:
         if symbol not in SEAM_TIERS:
             mismatches.append(Mismatch(
                 KERNELS_H,
                 f"`{symbol}` has no tier row in this script: add a tier row "
-                f"(utilities, primitives, stateful, override, or composition) "
-                f"naming the caps.json array that must declare it"))
+                f"(utilities, primitives, stateful, override, or composition)"))
     for symbol in SEAM_TIERS:
         if symbol not in seam:
             mismatches.append(Mismatch(
@@ -785,43 +1003,6 @@ def check_seam_inventory(root: Path) -> list[Mismatch]:
                 f"this script classifies `{symbol}`, which "
                 f"include/nanochat/kernels.h does not declare: the tier row "
                 f"is stale"))
-    for path in CAPS_JSON:
-        text = _read(root, path)
-        if not text:
-            mismatches.append(Mismatch(path, "the file is missing"))
-            continue
-        try:
-            declaration = json.loads(text)
-        except json.JSONDecodeError as error:
-            mismatches.append(Mismatch(path, f"not JSON: {error}"))
-            continue
-        for device in declaration.get("devices", []):
-            primitives = device.get("primitives", [])
-            where = f"{path} ({device.get('name', '?')}.primitives)"
-            declared: set[str] = set()
-            for index, name in enumerate(primitives):
-                symbols = resolve_primitive(name)
-                for symbol in symbols:
-                    if symbol not in seam:
-                        mismatches.append(Mismatch(
-                            where,
-                            f"row {index + 1} (`{name}`) resolves to "
-                            f"`{symbol}`, which include/nanochat/kernels.h "
-                            f"does not declare"))
-                        continue
-                    tier = SEAM_TIERS.get(symbol, ("", ""))[0]
-                    if tier != "primitives":
-                        mismatches.append(Mismatch(
-                            where,
-                            f"row {index + 1} (`{name}`) resolves to "
-                            f"`{symbol}`, whose tier row says `{tier}`"))
-                    declared.add(symbol)
-            for symbol, (tier, _) in SEAM_TIERS.items():
-                if tier == "primitives" and symbol not in declared:
-                    mismatches.append(Mismatch(
-                        where,
-                        f"`{symbol}` is a primitive-tier seam symbol with no "
-                        f"primitives[] entry"))
     return mismatches
 
 
@@ -833,8 +1014,11 @@ def check(root: Path) -> int:
         return 1
     mismatches = check_capability_names(root, rows)
     mismatches += check_caps_json(root, rows)
+    mismatches += check_build_offers(root, rows)
+    mismatches += check_generated_backend_features(root, rows)
+    mismatches += check_retired_regions(root)
     mismatches += check_block_kinds(root)
-    mismatches += check_seam_inventory(root)
+    mismatches += check_seam_tiers(root)
     if mismatches:
         for mismatch in mismatches:
             print(f"FAIL: {mismatch}", file=sys.stderr)
@@ -849,12 +1033,16 @@ def check(root: Path) -> int:
     for name in absent:
         print(f"recorded: `{name}` is a vocabulary bit with no constant in "
               f"{TENSOR_H}, so no table here carries it", file=sys.stderr)
+    print("checked build-owned feature claims against the seam, backend "
+          "registrations, and generated table", file=sys.stderr)
+    print("checked in-tree seam pins against "
+          "include/nanochat/kernels.h", file=sys.stderr)
     kinds = parse_prose_kinds(_read(root, SPEC_KINDS))
     seam = parse_seam(_read(root, KERNELS_H))
     print(f"checked {len(kinds)} kinds of {SPEC_KINDS} section 2 against "
           f"{MODEL_SPEC_CC}, and {len(seam)} seam symbols of {KERNELS_H} "
-          f"against the primitives[] of {len(CAPS_JSON)} declarations: the two "
-          f"directions agree", file=sys.stderr)
+          f"against the tier table: all {len(seam)} symbols are classified",
+          file=sys.stderr)
     for spelling, (kind, reason) in KIND_ALIASES.items():
         if kind is None:
             print(f"recorded: {MODEL_SPEC_CC} accepts `{spelling}`, which has "
@@ -865,13 +1053,12 @@ def check(root: Path) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Generate the capability rows that are data, and check the "
-                    "rows that are prose, the block kinds, and the seam "
-                    "inventory.")
+                    "rows that are prose, the block kinds, and the seam tiers.")
     parser.add_argument("--write", action="store_true",
                         help="rewrite every generated region")
     parser.add_argument("--check", action="store_true",
-                        help="check the hand-written rows, the block kinds, "
-                             "and the seam inventory; write nothing")
+                        help="check the hand-written rows, build offers, block "
+                             "kinds, and seam tiers; write nothing")
     parser.add_argument("--root", default=str(REPO_ROOT),
                         help="the repository root (default: this checkout)")
     arguments = parser.parse_args(argv)

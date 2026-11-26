@@ -45,13 +45,25 @@ namespace {
 // The rule cannot live in the kernel seam: the family's own device gate calls
 // the kernel with a handful of elements, and a stop there would refuse the test
 // that proves the kernel. So the graph ends the process instead, and only on a
-// device: the reference backend declares no rate and states no budget.
+// real device: the reference backend declares no rate and states no budget.
+//
+// A simulated answer is not a real device. Under `--config=sim` the reference
+// backend reports a declared device's rates while every loop still runs on the
+// host, so the rate rule would judge host work by a card's cost. The capability
+// fields of that answer drive the plan; its performance fields drive the
+// roofline report. Neither one is a verdict on the pass, so a simulated build
+// states no verdict and the fixture shapes below one launch still run.
 //
 // The message names the code, both numbers, and the change that clears the
-// rule.section 1 is the record, and entry `pointwise_bf16` of
+// rule. Rule 1 of that file is the record, and entry `pointwise_bf16` of
 // `docs/baselines.json` holds the rates of the passes that clear it.
 void RefusePointwiseBelowTheFloor(const PointwiseParams& params,
                                   const char* which) {
+#if defined(NANOCHAT_SIMULATOR)
+  (void)params;
+  (void)which;
+  return;
+#endif
   const Caps caps = kernels::GetCaps();
   if (!caps.is_device) return;
   const std::string name = caps.device_name != nullptr ? caps.device_name : "";

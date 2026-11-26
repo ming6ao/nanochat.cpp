@@ -312,26 +312,20 @@ struct Caps {
   bool is_device = false;         // false for the CPU reference backend
   bool has_cublas = false;        // a batched GEMM library is available
   bool has_tensor_cores = false;  // fp16/bf16 MMA units
-  bool supports_fp32 = true;
-  bool supports_bf16 = false;
-  bool supports_fp8 = false;  // the E4M3/E5M2 tensor-core path (sm_89+)
-
-  // The mechanism bits: the OR of the kFeature* constants above. This sits
-  // beside the three precision flags rather than replacing them, because those
-  // three are the contract every existing caller reads and `Supports(DType)` is
-  // a dtype query, not a bit test. Zero claims nothing beyond the three flags,
-  // which is what a backend that reports no extra mechanism says.
+  // The mechanism bits: the OR of the kFeature* constants above. Precision
+  // support comes from this mask. `Supports(DType)` reads `fp8_storage` for
+  // fp8 storage tags; arithmetic gates read `fp8_gemm` separately.
   std::uint64_t feature_mask = 0;
 
   const char* device_name = "cpu";
 
-  // True when the device can run arithmetic at `dtype`. Only the compute dtypes
-  // are meaningful; int8 is storage-only.
+  // True when the device supports the precision represented by `dtype`.
+  // fp8 dtype tags describe storage; `fp8_gemm` is a separate arithmetic gate.
   bool Supports(DType dtype) const {
-    if (dtype == DType::kFp32) return supports_fp32;
-    if (dtype == DType::kBf16) return supports_bf16;
+    if (dtype == DType::kFp32) return HasFeature(kFeatureFp32);
+    if (dtype == DType::kBf16) return HasFeature(kFeatureBf16);
     if (dtype == DType::kFp8E4M3 || dtype == DType::kFp8E5M2) {
-      return supports_fp8;
+      return HasFeature(kFeatureFp8Storage);
     }
     return false;
   }

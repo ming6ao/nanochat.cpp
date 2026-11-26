@@ -35,17 +35,6 @@
 namespace nanochat {
 namespace {
 
-constexpr char kUsage[] =
-    "usage: nanochat_cli eval_bench [options]   (alias: eval_bench [options])\n"
-    "  --batch N              batch size (default 32)\n"
-    "  --iters N              timed forwards (default 10)\n"
-    "  --warmup N             warm-up forwards (default 3)\n"
-    "  --seed N               token/weight seed (default 42)\n"
-    "  --json                 write a nanochat.bench.v3 JSON report\n"
-    "  [model flags: --layers --heads --kv-heads --hidden --seq\n"
-    "   --vocab --padded-vocab --window-pattern --rope-base\n"
-    "   --value-embedding <0|1>]\n";
-
 // Deterministic xorshift64* so a run reproduces on any backend.
 class Rng {
  public:
@@ -77,14 +66,13 @@ constexpr char kProgram[] = "eval_bench";
 
 int RunEvalBench(int argc, char** argv) {
   Config model_config;
-  int batch = 32;
-  int iters = 10;
-  int warmup = 3;
-  std::uint64_t seed = 42;
+  int batch = 0;
+  int iters = 0;
+  int warmup = 0;
+  std::uint64_t seed = 0;
   bool json = false;
 
-  cli::FlagParser flags(kProgram);
-  flags.SetUsage(kUsage);
+  cli::FlagParser flags(kProgram, "eval_bench");
   flags.AddInt("--batch", &batch);
   flags.AddInt("--iters", &iters);
   flags.AddInt("--warmup", &warmup);

@@ -21,10 +21,10 @@
 //  (`"is_device": false`, the reference host) declares no row: it has no
 //     launch cost, no HBM rate and no tensor cores, and the MFU table has no
 //     rate for it.
-//   * `DeclaredFeatureMask`, the mechanism mask the same entry declares. It is
-//     a lookup rather than a `DeviceProfile` field because `DeviceProfile`
-//     describes a device's shape and the mask is a separate promise, and
-//     because a reference backend declares bits without contributing a row.
+//   * `DeclaredFeatureMask`, the device offers combined with feature bits from
+//     that backend's linked seam and override registrations. It is a lookup
+//     rather than a `DeviceProfile` field because the mask is a separate
+//     promise and a reference backend has no profile row.
 //  The planner and the reference backend's `GetCaps()` are its consumers.
 //
 // The unit is deliberately a leaf: it depends only on `nanochat/tensor.h` plus
@@ -60,6 +60,57 @@ constexpr const char* kBackendNames[] = {"cpu", "cuda"};
 // END GENERATED (tools/contract_vocabulary.py --write)
 constexpr int kBackendCount =
     static_cast<int>(sizeof(kBackendNames) / sizeof(kBackendNames[0]));
+
+struct BackendBuildFeatures {
+  const char* backend;
+  const char* const* names;
+  std::size_t count;
+};
+// BEGIN GENERATED (tools/contract_vocabulary.py --write)
+// clang-format off
+const char* const kCpuBuildFeatures[] = {
+    "primitive_tier_complete",
+    "stateful_adamw",
+    "stateful_muon",
+};
+const char* const kCudaBuildFeatures[] = {
+    "primitive_tier_complete",
+    "stateful_adamw",
+    "stateful_muon",
+    "override_rms_norm",
+    "override_qk_prep",
+    "override_classifier",
+};
+constexpr BackendBuildFeatures kBackendBuildFeatures[] = {
+    {"cpu", kCpuBuildFeatures, 3},
+    {"cuda", kCudaBuildFeatures, 6},
+};
+// clang-format on
+// END GENERATED (tools/contract_vocabulary.py --write)
+
+std::uint64_t BuildFeatureMask(const BackendBuildFeatures& entry) {
+  std::uint64_t mask = 0;
+  for (std::size_t i = 0; i < entry.count; ++i) {
+    std::uint64_t bit = 0;
+    if (ParseCapabilityName(entry.names[i], &bit)) mask |= bit;
+  }
+  return mask;
+}
+
+std::uint64_t BuildFeatureMask(const std::string& backend) {
+  for (const BackendBuildFeatures& entry : kBackendBuildFeatures) {
+    if (backend == entry.backend) return BuildFeatureMask(entry);
+  }
+  return 0;
+}
+
+std::uint64_t AllBuildFeatureBits() {
+  std::uint64_t mask = 0;
+  for (const BackendBuildFeatures& entry : kBackendBuildFeatures) {
+    mask |= BuildFeatureMask(entry);
+  }
+  return mask;
+}
 
 std::string ToLower(const std::string& value) {
   std::string out = value;
@@ -190,7 +241,8 @@ void ReadDeclaration(const char* backend, std::vector<DeclaredDevice>* out) {
   if (!root.is_object()) return;
   int vocabulary = 0;
   const json::Value* version = root.Find("capability_vocabulary");
-  if (version == nullptr || !version->Integer(&vocabulary) || vocabulary != 1) {
+  if (version == nullptr || !version->Integer(&vocabulary) || vocabulary < 1 ||
+      vocabulary > 2) {
     return;
   }
   const json::Value* devices = root.Find("devices");
@@ -205,7 +257,9 @@ void ReadDeclaration(const char* backend, std::vector<DeclaredDevice>* out) {
     if (!WantBool(entry, "is_device", &declared.is_device)) {
       declared.is_device = false;
     }
-    declared.mask = FeaturesMask(entry);
+    const std::uint64_t declared_mask = FeaturesMask(entry);
+    const std::uint64_t build_mask = BuildFeatureMask(backend);
+    declared.mask = (declared_mask & ~AllBuildFeatureBits()) | build_mask;
 
     DeviceProfile& profile = declared.profile;
     int major = 0;
@@ -221,8 +275,10 @@ void ReadDeclaration(const char* backend, std::vector<DeclaredDevice>* out) {
     bool flag = false;
     if (WantBool(entry, "has_tensor_cores", &flag))
       profile.has_tensor_cores = flag;
-    if (WantBool(entry, "supports_bf16", &flag)) profile.supports_bf16 = flag;
-    if (WantBool(entry, "supports_fp8", &flag)) profile.supports_fp8 = flag;
+    profile.supports_bf16 = (declared.mask & kFeatureBf16) != 0;
+    profile.supports_fp8 =
+        (declared.mask & (kFeatureFp8Storage | kFeatureFp8Gemm)) ==
+        (kFeatureFp8Storage | kFeatureFp8Gemm);
     double rate = 0.0;
     if (WantNumber(entry, "peak_fp32_flops", &rate))
       profile.peak_fp32_flops = rate;
@@ -422,13 +478,10 @@ Caps CapsFromProfile(const DeviceProfile& profile) {
   caps.is_device = true;
   caps.has_cublas = true;
   caps.has_tensor_cores = profile.has_tensor_cores;
-  caps.supports_fp32 = true;
-  caps.supports_bf16 = profile.supports_bf16;
-  caps.supports_fp8 = profile.supports_fp8;
   caps.device_name = profile.name;
-  // The mechanism mask comes from the same declaration the profile does, so a
-  // simulated device reports the bits its caps file names rather than a second
-  // hand-written list (`docs/capability_bits.md` section 1).
+  // The mask combines the device's declared bits with build features from the
+  // generated backend table. The check keeps build claims in sync with the seam
+  // and override registrations.
   caps.feature_mask = DeclaredFeatureMask(profile.name);
   return caps;
 }

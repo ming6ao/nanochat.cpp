@@ -26,6 +26,12 @@ filegroup(
     srcs = ["caps.json"],
 )
 
+# The contract check reads the registrations as the CUDA build's override bits.
+filegroup(
+    name = "fused_overrides_source",
+    srcs = ["fused_overrides.cc"],
+)
+
 # The one place a capability *name* meets a capability *bit*: the table that
 # maps the `docs/capability_bits.md` vocabulary onto the `kFeature*` constants in
 # `nanochat/tensor.h`, with a compile-time distinctness check and a run-time
@@ -50,11 +56,10 @@ cc_library(
 # was. The three queries are ordinary host functions, so a host test can read
 # what the device answers without a kernel of its own (see `launch_probe`).
 #
-# `GetCaps()` fills `Caps::feature_mask` from two inputs and no third one: the
-# caps.json-derived profile entry (`//src:device_profile`, the same leaf the CPU
-# backend links for the simulator, docs/build.md, dependency invariants) and the precision
-# facts `cudaDeviceProp` reports. The mask is checked against the vocabulary
-# before it is returned.
+# `GetCaps()` fills `Caps::feature_mask` from three sources: device features in
+# the caps.json-derived profile, build features from `src/device_profile.cc`,
+# and precision facts from `cudaDeviceProp`. The mask is checked against the
+# vocabulary before it is returned.
 cuda_library(
     name = "device",
     srcs = ["device.cu"],
