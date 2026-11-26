@@ -318,6 +318,8 @@ docs/               reference and how-to
   dependency invariants, the build configurations, the resource bounds, the
   third-party code, the backends and their precision, the Python distribution,
   the parity seam, and the log of measured runs.
+- [docs/cli.md](docs/cli.md): the one command binary, its flags, and its
+  exit codes.
 - [docs/testing.md](docs/testing.md): test tiers, the oracle, and the gates.
 - [docs/sandbox.md](docs/sandbox.md): the resource budgets and the agent
   session scope.

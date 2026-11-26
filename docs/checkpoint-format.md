@@ -606,7 +606,7 @@ Parallel (FSDP).
 
 The runtime keeps one full model replica per device. It shards only the batch.
 `docs/distributed.md [The single-client multi-device
-runtime](distributed.md#the-single-client-multi-device-runtime)` section 5.4
+runtime](distributed.md#the-single-client-multi-device-runtime)`
 states the policy:
 
 | Object | Placement |

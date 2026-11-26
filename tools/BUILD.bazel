@@ -40,8 +40,8 @@ exports_files([
 filegroup(
     name = "sandbox_data",
     srcs = [
-        "sandbox/nanochat.slice",
-        "sandbox/profiles.json",
+        "//tools/sandbox:nanochat.slice",
+        "//tools/sandbox:profiles.json",
     ],
 )
 
@@ -222,6 +222,7 @@ py_test(
         "//:README.md",
         "//docs:markdown",
         "//src:commands.cc",
+        "//tools/sandbox:profiles.json",
     ],
     size = "small",
 )

@@ -113,7 +113,7 @@ The slot names above are the `BlockActivations` fields in `src/ops.h`, so the
 declaration and the workspace are the same list rather than two lists that
 must agree. A composition reads only the slots its kinds declare, which is
 what lets a fused override and a composition share one workspace
-(block_kinds.md §3, and §7.6 condition 1 of
+([saved slots and the workspace-sharing rule](block_kinds.md#saved-slots-and-the-workspace-sharing-rule), and [when a composition cannot express its backward](kernels.md#when-a-composition-cannot-express-its-backward) condition 1 of
 [model-bringup.md](model-bringup.md)).
 
 `Config` never learns which kind a block names, and the graph never learns
@@ -444,7 +444,7 @@ tools/nanochat bench -- ./bazel-bin/src/nanochat_cli train --profile big --muon
 
 The `muon:` rows carry `ns=` in the shape column and `polar:` carries the
 products alone, so the elementwise share is one subtraction
-([performance.md](performance.md) section 2.1).
+([the measurement protocol](performance.md#the-measurement-protocol)).
 
 ### Optimizer state
 

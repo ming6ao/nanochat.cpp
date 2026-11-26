@@ -467,7 +467,7 @@ The steps are:
 
 The runtime stages the gradients through the kernel seam, so the CUDA build
 needs no vendor collective. The T4 GPUs do not have a peer link, so the
-peer-to-peer fast path waits (section 10.1).
+peer-to-peer fast path waits.
 
 ## The training seam between Python and C++
 
@@ -479,7 +479,7 @@ training driver.
 
 `post-training.md` stays the design of record for the post-training
 features. This document is the authority for the Python and C++ boundary. It
-revises section 4.1 of [post-training.md](post-training.md) on the owner of
+revises [the orchestration of post-training.md](post-training.md#orchestration-and-the-sandbox) on the owner of
 the packer.
 
 The companion documents are:
@@ -612,14 +612,14 @@ existing C++ method or one new driver method.
 | `nanochat_rl_step` | a new file-driven reinforcement-learning step |
 
 No new batch type is necessary. A target of `-1` already encodes the loss mask
-for supervised fine-tuning (`include/nanochat/model.h:56`). The weighted
+for supervised fine-tuning (`include/nanochat/model.h`). The weighted
 backward already carries the per-row weight for reinforcement learning
-(`include/nanochat/model.h:76`). A separate mask field would create two mask
+(`include/nanochat/model.h`). A separate mask field would create two mask
 channels with no precedence rule.
 
 #### The packed-row data path (partly done)
 
-`DocumentSource` yields raw text (`include/nanochat/dataloader.h:22`). The
+`DocumentSource` yields raw text (`include/nanochat/dataloader.h`). The
 `DataLoader` tokenizes and packs that text. A supervised fine-tuning source
 cannot use `DocumentSource`, because Python already rendered the text into
 token ids and targets.
@@ -647,7 +647,7 @@ checkpoint and keeps the fresh optimizer state
 load](checkpoint-format.md#the-runtime-load)).
 
 `TrainLoop` (`src/train.h`) still lacks the packed-row source and these items
-from post-training.md section 12:
+from post-training.md:
 
 1. A progress-based learning-rate schedule.
 2. A flat or ramped Muon momentum option.
@@ -877,7 +877,7 @@ class Transport {
                        Rendezvous* rendezvous) = 0;
   // Publishes the local transfer window to the peer and imports the peer's
   // window. `window` is owned by the adapter. Call once, and again after a
-  // growth (section 5.4).
+  // growth.
   virtual bool RegisterWindow(void* window, std::size_t bytes) = 0;
   // The number of receive slots for this direction. A ring needs two.
   virtual int SlotCount() const = 0;

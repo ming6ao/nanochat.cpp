@@ -9,7 +9,7 @@ golden trace (`docs/model-bringup.md`: one definition of semantics, N
 implementations, one golden trace).
 
 This file is the authority for the kind names. The field list that carries
-them is `include/nanochat/model_spec.h` (§8 of the same document), and the
+them is `include/nanochat/model_spec.h` ([the model description](model.md#the-model-description)), and the
 names are consumed verbatim as strings by `models/<name>/spec.json`.
 
 Related material:
@@ -39,7 +39,7 @@ per group:
 Plus an optional per-block dtype policy. That is the whole entry list. A field
 outside it is a spec format change and needs the version rise of
 [versions.md](versions.md) plus a stated meaning the existing groups cannot
-express (§8). This is the guard against the block list drifting into a graph
+express ([the model description](model.md#the-model-description)). This is the guard against the block list drifting into a graph
 intermediate representation.
 
 The list is closed in both directions: every kind a block may name appears
@@ -174,7 +174,7 @@ it rather than embedding it in a model package under a private name.
 ## What is not a block kind
 
 - **A composition that is not a block.** `GradNorm` and `ScalarDot` are
-  compositions (§7.1 of the bring-up document) but no block list names them;
+  compositions ([source isolation](model-bringup.md#source-isolation)) but no block list names them;
   they belong to the graph, not to a block. A composition becomes a kind only
   when the block list needs a slot for it.
 - **A kind outside the block list.** The embedding lookup, the value-embedding

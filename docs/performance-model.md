@@ -423,7 +423,7 @@ Three results follow.
    memory-bound work: the optimizer row and the norm-and-pointwise row. That
    still leaves the step an order of magnitude below the host program. The
    chain therefore records a step time and gates the two legs against each
-   other, instead of claiming a throughput (gates G2 and G3 of
+   other, instead of claiming a throughput (the two gates of
    post-training.md [The scale-up of that chain](post-training.md#the-scale-up-of-that-chain), [orchestration and the sandbox](post-training.md#orchestration-and-the-sandbox)).
 3. **The bf16 precision does not move the step time.** The H100 `standard` bound
    of 0.764 ms sits inside a step of tens of milliseconds, so a bf16 leg and an
@@ -620,7 +620,7 @@ predicted work ratio. A `v2` document is refused by `attain` with the version
 it found, because two reports from different versions describe different work.
 
 The chain of post-training.md does not pass
-`--muon-ns-steps`, so gate G3 compares its prediction with the model
+`--muon-ns-steps`, so the run gate compares its prediction with the model
 arithmetic only, as [the bound at the two chain
 shapes](#the-bound-at-the-two-chain-shapes) records.
 
@@ -640,7 +640,7 @@ compares the two.
 - The model's `work_ratio` is `issued_flops / flops`, and 0 when the row counts
   no arithmetic.
 
-`docs/performance.md` section 3.1 gives the precedent. The earlier attention
+[the attention benchmark](performance.md#the-attention-benchmark) gives the precedent. The earlier attention
 tile recomputed the query-key product once per owned output dimension, so the
 issued work grew with the square of the head width. A measured ratio near 2.0
 at `d8_s512` shows that fault with no device in the loop, and the predicted
@@ -733,11 +733,12 @@ shape](#the-reference-throughput-shape), which is the first measured row this
 tree has at a throughput shape. One base stage, one `H100` 80GB HBM3, bf16,
 from the `train_h100_big` entry of [baselines.json](baselines.json):
 
-| Date | Revision | Device | Build | Precision | Configuration | Bound | Measured | Fraction | Validated on | Gap cause |
-|---|---|---|---|---|---|---|---|---|---|---|
-| 2026-11-10 | `d6f0365` | 1 x H100 | bf16 | bf16 | d20, hidden 1280, batch 16, grad-accum 1, 5.84e9 tokens | 64.09 ms | 180.37 ms | 0.355 | NVIDIA H100 80GB HBM3 | Split at this shape by a trace ([the split at the throughput shape](#the-split-at-the-throughput-shape)): half the step carries the counted multiplies, and half carries none |
+| Revision | Device | Build | Precision | Configuration | Bound | Measured | Fraction | Validated on | Gap cause |
+|---|---|---|---|---|---|---|---|---|---|
+| `d6f0365` | 1 x H100 | bf16 | bf16 | d20, hidden 1280, batch 16, grad-accum 1, 5.84e9 tokens | 64.09 ms | 180.37 ms | 0.355 | NVIDIA H100 80GB HBM3 | Split at this shape by a trace ([the split at the throughput shape](#the-split-at-the-throughput-shape)): half the step carries the counted multiplies, and half carries none |
 
-This row is transcribed from that entry and not generated, because a step
+The revision names the run, and the date is in the log at the end of this
+document. This row is transcribed from that entry and not generated, because a step
 measurement is not a `nanochat.bench.v3` document. `attain` joins a bound with
 a row of the counter table, and a trace is a profile artifact and not a
 report, so it does not join either.
@@ -750,7 +751,7 @@ it. A trace at this shape separates them:
 1. The achieved GEMM rate. The bound charges every matrix multiply at the
    declared 989 TFLOP/s, and the vendor mainloop reads 0.87 to 0.97 of cuBLAS,
    which itself holds 70 to 80 percent of the peak
-   (kernels.md [The GEMM: the warpgroup body and cuBLAS](kernels.md#the-gemm-the-warpgroup-body-and-cublas) section 5.8). That is a factor of 1.3 to 1.5.
+   (kernels.md [The GEMM: the warpgroup body and cuBLAS](kernels.md#the-gemm-the-warpgroup-body-and-cublas)). That is a factor of 1.3 to 1.5.
 2. The orthogonalisation. [the reference throughput shape](#the-reference-throughput-shape) prices that row at 0.48 of its own
    bound, and it is 16.7 percent of the step.
 3. The launch and host path. A trace at this shape answers this candidate:
@@ -885,3 +886,13 @@ in `//tests:device_profile_test`. Check 6 needs the A0 measurement.
 - precision.md — the fp8 rule and the layer set.
 - attention.md — the option decision the
   model gates.
+
+## Logs
+
+A dated record of a real run, newest first.
+
+### 2026-11-10 — the first row at a throughput shape
+
+One base stage on one `H100` 80GB HBM3 at bf16, revision `d6f0365`, at
+[depth 20, hidden 1280](#the-reference-throughput-shape). The bound was
+64.09 ms and the measurement 180.37 ms, which is 0.355 of the bound.

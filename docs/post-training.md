@@ -196,7 +196,7 @@ For each training example, per step:
    token ids and masks.
 3. The bridge decodes the samples, computes the reward, and forms
    `advantage = reward - mean(reward)` across the samples of that example.
-   Phase 6 of section 12 replaces this baseline with the group-relative form.
+   Phase 6 replaces this baseline with the group-relative form.
 4. The bridge masks the prompt positions and the forced tool-output positions.
    The sampled positions stay. This is the same `mask = 0` rule as SFT.
 
@@ -265,7 +265,7 @@ So a warm start is one download, and it never needs an image build.
 The smoke shape holds 32 rollouts per step. At 256 completion tokens each, the
 rollout reply is one line of about 15000 integers, which is about 75 KiB. The
 pipe carries that. A larger batch needs the reply split across messages, which
-is part of Phase 8 of section 12.
+is part of Phase 8.
 
 The container commits the `nanochat-runs` Volume every ten seconds, and a
 client sees a record only after a commit. A crash between two commits loses
@@ -362,7 +362,7 @@ Implementation: `include/nanochat/data.h`; `src/optim_state.h`;
   sandbox apply ([sandbox.md](sandbox.md)).
 
 Implementation: `src/sft_command.cc` with `python/nanochat_cpp/sft.py`, and
-`src/rl_worker_command.cc` with `python/nanochat_cpp/rl.py` (section 11).
+`src/rl_worker_command.cc` with `python/nanochat_cpp/rl.py`.
 
 ## Invariants and non-goals
 
@@ -407,7 +407,7 @@ stages](#the-chain-one-job-file-three-stages) exist. The multi-prompt C ABI
 binding and the tool-forcing driver are not implemented.
 
 This section shows how to run reinforcement learning (RL) in a notebook.
-Section 5 of this page and `docs/distributed.md` [The training seam between
+[Implementations](distributed.md#implementations) of this page and `docs/distributed.md` [The training seam between
 Python and C++](distributed.md#the-training-seam-between-python-and-c),
 [Training loop integration](distributed.md#training-loop-integration) hold the
 same design from the other side. [the chain: one job file, three
@@ -830,7 +830,7 @@ The reward is a class with a `reward` method, which `_normalize_task` accepts,
 so no Hub dataset loads. It is graded: 1.0 for the right number, 0.5 for the
 `####` marker, and otherwise the character overlap with the reference. A
 graded reward keeps the advantages from collapsing (Phase 6 of
-`post-training.md` §12).
+`post-training.md`).
 
 The corpus builder copies the committed parquet and tokenizer into
 `<run_root>/<run_id>/corpus/`, and writes
@@ -845,15 +845,15 @@ are its own: the committed example job of [the pipeline
 module](#the-pipeline-module) asks for 200 base steps, 200 SFT steps, 8 RL
 steps, and one evaluator batch, and a test job asks for the `demo` shape and
 whatever schedule the test pins. The measured numbers quoted in this section
-are the 2026-10-31 runs of the `demo` shape at 100, 100, and 5 steps, and they
+are the recorded runs of the `demo` shape at 100, 100, and 5 steps, and they
 stay as recorded.
 
 | Host | Backend | Arch | Sandbox | Build | Gate |
 |---|---|---|---|---|---|
 | Local CPU | `cpu` | none | `train` scope | Bazel | `//python:pipeline_test`, default loop |
-| Local GPU | `cuda` | GPU | `t1-gpu` queue job | Bazel | none: the chain's device leg is retired by the pointwise floor (section 7.2) |
+| Local GPU | `cuda` | GPU | `t1-gpu` queue job | Bazel | none: the chain's device leg is retired by the pointwise floor |
 | Colab | `cuda` | `sm_75` | `none` | bootstrap + Bazel | manual run; owed ([colab with a T4](#colab-with-a-t4)) |
-| Modal, T4 leg | `cuda` | `sm_75` | `none` | container build, cache Volume, fp32 | `modal run ...::pipeline_demo`; recorded 2026-10-31 ([modal: two legs, a T4 at fp32 and an H100 at bf16](#modal-two-legs-a-t4-at-fp32-and-an-h100-at-bf16)) |
+| Modal, T4 leg | `cuda` | `sm_75` | `none` | container build, cache Volume, fp32 | `modal run ...::pipeline_demo`; recorded ([modal: two legs, a T4 at fp32 and an H100 at bf16](#modal-two-legs-a-t4-at-fp32-and-an-h100-at-bf16)) |
 | Modal, H100 leg | `cuda` | `sm_90` | `none` | container build, cache Volume, bf16 | the same entry point at a batch that clears the pointwise floor: `h100` needs batch 20, and `big` clears it at 16. G1 to G3 pass ([modal: two legs, a T4 at fp32 and an H100 at bf16](#modal-two-legs-a-t4-at-fp32-and-an-h100-at-bf16)) |
 | Modal CPU | `cpu` | none | `none` | container build, CPU config | verification only |
 
@@ -998,7 +998,7 @@ Each leg mirrors what the single leg did:
 
 Gates G1 to G3 are [the three gates of the two
 legs](#the-three-gates-of-the-two-legs)'s subject. Their first two-leg run is
-row 9 of post-training.md, and it ran on 2026-10-31: the T4 leg measured
+row 9 of post-training.md, and the recorded run measured on the T4 leg:
 128.74 ms per base step and the H100 leg 124.39 ms, and all three gates
 passed. The chain reports `startup_check: not_run`, because the mesh trainer
 does not call the hardware correctness gate; the fp8 path on Hopper needs its
@@ -1156,7 +1156,7 @@ bf16 and fp8. This plan takes bf16 for three reasons:
   hardware correctness gate. The chain's base stage is the mesh trainer, and it
   does not call `RunHardwareCorrectnessGate`, so the first H100 run reported
   `startup_check: not_run`. A hand-wired gate then failed in
-  `cublasLtMatmulAlgoGetHeuristic` with status 15 on Hopper (section 14). The
+  `cublasLtMatmulAlgoGetHeuristic` with status 15 on Hopper. The
   bf16 leg therefore proves the bf16 training path, not the fp8 operators.
 
 What the leg does not prove is the fp8 training graph and the fp8 planner
@@ -1313,3 +1313,15 @@ selects one leg.
 
 The T4 leg runs first. The T4 artifact therefore survives an H100 failure, and
 a reviewer reads the cheap leg while the expensive leg runs.
+
+## Logs
+
+A dated record of a real run, newest first.
+
+### 2026-10-31 — the `demo` chain on three hosts
+
+The measured numbers in [the pipeline module](#the-pipeline-module), the
+`Modal, T4` row of its host table, and row 9 of this document are the runs of
+this date: two hundred base steps, two hundred supervised steps, eight
+reinforcement steps, one evaluator batch, and the `demo` shape at 100, 100, and
+5 steps.

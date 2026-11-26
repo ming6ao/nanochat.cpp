@@ -327,7 +327,7 @@ def render_markdown(rows: list[Row], models: list[str],
                              graphs=", ".join(row.graphs), status=row.status))
     lines += [
         "",
-        "Tier rule (section 11): T0 CPU for every model; Emulation for a "
+        "Tier rule: T0 CPU for every model; Emulation for a "
         "device with no physical sample; T1 GPU correctness on real silicon; "
         "T2 GPU parity only for the flagship, at a wave boundary.",
         "",

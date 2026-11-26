@@ -16,7 +16,7 @@ and [pointwise_ops.md](pointwise_ops.md) is downstream of one.
 ## How to use this file
 
 - **Read it before a bring-up.** A device bring-up that reopens D-001 has
-  already been answered in §7.2; the review cites the record.
+  already been answered in [the primitive tier](kernels.md#the-primitive-tier); the review cites the record.
 - **A decided record is closed.** D-001 to D-005 carry **Decided**. They are not
   reopened by preference, by a new team's taste, or by a benchmark. They are
   reopened only by new evidence of the kind named in the record, and only by the
@@ -89,7 +89,7 @@ entry point with modes, or two entry points?
 - A mode field would hide which algorithm a call site uses, which is the one
   thing a reviewer of a numeric change needs to see.
 - Option 3 is the state the tree is in and it is what the tier exists to end: a
-  device without the fused family cannot run the graph at all (§7.4).
+  device without the fused family cannot run the graph at all ([the fallback chain](kernels.md#the-fallback-chain)).
 
 **Consequences.** `RowReduce` is the highest-risk line in the tier, because
 one descriptor serves three call sites with different combine ops and offsets;
@@ -122,11 +122,11 @@ op code, or a materialized operand?
 **Evidence.**
 
 - Option 3 costs a buffer and a pass that grow with the sequence length, for one
-  line of arithmetic. §7.2 records the reason the broadcast exists at all.
+  line of arithmetic. [the primitive tier](kernels.md#the-primitive-tier) records the reason the broadcast exists at all.
 - Option 1 raises the required bring-up cost: every entry point is a thing every
-  device implements forever, and §7.5 counts the tier in entry points. The
+  device implements forever, and the reason the tiers reduce the effort counts the tier in entry points. The
   broadcast has no different access pattern, no different units, and no
-  different correctness argument, which is exactly the test §7.2 uses to decide
+  different correctness argument, which is exactly the test [the primitive tier](kernels.md#the-primitive-tier) uses to decide
   that the two *reductions* are separate entries.
 - Option 2 keeps the closed enum as the safety net: a backend that misses the
   code fails to compile, which is cheaper than a link error and much cheaper than
@@ -137,7 +137,7 @@ op code, or a materialized operand?
 **Consequences.** `row_width` joins the parameter block, which is why the
 block replaces the scalar argument list (D-003). The two call sites and the
 full statement of the width's meaning are in
-[pointwise_ops.md](pointwise_ops.md) §3.1.
+[the row-scale code](pointwise_ops.md#krowscale-the-row-width-and-why-a-code-and-not-an-entry-point).
 
 ---
 
@@ -160,23 +160,23 @@ is a device's numeric obligation for a code?
 
 **Answer.** Option 2. The closed enum is
 [pointwise_ops.md](pointwise_ops.md) [how to use this
-file](#how-to-use-this-file); the bounds are its §4.
+file](#how-to-use-this-file); the bounds are [the accuracy bounds](pointwise_ops.md#the-accuracy-bounds).
 
 **Evidence.**
 
 - One build links the runtime and every backend, so a code cannot skew between
   them, and a missing code can be made to fail to compile. That is the cheapest
-  safety net available (§7.7 decision 1).
+  safety net available ([the op codes](pointwise_ops.md#the-codes) decision 1).
 - A stable numeric table is needed only when a program carrying a code can
   arrive from a different build than the runtime. That is the executable
   container's problem and it is out of scope ([the nine records at a glance](#the-nine-records-at-a-glance)).
 - `exp`, `tanh`, and `rsqrt` are not bit-exact across devices, so without a
   declared bound a device's fast `expf` shifts the loss and the tolerance gate
-  blames the wrong layer (§7.7 decision 4). `docs/testing.md`, [The shared rounding header](testing.md#the-shared-rounding-header) is
+  blames the wrong layer ([the op codes](pointwise_ops.md#the-codes) decision 4). `docs/testing.md`, [The shared rounding header](testing.md#the-shared-rounding-header) is
   the precedent: share the rule, not the implementation.
 - `alpha` and `beta` already carry three meanings across five codes, and the row
   broadcast needs a width, so the scalar argument list has to become a block
-  (§7.7 decision 3).
+  ([the op codes](pointwise_ops.md#the-codes) decision 3).
 - Option 3 is what the tier exists to avoid: it multiplies the entry-point count
   by the number of arithmetic legs, and every device would implement every leg.
 
@@ -204,7 +204,7 @@ Keep the fused family, stage on the host, or extend the primitive set?
 3. Stage the missing step through the host, so the composition is expressible
    without a new entry point.
 
-**Answer.** Option 2. The rule, verbatim from §7.6:
+**Answer.** Option 2. The rule, verbatim from [when a composition cannot express its backward](kernels.md#when-a-composition-cannot-express-its-backward):
 
 > When a composition's backward needs an operation the primitive set lacks, add
 > the missing primitive. Do not keep a fused family. A new primitive serves every
@@ -213,7 +213,7 @@ Keep the fused family, stage on the host, or extend the primitive set?
 
 **Evidence.**
 
-- Option 1 is the coupling §5 exists to break: a device that lacks the one fused
+- Option 1 is the coupling [why a second model touches the first](model-bringup.md#why-a-second-model-touches-the-first) exists to break: a device that lacks the one fused
   family cannot run the graph at all, and every future device pays for it.
 - Option 3 is the current tree's habit and it is why the CPU backend is slow
   today. A host round trip is a synchronisation point per step, and it makes the
@@ -228,7 +228,7 @@ Keep the fused family, stage on the host, or extend the primitive set?
 instead of reintroducing a fused family. The report goes to the contract
 owner, because a new primitive is a seam change. Before a fused override is
 removed, its composition's backward must match the fused backward's trace at
-`T1 GPU correctness` shapes, within tolerance (§7.6).
+`T1 GPU correctness` shapes, within tolerance ([when a composition cannot express its backward](kernels.md#when-a-composition-cannot-express-its-backward)).
 
 ---
 
@@ -250,7 +250,7 @@ Where do the two meet, and when?
 
 **Answer.** Option 2.
 
-**Evidence.** §9.1's four rules, each of which excludes one of the others:
+**Evidence.** [the planner](planner.md)'s four rules, each of which excludes one of the others:
 
 - **Pure.** A plan is built for a fabricated capability mask, so a device can be
   tested under `T0 CPU` before the silicon exists. Option 1 cannot be tested that
@@ -258,7 +258,7 @@ Where do the two meet, and when?
 - **One caller at first.** `Model::Create` calls it and stores the plan; no entry
   point changes. Nothing else re-decides at launch (option 1's failure mode).
 - **Observable.** `tools/nanochat doctor` prints the plan from a probe spec, so a
-  user proves why their path changed without reading source (§9 rule 6).
+  user proves why their path changed without reading source ([the capability negotiation](emulation-engine.md#the-device-answer) rule 6).
 - **Never mutates the device.** The planner answers a question; something else
   acts on it.
 - The plan has one dimension more than a model — `(model, device, graph)` —
@@ -311,13 +311,13 @@ is a field to add; a field it never touches is a field to consider dropping; a
 workaround is a missing field wearing a disguise. Two further call sites are
 part of the evidence and not a separate record: the `Classifier` row reduction
 with a vocabulary offset (the offset case) and the `kRowScale` backward (the
-dot case, [pointwise_ops.md](pointwise_ops.md) §3.1).
+dot case, [the row-scale code](pointwise_ops.md#krowscale-the-row-width-and-why-a-code-and-not-an-entry-point)).
 
 **What happens with the answer.** "The declared fields suffice" closes the
 record with no header change. "A field is missing, or is superfluous" is a
 follow-up report to the contract owner, who owns `include/nanochat/kernels.h`:
 the CPU node that runs the experiment does not edit the header, and a silent
-second edit is exactly what §7.2 forbids. The edit lands as one additive seam
+second edit is exactly what [the primitive tier](kernels.md#the-primitive-tier) forbids. The edit lands as one additive seam
 change with its own version rise in [versions.md](versions.md).
 
 **Why this record is first.** The primitive set that D-006 produces is what
@@ -329,7 +329,7 @@ settling it first is what keeps the other records from moving.
 ## D-007 — Absolute bounds, or units in the last place?
 
 **Status:** **Open.** **Phase:** P1. **Would bump:** the kernel seam when a
-bound moves (a tightening is free, a loosening needs the §11 review).
+bound moves (a tightening is free, a loosening needs [the conformance matrix](model-bringup.md#the-conformance-matrix) review).
 
 **Question.** D-003 decided that every op code carries a declared accuracy
 bound. In what form: units in the last place, or an absolute bound per code?
@@ -341,7 +341,7 @@ bound. In what form: units in the last place, or an absolute bound per code?
 3. No per-code bound: one graph-level tolerance for the whole model.
 
 **Working answer.** Option 2, implemented by the table in
-[pointwise_ops.md](pointwise_ops.md) §4 with one bound and one envelope per
+[pointwise_ops.md](pointwise_ops.md) [the accuracy bounds](pointwise_ops.md#the-accuracy-bounds) with one bound and one envelope per
 code.
 
 **Evidence that will settle it.** The loss-curve comparison at the tolerance
@@ -371,7 +371,7 @@ with the record name when it does not.
 
 **What happens with the answer.** If the comparison holds, the record closes
 with the table as written. If one substitution leaves `kLossRtol`, the answer
-is not "loosen the tolerance" (§11: a loosened tolerance turns the gate into
+is not "loosen the tolerance" ([the conformance matrix](model-bringup.md#the-conformance-matrix): a loosened tolerance turns the gate into
 self-certification) — it is either a tighter device implementation or a bound
 that says what is true, recorded here first.
 
@@ -381,7 +381,7 @@ that says what is true, recorded here first.
 
 **Status:** **Open.** **Phase:** P2.
 
-**Question.** §7.6 condition 2 exempts `Attention`, because its backward needs
+**Question.** [when a composition cannot express its backward](kernels.md#when-a-composition-cannot-express-its-backward) condition 2 exempts `Attention`, because its backward needs
 a `T x T` intermediate and it is already primitive. If a second composition
 turns up whose backward needs the same pattern, does it become a second
 primitive?
@@ -407,7 +407,7 @@ today: `Attention` is the only case, and it is already one. The answer is what
 will happen the first time a second case appears.
 
 **Evidence that will settle it.** Attempt every composition's backward over
-the P0 primitive set in a scratch branch and count the gaps (§7.6): a gap that
+the P0 primitive set in a scratch branch and count the gaps ([when a composition cannot express its backward](kernels.md#when-a-composition-cannot-express-its-backward)): a gap that
 is a `T x T` pattern is option 1's first real case; a gap that is anything
 else is D-004's missing primitive. Today the count of `T x T` gaps beyond
 `Attention` is zero, which is why no second primitive is added in this
@@ -417,7 +417,7 @@ campaign.
 `seq^2` and a second tiling convention to keep in agreement with the
 primitive's, for an operation the device implements natively anyway. Option 3
 reintroduces the fused family that D-004 forbids, and it is the configuration
-§7.4 condition 1 cannot check: with no composition there is nothing for the
+[the fallback chain](kernels.md#the-fallback-chain) condition 1 cannot check: with no composition there is nothing for the
 override to match.
 
 ---
@@ -447,23 +447,23 @@ contract change.
 
 **Evidence.**
 
-- `AGENTS.md` §6 forbids two owners editing one file, so a shared kind directory
+- the conflict avoidance checklist of `AGENTS.md` forbids two owners editing one file, so a shared kind directory
   would have two model owners writing one source file. Option 2 is excluded by
   the ownership map before it is a technical question.
 - The composition tier already owns the definition of every kind's semantics
-  (§7.4 condition 2: `src/ops.cc` *is* the composition tier). So the default
+  ([the fallback chain](kernels.md#the-fallback-chain) condition 2: `src/ops.cc` *is* the composition tier). So the default
   implementation is not in a model package at all, and a per-model directory is
   an exception rather than a plan.
 - `models/nanochat-default` is the proof: it creates `block_kinds/` only if its
   spec needs a kind with no shared implementation, and it leaves the directory
   out rather than committing an empty placeholder.
 - A shared kind moves to a shared package only as a contract change, recorded
-  here and in [block_kinds.md](block_kinds.md) §5, for the same reason a
+  here and in [block_kinds.md](block_kinds.md) [sharing, divergence, and addition](block_kinds.md#sharing-divergence-and-addition), for the same reason a
   tolerance change is a contract-owner review: one owner's edit would otherwise
   reach another model.
 
 **What happens with the answer.** A divergence is a new kind, not a flag on a
-shared one ([block_kinds.md](block_kinds.md) §5). The first model that needs a
+shared one ([block_kinds.md](block_kinds.md) [sharing, divergence, and addition](block_kinds.md#sharing-divergence-and-addition)). The first model that needs a
 kind with no shared implementation creates its own directory and cites this
 record.
 
@@ -473,9 +473,9 @@ record.
 
 - **A tolerance value.** Per-model tolerances live in
   `models/<name>/tolerances.json`. The *review rule* is decided (a tolerance
-  change is a contract-owner review, §11); the numbers are the model's.
+  change is a contract-owner review, [the conformance matrix](model-bringup.md#the-conformance-matrix)); the numbers are the model's.
 - **A tile size, a thread count, a cache hint.** Device tuning, invisible to a
-  caller, not a contract ([capability_bits.md](capability_bits.md) §5).
+  caller, not a contract ([capability_bits.md](capability_bits.md) [what is not a bit](capability_bits.md#what-is-not-a-bit)).
 - **The numeric values of the op-code enum, the bit values in the mask, and the
   magic words.** These are build artifacts, not contracts
   ([pointwise_ops.md](pointwise_ops.md) [how to use this file](#how-to-use-this-file), [capability_bits.md](capability_bits.md)

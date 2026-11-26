@@ -59,7 +59,7 @@ One GPU gains from fp16: the Turing T4. The gain costs a second compute type,
 a second storage tag, a loss-scaling project, an emulator header, and a second
 test leg. The bf16 path replaces that build and needs no loss scaling. The
 PyTorch reference makes the same choice and uses fp32 on pre-Ampere hardware
-(`nanochat/common.py:17-32`).
+(`nanochat/common.py`).
 
 ## Device capabilities
 
@@ -110,7 +110,7 @@ reserved.
 
 This rule is stricter than the reference. The reference keeps matrix
 parameters in fp32 but casts the embeddings to the compute dtype
-(`gpt.py:262-266`), so its embedding gradients are bf16. This tree keeps every
+(`gpt.py`), so its embedding gradients are bf16. This tree keeps every
 parameter gradient in fp32.
 
 A bf16 build needs a mixed GEMM. The weight-gradient GEMM reads bf16 operands

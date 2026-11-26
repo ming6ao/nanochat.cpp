@@ -617,7 +617,7 @@ Run the pipeline in this order:
 1. One step, to check the memory and the launch.
 2. Fifty steps, to check the loss trajectory and the step time.
 3. The full run.
-4. The evaluation in section 9.
+4. The evaluation.
 
 ### The evaluation
 

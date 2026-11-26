@@ -303,6 +303,7 @@ without a GPU.
 then the fp32 tile, then cuBLAS. The seam keeps its two entries, and
 `include/nanochat/kernels.h` stays byte for byte.
 
+```bash
 # The family test, including the head-width-128 cases of gate V3.
 modal run tools/modal/app.py::gpu_job --name attention_check
 
@@ -400,11 +401,11 @@ is the 220 transpose launches.
 |---|---|---|
 | F1 | One family for both passes | The softmax passes and the transposes serve only the cuBLAS decomposition |
 | F2 | Accept the head-major query, and keep the stream layout for k, v, out, dk and dv | The fused `qk_prep` already writes the query head-major, and one head's query rows are contiguous in that layout |
-| F3 | `mma.sync` m16n8k16 with fp32 accumulators, not `wmma` | The `wmma` fragment layout hides the row of a score element, which forces the fp32 scratch tile of the bf16 tile, section 4.4, and 22.7 TFLOP/s |
+| F3 | `mma.sync` m16n8k16 with fp32 accumulators, not `wmma` | The `wmma` fragment layout hides the row of a score element, which forces the fp32 scratch tile of the bf16 tile, [The score scratch tile](#the-score-scratch-tile), and 22.7 TFLOP/s |
 | F4 | Keep the probability operand in registers between the two products | Two adjacent 16 by 8 accumulators are the 16 by 16 A operand of the value product, so the scratch round trip leaves |
 | F5 | Two backward kernels, and no atomics | dQ is written once per query row, and dK with dV once per key row, so two runs agree bit for bit |
 | F6 | Recompute the score and the probability from the saved statistics | Two extra products per pair, against the score and probability matrices that the banded loop reads and writes |
-| F7 | Scores, statistics and accumulators in fp32; the probability operand in the compute type | The invariants of the tensor-core decision, section 4 do not move |
+| F7 | Scores, statistics and accumulators in fp32; the probability operand in the compute type | The invariants of the tensor-core decision, [The invariants](#the-invariants) do not move |
 | F8 | No seam change before phase F3 | `AttentionParams` already carries the scale, the window, `kv_len`, `stats_row_stride` and `q_head_major` |
 
 ### The forward tile
@@ -448,7 +449,7 @@ operands and an fp32 accumulator. Each warp owns 16 query rows and the whole
 The score accumulator of a warp is a 16 by 64 tile in eight `m16n8` fragments.
 A row of that tile spans four lanes of a quad, so the row maximum, the row sum
 and the rescale factor need a shuffle over four lanes and no shared memory.
-That is the whole difference against the bf16 tile, section 4.4: the tile reads and
+That is the whole difference against the bf16 tile, [The score scratch tile](#the-score-scratch-tile): the tile reads and
 writes the row of a score in registers, so the fp32 scratch tile of 16,384
 bytes leaves the kernel.
 
@@ -489,7 +490,7 @@ production shape, which is 1.25 for a window of 512.
 The fp8 build keeps the bf16 probability operand of a bf16 build, because the
 family rounds `P` in registers to the compute type and the compute type of an
 fp8 build is bf16. The scores stay fp32 and the accumulator stays fp32. The
-per-row E4M3 scale of the tensor-core decision, section 3 is not landed, and it is a later change
+per-row E4M3 scale of the tensor-core decision, [The fp8 operands](#the-fp8-operands) is not landed, and it is a later change
 to the one packing step.
 
 ### The backward
@@ -584,7 +585,7 @@ One product per pair is 0.433 TFLOP of this step, so the four products the
 family issues over the shipped banded loop are 1.7 TFLOP, which is 1.7 ms at
 the declared peak. It buys the removal of the score and probability traffic,
 which is 0.94 GiB of scratch at this shape, and the 9.93 ms of transposes. The
-two passes of section 4.1 are half of that extra work, and the seam change they
+two passes of [The query kernel](#the-query-kernel) are half of that extra work, and the seam change they
 wait on is the first thing phase F3 should retire.
 
 ### The flash-kernel dispatch
@@ -599,7 +600,7 @@ bool FusedAttentionFlashCovers(const AttentionParams& p, bool tensor_cores) {
 }
 ```
 
-Three conditions change against the bf16 tile, section 5.
+Three conditions change against the bf16 tile, [Dispatch](#dispatch).
 
 1. The head-major query is accepted, because F2 reads it.
 2. A full-causal layer is accepted, because F1 keeps the window in the mask.
@@ -613,7 +614,7 @@ The family reads both query layouts, so a bf16 build sends every windowed and
 full-causal head-width-64 or head-width-128 shape to it. The `*_cublas` rows of
 `attention_benchmark` therefore measure the head-major layout of the family and
 not the dense path in such a build. The dense comparison is the `attention_bf16`
-entry of [baselines.json](baselines.json), and section 7 reads both entries.
+entry of [baselines.json](baselines.json), and [The flash kernel](#the-flash-kernel) reads both entries.
 
 ### Phases and gates
 
@@ -676,7 +677,7 @@ the scalar shared-memory loaders, which issue two to four loads per `mma`, and
 the one resident block per multiprocessor. A profile decides between them, and
 none of the three is a change to the family's structure.
 
-**The promotion is open.** Section 6 states that a phase that misses its rate
+**The promotion is open.** [Phases and gates](#phases-and-gates) states that a phase that misses its rate
 gate is reported and not promoted, and both phases missed. The family is
 selected in a bf16 build today, so the tree runs it. Two figures argue for that
 selection: the forward is faster on every row, and the family removes the
@@ -704,7 +705,7 @@ to try.
 - **A shared-memory region that overlaps its neighbour is silent.** The three
   buffers of the key and value kernel are sized by one template each, and an
   offset that names the wrong one moves a staged tile onto its neighbour
-  without a compile error. The family test of section 7 is what caught an
+  without a compile error. The family test of [The flash kernel](#the-flash-kernel) is what caught an
   overlap of that kind, so a new buffer joins the size expression and the
   offset expression in one change.
 - **This design does not touch the GEMM, the optimizer, or the launch count.**
@@ -739,7 +740,7 @@ Four differences against the reference remain, and each is a separate change.
 | The output epilogue | Staged in shared memory, written in 16-byte stores | Small; the epilogue is one write per row |
 
 The shared tile keeps two barriers per key tile, which is the reference's
-schedule as well, so section 6 does not count it as a defect.
+schedule as well, so [Phases and gates](#phases-and-gates) does not count it as a defect.
 
 **The build state.** The three kernels compile at `sm_90` in a bf16 build with
 no spill: 164 and 132 registers for the forward at head width 128 and 64, 244
@@ -764,7 +765,7 @@ family issues. The tile quantum of [the key tile loop](#the-key-tile-loop) puts 
 the backward issues nine products a pair where the accounting counts eight, so
 its issued rate is 47.8 TFLOP/s and 4.8 percent.
 
-Both rate gates of section 6 still miss: the production forward reads 71.9
+Both rate gates of [Phases and gates](#phases-and-gates) still miss: the production forward reads 71.9
 TFLOP/s against the 200 of phase F1, and the backward 34.1 against the 150 of
 phase F2. The two remaining structural differences of the table above are the
 next candidates, and the products of the query kernel are the larger of them:
@@ -791,9 +792,9 @@ phase F2.
 
 **The numeric gate.** `//backends/cuda/kernels:attention_gpu_test` passed in the
 same image at the bf16 tolerance of [testing.md](testing.md), on every case of
-section 7. The largest figures the test prints are 0.0038 on a forward output,
+[The flash kernel](#the-flash-kernel). The largest figures the test prints are 0.0038 on a forward output,
 0.0094 on a value gradient, and 0.0887 on the statistics of the block-boundary
-case. The block-boundary case is the one section 7 records for the revision
+case. The block-boundary case is the one [The flash kernel](#the-flash-kernel) records for the revision
 before this one, at 0.0031 on the output, 0.0013 on the query gradient, and
 0.0060 on the value gradient, and this run reproduces all three to the digits
 the test prints. The two revisions therefore agree where the test can see.

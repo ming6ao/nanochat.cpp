@@ -35,10 +35,10 @@ anchors name the file and the line.
 
 `tensor.h` (322 lines) carries three unrelated things. It carries the build
 precision policy as `constexpr` data (`BuildPrecision`, `kBuildPrecision`,
-`kComputeIsBf16`, line 135 to 160). It carries the on-disk dtype registry
-(`DType`, `DTypeTraits`, `SizeOf`, line 194 to 232). It carries the device
-capability table `Caps` (line 273 to 317) and a closed vocabulary of 15
-feature bits (line 250 to 271). There is no `Tensor` type. The only `struct
+`kComputeIsBf16`). It carries the on-disk dtype registry
+(`DType`, `DTypeTraits`, `SizeOf`). It carries the device
+capability table `Caps` and a closed vocabulary of 15
+feature bits. There is no `Tensor` type. The only `struct
 Tensor` in the tree is a test fixture.
 
 `kernels.h` (552 lines) is the backend seam. It declares 30 functions in
@@ -47,13 +47,13 @@ Tensor` in the tree is a test fixture.
 3 matrix-multiply functions, 1 fp8 quantizer, 20 compute and reduction
 functions. The header closes two enums. `PointwiseOp` holds 9 codes and
 `ReduceOp` holds 4 codes. A backend switch must name every code and must have
-no `default` arm (line 62 to 66).
+no `default` arm .
 
 The seam has no failure channel. A bad parameter produces a wrong number, not
 a status. The oracle test is the only gate.
 
 `config.h` (112 lines) derives every hyperparameter from 11 fields and exposes
-10 inline methods. `Validate` (line 70) is the one gate that every entry point
+10 inline methods. `Validate` is the one gate that every entry point
 shares.
 
 `model.h` (290 lines) is the user-facing graph API. It has 2 static factories
@@ -62,7 +62,7 @@ adds 2 pure virtuals and a destructor. It also has 7 free functions for cache
 creation, prefill, decode, evaluation, scoring, and generation.
 
 `model_spec.h` (222 lines) describes a model as data with 9 closed enums and
-7 structs. The closed-field rule (line 15 to 30) forbids free-form fields, so
+7 structs. The closed-field rule  forbids free-form fields, so
 the spec stays out of graph-IR territory.
 
 `plan.h` (158 lines) is the pure planner. `BuildPlan` reads the spec, the
@@ -85,19 +85,19 @@ one binary, because both define the same strong symbols.
 A device backend implements 34 symbols: the 31 seam functions,
 `EnumerateDevices` and `SelectDevice` from `mesh.h`, and `CreateGradientSync`
 from `distributed.h`. The CPU backend implements 33, because it takes
-`CreateGradientSync` from `src/distributed.cc:141`. CUDA overrides that
-factory in `backends/cuda/collective/native_sync.cu:270`. There is no partial
+`CreateGradientSync` from `src/distributed.cc`. CUDA overrides that
+factory in `backends/cuda/collective/native_sync.cu`. There is no partial
 backend. A missing symbol fails the link.
 
 The dispatch path is direct. `src/ops.cc` calls `kernels::RmsNormForward`.
-That symbol resolves to `backends/cuda/kernels/rms_norm.cu:123`. The host
+That symbol resolves to `backends/cuda/kernels/rms_norm.cu`. The host
 wrapper launches a file-local `__global__` kernel through
 `cuda_backend::Launch`. No host file above the seam names a CUDA symbol.
 `src/ops.cc` holds 79 `kernels::` call sites, and it is the only runtime path
 into the seam.
 
 One runtime capability switch exists: `ops::Fused(feature)` at
-`src/ops.cc:47`. It caches `GetCaps()` once and returns
+`src/ops.cc`. It caches `GetCaps()` once and returns
 `caps.HasFeature(feature)`. Call sites branch on it for `rms_norm`, `qk_prep`,
 and `classifier`. The portable branch is a composition over the primitive
 tier, so a device without fused code still runs the whole graph.
@@ -110,15 +110,15 @@ entry has 24 fields: 17 device facts plus `utilities[6]`, `primitives[11]`,
 `features[]`.
 
 Two consumers read the same data by different paths. The runtime path is
-`backends/cuda/device.cu:138`, which merges the declared mask with four
+`backends/cuda/device.cu`, which merges the declared mask with four
 precision bits that come from `cudaDeviceProp`. The planner path is
-`src/device_profile.cc:238`, which parses both files into a process-wide
+`src/device_profile.cc`, which parses both files into a process-wide
 table.
 
 The 14-row name table exists three times: `src/capability_names.h`,
 `backends/cpu/caps_names.h`, and `backends/cuda/caps_names.{h,cc}`. The copy
 is deliberate, because `src/` must not include a backend header, and the copy
-cross-checks the header instead of trusting it. `backends/cpu/caps_test.cc:59`
+cross-checks the header instead of trusting it. `backends/cpu/caps_test.cc`
 adds six more hand-written closed lists: the vocabulary, the reference
 features, the utilities, the pointwise codes, the reduce operations, and the
 composition families.
@@ -127,17 +127,17 @@ The two lists do not match one to one. `docs/capability_bits.md` lists 15 bits
 and `tensor.h` declares 15 constants, but `override_value_gate` has no
 constant and `kFeatureFusedAttention` has no vocabulary row. All three tables
 therefore carry 14 rows. The backend list `kBackendNames` at
-`src/device_profile.cc:53` is a hand-written pair.
+`src/device_profile.cc` is a hand-written pair.
 
 ### Engine
 
 `src/model.cc` owns the graph and the buffers. `TrainModel` allocates each
-parameter as `value`, `grad`, and `master` (`model.cc:337`). The model owns
+parameter as `value`, `grad`, and `master` (`model.cc`). The model owns
 the activations in one bump arena (`src/workspace.h`). The optimizer owns the
 moment buffers.
 
 The forward and the backward are literal sequences of `ops::` calls.
-`RunForward` (`model.cc:1047`) and `BackwardInternal` (`model.cc:1202`) share
+`RunForward` (`model.cc`) and `BackwardInternal` (`model.cc`) share
 one topology. Saved activations are explicit struct fields in
 `BlockActivations`, not a tape.
 
@@ -145,9 +145,8 @@ one topology. Saved activations are explicit struct fields in
 `model.h` nor `config.h`, and it never names `Config`. It is shape-driven
 only.
 
-`src/generate.cc` builds a second forward pass. It includes `src/model_impl.h`
-(line 9), downcasts `Model*` to `TrainModel*` (line 429 to 443), and carries
-an unused `nanochat/dataloader.h` include (line 21).
+`src/generate.cc` builds a second forward pass. It includes `src/model_impl.h`, downcasts `Model*` to `TrainModel*` , and carries
+an unused `nanochat/dataloader.h` include.
 
 `src/optim.cc` carries AdamW, Muon, and the `Scheduler` methods. The scheduler
 declaration is a separate public header, so scheduling has two homes.
@@ -171,7 +170,7 @@ and the hand-written loop in `src/sft_command.cc`.
 
 The C ABI maps one to one onto the C++ API. The name rule is `nanochat_` plus
 snake case, so a reader can find the C++ body from the C name. 36
-`static_assert` guards in `bindings/nanochat_capi_test.cc:34-155` turn a
+`static_assert` guards in `bindings/nanochat_capi_test.cc` turn a
 layout change into a compile error. 56 `Guard` call sites convert a C++ throw
 into a status, and they wrap 2 `try` blocks.
 
@@ -187,7 +186,7 @@ are deliberate. `checkpoint.py` is already an ABI client (`:575` calls
 the path rules. `eval_fixture.py` is stdlib-only by design (`:6`), so a
 fixture builds with no shared library. `plan.py` mirrors the reference script,
 not C++, and it delegates the two model-derived numbers to
-`nanochat_params_get` (line 1 to 12). `mesh.py` re-implements the placement
+`nanochat_params_get` . `mesh.py` re-implements the placement
 language.
 
 The examples are the intended minimal API. `hello_world.cc` needs 11 lines
@@ -215,7 +214,7 @@ sidecar.
 ### Process boundary
 
 `tools/nanochat` has 22 subcommands and one authoritative row table in
-`_entry.py:34-171`. Every binary gates on `RequireSandboxOrDie`, except
+`_entry.py`. Every binary gates on `RequireSandboxOrDie`, except
 `src/plan_main.cc`, which computes nothing on a device.
 
 ---
@@ -250,22 +249,22 @@ Each finding states what is not simple, and the evidence for it.
 
 | # | Finding | Evidence |
 |---|---|---|
-| F1 | The primitive tier is a contract promise and a capability bit, but not a link-level option. A device that implements 16 entries still defines 14 symbols nobody calls. | `docs/kernels.md:92`, `tensor.h:255`, and the only weak symbol is `src/plan.cc:403` |
-| F2 | No `Tensor` type exists, and the allocator lives inside the seam. | `kernels.h:394-403`; `src/ops.cc` 6 `Alloc` and 7 `Free` |
+| F1 | The primitive tier is a contract promise and a capability bit, but not a link-level option. A device that implements 16 entries still defines 14 symbols nobody calls. | `docs/kernels.md`, `tensor.h`, and the only weak symbol is `src/plan.cc` |
+| F2 | No `Tensor` type exists, and the allocator lives inside the seam. | `kernels.h`; `src/ops.cc` 6 `Alloc` and 7 `Free` |
 | F3 | `tensor.h` mixes three concerns. | precision, dtype, `Caps` in one 322-line header |
-| F4 | The seam has no error channel. | `kernels.h:10-12`; `backends/cuda/device.h:23-25` |
+| F4 | The seam has no error channel. | `kernels.h`; `backends/cuda/device.h` |
 | F5 | The C ABI mirrors 18 C++ structs by hand and keeps growing. | `capi.h`; 72 field copies in the binding |
 | F6 | Three error conventions share one stack. | seam silent, headers use `bool` plus string, ABI uses a status |
-| F7 | Resolved in step 1. The capability mask had two producers and a fallback, and the reference backend reported zero. | `backends/cpu/kernels.cc:182-213` now reads `DeclaredFeatureMask("cpu")`; the `src/plan.cc` fallback is gone |
-| F8 | The capability vocabulary exists three times, six more closed lists are hand-written in one test, and the backend list is hardcoded. | 3 name tables; `backends/cpu/caps_test.cc:59-123`; `src/device_profile.cc:53` |
-| F9 | One bit carries three names, and the header spelling describes a folding the seam does not perform. | `docs/capability_bits.md:80,210`, `tensor.h:266`, `src/capability_names.h:86` |
+| F7 | Resolved in step 1. The capability mask had two producers and a fallback, and the reference backend reported zero. | `backends/cpu/kernels.cc` now reads `DeclaredFeatureMask("cpu")`; the `src/plan.cc` fallback is gone |
+| F8 | The capability vocabulary exists three times, six more closed lists are hand-written in one test, and the backend list is hardcoded. | 3 name tables; `backends/cpu/caps_test.cc`; `src/device_profile.cc` |
+| F9 | One bit carries three names, and the header spelling describes a folding the seam does not perform. | `docs/capability_bits.md,210`, `tensor.h`, `src/capability_names.h` |
 | F10 | Flag parsing is duplicated across 10 binaries, and defaults disagree. | 139 flag branches, 10 loops, 10 `Usage()` copies |
-| F11 | The training step is written three times. | `model.cc:1312`, `train.cc:1049`, `sft_command.cc:520-540` |
-| F12 | `model.cc` is the factory, the spec validator, and the plan entry point. | `model.cc:546-608`; two `Create` overloads |
-| F13 | Inference depends on training internals. | `generate.cc:9, 429-443`; dead `dataloader.h` include at line 21 |
-| F14 | The performance model lives in three places. | `mfu.h` declares, `train.cc:158-360` implements, `performance_model.cc:359` calls |
+| F11 | The training step is written three times. | `model.cc`, `train.cc`, `sft_command.cc` |
+| F12 | `model.cc` is the factory, the spec validator, and the plan entry point. | `model.cc`; two `Create` overloads |
+| F13 | Inference depends on training internals. | `generate.cc, 429-443`; dead `dataloader.h` include |
+| F14 | The performance model lives in three places. | `mfu.h` declares, `train.cc` implements, `performance_model.cc` calls |
 | F15 | Python re-implements one C++ wire format. | `data.py` (`NCTOKEN1`) |
-| F16 | Two distribution drivers behave differently on resume. | `train.cc:850-944` has a cursor sidecar; `mesh_train.cc` has none |
+| F16 | Two distribution drivers behave differently on resume. | `train.cc` has a cursor sidecar; `mesh_train.cc` has none |
 | F17 | `docs/block_kinds.md` names kinds that `model_spec.h` does not declare. | documented in `models/nanochat-default/README.md` |
 | F18 | Resolved in step 3. The multi-process resume counted the epoch twice and dropped the restored buffer, so a resume at epoch 1 or later skipped the documents that were packed but not consumed. | `src/train.cc` passed `start_on_creation = resume_state_.epoch` and then called `Reset()` once per stored epoch; the new test in `//src:train_parallel_test` failed three ways before the fix |
 
@@ -299,11 +298,11 @@ composition fallback for the rest. This keeps the non-goal in
 `README.md` § What this is not: there is still no runtime registry, because
 the choice is a link decision.
 
-This item revises `kernels.h:13-19`, which states that the version lives in
+This item revises `kernels.h`, which states that the version lives in
 the preamble because one backend implements the header as one contract.
 Per-family versions are a different contract model. Write decision D-010 in
 `docs/decisions.md` before any header changes. The fallback mechanism has one
-precedent today, the weak symbol at `src/plan.cc:403`.
+precedent today, the weak symbol at `src/plan.cc`.
 
 Benefit: a new backend starts with one family, not with 30 symbols. The
 bring-up cost in `docs/kernels.md` becomes a per-family number.
@@ -313,7 +312,7 @@ bring-up cost in `docs/kernels.md` becomes a per-family number.
 Cut from the plan. The benefit is ergonomic, not structural. A `memory.h` that
 a backend includes is a third layering edge, and the dependency invariants in
 `docs/build.md` require the same review for any new edge. A `int device` field
-in `Tensor` also contradicts the one-device rule at `src/ops.cc:47` and the
+in `Tensor` also contradicts the one-device rule at `src/ops.cc` and the
 mesh runtime's thread-per-device model. Keep it as question 2 in [open
 questions](#open-questions).
 
@@ -381,9 +380,9 @@ This was the second frozen-header edit of step 1, so the operator reviewed it.
 ### R5. Align the capability spelling  (done in step 1, cost small, risk low, Contract)
 
 F9 was a vocabulary drift, not a missing seam operand. `RmsNormForward` is
-already the single-kernel replacement, and `src/ops.cc:694` calls it whenever
+already the single-kernel replacement, and `src/ops.cc` calls it whenever
 the bit is on. Three names described one bit: `override_rms_norm` in
-`docs/capability_bits.md:80`, `kFeatureOverrideRmsNorm` in the same prose, and
+`docs/capability_bits.md`, `kFeatureOverrideRmsNorm` in the same prose, and
 `kFeatureFusedResidualRmsNorm` in `tensor.h`.
 
 As built: the vocabulary spelling is primary for all three rows, so
@@ -442,7 +441,7 @@ log line out of `Model::Create` into one factory in a new
 `src/model_factory.cc`. Then `model.cc` holds the graph only, and the two
 public overloads become thin wrappers of the same factory.
 
-Both public signatures stay. `model.h:56-63` records why they cannot merge: a
+Both public signatures stay. `model.h` records why they cannot merge: a
 defaulted `const char*` makes `Create(config)` ambiguous. The duplication that
 matters is not the two names, it is the 25 repeated lines of config validation
 and compute-dtype rejection inside them. The factory removes those lines
@@ -471,13 +470,13 @@ and not a training type.
 ### R10. Put the performance model in one home  (done in step 2, cost small, risk low)
 
 Move `CountParams`, `EstimateFlopsPerToken`, and the related functions from
-`src/train.cc:158-360` into `src/performance_model.cc`. Keep `mfu.h` as the
+`src/train.cc` into `src/performance_model.cc`. Keep `mfu.h` as the
 declaration. Move the fp8 eligibility policy out of `src/ops.h`, because it is
 a policy, not a graph piece.
 
 As built: the counters moved verbatim, and the fp8 policy lives in its own
 leaf header `src/fp8_policy.h` that `src/ops.h` includes. The ownership does
-not move: `docs/performance-model.md:437` gave the counter struct to the
+not move: `docs/performance-model.md` gave the counter struct to the
 Harness owner before the change, and the destination file is Harness's, so
 only the path in that row changed.
 
@@ -487,7 +486,7 @@ include needs those two constants to move first.
 
 Three plan documents still name `src/train.cc` as the home of the counters.
 They stay as written, because they record a plan and not the current tree:
-`docs/python.md:306`, `:647`, and `:719`.
+`docs/python.md`, `:647`, and `:719`.
 
 ### R11a. Close the two ABI gaps  (done in step 3, cost small, risk low)
 
@@ -595,7 +594,7 @@ It still applies `start` to the source the constructor makes, and a later
 
 | Kind | Examples | Where it comes from |
 |---|---|---|
-| Detected | `compute_major`, the four precision bits | the vendor API; `PrecisionFeatureBits` overrides the declaration (`backends/cuda/device.cu:44-77`) |
+| Detected | `compute_major`, the four precision bits | the vendor API; `PrecisionFeatureBits` overrides the declaration (`backends/cuda/device.cu`) |
 | Declared | `features[]`, the profile facts | `backends/*/caps.json` |
 | Required | `requires` | `models/*/spec.json` |
 
@@ -619,7 +618,7 @@ query, and the string in `features[]`.
 
 Make `Supports(DType)` read `feature_mask` directly, then delete
 `supports_fp32`, `supports_bf16`, and `supports_fp8` unless a C consumer reads
-them. Check `src/hw_gate.cc:444-460`, `backends/cuda/device.cu:202-205`,
+them. Check `src/hw_gate.cc`, `backends/cuda/device.cu`,
 `backends/cpu/kernels.cc`, and `tests/device_profile_test.cc` first.
 
 The bits stay. Each one maps to a seam entry, which is the rule that R5 and
@@ -706,7 +705,7 @@ generated region.
 3. The seam tier table classifies all 30 symbols, because a new seam symbol
    must force a classification. A symbol with no tier row now fails the check.
    The table also records `relu2_mlp` against `relu_square`, a diverging pair
-   that `src/model_spec.cc:213-214` does not list.
+   that `src/model_spec.cc` does not list.
 
 Changes 3 and 4 landed next, and each one adds a fact the plan did not have.
 The rename made the vocabulary spelling primary for three capability
@@ -814,7 +813,7 @@ away.
 - Every executable gates on `RequireSandboxOrDie`.
 - The oracle fixtures stay committed, so a GPU test needs no PyTorch.
 - The primitive tier stays a contract promise: `primitive_tier_complete` in
-  `tensor.h:255` and the 16-entry bring-up in `docs/kernels.md:92`.
+  `tensor.h` and the 16-entry bring-up in `docs/kernels.md`.
 - The four contract numbers in `docs/versions.md` stay independent.
 - A declared capability never overrides a detected one. The reverse direction is
   the only legal one, and it is what `PrecisionFeatureBits` does.
@@ -825,10 +824,10 @@ away.
 
 1. R1: should the seam keep one contract and one version, or move to per-family
    versions? The oracle records this as decision D-010. A note in this document
-   is not enough, because the answer changes `kernels.h:13-19`.
+   is not enough, because the answer changes `kernels.h`.
 2. R2: is a value-type `Tensor` worth a third layering edge? It needs the same
    review as the two existing leaves. A `device` field would also contradict the
-   one-device rule at `src/ops.cc:47`.
+   one-device rule at `src/ops.cc`.
 3. Two helpers now carry the name `DeclaredFeatureMask`: the leaf API for a
    declaration name, and an internal one in `backends/cuda/device.cu` for a
    vendor name. They live in different namespaces. Decide whether the pair

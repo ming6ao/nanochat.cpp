@@ -21,11 +21,10 @@ Labels are document-local. ``docs/parity.md`` names its differences ``D1`` to
 rule is not a global owner: a label is allowed in a document that defines it, in
 a heading or in the first cell of a table row. Any other use must be a link.
 
-Five of the rules have no clean document yet, so they are named in
-:data:`PENDING` and left unenforced. ``--check`` fails on every other rule, and
-it prints the live count of each pending rule, so the number is visible in the
-test log and cannot drift unseen. A rule leaves ``PENDING`` when its count
-reaches zero, in the same change that clears it.
+Every rule is enforced. A rule with no clean document is named in
+:data:`PENDING` and left unenforced, with its live count printed by ``--check``
+so the number cannot drift unseen; that tuple is empty now, and a rule returns
+to it only with a reason.
 
     tools/doc_facts.py --check           # the enforced rules, and the counts
     tools/doc_facts.py --check-all       # every violation, enforced or pending
@@ -47,6 +46,9 @@ __all__ = ["main"]
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
+#: The sandbox profiles: the authority for the profile table.
+PROFILES = "tools/sandbox/profiles.json"
+
 #: The document that holds the generated build tables, relative to the root.
 DOC = "docs/build.md"
 
@@ -59,8 +61,9 @@ COMMANDS = "src/commands.cc"
 #: The document that owns each generated region. A region moves on its own, so
 #: a document that gains one keeps the other where it was.
 REGIONS = {
-    "subcommands": "docs/build.md",
+    "subcommands": "docs/cli.md",
     "build-configurations": "docs/build.md",
+    "sandbox-profiles": "docs/sandbox.md",
 }
 
 #: The directory whose documents hold prose as well as structure.
@@ -79,13 +82,11 @@ LINK_ONLY = ("README.md", "AGENTS.md", "CONTRIBUTING.md")
 #: this tuple when its count reaches zero, in the change that clears the last
 #: one: a rule that is enforced cannot regress unseen, and a rule that is
 #: pending cannot be mistaken for a clean document.
-PENDING = (
-    "section-reference",
-    "file-position",
-    "label",
-    "line-number",
-    "date",
-)
+#:
+#: Empty, and it stays empty. Every rule below is enforced again, so the gate
+#: fails on the first document that carries a number, a stale position, or a
+#: label it does not define.
+PENDING: tuple[str, ...] = ()
 
 #: The build values the configuration table states, in column order, beside the
 #: simulator. A configuration states only what it sets, so a cell of
@@ -274,6 +275,23 @@ class Violation:
         self.message = message
 
 
+def _prose_lines(text: str) -> list[tuple[int, str]]:
+    """The numbered lines of the prose, with a fenced block left out.
+
+    A fence holds literal content: a command, a report, a schema. A position or
+    a date inside one is the content, not a claim about the tree.
+    """
+    found: list[tuple[int, str]] = []
+    fenced = False
+    for number, line in enumerate(text.splitlines(), start=1):
+        if line.lstrip().startswith("```"):
+            fenced = not fenced
+            continue
+        if not fenced:
+            found.append((number, line))
+    return found
+
+
 def _label_rules(doc: str, text: str) -> list[Violation]:
     """A label is allowed only in the document that defines it."""
     failures: list[Violation] = []
@@ -281,7 +299,7 @@ def _label_rules(doc: str, text: str) -> list[Violation]:
     owners = _enclosing(text)
     defined = _defined_labels(scope)
 
-    for number, line in enumerate(scope.splitlines(), start=1):
+    for number, line in _prose_lines(scope):
         subject = owners[number - 1] if number - 1 < len(owners) else ""
         for pattern, hint in LABELS:
             for match in pattern.finditer(line):
@@ -300,7 +318,7 @@ def _position_rules(doc: str, text: str) -> list[Violation]:
     scope, _ = _prose_scope(text)
     owners = _enclosing(text)
 
-    for number, line in enumerate(scope.splitlines(), start=1):
+    for number, line in _prose_lines(scope):
         subject = owners[number - 1] if number - 1 < len(owners) else ""
         for pattern, rule, hint in (
                 (LINE_REFERENCE, "line-number", "a line number"),
@@ -377,12 +395,15 @@ def _link_rules(doc: str, text: str, root: Path) -> list[Violation]:
 
 
 def _check_log_order(doc: str, text: str) -> list[Violation]:
-    """The log holds its entries newest first, so a reader meets the last."""
+    """The log holds its entries newest first, so a reader meets the last.
+
+    Two entries may share a day; a reader still meets the newer day first.
+    """
     failures: list[Violation] = []
     log = text.partition(f"## {LOG_HEADING}")[2]
     dates = [match.group("date") for match in LOG_ENTRY.finditer(log)]
     for newer, older in zip(dates, dates[1:]):
-        if older >= newer:
+        if older > newer:
             failures.append(Violation(
                 doc, "log-order", f"log-{older}",
                 f"{doc}: the entry of {older} follows the entry of {newer}; "
@@ -603,6 +624,60 @@ def _check_commands(doc: str, text: str,
     return failures
 
 
+def _profiles(root: Path) -> list[tuple[str, dict]]:
+    """The declared profiles, in the order the file states them."""
+    import json
+    body = json.loads((root / PROFILES).read_text(encoding="utf-8"))
+    return list(body["profiles"].items())
+
+
+def _profile_cells(values: dict) -> list[str]:
+    return [values.get("quota", UNSET), values.get("mem_high", UNSET),
+            values.get("mem_max", UNSET), values.get("pids", UNSET),
+            values.get("cpus", UNSET), values.get("runtime", UNSET)]
+
+
+def _check_profiles(doc: str, text: str,
+                    profiles: list[tuple[str, dict]]) -> list[str]:
+    """The profile table states exactly what the profile file declares."""
+    failures: list[str] = []
+    region = _region(text, "sandbox-profiles")
+    if region is None:
+        return [f"{doc}: no sandbox-profiles region"]
+    rows = _rows(region)
+    names = [row[0].strip().strip("`") for row in rows if row]
+    want = [name for name, _ in profiles]
+    if names != want:
+        for index, (got, expected) in enumerate(zip(names, want)):
+            if got != expected:
+                failures.append(
+                    f"{doc}: profile row {index + 1} is `{got}`, "
+                    f"{PROFILES} declares `{expected}`")
+                break
+        else:
+            extra = names[len(want):] or want[len(names):]
+            failures.append(
+                f"{doc}: {len(names)} profile rows, {PROFILES} declares "
+                f"{len(want)}; the difference starts at `{extra[0]}`")
+        return failures
+    for row, (name, values) in zip(rows, profiles):
+        cells = _profile_cells(values)
+        if [cell.strip() for cell in row[1:]] != cells:
+            failures.append(
+                f"{doc}: `{name}` states {row[1:7]}, {PROFILES} declares "
+                f"{cells}")
+    return failures
+
+
+def _write_profiles(profiles: list[tuple[str, dict]]) -> str:
+    lines = ["| Profile | CPUQuota | Mem high | Mem max | pids | affinity "
+             "| wall clock |",
+             "|---|---|---|---|---|---|---|"]
+    lines += ["| `" + name + "` | " + " | ".join(_profile_cells(values)) + " |"
+              for name, values in profiles]
+    return "\n".join(lines)
+
+
 def _region(text: str, name: str) -> str | None:
     for match in REGION.finditer(text):
         if match.group("name") == name:
@@ -657,6 +732,8 @@ def _check_regions(root: Path) -> list[str]:
             failures += _check_commands(doc, text, commands)
         elif name == "build-configurations":
             failures += _check_configurations(doc, text, default, overlay, order)
+        elif name == "sandbox-profiles":
+            failures += _check_profiles(doc, text, _profiles(root))
     return failures
 
 
@@ -668,6 +745,7 @@ def _write_regions(root: Path) -> bool:
     bodies = {
         "subcommands": _write_subcommands(commands),
         "build-configurations": _write_configurations(default, overlay, order),
+        "sandbox-profiles": _write_profiles(_profiles(root)),
     }
 
     changed = False
@@ -735,9 +813,11 @@ def main(argv: list[str]) -> int:
             failures.append(violation.message)
 
     if not failures:
-        print(f"the documents agree with the tree; "
-              f"{len(violations) - len(pending)} enforced rules hold, and "
-              f"{len(pending)} violations sit in {len(PENDING)} pending rules")
+        if PENDING:
+            print(f"the documents agree with the tree; {len(pending)} "
+                  f"violations sit in {len(PENDING)} pending rules")
+        else:
+            print("the documents agree with the tree; every rule is enforced")
     return _report(failures)
 
 

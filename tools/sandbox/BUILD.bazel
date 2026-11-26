@@ -1,0 +1,12 @@
+# tools/sandbox/ — the profile budget and the aggregate slice.
+#
+# `profiles.json` is the authority for the profile table that
+# `tools/doc_facts.py` generates into `docs/sandbox.md`, so the gate needs it as
+# data. The launcher reads the same file at run time.
+
+package(default_visibility = ["//visibility:public"])
+
+exports_files([
+    "nanochat.slice",
+    "profiles.json",
+])

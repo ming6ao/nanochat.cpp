@@ -54,7 +54,7 @@ rule does not produce, a duplicate row, and a passing row that skips the train
 step or decode all fail, with the offending label named.
 `//tests:matrix_gate_test` runs the check in the T0 loop, so a hand-edited row
 breaks a gate instead of drifting, and `tools/isolation_gate.py` is the
-companion gate of §10.4: it regenerates a model's fixtures, diffs them against
+companion gate of [cross-package non-interference](model-bringup.md#cross-package-non-interference): it regenerates a model's fixtures, diffs them against
 the committed bytes, and confirms every other model is unchanged.
 
 ### Emulation: the CPU-only tier
@@ -242,7 +242,7 @@ with `--nonzero-projections`, so the whole graph is active at step 0. It runs
 as `//tests:train_parity_test` (CPU) and `//tests:train_parity_cuda_test`
 (GPU). Because the fixture shares the exact batches, this gate covers the
 model, backward pass, optimizer, and schedules. It does **not** cover the data
-pipeline, and the loader difference is entry D1 in [parity.md](parity.md). The
+pipeline, and the loader difference is [the data loader entry](parity.md#d1-data-loader-packing-and-ordering) in [parity.md](parity.md). The
 same source builds as the standalone `//tests:train_parity` binary for an
 arbitrary production fixture:
 
@@ -311,13 +311,13 @@ State of the gates, as of the last recorded run in this tree:
 | `//tests:sft_parity_test` | Not run on this host |
 | `//tests:sft_step_parity` | Not run on this host |
 
-A GPU tier that did not run is not evidence. `docs/parity.md` records `P5` for
-the CPU backend only, and it leaves `P6` and `P7` open.
+A GPU tier that did not run is not evidence. `docs/parity.md` records the SFT acceptance row for
+the CPU backend only, and it leaves the loop and validation rows open.
 
 ### The bounds these gates read
 
 The first three bounds are the pretraining numbers. The SFT step trajectory
-reads a wider class, and the reason is one setting: section 5.1 of
+reads a wider class, and the reason is one setting: [the pinned settings](parity.md#pinned-settings) of
 `docs/parity.md` pins `adam_eps = 1e-10`, the reference value. A
 near-zero gradient then divides its moment by `sqrt(v) + 1e-10`, so the last
 bits of a gradient that both sides compute in a different order become a
@@ -515,18 +515,18 @@ tensor-core layout.
 
 ### Extend the tier
 
-This section follows phases P0 to P6 of
+This section follows the phases of
 emulation-engine.md. Each subsection names the
 deliverable and the gate.
 
 #### The profile and the capability fields
 
 The `peak_fp8_flops` field already exists at
-`include/nanochat/device_profile.h:47`. Add the rest:
+`include/nanochat/device_profile.h`. Add the rest:
 
 - `supports_fp8` to `DeviceProfile`.
 - `supports_fp8` to `Caps`, and an fp8 branch in `Caps::Supports`
-  (`include/nanochat/tensor.h:199`).
+  (`include/nanochat/tensor.h`).
 
 Extend `//tests:device_profile_test` with the assertions in
 [emulation-engine.md](emulation-engine.md#the-scaled-gemm).
@@ -578,8 +578,8 @@ the workspace slots (one byte per operand, one fp32 per scale, rebuilt per
 step). `//tests:fp8_graph_test` compares the fp8 forward and backward against
 the dense path at an eligible shape.
 
-The operand reuse, rules 2 to 4 of precision.md
-section 7, is the remaining follow-up: the code quantizes a tensor again even
+The operand reuse, rules 2 to 4 of [the backward pass](precision.md#the-backward-pass),
+is the remaining follow-up: the code quantizes a tensor again even
 when the same step already quantized it. The result is correct; the extra
 casts are a cost only.
 
@@ -725,7 +725,7 @@ for the same commit and the same device.
 
 Put the call in `src/train.cc` inside `Train()`. Put it after the model and
 the workspace exist, and before the first step. The analytic bound report at
-`src/train.cc:973` is the place to put it beside.
+`src/train.cc` is the place to put it beside.
 
 On a mismatch, the gate logs the failing case with the two values. The process
 then exits with code 2.
@@ -754,7 +754,7 @@ the production shape.
 #### The warmup variant
 
 The learning-rate warmup is a schedule, not a correctness phase
-(`src/optim.cc:638`). Keep it separate.
+(`src/optim.cc`). Keep it separate.
 
 If the operator wants a live check, add `--hw-check=warmup`. That mode logs
 the loss and the gradient norm of the first `N` steps. The operator compares
@@ -871,8 +871,9 @@ Five facts shape the design.
 
 1. The CPU backend uses `double` accumulators. See the GEMM microkernel in
    `backends/cpu/kernels.cc`. The CUDA kernels use `float` accumulators, and
-   GEMM calls cuBLAS. parity.md records this difference as `D2`
-   and `D3` with status `equivalent`.
+   GEMM calls cuBLAS. parity.md records these differences with status `equivalent`
+   ([the QK-norm and RoPE order](parity.md#d2-qk-norm-and-rope-order) and
+   [the attention backend](parity.md#d3-attention-backend)).
 2. Under `--config=sim`, the CPU loops compute every value. The cap override is
    the only change. `tests/sim_numerics_test.cc` asserts the invariant. The
    "emulation" leg is therefore a cap-override regression guard. It is not a
@@ -901,7 +902,7 @@ The contract has four clauses.
    target.
 4. The caps invariant is exact: a simulated profile changes no value.
 
-Clause 3 uses parity entry `E1`. parity.md records greedy
+Clause 3 uses the sampled evaluation entry of [parity.md](parity.md#e1-sampled-evaluation-rng). parity.md records greedy
 generation as bit-identical. Clause 3 holds only for a peaked model head.
 [greedy tie rule](#greedy-tie-rule) defines the tie rule.
 
@@ -1104,7 +1105,7 @@ seconds, including the repeat run of clause 2.
 The CPU target carries the `manual` tag, so it stays out of the default test
 loop. `tools/nanochat test --suite correctness` runs it, and
 `tools/nanochat test //tests:numerics_trace_test` runs it alone. Keep the
-per-merge GPU budget in [AGENTS.md](../AGENTS.md) section 5.5.
+per-merge GPU budget in the merge-gate section of [AGENTS.md](../AGENTS.md).
 
 ### Risks
 
@@ -1131,7 +1132,7 @@ per-merge GPU budget in [AGENTS.md](../AGENTS.md) section 5.5.
 2. Does the operator accept the reduction in [the reduction, stated first](#the-reduction-stated-first)? If the operator needs
    bit equality on the device leg, choose Path B.
 3. Should the comparison run in continuous integration, or only at merge? The
-   GPU tier suggests merge only, and section 5.5 settles it. The `manual` tag
+   GPU tier suggests merge only, and that section settles it. The `manual` tag
    keeps the CPU target out of the inner loop.
 4. Is `vocab_size = 512` acceptable for the parity goal? The production model
    uses 32768.

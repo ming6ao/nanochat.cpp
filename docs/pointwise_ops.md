@@ -143,11 +143,11 @@ The code computes `out[r, c] = a[r] * b[r, c]` with no materialized
 - The access pattern is the one the family already implements: one elementwise
   loop over `count` elements, with a shape parameter. A primitive tier is
   counted in entry points, and every entry point is a thing every device must
-  implement forever (§7.5: the required bring-up cost is the primitive tier,
+  implement forever (the required bring-up cost is the primitive tier,
   and each new entry point raises it).
 - The row broadcast is one multiplicand's index expression. It needs no
   different units, no different accumulation, and no different correctness
-  argument, which is the test §7.2 uses to decide that the two reductions are
+  argument, which is the test [the primitive tier](kernels.md#the-primitive-tier) uses to decide that the two reductions are
   *separate* entries. By that same test, this is not a new entry: it is the same
   kernel with one extra shape word.
 - A new entry point is a frozen-header change that every backend must satisfy

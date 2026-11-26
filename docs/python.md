@@ -118,7 +118,7 @@ calls:
    line a reader can paste.
 
 A wheel install has no `bazel-bin`, so a facade fails at item 5 with that
-message and not with a file-not-found from the launcher (decision D8).
+message and not with a file-not-found from the launcher (the launcher decision).
 `_build.build_stages(options)` builds the library and the one stage binary in
 one `tools/nanochat build` call, so `_build._build_command` keeps one home for
 the command line (B6).
@@ -304,7 +304,7 @@ double EstimateFlopsPerToken(const Config& config);
 
 The design must state which reference function each count mirrors.
 `CountParams` mirrors `GPT.num_scaling_params()`. `NumMatmulParams`
-(`src/train.cc:114`) mirrors `GPT.num_matmul_params()`. The two are different
+(`src/train.cc`) mirrors `GPT.num_matmul_params()`. The two are different
 functions, and they can drift. A fixture pins both.
 
 `CountParams` is a structural count of `Config`. It is not a walk of runtime
@@ -333,9 +333,9 @@ mirrors `num_matmul_params`. The two functions use different groups, and they
 can drift. `total` counts every allocated parameter. It equals
 `embeddings + transformer_matrices + lm_head + scalars`. The reference asserts
 this sum against `sum(p.numel() for p in self.parameters())`
-(`nanochat/gpt.py:408`).
+(`nanochat/gpt.py`).
 
-The category assignment follows `nanochat/gpt.py:390-420`:
+The category assignment follows `nanochat/gpt.py`:
 
 | C++ name | Category |
 |---|---|
@@ -487,19 +487,19 @@ The default task list is `ARC-Easy`, `ARC-Challenge`, `MMLU`, `GSM8K`, and
 `nanochat_cpp/sft_data.py` holds the supervised fine-tuning data. It has the
 reference mixture (SmolTalk, MMLU, and GSM8K), the deterministic task mixture,
 and the BOS-aligned best-fit packer with BOS padding and a `-1` mask. It
-reuses `tasks.load_hub_dataset`. See `docs/post-training.md` section 4.1.
+reuses `tasks.load_hub_dataset`. See [the SFT data](post-training.md#data).
 
 ### HumanEval and failure isolation
 
 HumanEval runs generated code. The runner calls
 `nanochat.execution.execute_code` from the reference package. That import is
-lazy. `docs/eval.md:167-173` documents it as the vetted guarded executor. A
+lazy. [the guarded executor](eval.md) documents it as the vetted guarded executor. A
 local runner needs its own sandbox story, so it is a later change (section
 12).
 
 The reference checkout can be absent. `reference.find_reference_repo` raises
-`SystemExit` at `python/nanochat_cpp/reference.py:43-46`. `SystemExit` is not
-an `Exception`. The loop at `python/nanochat_cpp/chat_eval.py:410-424` has no
+`SystemExit` at `python/nanochat_cpp/reference.py`. `SystemExit` is not
+an `Exception`. The loop at `python/nanochat_cpp/chat_eval.py` has no
 per-task handler, so one unavailable task stops the other four.
 
 `ChatEvaluator.run` isolates each task:
@@ -510,13 +510,13 @@ per-task handler, so one unavailable task stops the other four.
 - record a `TaskReport` with `skipped=True` and an `error` string;
 - continue to the next task, and return normally.
 
-`chat_core` is a mean over all five tasks (`chat_eval.py:303-310`,
+`chat_core` is a mean over all five tasks (`chat_eval.py`,
 `:429-434`). So `chat_core` stays `None` when any task reports a skip.
 `categorical_core` stays valid when its three tasks ran. Both stay `None`
 rather than averaging over fewer tasks.
 
 The same isolation policy covers the other stop sites: the vocabulary mismatch
-at `python/nanochat_cpp/chat_eval.py:399-402`, and a library load failure.
+at `python/nanochat_cpp/chat_eval.py`, and a library load failure.
 
 ### Sandbox route
 
@@ -541,7 +541,7 @@ argument assembly, the Bazel wiring, the build lock, and the sandbox and queue
 routing. `tools/nanochat` is the Python entry point that starts it, so the
 path stays stable for the Bazel `--run_under` strings. The resource launcher
 is `python/nanochat_cpp/sandbox.py`. See `docs/python.md` ([the network
-(S2)](sandbox.md#the-network-s2), decisions 1 and 10) and `docs/sandbox.md`.
+(the network rule)](sandbox.md#the-network-s2), decisions 1 and 10) and `docs/sandbox.md`.
 
 `nanochat_cpp.toolchain` is the typed client. It exposes every command as a
 Python function, builds the argument list, runs `tools/nanochat` through
@@ -654,10 +654,10 @@ Update these references.
 | `docs/parity.md` | Point at `python.md`. |
 | `docs/testing.md` | Point at `python.md`. |
 | `docs/performance.md` | Repoint the command examples. |
-| `docs/baselines.json` at line 32 | Repoint the recorded command. |
-| `docs/data.md` at line 219 | Repoint the command. |
-| `README.md` at lines 45 and 54 | Replace the `tools/nanochat_cpp base_train` quickstart. |
-| `tools/check_tokenizer_parity.py` at line 12 | Point at `python.md`. |
+| `docs/baselines.json` | Repoint the recorded command. |
+| `docs/data.md` | Repoint the command. |
+| `README.md` | Replace the `tools/nanochat_cpp base_train` quickstart. |
+| `tools/check_tokenizer_parity.py` | Point at `python.md`. |
 | `tools/convert_checkpoint.py` | Point at `python.md`. |
 
 ## Migration
@@ -708,7 +708,7 @@ The change removes `selftest.py`. Assign each check to a target:
 | `tasks` prompt and extraction | `python/tests/chat_test.py` |
 
 Update `python/BUILD.bazel` `test_suite(name = "all")` and `tools/BUILD.bazel`
-at line 139 when the targets land.
+at when the targets land.
 
 The `toolchain_test.py` target is hermetic. It needs no library, no Bazel, and
 no GPU.
@@ -717,13 +717,13 @@ no GPU.
 
 The design decisions are closed:
 
-1. **D1, the C interface scope.** Use the narrow call. `nanochat_params_get`
+1. **The C interface scope.** Use the narrow call. `nanochat_params_get`
    returns the counts and `flops_per_token`. The policy constants stay in
    `plan.py`. Reason: only two functions need torch, and
    `EstimateFlopsPerToken` already exists in C.
-2. **D2, HumanEval.** Keep the lazy reference `execute_code`. Add the per-task
+2. **HumanEval.** Keep the lazy reference `execute_code`. Add the per-task
    isolation in [humanEval and failure isolation](#humaneval-and-failure-isolation).
-3. **D3, ownership.** `CountParams` lands in harness-owned `src/train.cc`.
+3. **Ownership.** `CountParams` lands in harness-owned `src/train.cc`.
    `include/nanochat/*.h` and `capi.h` stay architect-owned.
 4. **The parameter categories.** [parameter categories and parity fixture](#parameter-categories-and-parity-fixture) pins `total` and the category for
    every C++ name.
@@ -738,12 +738,12 @@ transition as training data; train and evaluate a new checkpoint; publish and
 fetch through the Hugging Face Hub.
 
 **The layers.** Four layers sit above the L0 to L6 stack of
-[build.md](build.md#layers-and-the-one-seam), and they do not renumber it. E4
-is the human surface: goal intake, approvals, answers, and stop. E3 is the
-loop: controller, stuck detector, and safety gate. E2 holds the services:
-teacher gateway, trajectory store, dataset builder, checkpoint registry,
-verifier, and code editor. E1 is the existing toolchain and API. The
-dependencies point down.
+[build.md](build.md#layers-and-the-one-seam), and they do not renumber it. The top
+layer is the human surface: goal intake, approvals, answers, and stop. Below it
+is the loop: controller, stuck detector, and safety gate. Then come the
+services: teacher gateway, trajectory store, dataset builder, checkpoint
+registry, verifier, and code editor. The bottom of the four is the existing
+toolchain and API. The dependencies point down.
 
 **The principles.** The checkpoint is the substrate and the controller is only
 process. The teacher is a scaffold that the trajectory dataset removes. A

@@ -283,7 +283,7 @@ engine maps the mechanisms it calls. It serves every row of the class.
 **Why the rate is reachable.** Phase 0 measured the instruction at 98.3
 percent of the GPU peak with no data movement, over the 1280 by 1280 by 1280
 shape. cuBLAS holds 693 to 785 TFLOP/s on the rows above 4096, which is 70 to
-79 percent of the declared peak (section 5.8). The instruction is therefore
+79 percent of the declared peak. The instruction is therefore
 not the ceiling. The copy, the shared layout, the pipeline depth, and the
 store hold the gap, and each one is a mechanism of [the hand warpgroup
 mainloop](#the-hand-warpgroup-mainloop).
@@ -469,7 +469,7 @@ number.
 The same 15 rows then read 0.279 to 0.986 of cuBLAS. The sum over the rows
 moved from 0.605 to 0.792, and the rows with many tiles read 0.70 to 0.99 at
 0.49 to 0.80 of the GPU peak. Three rows were inside the 0.04 margin of
-section 5.4 item 5 on that run: `linear:dgrad:cls` at 0.986, `linear:dgrad:fc`
+an item on that run: `linear:dgrad:cls` at 0.986, `linear:dgrad:fc`
 at 0.976, and `linear:fwd:cproj` at 0.973. The run that added the split read
 two of them, at 0.977 and 0.981, because the classifier row moved inside the
 drift this sample carries. The row below 0.28 is `linear:wgrad:kv`, which

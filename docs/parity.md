@@ -491,7 +491,7 @@ is built and not yet run. `tests/data/sft_fixtures.txt` [pinned
 settings](#pinned-settings) records the trace it will compare against.
 
 **Missing run:** `tools/nanochat test --gpu //tests:sft_parity_test` at a wave
-boundary, and the phase G comparison of section 7 of
+boundary, and the phase G comparison of
 [parity.md](parity.md).
 
 ### P7 — SFT validation parity
@@ -523,7 +523,7 @@ bits-per-byte and the ChatCORE value of the same run as the driver.
 
 ### What the SFT rows do not cover
 
-These are the risks of section 10 of [parity.md](parity.md),
+These are the risks [parity.md](parity.md) records,
 next to the rows they qualify.
 
 - **The real hub mixture order.** `P4` is closed against the synthetic
@@ -599,10 +599,11 @@ local backward pass by `1 / world_size` and the all-reduce sums the result.
 The global gradient becomes the mean over the global batch, which matches the
 one-rank update.
 
-One difference stays open. `nanochat.cpp` shards documents by a stride. The
-reference splits one global token batch into contiguous rank slices. The
-stride re-partitions the same document pool, so a two-rank run and a one-rank
-run do not produce the same tokens in one step. The CPU gate pins the mean
+One difference stays open. `nanochat.cpp` shards documents by a stride, where
+[the data sharding of distributed.md](distributed.md#data-sharding) states how
+the reference splits its batch. The stride re-partitions the same document
+pool, so a two-rank run and a one-rank run do not produce the same tokens in
+one step. The CPU gate pins the mean
 scale and the equality of the two ranks. The validation-loss equality needs
 the P3 and P4 work.
 
@@ -777,7 +778,7 @@ holds:
 - `validation_mixture`: the same for the validation task set.
 
 The reference rows come from a transcription of
-`scripts/chat_sft.py:178-300`. Run it with the pinned `seq_len`, the pinned
+`scripts/chat_sft.py`. Run it with the pinned `seq_len`, the pinned
 `buffer_size`, `rank=0`, `world_size=1`, and the `last_step` stop rule.
 
 #### `tests/data/sft_step_fixture.bin`

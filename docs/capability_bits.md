@@ -120,7 +120,7 @@ constant of the flagship model. The contract does not know the model (Rule 1).
 | **Name** | `sliding_window` — `Caps::kFeatureSlidingWindow` |
 | **Meaning** | Causal attention in which a query row attends only to the `window_left` keys preceding it and to itself. `window_left < 0` means full context and is the other variant of the same kind ([block_kinds.md](block_kinds.md)) |
 | **Numeric obligation** | Key position `j` is visible to query `i` iff `i - window_left <= j <= i`; the right extent is 0, so the mask is causal and windowed at once. Out-of-window contributions are excluded *before* the softmax normalization, never zeroed after it, so the per-row sum in the saved statistics is the windowed sum. Full and windowed variants must run at one tile size, and the tile size is a device tuning parameter and not a bit. The result matches the committed attention fixture within the model's `tolerances.json` |
-| **Owning layer** | Backend — the attention primitive, the same entry points as `gqa`. A device that implements full context only cannot run a model whose spec names a sliding variant, so it is non-conformant and not partially conformant (§7.2) |
+| **Owning layer** | Backend — the attention primitive, the same entry points as `gqa`. A device that implements full context only cannot run a model whose spec names a sliding variant, so it is non-conformant and not partially conformant ([the primitive tier](kernels.md#the-primitive-tier)) |
 | **Declared by** | model `requires`; device `caps.json` |
 
 ### `value_gate`
@@ -169,7 +169,7 @@ constant of the flagship model. The contract does not know the model (Rule 1).
 |---|---|
 | **Name** | `fp8_gemm` — `Caps::kFeatureFp8Gemm` |
 | **Meaning** | A scaled fp8 matrix multiply, `C = alpha * op(A) * op(B) + beta * C`, with one-byte operands, per-operand dequantization values, and an fp32 accumulator |
-| **Numeric obligation** | The accumulator is fp32. A device that reduces in lower precision declares it through `fast_accum`, which is forward only, and must then still hold the graph leg at the fp8 tolerance the trace table commits (`docs/testing.md`, §2: 1e-2 on the loss and gradient leg). `fp8_gemm` implies `fp8_storage`: a device that can multiply fp8 but cannot produce it declares neither bit |
+| **Numeric obligation** | The accumulator is fp32. A device that reduces in lower precision declares it through `fast_accum`, which is forward only, and must then still hold the graph leg at the fp8 tolerance the trace table commits (`docs/testing.md`, [The numerics integration test](testing.md#the-numerics-integration-test): 1e-2 on the loss and gradient leg). `fp8_gemm` implies `fp8_storage`: a device that can multiply fp8 but cannot produce it declares neither bit |
 | **Owning layer** | Backend — `GemmScaledFp8` |
 | **Declared by** | device `caps.json` |
 
@@ -178,8 +178,8 @@ constant of the flagship model. The contract does not know the model (Rule 1).
 | | |
 |---|---|
 | **Name** | `primitive_tier_complete` — `Caps::kFeaturePrimitiveTierComplete` |
-| **Meaning** | The device supplies every required primitive of §7.2 of `docs/model-bringup.md` — the six utilities, both GEMM entries, both reductions, the pointwise family with every op code, gather and scatter-add, and causal group-query attention in both the full and the sliding variant at one tile size. The inventory is [docs/kernels.md](kernels.md); this file does not restate it |
-| **Numeric obligation** | Every primitive passes its own correctness test at the tier the device claims (`T0 CPU`, `S0 simulator`, or `T1 GPU correctness`), and the composition tier built over those primitives passes the five graphs of `docs/model.md`. A device that omits one required primitive declares **no** bit of this name: the tier is complete or it is absent, and there is no partial claim. Its absence is a named plan rejection, because no plan can be built at all — the planner cannot resolve a composition to a primitive it does not have |
+| **Meaning** | The device supplies every required primitive of [build and test isolation](model-bringup.md#build-and-test-isolation) in `docs/model-bringup.md` — the six utilities, both GEMM entries, both reductions, the pointwise family with every op code, gather and scatter-add, and causal group-query attention in both the full and the sliding variant at one tile size. The inventory is [docs/kernels.md](kernels.md); this file does not restate it |
+| **Numeric obligation** | Every primitive passes its own correctness test at the tier the device claims (T0 CPU, the simulator, or T1 GPU correctness), and the composition tier built over those primitives passes the five graphs of `docs/model.md`. A device that omits one required primitive declares **no** bit of this name: the tier is complete or it is absent, and there is no partial claim. Its absence is a named plan rejection, because no plan can be built at all — the planner cannot resolve a composition to a primitive it does not have |
 | **Owning layer** | Backend, and the planner that reads it |
 | **Declared by** | device `caps.json` |
 
@@ -209,7 +209,7 @@ constant of the flagship model. The contract does not know the model (Rule 1).
 |---|---|
 | **Name** | `override_rms_norm` — `Caps::kFeatureOverrideRmsNorm` |
 | **Meaning** | The device supplies a single-kernel implementation of the `RmsNorm` composition, resolvable as a fused override when the planner builds a plan |
-| **Numeric obligation** | The composition defines the semantics and the override is an optimization (§7.4 condition 1). The override matches the composition's trace within the model's `tolerances.json` at the `T1 GPU correctness` shapes, and it reads only the saved slots the `rms_norm` kind declares in [block_kinds.md](block_kinds.md), so the override and the composition can share one workspace |
+| **Numeric obligation** | The composition defines the semantics and the override is an optimization ([the fallback chain](kernels.md#the-fallback-chain) condition 1). The override matches the composition's trace within the model's `tolerances.json` at the `T1 GPU correctness` shapes, and it reads only the saved slots the `rms_norm` kind declares in [block_kinds.md](block_kinds.md), so the override and the composition can share one workspace |
 | **Owning layer** | The backend that writes it, registered against the composition name and this bit. The composition stays in the tree either way |
 | **Declared by** | device `caps.json` only. A model never requires an override |
 

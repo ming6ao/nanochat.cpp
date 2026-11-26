@@ -77,24 +77,11 @@ A plan has one dimension more than a model: `(model, device, graph)`. Decode
 and training want different choices on one device, and a mesh run wants one
 plan per rank, so the planner is not a member of the model.
 
-```cpp
-// include/nanochat/plan.h
-struct PlanRequest {
-  const ModelSpec* model;  // what the model requires
-  GraphKind graph;         // train, prefill, decode, eval, generate
-  int device_index;
-};
+[planner.md](planner.md) states the request, the five graphs, the ten
+compositions, the registration, and the refusals.
 
-// Pure. Reads GetCaps() and nothing else from the device.
-Plan BuildPlan(const PlanRequest& request, std::string* why_not);
-```
-
-Four rules make it worth its own file. It is pure, so a test builds a plan for
-a fabricated capability mask and a backend can be proved under the emulation
-tier before it exists. Two callers use it: `Model::Create`, and
-`//src:plan_main`, which `tools/nanochat doctor` runs with a probe spec, so a
-user sees the plan before the model loads. And it never mutates a device: it
-answers a question, and something else acts on the answer.
+A plan is pure, so a test builds one for a fabricated capability mask. That is
+what lets this tier prove a backend before the backend exists.
 
 ## The three backends
 

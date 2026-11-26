@@ -224,7 +224,7 @@ subset separately, mirroring the post-training loop's logging.
 - Deterministic where the reference is deterministic (greedy decoding, fixed
   few-shot seeds). The sampled modes use a fixed seed.
 - Tokenizer-agnostic C++: ids in, ids and logits out.
-- Single process; no DDP ([parity.md](parity.md) D6).
+- Single process; no DDP ([parity.md](parity.md#d6-distributed-data-parallel-training)).
 - The bridge downloads the CORE bundle and task datasets; a C++ binary never
   downloads them. Committed fixtures keep the tests hermetic.
 

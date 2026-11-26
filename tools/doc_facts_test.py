@@ -37,6 +37,7 @@ CHECKED_DIRS = ("docs", "spec")
 CHECKED_FILES = (
     ".bazelrc",
     "src/commands.cc",
+    "tools/sandbox/profiles.json",
     "README.md",
     "AGENTS.md",
     "CONTRIBUTING.md",
@@ -98,9 +99,10 @@ class DocFactsTest(unittest.TestCase):
             shutil.copyfile(_find(self.root, name), destination)
         return target
 
-    def mutate(self, root: Path, old: str, new: str) -> None:
-        """Replace one exact string of the build document in a copy."""
-        doc = root / "docs/build.md"
+    def mutate(self, root: Path, old: str, new: str,
+               doc_name: str = "docs/build.md") -> None:
+        """Replace one exact string of a document in a copy."""
+        doc = root / doc_name
         text = doc.read_text(encoding="utf-8")
         self.assertIn(old, text, "the mutation target is not in the document")
         doc.write_text(text.replace(old, new, 1), encoding="utf-8")
@@ -171,7 +173,7 @@ class DocFactsTest(unittest.TestCase):
     def test_changed_subcommand_name_fails(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:
             root = self.copy_tree(Path(scratch))
-            self.mutate(root, "| `rl_step` |", "| `rlstep` |")
+            self.mutate(root, "| `rl_step` |", "| `rlstep` |", "docs/cli.md")
             self.check_fails(root, "subcommand row 7 is `rlstep`")
 
     def test_changed_subcommand_summary_fails(self) -> None:
@@ -179,18 +181,38 @@ class DocFactsTest(unittest.TestCase):
             root = self.copy_tree(Path(scratch))
             self.mutate(
                 root, "| `train` | one training run over packed parquet rows |",
-                        "| `train` | one training run |")
+                "| `train` | one training run |", "docs/cli.md")
             self.check_fails(root, "subcommand `train` reads")
 
     def test_missing_subcommand_row_fails(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:
             root = self.copy_tree(Path(scratch))
-            doc = root / "docs/build.md"
+            doc = root / "docs/cli.md"
             text = doc.read_text(encoding="utf-8")
             kept = [line for line in text.splitlines()
                     if not line.startswith("| `eval_bench` |")]
             doc.write_text("\n".join(kept) + "\n", encoding="utf-8")
             self.check_fails(root, "8 subcommand rows")
+
+    # -- the sandbox profiles ------------------------------------------------
+
+    def test_changed_profile_quota_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            root = self.copy_tree(Path(scratch))
+            self.mutate(root, "| `train` | 800% | 5G | 6G | 512 | 0-7 | 43200 |",
+                        "| `train` | 1200% | 5G | 6G | 512 | 0-7 | 43200 |",
+                        "docs/sandbox.md")
+            self.check_fails(root, "`train` states")
+
+    def test_missing_profile_row_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            root = self.copy_tree(Path(scratch))
+            doc = root / "docs/sandbox.md"
+            text = doc.read_text(encoding="utf-8")
+            kept = [line for line in text.splitlines()
+                    if not line.startswith("| `kaggle-gpu` |")]
+            doc.write_text("\n".join(kept) + "\n", encoding="utf-8")
+            self.check_fails(root, "profile rows")
 
     # -- the prose rules ---------------------------------------------------
 
@@ -199,32 +221,28 @@ class DocFactsTest(unittest.TestCase):
             root = self.copy_tree(Path(scratch))
             self.mutate(root, PROSE_ANCHOR,
                         PROSE_ANCHOR + "\nThe Z2 package holds every import.\n")
-            self.check_fails(root, "`Z2` is a retired zone label",
-                            "--check-all")
+            self.check_fails(root, "`Z2` is a retired zone label")
 
     def test_date_before_the_log_fails(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:
             root = self.copy_tree(Path(scratch))
             self.mutate(root, PROSE_ANCHOR,
                         PROSE_ANCHOR + "\nMeasured on 2026-01-01.\n")
-            self.check_fails(root, "a calendar date before the log",
-                            "--check-all")
+            self.check_fails(root, "a calendar date before the log")
 
     def test_file_position_fails(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:
             root = self.copy_tree(Path(scratch))
             self.mutate(root, PROSE_ANCHOR,
                         PROSE_ANCHOR + "\nThe reader is in checkpoint.py:12.\n")
-            self.check_fails(root, "a file position",
-                            "--check-all")
+            self.check_fails(root, "a file position")
 
     def test_line_number_fails(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:
             root = self.copy_tree(Path(scratch))
             self.mutate(root, PROSE_ANCHOR,
                         PROSE_ANCHOR + "\nThe reader starts at line 39.\n")
-            self.check_fails(root, "a line number",
-                            "--check-all")
+            self.check_fails(root, "a line number")
 
     def test_log_out_of_order_fails(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:
@@ -334,8 +352,7 @@ class DocFactsTest(unittest.TestCase):
             root = self.copy_tree(Path(scratch))
             self.mutate(root, PROSE_ANCHOR,
                         "See section 6 of testing.md.\n\n" + PROSE_ANCHOR)
-            self.check_fails(root, "names a section by number",
-                            "--check-all")
+            self.check_fails(root, "names a section by number")
 
     def test_numeric_anchor_fails(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:
@@ -360,20 +377,17 @@ class DocFactsTest(unittest.TestCase):
             root = self.copy_tree(Path(scratch))
             self.mutate(root, PROSE_ANCHOR,
                         "Decision D9 settles it.\n\n" + PROSE_ANCHOR)
-            self.check_fails(root, "is a decision or difference label",
-                            "--check-all")
+            self.check_fails(root, "is a decision or difference label")
 
     # -- pending rules ------------------------------------------------------
 
-    def test_a_pending_rule_does_not_fail_the_check(self) -> None:
-        """A rule that no document satisfies yet is counted, not enforced."""
+    def test_no_rule_is_pending(self) -> None:
+        """Every rule is enforced, so the gate names no pending count."""
         with tempfile.TemporaryDirectory() as scratch:
             root = self.copy_tree(Path(scratch))
-            self.mutate(root, PROSE_ANCHOR,
-                        "Decision D9 settles it.\n\n" + PROSE_ANCHOR)
             result = self.run_tool(root, "--check")
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertIn("pending rules", result.stdout)
+            self.assertNotIn("pending rules", result.stdout)
 
     def test_a_pending_rule_is_reported_by_check_all(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:

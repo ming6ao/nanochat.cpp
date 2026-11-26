@@ -11,9 +11,11 @@ New here? Start with [../README.md](../README.md) for the quickstart, then
 
 | Document | Contents |
 |---|---|
+| [cli.md](cli.md) | The one command binary: the flag grammar, the ten model flags, the sandbox guard, the old program names, the exit codes, and the generated subcommand table |
 | [build.md](build.md) | What the build produces, the layers and the dependency invariants, the build configurations, the resource bounds, the third-party code, the backends and their precision, the Python distribution, the parity seam, what is not built yet, and the log of measured runs |
 | [kernels.md](kernels.md) | The backend seam: the kernel inventory, the tier column and the bring-up cost, the fusion boundary rule, the compute strategy, the API, `ScalarArg`, and the two kernel designs the tree does not implement. The GEMM section holds the warpgroup body, the record of the vendor mainloop that left the tree, and the rate backlog |
 | [model.md](model.md) | The five graphs, the no-autograd policy, the model description and its block kinds, the workspace and recompute, the public API, and the Muon step with its cuBLAS seam |
+| [planner.md](planner.md) | The device-and-graph plan: the five graphs, the ten compositions, the fused registration, the answer, and the three refusals |
 | [model-bringup.md](model-bringup.md) | The model slot: its directory, its description format, isolation, the conformance matrix row it owns, the checklist, and the evolution rules. The device axis is closed |
 | [conformance-matrix.md](conformance-matrix.md) | The model/device/tier/graph matrix. **Generated** by `tools/gen_matrix.py`; do not edit a row |
 | [examples.md](examples.md) | The two smallest examples of the public API: what each one shows, how to run it, the six design decisions, and its line budget |
@@ -81,7 +83,7 @@ second copy of a closed list is the drift that
 | [block_kinds.md](block_kinds.md) | The block kinds, what each computes, the saved slots its backward reads, and the workspace-sharing rule |
 | [pointwise_ops.md](pointwise_ops.md) | The pointwise op codes and the declared accuracy bound of each |
 | [decisions.md](decisions.md) | The nine decision records D-001 to D-009 that the bring-up document cites |
-| [api-surface.md](api-surface.md) | The API of each component at HEAD, the smaller API proposed for each one, and the review rows `R1` to `R20` that the code and the generators cite |
+| [api-surface.md](api-surface.md) | The API of each component at HEAD, the smaller API proposed for each one, and the review rows that the code and the generators cite |
 
 Where each is read from: the tier table is [kernels.md](kernels.md), not here;
 the block kinds and their slots are

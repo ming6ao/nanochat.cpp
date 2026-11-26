@@ -195,16 +195,12 @@ verifies the limits. It needs no root and no container runtime. Full sources:
 - Keep a log (`/tmp/nanochat-gpu.log`) so agents can see who used the GPU, and
   `/tmp/nanochat-sandbox.log` for the per-launch limits.
 
-**Profiles** (`tools/sandbox/profiles.json`; host budget 12 CPU / 7.7 GiB):
-
-| Profile | CPUQuota | Mem high/max | Use |
-|---|---|---|---|
-| `t0-cpu` | 200% | 1.5G / 2G | CPU tests, oracle-on-CPU |
-| `t1-gpu` | 200% | 2G / 3G | tiny-shape kernel tests |
-| `t2-parity` | 800% | 5G / 6G | full oracle, small training |
-| `t3-bench` | 1000% | 5G / 6G | exclusive benchmark/profile |
-| `train` | 800% | 5G / 6G | training runs |
-| `eval` | 400% | 3G / 4G | forward-only eval |
+**Profiles.** Every launch runs under a named profile. The profile states the
+CPU quota, the two memory bounds, the task count, the CPU affinity, and the wall
+clock, and `tools/nanochat` picks it for you. The profiles and their numbers are
+generated into [docs/sandbox.md](docs/sandbox.md#profiles) from
+`tools/sandbox/profiles.json`, so do not restate a number here: a copy drifts,
+and this file is the one a reader trusts most.
 
 The aggregate ceiling is installed automatically on the first launch; the
 drop-in is `tools/sandbox/nanochat.slice`. Every launch is placed in

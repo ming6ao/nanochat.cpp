@@ -288,6 +288,26 @@ fraction only when every member is present once and the summed traffic is the
 bound's traffic within one percent. Otherwise it states the member that is
 missing, or how far the traffic falls short, and it states no fraction.
 
+## The step record
+
+One record shape holds a step, and every stage writes it. `LogRecord` is that
+shape: the step number, the loss, the learning rate, the gradient norm, the
+tokens a second, and the utilization beside it.
+
+`mfu` divides the model arithmetic by the declared peak. The optimizer's rate is
+reported beside it and never added to it, so a fused Muon step cannot inflate
+the number a reader compares against a bound.
+
+The time fields are one step split by phase: `step_ms` is the training time,
+and it holds the data fetch, the forward, the backward, the sync, and the
+optimizer. `eval_ms` sits outside it, so a periodic evaluation does not distort
+the throughput of a step. A phase reads zero when it did not run on that step,
+which is how a reader tells a step that ran no data fetch from one that took no
+time to fetch.
+
+`Logger` writes the record: to a file when it is given a path, and to standard
+output when it is not.
+
 ## Root-cause checklist
 
 Split the step before you choose a fix:
@@ -399,7 +419,7 @@ initialise in the Modal container, so the trace must come from the container
 
 Read performance.md for the measurement protocol and the
 root-cause checklist. Read [post-training.md](post-training.md)
-for the two Modal legs and gates G2 and G3.
+for the two Modal legs and the two gates of [post-training.md](post-training.md#the-scale-up-of-that-chain).
 
 One command runs one loop for one target. A target is a stage and a device:
 the stage is `base`, `sft`, `rl`, or `eval`, and the device is `h100` or `t4`.
@@ -782,7 +802,7 @@ Two things about the tree came out of the iteration and belong in the plan.
 
 The first is the noise floor of the correctness gate. Two runs of the
 unchanged tree differ by 9.1e-4 relative on the loss over 200 steps. The
-cublasLt plan cache picks its algorithm by timing (`R2-D4`), so the reduction
+cublasLt plan cache picks its algorithm by timing, so the reduction
 order follows the run. A declared tolerance of 1e-4 therefore sits below the
 tree's own spread, and it fails for every patch. The gate now compares against
 the measured floor, which `references/gates.md` of the skill records.

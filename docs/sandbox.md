@@ -151,15 +151,34 @@ prefers it and falls back to a system `bazel`.
 
 ## Profiles
 
-| Profile | CPUQuota | Mem high/max | pids | affinity | Wall clock | notes |
+The numbers come from `tools/sandbox/profiles.json`, which the launcher reads.
+`docs/README.md` states why a table a machine reads is generated here and not
+copied.
+
+<!-- BEGIN GENERATED: sandbox-profiles -->
+| Profile | CPUQuota | Mem high | Mem max | pids | affinity | wall clock |
 |---|---|---|---|---|---|---|
-| `t0-cpu` | 200% | 1.5G / 2G | 512 | 0-1 | 3600 s | default CPU tests, oracle-on-CPU |
-| `t1-gpu` | 200% | 2G / 3G | 512 | 0-1 | 900 s | tiny kernel tests, `B=2,T=8` |
-| `build` | 400% | 4G / 5G | 512 | 0-3 | none | one build inside a session scope |
-| `t2-parity` | 800% | 5G / 6G | 256 | 0-7 | 7200 s | exclusive, GPU queue held |
-| `t3-bench` | 1000% | 5G / 6G | 256 | 0-11 | 1800 s | exclusive, native Linux for Nsight |
-| `train` | 800% | 5G / 6G | 512 | 0-7 | 43200 s | training runs |
-| `eval` | 400% | 3G / 4G | 512 | 0-3 | 7200 s | forward only |
+| `t0-cpu` | 200% | 1536M | 2G | 512 | 0-1 | 3600 |
+| `build` | 400% | 4G | 5G | 512 | 0-3 | — |
+| `t1-gpu` | 200% | 2G | 3G | 512 | 0-1 | 900 |
+| `t2-parity` | 800% | 5G | 6G | 256 | 0-7 | 7200 |
+| `t3-bench` | 1000% | 5G | 6G | 256 | 0-11 | 1800 |
+| `train` | 800% | 5G | 6G | 512 | 0-7 | 43200 |
+| `eval` | 400% | 3G | 4G | 512 | 0-3 | 7200 |
+| `kaggle-cpu` | 200% | 2G | 3G | 256 | 0-1 | 21600 |
+| `kaggle-gpu` | 400% | 8G | 11G | 256 | 0-3 | 43200 |
+<!-- END GENERATED: sandbox-profiles -->
+
+What each profile is for, in one line:
+
+- `t0-cpu` runs the default CPU tests and the oracle on CPU.
+- `build` runs one build inside a session scope.
+- `t1-gpu` runs a tiny kernel test, at `B=2`, `T=8`.
+- `t2-parity` runs an exclusive GPU job that holds the queue.
+- `t3-bench` runs an exclusive benchmark, on native Linux for Nsight.
+- `train` runs a training job.
+- `eval` runs a forward-only evaluation.
+- `kaggle-cpu` and `kaggle-gpu` run a notebook on the Kaggle host.
 
 `build` is the one profile with no wall clock. A Bazel server outlives the
 client that started it, so the server would keep the scope alive past any
@@ -282,7 +301,7 @@ sandbox and the test's own hermeticity are what bound a run.
 ### Builds
 
 A build runs inside the session scope, and the build verifies where the Bazel
-server landed. Both parts matter, because the crash on 2026-10-01 came from
+server landed. Both parts matter, because the recorded crash came from
 the gap between them.
 
 The Bazel client starts a long-lived server and then exits. The server keeps
@@ -412,7 +431,7 @@ report bytes, and `--json` for machine-readable output. The mechanism is
 ### The agent process and the crash dumps
 
 The coding agent starts inside a session scope. Its node heap limit is 2 GiB,
-and it reached 1.7 GiB resident on 2026-11-10. The session scope covers the
+and it reached 1.7 GiB resident. The session scope covers the
 agent, its shell, and every command that the shell starts:
 
 ```bash
@@ -436,7 +455,7 @@ The shell startup file defines this as a `pi` function, so a new terminal gets
 the bound with no extra step.
 
 WSL writes a crash dump to Windows when a guest process dies from a fatal
-signal. The folder is `%LOCALAPPDATA%\Temp\wsl-crashes`. On 2026-11-10 a
+signal. The folder is `%LOCALAPPDATA%\Temp\wsl-crashes`. A recorded run of
 `qmd embed` worker aborted eight times, and each abort wrote about 1.8 GB.
 Eight dumps filled 14 GB of the host disk. A dump also holds process memory,
 which can hold a credential token.
@@ -491,13 +510,8 @@ write, and delete any file that the user owns. It can write to `main`, to
 another session's worktree, and to a frozen header. It has the whole network.
 Its children live on after the step that started them, in no cgroup at all.
 
-That shape caused three incidents:
-
-| Date | Symptom | Cause |
-|---|---|---|
-| 2026-10-01 | host memory exhausted | Bazel servers outside every cgroup |
-| 2026-11-10 | agent reached 1.7 GiB | no scope on the agent tree |
-| 2026-11-10 | eight crash dumps, 14 GB | a fatal signal in an unsupervised child |
+That shape caused three incidents, and they are recorded in the log at the end
+of this document.
 
 The ownership map in `AGENTS.md` is a rule about files. Nothing
 enforces it. A session scope turns three of those rules into enforced rules:
@@ -529,7 +543,7 @@ its own, so the scope cannot come from inside.
 **There is no process namespace.** That was the plan and the measurement
 rejected it. A process namespace makes `systemd-run --user --scope` fail with
 `Failed to connect to bus`, and every test action needs that scope for its own
-cgroup. Measured on 2026-11-11: a user and mount namespace keeps the bus
+cgroup. Measured: a user and mount namespace keeps the bus
 working, and adding a process namespace breaks it.
 
 | Namespaces | `systemd-run --user --scope` |
@@ -626,7 +640,7 @@ cost is one Bazel server start per denied run: the next launch enters a
 different namespace, so the previous server is unreachable and Bazel replaces
 it. `tools/nanochat build` stops it first, so the replacement is not a race.
 
-That cost was measured on the full CPU suite on 2026-11-11. The suite is 121
+That cost was measured on the full CPU suite. The suite is 121
 targets.
 
 | Run | Wall clock | Server |
@@ -696,7 +710,7 @@ Three rules hold:
 
 The read-back is the gate. `tools/nanochat build` fails when the server is not
 in the session slice, because a build that ran somewhere else is the exact
-failure of 2026-10-01. That failure is now a stopped build with a message
+recorded failure. That failure is now a stopped build with a message
 instead of a stopped host.
 
 The measured cost of S1 is one cold rebuild per worktree, because the server
@@ -854,3 +868,27 @@ A tree whose output base holds no external repository needs one run with
 - The set covers the home directory. The rest of the system is protected by
   ownership, not by a mount, so a future writable system path needs a new
   claim.
+
+## Logs
+
+A dated record of a real failure or measurement, newest first.
+
+### 2026-11-11 — the namespace, measured
+
+One run of the full CPU suite, 121 tests, under a user and mount namespace. The
+namespace held the bus and the cost the paragraph above states.
+
+### 2026-11-11 — eight crash dumps, 14 GB
+
+A fatal signal in an unsupervised child wrote eight dumps, 14 GB in total, to
+`%LOCALAPPDATA%\Temp\wsl-crashes`.
+
+### 2026-11-10 — the agent tree at 1.7 GiB
+
+The agent process reached 1.7 GiB resident with no scope around its tree. The
+session scope covers that tree now.
+
+### 2026-10-01 — host memory exhausted
+
+Bazel servers outside every cgroup took the host. The build now fails when the
+server is not in the session slice, which is the failure this entry records.

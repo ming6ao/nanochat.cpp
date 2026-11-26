@@ -23,22 +23,8 @@ person handles are few.
 - **The tests.** Every gate of the tree is a target, so one build compiles what
   `tools/nanochat test` then runs.
 
-The table below is the authority for the binary's surface. A new subcommand
-adds one row here and one handler function.
-
-<!-- BEGIN GENERATED: subcommands -->
-| Subcommand | Purpose |
-|---|---|
-| `train` | one training run over packed parquet rows |
-| `eval` | forward-only bits-per-byte evaluation |
-| `generate` | sample tokens from a checkpoint |
-| `score` | stateless scorer over one evaluation fixture |
-| `sft` | supervised fine-tuning on a packed SFT shard |
-| `rl_worker` | the reinforcement-learning worker the Python bridge drives |
-| `rl_step` | one file-driven reinforcement-learning step |
-| `roofline` | the performance model and the roofline report |
-| `eval_bench` | the forward-only evaluation benchmark |
-<!-- END GENERATED: subcommands -->
+The subcommand table, its flag grammar, and the exit codes are in
+[cli.md](cli.md).
 
 Every executable calls the sandbox guard at startup. A binary that starts
 outside `tools/nanochat` exits with the corrective command. The guard applies
@@ -252,14 +238,9 @@ collective: the native ring needs no vendor library.
 
 ### A new dependency needs a record
 
-A fourth dependency needs a record in
-[dependency-admission.md](dependency-admission.md) before review. The record
-states five facts: an owner, the cost to a binary, a boundary rule, a gate,
-and a rollback. Three limits hold in every record.
-
-1. No dependency reaches a frozen header, the kernel seam, or a device pass.
-2. No dependency type crosses the C ABI in `include/nanochat/capi.h`.
-3. No example package includes the headers of a dependency.
+A fourth dependency needs a record before review.
+[dependency-admission.md](dependency-admission.md#the-rule) states the five facts
+a record carries and the three limits that no record can waive.
 
 ### The vendor tree is not a dependency
 
@@ -298,7 +279,7 @@ the silicon can do. A backend says how it serves the call.
 The emulation engine is a third implementation of the seam, and
 [emulation-engine.md](emulation-engine.md) [The three
 backends](emulation-engine.md#the-three-backends) states it as the `emu`
-backend. Its section 3.1 marks what the tree does not hold yet.
+backend. The engine document marks what the tree does not hold yet.
 
 ### Precision
 
@@ -531,7 +512,7 @@ Bazel server. The scope has no swap, so the compiler made no progress and did
 not fail either.
 
 **Fixed.** `dev/cutlass` compiles one entry per action, so one process holds
-one body (`dev/cutlass/README.md` section 7). The `build` profile carries 4
+one body (the probe's README, since retired). The `build` profile carries 4
 GiB high and 5 GiB max, which holds one body beside the server and stays under
 the 6 GiB aggregate (`docs/sandbox.md`, `## Profiles`).
 
@@ -541,7 +522,7 @@ repeat build is one cached action. Two actions at once held 3.8 GiB and ran at
 30 percent of a processor each, so the probe's targets are `manual`. A `//...`
 wildcard skips the probe, and its label builds it on purpose. The report and
 the object are unchanged, and `cuobjdump -sass -arch sm_90a` still counts 12
-kernels and the instruction mix of `dev/cutlass/README.md` section 2.
+kernels and the instruction mix the probe's README recorded.
 
 ### 2026-11-12 — a stalled build is not a slow build
 
