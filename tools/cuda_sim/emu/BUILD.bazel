@@ -186,7 +186,9 @@ cc_library(
         # nothing. They are compiled at the workspace precision, which is what
         # this library compiles at too.
         "//backends/cuda/kernels:attention_flash_absent",
-        "//backends/cuda/kernels:attention_hopper_absent",
+        # The tile's stand-in, compiled with the prelude so the launcher it
+        # defines carries the renamed symbol an emulated `attention.cu` calls.
+        ":emulated_attention_hopper_absent",
         "//include/nanochat:nanochat",
     ],
 )
@@ -241,6 +243,35 @@ cc_library(
     deps = [
         "//include/nanochat:nanochat",
         "//src:device_profile",
+    ],
+)
+
+# The stand-in for the Hopper tile, compiled the way an emulated source is. The
+# prelude renames the launcher to `EmuLaunchHopperAttention`, so the emulated
+# `attention.cu` reaches this copy and not `//backends/cuda/kernels`'s own. The
+# stand-in answers for a build that does not compile the tile, and its body stays
+# the same file.
+genrule(
+    name = "attention_hopper_absent_emulated_source",
+    srcs = ["//backends/cuda/kernels:attention_hopper_absent.cc"],
+    outs = ["attention_hopper_absent_emu.cc"],
+    cmd = "cp $< $@",
+)
+
+cc_library(
+    name = "emulated_attention_hopper_absent",
+    srcs = [":attention_hopper_absent_emulated_source"],
+    hdrs = ["//backends/cuda/kernels:attention_hopper.h"],
+    copts = nanochat_copts() + [
+        "-I.",
+        "-Itools/cuda_sim/emu",
+        "-include",
+        "tools/cuda_sim/emu/emu_prelude.h",
+    ],
+    local_defines = precision_defines(),
+    deps = [
+        ":cuda_headers",
+        "//include/nanochat:nanochat",
     ],
 )
 
@@ -373,6 +404,58 @@ cc_test(
     deps = [
         ":cuda_headers",
         ":emu_runtime",
+        "//backends/cuda/kernels:hopper_ops",
+        "//include/nanochat:nanochat",
+    ],
+    size = "small",
+    tags = ["sim"],
+)
+
+# The Hopper attention forward tile against a naive softmax in double: the
+# output, the saved row maximum, and the saved row sum, over the nine shapes of
+# the tile's comparison. The kernel is the real `attention_hopper.cu`, and the
+# launcher is the tile's own. So the four tensor maps, the grid, the shared
+# window, the value transposition, and the mask of a step are the ones a device
+# build states.
+#
+# The tile stages its query panels and its key ring through a call that names
+# them. It stages its value ring by kernel stores that name nothing, so the value
+# ring is the one operand the block's window answers for. This target says the
+# window model resolves that ring, and that a declared operand keeps its own
+# bound inside the window.
+#
+# **The cost, and where the target sits.** The engine's cost is the element read,
+# which decodes a descriptor and resolves its region. The eighteen launches of
+# this binary make 264,241,152 of those reads. Its first case alone makes
+# 6,291,456, which is one query block and one key tile: three descriptor operands
+# of an element step. The whole binary takes about 9 s under the `t0-cpu`
+# profile. That is the order of `//tests:kernel_emu_test` beside it, so the
+# target carries `sim` and rides the default loop.
+#
+# The region scan therefore stays uncached, and the read pays it. One step of
+# this tile declares six regions: two query panels and four copy destinations. A
+# block that runs both ring stages brings the list to ten. A cache keyed on the
+# descriptor would trade that scan for an invalidation on every registration and
+# every `ResetSharedRegions()`. The measurement above does not ask for it.
+cc_test(
+    name = "attention_hopper_emu_test",
+    srcs = ["attention_hopper_emu_test.cc"],
+    copts = nanochat_copts() + [
+        "-I.",
+        "-Itools/cuda_sim/emu",
+        "-Wno-unknown-pragmas",
+    ],
+    local_defines = ["NANOCHAT_PRECISION=1"],
+    deps = [
+        ":cuda_headers",
+        ":emu_runtime",
+        # The tile asks `GetCaps()` before it takes a shape, and the emulated
+        # answer is the declaration row this target links. Without it the binary
+        # has no capability answer at all.
+        ":emulated_caps",
+        ":emulated_attention_hopper",
+        # The test reads the emulation arm of the four mechanisms, which is what
+        # states the count of the element reads it reports.
         "//backends/cuda/kernels:hopper_ops",
         "//include/nanochat:nanochat",
     ],

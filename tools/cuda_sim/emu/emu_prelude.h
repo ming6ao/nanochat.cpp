@@ -66,6 +66,14 @@
 // `EmuLaunchGemmWgmma` and compares it with a host reference in one binary.
 #define LaunchGemmWgmma EmuLaunchGemmWgmma
 #define LaunchGemmWgmmaToFp32 EmuLaunchGemmWgmmaToFp32
+// The Hopper attention forward tile's launcher (`attention_hopper.cu`). The
+// seam keeps its one `AttentionForward` entry point, and the dispatch calls
+// this backend-internal launcher. So it is renamed like the GEMM tile's pair: a
+// simulator test calls `EmuLaunchHopperAttention` and compares the tile with a
+// host reference in one binary. An emulated `attention.cu` reaches the tile's
+// stand-in by this name as well, so `:emulated_attention_hopper_absent`
+// compiles that stand-in with this prelude and the call still resolves.
+#define LaunchHopperAttention EmuLaunchHopperAttention
 
 namespace nanochat {
 namespace cuda_backend {

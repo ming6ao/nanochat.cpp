@@ -77,7 +77,7 @@
     "AttentionForward": {
       "status": "partial",
       "emulated": "EmuAttentionForward",
-      "reason": "the emulated unit links the two absent stand-ins, so the forward it compares is the cuBLAS arm and the fused windowed arm of `attention.cu`; `attention_hopper.cu` now compiles through the engine but has no value comparison yet, because the tile stages its key and value windows with `TmaLoad` inside the producer branch and the engine resolves a descriptor's address eagerly",
+      "reason": "the emulated unit links the two absent stand-ins, so the forward the seam reaches here is the cuBLAS arm and the fused windowed arm of `attention.cu`; the Hopper tile itself is compared on its own launcher by `attention_hopper_emu_test`, so its values are proven, and the seam's emulated forward still keeps the family because the stand-in answers that the tile covers no shape",
       "gate": "//backends/cuda/kernels:attention_hopper_test on a device, and case 7 of the hardware correctness gate"
     },
     "AttentionBackward": {
@@ -182,6 +182,11 @@
       "status": "compared",
       "emulated": "EmuLaunchGemmWgmmaToFp32",
       "note": "the fp32-output form of the same tile, compared by the same target"
+    },
+    "EmuLaunchHopperAttention": {
+      "status": "compared",
+      "emulated": "EmuLaunchHopperAttention",
+      "note": "the Hopper attention forward tile's launcher, private to the tile and not a seam entry point; compared against a naive softmax in double at bf16 by //tools/cuda_sim/emu:attention_hopper_emu_test over the causal and the unmasked mask, a window of zero, a sliding window, a window that skips its leading key tile, a key cache longer than the query stream, a second query block, the grouped-query mapping, and a head-major query with its own scale; the epilogue empty-row path is not a case because no shape the tile takes leaves a row with no visible key"
     }
   }
 }

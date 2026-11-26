@@ -25,6 +25,15 @@ bool EmuLaunchGemmWgmma(const GemmParams& params, const ComputeType* a,
 bool EmuLaunchGemmWgmmaToFp32(const GemmParams& params, const ComputeType* a,
                               const ComputeType* b, float* c);
 
+// The Hopper attention forward tile's launcher. Its operands are bf16 and its
+// instructions are Hopper's, so the emulated unit states bf16 for itself. The
+// host arm of `hopper_ops.cuh` gives the tiled copy, the warpgroup product, and
+// the handoff a meaning.
+void EmuLaunchHopperAttention(const AttentionParams& params,
+                              const ComputeType* q, const ComputeType* k,
+                              const ComputeType* v, ComputeType* out,
+                              float* stats);
+
 void EmuRmsNormForward(const RmsNormParams& params, const ComputeType* x,
                        ComputeType* out, float* rstd);
 

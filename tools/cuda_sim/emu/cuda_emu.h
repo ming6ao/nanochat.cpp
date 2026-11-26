@@ -657,13 +657,23 @@ inline void NamedBarrierSync(int id, int count) {
 //     region its descriptor named. The three defects the WGMMA probe found were
 //     all addressing, and the first of them walked four times past the end of
 //     its operand; this check fails that read on the CPU, before a GPU run.
+//
+// **The block's window is derived, not registered.** A block's shared address
+// space *is* its window. A kernel that writes a tile by hand names it to no
+// device call, so nothing registers it. Its first byte is one constant token,
+// and a pointer inside the window converts to its offset from that byte.
+// Registration stays for the operands a call does name. A region inside the
+// window takes the window's address and the bound the declaration states. A
+// declared operand may leave one declared region for another, and it may not
+// leave every one of them: that read stops.
 
 struct SharedRegion {
   std::uint32_t token = 0;     // the region's first byte in the shared space
   const void* base = nullptr;  // its first byte in host memory
   std::size_t bytes = 0;
-  // A region the address conversion registered before any declaration stated a
-  // window. It holds one byte, and a declaration that covers it absorbs it.
+  // A region the address conversion registered for a host buffer no
+  // declaration names. It holds one byte, and a declaration that covers it
+  // absorbs it.
   bool placeholder = false;
 };
 
@@ -682,9 +692,89 @@ inline std::uint32_t& SharedTop() {
   return *top;
 }
 
+//: The first byte of the running block's window in the shared address space.
+//:
+//: Three properties fix this number. It is a kilobyte, so the low ten bits of a
+//: window token are the low ten bits of the offset. Those are the bits
+//: `Swizzle128` permutes. It is not zero, so a descriptor that a kernel never
+//: stated stays visibly wrong. And it leaves the whole space under the
+//: descriptor's address field, which is fourteen bits of sixteen-byte units.
+//: The attention tile's value ring sits ninety-six kilobytes into its window,
+//: and its product steps sixteen kilobytes further. The window therefore takes
+//: the head of the space.
+constexpr std::uint32_t kWindowTokenBase = 1024;
+
+//: The alignment a window's first byte takes, in bytes. It is the frame the
+//: 128-byte swizzle permutes inside, and the alignment a device gives the
+//: shared window a tile stages into.
+constexpr std::size_t kWindowAlignBytes = 1024;
+
+//: The host bounds of the running block's window. They are empty for a launch
+//: that stated no dynamic shared memory and for every call outside a block.
+struct SharedWindow {
+  const char* base = nullptr;
+  std::size_t bytes = 0;
+};
+
+inline SharedWindow& Window() {
+  static thread_local SharedWindow* window = new SharedWindow();
+  return *window;
+}
+
+//: The element reads the window answered: the reads a descriptor made against
+//: the block's own window because no declaration bounded the operand. A family
+//: that declares its panels reports none. A family that stores a tile by hand
+//: reports one for every element it reads back.
+inline std::int64_t& WindowReads() {
+  static thread_local std::int64_t* reads = new std::int64_t(0);
+  return *reads;
+}
+
+//: The window as a region, for `SharedRegionOf`. One block runs at a time, so
+//: one object serves it, and it is refilled by the call that answers with it.
+inline SharedRegion& WindowRegion() {
+  static thread_local SharedRegion* region = new SharedRegion();
+  return *region;
+}
+
+inline bool InWindow(const void* pointer) {
+  const SharedWindow& window = Window();
+  if (window.base == nullptr) return false;
+  const char* address = static_cast<const char*>(pointer);
+  return address >= window.base && address < window.base + window.bytes;
+}
+
+inline bool WindowContainsToken(std::uint32_t token) {
+  const SharedWindow& window = Window();
+  return window.base != nullptr && token >= kWindowTokenBase &&
+         token - kWindowTokenBase < window.bytes;
+}
+
+inline std::uint32_t WindowToken(const void* pointer) {
+  return kWindowTokenBase +
+         static_cast<std::uint32_t>(static_cast<const char*>(pointer) -
+                                    Window().base);
+}
+
+//: States the block's window, which the launcher does after
+//: `ResetSharedRegions()` because a window belongs to one block. The
+//: placeholder allocator then starts above the window. A token it hands out
+//: never falls inside the window, so a window address resolves to the window
+//: and not to a buffer a test staged itself.
+inline void SetSharedWindow(const char* base, std::size_t bytes) {
+  Window().base = bytes > 0 ? base : nullptr;
+  Window().bytes = bytes > 0 ? bytes : 0;
+  WindowRegion() = SharedRegion();
+  if (Window().base == nullptr) return;
+  SharedTop() = kWindowTokenBase + static_cast<std::uint32_t>(bytes);
+}
+
 inline void ResetSharedRegions() {
   SharedRegions().clear();
-  SharedTop() = 1024;
+  SharedTop() = kWindowTokenBase;
+  Window().base = nullptr;
+  Window().bytes = 0;
+  WindowRegion() = SharedRegion();
 }
 
 // Registers one region and answers its token. A region already registered is
@@ -692,6 +782,11 @@ inline void ResetSharedRegions() {
 // step. The token is aligned to one kilobyte, because that is the frame the
 // 128-byte swizzle permutes inside: the device states the same requirement on a
 // staged panel with `__align__(1024)`.
+//
+// A region inside the block's window takes the window's own address, so the
+// descriptor that names it fits the fourteen-bit address field. It keeps its
+// own bound, which is the point. An operand inside the window is checked
+// against the panel the call staged, and not against the whole window.
 //
 // A self-registered placeholder grows into the window a later declaration
 // states and keeps its token. `__cvta_generic_to_shared` sees a bare pointer,
@@ -704,6 +799,20 @@ inline std::uint32_t RegisterSharedRegion(const void* base, std::size_t bytes) {
   // A declaration of no bytes still occupies one, or the next region would take
   // its token and either could later grow into the other.
   if (bytes == 0) bytes = 1;
+  if (InWindow(base)) {
+    const std::uint32_t token = WindowToken(base);
+    for (SharedRegion& region : SharedRegions()) {
+      if (region.token != token) continue;
+      if (region.bytes < bytes) region.bytes = bytes;
+      return token;
+    }
+    SharedRegion region;
+    region.token = token;
+    region.base = base;
+    region.bytes = bytes;
+    SharedRegions().push_back(region);
+    return token;
+  }
   for (SharedRegion& region : SharedRegions()) {
     if (region.base != base) continue;
     if (region.bytes >= bytes) return region.token;
@@ -747,9 +856,12 @@ inline std::uint32_t RegisterSharedRegion(const void* base, std::size_t bytes) {
   return region.token;
 }
 
-// The region a shared address falls in, or null. A token in the last byte of a
-// region belongs to that region.
-inline const SharedRegion* SharedRegionOf(std::uint32_t token) {
+// The region a declaration or a copy registered, or null. A token in the last
+// byte of a region belongs to that region. This is the lookup an operand read
+// states its bound with, and it never answers for the window. A tile the kernel
+// stored by hand has no declaration. A declared operand that leaves every
+// declared region is an overrun, and not a window read.
+inline const SharedRegion* DeclaredRegionOf(std::uint32_t token) {
   for (const SharedRegion& region : SharedRegions()) {
     if (token >= region.token && token < region.token + region.bytes) {
       return &region;
@@ -758,13 +870,43 @@ inline const SharedRegion* SharedRegionOf(std::uint32_t token) {
   return nullptr;
 }
 
+// The window's bounds for a token inside it, or null, and one more read the
+// window answered.
+inline const SharedRegion* WindowRegionOf(std::uint32_t token) {
+  if (!WindowContainsToken(token)) return nullptr;
+  ++WindowReads();
+  SharedRegion& window = WindowRegion();
+  window.token = kWindowTokenBase;
+  window.base = Window().base;
+  window.bytes = Window().bytes;
+  return &window;
+}
+
+// The region a shared address falls in, or null: a declaration answers before
+// the window, and a token no declaration covers is the window's. `declared`
+// states which of the two answered, and only the window's answer counts as a
+// read the window served.
+inline const SharedRegion* SharedRegionOf(std::uint32_t token,
+                                          bool* declared = nullptr) {
+  const SharedRegion* region = DeclaredRegionOf(token);
+  if (region != nullptr) {
+    if (declared != nullptr) *declared = true;
+    return region;
+  }
+  if (declared != nullptr) *declared = false;
+  return WindowRegionOf(token);
+}
+
 }  // namespace emu
 }  // namespace nanochat
 
 // `__cvta_generic_to_shared` is the device intrinsic that turns a generic
-// pointer into a shared address, and the probe and every descriptor call it. A
-// region it has not seen is registered as one byte, which makes the descriptor
-// that follows it out of range rather than silently valid.
+// pointer into a shared address, and the probe and every descriptor call it. It
+// resolves in three steps, and the first that contains the pointer answers: a
+// region a declaration or a copy registered, then the block's window, then a
+// one-byte placeholder. A region it has not seen is registered as one byte,
+// which makes the descriptor that follows it out of range rather than silently
+// valid.
 inline std::uint32_t __cvta_generic_to_shared(const void* pointer) {
   namespace emu = ::nanochat::emu;
   for (const emu::SharedRegion& region : emu::SharedRegions()) {
@@ -775,6 +917,7 @@ inline std::uint32_t __cvta_generic_to_shared(const void* pointer) {
       return region.token + static_cast<std::uint32_t>(address - base);
     }
   }
+  if (emu::InWindow(pointer)) return emu::WindowToken(pointer);
   const std::uint32_t token = emu::RegisterSharedRegion(pointer, 1);
   for (emu::SharedRegion& region : emu::SharedRegions()) {
     if (region.token == token) region.placeholder = true;
@@ -1000,8 +1143,8 @@ bool ReleaseBarriers(BlockRuntime& runtime);
 template <typename Kernel, typename... Args>
 void RunBlock(Kernel kernel, const dim3& block_idx, const dim3& block_dim,
               const dim3& grid_dim, char* shuffle, char* dynamic_shared,
-              char* stacks, std::vector<Fiber>* pool, int threads,
-              Args... args) {
+              std::size_t dynamic_shared_bytes, char* stacks,
+              std::vector<Fiber>* pool, int threads, Args... args) {
   BlockRuntime runtime;
   runtime.shuffle = shuffle;
   runtime.dynamic_shared = dynamic_shared;
@@ -1036,10 +1179,12 @@ void RunBlock(Kernel kernel, const dim3& block_idx, const dim3& block_dim,
   }
 
   // The shared address space is the block's, so a region a block registered
-  // does not outlive it. The mapped `__shared__` objects are the block's
-  // window too, and a device hands a block uninitialized memory, so they take
-  // the poison fill before the first fiber runs.
+  // does not outlive it. The window is the block's too, and its length is the
+  // one the launch stated. The mapped `__shared__` objects are the block's
+  // window as well, and a device hands a block uninitialized memory, so they
+  // take the poison fill before the first fiber runs.
   ResetSharedRegions();
+  SetSharedWindow(dynamic_shared, dynamic_shared_bytes);
   PoisonSharedStatics();
   g_block = &runtime;
   // The loop position lives in `runtime` rather than in a local: `swapcontext`
@@ -1101,16 +1246,32 @@ void LaunchEmulatedKernel(Kernel kernel, dim3 grid, dim3 block,
   // stack, the mirror of the defect the shared poison exists to expose.
   std::unique_ptr<char[]> stacks(new char[threads * kFiberStackBytes]);
   std::vector<Fiber> pool(threads);
-  std::vector<char> dynamic_shared(shared_bytes > 0 ? shared_bytes : 1);
+  // The dynamic buffer is one kilobyte aligned, which is the alignment a device
+  // gives a block's shared window and the frame the 128-byte swizzle permutes
+  // inside. A tile that aligns its own window inside the buffer then computes a
+  // shift of zero, and a window token's low ten bits stay the low ten bits of
+  // the offset the tile stated.
+  const std::size_t dynamic_bytes = shared_bytes > 0 ? shared_bytes : 1;
+  std::vector<char> dynamic_storage(dynamic_bytes + kWindowAlignBytes - 1);
+  char* dynamic_shared = dynamic_storage.data();
+  const std::size_t misalignment =
+      reinterpret_cast<std::uintptr_t>(dynamic_shared) % kWindowAlignBytes;
+  if (misalignment != 0) dynamic_shared += kWindowAlignBytes - misalignment;
   for (unsigned int bz = 0; bz < grid.z; ++bz) {
     for (unsigned int by_ = 0; by_ < grid.y; ++by_) {
       for (unsigned int bx_ = 0; bx_ < grid.x; ++bx_) {
         RunBlock(kernel, dim3(bx_, by_, bz), block, grid, shuffle.data(),
-                 dynamic_shared.data(), stacks.get(), &pool,
+                 dynamic_shared, shared_bytes, stacks.get(), &pool,
                  static_cast<int>(threads), args...);
       }
     }
   }
+  // The window is the launch's and its bytes are `dynamic_storage`, which this
+  // call frees on return. A registration made after the launch must not
+  // resolve against the address a later allocation reuses, so the shared state
+  // goes with the buffer. `WindowReads()` stays: it counts one launch, and the
+  // caller reads it after the launch.
+  ResetSharedRegions();
 }
 
 }  // namespace emu

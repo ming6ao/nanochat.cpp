@@ -262,7 +262,7 @@ the emulation arm is the host mapping. `emu_prelude.h` selects the third.
 | The `mbarrier` object | eight bytes of shared memory | the same eight bytes, and a wait that the scheduler tests again |
 | The named barrier | `bar.sync id, count` | an arrival count in the block runtime |
 | The register budget | `setmaxnreg` | accepted, with no effect |
-| The staged region | none | a bounds check on every operand read |
+| The staged region | none | a bounds check on every operand read, against the region it lands in: a declared panel, a box a copy filled, or the block's window |
 
 The staged-region check is the highest value in this table. A GPU reads past a
 staged region in silence, and the engine stops with the descriptor, the
@@ -271,7 +271,34 @@ layout, the row, and the region.
 One test covers five of the seven rows. `//tools/cuda_sim/emu:hopper_emu_test`
 runs the warpgroup product, the descriptor, the tiled copy, the `mbarrier`,
 and the staged region. The named barrier and the register budget have their
-host arm and no case.
+host arm and no case in that target. The Hopper attention forward tile states
+all seven, and `//tools/cuda_sim/emu:attention_hopper_emu_test` compares it
+against a softmax in double.
+
+### The block's window
+
+A block's window is the dynamic shared memory its launch states. The engine
+derives the window and never registers it, because a kernel that stores a tile
+by hand names it to no device call. One constant token, `kWindowTokenBase`, states its first byte. The
+constant is a kilobyte, so the low ten bits of a window token are the low ten
+bits of the offset. Those are the bits `Swizzle128` permutes.
+
+A pointer converts in three steps, and the first step that holds it answers. A
+declared panel or a copy's box comes first. The window comes second. A one-byte
+placeholder comes last, for a host buffer a test stages itself. The region
+lookup resolves in the same order, and it counts the reads the window answered.
+A declared operand may not leave every declared region. So a read from a
+declared panel into the window stops, and a read of a hand-stored tile takes the
+window's bound.
+
+The descriptor states its address in fourteen bits of sixteen-byte units. That
+field holds addresses under two hundred and fifty-six kilobytes. The whole
+space stays under it, so the window takes the head of the space.
+
+A registered window would be the wrong model. The first containing region
+answers, so a window registered before the panels would answer for every address
+inside it. The panels would lose their bounds, and the check that found the
+three addressing defects would be dead for the tile that needs it most.
 
 ### What it resolves instead of emulating
 
@@ -434,6 +461,9 @@ tools/nanochat test --profile h100 --suite fp8 --config=fp8
 
 # The emulated hand tensor-core GEMM.
 tools/nanochat test --profile h100 --suite gemm
+
+# The Hopper attention forward tile, against a softmax in double.
+tools/nanochat test //tools/cuda_sim/emu:attention_hopper_emu_test
 ```
 
 `--profile` names the declaration row and sets `NANOCHAT_PROFILE`, and
@@ -460,8 +490,10 @@ code of the Pointwise family, the fp8 cast, the value gate, the attention
 forward and backward on the arms `attention.cu` carries, the fused Muon phase
 driver, the warpgroup GEMM body, `AdamW`, the embedding pair, the classifier
 pair, `QkPrep`, `RowReduce`, `SpanReduce`, `GradNorm`, `ScalarDot`, `SumFp32`,
-and the smear pair. Every comparison runs twice, in both schedule orders, so a
-missing barrier is a mismatch and not a coincidence.
+and the smear pair. The Hopper attention forward tile is the exception. Its
+target compares it with a softmax in double that the test writes, and that
+target links no CPU backend. Every comparison runs twice, in both schedule
+orders, so a missing barrier is a mismatch and not a coincidence.
 
 `tools/cuda_sim/coverage.json` states the status of every seam entry point, and
 `//tools/cuda_sim:coverage_test` fails when the seam gains one with no row, when
@@ -469,12 +501,10 @@ the engine exports an emulated entry point no row claims, and when a row that is
 not a full comparison states no reason or no gate. The table below is that
 ledger, summarised.
 
-It does not compare the Hopper attention tile, the flash family, the plain Muon
-path, `GemmScaledFp8`, or the collective. `attention_hopper.cu` now *compiles*
-through the engine — its mechanisms reach the host arm of `hopper_ops.cuh` — but
-it has no value comparison yet: the tile stages its key and value windows with
-`TmaLoad` inside the producer branch, the engine resolves a descriptor's address
-eagerly, and that ordering is the open item. The flash family states its own
+It does not compare the flash family, the plain Muon path, `GemmScaledFp8`, or
+the collective. The emulated forward of the seam still keeps the family. The
+stand-in of the tile answers that the tile covers no shape there, and the
+comparison above states the tile's own values. The flash family states its own
 `mma.sync` and `ldmatrix`, which is the one exception to the rule below.
 
 ## Limits
@@ -489,6 +519,7 @@ eagerly, and that ordering is the open item. The flash family states its own
 | A read of an uninitialized `__shared__ bool` | the poison byte is not a legal `bool`, so the read is visible and is still undefined by the language; the fill takes a real defect and stops hiding it behind zero | a GPU |
 | A functional PTX interpreter | it is a large external dependency, and it does not target this toolkit | not a goal |
 | A tensor-core accumulation order | only hardware has it | a GPU |
+| A read past a tile the kernel stored by hand | the descriptor names a bare address, so the engine bounds the read with the block's window and not with the tile | a GPU |
 
 A kernel passes a fragment only to the calls of the mechanism. A kernel that
 reads one element of an accumulator by index depends on the vendor layout, and

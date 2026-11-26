@@ -506,6 +506,28 @@ void ReadPastTheRegion() {
   (void)value;
 }
 
+//: The same overrun inside a window. A block's window is the fallback bound for
+//: an operand no call named, so a declared operand that leaves every declared
+//: region would read past the tile in silence. The tile stores its value ring
+//: one panel past its key ring, and this is that read.
+void ReadPastTheRegionIntoTheWindow() {
+  constexpr std::size_t kWindowBytes = 16 * 1024;
+  std::vector<char> buffer(kWindowBytes + ::nanochat::emu::kWindowAlignBytes,
+                           0);
+  char* base = buffer.data();
+  const std::size_t misalignment = reinterpret_cast<std::uintptr_t>(base) %
+                                   ::nanochat::emu::kWindowAlignBytes;
+  if (misalignment != 0) {
+    base += ::nanochat::emu::kWindowAlignBytes - misalignment;
+  }
+  ::nanochat::emu::SetSharedWindow(base, kWindowBytes);
+  hopper::DeclareSharedOperand(base, 8 * 256);
+  const hopper::MatrixDescriptor descriptor = hopper::MakeMatrixDescriptor(
+      base, 128, 256, hopper::OperandLayout::kInterleaved);
+  volatile float value = hopper::detail::OperandElement(descriptor, 127, 0);
+  (void)value;
+}
+
 //: The pending-byte count of a `mbarrier` is twenty bits, so a transaction of
 //: one byte over the field would carry into the phase bit and silence a wait
 //: that should have run. The arm refuses it instead.
@@ -548,6 +570,8 @@ void ExpectRefused(void (*check)(), const char* what) {
 void RunRefusalCase() {
   ExpectRefused(ReadPastTheRegion,
                 "a read past the staged region was accepted");
+  ExpectRefused(ReadPastTheRegionIntoTheWindow,
+                "a read past a declared panel fell through to the window");
   ExpectRefused(ExpectTooManyPendingBytes,
                 "an mbarrier transaction larger than the pending field was "
                 "accepted");

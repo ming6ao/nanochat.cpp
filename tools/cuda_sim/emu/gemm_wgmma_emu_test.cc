@@ -29,6 +29,7 @@
 
 #include "nanochat/kernels.h"
 #include "nanochat/tensor.h"
+#include "tools/cuda_sim/emu/cuda_emu.h"
 #include "tools/cuda_sim/emu/emu_kernels.h"
 
 namespace {
@@ -292,6 +293,15 @@ int main() {
     const std::string scaled = std::string("nt k-split ") + split + " beta";
     RunCase({scaled.c_str(), 128, 256, 192, false, true, false, 0.5f, 0.25f});
     unsetenv("NANOCHAT_WGMMA_SPLIT");
+  }
+
+  // Every operand of this tile arrives in a box a tiled copy registered, so no
+  // read of it may resolve through the block's window. The window answers only
+  // for a tile the kernel stored by hand.
+  if (nanochat::emu::WindowReads() != 0) {
+    std::fprintf(stderr, "gemm wgmma: %lld reads resolved through the window\n",
+                 static_cast<long long>(nanochat::emu::WindowReads()));
+    ++g_failures;
   }
 
   if (g_failures != 0) {

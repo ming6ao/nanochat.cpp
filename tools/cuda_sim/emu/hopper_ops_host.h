@@ -123,11 +123,30 @@ inline float Bf16ToFloat(std::uint16_t bits) {
   return value;
 }
 
+//: The element reads the products made: one read of one bf16 word through a
+//: descriptor. It is the cost of the staged-region check, which decodes the
+//: descriptor and resolves the region for every element. It is the figure a
+//: comparison reports beside its wall clock. It is the emulation's own and
+//: names nothing the device arm has.
+inline std::int64_t& ElementReads() {
+  static thread_local std::int64_t* reads = new std::int64_t(0);
+  return *reads;
+}
+
 //: One element of a staged tile, through a descriptor, bounds-checked against
 //: the region the descriptor named. A read outside that region is the defect
-//: the probe found on a GPU, and it stops here with the figures a reader
-//: needs.
+//: the probe found on a GPU, and it stops here with the figures a reader needs.
+//:
+//: **Which bound applies.** The region that holds the read answers. An atom of
+//: a key tile that lands in the second copy box is checked against that box,
+//: and not against the first. A read no declaration holds is the window's only
+//: when the descriptor's own address is in no declaration. That is a tile the
+//: kernel stored by hand, which no call names. A declared operand that leaves
+//: every declared region is an overrun into the window, and the value ring of
+//: the tile sits one kernel store past its key ring. That read must still stop
+//: here.
 inline float OperandElement(const MatrixDescriptor& descriptor, int mn, int k) {
+  ++ElementReads();
   const DecodedDescriptor decoded = DecodeDescriptor(descriptor);
   const std::uint32_t relative = static_cast<std::uint32_t>(
       LayoutOffset(decoded.layout, mn, k, decoded.leading, decoded.stride,
@@ -137,18 +156,28 @@ inline float OperandElement(const MatrixDescriptor& descriptor, int mn, int k) {
   const std::uint32_t token = decoded.layout == OperandLayout::kSwizzled128
                                   ? Swizzle128(unswizzled)
                                   : unswizzled;
+  bool read_declared = false;
   const ::nanochat::emu::SharedRegion* region =
-      ::nanochat::emu::SharedRegionOf(token);
-  if (region == nullptr || token + 2 > region->token + region->bytes) {
+      ::nanochat::emu::SharedRegionOf(token, &read_declared);
+  // A declared operand may leave one declared region for another, and it may
+  // not leave every one of them. Only an operand whose own address is in no
+  // declaration is the tile a kernel stored by hand, and only that one may
+  // take the window.
+  const bool declared_operand =
+      ::nanochat::emu::DeclaredRegionOf(decoded.address) != nullptr;
+  const bool out_of_bounds = region == nullptr || token < region->token ||
+                             token + 2 > region->token + region->bytes;
+  if (out_of_bounds || (declared_operand && !read_declared)) {
     std::fprintf(
         stderr,
         "emu: a Hopper operand read past its staged region: descriptor "
         "address %u, layout %d, major %d, output axis %d, k %d, read at byte "
-        "%u, region of %zu bytes at %u\n",
+        "%u, region of %zu bytes at %u%s\n",
         decoded.address, static_cast<int>(decoded.layout),
         static_cast<int>(descriptor.major), mn, k, token,
         region != nullptr ? region->bytes : 0u,
-        region != nullptr ? region->token : 0u);
+        region != nullptr ? region->token : 0u,
+        declared_operand ? ", and the operand is declared" : "");
     std::abort();
   }
   std::uint16_t bits = 0;
@@ -192,15 +221,70 @@ inline QuadOperand GatherQuad(const std::uint32_t (&a)[4], int lane) {
   return quad;
 }
 
+//: One fourteen-bit field of a descriptor offset, which holds sixteen-byte
+//: units. The encoder masks the field, so a value it cannot state would name
+//: another operand in silence. The arm refuses it here, and a device has no
+//: such check.
+inline void CheckDescriptorOffset(const char* field, int bytes) {
+  constexpr int kFieldMaxBytes = 0x3FFF * 16;
+  constexpr int kFieldUnitBytes = 16;
+  if (bytes < 0 || bytes > kFieldMaxBytes) {
+    std::fprintf(stderr,
+                 "emu: a Hopper descriptor %s of %d bytes does not fit the "
+                 "fourteen-bit field, which holds 0 to %d\n",
+                 field, bytes, kFieldMaxBytes);
+    std::abort();
+  }
+  if (bytes % kFieldUnitBytes != 0) {
+    std::fprintf(stderr,
+                 "emu: a Hopper descriptor %s of %d bytes is not a multiple of "
+                 "the sixteen-byte unit\n",
+                 field, bytes);
+    std::abort();
+  }
+}
+
 }  // namespace detail
 
 inline MatrixDescriptor MakeMatrixDescriptor(
     const void* start, int leading_bytes, int stride_bytes,
     OperandLayout layout, int base_offset = 0, Major major = Major::kK) {
+  const std::uint32_t address =
+      static_cast<std::uint32_t>(__cvta_generic_to_shared(start));
+  // The address field is fourteen bits of sixteen-byte units, and the encoder
+  // masks it. A token past the field, or below its unit, would name another
+  // operand in silence. The arm refuses it here, and a device has no such
+  // check.
+  constexpr std::uint32_t kAddressFieldUnits = 0x3FFFu;
+  constexpr std::uint32_t kAddressUnitBytes = 16;
+  if (address > kAddressFieldUnits * kAddressUnitBytes) {
+    std::fprintf(stderr,
+                 "emu: a Hopper descriptor address of %u bytes does not fit "
+                 "the address field, which holds %u\n",
+                 address, kAddressFieldUnits * kAddressUnitBytes);
+    std::abort();
+  }
+  if (address % kAddressUnitBytes != 0) {
+    std::fprintf(stderr,
+                 "emu: a Hopper descriptor address of %u bytes is not a "
+                 "multiple of the sixteen-byte address unit\n",
+                 address);
+    std::abort();
+  }
+  detail::CheckDescriptorOffset("leading offset", leading_bytes);
+  detail::CheckDescriptorOffset("stride offset", stride_bytes);
+  // The base offset is three bits of sixteen-byte units, so the field holds
+  // zero to seven of them.
+  constexpr int kBaseOffsetMax = 7;
+  if (base_offset < 0 || base_offset > kBaseOffsetMax) {
+    std::fprintf(stderr,
+                 "emu: a Hopper descriptor base offset of %d is outside the "
+                 "three-bit field, which holds 0 to %d sixteen-byte units\n",
+                 base_offset, kBaseOffsetMax);
+    std::abort();
+  }
   return MatrixDescriptor{
-      DescriptorBits(
-          static_cast<std::uint32_t>(__cvta_generic_to_shared(start)),
-          leading_bytes, stride_bytes, layout, base_offset),
+      DescriptorBits(address, leading_bytes, stride_bytes, layout, base_offset),
       major};
 }
 
