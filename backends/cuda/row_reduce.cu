@@ -1,5 +1,5 @@
 // CUDA RowReduce: the per-segment coalesced scan of the primitive tier
-// (`include/nanochat/kernels.h`, seam 2, and docs/decisions.md D-001).
+// (`include/nanochat/kernels.h`, seam 2).
 //
 // One block per output scalar. Segment `s` is `n_out` segments away from the
 // first, each `count` elements wide with an element `stride`, so the descriptor
@@ -20,7 +20,7 @@
 // The block reads its segment with `threadIdx.x + k * blockDim.x`, so
 // consecutive threads read consecutive elements when `stride` is one: the scan
 // is coalesced and the segment stays inside one CTA, which is what
-// `docs/decisions.md` D-001 means by "a per-segment reduce is a coalesced scan
+// the seam means by "a per-segment reduce is a coalesced scan
 // inside one work group".
 //
 // This is the highest-risk line in the seam: its result feeds a divisor

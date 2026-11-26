@@ -67,7 +67,6 @@ The table is from `src/device_profile.cc`. The rates are dense.
 
 | Device | Major.Minor | Tensor cores | fp32 | bf16 | fp8 |
 |---|---|---|---|---|---|
-| t4 | 7.5 | yes | 8.1 TFLOP/s | none | none |
 | h100 | 9.0 | yes | 66.9 TFLOP/s | 989 TFLOP/s | 1979 TFLOP/s |
 
 The device table carries no fp16 field, and the estimator has no fp16 mode.

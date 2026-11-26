@@ -82,7 +82,6 @@ second copy of a closed list is the drift that
 | [capability_bits.md](capability_bits.md) | The fifteen capability bits, their meanings, their obligations, and the one spelling rule |
 | [block_kinds.md](block_kinds.md) | The block kinds, what each computes, the saved slots its backward reads, and the workspace-sharing rule |
 | [pointwise_ops.md](pointwise_ops.md) | The pointwise op codes and the declared accuracy bound of each |
-| [decisions.md](decisions.md) | The nine decision records D-001 to D-009 that the bring-up document cites |
 | [api-surface.md](api-surface.md) | The API of each component at HEAD, the smaller API proposed for each one, and the review rows that the code and the generators cite |
 
 Where each is read from: the tier table is [kernels.md](kernels.md), not here;

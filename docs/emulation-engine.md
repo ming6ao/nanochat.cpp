@@ -6,10 +6,8 @@ things answer as a named device: the CPU backend, the emulation engine, and
 the API interposer. Two of them are backends, and the interposer is a prover.
 The CPU backend is the reference, and it arbitrates every value.
 
-The CUDA backend builds for Turing and newer, and one device comes from one
-declaration row. `backends/cuda/caps.json` holds two rows, the H100 and the
-T4. The T4 is still in the list, and its withdrawal is a version change of its
-own. The development host has no Hopper device, so the emulation engine is the
+The CUDA backend builds for Hopper and newer, and one device comes from one
+declaration row. `backends/cuda/caps.json` holds one row, the H100. The development host has no Hopper device, so the emulation engine is the
 only way to check a Hopper build on it.
 
 The engine proves the device arithmetic, the addressing, and the staging. It
@@ -430,7 +428,7 @@ tree. These are the facts of today.
 
 | Part | What the tree holds | What it does not hold |
 |---|---|---|
-| The declaration | three rows: `cpu`, `h100`, and `t4` | the T4 row, which a version change withdraws |
+| The declaration | two rows: `cpu` and `h100` | nothing |
 | The resolver | one answer from one row, called by the reference backend, the CUDA backend, and the emulated unit | nothing |
 | The library policy | `Caps::has_cublas`, set by the resolver, and cleared by the emulated unit | one field per backend: under `--config=sim` the reference backend still reports the resolver's value |
 | The CPU backend | every seam entry, and the fused RmsNorm pair | nothing |

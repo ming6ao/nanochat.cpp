@@ -72,8 +72,7 @@ cuda_library(
 # The two reductions of the primitive tier. They are separate libraries on
 # purpose: a per-segment scan and a device-wide ragged reduction are different
 # algorithms with different correctness risks, and a device may run them on
-# different units (docs/model-bringup.md section 7.2,
-# docs/decisions.md D-001).
+# different units (docs/model-bringup.md section 7.2).
 cuda_library(
     name = "row_reduce",
     srcs = ["row_reduce.cu"],

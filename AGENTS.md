@@ -31,7 +31,7 @@ through the integrator.
 | Workstream | Owns | Depends on |
 |---|---|---|
 | **Architect / Integrator** | `include/nanochat/*.h`, `MODULE.bazel`, `.bazelrc`, top-level `BUILD` files, `tools/nanochat`, `python/nanochat_cpp/cli.py`, `python/nanochat_cpp/_entry.py`, `README.md`, `AGENTS.md`, `CONTRIBUTING.md`, `docs/**` | — |
-| **Contract** (the architect) | `docs/versions.md`, `docs/capability_bits.md`, `docs/block_kinds.md`, `docs/pointwise_ops.md`, `docs/decisions.md`, `docs/api-surface.md`, the frozen headers below, and this document | — |
+| **Contract** (the architect) | `docs/versions.md`, `docs/capability_bits.md`, `docs/block_kinds.md`, `docs/pointwise_ops.md`, `docs/api-surface.md`, the frozen headers below, and this document | — |
 | **Model owners** (one per model) | `models/<name>/**` | `docs/**`, the frozen headers |
 | **Runtime** | `include/nanochat/tensor.h`, `src/tensor.cc`, `backends/cpu/` (`caps.json` is the device's single declaration; no header row is added per device) | frozen `kernels.h` |
 | **Oracle** | `tools/dump_*.py`, `tests/`, `tests/data/*.bin` | frozen `tensor.h` |
@@ -44,7 +44,7 @@ through the integrator.
 | **Harness** | `src/cli.{h,cc}`, `src/command.h`, `src/commands.cc`, `src/nanochat_cli.cc`, `src/*_command.cc`, `src/plan_main.cc`, `src/train.cc`, `src/data.cc`, `src/eval.cc`, `src/performance_model.cc`, `src/device_profile.cc`, `include/nanochat/{data,scheduler,logger,mfu}.h` | Model API |
 | **Python surface** | `python/**` except `cli.py` and `_entry.py` (`pipeline.py` and `tests/pipeline_test.py` are here), `bindings/**`, `tools/modal/app.py`, `tools/modal/modal_app_test.py` | C ABI `capi.h`, Model API |
 | **Data pipeline** | `src/tokenizer/**`, `src/parquet/**`, `include/nanochat/{tokenizer,bpe_trainer}.h` | frozen `data.h` |
-| **Notebooks** | `notebooks/**`, `tools/kaggle/**` | `docs/hosts.md` |
+| **Notebooks** | `notebooks/**` | `docs/hosts.md` |
 | **Examples** | `examples/**`, one package per directory: `examples/hello_world/**` (inference) and `examples/checkpoint_roundtrip/**` (the container) | public `include/nanochat/**` and `//src:model`; no vendor header, no `backends/` include (`docs/examples.md`) |
 | **Simulator** | `tools/cuda_sim/**` (the API interposer, the emulation engine, `cuda_sim.map`, `check_symbols.py`) | `docs/emulation-engine.md`, frozen `tensor.h` |
 | **Build** | `MODULE.bazel`, `.bazelrc`, `BUILD.bazel` (setup only) | Architect |

@@ -75,6 +75,18 @@ implements.
 | `GradNorm` | composition | `SpanReduce` across several spans |
 | `ScalarDot` | composition | `SpanReduce` with a second operand |
 
+The `RowReduce` descriptor is unproven. The CPU backend wrote `RmsNorm` forward
+and backward as compositions over `RowReduce` and `Pointwise` alone. It compared
+them with the fused family at the fp32 parity bound. Two call sites needed a
+field the descriptor lacks.
+
+The backward's dot, `sum x * dy`, has no combine op and no second operand, so the
+composition reaches the polarization identity in two `kSumSq` calls. The
+classifier's vocabulary offset has no segment pitch, so a `padded_vocab_size` row
+takes one call per row. Both findings are reported to the contract owner, and
+neither is patched. An additive seam change is owed. The tests that state the
+limits are `TestRmsNormComposition` and `TestRowReduceClassifierOffset`.
+
 A composition supplies its own backward as one unit, because
 [model.md](model.md#no-autograd-engine), so a fused backward is derived and
 tested as one unit.
@@ -578,7 +590,7 @@ gate 4.
 | 3. The two other forms | The `nn` map pair for the input gradient, and the `tn` pair with the fp32 store for the weight gradient, as one template axis | `tools/nanochat build --config=hopper //backends/cuda/gemm:gemm_wgmma` | **Done.** Three instantiations in one translation unit, 168 registers each, and no stack frame |
 | 4. The off-device gate | State the tree's one launch form, take the encoder from the emulation's own header, and drop the error query | `tools/nanochat test //tools/cuda_sim/emu:gemm_wgmma_emu_test` | **Done, and `manual` is off.** Nine cases pass: three forms, both stores, a k tail, a ragged column panel, two row tiles, and the alpha and beta terms. The encoder's box rule was relaxed to the driver's: a box may exceed the tensor's extent, which is what a partial last tile needs |
 | 5. The GPU gate | Gain a `wgmma` arm in `gemm_benchmark`, then time it against cuBLAS as a baseline over the 15 served rows | `modal run tools/modal/app.py::gpu_job --name gemm_check`, then `--name gemm_bench --argv '["--rows","production","--arms","cublas,wgmma","--rounds","9","--json"]'` | **Done, and nothing is promoted.** The device gate passed every case of the three forms and both stores. The `gemm_wgmma` entry of [baselines.json](baselines.json) holds all 15 rows, and that entry is the reading: a range in this table goes stale against it. |
-| 6. The seam | One body or a host stop: the judge, the three instantiations, no table, no library edge, the fp8 tier withdrawn, and the device floor. The library removal is the last part | `tools/nanochat test //backends/cuda/gemm:gemm_gpu_test`, then `bazel query 'somepath(//src:model, @cuda//:cublasLt)'` | **Landed but for two rows.** A shipped call of the body's class runs on the body, and one the body cannot take stops at the host with its shape and its condition; the Muon product has its own batched entry; the fp8 tier is withdrawn; the shape list is the benchmark manifest and no shipped call reads it. The GPU gate passes over all three forms and both stores. What stays is the library path for the shapes outside the class and the T4's withdrawal, and the two rows below state them. |
+| 6. The seam | One body or a host stop: the judge, the three instantiations, no table, no library edge, the fp8 tier withdrawn, and the device floor. The library removal is the last part | `tools/nanochat test //backends/cuda/gemm:gemm_gpu_test`, then `bazel query 'somepath(//src:model, @cuda//:cublasLt)'` | **Landed but for two rows.** A shipped call of the body's class runs on the body, and one the body cannot take stops at the host with its shape and its condition; the Muon product has its own batched entry; the fp8 tier is withdrawn; the shape list is the benchmark manifest and no shipped call reads it. The GPU gate passes over all three forms and both stores. What stays is the library path for the shapes outside the class, and the row below states it. |
 
 **What landed, and what two rows still owe.** The record states both, so the
 next session starts where this one stopped.
@@ -605,10 +617,9 @@ next session starts where this one stopped.
    arm, `M` and the two GPU jobs state theirs, and
    versions.md records the withdrawal. The
    storage format and the quantizer stay: only the tier's route is gone.
-5. **The T4 still owes its withdrawal.** That change is a version of its own:
-   `backends/cuda/caps.json` and versions.md
-   state it, and the T4 leg of `tools/modal/app.py` and the roofline rows of
-   [performance-model.md](performance-model.md) move with it in one change.
+5. **The T4 has left the list.** `backends/cuda/caps.json` declares the H100
+   alone, the default architecture is `sm_90`, and `tools/modal/app.py` deploys
+   one leg. The fp32 and fp8 tiers retired with their devices and arms.
 6. **The library edge stays while the class has an outside.** `bazel query
    'somepath(//src:model, @cuda//:cublasLt)'` still answers, through the calls
    outside the class. Removing it means serving the decode and evaluation shapes
@@ -625,12 +636,11 @@ the vendor targets, `third_party/cutlass.bzl` and the `@cutlass` repository
 left `MODULE.bazel`, and `tools/gemm_rules.py` and `tools/gemm_spill_gate.py`
 retired with the registry.
 
-Two rows still owe their change.
+One row still owes its change.
 
 | File | Change | Owner |
 |---|---|---|
-| `backends/cuda/caps.json`, versions.md | The T4 leaves the device list, and the fp32 and fp8 tiers retire with their devices and arms | Runtime, architect |
-| `tools/modal/app.py` | The two fp32 GPU jobs retire with the device | Python surface |
+| `docs/post-training.md`, [performance-model.md](performance-model.md) | The documents stop describing a second leg, and the T4 rows retire | Architect |
 
 The Muon product and the fp8 refusal were prerequisites and not conveniences.
 A profile that still issues either call through this seam stops on the host

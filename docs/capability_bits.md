@@ -17,8 +17,6 @@ Related material:
   code lives, one bound per code.
 - [block_kinds.md](block_kinds.md) — the kinds a model's block list names, and
   the bits a kind requires.
-- [decisions.md](decisions.md) — D-001, D-002, and D-003 are the decisions this
-  table is downstream of.
 - [kernels.md](kernels.md) — the entry-point inventory the
   `primitive_tier_complete` bit refers to. This file does not restate it.
 

@@ -115,7 +115,7 @@ exactly that.
 The two reductions are separate translation units on purpose: a per-segment
 scan and a device-wide ragged reduction are different algorithms with different
 correctness risks, and a device may run them on different units
-(`docs/kernels.md`, `docs/decisions.md` D-001).
+(`docs/kernels.md`).
 
 `caps.json` is exported as the filegroup `//backends/cuda:caps_json`, the same
 label name `//backends/cpu` uses, for the derivation and for `caps_gpu_test`.

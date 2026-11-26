@@ -320,10 +320,10 @@ class TestCommandTest(unittest.TestCase):
     def test_profile_keeps_an_explicit_target(self) -> None:
         from nanochat_cpp import cli
 
-        argv = cli._test_argv(["--profile", "t4", "//tests:sim_api"])
+        argv = cli._test_argv(["--profile", "h100", "//tests:sim_api"])
         self.assertIn("//tests:sim_api", argv)
         self.assertNotIn("//tests:sim_all", argv)
-        self.assertIn("--test_env=NANOCHAT_SIM_PROFILE=t4", argv)
+        self.assertIn("--test_env=NANOCHAT_SIM_PROFILE=h100", argv)
 
     def test_unknown_device_is_a_failure(self) -> None:
         from nanochat_cpp import cli

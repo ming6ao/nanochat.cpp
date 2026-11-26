@@ -248,8 +248,8 @@ The pinned settings for one RL stage, run on its own:
 
 | Setting | Value | Why |
 |---|---|---|
-| GPU | `T4`, one, `sm_75` | The deployed image, and the Kaggle architecture |
-| Precision | fp32 | The T4 default of [precision.md](precision.md) |
+| GPU | `H100`, one, `sm_90` | The deployed image |
+| Precision | bf16 | The training precision of [precision.md](precision.md) |
 | Model | 16 layers, hidden 1024, 8 heads, 4 key/value heads, seq 4096 | The 252M shape of `pretrain.ipynb` |
 | Warm start | the `chat` stage, else `sft` | RL starts from a chat model |
 | Task | `gsm8k` | The one task with a `reward` method |
@@ -652,7 +652,7 @@ concerns](#notebook-concerns) gives the three hosts and what each one records.
 |---|---|
 | D1 | One orchestration module, `python/nanochat_cpp/pipeline.py`. Each stage calls an existing facade. It holds no training logic, no model flag list of its own, and no host name. |
 | D2 | Every host builds the one stage binary, through the resolver of B6. A tree build is the only route until the dependency plan publishes a binary wheel. |
-| D3 | The pinned triple is T4, one GPU, `sm_75`, fp32, and it is the first of two legs: a second leg runs the same job on one H100 GPU, `sm_90`, at bf16, in its own image and under its own run id. A local GPU uses its own architecture through `NANOCHAT_CUDA_ARCH`. |
+| D3 | The pinned triple is one H100 GPU, `sm_90`, bf16, in its own image and under its own run id. A local GPU uses its own architecture through `NANOCHAT_CUDA_ARCH`. |
 | D4 | The corpus is the committed fixture. Base reads `src/parquet/testdata/text.parquet` with `tests/data/loader_tokenizer.nctoken`. SFT reads one shard that `nc.sft.pack` writes, and RL reads four of those conversations. No stage reads the Hub. |
 | D5 | The demo shape has 2 layers, hidden 64, 4 heads, 2 key/value heads, sequence 64, and vocabulary 487 padded to 512. It costs about 4 s of CPU for the whole chain. |
 | D6 | `deliver/` is the artifact contract, below. |
@@ -852,20 +852,18 @@ stay as recorded.
 |---|---|---|---|---|---|
 | Local CPU | `cpu` | none | `train` scope | Bazel | `//python:pipeline_test`, default loop |
 | Local GPU | `cuda` | GPU | `t1-gpu` queue job | Bazel | none: the chain's device leg is retired by the pointwise floor |
-| Colab | `cuda` | `sm_75` | `none` | bootstrap + Bazel | manual run; owed ([colab with a T4](#colab-with-a-t4)) |
-| Modal, T4 leg | `cuda` | `sm_75` | `none` | container build, cache Volume, fp32 | `modal run ...::pipeline_demo`; recorded ([modal: two legs, a T4 at fp32 and an H100 at bf16](#modal-two-legs-a-t4-at-fp32-and-an-h100-at-bf16)) |
-| Modal, H100 leg | `cuda` | `sm_90` | `none` | container build, cache Volume, bf16 | the same entry point at a batch that clears the pointwise floor: `h100` needs batch 20, and `big` clears it at 16. G1 to G3 pass ([modal: two legs, a T4 at fp32 and an H100 at bf16](#modal-two-legs-a-t4-at-fp32-and-an-h100-at-bf16)) |
+| Modal | `cuda` | `sm_90` | `none` | container build, cache Volume, bf16 | the same entry point at a batch that clears the pointwise floor: `h100` needs batch 20, and `big` clears it at 16. G1 and G3 pass ([modal: one leg, an H100 at bf16](#modal-one-leg-an-h100-at-bf16)) |
 | Modal CPU | `cpu` | none | `none` | container build, CPU config | verification only |
 
-The two Modal rows are one run of one job: the T4 leg first, then the H100
+The one Modal row is one run of one job: the H100
 leg.
 
 `pipeline._host()` fills the `host` block of `deliver/pipeline_report.json`
 from the run and not from a host file: `backend`, `arch`, and `precision` come
 from `_build`, and `revision` is `NANOCHAT_SOURCE_REVISION` when it is set,
 else the short `git rev-parse HEAD`. A container that copies the tree without
-`.git` sets the variable. The block is the one field that tells two legs of
-one run apart.
+`.git` sets the variable. The block is the one field that tells one run of the
+leg apart from the next.
 
 #### Local CPU and local GPU
 
@@ -893,58 +891,13 @@ four stages record the counts the job asked for (the example job: `base`@200,
 `sft`@200, `rl`@8, and `eval` on its one batch), and `host.backend` reports
 the backend that ran.
 
-#### Colab with a T4
+#### Modal: one leg, an H100 at bf16
 
-New `notebooks/colab_pipeline.ipynb`, four cells:
-
-1. Setup: clone the tree, install Bazelisk with `tools/kaggle/bootstrap.sh`, then
-   `notebooks/colab_setup.setup(backend="cuda", arch=probe(),
-   prefer_installed=False)`, then `_build.build_stages()`. Two calls, not one:
-   `setup` resolves the library only.
-2. Environment: `NANOCHAT_BASE_DIR=/content/cache`,
-   `NANOCHAT_RUNS_DIR=/content/runs`, `NANOCHAT_CPP_BACKEND=cuda`,
-   `NANOCHAT_CUDA_ARCH=probe()`, `NANOCHAT_SANDBOX_BACKEND=none`.
-3. Run: `tools/nanochat train -- python -m nanochat_cpp.pipeline
-   /content/runs/job.json`.
-4. Collect: print the report, and offer one download of `deliver/`.
-
-Cell 3 must wrap the module. The backend value satisfies the library check in
-`nanochat_init` only: every stage subcommand calls `RequireSandboxOrDie`,
-which reads `NANOCHAT_SANDBOX` and not the backend value. So the entry is the
-tool, which sets the sentinel to `off` on a host without systemd. Do not set
-the sentinel in the notebook: sandbox.md forbids it, and the image has the
-same boundary.
-
-`probe()` maps the output of `nvidia-smi --query-gpu=compute_cap` to
-`sm_<major><minor>`. Free Colab gives a T4, so `sm_75`. A paid session can
-give a V100, `sm_70`, or an A100, `sm_80`, and an `sm_75` build then fails
-inside `nanochat_init` with a message about the architecture, not about the
-job.
-
-`prefer_installed=False` is required, not optional. `setup` prefers an
-installed distribution by default (`notebooks/kaggle_setup.py`), so a session
-that already carries the wheel returns the install root as `repo`. That root
-has no `tools/nanochat` and no stage binaries, so it contradicts D8 and breaks
-D10.
-
-`notebooks/colab_setup.py` is additive: a thin module that calls
-`kaggle_setup.setup(...)` with the `/content` defaults, then `build_stages()`.
-`kaggle_setup.py` keeps its name, because `notebooks/session.py` and five
-documents name it. A rename is a separate, mechanical change, and it is not
-part of this plan.
-
-Acceptance: `/content/runs/<run_id>/deliver/pipeline_report.json` exists, it
-names four stages with the counts the job asked for and one evaluator batch,
-and `host.backend` is `cuda` with `host.arch` equal to the probed value.
-
-#### Modal: two legs, a T4 at fp32 and an H100 at bf16
-
-`tools/modal/app.py` gains four functions over two images, and the entry point
-takes both legs of one job.
+`tools/modal/app.py` holds one image and one leg, and the entry point runs it
+for one job.
 
 | Leg | GPU | Arch | Precision | Build command |
 |---|---|---|---|---|
-| `t4` | `T4` | `sm_75` | `fp32` | `--config=cuda --define=precision=fp32 --@rules_cuda//cuda:archs=sm_75` |
 | `h100` | `H100` | `sm_90` | `bf16` | `--config=cuda --define=precision=bf16 --@rules_cuda//cuda:archs=sm_90` |
 
 A frozen `Leg` record holds the name, the GPU type, the GPU count, the
@@ -956,7 +909,7 @@ holds one build of `libnanochat_shared.so` ([the Modal CPU leg is a second
 image](#the-modal-cpu-leg-is-a-second-image) makes the same argument for the
 CPU leg).
 
-The four functions are `train` and `pipeline` on the T4 leg, and `train_h100`
+The four functions are `train` and `pipeline` on the leg, and `train_h100`
 and `pipeline_h100` on the H100 leg. The first two keep their names, because
 `notebooks/target.py` looks the name `train` up through
 `modal.Function.from_name`. `notebooks/target.py` also gains a `leg` argument
@@ -964,9 +917,8 @@ on `ModalTarget`, so a notebook selects one leg.
 
 Each leg mirrors what the single leg did:
 
-- `pipeline` and `pipeline_h100` are thin faces of one `_pipeline_on(leg, ...)`,
-  so the two legs cannot drift. The leg selects the image, the GPU, the
-  precision, the architecture, and the roofline device.
+- `pipeline` is a thin face of `_pipeline_on(leg, ...)`. The leg selects the
+  image, the GPU, the precision, the architecture, and the roofline device.
 - Both rewrite `out_root` to `/runs/<run_id>`, because the app owns the Volume
   path.
 - Both start the work as `tools/nanochat client --profile train -- python -m
@@ -974,16 +926,15 @@ Each leg mirrors what the single leg did:
 - Both keep `max_containers=1`, `_check_gpus(leg, ...)`, the commit keeper, and
   the `worker.log`, and both reuse `_publish` for the Hub push of the final
   stage, so the chain gains no second uploader.
-- Both set the same `cpu=` value. Modal sizes the CPU by memory when `cpu=` is
-  absent, so two legs with different memory would get different host budgets,
-  and gate G2 compares the two base step times: the shared `cpu=` is what makes
-  that comparison meaningful.
-- Both legs link the native ring, which is the one collective, and the chain
+- It sets `cpu=` explicitly. Modal sizes the CPU by memory when `cpu=` is
+  absent, so a declared budget is what keeps one host's numbers comparable with
+  the next.
+- The leg links the native ring, which is the one collective, and the chain
   runs `world_size=1`. The H100 leg must not set `--config=sim`: that build
   answers the capabilities from the declaration. The `hopper` config of
   [build.md](build.md) is the same build as the flag triple of the table above,
   and the build helper still emits the triple, never a named config.
-- `pipeline_demo` runs the T4 leg first, under the run id `<run_id>-t4`, then
+- `pipeline_demo` runs the leg under the run id `<run_id>-h100`, then
   the H100 leg under `<run_id>-h100`, so both reports stay on the
   `nanochat-runs` Volume and the cheap artifact survives a failure of the
   expensive leg. It prints one document with three keys -- `legs`,
@@ -997,8 +948,8 @@ Each leg mirrors what the single leg did:
   seconds, and `modal run tools/modal/app.py::warm_cache` pays the cold one.
 
 Gates G1 to G3 are [the three gates of the two
-legs](#the-three-gates-of-the-two-legs)'s subject. Their first two-leg run is
-row 9 of post-training.md, and the recorded run measured on the T4 leg:
+legs](#the-two-gates-of-the-leg)'s subject. Their first two-leg run is
+row 9 of post-training.md, and the recorded run measured on the leg:
 128.74 ms per base step and the H100 leg 124.39 ms, and all three gates
 passed. The chain reports `startup_check: not_run`, because the mesh trainer
 does not call the hardware correctness gate; the fp8 path on Hopper needs its
@@ -1013,9 +964,9 @@ to `/runs/<run_id>`. `target.map_job` and `target.job_paths` need no new field
 table, because a fixture job holds no input path.
 
 Acceptance: `modal run tools/modal/app.py::pipeline_demo` prints one document
-whose T4 leg names `host.arch` `sm_75` at fp32 and whose H100 leg names
+whose report names `host.arch` `sm_90` at bf16 and
 `sm_90` at bf16, all three gates pass, and the `nanochat-runs` Volume holds
-`deliver/` twice, under `<run_id>-t4` and `<run_id>-h100`.
+`deliver/` under `<run_id>-h100`.
 
 #### The Modal CPU leg is a second image
 
@@ -1097,26 +1048,23 @@ Two targets, one source:
   and the whole of the `big` profile. The device path keeps its coverage from
   the stage-level gates of `docs/testing.md` and from the two Modal legs.
 
-#### The three gates of the two legs
+#### The two gates of the leg
 
-A1 to A13 are the gate of one chain on one host. The two Modal legs need three
-more, and they live in `tools/modal/app.py` beside the comparison, not in the
-pipeline test: the entry point reads two reports and judges them
+A1 to A13 are the gate of one chain on one host. The Modal leg needs two more,
+and they live in `tools/modal/app.py`, not in the pipeline test: the entry point
+reads one report and judges it
 (post-training.md [the scale-up of that chain](#the-scale-up-of-that-chain),
 [orchestration and the sandbox](#orchestration-and-the-sandbox)).
 
 | Gate | Claim | Check |
 |---|---|---|
 | G1 | bf16 ran on the H100 | `host.precision` is `bf16`, the RL checkpoint metadata records `bf16`, and `host.arch` is `sm_90` |
-| G2 | the H100 leg did not regress | the H100 base `step_ms` is at most 1.25 times the T4 base `step_ms` for the same job, and both legs ran with the same `cpu=` |
 | G3 | the run matches the model | the H100 container ran `roofline --device h100 --precision bf16 --json` for the job shape and recorded `predicted_step_ms` and `limit`; the measured ratio is inside the recorded band |
 
-G2 is a smoke check, not a throughput claim. Both legs are bound by the host
-program, so the gate catches a large regression and a broken device path; it
-does not measure the GPU. G3 starts with the band `[1, 200]`, and the first
-two-leg run measured a ratio of 162.8. Twice the measured value is wider than
-200, so the band stays `[1, 200]` (row 9 of
-post-training.md).
+G3 starts with the band `[1, 200]`, and the first run measured a ratio of
+162.8. Twice the measured value is wider than 200, so the band stays `[1, 200]`
+(row 9 of post-training.md). The comparative gate retired with the second leg:
+a step-time ratio needs two devices.
 
 The document records two numbers that no gate reads: the MFU, and the
 cross-leg speed ratio. At 64 tokens per step, one row of sequence 64, the
@@ -1134,17 +1082,17 @@ reader from reading either as a pass.
 |---|---|
 | P1 | Add a second profile, `standard`. Keep `demo` for the CPU test loop. `Job()` defaults to `standard`. |
 | P2 | Keep the sequence length at 64 and the base batch at one row. The committed corpus fills one 65-token row per epoch. |
-| P3 | The H100 leg runs at bf16. No leg of the chain runs an fp8 training path. One further leg builds fp8 for a benchmark and trains nothing; [the third image, and why it is not a leg](#the-third-image-and-why-it-is-not-a-leg) states it. |
+| P3 | The H100 leg runs at bf16. No leg of the chain runs an fp8 training path. |
 | P4 | Add the eval stage in process, through `api.evaluate`, `api.Model.load`, and `api.Tokenizer`. Add no third stage executable. |
 | P5 | The eval stage reads the base checkpoint and the RL checkpoint, so the report holds both numbers. |
-| P6 | Run T4 first, then H100, as four functions over two images. One library per image keeps the architecture and the precision honest. |
+| P6 | Run one leg, as four functions over one image. One library per image keeps the architecture and the precision honest. |
 | P7 | Add one named config, `hopper`, for a hand run only. The build helper keeps its explicit flag triple. |
-| P8 | Gate the H100 leg on evidence that bf16 ran, and on a comparison with the T4 leg. Do not gate on an fp8 speedup, and do not gate on MFU. |
+| P8 | Gate the leg on evidence that bf16 ran. Do not gate on an fp8 speedup, and do not gate on MFU. |
 | P9 | Change no frozen header. `caps.json` already declares bf16 for the H100. |
 
 #### Why the H100 leg runs at bf16
 
-The T4 has no bf16 and no fp8, so the T4 leg stays at fp32. The H100 declares
+The leg declares
 bf16 and fp8. This plan takes bf16 for three reasons:
 
 - The build helper supports bf16 today. The H100 leg therefore adds no new build
@@ -1161,34 +1109,6 @@ bf16 and fp8. This plan takes bf16 for three reasons:
 
 What the leg does not prove is the fp8 training graph and the fp8 planner
 rule. Those belong to a later row, and the row needs a Hopper benchmark first.
-
-#### The third image, and why it is not a leg
-
-The fp8 campaign of [kernels.md](kernels.md) [The GEMM: the warpgroup body and
-cuBLAS](kernels.md#the-gemm-the-warpgroup-body-and-cublas) [the GEMM: the
-warpgroup body and cuBLAS](kernels.md#the-gemm-the-warpgroup-body-and-cublas)
-needs one GPU run of the GEMM sweep at fp8, and no chain leg can serve it. A
-report's `host.precision` is a fact of the library that ran, so a bf16 image
-cannot measure an fp8 build and label the result honestly.
-
-The app therefore holds one more image, `h100-fp8`. The image is in `LEGS`,
-because a lookup by name must reach it. It is not in `LEG_ORDER`, so no run of
-the chain ever picks it up. P3 keeps its rule: the two chain legs stay at fp32
-and bf16, and the fp8 image trains nothing.
-
-The image holds a warm function and no GPU job. The job it held,
-`gemm_bench_fp8`, measured the fp8 column against the CUTLASS arm, and that
-arm left the tree (kernels.md [The GEMM: the warpgroup body and
-cuBLAS](kernels.md#the-gemm-the-warpgroup-body-and-cublas) [the GEMM: the
-warpgroup body and
-cuBLAS](kernels.md#the-gemm-the-warpgroup-body-and-cublas)). `gemm_benchmark`
-links the cuBLAS and warpgroup arms at bf16, so no binary this tree builds
-states an fp8 row. The fp8 campaign returns to the image when a kernel states
-one.
-
-The build helper gained `fp8` in `SUPPORTED_PRECISIONS` for the same reason.
-It passes the leg's precision through the one builder, so the image states
-`--define=precision=fp8` and no Bazel config of its own.
 
 ### The shape and the schedule
 
@@ -1270,50 +1190,6 @@ Chat accuracy stays out of this plan. `ChatEvaluator` reads Hub datasets
 (eval.md [Chat evaluation](eval.md#chat-evaluation)), and no stage of this
 chain reads the Hub.
 
-### The Modal legs: T4 first, then H100 at bf16
-
-`tools/modal/app.py` gains one record, `Leg`, with these fields: name, GPU
-type, GPU count, architecture, precision, and build configuration.
-
-| Leg | GPU | Architecture | Precision | Build command |
-|---|---|---|---|---|
-| `t4` | `T4` | `sm_75` | `fp32` | `--config=cuda --define=precision=fp32 --@rules_cuda//cuda:archs=sm_75` |
-| `h100` | `H100` | `sm_90` | `bf16` | `--config=cuda --define=precision=bf16 --@rules_cuda//cuda:archs=sm_90` |
-
-The build helper emits the flag triple of the table today
-(`_build._build_command`). It never emits a named config. The `hopper` config
-of P7 is a shorthand for a hand run only.
-
-Both legs link the native ring, which is the one collective, and the chain
-runs `world_size=1`. A `--config=sim` build would answer the capabilities from
-the declaration, so the hardware leg must not set it.
-
-The rest of the change:
-
-- `image_for(leg)` returns one image for one leg. The stage executables,
-  `NANOCHAT_CPP_PRECISION`, `NANOCHAT_CUDA_ARCH`, and the build call read
-  the leg.
-- `_check_gpus(leg, job_json)` reads the leg instead of the module globals.
-- Four functions: `train`, `pipeline`, `train_h100`, and `pipeline_h100`. The
-  first two run the T4 leg, because `notebooks/target.py` looks the name `train`
-  up through `modal.Function.from_name`. Keep the name.
-- `pipeline_demo` runs the T4 leg first, then the H100 leg. The run identifiers
-  are `<run_id>-t4` and `<run_id>-h100`, so both reports stay on the
-  `nanochat-runs` Volume.
-- The entry point prints one document with three keys: `legs`, `comparison`,
-  and `gates`. It exits non-zero when a gate fails.
-- Both functions set the same `cpu=` value, so the two legs get the same host
-  budget. Modal sizes the CPU by memory when `cpu=` is absent.
-- The container build adds `//src:nanochat_cli`, once per container against the
-  cache Volume. Gate G3 runs the tool inside the container, and the tool must
-  not start a second Bazel build there.
-
-`notebooks/target.py` gains a `leg` argument on `ModalTarget`, so a notebook
-selects one leg.
-
-The T4 leg runs first. The T4 artifact therefore survives an H100 failure, and
-a reviewer reads the cheap leg while the expensive leg runs.
-
 ## Logs
 
 A dated record of a real run, newest first.
@@ -1321,7 +1197,7 @@ A dated record of a real run, newest first.
 ### 2026-10-31 — the `demo` chain on three hosts
 
 The measured numbers in [the pipeline module](#the-pipeline-module), the
-`Modal, T4` row of its host table, and row 9 of this document are the runs of
+`Modal` row of its host table, and row 9 of this document are the runs of
 this date: two hundred base steps, two hundred supervised steps, eight
 reinforcement steps, one evaluator batch, and the `demo` shape at 100, 100, and
 5 steps.

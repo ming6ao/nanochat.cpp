@@ -933,7 +933,7 @@ void QkPrepBackward(int batch, int seq, int num_heads, int num_kv_heads,
 // Attention: the documented exception (`docs/block_kinds.md` section 2). Its
 // iteration space is T x T, no composition of the other primitives reproduces
 // its tiling without materializing a T x T tensor, so the primitive is called
-// directly. See `docs/decisions.md` D-008.
+// directly.
 // ---------------------------------------------------------------------------
 
 namespace {

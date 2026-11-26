@@ -24,7 +24,6 @@ Related material:
   format contract.
 - [pointwise_ops.md](pointwise_ops.md) — the op-code table and the declared
   accuracy bounds, part of the kernel seam contract.
-- [decisions.md](decisions.md) — why each of these numbers moved or did not.
 - [checkpoint-format.md](checkpoint-format.md) — the
   `NCHKPT01` reader policy this file copies.
 
@@ -241,16 +240,15 @@ Three properties carry over unchanged:
 
 One row per version movement. A row names the phase of
 [docs/model-bringup.md](model-bringup.md), the
-contract, the movement, the change, and the decision record in
-[decisions.md](decisions.md) that justifies it. A movement with no record is a
-movement that was not reviewed.
+contract, the movement, the change, and the reason the movement was worth
+stating. A movement with no reason is a movement that was not reviewed.
 
-| Phase | Contract | Movement | Change | Record |
+| Phase | Contract | Movement | Change | Why |
 |---|---|---|---|---|
 | before P0 | Fixture format | — → 1 | The record encoding, its version word, and the four magic words (`NANOORC1`, `NANOEVL1`, `NANOTOK1`, `NANONUM1`) | none: predates this campaign |
-| P0 | Kernel seam | 0 → 1 | `RowReduce` and `SpanReduce` added; `PointwiseForward`/`PointwiseBackward` take a `PointwiseParams` block instead of a scalar argument list; `kExp`, `kRsqrt`, `kLog`, `kRowScale` added to the closed `PointwiseOp`; the accuracy bound per code becomes a seam obligation | D-001, D-002, D-003 |
+| P0 | Kernel seam | 0 → 1 | `RowReduce` and `SpanReduce` added; `PointwiseForward`/`PointwiseBackward` take a `PointwiseParams` block instead of a scalar argument list; `kExp`, `kRsqrt`, `kLog`, `kRowScale` added to the closed `PointwiseOp`; the accuracy bound per code becomes a seam obligation | The primitive tier's first shape: two reductions and the pointwise block |
 | P0 | Capability vocabulary | — → 1 | The fifteen bit names of [capability_bits.md](capability_bits.md) replace the ad-hoc booleans on `Caps` | [the capability negotiation](emulation-engine.md#the-device-answer) rules 1 to 3: the mask, the declaration, the named rejection |
-| P2 | Spec format | — → 1 | The first `models/nanochat-default/spec.json`: the closed `ModelSpec` field list ([the model description](model.md#the-model-description)) and the block kind names of [block_kinds.md](block_kinds.md) | and D-009 for where a kind's implementation lives |
+| P2 | Spec format | — → 1 | The first `models/nanochat-default/spec.json`: the closed `ModelSpec` field list ([the model description](model.md#the-model-description)) and the block kind names of [block_kinds.md](block_kinds.md) | The block kinds, and where a kind's implementation lives |
 | after P2 | Kernel seam | 2 → 3 | `kAffine`, `kSigmoid` and `kRotatePair` added to the closed `PointwiseOp`; `table`, `heads` and `seq` added to `PointwiseParams`; three new accuracy bounds in [pointwise_ops.md](pointwise_ops.md) [what a reader can detect, per contract](#what-a-reader-can-detect-per-contract). No entry point moves | [when a composition cannot express its backward](kernels.md#when-a-composition-cannot-express-its-backward) of the design: when a composition needs an operation the primitive set lacks, add the primitive and do not keep a host leg. An addition under [additions are free](#additions-are-free), so no deprecation release and no decision record beyond this row |
 | — | Fixture format | 1 (unchanged) | This campaign changes no fixture byte. If a reader change needs a bump, the Oracle node implements the current-and-previous acceptance and reports the row for [current versions](#current-versions) and [change log](#change-log) rather than editing this directory | — |
 
@@ -268,8 +266,7 @@ would tell a backend author to do two migrations where there is one.
 - It does not hold the bit meanings. Those are in
   [capability_bits.md](capability_bits.md), one table per bit, because a bit's
   obligation is read per bit and not in a version table.
-- It does not hold the decision rationale. Each movement above cites a record in
-  [decisions.md](decisions.md), and the record holds the question, the options,
-  the evidence, and the phase.
+- It does not hold the argument in full. Each movement above states its reason in
+  one row, and the document that owns the subject holds the argument.
 - It does not name a model or a device. The contract does not know either axis
   (`docs/model-bringup.md`, Rule 1).

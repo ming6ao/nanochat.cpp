@@ -66,11 +66,10 @@ MINIMUM_GRAPHS = ("train step", "decode")
 
 DEFAULT_FLAGSHIP = "nanochat-default"
 
-#: Devices with a physical sample.  The T4 leg of ``tools/modal/app.py`` runs
-#: the chain on a real T4, so that row is a silicon row.  Every other declared
-#: device is reached through the emulation tier until it has a sample.  The list
+#: Devices with a physical sample.  No leg runs on silicon today, so every
+#: declared device is reached through the emulation tier.  The list
 #: is data for the generator, not a property of the model or the package.
-PHYSICAL_SAMPLES = ("t4",)
+PHYSICAL_SAMPLES = ()
 
 DEFAULT_MATRIX = REPO_ROOT / "tools" / "conformance-matrix.md"
 

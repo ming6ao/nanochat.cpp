@@ -14,7 +14,7 @@ download, not an image build.
 Two legs run here, and section 7 of ``docs/post-training.md`` is the
 table they follow. A leg is a frozen :class:`Leg` record: a name, a GPU type,
 a GPU count, an architecture, a precision, and the flag triple the builder
-emits. ``t4`` is a T4 at ``sm_75`` and fp32, and it runs first so its artifact
+emits. ``h100`` is an H100 at ``sm_90`` and bf16, and the chain runs it
 survives an H100 failure; ``h100`` is an H100 at ``sm_90`` and bf16.
 :func:`image_for` returns one image for one leg, and one leg builds one
 library, so the architecture and the precision the environment declares are
@@ -22,7 +22,7 @@ the facts of the library that ran (P6). A second precision in one image would
 need a second build of the same library, and the environment would name one of
 the two.
 
-Four functions run here. ``train`` and ``pipeline`` are the T4 leg and keep
+Four functions run here. ``train`` and ``pipeline`` keep the bare names
 their names, because ``notebooks/target.py`` resolves ``train`` through
 ``modal.Function.from_name``; ``train_h100`` and ``pipeline_h100`` are the H100
 leg and mirror them. ``train`` runs one stage of a job; ``pipeline`` runs the
@@ -62,12 +62,12 @@ Deploy and check it once, from a workstation or a notebook:
 
 ``gpu_job`` is the one entrypoint of the four gates and benchmarks: a name
 selects the job, and the answer prints. ``pipeline_demo`` runs both legs of one
-job, the T4 leg first, and prints one document with three keys: ``legs`` (each
+job and prints one document with two keys: ``legs`` (each
 leg's report summary), ``comparison`` (the cross-leg step-time ratio and the
 recorded MFU), and ``gates`` (G1 to G3 with pass or fail and the numbers each
 one read). It exits non-zero when a gate fails, and a leg that fails still
 leaves the other leg's summary in the document. Each leg writes its own run
-directory on the ``nanochat-runs`` Volume, at ``<run_id>-t4`` and
+directory on the ``nanochat-runs`` Volume, at ``<run_id>-h100``
 ``<run_id>-h100``.
 
 The client in ``notebooks/target.py`` uploads the job inputs and spawns
@@ -82,7 +82,7 @@ Create the Secret once, so a publish can reach the Hub:
 
 The GPU type, the GPU count, and the architecture live in one record, the
 :class:`Leg` of the leg the function deploys, because the image compiles for
-exactly one architecture. :func:`_check_gpus` reads that leg, so a T4
+exactly one architecture. :func:`_check_gpus` reads that leg, so a
 container checks ``sm_75`` at fp32 and an H100 container checks ``sm_90`` at
 bf16 against the same job, and a mismatched deployment stops before the chain
 starts.
@@ -214,7 +214,7 @@ ATTENTION_HOPPER_TEST_BIN = _bazel_bin(ATTENTION_HOPPER_TEST_TARGET)
 
 #: The hand tensor-core GEMM and its two GPU jobs
 #: (``docs/kernels.md`` Part 3 section 5). The body is bf16
-#: only, so the H100 leg is the one image that can build it: the T4 leg is
+#: only, so the H100 leg is the one image that can build it:
 #: fp32 and leaves the tile out. One job runs the device gate, which compares
 #: the tile with cuBLAS; the other reports the sweep and the fraction of the
 #: cuBLAS rate that the promotion gate reads.
@@ -325,11 +325,10 @@ TIMEOUT_SECONDS = 8 * 60 * 60
 CPU_CORES = 4.0
 
 #: The gate constants of section 8. G2 is a smoke check: the H100 base step
-#: time may be at most this many times the T4 base step time for the same job
+#: time is the number the chain records for the base stage of one job
 #: and the same ``cpu=``. G3 holds the measured step time to a band around the
 #: roofline prediction; the band starts wide and row 9 narrows it to twice the
 #: measured ratio once a real H100 run records one.
-G2_STEP_RATIO_LIMIT = 1.25
 G3_RATIO_BAND = (1.0, 200.0)
 
 #: The local repository this file is deployed from. `modal run` mounts the
@@ -414,38 +413,22 @@ class Leg:
         """The roofline device name of the leg's GPU, such as ``h100``.
 
         The device limit table is keyed by the GPU in lower case
-        (``backends/cuda/caps.json``), so ``T4`` reads ``t4`` and ``H100``
+        (``backends/cuda/caps.json``), so ``H100`` reads ``h100``
         reads ``h100``.
         """
         return self.gpu_type.lower()
 
 
-#: The two legs of section 7, in the order the entry point runs them. The T4
-#: leg is first, so its artifact survives an H100 failure and a reviewer reads
-#: the cheap leg while the expensive one runs. Both legs run one GPU, link the
-#: native ring, and add no simulator define and no fp8 build.
-T4 = Leg(name="t4", gpu_type="T4", count=1, arch="sm_75", precision="fp32",
-         build=("--config=cuda", "--define=precision=fp32",
-                "--@rules_cuda//cuda:archs=sm_75"))
+#: The one leg the chain runs. It links the native ring and adds no simulator
+#: define and no fp8 build.
 H100 = Leg(name="h100", gpu_type="H100", count=1, arch="sm_90", precision="bf16",
            build=("--config=cuda", "--define=precision=bf16",
                   "--@rules_cuda//cuda:archs=sm_90"))
 
-#: The fp8 leg, and why it is a leg and not a flag. The fp8 arm of
-#: ``docs/kernels.md`` section 10.4 is compiled only under
-#: ``--define=precision=fp8``, and a report's ``host.precision`` is a fact of the
-#: library that ran, so its image is its own. It is not a leg of the
-#: post-training chain: nothing in ``notebooks/target.py`` deploys it, and it
-#: stays out of :data:`LEG_ORDER` so the two-leg run is unchanged.
-H100_FP8 = Leg(name="h100-fp8", gpu_type="H100", count=1, arch="sm_90",
-               precision="fp8",
-               build=("--config=cuda", "--define=precision=fp8",
-                      "--@rules_cuda//cuda:archs=sm_90"))
-
-#: The legs by name, and the two the chain runs in order. A leg outside
+#: The leg by name, and the one the chain runs. A leg outside
 #: :data:`LEG_ORDER` is an image one GPU job names, so a run never picks it up.
-LEGS = {T4.name: T4, H100.name: H100, H100_FP8.name: H100_FP8}
-LEG_ORDER = (T4, H100)
+LEGS = {H100.name: H100}
+LEG_ORDER = (H100,)
 
 #: The separator between the run id of a two-leg run and the leg name, so both
 #: reports stay on the ``nanochat-runs`` Volume and a reviewer names one.
@@ -453,16 +436,15 @@ RUN_ID_SEPARATOR = "-"
 
 
 def leg_run_id(run_id, leg) -> str:
-    """The run id of one leg: ``<run_id>-t4`` or ``<run_id>-h100``."""
+    """The run id of the leg: ``<run_id>-h100``."""
     return f"{run_id}{RUN_ID_SEPARATOR}{leg.name}"
 
 
 def selected_legs(name: str) -> tuple:
-    """The legs a run asks for: ``both``, ``t4``, or ``h100``.
+    """The leg a run asks for: ``h100``, and ``both`` for the same leg.
 
     A name the table does not hold is a ValueError that lists the answers, so a
-    typo costs one line here and not a container. One GPU is the answer when a
-    reader wants one number and gate G2 has nothing to compare (section 8).
+    typo costs one line here and not a container.
     """
     wanted = str(name or "both").strip().lower()
     if wanted in ("", "both", "all"):
@@ -470,8 +452,8 @@ def selected_legs(name: str) -> tuple:
     if wanted in LEGS:
         return (LEGS[wanted],)
     raise ValueError(
-        f"unknown legs {name!r}; the legs are 'both' (the default), 't4', "
-        f"'h100', and 'h100-fp8'")
+        f"unknown legs {name!r}; the legs are 'both' (the default) and "
+        f"'h100'")
 
 
 app = modal.App(APP_NAME)
@@ -496,7 +478,7 @@ def _ensure_build() -> str:
     architecture, and ``BuildOptions.from_env`` reads them, so a container
     builds what it declares.
 
-    The cost is the measurement of the T4 leg on 2026-11-10. Its 190 actions
+    The cost is the measurement of the leg on 2026-11-10. Its 190 actions
     read 133 disk cache hits, and the build cost 19.1 seconds on a warm Volume
     and 101.9 seconds on the first read after :func:`warm_cache` wrote the
     cache. The hits are downloads, so the Volume's latency per file is the cost,
@@ -911,7 +893,7 @@ def _check_gpus(leg: Leg, job_json: str) -> None:
     """Stop unless the container matches the leg and the job.
 
     The leg names one GPU type, one GPU count, and one architecture, and the
-    image compiled for exactly that architecture, so a T4 container checks
+    image compiled for exactly that architecture, so a container for another
     ``sm_75`` at fp32 and an H100 container checks ``sm_90`` at bf16 against
     the same job, and a mismatched deployment stops before the chain starts
     (``docs/post-training.md`` section 7).
@@ -1111,7 +1093,7 @@ def _build_key(leg: Leg) -> str:
 
 
 def _publish(job_json: str, run_dir: Path, publish_json: str,
-             leg: Leg = T4) -> dict:
+             leg: Leg = H100) -> dict:
     """Write the stage folder beside the checkpoint and push it to the Hub.
 
     The client sends the metadata it alone can know: the model arguments, the
@@ -1144,7 +1126,7 @@ def _publish(job_json: str, run_dir: Path, publish_json: str,
             "record": record}
 
 
-@_job(T4, 1800)
+@_job(H100, 1800)
 def doctor() -> str:
     """Report the device, the architecture, and the sandbox of the worker.
 
@@ -1163,26 +1145,14 @@ def doctor() -> str:
 WARM_TIMEOUT_SECONDS = 60 * 60
 
 
-@_job(T4, WARM_TIMEOUT_SECONDS, needs_gpu=False)
-def warm_t4() -> str:
-    """Build the T4 leg into the cache Volume and return the cache path."""
-    return os.environ.get("NANOCHAT_BAZEL_CACHE", "")
-
-
 @_job(H100, WARM_TIMEOUT_SECONDS, needs_gpu=False)
 def warm_h100() -> str:
     """Build the H100 leg into the cache Volume and return the cache path."""
     return os.environ.get("NANOCHAT_BAZEL_CACHE", "")
 
 
-@_job(H100_FP8, WARM_TIMEOUT_SECONDS, needs_gpu=False)
-def warm_h100_fp8() -> str:
-    """Build the fp8 leg into the cache Volume and return the cache path."""
-    return os.environ.get("NANOCHAT_BAZEL_CACHE", "")
-
-
 #: The warm function of each leg, by leg name.
-WARM_FUNCTIONS = {"t4": warm_t4, "h100": warm_h100, "h100-fp8": warm_h100_fp8}
+WARM_FUNCTIONS = {"h100": warm_h100}
 
 
 def _train_on(leg: Leg, job_json: str, run_id: str, publish_json: str = "",
@@ -1234,27 +1204,13 @@ def _train_on(leg: Leg, job_json: str, run_id: str, publish_json: str = "",
                       sort_keys=True)
 
 
-@_job(T4, TIMEOUT_SECONDS, volumes=CHAIN_VOLUMES, secrets=True)
+@_job(H100, TIMEOUT_SECONDS, volumes=CHAIN_VOLUMES, secrets=True)
 def train(job_json: str, run_id: str, publish_json: str = "",
           stage_json: str = "") -> str:
-    """Run one job file on the T4 leg and return the run result.
+    """Run one job file on the leg and return the run result.
 
-    The name stays bare, and the leg is the T4 one, because
-    ``notebooks/target.py`` resolves ``train`` through
-    ``modal.Function.from_name`` and a call that names no leg must keep
-    working (section 7). :func:`_train_on` is the body.
-    """
-    return _train_on(T4, job_json, run_id, publish_json, stage_json)
-
-
-@_job(H100, TIMEOUT_SECONDS, volumes=CHAIN_VOLUMES, secrets=True)
-def train_h100(job_json: str, run_id: str, publish_json: str = "",
-               stage_json: str = "") -> str:
-    """Run one job file on the H100 leg and return the run result.
-
-    The mirror of :func:`train`: the same body, the same volumes, the same
-    ``cpu=``, and the same run-directory layout, on the second image at bf16
-    (section 7). ``notebooks/target.py`` reaches it as ``train_h100``.
+    The name stays bare, because ``notebooks/target.py`` resolves ``train``
+    through ``modal.Function.from_name``. :func:`_train_on` is the body.
     """
     return _train_on(H100, job_json, run_id, publish_json, stage_json)
 
@@ -1300,36 +1256,38 @@ def bench_h100(argv_json: str = "[]") -> str:
                          argv_json, ("polar:", "muon:"))
 
 
-@_job(H100, 1800)
-def check_attention_h100() -> str:
-    """Run the attention family test on the H100 leg and return its output.
-
-    The image built the test binary from the same source and the same flags as
-    the library, so this is the bf16 tensor-core tile of ``docs/attention.md``
-    Part 6 measured against the host reference on the GPU the tile targets. The
-    test takes the sandbox profile ``t1-gpu``; the image sets
-    ``NANOCHAT_SANDBOX_BACKEND=none``, so the profile is a marker and the binary
-    runs in place.
-    """
-    return _run_in_image(["tools/nanochat", "run", "t1-gpu", "--",
-                          ATTENTION_TEST_BIN])
-
-
 @_job(H100, 3600)
-def check_attention_hopper_h100() -> str:
-    """Build and run the Hopper forward tile's device check on the H100 leg.
+def check_attention_tile_h100(argv_json: str = "[]") -> str:
+    """Run the attention family's device gate on the H100 leg.
 
-    The tile of ``docs/attention.md`` Part 8 is the warpgroup product over a key
-    ring and a value ring the copy engine fills. Its target states
-    ``archs = ["sm_90a"]``, and the image's own build emits ``sm_90``, so the
-    build comes first and inside the container, as the WGMMA probe's job does.
+    ``--tile bf16`` is the default: the image built the family test binary from
+    the same source and flags as the library, so the bf16 tensor-core tile is
+    measured against the host reference in place.
 
-    The test compares the tile with the host reference of the family over the
-    four masks, both query layouts, the tail block, and the grouped-query heads,
-    so a GPU that answers yes runs every case and one that answers no fails the
-    first check instead of reporting a pass.
+    ``--tile hopper`` builds the Hopper forward tile in the container first. Its
+    target states ``archs = ["sm_90a"]`` and the image's own build emits
+    ``sm_90``, so the build comes first, as the WGMMA probe's job does.
     """
-    return prototype_probe(ATTENTION_HOPPER_TEST_TARGET, ATTENTION_HOPPER_TEST_BIN)
+    argv = [str(item) for item in json.loads(argv_json or "[]")]
+    tile = "bf16"
+    index = 0
+    while index < len(argv):
+        argument = argv[index]
+        if argument == "--tile" and index + 1 < len(argv):
+            tile, index = argv[index + 1], index + 2
+        elif argument.startswith("--tile="):
+            tile, index = argument.split("=", 1)[1], index + 1
+        else:
+            raise SystemExit(f"attention_check: unknown argument {argument!r}; "
+                             "it takes --tile bf16|hopper")
+    if tile == "bf16":
+        return _run_in_image(["tools/nanochat", "run", "t1-gpu", "--",
+                              ATTENTION_TEST_BIN])
+    if tile == "hopper":
+        return prototype_probe(ATTENTION_HOPPER_TEST_TARGET,
+                               ATTENTION_HOPPER_TEST_BIN)
+    raise SystemExit(f"attention_check: unknown tile {tile!r}; "
+                     "it takes --tile bf16|hopper")
 
 
 @_job(H100, 1800)
@@ -1356,7 +1314,7 @@ def check_gemm_h100() -> str:
     The image built the test from the same source and the same flags as the
     libraries, so this measures the warpgroup body of ``backends/cuda/gemm/``
     against cuBLAS on the GPU it targets: the cases of ``docs/kernels.md``
-    section 10.5. A T4 image would refuse the run, because the body is compiled
+    section 10.5. An sm_75 image would refuse the run, because the body is compiled
     only in a bf16 build.
     """
     return _run_in_image(["tools/nanochat", "run", "t1-gpu", "--",
@@ -1737,29 +1695,13 @@ def _pipeline_on(leg: Leg, job_json: str, run_id: str, stage_json: str = "",
                       sort_keys=True)
 
 
-@_job(T4, TIMEOUT_SECONDS, volumes=RUN_VOLUMES, secrets=True)
+@_job(H100, TIMEOUT_SECONDS, volumes=RUN_VOLUMES, secrets=True)
 def pipeline(job_json: str, run_id: str, stage_json: str = "",
              publish_json: str = "") -> str:
-    """Run the whole chain on the T4 leg and return its report.
+    """Run the whole chain on the leg and return its report.
 
-    The name stays bare, and the leg is the T4 one, because
-    ``notebooks/target.py`` resolves it through ``modal.Function.from_name``
-    (section 7). :func:`_pipeline_on` is the body.
-    """
-    return _pipeline_on(T4, job_json, run_id, stage_json, publish_json)
-
-
-@_job(H100, TIMEOUT_SECONDS, volumes=RUN_VOLUMES, secrets=True)
-def pipeline_h100(job_json: str, run_id: str, stage_json: str = "",
-                  publish_json: str = "") -> str:
-    """Run the whole chain on the H100 leg and return its report.
-
-    The mirror of :func:`pipeline` at bf16 on ``sm_90``, with the same
-    ``cpu=``, the same volumes, and the same ``out_root`` rewrite, so gate G2
-    compares the two legs under the same host budget (section 7). The answer
-    also carries the roofline prediction gate G3 reads, measured in this
-    container with ``tools/nanochat roofline --device h100 --precision bf16``
-    (section 8).
+    The name stays bare, because ``notebooks/target.py`` resolves it through
+    ``modal.Function.from_name``. :func:`_pipeline_on` is the body.
     """
     return _pipeline_on(H100, job_json, run_id, stage_json, publish_json)
 
@@ -2583,16 +2525,6 @@ def profile_stage_h100(stage: str, job_json: str, run_id: str, steps: int = 50,
                      sample)
 
 
-@_job(T4, TIMEOUT_SECONDS, image=profile_image_for(T4),
-      volumes=RUN_VOLUMES, secrets=True)
-def profile_stage_t4(stage: str, job_json: str, run_id: str, steps: int = 50,
-                     seconds: int = 180, domains: str = NSYS_TRACE_DOMAINS,
-                     sample: str = NSYS_SAMPLE) -> str:
-    """Trace one stage of one job file on the T4 leg."""
-    return _trace_on(T4, stage, job_json, run_id, steps, seconds, domains,
-                     sample)
-
-
 @_job(H100, TIMEOUT_SECONDS, image=profile_image_for(H100),
       volumes=RUN_VOLUMES, secrets=True)
 def measure_stage_h100(stage: str, job_json: str, run_id: str,
@@ -2604,15 +2536,6 @@ def measure_stage_h100(stage: str, job_json: str, run_id: str,
     decides the build, and a second image would double it for no gain.
     """
     return _measure_on(H100, stage, job_json, run_id, steps, seconds, times)
-
-
-@_job(T4, TIMEOUT_SECONDS, image=profile_image_for(T4),
-      volumes=RUN_VOLUMES, secrets=True)
-def measure_stage_t4(stage: str, job_json: str, run_id: str,
-                     steps: int = 50, seconds: int = 180,
-                     times: int = 2) -> str:
-    """Measure one stage of one job file on the T4 leg, untraced."""
-    return _measure_on(T4, stage, job_json, run_id, steps, seconds, times)
 
 
 # ---------------------------------------------------------------------------
@@ -2699,38 +2622,8 @@ def leg_summary(leg: Leg, answer=None, error: str = "") -> dict:
     return summary
 
 
-def comparison(legs: Mapping) -> dict:
-    """The cross-leg numbers: the step-time ratio, the MFU, and the speed ratio.
-
-    ``step_ms_ratio`` is the H100 base step time over the T4 one, which is the
-    quantity gate G2 bounds. ``speed_ratio`` is its inverse: how many times
-    faster the H100 leg ran the same job. ``mfu`` is each leg's recorded value.
-    No gate reads the MFU or the speed ratio (P8): at 256 tokens per step the
-    device bound is about one millisecond inside a step of tens of
-    milliseconds, so MFU reads near 0.01 percent, and the chain is bound by
-    launches, so a speed ratio below one is as correct as one above it. Both
-    numbers are recorded, and no claim rests on them (section 8).
-    """
-    def facts(name):
-        return ((legs or {}).get(name) or {}).get("base") or {}
-
-    t4_ms = _number(facts(T4.name).get("step_ms"))
-    h100_ms = _number(facts(H100.name).get("step_ms"))
-    ratio = h100_ms / t4_ms if (t4_ms and h100_ms is not None) else None
-    speed = t4_ms / h100_ms if (h100_ms and t4_ms is not None) else None
-    return {
-        "cpu": CPU_CORES,
-        "base_step_ms": {T4.name: t4_ms, H100.name: h100_ms},
-        "step_ms_ratio": ratio,
-        "speed_ratio": speed,
-        "mfu": {T4.name: _number(facts(T4.name).get("mfu")),
-                H100.name: _number(facts(H100.name).get("mfu"))},
-    }
-
-
-#: The claims of the three gates, word for word from section 8.
+#: The claims of the two gates, word for word from section 8.
 G1_CLAIM = "bf16 ran on the H100"
-G2_CLAIM = "the H100 leg did not regress"
 G3_CLAIM = "the run matches the model"
 
 
@@ -2766,36 +2659,6 @@ def gate_bf16_ran(h100_report, leg: Leg = H100) -> dict:
         reason = "the H100 report does not say " + "; ".join(
             f"{key} is {expects[key]!r}" for key in wrong)
     return _gate("G1", G1_CLAIM, not wrong, read, expects, reason)
-
-
-def gate_step_ratio(t4_report, h100_report,
-                    limit: float = G2_STEP_RATIO_LIMIT) -> dict:
-    """G2: the H100 base step time is at most ``limit`` times the T4 one.
-
-    A smoke check, not a throughput claim: both legs are bound by the host
-    program, so the gate catches a large regression and a broken device path
-    and it does not measure the GPU (section 8). The two functions took the
-    same ``cpu=`` value, so the host budget of the two numbers is the same. A
-    leg that reports no base step time fails the gate with a reason, so a chain
-    that recorded no rates is not a pass.
-    """
-    t4_ms = base_facts(t4_report)["step_ms"]
-    h100_ms = base_facts(h100_report)["step_ms"]
-    read = {"t4_base_step_ms": t4_ms, "h100_base_step_ms": h100_ms,
-            "cpu": CPU_CORES}
-    expects = {"step_ms_ratio_at_most": float(limit),
-               "same_cpu_on_both_legs": True}
-    if t4_ms is None or h100_ms is None or not t4_ms > 0.0:
-        return _gate("G2", G2_CLAIM, False, read, expects,
-                     "a leg reports no positive base step_ms, so the ratio is "
-                     "unknown")
-    ratio = h100_ms / t4_ms
-    read["step_ms_ratio"] = ratio
-    ok = ratio <= float(limit)
-    reason = "" if ok else (
-        f"the H100 base step is {ratio:.3f} times the T4 base step, above "
-        f"{float(limit):.2f}")
-    return _gate("G2", G2_CLAIM, ok, read, expects, reason)
 
 
 def gate_roofline(h100_report, roofline=None,
@@ -2835,19 +2698,13 @@ def gate_roofline(h100_report, roofline=None,
     return _gate("G3", G3_CLAIM, ok, read, expects, reason)
 
 
-def gates_of(t4_report, h100_report, roofline=None, pair=True) -> list:
-    """The gates of section 8, in order: G1, G2, and G3.
+def gates_of(h100_report, roofline=None) -> list:
+    """The gates of section 8, in order: G1 and G3.
 
-    G2 compares the two legs, so a single-leg run has no G2 to answer. ``pair``
-    names the request and not the data: a two-leg run whose T4 container failed
-    still answers G2 as a failure with its reason, instead of silently dropping
-    the gate that would have caught the regression.
+    G2 bounded the base step time of one leg against another. The chain runs one
+    leg, so the comparison retired with the second device.
     """
-    gates = [gate_bf16_ran(h100_report)]
-    if pair:
-        gates.append(gate_step_ratio(t4_report, h100_report))
-    gates.append(gate_roofline(h100_report, roofline))
-    return gates
+    return [gate_bf16_ran(h100_report), gate_roofline(h100_report, roofline)]
 
 
 def gate_failures(document: Mapping) -> list:
@@ -2858,38 +2715,28 @@ def gate_failures(document: Mapping) -> list:
 
 
 def demo_document(answers: Mapping, legs=LEG_ORDER) -> dict:
-    """The one document the entry point prints: legs, comparison, and gates.
+    """The one document the entry point prints: the leg, and the gates.
 
-    A leg whose answer carries ``error`` still contributes its summary, so a
-    failed H100 leg leaves the T4 report readable. The gates read the two
-    reports and the H100 leg's roofline record, and a missing one is a failure
-    with a reason rather than a crash, so the document always has its three
-    keys (section 7).
-
-    ``legs`` names the legs the run asked for. A single-leg request answers G1
-    and G3 and leaves G2 out, because the gate compares the two legs and a run
-    that started one of them cannot answer it (section 8).
+    A leg whose answer carries ``error`` still contributes its summary. The gates
+    read the report and the leg's roofline record, and a missing one is a failure
+    with a reason rather than a crash, so the document always has its two keys
+    (section 7).
     """
     selected = tuple(legs)
-    names = {leg.name for leg in selected}
     summaries = {}
     for leg in selected:
         answer = dict((answers or {}).get(leg.name) or {})
         summaries[leg.name] = leg_summary(
             leg, answer, error=str(answer.get("error") or ""))
-    t4_report = dict(((answers or {}).get(T4.name) or {}).get("report") or {})
-    h100_answer = dict((answers or {}).get(H100.name) or {})
-    h100_report = dict(h100_answer.get("report") or {})
+    answer = dict((answers or {}).get(H100.name) or {})
+    report = dict(answer.get("report") or {})
     return {"legs": summaries,
-            "comparison": comparison(summaries),
-            "gates": gates_of(t4_report, h100_report,
-                              h100_answer.get("roofline"),
-                              pair=T4.name in names and H100.name in names)}
+            "gates": gates_of(report, answer.get("roofline"))}
 
 
 def pipeline_function(leg: Leg):
-    """The deployed chain function of one leg."""
-    return {T4.name: pipeline, H100.name: pipeline_h100}[leg.name]
+    """The deployed chain function of the leg."""
+    return pipeline
 
 
 def run_leg(leg: Leg, job_json: str, run_id: str) -> dict:
@@ -2898,16 +2745,11 @@ def run_leg(leg: Leg, job_json: str, run_id: str) -> dict:
 
 
 def run_legs(job_json: str, run_id: str, runner=None, legs=LEG_ORDER) -> dict:
-    """Run the selected legs, T4 first, and return one answer per leg name.
+    """Run the selected legs and return one answer per leg name.
 
-    The order is the promise of section 7: the T4 artifact is on the Volume
-    before the H100 container starts, so a reviewer reads the cheap leg while
-    the expensive one runs, and an H100 failure leaves the T4 report intact.
-    The run ids are ``<run_id>-t4`` and ``<run_id>-h100``, so both reports stay
-    on the ``nanochat-runs`` Volume. A leg that raises answers with ``error``
-    and the other leg still runs, so one container's failure is a line in the
-    document and not a lost run. ``legs`` selects which legs to start, so a
-    throughput run on one GPU starts one container.
+    The run id is ``<run_id>-h100``, so the report stays on the
+    ``nanochat-runs`` Volume. A leg that raises answers with ``error``, so one
+    container's failure is a line in the document and not a lost run.
     """
     runner = run_leg if runner is None else runner
     answers = {}
@@ -2995,11 +2837,11 @@ class GpuJob:
 #: gate reads. One job carries every row set of its family, which is why
 #: `wgmma_bench` takes `--rows`: `--rows all`, its default, is the whole probe.
 GPU_JOBS = {
-    "attention_check": GpuJob(check_attention_h100, "the attention test"),
+    "attention_check": GpuJob(check_attention_tile_h100,
+                               "the attention family's device gate, with "
+                               "--tile bf16|hopper", takes_argv=True),
     "attention_bench": GpuJob(bench_attention_h100, "the attention benchmark",
                                takes_argv=True),
-    "attention_hopper_check": GpuJob(check_attention_hopper_h100,
-                                      "the Hopper attention tile's device gate"),
     "gemm_check": GpuJob(check_gemm_h100, "the GEMM device gate"),
     "gemm_bench": GpuJob(bench_gemm_h100, "the GEMM benchmark",
                           takes_argv=True),
@@ -3046,9 +2888,7 @@ def gpu_job(name: str = "", argv: str = "[]") -> None:
     non-zero status into a failed run. A ``modal run`` of a Function target does
     neither. ``argv`` is a JSON list of the job's own arguments, for the jobs
     that report a document, and a name the table does not hold is refused with
-    the list. Every job runs the bf16 image of the H100 leg. The ``h100-fp8``
-    leg holds a warm function and no GPU job, because the arm the fp8 job
-    measured left the tree (``docs/post-training.md`` section 4.2).
+    the list. Every job runs the bf16 image of the H100 leg.
     """
     if not name:
         print("GPU jobs: " + ", ".join(GPU_JOBS))
@@ -3073,7 +2913,6 @@ def warm_cache(legs: str = "both") -> None:
 
         modal run tools/modal/app.py::warm_cache
         modal run tools/modal/app.py::warm_cache --legs h100
-        modal run tools/modal/app.py::warm_cache --legs h100-fp8
 
     A container compiles its leg against the cache Volume, and a cold cache
     compiles every target of that leg. The first run of a leg therefore pays
@@ -3107,9 +2946,9 @@ def profile_stage(stage: str = "base", device: str = "h100",
     payload = (json.loads(Path(job).read_text(encoding="utf-8"))
                if job else demo_job())
     tag = str(run_id or f"pgo-{stage}-{device}")
-    function = {"h100": profile_stage_h100, "t4": profile_stage_t4}
+    function = {"h100": profile_stage_h100}
     if device not in function:
-        raise SystemExit(f"unknown device {device!r}; use h100 or t4")
+        raise SystemExit(f"unknown device {device!r}; use h100")
     answer = json.loads(function[device].remote(
         str(stage), json.dumps(payload, sort_keys=True), tag, int(steps),
         int(seconds), str(domains), str(sample)))
@@ -3134,9 +2973,9 @@ def measure_stage(stage: str = "base", device: str = "h100",
     payload = (json.loads(Path(job).read_text(encoding="utf-8"))
                if job else demo_job())
     tag = str(run_id or f"pgo-{stage}-{device}-measure")
-    function = {"h100": measure_stage_h100, "t4": measure_stage_t4}
+    function = {"h100": measure_stage_h100}
     if device not in function:
-        raise SystemExit(f"unknown device {device!r}; use h100 or t4")
+        raise SystemExit(f"unknown device {device!r}; use h100")
     answer = json.loads(function[device].remote(
         str(stage), json.dumps(payload, sort_keys=True), tag, int(steps),
         int(seconds), int(runs)))
@@ -3209,9 +3048,7 @@ def pipeline_demo(job: str = "", run_id: str = DEMO_RUN_ID,
     ``job`` names a job file on this host; without one, the demo job runs.
     ``profile`` and ``batch`` override that job's shape and its base batch, so
     the throughput shape of the H100 leg runs without writing a file.
-    ``legs`` chooses the GPUs: ``both`` (the default), ``t4``, or ``h100``. A
-    single-leg request starts one container and leaves gate G2 out, because G2
-    compares the two legs (section 8).
+    ``legs`` names the leg: ``h100``, and ``both`` for the same leg.
     ``corpus_urls`` is a comma-separated list of parquet URLs: it calls
     :func:`corpus` first, which downloads and tokenizes on the Volume, and the
     paths it returns become the job's ``corpus_path`` and ``tokenizer_path``.

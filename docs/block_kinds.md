@@ -153,8 +153,7 @@ of `docs/model-bringup.md` and is rejected in review.
   the other model. `AGENTS.md` [what is not a block kind](#what-is-not-a-block-kind) forbids two owners editing one file, so a
   shared kind lives above the model packages (the composition tier or a backend
   override), the sharing is recorded here, and it passes the contract owner.
-  The fourth open question is record D-009 in [decisions.md](decisions.md); the
-default is the model package.
+  The default is the model package.
 - **A divergence is a new kind.** If two models need `rms_norm` to compute
   different things — a different epsilon rule, a per-channel scale, a norm over a
   different width — they need two kinds. Re-pointing one name at two meanings

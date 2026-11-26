@@ -5,7 +5,7 @@ and no network. It gates what a client cannot see:
 
 - the two legs of ``docs/post-training.md`` section 7 -- one GPU, one
   architecture, one precision, and the flag triple each build passes;
-- one image per leg, so a T4 container declares ``sm_75`` at fp32 and an H100
+- one image per leg, so an H100 container declares ``sm_90`` at bf16
   container declares ``sm_90`` at bf16;
 - the four function names ``notebooks/target.py`` resolves, and the ``cpu=``
   value both legs share;
@@ -150,11 +150,9 @@ class AppTest(unittest.TestCase):
         cls.app = _load_app()
 
     def test_the_four_functions_and_the_entry_points_exist(self) -> None:
-        for name in ("doctor", "train", "train_h100", "pipeline",
-                     "pipeline_h100", "pipeline_demo", "profile_h100",
+        for name in ("doctor", "train", "pipeline", "pipeline_demo", "profile_h100",
                      "profile_demo", "profile_stage", "measure_stage",
-                     "profile_stage_h100", "profile_stage_t4",
-                     "measure_stage_h100", "measure_stage_t4"):
+                     "profile_stage_h100", "measure_stage_h100"):
             self.assertTrue(callable(getattr(self.app, name)), name)
 
     def test_the_pgo_driver_reads_the_keys_the_chain_writes(self) -> None:
@@ -203,7 +201,7 @@ class AppTest(unittest.TestCase):
         module, _sdk = _load_app(with_sdk=True)
         self.assertEqual(sorted(module.GPU_JOBS),
                          ["attention_bench", "attention_check",
-                          "attention_hopper_check", "decode_bench",
+                          "decode_bench",
                           "decode_sanitize", "gemm_bench",
                           "gemm_check", "gemm_profile", "grad_norm_bench",
                           "muon_bench", "pointwise_bench", "qk_prep_bench",
@@ -217,12 +215,9 @@ class AppTest(unittest.TestCase):
         self.assertEqual(module.GPU_JOBS["muon_bench"].job.__name__,
                          "bench_h100")
         self.assertEqual(module.GPU_JOBS["attention_check"].job.__name__,
-                         "check_attention_h100")
+                         "check_attention_tile_h100")
         self.assertEqual(module.GPU_JOBS["attention_bench"].job.__name__,
                          "bench_attention_h100")
-        self.assertEqual(
-            module.GPU_JOBS["attention_hopper_check"].job.__name__,
-            "check_attention_hopper_h100")
         self.assertEqual(module.GPU_JOBS["wgmma_bench"].job.__name__,
                          "bench_wgmma_h100")
         # The two row sets of the one binary are one job, and the job takes the
@@ -232,11 +227,9 @@ class AppTest(unittest.TestCase):
         for name in ("gemm_bench", "attention_bench", "pointwise_bench",
                      "wgmma_bench", "gemm_profile", "muon_bench",
                      "rms_norm_bench", "grad_norm_bench", "qk_prep_bench",
-                     "decode_bench"):
+                     "decode_bench", "attention_check"):
             self.assertTrue(module.GPU_JOBS[name].takes_argv)
-        for name in ("gemm_check", "attention_check",
-                     "attention_hopper_check"):
-            self.assertFalse(module.GPU_JOBS[name].takes_argv)
+        self.assertFalse(module.GPU_JOBS["gemm_check"].takes_argv)
 
     def test_every_named_benchmark_is_a_gpu_job(self) -> None:
         # `tools/nanochat bench <name>` states that the name is the one this app
@@ -312,48 +305,16 @@ class LegTest(unittest.TestCase):
     def test_the_chain_legs_are_the_ones_the_client_names(self) -> None:
         import target
 
-        # The client names the two legs the chain deploys. The app holds one more
-        # image, the fp8 leg, which one GPU job names and no run picks up.
-        self.assertEqual(sorted(self.app.LEGS),
-                         sorted([*target.LEGS, "h100-fp8"]))
+        # The client names the one leg the chain deploys.
+        self.assertEqual(sorted(self.app.LEGS), sorted(target.LEGS))
         self.assertEqual(tuple(leg.name for leg in self.app.LEG_ORDER),
-                         (target.LEG_T4, target.LEG_H100))
-
-    def test_the_fp8_leg_is_one_gpu_at_sm_90_in_fp8(self) -> None:
-        leg = self.app.H100_FP8
-        self.assertEqual((leg.name, leg.gpu, leg.count),
-                         ("h100-fp8", "H100", 1))
-        self.assertEqual((leg.arch, leg.precision), ("sm_90", "fp8"))
-        self.assertEqual(leg.capability, "9.0")
-        self.assertEqual(leg.build,
-                         ("--config=cuda", "--define=precision=fp8",
-                          "--@rules_cuda//cuda:archs=sm_90"))
-        # It is an image and not a leg of the run, so the chain never runs it.
-        self.assertNotIn(leg, self.app.LEG_ORDER)
-        self.assertIs(self.app.LEGS[leg.name], leg)
-
-    def test_the_t4_leg_runs_first(self) -> None:
-        # The T4 artifact survives an H100 failure, and a reviewer reads the
-        # cheap leg while the expensive one runs (section 7).
-        self.assertIs(self.app.LEG_ORDER[0], self.app.T4)
-        self.assertIs(self.app.LEG_ORDER[1], self.app.H100)
-
-    def test_the_t4_leg_is_one_gpu_at_sm_75_in_fp32(self) -> None:
-        leg = self.app.T4
-        self.assertEqual((leg.name, leg.gpu, leg.count), ("t4", "T4", 1))
-        self.assertEqual((leg.arch, leg.precision), ("sm_75", "fp32"))
-        self.assertEqual(leg.capability, "7.5")
+                         (target.LEG_H100,))
 
     def test_the_h100_leg_is_one_gpu_at_sm_90_in_bf16(self) -> None:
         leg = self.app.H100
         self.assertEqual((leg.name, leg.gpu, leg.count), ("h100", "H100", 1))
         self.assertEqual((leg.arch, leg.precision), ("sm_90", "bf16"))
         self.assertEqual(leg.capability, "9.0")
-
-    def test_the_t4_flags_are_the_table_of_section_7(self) -> None:
-        self.assertEqual(self.app.T4.build,
-                         ("--config=cuda", "--define=precision=fp32",
-                          "--@rules_cuda//cuda:archs=sm_75"))
 
     def test_the_h100_flags_are_the_table_of_section_7(self) -> None:
         self.assertEqual(self.app.H100.build,
@@ -368,7 +329,7 @@ class LegTest(unittest.TestCase):
             from nanochat_cpp import _build  # noqa: PLC0415 - optional here
         except Exception:  # noqa: BLE001 - the test host may not hold it
             self.skipTest("nanochat_cpp is not importable here")
-        for leg in (*self.app.LEG_ORDER, self.app.H100_FP8):
+        for leg in self.app.LEG_ORDER:
             options = _build.BuildOptions.resolve(
                 backend="cuda", precision=leg.precision, arch=leg.arch)
             command = _build._build_command("tools/nanochat", options, ())
@@ -377,21 +338,18 @@ class LegTest(unittest.TestCase):
     def test_a_leg_is_frozen(self) -> None:
         # One home for the triple: a run cannot move a leg under a deployment.
         with self.assertRaises(Exception):
-            self.app.T4.arch = "sm_90"
+            self.app.H100.arch = "sm_75"
 
     def test_the_gpu_request_names_the_count(self) -> None:
-        self.assertEqual(self.app.T4.gpu, "T4")
         self.assertEqual(self.app.H100.gpu, "H100")
         self.assertEqual(self.app.gpu_request("A100-80GB", 4), "A100-80GB:4")
         self.assertEqual(self.app.gpu_request("T4", 1), "T4")
 
     def test_the_roofline_device_is_the_gpu_of_the_leg(self) -> None:
         # The device limit table is keyed by the GPU in lower case.
-        self.assertEqual(self.app.T4.device, "t4")
         self.assertEqual(self.app.H100.device, "h100")
 
     def test_the_run_ids_carry_the_leg_name(self) -> None:
-        self.assertEqual(self.app.leg_run_id("run-1", self.app.T4), "run-1-t4")
         self.assertEqual(self.app.leg_run_id("run-1", self.app.H100),
                          "run-1-h100")
 
@@ -405,37 +363,15 @@ class ImageTest(unittest.TestCase):
 
     def test_one_image_belongs_to_one_leg(self) -> None:
         # The cache is keyed by the leg name, so two legs never share a build.
-        self.assertIs(self.app.image_for(self.app.T4),
-                      self.app.image_for(self.app.T4))
         self.app.image_for(self.app.H100)
-        self.app.image_for(self.app.H100_FP8)
-        self.assertEqual(sorted(self.app._IMAGES), ["h100", "h100-fp8", "t4"])
-
-    def test_the_t4_image_takes_its_precision_and_arch_from_the_leg(self) -> None:
-        env = self.app.image_env(self.app.T4)
-        self.assertEqual(env["NANOCHAT_CPP_PRECISION"], "fp32")
-        self.assertEqual(env["NANOCHAT_CUDA_ARCH"], "sm_75")
-        self.assertEqual(env["NANOCHAT_CPP_BACKEND"], "cuda")
+        self.assertIs(self.app.image_for(self.app.H100),
+                      self.app.image_for(self.app.H100))
+        self.assertEqual(sorted(self.app._IMAGES), ["h100"])
 
     def test_the_h100_image_takes_its_precision_and_arch_from_the_leg(self) -> None:
         env = self.app.image_env(self.app.H100)
         self.assertEqual(env["NANOCHAT_CPP_PRECISION"], "bf16")
         self.assertEqual(env["NANOCHAT_CUDA_ARCH"], "sm_90")
-
-    def test_the_two_images_declare_different_builds(self) -> None:
-        self.assertNotEqual(self.app.image_env(self.app.T4),
-                            self.app.image_env(self.app.H100))
-
-    def test_each_fetch_command_passes_its_own_leg(self) -> None:
-        t4 = self.app.image_fetch_command(self.app.T4)
-        h100 = self.app.image_fetch_command(self.app.H100)
-        self.assertIn("precision='fp32'", t4)
-        self.assertIn("arch='sm_75'", t4)
-        self.assertIn("precision='bf16'", h100)
-        self.assertIn("arch='sm_90'", h100)
-        # The builder stays the one home of the flag line.
-        self.assertIn("_build._build_command(", t4)
-        self.assertIn("check=True", t4)
 
     def build_argv(self) -> list:
         """The argv the container build runs, with the process recorded."""
@@ -593,7 +529,7 @@ class ImageTest(unittest.TestCase):
         _module, sdk = _load_app(with_sdk=True)
         # 24: the WGMMA probe is one Function, because one binary carries both
         # its row sets and `--rows` selects between them.
-        self.assertEqual(len(sdk.function_calls), 29)
+        self.assertEqual(len(sdk.function_calls), 22)
         for keywords in sdk.function_calls:
             volumes = keywords.get("volumes") or {}
             self.assertIn(self.app.CACHE_ROOT, volumes, keywords["name"])
@@ -602,7 +538,7 @@ class ImageTest(unittest.TestCase):
         # One folder per leg, because a leg is one architecture at one
         # precision, and a shared folder would serve one leg's objects to the
         # other.
-        for leg in (self.app.T4, self.app.H100, self.app.H100_FP8):
+        for leg in self.app.LEG_ORDER:
             env = self.app.image_env(leg)
             self.assertEqual(env["NANOCHAT_BAZEL_CACHE"],
                              f"{self.app.CACHE_ROOT}/{leg.name}")
@@ -672,14 +608,10 @@ class ImageTest(unittest.TestCase):
             self.assertNotIn(forbidden, text)
 
     def test_no_chain_leg_builds_an_fp8_training_path(self) -> None:
-        # Decision P3 of docs/post-training.md section 4. The fp8 image exists
-        # for one GPU job, which times a benchmark and trains nothing, so the
-        # rule is about LEG_ORDER and not about the file.
+        # The fp8 training path is not a leg of the chain.
         for leg in self.app.LEG_ORDER:
             self.assertNotEqual(leg.precision, "fp8", leg.name)
-        self.assertEqual(self.app.H100_FP8.precision, "fp8")
-        self.assertNotIn(self.app.H100_FP8, self.app.LEG_ORDER)
-        for name in ("pipeline", "pipeline_h100", "train", "train_h100"):
+        for name in ("pipeline", "train"):
             self.assertIn(name, dir(self.app))
 
     def test_the_old_globals_are_gone(self) -> None:
@@ -698,28 +630,21 @@ class CheckGpusTest(unittest.TestCase):
         cls.app = _load_app()
 
     def setUp(self) -> None:
-        self.app._device_capability = lambda: "7.5"
+        self.app._device_capability = lambda: "9.0"
         self.app._device_count = lambda: 1
 
     def job(self, replicas: int) -> str:
         return json.dumps({"mesh": {"count": replicas}})
 
     def test_one_replica_on_one_gpu_passes(self) -> None:
-        self.app._check_gpus(self.app.T4, self.job(1))
+        self.app._check_gpus(self.app.H100, self.job(1))
 
     def test_the_h100_leg_checks_sm_90(self) -> None:
         self.app._device_capability = lambda: "9.0"
         self.app._check_gpus(self.app.H100, self.job(1))
 
-    def test_a_t4_container_rejects_an_h100_gpu(self) -> None:
-        # A mismatched deployment stops before the chain starts (section 7).
-        self.app._device_capability = lambda: "9.0"
-        with self.assertRaises(RuntimeError) as caught:
-            self.app._check_gpus(self.app.T4, self.job(1))
-        self.assertIn("the t4 image is built for sm_75", str(caught.exception))
-        self.assertIn("deploy an image", str(caught.exception))
-
-    def test_an_h100_container_rejects_a_t4_gpu(self) -> None:
+    def test_a_container_rejects_another_architecture(self) -> None:
+        self.app._device_capability = lambda: "7.5"
         with self.assertRaises(RuntimeError) as caught:
             self.app._check_gpus(self.app.H100, self.job(1))
         self.assertIn("the h100 image is built for sm_90",
@@ -728,20 +653,20 @@ class CheckGpusTest(unittest.TestCase):
     def test_a_count_that_disagrees_with_the_leg_stops(self) -> None:
         self.app._device_count = lambda: 4
         with self.assertRaises(RuntimeError) as caught:
-            self.app._check_gpus(self.app.T4, self.job(4))
+            self.app._check_gpus(self.app.H100, self.job(4))
         self.assertIn("deploy the leg with its own count",
                       str(caught.exception))
 
     def test_a_job_that_disagrees_with_the_count_stops(self) -> None:
         with self.assertRaises(RuntimeError) as caught:
-            self.app._check_gpus(self.app.T4, self.job(4))
+            self.app._check_gpus(self.app.H100, self.job(4))
         self.assertIn("world_size 1", str(caught.exception))
 
     def test_a_job_without_a_mesh_is_the_leg_count(self) -> None:
         # A pipeline job declares no mesh: the chain runs one replica of each
         # stage (docs/post-training.md B11), so the leg's count governs.
-        self.app._check_gpus(self.app.T4, json.dumps({"run_id": "demo",
-                                                       "profile": "demo"}))
+        self.app._check_gpus(self.app.H100, json.dumps({"run_id": "demo",
+                                                        "profile": "demo"}))
 
     def test_a_wrong_architecture_stops_a_pipeline_job(self) -> None:
         self.app._device_capability = lambda: "8.0"
@@ -794,12 +719,12 @@ class PublishTest(unittest.TestCase):
     def test_it_writes_the_stage_beside_the_checkpoint(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             result = self.app._publish(self.job(), Path(tmp), self.meta(),
-                                       self.app.T4)
+                                       self.app.H100)
         kind, folder, kwargs = self.calls[0]
         self.assertEqual((kind, folder), ("write_stage", tmp))
         self.assertEqual(kwargs["tokenizer"], "/runs/tok.nctoken")
         self.assertEqual(kwargs["git_revision"], "abc123")
-        self.assertEqual(kwargs["cuda_arch"], "sm_75")
+        self.assertEqual(kwargs["cuda_arch"], "sm_90")
         self.assertEqual(kwargs["step"], 500)
         self.assertEqual(result["stage"], "base")
 
@@ -846,7 +771,7 @@ class _RemoteFixture(unittest.TestCase):
         for name, value in (("REMOTE_ROOT", self.root),
                             ("package_source", lambda: "repository"),
                             ("_ensure_build", lambda: "/cache/test"),
-                            ("_device_capability", lambda: "7.5"),
+                            ("_device_capability", lambda: "9.0"),
                             ("_device_count", lambda: 1)):
             patcher = mock.patch.object(self.app, name, value)
             patcher.start()
@@ -896,22 +821,6 @@ class TrainTest(_RemoteFixture):
         self.assertEqual(answer["summary"], {"steps": 1})
         self.assertEqual(answer["source"], "repository")
 
-    def test_the_h100_twin_runs_the_same_entry(self) -> None:
-        # The twins differ in the leg they pass and in nothing else.
-        self.app._device_capability = lambda: "9.0"
-        answer = self.run_train("train_h100")
-        self.assertEqual(answer["leg"], "h100")
-        argv = self.commands[0]
-        self.assertEqual(argv[:7], ["tools/nanochat", "client", "--profile",
-                                    "train", "--", sys.executable,
-                                    "notebooks/mesh_worker.py"])
-
-    def test_the_two_legs_pass_one_argv(self) -> None:
-        self.run_train("train")
-        self.app._device_capability = lambda: "9.0"
-        self.run_train("train_h100")
-        self.assertEqual(self.commands[0], self.commands[1])
-
     def test_the_run_directory_is_kept_and_committed(self) -> None:
         self.run_train("train")
         run_dir = Path(self.root) / "run-1"
@@ -939,7 +848,7 @@ class TrainTest(_RemoteFixture):
 
         self.app._device_capability = lambda: "9.0"
         with mock.patch.object(self.app, "_publish", publish):
-            answer = json.loads(self.app.train_h100(
+            answer = json.loads(self.app.train(
                 json.dumps({"run_id": "demo"}), "run-1",
                 json.dumps({"stage": "chatrl", "repo_id": "o/m"})))
         self.assertIs(seen[0], self.app.H100)
@@ -963,13 +872,13 @@ class PipelineTest(_RemoteFixture):
         patcher.start()
         self.addCleanup(patcher.stop)
         self.report = {"version": 2, "stages": [],
-                       "host": {"arch": "sm_75", "backend": "cuda",
-                                "precision": "fp32"}}
+                       "host": {"arch": "sm_90", "backend": "cuda",
+                                "precision": "bf16"}}
 
     def measure(self, leg, job, run=None):
         self.roofline_calls.append(leg)
         return {"device": leg.device, "precision": leg.precision,
-                "predicted_step_ms": 0.764 if leg is self.app.H100 else 3.6,
+                "predicted_step_ms": 0.764,
                 "limit": "launch", "band": [1.0, 200.0]}
 
     def launch(self, argv, **kwargs):
@@ -1019,15 +928,6 @@ class PipelineTest(_RemoteFixture):
                          str(Path(self.root) / "run-1" / "job.json"))
         self.assertEqual(len(argv), 9)
 
-    def test_the_h100_twin_runs_the_same_entry(self) -> None:
-        self.app._device_capability = lambda: "9.0"
-        answer = self.run_once(name="pipeline_h100")
-        self.assertEqual(answer["leg"], "h100")
-        self.assertEqual(self.commands[0][:9],
-                         ["tools/nanochat", "client", "--profile", "train",
-                          "--", sys.executable, "-m", "nanochat_cpp.pipeline",
-                          str(Path(self.root) / "run-1" / "job.json")])
-
     def test_the_functions_are_declared(self) -> None:
         names = [keywords["name"] for keywords in self.sdk.function_calls]
         self.assertEqual(sorted(names), [
@@ -1040,26 +940,19 @@ class PipelineTest(_RemoteFixture):
                                          "bench_qk_prep_h100",
                                          "bench_rms_norm_h100",
                                          "bench_wgmma_h100",
-                                         "check_attention_h100",
-                                         "check_attention_hopper_h100",
+                                         "check_attention_tile_h100",
                                          "check_gemm_h100",
                                          "corpus",
                                          "doctor",
                                          "measure_stage_h100",
-                                         "measure_stage_t4",
                                          "pipeline",
-                                         "pipeline_h100",
                                          "profile_gemm_h100",
                                          "profile_h100",
                                          "profile_stage_h100",
-                                         "profile_stage_t4",
                                          "sanitize_decode_h100",
                                          "step_split",
                                          "train",
-                                         "train_h100",
-                                         "warm_h100",
-                                         "warm_h100_fp8",
-                                         "warm_t4"])
+                                         "warm_h100"])
 
     def test_the_chain_runs_from_the_one_source_environment(self) -> None:
         self.run_once()
@@ -1090,67 +983,47 @@ class PipelineTest(_RemoteFixture):
                                                                   job_json))):
             self.run_once()
         leg, job_json = seen[0]
-        self.assertIs(leg, self.app.T4)
+        self.assertIs(leg, self.app.H100)
         self.assertEqual(json.loads(job_json)["out_root"],
                          f"{self.root}/run-1")
-
-    def test_the_h100_function_checks_the_h100_leg(self) -> None:
-        seen = []
-        with mock.patch.object(self.app, "_check_gpus",
-                               lambda leg, job_json: seen.append(leg)):
-            self.run_once(name="pipeline_h100")
-        self.assertIs(seen[0], self.app.H100)
 
     def test_one_chain_at_a_time_on_one_gpu(self) -> None:
         # Another chain at the same time would fight for the Volume and the
         # GPU, so the function keeps the `train` limit (section 6.3).
-        for name, leg in (("pipeline", "T4"), ("pipeline_h100", "H100"),
-                          ("train", "T4"), ("train_h100", "H100")):
+        for name in ("pipeline", "train"):
             keywords = self.call(name)
             self.assertEqual(keywords["max_containers"], 1, name)
-            self.assertEqual(keywords["gpu"], getattr(self.app, leg).gpu, name)
+            self.assertEqual(keywords["gpu"], self.app.H100.gpu, name)
             self.assertEqual(keywords["timeout"], self.app.TIMEOUT_SECONDS)
             self.assertIsInstance(keywords["secrets"], list)
 
-    def test_both_legs_get_the_same_cpu(self) -> None:
-        # Modal sizes the CPU by memory when `cpu=` is absent, and gate G2
-        # compares step times across the legs under the same host budget.
+    def test_the_chain_functions_share_the_cpu_budget(self) -> None:
+        # Modal sizes the CPU by memory when `cpu=` is absent, so both chain
+        # functions state it.
         values = {name: self.call(name)["cpu"]
-                  for name in ("train", "train_h100", "pipeline",
-                               "pipeline_h100")}
+                  for name in ("train", "pipeline")}
         self.assertEqual(set(values.values()), {self.app.CPU_CORES})
 
-    def test_one_image_per_leg_on_the_four_functions(self) -> None:
+    def test_the_chain_functions_run_the_leg_image(self) -> None:
         self.assertIs(self.call("train")["image"],
-                      self.app.image_for(self.app.T4))
-        self.assertIs(self.call("pipeline")["image"],
-                      self.app.image_for(self.app.T4))
-        self.assertIs(self.call("train_h100")["image"],
                       self.app.image_for(self.app.H100))
-        self.assertIs(self.call("pipeline_h100")["image"],
+        self.assertIs(self.call("pipeline")["image"],
                       self.app.image_for(self.app.H100))
 
     def test_the_report_of_the_chain_comes_back(self) -> None:
         answer = self.run_once()
-        self.assertEqual(answer["report"]["host"]["arch"], "sm_75")
+        self.assertEqual(answer["report"]["host"]["arch"], "sm_90")
         self.assertEqual(answer["run_dir"],
                          str(Path(self.root) / "run-1" / "demo"))
         self.assertEqual(answer["source"], "repository")
         self.assertEqual(answer["publish"], {})
-        self.assertEqual(answer["leg"], "t4")
+        self.assertEqual(answer["leg"], "h100")
 
     def test_the_roofline_prediction_comes_back_with_the_report(self) -> None:
         # G3 reads the prediction the container recorded (section 8).
         answer = self.run_once()
-        self.assertEqual(answer["roofline"]["predicted_step_ms"], 3.6)
-        self.assertEqual(answer["roofline"]["device"], "t4")
-        self.assertIs(self.roofline_calls[0], self.app.T4)
-
-    def test_the_h100_leg_records_the_h100_prediction(self) -> None:
-        self.app._device_capability = lambda: "9.0"
-        answer = self.run_once(name="pipeline_h100")
         self.assertEqual(answer["roofline"]["predicted_step_ms"], 0.764)
-        self.assertEqual(answer["roofline"]["limit"], "launch")
+        self.assertEqual(answer["roofline"]["device"], "h100")
         self.assertIs(self.roofline_calls[0], self.app.H100)
 
     def test_an_undelivered_chain_fails_the_call(self) -> None:
@@ -1184,7 +1057,7 @@ class PipelineTest(_RemoteFixture):
         chain = Path(self.root) / "run-1" / "demo"
         self.assertEqual(folder, str(chain / "rl"))
         self.assertEqual(publish_json, meta)
-        self.assertIs(leg, self.app.T4)
+        self.assertIs(leg, self.app.H100)
         self.assertEqual(
             job["data"]["tokenizer_path"],
             str(Path(self.root) / "run-1" / "demo" / "corpus"
@@ -1198,7 +1071,7 @@ class PipelineTest(_RemoteFixture):
         with contextlib.redirect_stderr(stderr):
             answer = self.run_once(stage_json=json.dumps({"stage": "base"}))
         self.assertIn("takes no stage_json", stderr.getvalue())
-        self.assertEqual(answer["report"]["host"]["arch"], "sm_75")
+        self.assertEqual(answer["report"]["host"]["arch"], "sm_90")
 
     def test_the_report_names_the_tokenizer_of_the_corpus(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1285,12 +1158,6 @@ class RooflineTest(unittest.TestCase):
             ["tools/nanochat", "roofline", "--device", "h100",
              "--precision", "bf16", "--batch", "16", "--grad-accum", "1",
              "--devices", "1", "--layers", "8", "--json"])
-
-    def test_the_t4_command_names_its_own_device_and_precision(self) -> None:
-        self.assertEqual(
-            self.argv(self.app.T4)[:7],
-            ["tools/nanochat", "roofline", "--device", "t4",
-             "--precision", "fp32", "--batch"])
 
     def test_the_prediction_and_the_limit_are_read(self) -> None:
         document = {"schema": "nanochat.roofline.v3",
@@ -1477,37 +1344,6 @@ class GateTest(unittest.TestCase):
 
     # -- G2: the H100 leg did not regress ----------------------------------
 
-    def test_g2_passes_when_the_two_legs_are_equal(self) -> None:
-        gate = self.app.gate_step_ratio(self.report(step_ms=40.0),
-                                        self.report(step_ms=40.0))
-        self.assertEqual((gate["gate"], gate["status"]), ("G2", "pass"))
-        self.assertEqual(gate["read"]["step_ms_ratio"], 1.0)
-
-    def test_g2_passes_at_the_limit(self) -> None:
-        gate = self.app.gate_step_ratio(self.report(step_ms=40.0),
-                                        self.report(step_ms=50.0))
-        self.assertEqual(gate["status"], "pass")
-
-    def test_g2_fails_past_the_limit(self) -> None:
-        gate = self.app.gate_step_ratio(self.report(step_ms=40.0),
-                                        self.report(step_ms=50.4))
-        self.assertEqual(gate["status"], "fail")
-        self.assertIn("above 1.25", gate["reason"])
-
-    def test_g2_fails_when_a_leg_recorded_no_step_time(self) -> None:
-        t4 = self.report()
-        t4["stages"] = [stage for stage in t4["stages"]
-                        if stage["name"] != "base"]
-        gate = self.app.gate_step_ratio(t4, self.report())
-        self.assertEqual(gate["status"], "fail")
-        self.assertIn("no positive base step_ms", gate["reason"])
-
-    def test_g2_names_the_shared_cpu(self) -> None:
-        gate = self.app.gate_step_ratio(self.report(), self.report())
-        self.assertEqual(gate["read"]["cpu"], self.app.CPU_CORES)
-
-    # -- G3: the run matches the model -------------------------------------
-
     def test_g3_passes_inside_the_band(self) -> None:
         gate = self.app.gate_roofline(self.report(step_ms=40.0),
                                       self.roofline(predicted=0.764))
@@ -1543,28 +1379,14 @@ class GateTest(unittest.TestCase):
 
     # -- The three gates together ------------------------------------------
 
-    def test_the_three_gates_are_reported_in_order(self) -> None:
-        gates = self.app.gates_of(self.report(step_ms=10.0),
-                                  self.report(precision="fp32", arch="sm_75",
-                                              checkpoint="fp32",
-                                              step_ms=40.0),
-                                  self.roofline())
+    def test_the_two_gates_are_reported_in_order(self) -> None:
+        gates = self.app.gates_of(
+            self.report(precision="fp32", arch="sm_75", checkpoint="fp32",
+                        step_ms=40.0),
+            self.roofline())
         self.assertEqual([gate["gate"] for gate in gates],
-                         ["G1", "G2", "G3"])
-        self.assertEqual([gate["status"] for gate in gates],
-                         ["fail", "fail", "pass"])
-
-    def test_no_gate_reads_the_mfu_or_the_speed_ratio(self) -> None:
-        # P8: the two numbers are recorded and no claim rests on them.
-        quiet = self.report(mfu=0.0)
-        loud = self.report(mfu=99.0)
-        quiet_gates = self.app.gates_of(quiet, quiet, self.roofline())
-        loud_gates = self.app.gates_of(loud, loud, self.roofline())
-        self.assertEqual([gate["status"] for gate in quiet_gates],
-                         [gate["status"] for gate in loud_gates])
-        for gate in loud_gates:
-            self.assertNotIn("mfu", gate["read"])
-            self.assertNotIn("speed_ratio", gate["read"])
+                         ["G1", "G3"])
+        self.assertEqual([gate["status"] for gate in gates], ["fail", "pass"])
 
     def test_the_base_facts_name_the_step_split(self) -> None:
         # Row 4 of the plan: the step is attributable, so the two-leg document
@@ -1576,21 +1398,6 @@ class GateTest(unittest.TestCase):
         self.assertAlmostEqual(facts["other_ms"], 0.4)
         self.assertEqual(facts["window_steps"], 190.0)
         self.assertIsNone(self.app.base_facts({"stages": []})["compute_ms"])
-
-    def test_the_comparison_records_what_no_gate_reads(self) -> None:
-        legs = {"t4": self.app.leg_summary(self.app.T4, {
-                    "report": self.report(precision="fp32", arch="sm_75",
-                                          checkpoint="fp32", step_ms=40.0,
-                                          mfu=0.001)}),
-                "h100": self.app.leg_summary(self.app.H100, {
-                    "report": self.report(step_ms=20.0, mfu=0.004)})}
-        numbers = self.app.comparison(legs)
-        self.assertEqual(numbers["base_step_ms"], {"t4": 40.0, "h100": 20.0})
-        self.assertEqual(numbers["step_ms_ratio"], 0.5)
-        self.assertEqual(numbers["speed_ratio"], 2.0)
-        self.assertEqual(numbers["mfu"], {"t4": 0.001, "h100": 0.004})
-        self.assertEqual(numbers["cpu"], self.app.CPU_CORES)
-
 
 class DocumentTest(unittest.TestCase):
     """The one document the entry point prints, and the exit code it sets."""
@@ -1617,37 +1424,23 @@ class DocumentTest(unittest.TestCase):
                                   precision="fp32", arch="sm_75"),
                 "h100": self.answer(**kwargs)}
 
-    def test_the_document_has_the_three_keys(self) -> None:
+    def test_the_document_has_the_two_keys(self) -> None:
         document = self.app.demo_document(self.answers())
-        self.assertEqual(sorted(document), ["comparison", "gates", "legs"])
-        self.assertEqual(sorted(document["legs"]), ["h100", "t4"])
-        self.assertEqual([gate["gate"] for gate in document["gates"]],
-                         ["G1", "G2", "G3"])
-        self.assertEqual(self.app.gate_failures(document), [])
-
-    def test_a_single_leg_run_answers_the_gates_it_can(self) -> None:
-        # A throughput run on one GPU asks for one container and has no G2 to
-        # answer, because the gate compares the two legs (section 8).
-        document = self.app.demo_document({"h100": self.answer()},
-                                          legs=(self.app.H100,))
+        self.assertEqual(sorted(document), ["gates", "legs"])
         self.assertEqual(sorted(document["legs"]), ["h100"])
         self.assertEqual([gate["gate"] for gate in document["gates"]],
                          ["G1", "G3"])
         self.assertEqual(self.app.gate_failures(document), [])
-        self.assertIsNone(document["comparison"]["step_ms_ratio"])
 
     def test_a_single_leg_request_still_fails_g1_when_bf16_did_not_run(self) -> None:
         document = self.app.demo_document(
             {"h100": self.answer(precision="fp32")}, legs=(self.app.H100,))
         self.assertEqual(self.app.gate_failures(document), ["G1"])
 
-    def test_the_leg_selection_names_the_three_answers(self) -> None:
-        self.assertEqual(self.app.selected_legs("both"),
-                         (self.app.T4, self.app.H100))
-        self.assertEqual(self.app.selected_legs(""),
-                         (self.app.T4, self.app.H100))
+    def test_the_leg_selection_names_the_answers(self) -> None:
+        self.assertEqual(self.app.selected_legs("both"), (self.app.H100,))
+        self.assertEqual(self.app.selected_legs(""), (self.app.H100,))
         self.assertEqual(self.app.selected_legs("h100"), (self.app.H100,))
-        self.assertEqual(self.app.selected_legs("T4"), (self.app.T4,))
         with self.assertRaises(ValueError) as caught:
             self.app.selected_legs("a100")
         self.assertIn("both", str(caught.exception))
@@ -1674,34 +1467,21 @@ class DocumentTest(unittest.TestCase):
         self.assertEqual(summary["rl"]["precision"], "bf16")
         self.assertEqual(summary["run_dir"], "/runs/x-h100/demo")
 
-    def test_a_failed_leg_keeps_the_other_summary(self) -> None:
-        answers = self.answers()
-        answers["h100"] = {"leg": "h100", "error": "the chain exited 2"}
-        document = self.app.demo_document(answers)
-        self.assertEqual(document["legs"]["h100"]["error"],
-                         "the chain exited 2")
-        self.assertEqual(document["legs"]["t4"]["base"]["step_ms"], 40.0)
-        self.assertEqual(self.app.gate_failures(document), ["G1", "G2", "G3"])
-
     def test_one_doctored_report_fails_one_gate(self) -> None:
         document = self.app.demo_document(self.answers(precision="fp32"))
         failed = [gate["gate"] for gate in document["gates"]
                   if gate["status"] == "fail"]
         self.assertEqual(failed, ["G1"])
 
-    def test_the_t4_leg_runs_first_and_a_failure_keeps_the_other_run(self) -> None:
+    def test_a_failed_leg_answers_with_its_error(self) -> None:
         seen = []
 
         def runner(leg, job_json, run_id):
             seen.append((leg.name, run_id))
-            if leg is self.app.H100:
-                raise RuntimeError("the H100 container failed")
-            return self.answer(step_ms=40.0, predicted=3.6,
-                               precision="fp32", arch="sm_75")
+            raise RuntimeError("the H100 container failed")
 
         answers = self.app.run_legs("{}", "run-1", runner=runner)
-        self.assertEqual(seen, [("t4", "run-1-t4"), ("h100", "run-1-h100")])
-        self.assertIn("report", answers["t4"])
+        self.assertEqual(seen, [("h100", "run-1-h100")])
         self.assertIn("the H100 container failed", answers["h100"]["error"])
 
     def test_the_entry_point_exits_non_zero_when_a_gate_fails(self) -> None:
@@ -1709,18 +1489,13 @@ class DocumentTest(unittest.TestCase):
         stderr = io.StringIO()
         with mock.patch.object(self.app, "run_legs",
                                lambda job_json, run_id, legs=None:
-                               self.answers(step_ms=80.0,
-                                            predicted=0.764)):
-            with mock.patch.object(self.app, "demo_job",
-                                   lambda run_id="demo": {"run_id": "demo"}):
-                with contextlib.redirect_stdout(stdout), \
-                        contextlib.redirect_stderr(stderr):
-                    with self.assertRaises(SystemExit) as caught:
-                        self.app.pipeline_demo()
-        self.assertNotEqual(caught.exception.code, 0)
-        document = json.loads(stdout.getvalue())
-        self.assertEqual(sorted(document), ["comparison", "gates", "legs"])
-        self.assertIn("G2", stderr.getvalue())
+                               self.answers(predicted=0.001)), \
+                contextlib.redirect_stdout(stdout), \
+                contextlib.redirect_stderr(stderr):
+            with self.assertRaises(SystemExit) as caught:
+                self.app.pipeline_demo(job="", run_id="run-1")
+        self.assertIn("G3", stderr.getvalue())
+        self.assertEqual(caught.exception.code, 1)
 
     def test_the_entry_point_passes_when_every_gate_passes(self) -> None:
         stdout = io.StringIO()
@@ -1756,19 +1531,17 @@ class WeightsTest(unittest.TestCase):
         # and `train` adds the stage cache.
         mounted = {call["name"]: call["volumes"]
                    for call in self.sdk.function_calls if "volumes" in call}
-        # 24, the count of Functions: the two WGMMA row sets share one job.
-        self.assertEqual(len(mounted), 29)
+        # 22, the count of Functions: the two WGMMA row sets share one job.
+        self.assertEqual(len(mounted), 22)
         for name, volumes in mounted.items():
             self.assertIn(self.app.CACHE_ROOT, volumes, name)
         with_runs = sorted(name for name, volumes in mounted.items()
                            if self.app.REMOTE_ROOT in volumes)
         self.assertEqual(with_runs, ["corpus", "measure_stage_h100",
-                                     "measure_stage_t4", "pipeline",
-                                     "pipeline_h100", "profile_h100",
-                                     "profile_stage_h100",
-                                     "profile_stage_t4", "step_split",
-                                     "train", "train_h100"])
-        for name in ("train", "train_h100"):
+                                     "pipeline", "profile_h100",
+                                     "profile_stage_h100", "step_split",
+                                     "train"])
+        for name in ("train",):
             self.assertIn(self.app.WEIGHTS_ROOT, mounted[name], name)
             self.assertIs(mounted[name][self.app.WEIGHTS_ROOT],
                           self.app.weights)
@@ -1779,10 +1552,8 @@ class WeightsTest(unittest.TestCase):
         # outlives one run, and no stage cache holds it (section 9 row 3). The
         # profile writes its trace beside the run it traced, so it takes the
         # run root as well and never the stage cache.
-        for name in ("corpus", "measure_stage_h100", "measure_stage_t4",
-                     "pipeline", "pipeline_h100", "profile_h100",
-                     "profile_stage_h100", "profile_stage_t4",
-                     "step_split"):
+        for name in ("corpus", "measure_stage_h100", "pipeline",
+                     "profile_h100", "profile_stage_h100", "step_split"):
             self.assertEqual(sorted(mounted[name]),
                              sorted([self.app.CACHE_ROOT, "/runs"]))
             self.assertIs(mounted[name]["/runs"], self.app.runs)

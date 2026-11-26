@@ -386,12 +386,11 @@ gaps, the imperfect overlap, and the achieved GEMM rate. [the numbers a
 benchmark reports](#the-numbers-a-benchmark-reports) splits the bound by phase
 and by row, which is where that measurement belongs.
 
-### The bound at the two chain shapes
+### The bound at the chain shapes
 
-The chain of [post-training.md](post-training.md) runs two
-shapes, `demo` (2 layers, hidden 64) and `standard` (8 layers, hidden 512), on
-two GPUs, a T4 at fp32 and an H100 at bf16. `tools/nanochat roofline` prints
-the bound of each of the four pairs. The command for one row:
+The chain of [post-training.md](post-training.md) runs two shapes, `demo` (2
+layers, hidden 64) and `standard` (8 layers, hidden 512), on one H100 at bf16.
+`tools/nanochat roofline` prints the bound of each pair. The command for one row:
 
 ```
 tools/nanochat roofline --device h100 --precision bf16 \
@@ -401,44 +400,30 @@ tools/nanochat roofline --device h100 --precision bf16 \
 
 | Shape | GPU | Precision | Step bound | Binding row |
 |---|---|---|---:|---|
-| `demo` 2/64 | T4 | fp32 | 0.366 ms | `launch` |
 | `demo` 2/64 | H100 | bf16 | 0.173 ms | `launch` |
-| `standard` 8/512 | T4 | fp32 | 3.600 ms | `compute` |
 | `standard` 8/512 | H100 | bf16 | 0.764 ms | `launch` |
 
-Three results follow.
+Two results follow.
 
 1. **The chain is bound by launches and by the host program, not by
    arithmetic.** A step at either shape moved 64 tokens: one row of sequence 64,
    because the recorded job's `batch` field is 1. The host program around those
-   tokens costs tens of milliseconds. The recorded T4 run of the chain is about
-   42 ms per step at the `demo` shape. The largest device bound in the table is
-   3.6 ms, so most of the step time is not device time at all.
-   Every family of the two `demo` rows reads `limit: launch` except the optimizer
-   row of the T4 one, which reads `memory`; the H100 `standard` row answers the
-   same way, launches everywhere but its optimizer row.
-2. **The one compute-bound row is the T4 at fp32, at the standard shape.** The
-   two fp32 GEMM rows carry 0.69 ms and 1.39 ms of the 3.6 ms. A Turing GPU
-   at fp32 has no rate to spare for 512 hidden units. The rest of the step is
-   memory-bound work: the optimizer row and the norm-and-pointwise row. That
-   still leaves the step an order of magnitude below the host program. The
-   chain therefore records a step time and gates the two legs against each
-   other, instead of claiming a throughput (the two gates of
-   post-training.md [The scale-up of that chain](post-training.md#the-scale-up-of-that-chain), [orchestration and the sandbox](post-training.md#orchestration-and-the-sandbox)).
-3. **The bf16 precision does not move the step time.** The H100 `standard` bound
-   of 0.764 ms sits inside a step of tens of milliseconds, so a bf16 leg and an
-   fp32 leg of the same job cost the same host time. That is why the second leg
-   buys a second precision and a second architecture for the proof and not for a
-   speedup.
+   tokens costs tens of milliseconds. The largest device bound in the table is
+   0.764 ms, so most of the step time is not device time at all. Every family of
+   both rows reads `limit: launch` except the optimizer row, which reads
+   `memory`.
+2. **A step time is recorded, and the chain does not claim a throughput.** The
+   step is an order of magnitude below the host program, so the record is a step
+   time and a roofline ratio, not a rate (the two gates of post-training.md
+   [The scale-up of that chain](post-training.md#the-scale-up-of-that-chain),
+   [orchestration and the sandbox](post-training.md#orchestration-and-the-sandbox)).
 
-The optimizer row of the `standard` reports reads `limit: memory`: 386 MB of
-optimizer state, at 1.21 ms on a T4 at fp32 and 0.118 ms on an H100 at bf16.
-The traffic is 318 GB/s and 3.26 TB/s against the 320 GB/s and 3.35 TB/s peaks
-of [the device limit table](#the-device-limit-table). It is the memory-bound
-family [the roofline](#the-roofline) predicts, and its 1.21 ms is the second
-largest term of the T4 step, after the backward GEMM. Both figures are for one
-device, because the optimizer row is replicated ([the numbers a benchmark
-reports](#the-numbers-a-benchmark-reports)).
+The optimizer row of the `standard` report reads `limit: memory`: 386 MB of
+optimizer state, at 0.118 ms on an H100 at bf16. The traffic is 3.26 TB/s
+against the 3.35 TB/s peak of [the device limit table](#the-device-limit-table).
+It is the memory-bound family [the roofline](#the-roofline) predicts, and the
+figure is for one device, because the optimizer row is replicated ([the numbers
+a benchmark reports](#the-numbers-a-benchmark-reports)).
 
 ### The reference throughput shape
 
@@ -621,8 +606,8 @@ it found, because two reports from different versions describe different work.
 
 The chain of post-training.md does not pass
 `--muon-ns-steps`, so the run gate compares its prediction with the model
-arithmetic only, as [the bound at the two chain
-shapes](#the-bound-at-the-two-chain-shapes) records.
+arithmetic only, as [the bound at the chain
+shapes](#the-bound-at-the-chain-shapes) records.
 
 ## The work-ratio check
 

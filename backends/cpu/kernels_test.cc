@@ -1183,7 +1183,7 @@ void TestPointwiseTranscendentalBackward() {
   }
 }
 
-// --- The two reduction primitives (D-001) -----------------------------------
+// --- The two reduction primitives ----------------------------------------
 
 void TestRowReduce() {
   Rng rng;
@@ -1334,7 +1334,7 @@ void TestSpanReduce() {
 // The third `RowReduce` call site (section 7.2: one reduction must serve three
 // call sites): the `Classifier` composition reduces the first `vocab_size`
 // columns of a `padded_vocab_size`-wide row to a max-stable log-sum-exp. This
-// is the offset case of record D-006, and it has its own evidence here before
+// is the offset case, and it has its own evidence here before
 // `src/` depends on it.
 void TestRowReduceClassifierOffset() {
   const int rows = 3;
@@ -1395,8 +1395,8 @@ void TestRowReduceClassifierOffset() {
   // One call cannot span the padded rows: the descriptor advances a segment by
   // `count * stride`, so a segment's pitch cannot differ from its extent, and
   // the second segment starts at `vocab` instead of at `padded`. The check
-  // records the limit as a fact rather than as prose, which is what D-006 asks
-  // this experiment to produce.
+  // records the limit as a fact rather than as prose, which is what the
+  // question asks this experiment to produce.
   std::vector<float> wrong(rows);
   kernels::RowReduce(all, logits.data(), wrong.data());
   bool any_differs = false;
@@ -1408,7 +1408,7 @@ void TestRowReduceClassifierOffset() {
 }
 
 // ---------------------------------------------------------------------------
-// The composition experiment (record D-006)
+// The composition experiment
 // ---------------------------------------------------------------------------
 //
 // `RmsNorm` forward and backward written over `RowReduce` and `Pointwise`

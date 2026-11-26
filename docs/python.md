@@ -89,7 +89,7 @@ os.environ["NANOCHAT_SANDBOX_BACKEND"] = "none"
 import nanochat_cpp as nc
 ```
 
-`tools/kaggle/bootstrap.sh` writes the same keys to `~/.nanochat.env` for a
+`tools/kaggle/` writes the same keys to `~/.nanochat.env` for a
 session that builds from source. Source the file in the terminal, or read it
 in the notebook.
 

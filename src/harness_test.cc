@@ -112,8 +112,6 @@ void TestMfu() {
   // own rate needs its own `devices[]` entry.
   ExpectNear(nanochat::PeakFlopsForDevice("NVIDIA H100 NVL"), 989e12, 1.0,
              "PeakFlops H100 NVL reads the h100 declaration");
-  ExpectNear(nanochat::PeakFlopsForDevice("NVIDIA T4"), 8.1e12, 1.0,
-             "PeakFlops T4 reads the t4 declaration");
   // A GPU with no declaration has no rate: the tree declares none of these,
   // and a second table of plausible numbers is what the declaration replaced.
   ExpectNear(nanochat::PeakFlopsForDevice("NVIDIA B200"), 0.0, 1e-9,

@@ -249,7 +249,7 @@ committed as an empty placeholder. Every kind in this block list has a shared
 implementation in the composition tier (`src/ops.cc`): `rms_norm`, attention,
 `rope`, the relu-squared MLP, and the ResFormer residual blend. A model package
 creates `block_kinds/` only for a kind with no shared implementation
-(`docs/block_kinds.md` §4; `docs/decisions.md` D-009).
+(`docs/block_kinds.md`).
 
 The rule is: per model by default, shared only as a contract change. Sharing a
 kind across models means one owner's edit reaches another model, and

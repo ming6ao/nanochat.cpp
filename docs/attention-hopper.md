@@ -1226,7 +1226,7 @@ tile](#give-the-backward-the-same-tile) back.
 
 | Step | Change | Gate |
 |---|---|---|
-| B3 | The row-dot pass in its own device source, `attention_row_dot.cu` with one launcher and one scratch accessor. **Landed with the pass of [give the backward the same tile](#give-the-backward-the-same-tile)**: the pass was written in its own source, so no second copy was ever made | Every existing gate stays green, which `attention_check` confirms on the GPU |
+| B3 | The row-dot pass in its own device source, `attention_row_dot.cu` with one launcher and one scratch accessor. **Landed with the pass of [give the backward the same tile](#give-the-backward-the-same-tile)**: the pass was written in its own source, so no second copy was ever made | Every existing gate stays green, which `attention_check --tile hopper` confirms on the GPU |
 | B4 | The prototype in `dev/kernels/`: the seven products of [the products, and the symmetry that makes them readable](#the-products-and-the-symmetry-that-makes-them-readable) as probe rows, over a staged key tile and a staged transposed value tile | The product-only geometry reads 500 TFLOP/s or more, which is what [the phase record](#the-phase-record) asked of the H1 prototype |
 | B5 | `attention_hopper_backward.cu` with the query-gradient kernel, its predicate and stand-in, the device test, and the benchmark rows | The family test passes at 3e-2 on every case of the flash kernel [The dispatch](#the-dispatch); the query row is measured and reported |
 | B6 | The key and value kernel in the same source, on the transposed-score formulation | The family test passes; the combined backward row is measured and reported |

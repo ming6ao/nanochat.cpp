@@ -104,7 +104,7 @@ tier, so a device without fused code still runs the whole graph.
 
 ### Capability data
 
-Two `caps.json` files declare 3 device entries: `cpu`, `h100`, and `t4`. Each
+Two `caps.json` files declare 2 device entries: `cpu` and `h100`. Each
 entry has 24 fields: 17 device facts plus `utilities[6]`, `primitives[11]`,
 `pointwise_codes[9]`, `reduce_ops[4]`, `attention`, `stateful[2]`, and
 `features[]`.
@@ -300,8 +300,8 @@ the choice is a link decision.
 
 This item revises `kernels.h`, which states that the version lives in
 the preamble because one backend implements the header as one contract.
-Per-family versions are a different contract model. Write decision D-010 in
-`docs/decisions.md` before any header changes. The fallback mechanism has one
+Per-family versions are a different contract model. Take the decision before
+any header changes. The fallback mechanism has one
 precedent today, the weak symbol at `src/plan.cc`.
 
 Benefit: a new backend starts with one family, not with 30 symbols. The

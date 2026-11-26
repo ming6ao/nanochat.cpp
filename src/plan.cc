@@ -1,7 +1,7 @@
 // The device-and-graph plan: `include/nanochat/plan.h`.
 //
 // The plan is where a model and a device meet, and it is the *only* place they
-// meet (`docs/decisions.md` D-005). It is pure: it reads the `ModelSpec`, the
+// meet (`include/nanochat/plan.h`). It is pure: it reads the `ModelSpec`, the
 // graph kind, the device's capability answer and the backend's registration
 // table, and it touches nothing else. It allocates no device memory, launches
 // no kernel, warms no cache, and mutates no global state, so a bring-up check

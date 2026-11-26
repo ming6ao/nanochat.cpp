@@ -135,14 +135,14 @@ against the code rather than against an argument:
 
 ## The primitive tier
 
-**The two reductions (D-001, D-006).** `RowReduce` writes one scalar per segment
+**The two reductions.** `RowReduce` writes one scalar per segment
 of `count` elements `stride` apart, starting at `offset`; the combine op is
 `kSumSq`, `kSum`, `kMax`, or the max-stable `kLogSumExp`. `SpanReduce` reduces a
 ragged span list to one scalar, with an optional second list (the per-span dot),
 a `scale`, and an `accumulate` flag. Both are plain loops: no host round trip, no
 hidden allocation, and the span list is read where the caller put it.
 
-**The pointwise block (D-003).** `PointwiseForward`/`PointwiseBackward` take a
+**The pointwise block.** `PointwiseForward`/`PointwiseBackward` take a
 `PointwiseParams` block and cover all twelve codes. `kRowScale` is the row
 broadcast, and it follows `docs/pointwise_ops.md` section 3.1 exactly: `a` holds
 the `count / row_width` per-row scalars, `b` and `out` hold `count` values,
@@ -174,7 +174,7 @@ actually receives. The bound gates run in the fp32 build, which is the
 correctness gate (`docs/precision.md` section 8); a bf16 store has about three
 decimal digits of its own and cannot hold an absolute bound of `1e-6`.
 
-## The composition experiment (record D-006), as run here
+## The composition experiment, as run here
 
 `TestRmsNormComposition` writes `RmsNorm` forward and backward as compositions
 over `RowReduce` and `Pointwise` alone, at `B=2, T=8`, and compares them with the
@@ -199,7 +199,7 @@ Two findings are reported to the contract owner rather than patched here, becaus
    sum (x-dy)^2)/4`, two `kSumSq` calls over one added and one subtracted pair.
    It is accurate enough for the trace (the measured drift here is below `1e-7`
    relative, because both sums are accumulated in double), but a workaround is a
-   missing field wearing a disguise (D-006), and the field is
+   missing field wearing a disguise, and the field is
    `ReduceOp::kDot`/a second operand pointer.
 2. **No segment pitch distinct from the extent.** A segment advances by
    `count * stride`, so the `Classifier`'s shape — `vocab_size` elements of a

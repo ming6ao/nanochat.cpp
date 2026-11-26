@@ -377,10 +377,8 @@ class LegTest(unittest.TestCase):
 
     def test_the_pair_names_the_function(self) -> None:
         pairs = (
-            (target.LEG_T4, target.JOB_TRAIN, "train"),
-            (target.LEG_T4, target.JOB_PIPELINE, "pipeline"),
-            (target.LEG_H100, target.JOB_TRAIN, "train_h100"),
-            (target.LEG_H100, target.JOB_PIPELINE, "pipeline_h100"),
+            (target.LEG_H100, target.JOB_TRAIN, "train"),
+            (target.LEG_H100, target.JOB_PIPELINE, "pipeline"),
         )
         for leg, kind, name in pairs:
             with self.subTest(leg=leg, job_kind=kind):
@@ -395,8 +393,8 @@ class LegTest(unittest.TestCase):
             set(target.FUNCTIONS),
             {(leg, kind) for leg in target.LEGS for kind in target.JOB_KINDS})
 
-    def test_the_leg_defaults_to_t4(self) -> None:
-        self.assertEqual(target.ModalTarget().leg, target.LEG_T4)
+    def test_the_leg_defaults_to_h100(self) -> None:
+        self.assertEqual(target.ModalTarget().leg, target.LEG_H100)
         self.assertEqual(target.ModalTarget().function, target.FUNCTION)
 
     def test_an_unknown_leg_raises(self) -> None:
@@ -404,7 +402,6 @@ class LegTest(unittest.TestCase):
             target.ModalTarget(leg="a100")
         message = str(caught.exception)
         self.assertIn("unknown leg", message)
-        self.assertIn(target.LEG_T4, message)
         self.assertIn(target.LEG_H100, message)
 
     def test_an_explicit_function_wins(self) -> None:
@@ -419,7 +416,7 @@ class LegTest(unittest.TestCase):
         plan = host.prepare(config, Path("/stage"))
         with mock.patch.object(target, "client", lambda: sdk):
             host.submit(plan, host.uploads(config, Path("/stage")))
-        self.assertEqual(sdk.functions, [(target.APP_NAME, "pipeline_h100")])
+        self.assertEqual(sdk.functions, [(target.APP_NAME, "pipeline")])
         self.assertEqual(sdk.spawned, [(plan.job_json, "runs", "")])
 
     def test_the_path_map_is_the_same_on_both_legs(self) -> None:

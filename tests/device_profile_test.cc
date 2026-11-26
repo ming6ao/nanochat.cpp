@@ -109,9 +109,8 @@ std::string LocateCaps(const char* backend) {
 
 // The rate the reference recipe's Model FLOPs Utilization line divides: the
 // tensor-core bf16 rate on a device with bf16, and the CUDA-core fp32 rate
-// otherwise. The Turing T4 has tensor cores but no bf16, so it reports the fp32
-// rate. A declaration states this rate and the precision it is quoted at, so
-// the table below is a check on the declaration rather than a second copy of
+// otherwise. A declaration states this rate and the precision it is quoted at,
+// so the table below is a check on the declaration rather than a second copy of
 // it.
 struct ReferenceCandidate {
   double flops = 0.0;
@@ -150,8 +149,8 @@ void TestJoinKey() {
   ExpectTrue(nanochat::FindDeviceProfile("h100") ==
                  nanochat::FindDeviceProfile("H100"),
              "H100 and h100 agree");
-  ExpectTrue(nanochat::FindDeviceProfile("NVIDIA T4") ==
-                 nanochat::FindDeviceProfile("t4"),
+  ExpectTrue(nanochat::FindDeviceProfile("NVIDIA H100") ==
+                 nanochat::FindDeviceProfile("h100"),
              "a vendor spelling with spaces resolves");
   ExpectTrue(nanochat::FindDeviceProfile("no such device") == nullptr,
              "an unknown name has no profile");
@@ -234,7 +233,7 @@ void TestMfuConsistency() {
     }
     seen.push_back(profile->name);
   }
-  ExpectTrue(seen.size() >= 2, "the table covers the declared GPUs");
+  ExpectTrue(seen.size() >= 1, "the table covers the declared GPU");
 }
 
 void TestLimitTable() {
@@ -249,12 +248,6 @@ void TestLimitTable() {
     ExpectNear(nanochat::PeakFlopsForCompute("h100", ComputePrecision::kFp8),
                1979e12, 1.0, "h100 explicit fp8 peak");
   }
-  const DeviceProfile* t4 = nanochat::FindDeviceProfile("t4");
-  ExpectTrue(t4 != nullptr, "t4 is in the table");
-  if (t4 != nullptr) {
-    ExpectNear(t4->peak_bandwidth_bytes_per_second, 320e9, 1.0, "t4 bandwidth");
-  }
-
   // Every row records a bandwidth, and the explicit-precision selector returns
   // exactly the profile field at every precision.
   for (const DeviceProfile* profile : nanochat::AllDeviceProfiles()) {
@@ -293,18 +286,6 @@ void TestCapsProjection() {
              "the device name is the profile name");
   ExpectTrue(caps.Supports(nanochat::DType::kFp32), "h100 supports fp32");
   ExpectTrue(caps.Supports(nanochat::DType::kBf16), "h100 supports bf16");
-
-  const DeviceProfile* t4 = nanochat::FindDeviceProfile("t4");
-  ExpectTrue(t4 != nullptr, "t4 is in the table");
-  if (t4 == nullptr) return;
-  const Caps t4_caps = nanochat::CapsFromProfile(*t4);
-  ExpectTrue(t4_caps.has_tensor_cores, "Turing has tensor cores");
-  ExpectTrue(t4_caps.compute_major == 7 && t4_caps.compute_minor == 5,
-             "T4 is compute capability 7.5");
-  ExpectTrue(!t4_caps.Supports(nanochat::DType::kBf16),
-             "T4 does not support bf16");
-  ExpectTrue(!t4_caps.Supports(nanochat::DType::kFp8E4M3),
-             "T4 has no fp8 path");
 }
 
 void TestFp8Capability() {

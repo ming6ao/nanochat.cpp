@@ -66,7 +66,7 @@ different `rules_cuda` toolchain. It is a separate project with its own risk.
 | `hopper` | sm_90 | bf16 | cuda |
 
 A Turing build passes `--config=cuda --@rules_cuda//cuda:archs=sm_75`, because
-Turing has no bf16 and the T4 runs fp32 ([precision.md](precision.md)). The
+Turing has no bf16, so the tree does not serve it ([precision.md](precision.md)). The
 tree keeps no named Turing config: the build helper emits the flags.
 
 The `hopper` config selects the bf16 CUDA build for a Hopper GPU, `sm_90`. It
@@ -104,201 +104,6 @@ host with fewer cores must lower `--jobs` and `--local_resources`.
 
 Put the host values in `.bazelrc.local`.
 
-## Kaggle
-
-Design and procedure for `nanochat.cpp` and `pi` on a Kaggle Notebook.
-Sections 1 to 7 define the toolchain, the optional sandbox, and the device
-selection.
-
-`tools/kaggle/bootstrap.sh` prepares the host and
-`tools/kaggle/github-setup.sh` prepares the clone.
-
-### Host description
-
-| Property | Value |
-|---|---|
-| Environment | container, no systemd |
-| GPU | two T4 GPUs, sm_75 |
-| GPU memory | 16 GiB per GPU |
-| CUDA | the image toolkit, version 12.x |
-| CPU and RAM | the notebook plan quota |
-| Working directory | `/kaggle/working`, writable |
-| Input directory | `/kaggle/input`, read only |
-| Output | `/kaggle/working`, within the output quota |
-| Session | the notebook session limit |
-
-The notebook uses one container. The container has no systemd and no cgroup v2
-user manager. The resource sandbox in sandbox.md cannot run here.
-
-### Sandbox decision
-
-Do not use the sandbox on Kaggle. Set `NANOCHAT_SANDBOX_BACKEND=none`. The
-container is the resource boundary, and the notebook quota is the ceiling.
-
-The `none` backend still keeps the entry-point guarantee. A binary outside
-`tools/nanochat` still fails.
-
-Do not set `NANOCHAT_SANDBOX` by hand. The entry point handles the
-configuration. The sentinel is only for a manual one-off run.
-
-An agent session is also off on this host, because the session is a systemd
-slice. `tools/nanochat session start` refuses with a message, and a build
-skips the session routing instead of failing the read-back. The container
-quota is the build's only ceiling.
-
-### Setup
-
-The bootstrap script `tools/kaggle/bootstrap.sh` prepares one session. It does
-this:
-
-1. Install `git`, `build-essential`, `curl`, and `ripgrep` when absent.
-2. Install Bazelisk into `~/.local/bin`.
-3. Install Node.js 22.19 or newer.
-4. Install `pi` with the pi installer.
-5. Export `CUDA_HOME=/usr/local/cuda` and add `nvcc` to `PATH`.
-6. Write `.bazelrc.local` for the Kaggle host.
-7. Write `~/.nanochat.env` with the host contract.
-8. Run `tools/nanochat doctor`.
-
-`~/.nanochat.env` holds the host contract: `NANOCHAT_SANDBOX_BACKEND`,
-`NANOCHAT_CPP_BACKEND`, `NANOCHAT_CPP_PRECISION`, `NANOCHAT_CUDA_ARCH`,
-`NANOCHAT_CPP_CACHE`, and `CUDA_HOME`. The notebook reads the file after
-bootstrap. The terminal sources it with `source ~/.nanochat.env`.
-
-The Kaggle host file sets only the arch and the resource budget:
-
-```
-build --@rules_cuda//cuda:archs=sm_75
-build --jobs=2
-build --local_resources=memory=2048
-startup --host_jvm_args=-Xmx1024m
-```
-
-The backend and the precision stay per-command. The CPU test loop keeps the
-CPU backend and fp32. A GPU command adds `--config=cuda`.
-
-#### The setup module
-
-The notebook loader cell clones the repository and adds `python/` and
-`notebooks/` to `sys.path`. The module `notebooks/kaggle_setup.py` does the
-rest:
-
-1. `ensure_repository` fetches and pulls.
-2. `run_bootstrap` runs `tools/kaggle/bootstrap.sh`.
-3. `load_host_env` reads `~/.nanochat.env`.
-4. `apply_host_path` prepends the tool directories to `PATH`.
-5. `build_library` builds the T4 library and pins `NANOCHAT_CPP_LIB`.
-
-The notebook calls `kaggle_setup.setup()` once. A change to a setup step takes
-effect on the next run, so you do not import the notebook again.
-
-Set the notebook to GPU T4 x2 and Internet on. The committed notebook metadata
-requests both. Confirm them in the notebook settings.
-
-### Build and test
-
-Run every command through `tools/nanochat`, as on the workstation.
-
-| Command | What it does |
-|---|---|
-| `tools/nanochat build` | Build every target for sm_75, CPU backend |
-| `tools/nanochat test` | CPU tests under the `none` sandbox |
-| `tools/nanochat test --gpu //...` | T1 GPU tests, fp32 |
-| `tools/nanochat test --gpu //tests:oracle_cuda_test` | T2 oracle parity |
-
-The first session must prove the toolchain. Do this in order:
-
-1. `tools/nanochat doctor`
-2. `tools/nanochat build`
-3. `tools/nanochat test`
-4. `tools/nanochat test --gpu //backends/cuda/kernels:precision_gpu_test`
-5. `tools/nanochat test --gpu //tests:oracle_cuda_test`
-6. `tools/nanochat test --gpu //tests:train_parity_cuda_test`
-
-The entry point gains a `--config NAME` option for `build` and `test`. It
-forwards the named config to Bazel.
-
-### Data and persistence
-
-The repository lives under `/kaggle/working/nanochat.cpp`. The directory is
-writable. It does not persist between sessions unless the notebook saves it.
-
-- Put the parquet dataset and the checkpoints under `/kaggle/working`.
-- Put read-only data in a Kaggle dataset, and mount it at `/kaggle/input`.
-- The repository holds the oracle fixtures in `tests/data/`. They need no download.
-- Commit the notebook to save the output. The session stops when the time
-  limit expires, and the running processes stop with it.
-
-### Running pi
-
-`pi` needs Node.js 22.19 or newer. The bootstrap installs it. Then run pi in
-the repository directory.
-
-- The terminal interface needs a terminal. Use the notebook terminal when it
-  exists.
-- Print mode needs no terminal. Use `pi --print "..."`.
-- Start the terminal interface under `tmux` for a long session.
-- Set the provider key with an environment variable. Do not write the key to
-  the repository.
-
-Example print-mode call:
-
-```bash
-pi --print "Run tools/nanochat doctor and summarize the device state."
-```
-
-### Clone, commit, and merge pull requests
-
-#### Credentials
-
-Use one fine-grained personal access token for the `nanochat.cpp` repository.
-Give the token these permissions:
-
-- Contents: read and write
-- Pull requests: read and write
-- Metadata: read
-
-Store the token in a Kaggle Notebook secret with the label `GH_TOKEN`. Kaggle
-secrets belong to the notebook and stay out of the repository.
-
-A deploy key can push a branch. A deploy key cannot call the pull-request API.
-Use the token for both push and merge.
-
-#### Session setup
-
-A Python cell reads the secret and exports it. Child shells and `pi` then
-inherit the value.
-
-```python
-import os
-from kaggle_secrets import UserSecretsClient
-os.environ["GH_TOKEN"] = UserSecretsClient().get_secret("GH_TOKEN")
-os.environ["NANOCHAT_REPO"] = "owner/nanochat.cpp"
-os.environ["GIT_AUTHOR_NAME"] = "Kaggle Agent"
-os.environ["GIT_AUTHOR_EMAIL"] = "kaggle@example.com"
-```
-
-A shell cell then prepares the host:
-
-```bash
-tools/kaggle/bootstrap.sh
-tools/kaggle/github-setup.sh
-```
-
-#### The GitHub helper
-
-`tools/kaggle/github-setup.sh` does this:
-
-1. Install `gh` into `~/.local/bin` when absent.
-2. Stop when `NANOCHAT_REPO` or `GH_TOKEN` is absent.
-3. Run `gh auth setup-git`. Git then uses the token.
-4. Set `user.name` and `user.email` from `GIT_AUTHOR_NAME` and `GIT_AUTHOR_EMAIL`.
-5. Clone `nanochat.cpp` into `/kaggle/working/nanochat.cpp`.
-
-The key line is `gh auth setup-git`. A remote URL with the token leaks the
-token to `git remote -v` and to the model context.
-
-```bash
 ##!/usr/bin/env bash
 set -euo pipefail
 
@@ -331,10 +136,10 @@ Set `NANOCHAT_REPO` to the account and the repository, for example
 
 ```bash
 cd /kaggle/working/nanochat.cpp
-git switch -c agent/t4-kaggle
+git switch -c agent/kaggle
 git add -A
-git commit -m "feat: add the T4 build config"
-git push -u origin agent/t4-kaggle
+git commit -m "feat: add the Kaggle build config"
+git push -u origin agent/kaggle
 gh pr create --fill --base main
 ```
 
@@ -374,20 +179,6 @@ A Kaggle session ends at the time limit. The container and its processes stop.
 - Do not print the environment. The token enters the model context.
 - Rotate the token after a shared session.
 
-### Two T4 GPUs
-
-The model is single-device. One job uses one GPU. Two GPUs give two options.
-
-Option A: two independent jobs. Run one job on device 0 and one on device 1.
-The queue runs one job at a time, so this option needs stage Q6 of
-gpu-scheduling.md: one job per free device subset.
-
-Option B: data-parallel training. One process owns each GPU. The processes
-all-reduce their gradients with the native ring, then each process steps its
-optimizer.
-The design is in [python.md](python.md) [migration](python.md#migration).
-Start it only after the single-GPU path is fast.
-
 ### Limits and risks
 
 | Risk | Effect | Response |
@@ -403,7 +194,6 @@ Start it only after the single-GPU path is fast.
 
 ### Definition of done
 
-1. `tools/kaggle/bootstrap.sh` prepares a fresh session.
 2. `tools/nanochat build` succeeds with the `none` sandbox.
 3. `tools/nanochat test` passes.
 4. The T1 GPU tests pass in fp32.
@@ -418,9 +208,8 @@ The chain runs on three hosts, and each one contributes what its runtime
 fixes. The stages, the per-host procedure, the gates, and the host block of a
 run's report are in [post-training.md](post-training.md) [One chain on three
 hosts](post-training.md#one-chain-on-three-hosts), [Generation for
-rollouts](post-training.md#generation-for-rollouts). The setup of the Kaggle
-host is [kaggle](#kaggle) above, and the H100 node is [the H100 node run
-book](#the-h100-node-run-book).
+rollouts](post-training.md#generation-for-rollouts). The H100 node is [the H100
+node run book](#the-h100-node-run-book).
 
 ## The H100 node run book
 

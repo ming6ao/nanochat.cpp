@@ -18,8 +18,6 @@ Related material:
   bit.
 - [block_kinds.md](block_kinds.md) — the kinds whose compositions are built from
   these codes, and the slots they declare.
-- [decisions.md](decisions.md) — D-006, which settles the absolute-per-code form
-  of the bound below.
 - [kernels.md](kernels.md) — the tier the family sits in. This
   file does not restate the inventory.
 
@@ -158,7 +156,7 @@ The code computes `out[r, c] = a[r] * b[r, c]` with no materialized
   is the `RowReduce` primitive with a multiply combine op — the same shape the
   `Classifier` composition needs with a vocabulary offset. So the broadcast
   reuses the primitive the tier already gained, and it is a third piece of
-  evidence for the descriptor question in D-006.
+  evidence for the descriptor question.
 
 ### `kRotatePair`: the half-split pair rotation
 
@@ -218,7 +216,7 @@ every row and every number downstream still looks plausible.
 ## The accuracy bounds
 Every code carries **one declared absolute bound per element**, asserted over
 a stated operand envelope. This is the absolute-per-code form, taken as the
-working answer to `docs/model-bringup.md` open question 2 (record D-007).
+working answer to the open question of `docs/model-bringup.md`.
 
 | Code | Declared bound (absolute, per element) | Operand envelope the bound is asserted over |
 |---|---|---|

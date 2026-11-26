@@ -269,7 +269,7 @@ void CheckUtilities(const std::vector<std::string>& utilities) {
 }
 
 void CheckPrimitives(const std::vector<std::string>& primitives) {
-  // Both reductions are required primitives (D-001): a device that omits one
+  // Both reductions are required primitives: a device that omits one
   // declares no `primitive_tier_complete`.
   Check(Contains(primitives, "row_reduce"), "declared primitive: row_reduce");
   Check(Contains(primitives, "span_reduce"), "declared primitive: span_reduce");

@@ -443,9 +443,7 @@ The legs are records, not flags:
 
 | Leg | GPU | Architecture | Precision | In the chain |
 |---|---|---|---|---|
-| `t4` | T4 | `sm_75` | fp32 | yes, first |
 | `h100` | H100 | `sm_90` | bf16 | yes, second |
-| `h100-fp8` | H100 | `sm_90` | fp8 | no: a warm function and no GPU job |
 
 The container sets `NANOCHAT_SANDBOX_BACKEND` to `none`, so nothing applies a
 profile inside it. `tools/nanochat bench` then runs the binary in place. The
@@ -496,7 +494,7 @@ A path becomes a target when it meets five conditions. Until then this
 document describes it as an execution path, and the matrix says what it cannot
 do.
 
-1. It records the GPU in the roofline spelling, such as `h100` or `t4`, so a
+1. It records the GPU in the roofline spelling, such as `h100`, so a
    report joins the device table of `backends/cuda/caps.json`.
 2. It returns the report as a file, not as log text, so `tools/nanochat attain`
    reads a `nanochat.bench.v3` document.

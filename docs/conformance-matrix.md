@@ -8,8 +8,7 @@ Models: nanochat-default.  Flagship (T2): nanochat-default.
 |---|---|---|---|---|
 | nanochat-default | T0 CPU | cpu | train step, prefill, decode, eval, generate | pass |
 | nanochat-default | Emulation | h100 | train step, prefill, decode, eval, generate | pass |
-| nanochat-default | T1 GPU correctness | t4 | train step, prefill, decode, eval, generate | pending |
-| nanochat-default | T2 GPU parity | t4 | train step, prefill, decode, eval, generate | pending |
+| nanochat-default | T2 GPU parity | gpu | train step, prefill, decode, eval, generate | pending |
 
 Tier rule: T0 CPU for every model; Emulation for a device with no physical sample; T1 GPU correctness on real silicon; T2 GPU parity only for the flagship, at a wave boundary.
 

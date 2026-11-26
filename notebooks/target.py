@@ -37,7 +37,6 @@ __all__ = [
     "JobPlan",
     "LEGS",
     "LEG_H100",
-    "LEG_T4",
     "LocalTarget",
     "ModalLiveRun",
     "ModalTarget",
@@ -104,15 +103,12 @@ JOB_TRAIN = "train"
 JOB_PIPELINE = "pipeline"
 JOB_KINDS = (JOB_TRAIN, JOB_PIPELINE)
 
-#: The two GPUs the app deploys as separate legs (design section 9, rows 3
-#: and 7). A leg is a whole chain on one GPU: its own image, its own build of
-#: ``libnanochat_shared.so``, and therefore its own function name. ``t4`` is
-#: the free Colab and Kaggle GPU and keeps the bare names, so a call that
-#: names neither leg nor function reaches ``train``; ``h100`` carries the
-#: suffix.
-LEG_T4 = "t4"
+#: The one GPU the app deploys as a leg. A leg is a whole chain on one GPU:
+#: its own image, its own build of ``libnanochat_shared.so``, and its own
+#: function name. The bare names stay, so a call that names no function reaches
+#: ``train``.
 LEG_H100 = "h100"
-LEGS = (LEG_T4, LEG_H100)
+LEGS = (LEG_H100,)
 
 #: The Modal function of each ``(leg, job_kind)`` pair. The leg changes the
 #: function name only: the path map is the same on both legs, because both
@@ -120,10 +116,8 @@ LEGS = (LEG_T4, LEG_H100)
 #: still reachable through the explicit ``function=`` argument of
 #: :class:`ModalTarget`.
 FUNCTIONS = {
-    (LEG_T4, JOB_TRAIN): FUNCTION,
-    (LEG_T4, JOB_PIPELINE): "pipeline",
-    (LEG_H100, JOB_TRAIN): "train_h100",
-    (LEG_H100, JOB_PIPELINE): "pipeline_h100",
+    (LEG_H100, JOB_TRAIN): FUNCTION,
+    (LEG_H100, JOB_PIPELINE): "pipeline",
 }
 
 #: The files a run writes. A client pulls the ones it needs back.
@@ -297,9 +291,9 @@ class ModalTarget(Target):
     The path map is built per run, because the remote root is a fixed mount
     point and the local root depends on the notebook.
 
-    ``leg`` names the GPU the app deployed: :data:`LEG_T4`, the free Colab and
-    Kaggle GPU, or :data:`LEG_H100`. A leg is its own image and its own build,
-    so it is its own pair of functions. ``job_kind`` names the shape of the job
+    ``leg`` names the GPU the app deployed: :data:`LEG_H100`. A leg is its own
+    image and its own build, so it is its own pair of functions.
+    ``job_kind`` names the shape of the job
     it runs: :data:`JOB_TRAIN` for one stage, whose run directory is
     ``output.out_dir``, and :data:`JOB_PIPELINE` for the whole chain, whose run
     root is ``out_root`` (``docs/post-training.md`` section 6.3).
@@ -317,7 +311,7 @@ class ModalTarget(Target):
 
     def __init__(self, *, app_name=APP_NAME, function=None,
                  volume=RUNS_VOLUME, remote_root=REMOTE_ROOT,
-                 job_kind=JOB_TRAIN, leg=LEG_T4) -> None:
+                 job_kind=JOB_TRAIN, leg=LEG_H100) -> None:
         if job_kind not in JOB_KINDS:
             raise ValueError(
                 f"unknown job kind {job_kind!r}: {' or '.join(JOB_KINDS)}")

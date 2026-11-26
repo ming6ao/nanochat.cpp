@@ -1114,7 +1114,7 @@ void AttentionBackward(const AttentionParams& params, const ComputeType* q,
 // is closed, so a code this file forgets is a compile error rather than a
 // silent fallthrough.
 //
-// `kRowScale` is the row broadcast (D-002, docs/pointwise_ops.md section 3.1):
+// `kRowScale` is the row broadcast (the row-scale code of the op table):
 // `a` holds one scalar per row and `b`/`out` hold `count` values, so
 // `out[r, c] = a[r] * b[r, c]` needs no materialized `rows x width` operand, no
 // second pass, and no workspace slot that grows with the sequence length. It is
@@ -1807,10 +1807,10 @@ void MuonUpdate(const MuonParams& params, const float* stacked_grads,
 }
 
 // ---------------------------------------------------------------------------
-// Reductions (the primitive tier's two entries, D-001)
+// Reductions (the primitive tier's two entries)
 // ---------------------------------------------------------------------------
 //
-// `RowReduce` is the highest-risk line in the seam (D-001, D-006): one
+// `RowReduce` is the highest-risk line in the seam: one
 // descriptor serves RmsNorm's sum of squares, QkPrep's `head_dim` slice inside
 // a wider row, and the Classifier's vocabulary-offset row reduction, so one
 // indexing mistake reaches all three operators at once. It is written exactly

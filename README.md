@@ -53,8 +53,7 @@ reference.
 - Python 3.10 or newer for the Python surface.
 
 The development host GPU is below `sm_75`, so the tree does not support it and
-no device target names it. The tree targets the T4 (`sm_75`) and Hopper
-(`sm_90`).
+no device target names it. The tree targets Hopper (`sm_90`).
 
 The Python package lives in `python/`. Run it from the tree with
 `PYTHONPATH=python`. A binary wheel is not published yet.
@@ -238,13 +237,9 @@ The tree has no HTTP server. It exposes a batch binary, a Python API, and a
 single-client multi-device runtime. Use one of those as the serving surface,
 and choose a host:
 
-- **Modal**: `modal run tools/modal/app.py::pipeline_demo` runs one job on a
-  T4 at fp32 and then on an H100 at bf16. `modal deploy tools/modal/app.py`
-  deploys the app. See the Modal part of
-  [docs/hosts.md](docs/hosts.md).
-- **Kaggle**: two T4 GPUs, `--config=cuda --@rules_cuda//cuda:archs=sm_75`,
-  and the sandbox backend set to `none`. See the Kaggle section of
-  [docs/hosts.md](docs/hosts.md).
+- **Modal**: `modal run tools/modal/app.py::pipeline_demo` runs one job on an
+  H100 at bf16. `modal deploy tools/modal/app.py` deploys the app. See the
+  Modal part of [docs/hosts.md](docs/hosts.md).
 - **H100 node**: the memory plan, the batch plan, and the launch are in the
   H100 node run book of [docs/hosts.md](docs/hosts.md).
 
