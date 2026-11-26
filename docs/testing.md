@@ -77,6 +77,14 @@ tools/nanochat test --profile h100 --suite kernel        # emulated kernels
 tools/nanochat test --profile h100 --suite gemm          # emulated tensor-core GEMM
 tools/nanochat test --profile h100 --suite profile       # device table
 
+# The families beside the kernel suite: the optimizer, the classifier, the
+# embedding, the smear, and the query and key preparation; then the four
+# reduction entry points, which are slower because each dispatches a few
+# thousand blocks; then the coverage ledger of the seam.
+tools/nanochat test //tests:family_emu_test
+tools/nanochat test //tests:reduction_emu_test
+tools/nanochat test //tools/cuda_sim:coverage_test
+
 # Compile the CUDA backend for the target architecture, and stop.
 tools/nanochat build --config=cuda --@rules_cuda//cuda:archs=sm_90 \
     --define=precision=bf16 //backends/cuda:device_compile

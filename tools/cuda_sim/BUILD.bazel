@@ -16,6 +16,7 @@
 # Everything here is CPU only: no toolkit, no driver, no GPU.
 
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
+load("@rules_python//python:defs.bzl", "py_test")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load("//:nanochat.bzl", "nanochat_copts", "precision_defines")
 
@@ -92,7 +93,30 @@ sh_test(
     ],
 )
 
+# The coverage ledger, as a gate over the two headers it binds: the seam must
+# have a row, the engine must not export an emulated entry point that no row
+# claims, and a row that is not a full comparison must state a reason, and a gate
+# where one is needed. That is the mechanism that keeps "comprehensive" a
+# property of the tree instead of an intention: a family that lands without its
+# row fails here. CPU only and instant, so it rides the default T0 loop.
+py_test(
+    name = "coverage_test",
+    srcs = ["check_coverage.py"],
+    data = [
+        "coverage.json",
+        # The two sides the ledger binds: the frozen seam the rows must cover,
+        # and the engine's own entry points, which no comparison may export
+        # without a row.
+        "//include/nanochat:kernels.h",
+        "//tools/cuda_sim/emu:emu_kernels.h",
+    ],
+    main = "check_coverage.py",
+    size = "small",
+    tags = ["sim"],
+)
+
 exports_files([
     "check_symbols.py",
+    "coverage.json",
     "cuda_sim.map",
 ])

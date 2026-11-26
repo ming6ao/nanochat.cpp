@@ -506,21 +506,53 @@ void ReadPastTheRegion() {
   (void)value;
 }
 
-void RunRefusalCase() {
+//: The pending-byte count of a `mbarrier` is twenty bits, so a transaction of
+//: one byte over the field would carry into the phase bit and silence a wait
+//: that should have run. The arm refuses it instead.
+void ExpectTooManyPendingBytes() {
+  alignas(8) std::uint64_t barrier = 0;
+  hopper::BarrierInit(&barrier, 1);
+  hopper::BarrierExpectTx(&barrier, 1 << 20);
+}
+
+//: A copy that lands more bytes than the object is waiting for would borrow
+//: into the arrival field and leave a phase that never completes. The object
+//: refuses it and names both counts.
+void ExpectCopyBeyondPending() {
+  alignas(8) std::uint64_t barrier = 0;
+  hopper::BarrierInit(&barrier, 1);
+  hopper::BarrierExpectTx(&barrier, 64);
+  ::nanochat::emu::MbarrierCopiedBytes(&barrier, 128);
+}
+
+//: Runs `check` in a child, and requires the child to stop. The engine aborts
+//: on a refused form, and an abort is the record, so the case holds wherever
+//: the parent is.
+void ExpectRefused(void (*check)(), const char* what) {
   const pid_t child = fork();
   if (child == 0) {
-    // The child's stderr states why the read was refused.
-    ReadPastTheRegion();
+    // The child's stderr states why the form was refused.
+    check();
     std::_Exit(0);
   }
   if (child < 0) {
-    Fail("fork", "the refusal");
+    Fail("fork", what);
     return;
   }
   int status = 0;
   waitpid(child, &status, 0);
   const bool refused = !(WIFEXITED(status) && WEXITSTATUS(status) == 0);
-  if (!refused) Fail("a read past the staged region was accepted", "refusal");
+  if (!refused) Fail(what, "refusal");
+}
+
+void RunRefusalCase() {
+  ExpectRefused(ReadPastTheRegion,
+                "a read past the staged region was accepted");
+  ExpectRefused(ExpectTooManyPendingBytes,
+                "an mbarrier transaction larger than the pending field was "
+                "accepted");
+  ExpectRefused(ExpectCopyBeyondPending,
+                "an mbarrier copy beyond the pending count was accepted");
 }
 
 // The encoder's own refusals, which do not abort: a stride the driver's rules

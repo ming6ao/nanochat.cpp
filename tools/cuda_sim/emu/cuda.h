@@ -30,6 +30,9 @@
 #include <mutex>
 #include <vector>
 
+// The runtime's declaration of the entry-point lookup lives in the runtime
+// stub, so this header states the same signature and answers with the encoder
+// below.
 using CUresult = int;
 using cuuint16_t = unsigned short;
 using cuuint32_t = unsigned int;
@@ -241,6 +244,17 @@ inline CUresult cuTensorMapEncodeTiled(
   std::memset(map->opaque, 0, sizeof(map->opaque));
   std::memcpy(map->opaque, &serial, sizeof(serial));
   return CUDA_SUCCESS;
+}
+
+//: The driver's entry-point lookup, for the one symbol a device source asks
+//: for. The runtime stub declares it and this header answers with the encoder.
+inline int cudaGetDriverEntryPoint(const char* symbol, void** pointer,
+                                   unsigned long long /*flags*/) {
+  if (symbol == nullptr || pointer == nullptr) return 1;
+  *pointer = nullptr;
+  if (std::strcmp(symbol, "cuTensorMapEncodeTiled") != 0) return 1;
+  *pointer = reinterpret_cast<void*>(&cuTensorMapEncodeTiled);
+  return 0;
 }
 
 #endif  // NANOCHAT_TOOLS_CUDA_SIM_EMU_CUDA_H_

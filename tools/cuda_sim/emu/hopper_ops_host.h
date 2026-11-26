@@ -319,17 +319,28 @@ namespace detail {
 
 //: The byte offset of one element of a box inside the shared destination. The
 //: box lands in the map's axis order with the innermost axis fastest, so the
-//: offset is the mixed-radix index of the element times its size. A swizzled
-//: box is the rank-two panel the engine likes; a box of a higher rank is the
-//: plain form.
+//: offset is the mixed-radix index of the element times its size.
+//:
+//: A swizzled box is a table of hundred-and-twenty-eight-byte rows whatever its
+//: rank: the innermost axis fills one row, the remaining axes number the rows
+//: in their own mixed radix, and the swizzle permutes the sixteen-byte chunk
+//: index of a row against the row's index inside a kilobyte frame. The map's
+//: rank only numbers the rows here, which is why a rank-two panel and a
+//: rank-four box of the same row count land identically. The device reads one
+//: form for every rank, so the engine does too, and an innermost box wider than
+//: the swizzle is refused where the map is encoded.
 inline std::size_t BoxOffset(const CudaSimTensorMapFields& fields,
                              const int* index, std::size_t element_bytes) {
-  if (fields.rank == 2 && fields.swizzle == CU_TENSOR_MAP_SWIZZLE_128B) {
-    const int row = index[1];
-    const int column = index[0];
-    const std::uint32_t unswizzled =
-        static_cast<std::uint32_t>((row / 8) * 1024 + (row % 8) * 128 +
-                                   column * static_cast<int>(element_bytes));
+  if (fields.swizzle == CU_TENSOR_MAP_SWIZZLE_128B) {
+    std::size_t row = 0;
+    std::size_t extent = 1;
+    for (unsigned int axis = 1; axis < fields.rank; ++axis) {
+      row += extent * static_cast<std::size_t>(index[axis]);
+      extent *= fields.box[axis];
+    }
+    const std::uint32_t unswizzled = static_cast<std::uint32_t>(
+        (row / 8) * 1024 + (row % 8) * 128 +
+        static_cast<std::size_t>(index[0]) * element_bytes);
     return Swizzle128(unswizzled);
   }
   std::size_t linear = 0;
@@ -351,13 +362,6 @@ inline void TmaLoad(void* destination, const CUtensorMap& map,
   if (static_cast<int>(fields.rank) != Rank) {
     std::fprintf(stderr, "emu: a tiled copy of rank %d read a map of rank %u\n",
                  Rank, fields.rank);
-    std::abort();
-  }
-  if (Rank > 2 && fields.swizzle != CU_TENSOR_MAP_SWIZZLE_NONE) {
-    std::fprintf(stderr,
-                 "emu: a swizzled tiled copy of rank %d is not mapped; the "
-                 "engine's swizzled box is rank two\n",
-                 Rank);
     std::abort();
   }
   const std::size_t element_bytes =

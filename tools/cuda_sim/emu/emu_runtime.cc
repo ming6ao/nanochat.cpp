@@ -13,8 +13,10 @@
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 
 #include "backends/cuda/device.h"
+#include "nanochat/kernels.h"
 
 namespace nanochat {
 namespace emu {
@@ -48,17 +50,58 @@ std::size_t RecordLaunchStats(const dim3& grid, const dim3& block,
 void YieldToScheduler() {
   BlockRuntime* runtime = g_block;
   Fiber* fiber =
-      runtime->fibers[static_cast<std::size_t>(runtime->current)].get();
+      &(*runtime->fibers)[static_cast<std::size_t>(runtime->current)];
   swapcontext(&fiber->context, &runtime->scheduler);
 }
+
+// The poison pass, and the two bounds of the section it fills. The linker
+// defines `__start_` and `__stop_` for a section whose name is a C identifier
+// only when the program names them, which is why these two references are here
+// and not in the header. A binary that links this runtime and maps no shared
+// object leaves both null, and the pass then does nothing.
+extern "C" {
+extern char __start_nanochat_emu_shared[] __attribute__((weak));
+extern char __stop_nanochat_emu_shared[] __attribute__((weak));
+}
+
+void PoisonSharedStatics() {
+  char* begin = __start_nanochat_emu_shared;
+  char* end = __stop_nanochat_emu_shared;
+  if (begin == nullptr || end == nullptr || end <= begin) return;
+  std::memset(begin, kSharedPoisonByte, static_cast<std::size_t>(end - begin));
+}
+
+// Ascending is the default; a comparison sets descending for its second pass.
+namespace {
+
+bool& ReverseScheduleFlag() {
+  static bool* flag = new bool(false);
+  return *flag;
+}
+
+}  // namespace
+
+bool ReverseSchedule() { return ReverseScheduleFlag(); }
+
+void SetReverseSchedule(bool reverse) { ReverseScheduleFlag() = reverse; }
 
 namespace detail {
 
 void FiberEntry() {
   BlockRuntime* runtime = g_block;
   Fiber* fiber =
-      runtime->fibers[static_cast<std::size_t>(runtime->current)].get();
-  fiber->entry();
+      &(*runtime->fibers)[static_cast<std::size_t>(runtime->current)];
+  (*fiber->entry)();
+  for (std::size_t i = 0; i < kStackGuardBytes; ++i) {
+    if (static_cast<unsigned char>(fiber->stack[i]) != kStackGuardByte) {
+      std::fprintf(stderr,
+                   "emu: thread (%u,%u,%u) ran past its %d-byte fiber stack; "
+                   "the guard first changed at byte %zu\n",
+                   fiber->index.x, fiber->index.y, fiber->index.z,
+                   static_cast<int>(kFiberStackBytes), i);
+      std::abort();
+    }
+  }
   fiber->finished = true;
   ++runtime->finished;
   // Back to the scheduler, which never resumes a finished fiber.
@@ -66,7 +109,7 @@ void FiberEntry() {
 }
 
 bool ReleaseBarriers(BlockRuntime& runtime) {
-  const int count = static_cast<int>(runtime.fibers.size());
+  const int count = static_cast<int>(runtime.fibers->size());
   const int live = count - runtime.finished;
   if (live == 0) return true;
   bool released = false;
@@ -75,15 +118,15 @@ bool ReleaseBarriers(BlockRuntime& runtime) {
   // phase can complete before the block barrier does.
   int live_lanes[kMaxWarps] = {};
   for (int t = 0; t < count; ++t) {
-    const Fiber* fiber = runtime.fibers[static_cast<std::size_t>(t)].get();
+    const Fiber* fiber = &(*runtime.fibers)[static_cast<std::size_t>(t)];
     if (fiber->finished) continue;
-    live_lanes[fiber->index.x / kWarpSize] += 1;
+    live_lanes[WarpIndexOf(fiber->index, runtime.block_dim)] += 1;
   }
   for (int warp = 0; warp < kMaxWarps; ++warp) {
     if (runtime.warp_waiting[warp] == 0) continue;
     if (runtime.warp_waiting[warp] != live_lanes[warp]) continue;
     for (int t = 0; t < count; ++t) {
-      Fiber* fiber = runtime.fibers[static_cast<std::size_t>(t)].get();
+      Fiber* fiber = &(*runtime.fibers)[static_cast<std::size_t>(t)];
       if (fiber->waiting == WaitKind::kWarp && fiber->warp == warp) {
         fiber->runnable = true;
       }
@@ -94,7 +137,7 @@ bool ReleaseBarriers(BlockRuntime& runtime) {
 
   if (runtime.block_waiting == live) {
     for (int t = 0; t < count; ++t) {
-      Fiber* fiber = runtime.fibers[static_cast<std::size_t>(t)].get();
+      Fiber* fiber = &(*runtime.fibers)[static_cast<std::size_t>(t)];
       if (fiber->waiting == WaitKind::kBlock) fiber->runnable = true;
     }
     runtime.block_waiting = 0;
@@ -106,7 +149,7 @@ bool ReleaseBarriers(BlockRuntime& runtime) {
   // completed phase is progress even when nothing else moved, which is what
   // keeps the scheduler from reporting a deadlock over a handoff that happened.
   for (int t = 0; t < count; ++t) {
-    Fiber* fiber = runtime.fibers[static_cast<std::size_t>(t)].get();
+    Fiber* fiber = &(*runtime.fibers)[static_cast<std::size_t>(t)];
     if (fiber->waiting == WaitKind::kMbarrier && fiber->barrier != nullptr) {
       if (MbarrierTryWaitParity(fiber->barrier, fiber->phase)) {
         fiber->runnable = true;
@@ -119,7 +162,7 @@ bool ReleaseBarriers(BlockRuntime& runtime) {
     const int expected = runtime.named_count[id];
     if (runtime.named_arrivals[id] < expected) continue;
     for (int t = 0; t < count; ++t) {
-      Fiber* fiber = runtime.fibers[static_cast<std::size_t>(t)].get();
+      Fiber* fiber = &(*runtime.fibers)[static_cast<std::size_t>(t)];
       if (fiber->waiting == WaitKind::kNamedBarrier && fiber->named == id) {
         fiber->runnable = true;
       }
@@ -138,18 +181,41 @@ bool ReleaseBarriers(BlockRuntime& runtime) {
 constexpr int kMultiprocessors = 1;
 constexpr int kActiveBlocksPerMultiprocessor = 1;
 
+// The architecture the emulated part answers with. One Hopper part is what the
+// engine stands for: `attention_hopper.cu` reads the pair before it takes a
+// shape, and a stand-in that answered another number would silently move the
+// tile onto a path it was not written for.
+constexpr int kComputeCapabilityMajor = 9;
+constexpr int kComputeCapabilityMinor = 0;
+
 }  // namespace emu
 
-// The two allocation entries (`nanochat/kernels.h`). An emulated tile that
-// splits a call over the contraction axis writes its partials to one buffer, so
-// the emulator supplies the pair a backend would. The memory is the host's and
-// the pointers are ordinary host addresses, which is what an emulated kernel
-// reads and writes.
+// The seam's memory entry points, weakly. An emulated tile that splits a call
+// over the contraction axis writes its partials to one buffer, so the engine
+// supplies what a backend would; the memory is the host's and the pointers are
+// ordinary host addresses. They are weak on purpose: a test that links a real
+// backend has two definitions of each, and a weak default lets the backend's
+// win instead of resolving the conflict by symbol preemption.
 namespace kernels {
 
-void* Alloc(std::size_t bytes) { return std::malloc(bytes == 0 ? 1 : bytes); }
+__attribute__((weak)) void* Alloc(std::size_t bytes) {
+  return std::malloc(bytes == 0 ? 1 : bytes);
+}
 
-void Free(void* pointer) { std::free(pointer); }
+__attribute__((weak)) void Free(void* pointer) { std::free(pointer); }
+
+__attribute__((weak)) void Memcpy(void* dst, const void* src, std::size_t bytes,
+                                  CopyDir dir) {
+  (void)dir;  // One address space: every kind is the same copy.
+  std::memcpy(dst, src, bytes);
+}
+
+__attribute__((weak)) void Memset(void* ptr, int value, std::size_t bytes) {
+  std::memset(ptr, value, bytes);
+}
+
+// The engine defers nothing, so every step has already completed.
+__attribute__((weak)) void Synchronize() {}
 
 }  // namespace kernels
 }  // namespace nanochat
@@ -186,6 +252,21 @@ cudaError_t cudaDeviceGetAttribute(int* value, cudaDeviceAttr attribute,
     case cudaDevAttrMultiProcessorCount:
       *value = nanochat::emu::kMultiprocessors;
       stats.multiprocessors = *value;
+      return cudaSuccess;
+    case cudaDevAttrComputeCapabilityMajor:
+      // The emulated part is a Hopper one, which is the only architecture this
+      // engine stands for: `attention_hopper.cu` asks the two numbers before it
+      // takes a shape, and the answer is the answer the tile is written for.
+      *value = nanochat::emu::kComputeCapabilityMajor;
+      return cudaSuccess;
+    case cudaDevAttrComputeCapabilityMinor:
+      *value = nanochat::emu::kComputeCapabilityMinor;
+      return cudaSuccess;
+    case cudaDevAttrMaxSharedMemoryPerBlockOptin:
+      // The opt-in ceiling the Hopper tile measures its window against. The
+      // engine's dynamic buffer is sized from the launch, so a tile that asks
+      // for more than this is refused here as the device would refuse it.
+      *value = static_cast<int>(nanochat::emu::kMaxDynamicSharedBytesOptin);
       return cudaSuccess;
   }
   // An attribute no emulated launch path asks about. The emulation has no

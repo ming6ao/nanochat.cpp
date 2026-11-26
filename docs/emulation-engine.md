@@ -204,7 +204,10 @@ toolkit, no driver, and no GPU.
    points, so the emulated code links beside the CPU backend in one binary.
 3. **A block runs as a set of fibers.** Each device thread becomes one
    cooperative fiber on the launching thread, because the threads share the
-   block memory and meet at a barrier. They do not need to run in parallel.
+   block memory and meet at a barrier. They do not need to run in parallel. The
+   launcher fills every mapped `__shared__` object with a poison byte before each
+   block, so a read of a location the kernel never wrote fails a comparison
+   instead of agreeing with zero or inheriting the previous block's window.
 4. **Blocks run one at a time,** in `(z, y, x)` order. A block that cannot
    release a barrier stops with a diagnostic, and it does not hang. A thread
    that spins on a flag another thread writes never returns to the scheduler,
@@ -232,6 +235,13 @@ model.
 | | the fp8 types and the conversion intrinsics | `include/nanochat/fp8.h`, which the CPU backend uses too |
 | | `rsqrtf` and `<cmath>` | one line, and the standard library |
 | Runtime | `cudaFuncSetAttribute` | accepted, with no effect |
+| | `__threadfence` and its two scopes | empty, because no step is deferred |
+| | `atomicAdd` on `float`, `double`, and `unsigned int` | a host atomic under one lock |
+| | `float4`, `float2`, `uint4`, `uint2`, `int4`, `int2` and their `make_` forms | the vector types at the vendor alignments |
+| | `__byte_perm` | four byte selects; a nibble above seven is refused |
+| | `cudaDeviceGetAttribute` | the Hopper answers: capability 9.0, one multiprocessor, no cooperative launch, the opt-in shared ceiling |
+| | `cudaGetDriverEntryPoint` | the emulated `cuTensorMapEncodeTiled` |
+| | `Alloc`, `Free`, `Memcpy`, `Memset`, `Synchronize` | the host's memory |
 
 The device sources use a small part of this table. They call the C library
 arithmetic functions, the four geometry structs, the two block-memory forms,
@@ -407,6 +417,12 @@ loop, because they carry the `sim` tag.
 # The graph and the oracle, on a declared device.
 tools/nanochat test --profile h100 --suite correctness
 
+# Every comparison against the CPU reference, the fast ones and the four
+# reduction entry points, and the coverage ledger.
+tools/nanochat test //tests:kernel_emu_test //tests:family_emu_test
+tools/nanochat test //tests:reduction_emu_test
+tools/nanochat test //tools/cuda_sim:coverage_test
+
 # The API conformance and the symbol gate.
 tools/nanochat test --profile h100 --suite api
 
@@ -439,14 +455,27 @@ tree. These are the facts of today.
 | The API interposer | the runtime, the cuBLAS, and the cuBLASLt families | a numeric answer |
 | The emulation engine | a test library, beside the CPU backend | the seam: no target answers it under `kernels::` |
 
-The engine compares these families against the CPU backend: RmsNorm,
-Pointwise, the fp8 cast, the value gate, the attention baseline, the fused
-Muon phase driver, and the warpgroup GEMM body.
+The engine compares these families against the CPU backend: RmsNorm, every
+code of the Pointwise family, the fp8 cast, the value gate, the attention
+forward and backward on the arms `attention.cu` carries, the fused Muon phase
+driver, the warpgroup GEMM body, `AdamW`, the embedding pair, the classifier
+pair, `QkPrep`, `RowReduce`, `SpanReduce`, `GradNorm`, `ScalarDot`, `SumFp32`,
+and the smear pair. Every comparison runs twice, in both schedule orders, so a
+missing barrier is a mismatch and not a coincidence.
 
-It does not run the Hopper attention tile, the flash backward, `QkPrep`, the
-classifier, the embedding, `AdamW`, `RowReduce`, `SpanReduce`, `GradNorm`, the
-smear, or the plain Muon path. A family outside the first list has no off-GPU
-check of its device code.
+`tools/cuda_sim/coverage.json` states the status of every seam entry point, and
+`//tools/cuda_sim:coverage_test` fails when the seam gains one with no row, when
+the engine exports an emulated entry point no row claims, and when a row that is
+not a full comparison states no reason or no gate. The table below is that
+ledger, summarised.
+
+It does not compare the Hopper attention tile, the flash family, the plain Muon
+path, `GemmScaledFp8`, or the collective. `attention_hopper.cu` now *compiles*
+through the engine — its mechanisms reach the host arm of `hopper_ops.cuh` — but
+it has no value comparison yet: the tile stages its key and value windows with
+`TmaLoad` inside the producer branch, the engine resolves a descriptor's address
+eagerly, and that ordering is the open item. The flash family states its own
+`mma.sync` and `ldmatrix`, which is the one exception to the rule below.
 
 ## Limits
 
@@ -457,6 +486,7 @@ check of its device code.
 | A spin wait on another thread's flag | the engine runs one fiber at a time, so a spin never yields to the scheduler | review, and a GPU |
 | Registers, occupancy, bank conflicts, rate | the host has no such property | a GPU, and [performance.md](performance.md) |
 | The call shape of a vendor library | the interposer records and does not compute | a GPU |
+| A read of an uninitialized `__shared__ bool` | the poison byte is not a legal `bool`, so the read is visible and is still undefined by the language; the fill takes a real defect and stops hiding it behind zero | a GPU |
 | A functional PTX interpreter | it is a large external dependency, and it does not target this toolkit | not a goal |
 | A tensor-core accumulation order | only hardware has it | a GPU |
 

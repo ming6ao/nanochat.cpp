@@ -872,11 +872,70 @@ cc_test(
     copts = nanochat_copts(),
     defines = precision_defines(),
     deps = [
+        ":emu_compare",
         "//backends/cpu:cpu",
         "//include/nanochat:nanochat",
         "//tools/cuda_sim/emu:emulated_kernels",
     ],
     size = "small",
+    tags = ["sim"],
+)
+
+# Simulator: the emulation engine's second acceptance check. Compares the rest
+# of the arithmetic a training step calls -- AdamW, the embedding lookup and its
+# scatter-add gradient, the classifier and its backward, the row and span
+# reductions, the gradient norm, the scalar dot, the smear, and the query and
+# key preparation -- against the CPU reference, kernel for kernel. Every case
+# runs in both schedule orders, so a missing barrier is a mismatch and not a
+# coincidence.
+#
+# CPU only, so it rides the default loop beside //tests:kernel_emu_test.
+cc_library(
+    name = "emu_compare",
+    hdrs = ["emu_compare.h"],
+    copts = nanochat_copts(),
+    deps = [
+        "//include/nanochat:nanochat",
+        "//tools/cuda_sim/emu:cuda_headers",
+        # `RunBothOrders` and `Fail` call the launch switch and the stats the
+        # runtime owns.
+        "//tools/cuda_sim/emu:emu_runtime",
+    ],
+)
+
+cc_test(
+    name = "family_emu_test",
+    srcs = ["family_emu_test.cc"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        ":emu_compare",
+        "//backends/cpu:cpu",
+        "//include/nanochat:nanochat",
+        "//tools/cuda_sim/emu:emulated_kernels",
+    ],
+    size = "small",
+    tags = ["sim"],
+)
+
+# Simulator: the four reduction entry points. They sit apart from the other
+# families because of their launch shape: each reduces a fixed block budget, so
+# one call dispatches a few thousand blocks of a few hundred threads, and the
+# engine pays one context switch per thread per barrier. The values are the same
+# comparison as everywhere else, the cost is not, and the inner loop keeps the
+# cheap families only.
+cc_test(
+    name = "reduction_emu_test",
+    srcs = ["reduction_emu_test.cc"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        ":emu_compare",
+        "//backends/cpu:cpu",
+        "//include/nanochat:nanochat",
+        "//tools/cuda_sim/emu:emulated_kernels",
+    ],
+    size = "medium",
     tags = ["sim"],
 )
 

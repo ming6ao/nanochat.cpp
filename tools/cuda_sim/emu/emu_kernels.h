@@ -63,6 +63,55 @@ void EmuAttentionBackward(const AttentionParams& params, const ComputeType* q,
                           const ComputeType* out, ComputeType* dq,
                           ComputeType* dk, ComputeType* dv);
 
+void EmuQkPrepForward(const QkPrepParams& params, const float* cos,
+                      const float* sin, ComputeType* q, ComputeType* k);
+
+void EmuQkPrepBackward(const QkPrepParams& params, const float* cos,
+                       const float* sin, const ComputeType* dq,
+                       const ComputeType* dk, ComputeType* q, ComputeType* k);
+
+void EmuClassifierForward(const ClassifierParams& params,
+                          const ComputeType* logits, const int* targets,
+                          float* losses, float* stats = nullptr);
+
+void EmuClassifierBackward(const ClassifierParams& params,
+                           const ComputeType* logits, const int* targets,
+                           ComputeType* dlogits, const float* stats = nullptr,
+                           float dlogit_scale = 1.0f);
+
+void EmuEmbeddingForward(int tokens, int dim, const int* ids,
+                         const ComputeType* table, ComputeType* out);
+
+void EmuEmbeddingBackward(int tokens, int dim, const int* ids,
+                          const ComputeType* dout, float* dtable);
+
+void EmuAdamWUpdate(int n, const AdamWParams& params, float* master,
+                    ComputeType* value, const float* g, float* m, float* v);
+
+void EmuRowReduce(const RowReduceParams& params, const ComputeType* a,
+                  float* out);
+
+void EmuSpanReduce(const SpanReduceParams& params,
+                   const ComputeType* const* spans,
+                   const ComputeType* const* other, float* out);
+
+void EmuGradNorm(const float* const* grads, const int* counts, int num_spans,
+                 float clip, float* out_norm, float* out_scale);
+
+void EmuScalarDot(const ComputeType* a, const ComputeType* b, int n, float* out,
+                  float scale, bool accumulate);
+
+void EmuSumFp32(const float* src, int n, float* out, double scale,
+                bool accumulate);
+
+void EmuSmearForward(const SmearParams& params, const ComputeType* emb_norm,
+                     const ComputeType* gate_w, ComputeType* x0, float* sig);
+
+void EmuSmearBackward(const SmearParams& params, const ComputeType* emb_norm,
+                      const ComputeType* gate_w, const float* sig,
+                      const ComputeType* d_x0, float* gate_w_grad,
+                      float* lambda_grad, ComputeType* de);
+
 // The fused Muon path: the one phase-parameterised device function behind both
 // drivers, so the harness that compares it with the CPU reference can reach the
 // path `MuonUpdate` selects. The header it comes from is not part of the frozen

@@ -21,6 +21,7 @@
 #include <cuda_runtime.h>
 #include <math_constants.h>
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
@@ -230,10 +231,23 @@ __device__ __forceinline__ void RotatePairInPlace(float& x1, float& x2, float c,
 // instruction, and it also changes every divide, square root, and denormal rule
 // in every kernel of the build, so a row measured before it and after it is not
 // the same row.
+//
+// The emulation arm is the one exception, and it is the same exception
+// `hopper_ops.cuh` states: a host compiler cannot compile the instruction, so a
+// translation unit that defines `NANOCHAT_HOPPER_EMU_ARM` takes the library
+// form instead. The two differ by at most 8.2e-07 relative over the range the
+// softmax uses, which is a hundredth of the smallest bound any comparison of
+// this family states. The macro is defined by the emulation engine's prelude
+// and nowhere else, so a device build compiles the instruction and one row of
+// the engine's limits table states the divergence.
 __device__ __forceinline__ float FastExp2(float x) {
+#ifdef NANOCHAT_HOPPER_EMU_ARM
+  return std::exp2(x);
+#else
   float result;
   asm("ex2.approx.ftz.f32 %0, %1;" : "=f"(result) : "f"(x));
   return result;
+#endif
 }
 
 // Contiguous-grouping GQA head mapping, matching the CPU reference: each

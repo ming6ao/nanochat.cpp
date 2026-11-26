@@ -29,9 +29,10 @@
 //     thread's flag without yielding never returns to the scheduler and hangs
 //  (see the divergence note below).
 //  * Blocks run one at a time, in `(z, y, x)` order.
-//   * `__shared__` maps to a function-static array. Only one block is live at a
-//     time, and only the running host thread touches it, so the array is
-//     exactly the block's shared window.
+//   * `__shared__` maps to a function-static array, which is exactly the
+//   block's
+//     window because one block is live at a time. The launcher fills it with a
+//     poison byte before each block; `kSharedPoisonByte` states why.
 //   * `atomicAdd`/`atomicCAS` are host atomics. Running the block
 //     cooperatively serialises them, which is one of the orderings the device
 //     permits.
@@ -84,6 +85,17 @@ struct dim3 {
       : x(x_), y(y_), z(z_) {}
 };
 
+// The one vector type the device sources name, at the alignment the vendor
+// header states: a tile is staged and read back sixteen bytes at a time.
+struct alignas(16) uint4 {
+  unsigned int x, y, z, w;
+};
+
+inline uint4 make_uint4(unsigned int x, unsigned int y, unsigned int z,
+                        unsigned int w) {
+  return uint4{x, y, z, w};
+}
+
 // The runtime types `backends/cuda/device.h` references. Only the declarations
 // matter: the emulator never reaches the real runtime.
 using cudaError_t = int;
@@ -113,12 +125,31 @@ inline cudaError_t cudaFuncSetAttribute(const void* /*func*/, int /*attribute*/,
   return cudaSuccess;
 }
 
+//: The flag argument of `cudaGetDriverEntryPoint`. The emulator has one answer
+//: for every flag, so only the name matters.
+enum cudaDriverEntryPointQueryResult { cudaEnableDefault = 0 };
+
+//: The one driver entry point a device source looks up by name. The tile
+//: encodes its tensor maps through the driver's `cuTensorMapEncodeTiled`, which
+//: the emulated driver states in `cuda.h`, so the lookup answers that function
+//: instead of resolving a symbol in a loaded library. The definition is beside
+//: the encoder it answers with.
+cudaError_t cudaGetDriverEntryPoint(const char* symbol, void** pointer,
+                                    unsigned long long flags);
+
+inline const char* cudaGetErrorString(cudaError_t status) {
+  return status == cudaSuccess ? "no error" : "emulated error";
+}
+
 // The attribute codes the fused Muon driver asks about, and the one error a
 // refused cooperative launch reports. The values are the vendor ABI's, so the
 // emulated build asks the same question a device would and reads the same
 // answer back.
 enum cudaDeviceAttr {
   cudaDevAttrMultiProcessorCount = 16,
+  cudaDevAttrComputeCapabilityMajor = 75,
+  cudaDevAttrComputeCapabilityMinor = 76,
+  cudaDevAttrMaxSharedMemoryPerBlockOptin = 97,
   cudaDevAttrCooperativeLaunch = 95,
 };
 constexpr cudaError_t cudaErrorCooperativeLaunchTooLarge = 720;
@@ -155,6 +186,11 @@ cudaError_t cudaLaunchCooperativeKernel(const void* func, dim3 grid, dim3 block,
 namespace nanochat {
 namespace emu {
 
+//: The largest dynamic shared window a launch may opt into. It is the Hopper
+//: figure the tile states as its own ceiling, so a tile that asks for more than
+//: the window it needs is refused here as it would be on the device.
+constexpr std::size_t kMaxDynamicSharedBytesOptin = 227 * 1024;
+
 extern thread_local dim3 t_thread_idx;
 extern thread_local dim3 t_block_idx;
 extern thread_local dim3 t_block_dim;
@@ -162,6 +198,30 @@ extern thread_local dim3 t_grid_dim;
 
 }  // namespace emu
 }  // namespace nanochat
+
+// `__byte_perm`: four result bytes, each selected by one nibble of the selector
+// from the eight bytes of `x` and `y`, low byte first. A nibble of eight or
+// more asks the device to replicate a sign bit, which no source in this tree
+// does, so the emulator refuses it instead of inventing the answer.
+inline unsigned int __byte_perm(unsigned int x, unsigned int y,
+                                unsigned int selector) {
+  const unsigned int bytes[8] = {
+      x & 0xffu, (x >> 8) & 0xffu, (x >> 16) & 0xffu, (x >> 24) & 0xffu,
+      y & 0xffu, (y >> 8) & 0xffu, (y >> 16) & 0xffu, (y >> 24) & 0xffu};
+  unsigned int result = 0;
+  for (int i = 0; i < 4; ++i) {
+    const unsigned int nibble = (selector >> (4 * i)) & 0xfu;
+    if (nibble >= 8) {
+      std::fprintf(stderr,
+                   "emu: __byte_perm nibble %u asks for the sign-replicating "
+                   "form, which is not mapped\n",
+                   nibble);
+      std::abort();
+    }
+    result |= bytes[nibble] << (8 * i);
+  }
+  return result;
+}
 
 #define threadIdx (::nanochat::emu::t_thread_idx)
 #define blockIdx (::nanochat::emu::t_block_idx)
@@ -189,7 +249,18 @@ inline float rsqrtf(float value) { return 1.0f / std::sqrt(value); }
 // `extern __shared__` is a separate form: the executed-source rewrite of
 // `tools/cuda_sim/emu/BUILD.bazel` turns its declaration into a pointer at the
 // block's dynamic buffer.
-#define __shared__ static
+//
+// The C++ rules zero a function-static object once, and a device gives a block
+// uninitialized shared memory instead. A kernel that reads a location it never
+// wrote would therefore pass here and be undefined on a device. Every mapped
+// object sits in one named section so the launcher can fill it before each
+// block (`PoisonSharedStatics`, below), and the fill is a huge finite float, so
+// a stale read fails a comparison instead of agreeing with zero.
+// The section is what the launcher fills before each block; see
+// `kSharedPoisonByte`. The attribute is legal on a namespace-scope or
+// block-scope static only, so a device source that stated `__shared__` on a
+// class member would stop compiling here.
+#define __shared__ static __attribute__((section("nanochat_emu_shared")))
 
 // The qualifiers a Hopper kernel states on a parameter and on a shared array.
 // The emulation passes a kernel parameter by value and has no constant bank for
@@ -239,12 +310,73 @@ namespace emu {
 constexpr int kMaxBlockThreads = 1024;
 constexpr int kWarpSize = 32;
 constexpr int kMaxWarps = kMaxBlockThreads / kWarpSize;
+
+// The device's own thread numbering. `x` is the innermost axis, so a warp is 32
+// consecutive threads of `x + blockDim.x * (y + blockDim.y * z)`. Every
+// warp-wide form reads the numbering through these three functions, so a block
+// with more than one row of threads takes the lanes a device takes. Reading
+// `threadIdx.x` alone, as an earlier cut did, takes the wrong warp in such a
+// block.
+inline int LinearThreadIdOf(const dim3& thread, const dim3& block) {
+  const unsigned int bx = block.x > 0 ? block.x : 1;
+  const unsigned int by = block.y > 0 ? block.y : 1;
+  return static_cast<int>(thread.x + bx * (thread.y + by * thread.z));
+}
+
+inline int LinearThreadId() {
+  return LinearThreadIdOf(t_thread_idx, t_block_dim);
+}
+
+inline int WarpIndexOf(const dim3& thread, const dim3& block) {
+  return LinearThreadIdOf(thread, block) / kWarpSize;
+}
+
+inline int LaneIndexOf(const dim3& thread, const dim3& block) {
+  return LinearThreadIdOf(thread, block) % kWarpSize;
+}
+
+// The fill of the mapped `__shared__` section. Two properties are load bearing.
+//
+// It is loud: `0x6f6f6f6f` is a finite float near 7.4e28, so a stale read fails
+// a comparison instead of agreeing with zero, and no value overflows to an
+// infinity a kernel might mask. A `bool` holding this byte is *not* a legal
+// `bool`, so a kernel that reads one before writing it is undefined here
+// exactly as it is on a device; the fill makes the defect visible instead of
+// hiding it behind zero.
+//
+// It is inert as a control object: an `mbarrier` keeps its phase in bit 44, and
+// bit 44 is bit 4 of the byte in position 5, which `0x6f` leaves clear. An
+// unarmed barrier therefore reads as *incomplete*, so a consumer blocks until a
+// producer arms it. `0x7f` sets that bit, and a poisoned barrier then reads as
+// complete: every wait passes at once and the block runs on a stage that never
+// landed. A change to this byte must keep bit 44 clear.
+constexpr unsigned char kSharedPoisonByte = 0x6f;
+
+//: Fills every mapped `__shared__` object with `kSharedPoisonByte`.
+//: `emu_runtime.cc` holds the definition, where the section bounds are.
+void PoisonSharedStatics();
+
+//: The magic a fiber's stack carries at its low end. A fiber that overflows its
+//: stack writes there, and the check in `FiberEntry` names the thread instead
+//: of corrupting a neighbour in silence.
+constexpr unsigned char kStackGuardByte = 0xa5;
+constexpr std::size_t kStackGuardBytes = 64;
+
+//: The order the scheduler runs the threads of a block in. Ascending is the
+//: device's own thread-id order. Descending is the second pass a comparison
+//: runs: a missing barrier then produces a different value instead of a
+//: coincidence, because the reader runs before the writer it should have waited
+//: for.
+bool ReverseSchedule();
+void SetReverseSchedule(bool reverse);
 // The bytes one lane owns in the shuffle window. It covers every type the
 // families shuffle (float and double).
 constexpr int kShuffleLaneBytes = 8;
 // One fiber per CUDA thread. The kernel bodies use small stacks (the
-// reductions keep their arrays in `__shared__`), so this is generous.
-constexpr std::size_t kFiberStackBytes = 256 * 1024;
+// reductions keep their arrays in `__shared__`), so this is generous without
+// being wasteful: a full block of a thousand and twenty-four threads needs
+// sixty-four mebibytes, and the `t0-cpu` profile allows two gibibytes.
+constexpr std::size_t kFiberStackBytes = 64 * 1024;
 
 // What a blocked fiber is waiting on.
 enum class WaitKind {
@@ -262,10 +394,10 @@ enum class WaitKind {
 constexpr int kNamedBarrierCount = 16;
 
 struct Fiber {
-  ucontext_t context;             // resume point while blocked
-  std::unique_ptr<char[]> stack;  // the fiber's own stack
-  std::function<void()> entry;    // the kernel call
-  dim3 index;                     // this logical thread's id
+  ucontext_t context;                  // resume point while blocked
+  char* stack;                         // cut from the launch's pool
+  const std::function<void()>* entry;  // the kernel call, one per launch
+  dim3 index;                          // this logical thread's id
   WaitKind waiting = WaitKind::kNone;
   int warp = 0;
   // The object and the phase a `kMbarrier` fiber waits on, and the id a
@@ -279,15 +411,18 @@ struct Fiber {
 
 // Everything one running block needs.
 struct BlockRuntime {
-  std::vector<std::unique_ptr<Fiber>> fibers;
+  std::vector<Fiber>* fibers = nullptr;  // the launch's pool, one per thread
   ucontext_t scheduler;
   char* shuffle = nullptr;
   // The block's dynamic shared memory, for an `extern __shared__` declaration.
   // The executed-source rewrite turns the declaration into a pointer to this
   // buffer.
   char* dynamic_shared = nullptr;
-  int current = -1;  // the fiber that is running, or -1
-  int cursor = 0;    // the scheduler's place in the thread list
+  // The launch geometry, so a warp index reads the device's own numbering.
+  dim3 block_dim;
+  bool reverse = false;  // the second pass of a two-order comparison
+  int current = -1;      // the fiber that is running, or -1
+  int cursor = 0;        // the scheduler's place in the thread list
   int finished = 0;
   int block_waiting = 0;
   int warp_waiting[kMaxWarps] = {};
@@ -315,7 +450,7 @@ void YieldToScheduler();
 inline void Syncthreads() {
   if (g_block == nullptr) return;
   Fiber* fiber =
-      g_block->fibers[static_cast<std::size_t>(g_block->current)].get();
+      &(*g_block->fibers)[static_cast<std::size_t>(g_block->current)];
   fiber->waiting = WaitKind::kBlock;
   ++g_block->block_waiting;
   YieldToScheduler();
@@ -329,9 +464,9 @@ inline void Syncthreads() {
 inline void Syncwarp() {
   if (g_block == nullptr) return;
   Fiber* fiber =
-      g_block->fibers[static_cast<std::size_t>(g_block->current)].get();
+      &(*g_block->fibers)[static_cast<std::size_t>(g_block->current)];
   fiber->waiting = WaitKind::kWarp;
-  fiber->warp = static_cast<int>(t_thread_idx.x / kWarpSize);
+  fiber->warp = WarpIndexOf(fiber->index, g_block->block_dim);
   ++g_block->warp_waiting[fiber->warp];
   YieldToScheduler();
   fiber->waiting = WaitKind::kNone;
@@ -340,7 +475,7 @@ inline void Syncwarp() {
 // The lane's slot base in the running block's shuffle window.
 template <typename T>
 inline T* WarpSlots() {
-  const unsigned int warp = t_thread_idx.x / kWarpSize;
+  const int warp = WarpIndexOf(t_thread_idx, t_block_dim);
   char* base = g_block->shuffle +
                static_cast<std::size_t>(warp) * kWarpSize * kShuffleLaneBytes;
   return reinterpret_cast<T*>(base);
@@ -411,15 +546,42 @@ inline void MbarrierSettle(const void* barrier) {
   MbarrierBits(barrier) = bits;
 }
 
+//: The pending transaction bytes a phase may carry. The field is twenty bits,
+//: and an object that would overflow it is refused: the count would otherwise
+//: carry into the phase bit and silence a wait that should have run.
+constexpr std::uint64_t kMbarrierMaxPendingBytes =
+    (1ull << kMbarrierBytesBits) - 1ull;
+
+inline std::uint64_t MbarrierPendingBytes(const void* barrier) {
+  return (MbarrierBits(barrier) >> kMbarrierBytesShift) &
+         kMbarrierMaxPendingBytes;
+}
+
 inline void MbarrierExpectBytes(const void* barrier, int bytes) {
   if (bytes <= 0) return;
+  const std::uint64_t pending = MbarrierPendingBytes(barrier);
+  if (pending + static_cast<std::uint64_t>(bytes) > kMbarrierMaxPendingBytes) {
+    std::fprintf(stderr,
+                 "emu: mbarrier expect_tx of %d bytes overflows %llu pending\n",
+                 bytes, static_cast<unsigned long long>(pending));
+    std::abort();
+  }
   MbarrierBits(barrier) += static_cast<std::uint64_t>(bytes)
                            << kMbarrierBytesShift;
 }
 
-// A copy that landed `bytes` removes them from the pending count.
+// A copy that landed `bytes` removes them from the pending count. A copy larger
+// than the pending count is a kernel defect, and it would borrow from the
+// arrival field, so it stops the run and names both counts.
 inline void MbarrierCopiedBytes(const void* barrier, int bytes) {
   if (bytes <= 0) return;
+  const std::uint64_t pending = MbarrierPendingBytes(barrier);
+  if (static_cast<std::uint64_t>(bytes) > pending) {
+    std::fprintf(stderr,
+                 "emu: mbarrier copy of %d bytes completed with %llu pending\n",
+                 bytes, static_cast<unsigned long long>(pending));
+    std::abort();
+  }
   const std::uint64_t removed = static_cast<std::uint64_t>(bytes)
                                 << kMbarrierBytesShift;
   MbarrierBits(barrier) -= removed;
@@ -449,7 +611,7 @@ inline void MbarrierWaitParity(const void* barrier, int phase) {
   if (g_block == nullptr) return;
   if (MbarrierTryWaitParity(barrier, phase)) return;
   Fiber* fiber =
-      g_block->fibers[static_cast<std::size_t>(g_block->current)].get();
+      &(*g_block->fibers)[static_cast<std::size_t>(g_block->current)];
   fiber->waiting = WaitKind::kMbarrier;
   fiber->barrier = barrier;
   fiber->phase = phase;
@@ -468,7 +630,7 @@ inline void NamedBarrierSync(int id, int count) {
     std::abort();
   }
   Fiber* fiber =
-      g_block->fibers[static_cast<std::size_t>(g_block->current)].get();
+      &(*g_block->fibers)[static_cast<std::size_t>(g_block->current)];
   g_block->named_count[id] = count;
   fiber->waiting = WaitKind::kNamedBarrier;
   fiber->named = id;
@@ -500,6 +662,9 @@ struct SharedRegion {
   std::uint32_t token = 0;     // the region's first byte in the shared space
   const void* base = nullptr;  // its first byte in host memory
   std::size_t bytes = 0;
+  // A region the address conversion registered before any declaration stated a
+  // window. It holds one byte, and a declaration that covers it absorbs it.
+  bool placeholder = false;
 };
 
 //: The registered regions of the running block. One block runs at a time, so
@@ -527,9 +692,51 @@ inline void ResetSharedRegions() {
 // step. The token is aligned to one kilobyte, because that is the frame the
 // 128-byte swizzle permutes inside: the device states the same requirement on a
 // staged panel with `__align__(1024)`.
+//
+// A self-registered placeholder grows into the window a later declaration
+// states and keeps its token. `__cvta_generic_to_shared` sees a bare pointer,
+// so it can state one byte; a descriptor built before the declaration names
+// that byte. A device's descriptor is pure address arithmetic and does not care
+// when the declaration arrives, so the placeholder becomes the window. That is
+// only sound while the placeholder is the topmost region: growing anything else
+// could cover a region declared after it.
 inline std::uint32_t RegisterSharedRegion(const void* base, std::size_t bytes) {
-  for (const SharedRegion& region : SharedRegions()) {
-    if (region.base == base && region.bytes >= bytes) return region.token;
+  // A declaration of no bytes still occupies one, or the next region would take
+  // its token and either could later grow into the other.
+  if (bytes == 0) bytes = 1;
+  for (SharedRegion& region : SharedRegions()) {
+    if (region.base != base) continue;
+    if (region.bytes >= bytes) return region.token;
+    const bool topmost =
+        region.token + static_cast<std::uint32_t>(region.bytes) == SharedTop();
+    if (!topmost) return region.token;
+    // Grow the topmost region.
+    region.bytes = bytes;
+    SharedTop() = region.token + static_cast<std::uint32_t>(bytes);
+    return region.token;
+  }
+  const char* declared = static_cast<const char*>(base);
+  for (SharedRegion& region : SharedRegions()) {
+    if (!region.placeholder) continue;
+    if (region.token + 1 != SharedTop()) continue;
+    const char* placeholder = static_cast<const char*>(region.base);
+    if (placeholder < declared || placeholder >= declared + bytes) continue;
+    // Absorb the covered placeholder, keeping its token, and drop any other
+    // placeholder the window now covers: its address must resolve to this
+    // region and not to the byte it registered.
+    region.base = base;
+    region.bytes = bytes;
+    region.placeholder = false;
+    SharedTop() = region.token + static_cast<std::uint32_t>(bytes);
+    std::vector<SharedRegion>& regions = SharedRegions();
+    for (std::size_t i = regions.size(); i-- > 0;) {
+      const char* other = static_cast<const char*>(regions[i].base);
+      if (!regions[i].placeholder) continue;
+      if (other >= declared && other < declared + bytes) {
+        regions.erase(regions.begin() + static_cast<std::ptrdiff_t>(i));
+      }
+    }
+    return region.token;
   }
   SharedRegion region;
   region.token = (SharedTop() + 1023u) & ~1023u;
@@ -568,11 +775,22 @@ inline std::uint32_t __cvta_generic_to_shared(const void* pointer) {
       return region.token + static_cast<std::uint32_t>(address - base);
     }
   }
-  return emu::RegisterSharedRegion(pointer, 1);
+  const std::uint32_t token = emu::RegisterSharedRegion(pointer, 1);
+  for (emu::SharedRegion& region : emu::SharedRegions()) {
+    if (region.token == token) region.placeholder = true;
+  }
+  return token;
 }
 
 #define __syncthreads() (::nanochat::emu::Syncthreads())
 #define __syncwarp() (::nanochat::emu::Syncwarp())
+
+// The fence forms. The engine defers nothing, so a commit, a staged copy, and a
+// barrier wait have no later finish, and a fence between them orders nothing
+// that could be reordered. A fence is therefore accepted and empty.
+inline void __threadfence() {}
+inline void __threadfence_block() {}
+inline void __threadfence_system() {}
 
 namespace nanochat {
 namespace emu {
@@ -607,6 +825,24 @@ inline float atomicAdd(float* address, float value) {
   return ::nanochat::emu::AtomicAdd(address, value);
 }
 
+// The `double` form, which the reduction families use to accumulate one block
+// partial into a module global. The device serves it with a compare-and-swap
+// loop, so every addition is exact; the host serialises the same additions, in
+// one of the orders the device permits.
+inline double atomicAdd(double* address, double value) {
+  std::lock_guard<std::mutex> lock(::nanochat::emu::AtomicMutex());
+  const double previous = *address;
+  *address = previous + value;
+  return previous;
+}
+
+inline unsigned int atomicAdd(unsigned int* address, unsigned int value) {
+  std::lock_guard<std::mutex> lock(::nanochat::emu::AtomicMutex());
+  const unsigned int previous = *address;
+  *address = previous + value;
+  return previous;
+}
+
 inline unsigned int atomicCAS(unsigned int* address, unsigned int compare,
                               unsigned int value) {
   return ::nanochat::emu::AtomicCas(address, compare, value);
@@ -628,17 +864,18 @@ namespace emu {
 template <typename T, typename LaneFn>
 inline T Shfl(unsigned int /*mask*/, T value, LaneFn lane_of) {
   Fiber* fiber =
-      g_block->fibers[static_cast<std::size_t>(g_block->current)].get();
+      &(*g_block->fibers)[static_cast<std::size_t>(g_block->current)];
   T* slots = WarpSlots<T>();
-  slots[t_thread_idx.x % kWarpSize] = value;
-  const int warp = static_cast<int>(t_thread_idx.x / kWarpSize);
+  const int self = LaneIndexOf(t_thread_idx, t_block_dim);
+  slots[self] = value;
+  const int warp = WarpIndexOf(t_thread_idx, t_block_dim);
   fiber->waiting = WaitKind::kWarp;
   fiber->warp = warp;
   ++g_block->warp_waiting[warp];
   YieldToScheduler();
   fiber->waiting = WaitKind::kNone;
   T result = value;
-  const int from = lane_of(static_cast<int>(t_thread_idx.x % kWarpSize));
+  const int from = lane_of(self);
   if (from >= 0 && from < kWarpSize)
     result = slots[static_cast<std::size_t>(from)];
   // The read-ahead barrier: every lane has now consumed this exchange, so the
@@ -763,42 +1000,57 @@ bool ReleaseBarriers(BlockRuntime& runtime);
 template <typename Kernel, typename... Args>
 void RunBlock(Kernel kernel, const dim3& block_idx, const dim3& block_dim,
               const dim3& grid_dim, char* shuffle, char* dynamic_shared,
-              int threads, Args... args) {
+              char* stacks, std::vector<Fiber>* pool, int threads,
+              Args... args) {
   BlockRuntime runtime;
   runtime.shuffle = shuffle;
   runtime.dynamic_shared = dynamic_shared;
-  runtime.fibers.reserve(static_cast<std::size_t>(threads));
+  runtime.block_dim = block_dim;
+  runtime.reverse = ReverseSchedule();
+  runtime.fibers = pool;
+  // One callable for the whole launch: every thread of every block runs the
+  // same kernel with the same arguments, so the captured call is built once
+  // instead of once per fiber. A kernel with a wide argument list does not fit
+  // the small-buffer form of `std::function`, so a per-fiber copy would be one
+  // heap allocation per thread.
+  const std::function<void()> entry = [kernel, args...] { kernel(args...); };
   const unsigned int bx = block_dim.x > 0 ? block_dim.x : 1;
   const unsigned int by = block_dim.y > 0 ? block_dim.y : 1;
   // `makecontext` is a `setjmp` to the compiler, so the loop index lives in
   // `runtime` for the same reason the scheduler's does; see below.
   for (runtime.cursor = 0; runtime.cursor < threads; ++runtime.cursor) {
     const unsigned int index = static_cast<unsigned int>(runtime.cursor);
-    auto fiber = std::make_unique<Fiber>();
-    fiber->stack.reset(new char[kFiberStackBytes]);
+    Fiber* fiber = &(*pool)[static_cast<std::size_t>(runtime.cursor)];
+    *fiber = Fiber();
+    fiber->stack =
+        stacks + static_cast<std::size_t>(runtime.cursor) * kFiberStackBytes;
+    std::memset(fiber->stack, kStackGuardByte, kStackGuardBytes);
     fiber->index = dim3(index % bx, (index / bx) % by, index / (bx * by));
-    fiber->entry = [kernel, args...] { kernel(args...); };
+    fiber->entry = &entry;
     fiber->runnable = true;
     getcontext(&fiber->context);
-    fiber->context.uc_stack.ss_sp = fiber->stack.get();
+    fiber->context.uc_stack.ss_sp = fiber->stack;
     fiber->context.uc_stack.ss_size = kFiberStackBytes;
     fiber->context.uc_link = nullptr;
     makecontext(&fiber->context, &detail::FiberEntry, 0);
-    runtime.fibers.push_back(std::move(fiber));
   }
 
   // The shared address space is the block's, so a region a block registered
-  // does not outlive it.
+  // does not outlive it. The mapped `__shared__` objects are the block's
+  // window too, and a device hands a block uninitialized memory, so they take
+  // the poison fill before the first fiber runs.
   ResetSharedRegions();
+  PoisonSharedStatics();
   g_block = &runtime;
   // The loop position lives in `runtime` rather than in a local: `swapcontext`
   // is a `setjmp`, and a local modified across it can be indeterminate when a
   // fiber yields (GCC's `-Wclobbered`). `runtime` is address-taken, so it stays
   // in memory.
   while (runtime.finished < threads) {
-    for (runtime.cursor = 0; runtime.cursor < threads; ++runtime.cursor) {
+    for (int step = 0; step < threads; ++step) {
+      runtime.cursor = runtime.reverse ? threads - 1 - step : step;
       Fiber* fiber =
-          runtime.fibers[static_cast<std::size_t>(runtime.cursor)].get();
+          &(*runtime.fibers)[static_cast<std::size_t>(runtime.cursor)];
       if (!fiber->runnable) continue;
       fiber->runnable = false;
       runtime.current = runtime.cursor;
@@ -832,17 +1084,30 @@ void LaunchEmulatedKernel(Kernel kernel, dim3 grid, dim3 block,
         static_cast<std::size_t>(threads), kMaxBlockThreads);
     std::abort();
   }
+  if (shared_bytes > kMaxDynamicSharedBytesOptin) {
+    std::fprintf(stderr,
+                 "emu: a launch asked for %zu dynamic shared bytes, above the "
+                 "%zu the device offers\n",
+                 shared_bytes, kMaxDynamicSharedBytesOptin);
+    std::abort();
+  }
 
   std::vector<char> shuffle(static_cast<std::size_t>(kMaxWarps) * kWarpSize *
                             kShuffleLaneBytes);
-  // The dynamic shared memory. One buffer serves every block, because the
-  // blocks run one after another.
+  // The stacks and the fiber array are one pool per launch: blocks run one at a
+  // time, so a block's share is free when the next block starts. The stacks are
+  // deliberately not value-initialised, which would clear tens of megabytes on
+  // every launch; an unwritten local therefore reads the previous block's
+  // stack, the mirror of the defect the shared poison exists to expose.
+  std::unique_ptr<char[]> stacks(new char[threads * kFiberStackBytes]);
+  std::vector<Fiber> pool(threads);
   std::vector<char> dynamic_shared(shared_bytes > 0 ? shared_bytes : 1);
   for (unsigned int bz = 0; bz < grid.z; ++bz) {
     for (unsigned int by_ = 0; by_ < grid.y; ++by_) {
       for (unsigned int bx_ = 0; bx_ < grid.x; ++bx_) {
         RunBlock(kernel, dim3(bx_, by_, bz), block, grid, shuffle.data(),
-                 dynamic_shared.data(), static_cast<int>(threads), args...);
+                 dynamic_shared.data(), stacks.get(), &pool,
+                 static_cast<int>(threads), args...);
       }
     }
   }

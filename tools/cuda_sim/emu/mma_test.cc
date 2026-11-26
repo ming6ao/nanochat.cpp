@@ -6,6 +6,13 @@
 // ragged leading dimension with a poisoned pad, an accumulator read back, an
 // in-place accumulation, the bf16 conversions, and the asynchronous copy.
 //
+// Two cases cover the block runtime itself. The first states that the mapped
+// `__shared__` window arrives poisoned and not zeroed, on every block and not
+// only the first, because a device gives a block uninitialized shared memory
+// and C++ zeroes a function-static object once. The second states that a warp
+// is 32 consecutive threads of the device's own numbering, which spans both
+// rows of a block whose `blockDim.y` is two.
+//
 // The operands are multiples of a power of two, so every product and every
 // 16-term sum is exact in fp32 and a mismatch is a mapping defect.
 //
@@ -410,6 +417,147 @@ void CheckPipelineCopy() {
   Expect(destination[64] == 0xAB, "a zfill copy leaves the rest", kCase);
 }
 
+// --- The block runtime's own properties -------------------------------------
+
+//: Reads one `__shared__` word before writing it. A device hands this block
+//: uninitialized shared memory, so the value is whatever the window held. The
+//: write at the end is what a second block would see if the window persisted.
+__global__ void SharedPoisonKernel(std::uint32_t* out) {
+  __shared__ std::uint32_t cell;
+  out[blockIdx.x] = cell;
+  __syncthreads();
+  cell = 0xdeadbeefu;
+}
+
+//: The same read on a `bool`, which is the one type the fill cannot keep legal:
+//: C++ allows only zero or one in a `bool`, and the loud byte is neither. A
+//: kernel that reads an uninitialized `bool` is defective on a device too, so
+//: the case states what the engine does and not that the read is legal: the
+//: flag reads as *set*, and the run reports the defect instead of hiding it
+//: behind a zero.
+__global__ void SharedBoolPoisonKernel(int* out) {
+  __shared__ bool flag;
+  out[blockIdx.x] = flag ? 1 : 0;
+  __syncthreads();
+  flag = false;
+}
+
+void CheckSharedPoison() {
+  const char* kCase = "shared poison";
+  constexpr int kBlocks = 4;
+  std::vector<std::uint32_t> got(kBlocks, 0xffffffffu);
+  nanochat::cuda_backend::Launch(SharedPoisonKernel, dim3(kBlocks), dim3(8), 0,
+                                 got.data());
+
+  std::uint32_t poison = 0;
+  std::memset(&poison, nanochat::emu::kSharedPoisonByte, sizeof(poison));
+  for (int block = 0; block < kBlocks; ++block) {
+    if (got[static_cast<std::size_t>(block)] == 0) {
+      Fail("a shared read before the write must not answer zero", kCase);
+      continue;
+    }
+    if (got[static_cast<std::size_t>(block)] == 0xdeadbeefu) {
+      Fail("a block must not inherit the previous block's shared window",
+           kCase);
+      continue;
+    }
+    Expect(got[static_cast<std::size_t>(block)] == poison,
+           "the fill is the poison word", kCase);
+  }
+
+  std::vector<int> flags(kBlocks, -1);
+  nanochat::cuda_backend::Launch(SharedBoolPoisonKernel, dim3(kBlocks), dim3(8),
+                                 0, flags.data());
+  for (int block = 0; block < kBlocks; ++block) {
+    const int value = flags[static_cast<std::size_t>(block)];
+    if (value == 0) {
+      Fail("a poisoned bool must not read as clear", kCase);
+      continue;
+    }
+    if (block > 0) {
+      Expect(value > 0, "a block must not inherit the previous block's bool",
+             kCase);
+    }
+  }
+}
+
+//: One exchange over a block whose `blockDim.y` is two. A warp is 32
+//: consecutive threads of `x + blockDim.x * y`, so the row of thirty-two
+//: threads at `y = 0` is warp 0 and the row at `y = 1` is warp 1. Reading
+//: `threadIdx.x` alone would put both rows in one warp and the rows would read
+//: each other's slots.
+__global__ void TwoRowWarpKernel(int* out) {
+  const int stamp =
+      static_cast<int>(threadIdx.x) + 100 * static_cast<int>(threadIdx.y);
+  const int partner = __shfl_xor_sync(0xffffffffu, stamp, 1);
+  __syncwarp();
+  out[static_cast<int>(threadIdx.y) * static_cast<int>(blockDim.x) +
+      static_cast<int>(threadIdx.x)] = partner;
+}
+
+void CheckTwoRowWarp() {
+  const char* kCase = "warp over two block rows";
+  constexpr int kColumns = 32;
+  constexpr int kRows = 2;
+  std::vector<int> got(static_cast<std::size_t>(kColumns) * kRows, 0);
+  nanochat::cuda_backend::Launch(TwoRowWarpKernel, dim3(1u),
+                                 dim3(static_cast<unsigned int>(kColumns),
+                                      static_cast<unsigned int>(kRows)),
+                                 0, got.data());
+  for (int y = 0; y < kRows; ++y) {
+    for (int x = 0; x < kColumns; ++x) {
+      const int want = (x ^ 1) + 100 * y;
+      if (got[static_cast<std::size_t>(y) * kColumns + x] != want) {
+        Fail("the exchange must stay inside the row's own warp", kCase);
+        return;
+      }
+    }
+  }
+}
+
+//: A kernel with the barrier between the write and the read missing. Ascending,
+//: the writer is the first fiber and every reader sees the write. Descending,
+//: the readers run first and only the writer sees it. The case is the control
+//: for the two-order comparison the family checks run: it proves the order is
+//: observable, so a family that passes both orders has its barriers and did not
+//: pass by luck.
+__global__ void MissingBarrierKernel(int* out) {
+  __shared__ int cell;
+  if (threadIdx.x == 0) cell = 7;
+  out[blockIdx.x * blockDim.x + threadIdx.x] = cell;
+}
+
+void CheckScheduleOrderIsObservable() {
+  const char* kCase = "schedule order";
+  constexpr int kThreads = 8;
+  std::vector<int> ascending(kThreads, 0);
+  std::vector<int> descending(kThreads, 0);
+
+  nanochat::emu::SetReverseSchedule(false);
+  nanochat::cuda_backend::Launch(MissingBarrierKernel, dim3(1u),
+                                 dim3(static_cast<unsigned int>(kThreads)), 0,
+                                 ascending.data());
+  nanochat::emu::SetReverseSchedule(true);
+  nanochat::cuda_backend::Launch(MissingBarrierKernel, dim3(1u),
+                                 dim3(static_cast<unsigned int>(kThreads)), 0,
+                                 descending.data());
+  nanochat::emu::SetReverseSchedule(false);
+
+  for (int i = 0; i < kThreads; ++i) {
+    Expect(ascending[static_cast<std::size_t>(i)] == 7,
+           "ascending runs the writer first, so every reader sees the write",
+           kCase);
+  }
+  int saw_the_write = 0;
+  for (int i = 0; i < kThreads; ++i) {
+    if (descending[static_cast<std::size_t>(i)] == 7) ++saw_the_write;
+  }
+  Expect(saw_the_write == 1,
+         "descending runs the readers before the writer, so only the writer "
+         "sees the write",
+         kCase);
+}
+
 }  // namespace
 
 int main() {
@@ -426,6 +574,9 @@ int main() {
   CheckBf16Conversions();
   CheckFp8Mma();
   CheckPipelineCopy();
+  CheckSharedPoison();
+  CheckTwoRowWarp();
+  CheckScheduleOrderIsObservable();
 
   if (g_failures != 0) {
     std::fprintf(stderr, "mma_emu: %d check(s) failed\n", g_failures);

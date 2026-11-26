@@ -39,6 +39,20 @@
 #define ValueGateBackward EmuValueGateBackward
 #define AttentionForward EmuAttentionForward
 #define AttentionBackward EmuAttentionBackward
+#define QkPrepForward EmuQkPrepForward
+#define QkPrepBackward EmuQkPrepBackward
+#define ClassifierForward EmuClassifierForward
+#define ClassifierBackward EmuClassifierBackward
+#define EmbeddingForward EmuEmbeddingForward
+#define EmbeddingBackward EmuEmbeddingBackward
+#define AdamWUpdate EmuAdamWUpdate
+#define RowReduce EmuRowReduce
+#define SpanReduce EmuSpanReduce
+#define GradNorm EmuGradNorm
+#define ScalarDot EmuScalarDot
+#define SumFp32 EmuSumFp32
+#define SmearForward EmuSmearForward
+#define SmearBackward EmuSmearBackward
 // The fused Muon path (`backends/cuda/kernels/muon_fused.cu`). Its entry is the
 // one the seam keeps, so it is renamed like the seam entries above: a
 // simulator suite can call `EmuMuonFusedUpdate` and compare it with the CPU

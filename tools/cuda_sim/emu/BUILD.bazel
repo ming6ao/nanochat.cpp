@@ -55,31 +55,6 @@ cc_library(
     ],
 )
 
-# The emulated kernel sources. Bazel's C++ rules do not accept a `.cu` file in
-# `srcs`, so each one is copied to a `.cc` name; the copy is compiled by the
-# host compiler with the stubs above. The device bodies are byte-identical to
-# the originals -- only the launch mechanism and the seam symbol names differ.
-genrule(
-    name = "rms_norm_emulated_source",
-    srcs = ["//backends/cuda/kernels:rms_norm.cu"],
-    outs = ["rms_norm_emu.cc"],
-    cmd = "cp $< $@",
-)
-
-genrule(
-    name = "pointwise_emulated_source",
-    srcs = ["//backends/cuda/kernels:pointwise.cu"],
-    outs = ["pointwise_emu.cc"],
-    cmd = "cp $< $@",
-)
-
-genrule(
-    name = "fp8_emulated_source",
-    srcs = ["//backends/cuda/kernels:fp8.cu"],
-    outs = ["fp8_emu.cc"],
-    cmd = "cp $< $@",
-)
-
 # The macro-based emulator cannot express `extern __shared__ T name[];`,
 # because `__shared__` maps to `static`. The executed-source rewrite turns the
 # one declaration into a pointer to the block's dynamic shared buffer. The
@@ -98,18 +73,36 @@ genrule(
     cmd = "sed -E 's/extern __shared__ +([A-Za-z_][A-Za-z0-9_]*) +([A-Za-z_][A-Za-z0-9_]*)\\[\\];/\\1* \\2 = static_cast<\\1*>(::nanochat::emu::DynamicShared());/' $< > $@",
 )
 
-# The fused Muon path. A plain copy: the kernel declares its two GEMM tile
-# stages and its two reduction scratch arrays as static `__shared__`, which the
-# mapping in `cuda_emu.h` already covers, so no `extern __shared__` rewrite is
-# needed here. The driver selection inside the source then does what section 8
-# describes: the emulator answers 0 for `cudaDevAttrCooperativeLaunch`, so the
-# emulated build takes the phase driver, one launch per phase execution.
-genrule(
-    name = "muon_fused_emulated_source",
-    srcs = ["//backends/cuda/kernels:muon_fused.cu"],
-    outs = ["muon_fused_emu.cc"],
-    cmd = "cp $< $@",
-)
+# The emulated kernel sources, one copy per file. Bazel's C++ rules accept no
+# `.cu` in `srcs`, so each device source is copied to a `.cc` name and compiled
+# by the host compiler with the stubs above. The body is byte-identical to the
+# original; only the launch mechanism and the seam symbol names differ, through
+# `emu_prelude.h`.
+#
+# A source whose shared window is dynamic (`extern __shared__`) needs the extra
+# rewrite below instead, because `__shared__` maps to a static object.
+[
+    genrule(
+        name = name + "_emulated_source",
+        srcs = [src],
+        outs = [name + "_emu.cc"],
+        cmd = "cp $< $@",
+    )
+    for name, src in [
+        ("adamw", "//backends/cuda/kernels:adamw.cu"),
+        ("fp8", "//backends/cuda/kernels:fp8.cu"),
+        ("classifier", "//backends/cuda/kernels:classifier.cu"),
+        ("embedding", "//backends/cuda/kernels:embedding.cu"),
+        ("grad_norm", "//backends/cuda/kernels:grad_norm.cu"),
+        ("muon_fused", "//backends/cuda/kernels:muon_fused.cu"),
+        ("pointwise", "//backends/cuda/kernels:pointwise.cu"),
+        ("qk_prep", "//backends/cuda/kernels:qk_prep.cu"),
+        ("rms_norm", "//backends/cuda/kernels:rms_norm.cu"),
+        ("row_reduce", "//backends/cuda:row_reduce.cu"),
+        ("smear", "//backends/cuda/kernels:smear.cu"),
+        ("span_reduce", "//backends/cuda:span_reduce.cu"),
+    ]
+]
 
 # The engine's host runtime: the execution geometry, the fiber scheduler's entry
 # point and barrier release, the launch counters, and the runtime entry points
@@ -136,11 +129,19 @@ cc_library(
 cc_library(
     name = "emulated_kernels",
     srcs = [
+        ":adamw_emulated_source",
         ":attention_emulated_source",
+        ":classifier_emulated_source",
+        ":embedding_emulated_source",
         ":fp8_emulated_source",
+        ":grad_norm_emulated_source",
         ":muon_fused_emulated_source",
         ":pointwise_emulated_source",
+        ":qk_prep_emulated_source",
         ":rms_norm_emulated_source",
+        ":row_reduce_emulated_source",
+        ":smear_emulated_source",
+        ":span_reduce_emulated_source",
         ":value_gate_emulated_source",
     ],
     copts = nanochat_copts() + [
@@ -240,6 +241,48 @@ cc_library(
     deps = [
         "//include/nanochat:nanochat",
         "//src:device_profile",
+    ],
+)
+
+# The Hopper attention forward tile. It is an `sm_90a` source that reaches every
+# instruction through `hopper_ops.cuh`, whose emulation arm is the host mapping,
+# so the host compiler can compile the real file: the tile and its mechanisms are
+# the same text a device build reads. Its operands are bf16 by construction, so
+# the library states that precision for itself.
+genrule(
+    name = "attention_hopper_emulated_source",
+    srcs = ["//backends/cuda/kernels:attention_hopper.cu"],
+    outs = ["attention_hopper_emu.cc"],
+    # The tile states the alignment on its dynamic window
+    # (`extern __shared__ __align__(1024) char smem[];`), which is a device
+    # property of the window and not a value a host array needs, so the
+    # qualifier is dropped in the same pass that names the block buffer. The
+    # declared window is `T name[];` with an optional `__align__(n)` in front,
+    # and the rewrite turns it into a pointer at the block's buffer.
+    cmd = "sed -E 's/extern __shared__ +(__align__\\([0-9]+\\) +)?([A-Za-z_][A-Za-z0-9_]*) +([A-Za-z_][A-Za-z0-9_]*)\\[\\];/\\2* \\3 = static_cast<\\2*>(::nanochat::emu::DynamicShared());/' $< > $@",
+)
+
+cc_library(
+    name = "emulated_attention_hopper",
+    srcs = [":attention_hopper_emulated_source"],
+    hdrs = [
+        "//backends/cuda/kernels:attention_hopper.h",
+    ],
+    copts = nanochat_copts() + [
+        "-I.",
+        "-Itools/cuda_sim/emu",
+        "-include",
+        "tools/cuda_sim/emu/emu_prelude.h",
+        "-Wno-unknown-pragmas",
+        "-Wno-unused-parameter",
+        "-Wno-unused-function",
+    ],
+    local_defines = ["NANOCHAT_PRECISION=1"],
+    deps = [
+        ":cuda_headers",
+        ":emu_runtime",
+        "//backends/cuda/kernels:hopper_ops",
+        "//include/nanochat:nanochat",
     ],
 )
 

@@ -49,6 +49,7 @@
 #include "nanochat/kernels.h"
 #include "nanochat/sandbox.h"
 #include "nanochat/tensor.h"
+#include "tests/emu_compare.h"
 #include "tools/cuda_sim/emu/cuda_emu.h"
 #include "tools/cuda_sim/emu/emu_kernels.h"
 
@@ -71,86 +72,19 @@ using nanochat::kernels::PointwiseForward;
 using nanochat::kernels::RmsNormBackward;
 using nanochat::kernels::RmsNormForward;
 
-int g_failures = 0;
-
-void Fail(const std::string& message) {
-  std::fprintf(stderr, "FAIL: %s\n", message.c_str());
-  ++g_failures;
-}
+using nanochat::test::emu::ExpectClose;
+using nanochat::test::emu::Fail;
+using nanochat::test::emu::Failures;
+using nanochat::test::emu::Format;
+using nanochat::test::emu::MakeInput;
+using nanochat::test::emu::ToFloat;
+using nanochat::test::emu::ToStorage;
 
 // For the assertions that are about the run and not about a value: which driver
 // ran, how many launches it made, and whether a cooperative launch was
 // recorded.
 void ExpectTrue(bool condition, const std::string& what) {
   if (!condition) Fail(what);
-}
-
-std::string Format(const char* fmt, ...) {
-  char buffer[512];
-  va_list args;
-  va_start(args, fmt);
-  std::vsnprintf(buffer, sizeof(buffer), fmt, args);
-  va_end(args);
-  return std::string(buffer);
-}
-
-// The tolerance for this comparison. records the backend's overall tolerance;
-// the atol/rtol split here is the test's own.
-//
-// The emulated kernels store `ComputeType`, so a bf16 build rounds every result
-// to 7 mantissa bits while the fp64 host reference below does not. The bounds
-// therefore carry that storage granularity in the bf16 build.
-double Atol() { return nanochat::kComputeIsBf16 ? 0.01 : 1e-5; }
-
-double Rtol() { return nanochat::kComputeIsBf16 ? 0.02 : 1e-4; }
-
-void ExpectClose(const std::vector<float>& got, const std::vector<float>& want,
-                 const std::string& what) {
-  if (got.size() != want.size()) {
-    Fail(Format("%s: size %zu vs %zu", what.c_str(), got.size(), want.size()));
-    return;
-  }
-  for (std::size_t i = 0; i < got.size(); ++i) {
-    const double limit =
-        Atol() +
-        Rtol() * std::max<double>({std::fabs(got[i]), std::fabs(want[i])});
-    if (!(std::fabs(static_cast<double>(got[i]) -
-                    static_cast<double>(want[i])) <= limit)) {
-      Fail(Format("%s[%zu]: emulated %.9g vs reference %.9g", what.c_str(), i,
-                  got[i], want[i]));
-      return;
-    }
-  }
-}
-
-// A deterministic, well-conditioned input. Large enough that the comparison
-// does not saturate, and varied enough that a wrong reduction order shows up.
-std::vector<float> MakeInput(std::size_t count, float scale, int seed) {
-  std::vector<float> out(count);
-  std::uint32_t state = static_cast<std::uint32_t>(seed) * 2654435761u + 1u;
-  for (std::size_t i = 0; i < count; ++i) {
-    state = state * 1664525u + 1013904223u;
-    const float unit =
-        static_cast<float>((state >> 8) & 0xffffu) / 65535.0f - 0.5f;
-    out[i] = unit * scale;
-  }
-  return out;
-}
-
-ComputeType ToStorage(float value) { return value; }
-
-float ToFloat(ComputeType value) { return value; }
-
-std::vector<ComputeType> ToStorage(const std::vector<float>& values) {
-  std::vector<ComputeType> out(values.size());
-  for (std::size_t i = 0; i < values.size(); ++i) out[i] = ToStorage(values[i]);
-  return out;
-}
-
-std::vector<float> ToFloat(const std::vector<ComputeType>& values) {
-  std::vector<float> out(values.size());
-  for (std::size_t i = 0; i < values.size(); ++i) out[i] = ToFloat(values[i]);
-  return out;
 }
 
 void CheckRmsNormForward(int rows, int dim) {
@@ -196,38 +130,123 @@ void CheckRmsNormBackward(int rows, int dim) {
               Format("rms_norm backward rows=%d dim=%d", rows, dim));
 }
 
-void CheckPointwiseForward(PointwiseOp op, int n) {
-  const std::vector<ComputeType> a =
-      ToStorage(MakeInput(static_cast<std::size_t>(n), 3.0f, 7));
-  const std::vector<ComputeType> b =
-      ToStorage(MakeInput(static_cast<std::size_t>(n), 1.5f, 9));
-  const float alpha = 0.75f;
-  const float beta = 1.25f;
+// The geometry a code reads, or zeros when the count carries none. `kRowScale`
+// reads `row_width`, and `kRotatePair` reads `row_width` as the head width, the
+// head rows through `heads`, and the table position through `seq`. The widths
+// divide the count and the head rows divide the head width's rows, which is the
+// family's own guard: a geometry the family would reject proves nothing.
+struct Geometry {
+  int row_width = 0;
+  int heads = 0;
+  int seq = 0;
+};
 
-  std::vector<ComputeType> reference(static_cast<std::size_t>(n));
-  std::vector<ComputeType> emulated(static_cast<std::size_t>(n));
-  // The scalar argument list became PointwiseParams (seam version 2).
+Geometry GeometryFor(PointwiseOp op, int n) {
+  Geometry geometry;
+  if (op == PointwiseOp::kRowScale) {
+    for (int width : {8, 4, 2, 1}) {
+      if (n % width == 0) {
+        geometry.row_width = width;
+        break;
+      }
+    }
+    return geometry;
+  }
+  if (op != PointwiseOp::kRotatePair) return geometry;
+  for (int width : {8, 4, 2}) {
+    if (n % width != 0) continue;
+    const int rows = n / width;
+    for (int heads = rows; heads >= 1; --heads) {
+      if (rows % heads != 0) continue;
+      geometry.row_width = width;
+      geometry.heads = heads;
+      geometry.seq = rows / heads;
+      return geometry;
+    }
+  }
+  return geometry;
+}
+
+// The operand, in the domain of the code. `kLog` and `kRsqrt` each answer a NaN
+// outside their domain on the reference and on the device alike, and a NaN
+// against a NaN is not a comparison, so the two stay positive.
+std::vector<ComputeType> OperandValues(PointwiseOp op, int n, float scale,
+                                       int seed) {
+  std::vector<float> values =
+      MakeInput(static_cast<std::size_t>(n), scale, seed);
+  if (op == PointwiseOp::kLog || op == PointwiseOp::kRsqrt) {
+    for (float& value : values) value = std::fabs(value) + 0.25f;
+  }
+  return ToStorage(values);
+}
+
+// The two tables the rotation reads: one value per table position and head
+// element, so a wrong table index changes the result.
+void FillTables(const Geometry& geometry, std::vector<float>* cos_table,
+                std::vector<float>* sin_table) {
+  const int half = geometry.row_width / 2;
+  const int positions = geometry.seq * half;
+  cos_table->assign(static_cast<std::size_t>(positions), 0.0f);
+  sin_table->assign(static_cast<std::size_t>(positions), 0.0f);
+  for (int position = 0; position < positions; ++position) {
+    const float angle = 0.1f * static_cast<float>(position + 1);
+    (*cos_table)[static_cast<std::size_t>(position)] = std::cos(angle);
+    (*sin_table)[static_cast<std::size_t>(position)] = std::sin(angle);
+  }
+}
+
+// The parameter block a code reads, geometry included.
+PointwiseParams PointwiseParamsFor(PointwiseOp op, int n,
+                                   const Geometry& geometry,
+                                   const std::vector<float>& cos_table,
+                                   const std::vector<float>& sin_table,
+                                   float alpha, float beta) {
   PointwiseParams params;
   params.op = op;
   params.count = n;
   params.alpha = alpha;
   params.beta = beta;
+  params.row_width = geometry.row_width;
+  params.heads = geometry.heads;
+  params.seq = geometry.seq;
+  params.cos_table = cos_table.empty() ? nullptr : cos_table.data();
+  params.sin_table = sin_table.empty() ? nullptr : sin_table.data();
+  return params;
+}
+
+void CheckPointwiseForward(PointwiseOp op, int n) {
+  const std::vector<ComputeType> a = OperandValues(op, n, 3.0f, 7);
+  const std::vector<ComputeType> b = OperandValues(op, n, 1.5f, 9);
+  const float alpha = 0.75f;
+  const float beta = 1.25f;
+  const Geometry geometry = GeometryFor(op, n);
+  std::vector<float> cos_table;
+  std::vector<float> sin_table;
+  FillTables(geometry, &cos_table, &sin_table);
+
+  std::vector<ComputeType> reference(static_cast<std::size_t>(n));
+  std::vector<ComputeType> emulated(static_cast<std::size_t>(n));
+  const PointwiseParams params =
+      PointwiseParamsFor(op, n, geometry, cos_table, sin_table, alpha, beta);
   PointwiseForward(params, a.data(), b.data(), reference.data());
   EmuPointwiseForward(params, a.data(), b.data(), emulated.data());
 
   ExpectClose(ToFloat(emulated), ToFloat(reference),
-              Format("pointwise forward op=%d n=%d", static_cast<int>(op), n));
+              Format("pointwise forward op=%d n=%d width=%d heads=%d seq=%d",
+                     static_cast<int>(op), n, geometry.row_width,
+                     geometry.heads, geometry.seq));
 }
 
 void CheckPointwiseBackward(PointwiseOp op, int n) {
-  const std::vector<ComputeType> a =
-      ToStorage(MakeInput(static_cast<std::size_t>(n), 3.0f, 13));
-  const std::vector<ComputeType> b =
-      ToStorage(MakeInput(static_cast<std::size_t>(n), 1.5f, 17));
-  const std::vector<ComputeType> dy =
-      ToStorage(MakeInput(static_cast<std::size_t>(n), 0.5f, 19));
+  const std::vector<ComputeType> a = OperandValues(op, n, 3.0f, 13);
+  const std::vector<ComputeType> b = OperandValues(op, n, 1.5f, 17);
+  const std::vector<ComputeType> dy = OperandValues(op, n, 0.5f, 19);
   const float alpha = 0.75f;
   const float beta = 1.25f;
+  const Geometry geometry = GeometryFor(op, n);
+  std::vector<float> cos_table;
+  std::vector<float> sin_table;
+  FillTables(geometry, &cos_table, &sin_table);
 
   // The backward entry point accepts a null gradient pointer for either operand
   // (the device kernel checks `da != nullptr` / `db != nullptr`). Assert the
@@ -244,11 +263,8 @@ void CheckPointwiseBackward(PointwiseOp op, int n) {
     ComputeType* ref_b = want_db ? reference_db.data() : nullptr;
     ComputeType* emu_a = want_da ? emulated_da.data() : nullptr;
     ComputeType* emu_b = want_db ? emulated_db.data() : nullptr;
-    PointwiseParams params;
-    params.op = op;
-    params.count = n;
-    params.alpha = alpha;
-    params.beta = beta;
+    const PointwiseParams params =
+        PointwiseParamsFor(op, n, geometry, cos_table, sin_table, alpha, beta);
     PointwiseBackward(params, a.data(), b.data(), dy.data(), ref_a, ref_b);
     EmuPointwiseBackward(params, a.data(), b.data(), dy.data(), emu_a, emu_b);
     if (want_da) {
@@ -622,11 +638,61 @@ void CheckAttention(const nanochat::AttentionParams& params) {
   ExpectClose(stats_ref, stats_emu, "attention forward stats");
 }
 
+// The backward, on the same shapes and through the same reference forward. The
+// reference's `stats` and `out` go to both backwards, so the comparison
+// isolates the backward's own arithmetic from the forward's.
+void CheckAttentionBackward(const nanochat::AttentionParams& params) {
+  const int dim = params.head_dim;
+  const int kv_len = params.kv_len > 0 ? params.kv_len : params.seq;
+  const int q_count = params.batch * params.seq * params.num_heads * dim;
+  const int k_count = params.batch * kv_len * params.num_kv_heads * dim;
+  const int stats_count = params.batch * params.num_heads * params.seq * 2;
+
+  const std::vector<float> q_f = MakeInput(q_count, 1.0f, 23);
+  const std::vector<float> k_f = MakeInput(k_count, 1.0f, 29);
+  const std::vector<float> v_f = MakeInput(k_count, 1.0f, 31);
+  const std::vector<float> dout_f = MakeInput(q_count, 1.0f, 37);
+  std::vector<ComputeType> q(q_count), k(k_count), v(k_count);
+  std::vector<ComputeType> dout(q_count);
+  for (int i = 0; i < q_count; ++i) {
+    q[i] = nanochat::ComputeFromFloat(q_f[i]);
+    dout[i] = nanochat::ComputeFromFloat(dout_f[i]);
+  }
+  for (int i = 0; i < k_count; ++i) {
+    k[i] = nanochat::ComputeFromFloat(k_f[i]);
+    v[i] = nanochat::ComputeFromFloat(v_f[i]);
+  }
+
+  const ComputeType zero = nanochat::ComputeFromFloat(0.0f);
+  std::vector<ComputeType> out(q_count, zero);
+  std::vector<float> stats(stats_count, 0.0f);
+  nanochat::kernels::AttentionForward(params, q.data(), k.data(), v.data(),
+                                      out.data(), stats.data());
+
+  std::vector<ComputeType> dq_ref(q_count, zero), dk_ref(k_count, zero),
+      dv_ref(k_count, zero);
+  std::vector<ComputeType> dq_emu(q_count, zero), dk_emu(k_count, zero),
+      dv_emu(k_count, zero);
+  nanochat::kernels::AttentionBackward(
+      params, q.data(), k.data(), v.data(), stats.data(), dout.data(),
+      out.data(), dq_ref.data(), dk_ref.data(), dv_ref.data());
+  nanochat::kernels::EmuAttentionBackward(
+      params, q.data(), k.data(), v.data(), stats.data(), dout.data(),
+      out.data(), dq_emu.data(), dk_emu.data(), dv_emu.data());
+  ExpectClose(ToFloat(dq_ref), ToFloat(dq_emu), "attention backward dq");
+  ExpectClose(ToFloat(dk_ref), ToFloat(dk_emu), "attention backward dk");
+  ExpectClose(ToFloat(dv_ref), ToFloat(dv_emu), "attention backward dv");
+}
+
 }  // namespace
 
-int main() {
-  nanochat::RequireSandboxOrDie("test");
-
+// Every case, in whichever schedule order the launcher is set to. `main` runs
+// this twice, and a family that passes one order and fails the other has a
+// barrier missing between its threads: ascending runs each thread up to its
+// next barrier in thread order, so a reader whose index is above the writer's
+// happens to read the write; descending runs it before the write and reads the
+// previous phase instead.
+void RunCases() {
   // One block per row, several blocks in the grid.
   CheckRmsNormForward(1, 4);
   CheckRmsNormForward(4, 16);
@@ -637,19 +703,22 @@ int main() {
   CheckRmsNormBackward(3, 128);
 
   // A single block for a short vector, and a grid-strided walk for a long one.
-  // The flat codes: the emulated kernel and the CPU reference must agree on
-  // every one of them. `kRowScale` and `kRotatePair` carry a geometry and are
-  // gated by the per-family tests instead.
+  // Every code of the family. The three counts cover a length with no factor in
+  // common with the geometry, a single block, and a grid-strided walk; the
+  // rotation is not defined on seven elements, so it takes the count that
+  // carries its geometry instead.
   for (PointwiseOp op :
        {PointwiseOp::kScale, PointwiseOp::kScaleAdd, PointwiseOp::kGateMul,
-        PointwiseOp::kReluSquare, PointwiseOp::kSoftcap, PointwiseOp::kAffine,
-        PointwiseOp::kSigmoid}) {
-    CheckPointwiseForward(op, 7);
-    CheckPointwiseForward(op, 64);
-    CheckPointwiseForward(op, 1000);
-    CheckPointwiseBackward(op, 7);
-    CheckPointwiseBackward(op, 64);
-    CheckPointwiseBackward(op, 1000);
+        PointwiseOp::kReluSquare, PointwiseOp::kSoftcap, PointwiseOp::kExp,
+        PointwiseOp::kRsqrt, PointwiseOp::kLog, PointwiseOp::kAffine,
+        PointwiseOp::kSigmoid, PointwiseOp::kRowScale,
+        PointwiseOp::kRotatePair}) {
+    const bool carries_geometry =
+        op == PointwiseOp::kRowScale || op == PointwiseOp::kRotatePair;
+    for (int n : {carries_geometry ? 8 : 7, 64, 1000}) {
+      CheckPointwiseForward(op, n);
+      CheckPointwiseBackward(op, n);
+    }
   }
 
   // The warp shuffle path (the attention WarpMax/WarpSum pattern) and the
@@ -678,6 +747,7 @@ int main() {
     params.head_dim = 8;
     params.causal = true;
     CheckAttention(params);
+    CheckAttentionBackward(params);
   }
   {
     nanochat::AttentionParams params;
@@ -689,6 +759,13 @@ int main() {
     params.causal = true;
     params.window_left = 4;
     CheckAttention(params);
+    // The grouped-query widening and the window, at the next shape up.
+    CheckAttentionBackward(params);
+    params.num_heads = 2;
+    params.seq = 12;
+    params.window_left = 3;
+    CheckAttention(params);
+    CheckAttentionBackward(params);
   }
 
   // The `extern __shared__` path ran: the dynamic shared buffer was sized.
@@ -719,9 +796,13 @@ int main() {
     CheckMuonFusedPhaseDriver(1, 3, 5, -1, true, 1);
     CheckMuonFusedPhaseDriver(1, 5, 3, -2, false, 1);
   }
+}
 
-  if (g_failures != 0) {
-    std::printf("%d check(s) failed\n", g_failures);
+int main() {
+  nanochat::RequireSandboxOrDie("test");
+
+  if (nanochat::test::emu::RunBothOrders(&RunCases) != 0) {
+    std::printf("%d check(s) failed\n", Failures());
     return 1;
   }
   const nanochat::emu::LaunchStats& stats = nanochat::emu::Stats();
