@@ -2,8 +2,8 @@
 stage executables of the chain.
 
 The test is hermetic: it never compiles. It checks the build key is stable,
-that ``NANOCHAT_CPP_CACHE`` selects the cache, that an explicit
-``NANOCHAT_CPP_LIB`` wins, and that ``NANOCHAT_CPP_PREBUILT`` forbids a build.
+that ``NANOCHAT_CACHE`` selects the cache root, that an explicit
+``NANOCHAT_CPP_LIB`` wins, and that naming one forbids a build.
 See docs/python.md sections 3.2 and 3.3.
 
 The stage half is the resolver of ``docs/post-training.md`` B6: one function
@@ -128,15 +128,15 @@ class BuildKeyTest(unittest.TestCase):
 class CacheTest(unittest.TestCase):
     def test_cache_dir_honors_the_environment(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            previous = os.environ.get("NANOCHAT_CPP_CACHE")
-            os.environ["NANOCHAT_CPP_CACHE"] = directory
+            previous = os.environ.get("NANOCHAT_CACHE")
+            os.environ["NANOCHAT_CACHE"] = directory
             try:
-                self.assertEqual(_build.cache_dir(), Path(directory))
+                self.assertEqual(_build.cache_dir(), Path(directory) / "lib")
             finally:
                 if previous is None:
-                    os.environ.pop("NANOCHAT_CPP_CACHE", None)
+                    os.environ.pop("NANOCHAT_CACHE", None)
                 else:
-                    os.environ["NANOCHAT_CPP_CACHE"] = previous
+                    os.environ["NANOCHAT_CACHE"] = previous
 
     def test_cached_library_uses_the_key(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -146,9 +146,7 @@ class CacheTest(unittest.TestCase):
 
 
 class BuildOptionsTest(unittest.TestCase):
-    _NAMES = ("NANOCHAT_CPP_BACKEND", "NANOCHAT_CPP_PRECISION",
-              "NANOCHAT_CUDA_ARCH", "NANOCHAT_CPP_CACHE",
-              "NANOCHAT_BAZEL_CACHE")
+    _NAMES = ("NANOCHAT_CPP_BACKEND", "NANOCHAT_PROFILE", "NANOCHAT_CACHE")
 
     def setUp(self) -> None:
         self._previous = {name: os.environ.get(name) for name in self._NAMES}
@@ -164,12 +162,11 @@ class BuildOptionsTest(unittest.TestCase):
 
     def test_from_env_reads_the_environment(self) -> None:
         os.environ["NANOCHAT_CPP_BACKEND"] = "cuda"
-        os.environ["NANOCHAT_CPP_PRECISION"] = "fp32"
-        os.environ["NANOCHAT_CUDA_ARCH"] = "sm_75"
+        os.environ["NANOCHAT_PROFILE"] = "h100"
         options = _build.BuildOptions.from_env()
         self.assertEqual(options.backend, "cuda")
-        self.assertEqual(options.precision, "fp32")
-        self.assertEqual(options.arch, "sm_75")
+        self.assertEqual(options.precision, "bf16")
+        self.assertEqual(options.arch, "sm_90")
         self.assertEqual(options.cache, _build.cache_dir())
 
     def test_key_changes_with_arch(self) -> None:
@@ -180,8 +177,7 @@ class BuildOptionsTest(unittest.TestCase):
 
     def test_explicit_options_override_the_environment(self) -> None:
         os.environ["NANOCHAT_CPP_BACKEND"] = "cpu"
-        os.environ["NANOCHAT_CPP_PRECISION"] = "fp32"
-        os.environ["NANOCHAT_CUDA_ARCH"] = "sm_80"
+        os.environ["NANOCHAT_PROFILE"] = "h100"
         options = _build.BuildOptions.resolve(
             backend=" CUDA ", precision="FP32", arch="sm_75")
         self.assertEqual(options.backend, "cuda")
@@ -205,8 +201,7 @@ class BuildOptionsTest(unittest.TestCase):
 
     def test_no_argument_key_equals_the_environment_key(self) -> None:
         os.environ["NANOCHAT_CPP_BACKEND"] = "cuda"
-        os.environ["NANOCHAT_CPP_PRECISION"] = "fp32"
-        os.environ["NANOCHAT_CUDA_ARCH"] = "sm_75"
+        os.environ["NANOCHAT_PROFILE"] = "h100"
         self.assertEqual(
             _build.build_key(),
             _build.build_key(options=_build.BuildOptions.from_env()))
@@ -217,25 +212,25 @@ class BuildOptionsTest(unittest.TestCase):
 
     def test_the_cache_reads_the_environment(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            os.environ["NANOCHAT_BAZEL_CACHE"] = directory
-            self.assertEqual(_build.bazel_cache(), directory)
+            os.environ["NANOCHAT_CACHE"] = directory
+            self.assertEqual(_build.bazel_cache(), f"{directory}/bazel")
             self.assertEqual(_build.BuildOptions.from_env().bazel_cache,
-                             directory)
+                             f"{directory}/bazel")
 
     def test_a_cache_url_keeps_its_scheme(self) -> None:
         # The scheme is what selects the transport, so a URL must not become a
         # path: `Path("https://h/ac")` would flatten the slashes and the build
         # would ask for a disk cache at a nonsense path.
-        os.environ["NANOCHAT_BAZEL_CACHE"] = "https://cache.example/ac"
+        os.environ["NANOCHAT_CACHE"] = "https://cache.example/ac"
         self.assertEqual(_build.bazel_cache(), "https://cache.example/ac")
 
     def test_a_cache_path_expands_the_user(self) -> None:
-        os.environ["NANOCHAT_BAZEL_CACHE"] = "~/nanochat-bazel-cache"
+        os.environ["NANOCHAT_CACHE"] = "~/nanochat-bazel-cache"
         self.assertEqual(_build.bazel_cache(),
-                         str(Path.home() / "nanochat-bazel-cache"))
+                         str(Path.home() / "nanochat-bazel-cache" / "bazel"))
 
     def test_the_cache_override_beats_the_environment(self) -> None:
-        os.environ["NANOCHAT_BAZEL_CACHE"] = "/from-the-environment"
+        os.environ["NANOCHAT_CACHE"] = "/from-the-environment"
         options = _build.BuildOptions.resolve(bazel_cache="/from-the-call")
         self.assertEqual(options.bazel_cache, "/from-the-call")
 
@@ -308,7 +303,7 @@ class TestCommandTest(unittest.TestCase):
         argv = cli._test_argv(["--profile=h100"])
         self.assertIn("//tests:sim_all", argv)
         self.assertIn("--config=sim", argv)
-        self.assertIn("--test_env=NANOCHAT_SIM_PROFILE=h100", argv)
+        self.assertIn("--test_env=NANOCHAT_PROFILE=h100", argv)
 
     def test_suite_selects_its_target(self) -> None:
         from nanochat_cpp import cli
@@ -323,7 +318,7 @@ class TestCommandTest(unittest.TestCase):
         argv = cli._test_argv(["--profile", "h100", "//tests:sim_api"])
         self.assertIn("//tests:sim_api", argv)
         self.assertNotIn("//tests:sim_all", argv)
-        self.assertIn("--test_env=NANOCHAT_SIM_PROFILE=h100", argv)
+        self.assertIn("--test_env=NANOCHAT_PROFILE=h100", argv)
 
     def test_unknown_device_is_a_failure(self) -> None:
         from nanochat_cpp import cli
@@ -416,7 +411,7 @@ class BazelCacheCommandTest(unittest.TestCase):
             blocker.write_text("", encoding="utf-8")
             with self.assertRaises(_build.BuildError) as caught:
                 self.command(bazel_cache=str(blocker))
-            self.assertIn(_build.BAZEL_CACHE_ENV, str(caught.exception))
+            self.assertIn(_build.CACHE_ENV, str(caught.exception))
 
     def test_the_stage_build_carries_the_cache(self) -> None:
         # The Colab cell builds the library and the stage binary in one call, so
@@ -437,25 +432,26 @@ class CommandLineCacheTest(unittest.TestCase):
     """
 
     def setUp(self) -> None:
-        self.saved = os.environ.pop("NANOCHAT_BAZEL_CACHE", None)
+        self.saved = os.environ.pop("NANOCHAT_CACHE", None)
 
     def tearDown(self) -> None:
-        os.environ.pop("NANOCHAT_BAZEL_CACHE", None)
+        os.environ.pop("NANOCHAT_CACHE", None)
         if self.saved is not None:
-            os.environ["NANOCHAT_BAZEL_CACHE"] = self.saved
+            os.environ["NANOCHAT_CACHE"] = self.saved
 
     def test_the_command_line_build_carries_the_cache(self) -> None:
         from nanochat_cpp import cli
 
         with tempfile.TemporaryDirectory() as directory:
-            os.environ["NANOCHAT_BAZEL_CACHE"] = directory
+            os.environ["NANOCHAT_CACHE"] = directory
             argv = cli._build_argv(["//bindings:nanochat_shared"])
-            disk = Path(directory) / "disk"
+            disk = Path(directory) / "bazel" / "disk"
             self.assertTrue(disk.is_dir(), "the flag line creates the cache")
         self.assertEqual(argv[0], "build")
         self.assertIn("//bindings:nanochat_shared", argv)
         self.assertIn(f"--disk_cache={disk}", argv)
-        self.assertIn(f"--repository_cache={Path(directory) / 'repo'}", argv)
+        self.assertIn(
+            f"--repository_cache={Path(directory) / 'bazel' / 'repo'}", argv)
 
     def test_an_unset_variable_adds_no_flag(self) -> None:
         from nanochat_cpp import cli
@@ -468,7 +464,7 @@ class CommandLineCacheTest(unittest.TestCase):
         # caller named itself.
         from nanochat_cpp import cli
 
-        os.environ["NANOCHAT_BAZEL_CACHE"] = "/from-the-environment"
+        os.environ["NANOCHAT_CACHE"] = "/from-the-environment"
         argv = cli._build_argv(["--disk_cache=/mine", "//x"])
         self.assertEqual(
             [part for part in argv if part.startswith("--disk_cache")],
@@ -571,28 +567,27 @@ class SearchOrderTest(unittest.TestCase):
                 os.environ[name] = value
 
     def test_explicit_library_wins(self) -> None:
-        names = ("NANOCHAT_CPP_LIB", "NANOCHAT_CPP_CACHE",
-                 "NANOCHAT_CPP_PREBUILT")
+        names = ("NANOCHAT_CPP_LIB", "NANOCHAT_CACHE")
         previous = self._clear(*names)
         try:
             with tempfile.TemporaryDirectory() as directory:
                 library = Path(directory) / _build.LIBRARY_NAME
                 library.write_bytes(b"")
                 os.environ["NANOCHAT_CPP_LIB"] = str(library)
-                os.environ["NANOCHAT_CPP_CACHE"] = directory
+                os.environ["NANOCHAT_CACHE"] = directory
                 self.assertEqual(_build.ensure_library().resolve(),
                                  library.resolve())
         finally:
             self._restore(previous)
 
-    def test_prebuilt_only_without_a_library_raises(self) -> None:
-        names = ("NANOCHAT_CPP_LIB", "NANOCHAT_CPP_CACHE",
-                 "NANOCHAT_CPP_PREBUILT")
+    def test_a_named_library_that_is_absent_raises(self) -> None:
+        names = ("NANOCHAT_CPP_LIB", "NANOCHAT_CACHE")
         previous = self._clear(*names)
         try:
             with tempfile.TemporaryDirectory() as directory:
-                os.environ["NANOCHAT_CPP_CACHE"] = directory
-                os.environ["NANOCHAT_CPP_PREBUILT"] = "1"
+                os.environ["NANOCHAT_CACHE"] = directory
+                os.environ["NANOCHAT_CPP_LIB"] = str(
+                    Path(directory) / "absent.so")
                 with self.assertRaises(_build.BuildError):
                     _build.ensure_library()
         finally:

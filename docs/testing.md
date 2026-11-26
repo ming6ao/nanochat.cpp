@@ -83,7 +83,7 @@ tools/nanochat build --config=cuda --@rules_cuda//cuda:archs=sm_90 \
 ```
 
 The reference-engine suites add `--config=sim` and pass
-`--test_env=NANOCHAT_SIM_PROFILE=<device>`, which makes `kernels::GetCaps()`
+`--test_env=NANOCHAT_PROFILE=<device>`, which makes `kernels::GetCaps()`
 answer from `include/nanochat/device_profile.h` while every value is still
 computed by the CPU reference loops. `//tests:sim_numerics_test` asserts that
 the caps change and the numerics do not, so a profile can never silently move
@@ -849,7 +849,7 @@ the design.
 3. The fixture carries one section per precision (`fp32/`, `bf16/`, `fp8/`), and
    each build compares the section that names its own precision.
 4. The caps invariant is exact, and `//tests:sim_numerics_test` proves it in one
-   process. That test changes `NANOCHAT_SIM_PROFILE` and requires every recorded
+   process. That test changes `NANOCHAT_PROFILE` and requires every recorded
    value to be bit-identical. It is the guard that no numeric path reads
    `GetCaps()`.
 5. Floating-point results are not records. Their contract is the per-stage

@@ -416,7 +416,7 @@ tools/nanochat test --profile h100 --suite fp8 --config=fp8
 tools/nanochat test --profile h100 --suite gemm
 ```
 
-`--profile` names the declaration row and sets `NANOCHAT_SIM_PROFILE`, and
+`--profile` names the declaration row and sets `NANOCHAT_PROFILE`, and
 every suite answers as that device: the reference backend reads the row, and
 the emulated unit reads it through the same resolver. The api suite adds
 `LD_PRELOAD` and the log path through its own wrapper, so it runs alone.

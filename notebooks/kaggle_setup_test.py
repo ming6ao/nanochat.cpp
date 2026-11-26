@@ -183,23 +183,23 @@ class InstalledTest(EnvironTest):
         # A Kaggle session builds from the tree, and `/kaggle/working` is the
         # writable directory that survives for the session. Without the export
         # every rebuild after an edit compiles every action again.
-        os.environ.pop(kaggle_setup.BAZEL_CACHE_ENV, None)
+        os.environ.pop(kaggle_setup.CACHE_ENV, None)
         kaggle_setup.build_library = lambda **kwargs: (Path("/lib.so"), "key")
         kaggle_setup.ensure_repository = lambda **kwargs: Path("/clone")
         kaggle_setup.run_bootstrap = lambda root: None
         kaggle_setup.setup(prefer_installed=False)
-        self.assertEqual(os.environ[kaggle_setup.BAZEL_CACHE_ENV],
+        self.assertEqual(os.environ[kaggle_setup.CACHE_ENV],
                          kaggle_setup.KAGGLE_BAZEL_CACHE)
-        self.assertEqual(kaggle_setup.BAZEL_CACHE_ENV,
-                         _build.BAZEL_CACHE_ENV)
+        self.assertEqual(kaggle_setup.CACHE_ENV,
+                         _build.CACHE_ENV)
 
     def test_a_cache_the_session_set_is_kept(self) -> None:
-        os.environ[kaggle_setup.BAZEL_CACHE_ENV] = "/kaggle/working/mine"
+        os.environ[kaggle_setup.CACHE_ENV] = "/kaggle/working/mine"
         kaggle_setup.build_library = lambda **kwargs: (Path("/lib.so"), "key")
         kaggle_setup.ensure_repository = lambda **kwargs: Path("/clone")
         kaggle_setup.run_bootstrap = lambda root: None
         kaggle_setup.setup(prefer_installed=False)
-        self.assertEqual(os.environ[kaggle_setup.BAZEL_CACHE_ENV],
+        self.assertEqual(os.environ[kaggle_setup.CACHE_ENV],
                          "/kaggle/working/mine")
 
 

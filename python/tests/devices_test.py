@@ -66,7 +66,7 @@ class SimulationValidationTest(unittest.TestCase):
     def test_every_declared_device_reaches_the_profile_flag(self):
         for name in cli.declared_device_names():
             argv = cli._test_argv([f"--profile={name}"])
-            self.assertIn(f"--test_env=NANOCHAT_SIM_PROFILE={name}", argv)
+            self.assertIn(f"--test_env=NANOCHAT_PROFILE={name}", argv)
             self.assertIn("--config=sim", argv)
 
 

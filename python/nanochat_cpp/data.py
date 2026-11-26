@@ -19,6 +19,8 @@ self-test can import it anywhere.
 from __future__ import annotations
 
 import os
+
+from . import paths
 import struct
 from dataclasses import dataclass
 from pathlib import Path
@@ -32,9 +34,7 @@ BASE_VOCAB_SIZE = 256
 
 
 def _tokenizer_dir() -> Path:
-    base = os.environ.get("NANOCHAT_BASE_DIR", str(Path.home() / ".cache" /
-                                                     "nanochat"))
-    return Path(base) / "tokenizer"
+    return paths.base_dir() / "tokenizer"
 
 
 def nctoken1_path() -> Path | None:

@@ -70,7 +70,7 @@ cc_test(
     copts = nanochat_copts() + ["-fopenmp"],
     linkopts = ["-fopenmp"],
     # Under `--config=sim` the linked `:cpu` target answers `GetCaps()` from
-    # `NANOCHAT_SIM_PROFILE`, so the test needs the same define to guard its
+    # `NANOCHAT_PROFILE`, so the test needs the same define to guard its
     # host-caps assertion.
     defines = precision_defines() + select({
         "//:sim": ["NANOCHAT_SIMULATOR"],

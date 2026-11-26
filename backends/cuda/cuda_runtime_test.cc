@@ -48,13 +48,13 @@ constexpr float kTolerance = 1e-3f;
 
 double g_worst_error = 0.0;
 
-// `NANOCHAT_SIM_PROFILE` is set when the simulator interposes the runtime, and
+// `NANOCHAT_PROFILE` is set when the simulator interposes the runtime, and
 // the mock answers the queries below with fabricated values on purpose: 0 for
 // cooperative-launch support and 1 block per multiprocessor. No per-GPU
 // quantity is therefore pinned, and the launch itself is attempted only where
 // the device says it can run one.
 bool Simulated() {
-  const char* profile = std::getenv("NANOCHAT_SIM_PROFILE");
+  const char* profile = std::getenv("NANOCHAT_PROFILE");
   return profile != nullptr && *profile != '\0';
 }
 

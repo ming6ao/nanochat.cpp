@@ -113,7 +113,7 @@ void TestCanary() {
   ExpectTrue(lines.front().find("\"kind\":\"canary\"") != std::string::npos,
              "the first record is the binding canary");
   ExpectTrue(CanaryNamesProfile(nanochat_sim_log(), "h100"),
-             "the canary names NANOCHAT_SIM_PROFILE");
+             "the canary names NANOCHAT_PROFILE");
   // The negative case: a canary for a different profile must not be accepted.
   ExpectTrue(!CanaryNamesProfile(nanochat_sim_log(), "t4"),
              "a canary for another profile is not accepted");
@@ -483,10 +483,10 @@ void DriveTheBackend() {
 
 // A run that simulates a different profile must produce a canary naming that
 // profile. This exercises the negative canary case: the log-scan checks accept
-// only the profile named by `NANOCHAT_SIM_PROFILE`. It resets the log, so it
+// only the profile named by `NANOCHAT_PROFILE`. It resets the log, so it
 // runs last.
 void TestCanaryNegative() {
-  setenv("NANOCHAT_SIM_PROFILE", "t4", 1);
+  setenv("NANOCHAT_PROFILE", "t4", 1);
   nanochat_sim_reset();
   void* pointer = nullptr;
   ExpectTrue(cudaMalloc(&pointer, 64) == kCudaSuccess,
@@ -496,13 +496,13 @@ void TestCanaryNegative() {
   ExpectTrue(!CanaryNamesProfile(nanochat_sim_log(), "h100"),
              "a canary for h100 is not accepted under t4");
   cudaFree(pointer);
-  setenv("NANOCHAT_SIM_PROFILE", "h100", 1);
+  setenv("NANOCHAT_PROFILE", "h100", 1);
   nanochat_sim_reset();
 }
 
 int main() {
   nanochat::RequireSandboxOrDie("test");
-  setenv("NANOCHAT_SIM_PROFILE", "h100", 1);
+  setenv("NANOCHAT_PROFILE", "h100", 1);
   nanochat_sim_reset();
 
   TestHandleContracts();

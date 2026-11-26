@@ -204,13 +204,13 @@ void Synchronize() {
 Caps GetCaps() {
 #if defined(NANOCHAT_SIMULATOR)
   // Reference engine: `--config=sim` compiles this branch, and
-  // `NANOCHAT_SIM_PROFILE` names the target device. The host graph then sees a
+  // `NANOCHAT_PROFILE` names the target device. The host graph then sees a
   // Hopper-class (or Turing/Ampere) device while every value is still computed
   // by the loops below. The profile changes the reported caps, never the
   // arithmetic; `//tests:sim_numerics_test` asserts that equality. An unset or
   // unknown profile falls through to the host caps, so the default CPU
   // behaviour is unchanged.
-  if (const char* sim = std::getenv("NANOCHAT_SIM_PROFILE");
+  if (const char* sim = std::getenv("NANOCHAT_PROFILE");
       sim != nullptr && *sim != '\0') {
     if (const DeviceProfile* profile = FindDeviceProfile(sim);
         profile != nullptr) {

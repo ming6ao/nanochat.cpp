@@ -90,7 +90,7 @@ std::string EnvOr(const char* name) {
   return (value != nullptr && *value != '\0') ? value : "";
 }
 
-std::string ProfileName() { return EnvOr("NANOCHAT_SIM_PROFILE"); }
+std::string ProfileName() { return EnvOr("NANOCHAT_PROFILE"); }
 
 const nanochat::DeviceProfile* Profile() {
   static const std::string name = ProfileName();

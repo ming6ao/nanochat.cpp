@@ -20,11 +20,10 @@ environment, because the build cell runs before the environment cell sets
 ``NANOCHAT_CPP_BACKEND``; an environment read there would compile the CPU
 library.
 
-:func:`probe` maps the GPU to an architecture name. Free Colab gives a T4, so
-``sm_75``; a paid session can give a V100, ``sm_70``, or an A100, ``sm_80``.
-The build is pinned to the probed value (decision D3), so a GPU that does not
-match fails inside ``nanochat_init`` with a message about the architecture and
-not about the job.
+:func:`setup` and :func:`stages` take the architecture from the caller and read
+no GPU. A free session runs the emulation tier, which answers as the row
+``NANOCHAT_PROFILE`` names, so the architecture is the row's and not the
+host's.
 
 ``kaggle_setup.py`` keeps its name, because ``notebooks/session.py`` and five
 documents name it. This module is additive: it holds the ``/content`` defaults
@@ -48,16 +47,13 @@ import subprocess
 import kaggle_setup
 
 __all__ = [
-    "BAZEL_CACHE_ENV",
-    "CAPABILITY_QUERY",
+    "CACHE_ENV",
     "COLAB_BAZEL_CACHE",
     "COLAB_DEST",
     "COLAB_URL",
     "DEFAULT_BACKEND",
     "DEFAULT_PRECISION",
     "Host",
-    "arch_from_capability",
-    "probe",
     "resolve_bazel_cache",
     "setup",
     "stages",
@@ -75,17 +71,13 @@ COLAB_DEST = "/content/nanochat.cpp"
 #: to outlive it sets the variable to a Drive path.
 COLAB_BAZEL_CACHE = "/content/bazel-cache"
 
-#: The variable that names the cache. It is the builder's own name, and a test
-#: contracts the two so a rename cannot leave this module behind.
-BAZEL_CACHE_ENV = kaggle_setup.BAZEL_CACHE_ENV
+#: The variable that names the cache root. It is the builder's own name, and a
+#: test contracts the two so a rename cannot leave this module behind.
+CACHE_ENV = "NANOCHAT_CACHE"
 
 #: The backend of the pinned triple (decision D3): one T4, ``sm_75``, fp32.
 DEFAULT_BACKEND = "cuda"
 DEFAULT_PRECISION = "fp32"
-
-#: The query that names the compute capability, such as ``7.5``.
-CAPABILITY_QUERY = ("nvidia-smi", "--query-gpu=compute_cap",
-                    "--format=csv,noheader")
 
 #: The prepared session, as ``kaggle_setup.setup`` returns it.
 Host = kaggle_setup.Host
@@ -105,56 +97,10 @@ def resolve_bazel_cache(value: str | None = None) -> str:
     """
     if value is not None:
         return str(value).strip()
-    return os.environ.get(BAZEL_CACHE_ENV, "").strip() or COLAB_BAZEL_CACHE
+    from nanochat_cpp import _build  # noqa: PLC0415 - keeps the import lazy
 
-
-def arch_from_capability(text: str) -> str:
-    """Map a compute capability, ``7.5``, to an architecture, ``sm_75``.
-
-    The pair ``(major, minor)`` is concatenated without a separator, which is
-    how ``NANOCHAT_CUDA_ARCH`` and the ``--@rules_cuda//cuda:archs`` flag name
-    an architecture. An empty value or a value that is not a pair of numbers
-    raises ``ValueError``, so a surprising ``nvidia-smi`` answer stops here and
-    not inside the build.
-    """
-    value = str(text).strip()
-    if not value:
-        raise ValueError("nvidia-smi reported no compute capability")
-    major, _, minor = value.partition(".")
-    if not major.isdigit() or not minor.isdigit():
-        raise ValueError(
-            f"{value!r} is not a compute capability such as 7.5")
-    return f"sm_{major}{minor}"
-
-
-def probe(run=None) -> str:
-    """The architecture of the GPU: ``sm_75`` for a T4, ``sm_70`` for a V100.
-
-    ``run`` is the subprocess call, so a test drives the mapping without a
-    GPU. The first GPU answers, because the triple of D3 is one GPU; a
-    multi-GPU session still builds one architecture, which is what the two
-    stage executables run.
-
-    A session with no ``nvidia-smi`` raises ``RuntimeError`` naming the query:
-    a notebook that cannot name its GPU must not fall back to a pinned
-    architecture, because the build would then fail inside ``nanochat_init``
-    with a message about the wrong thing.
-    """
-    run = subprocess.run if run is None else run
-    command = list(CAPABILITY_QUERY)
-    try:
-        result = run(command, capture_output=True, text=True, check=True)
-    except (OSError, subprocess.SubprocessError) as error:
-        raise RuntimeError(
-            f"cannot read the GPU: {' '.join(command)} failed: {error}") \
-            from error
-    lines = [line.strip()
-             for line in str(getattr(result, "stdout", "")).splitlines()
-             if line.strip()]
-    if not lines:
-        raise RuntimeError(
-            f"cannot read the GPU: {' '.join(command)} printed nothing")
-    return arch_from_capability(lines[0])
+    resolved = _build.bazel_cache()
+    return resolved or COLAB_BAZEL_CACHE
 
 
 def setup(backend: str = DEFAULT_BACKEND, precision: str = DEFAULT_PRECISION,
@@ -164,10 +110,10 @@ def setup(backend: str = DEFAULT_BACKEND, precision: str = DEFAULT_PRECISION,
           prefer_installed: bool = False) -> Host:
     """Prepare the Colab session from the source tree and return the host.
 
-    The clone, ``tools/kaggle/bootstrap.sh``, the host contract, and the
+    The clone, ``tools/kaggle/bootstrap.py``, the host contract, and the
     library resolution are :func:`kaggle_setup.setup`'s work; this call fixes
-    the ``/content`` destination and the source-tree path. ``arch`` defaults to
-    :func:`probe`, so the build matches the GPU the session actually has.
+    the ``/content`` destination and the source-tree path. ``arch`` is the caller's, and a
+    session that names none takes the build's own default.
 
     ``prefer_installed`` is accepted so the call site reads the choice the
     plan writes, and ``True`` raises: the install root has no
@@ -188,10 +134,10 @@ def setup(backend: str = DEFAULT_BACKEND, precision: str = DEFAULT_PRECISION,
             "a Colab session builds from the source tree: the install root "
             "has no tools/nanochat and no stage executable (D8 and D10), so "
             "pass prefer_installed=False")
-    os.environ[BAZEL_CACHE_ENV] = resolve_bazel_cache(bazel_cache)
+    os.environ[CACHE_ENV] = resolve_bazel_cache(bazel_cache)
     return kaggle_setup.setup(
         url=url, dest=dest, ref=ref, backend=backend, precision=precision,
-        arch=arch if arch else probe(), cache=cache, env_path=env_path,
+        arch=arch, cache=cache, env_path=env_path,
         prefer_installed=False)
 
 
@@ -204,7 +150,7 @@ def stages(backend: str = DEFAULT_BACKEND,
     :func:`nanochat_cpp._build.build_stages`. The options are explicit for the
     reason in the module docstring: this cell runs before the environment cell,
     so a read of ``NANOCHAT_CPP_BACKEND`` here would answer ``cpu`` and build
-    the wrong library. ``arch`` defaults to :func:`probe`, and
+    the wrong library. ``arch`` is the caller's, and
     ``bazel_cache`` defaults to :func:`resolve_bazel_cache`, which the caller
     also passes explicitly for the same reason.
 
@@ -215,6 +161,6 @@ def stages(backend: str = DEFAULT_BACKEND,
 
     options = _build.BuildOptions.resolve(
         backend=backend, precision=precision,
-        arch=arch if arch else probe(), cache=cache,
+        arch=arch, cache=cache,
         bazel_cache=resolve_bazel_cache(bazel_cache))
     return _build.build_stages(options=options, root=root)

@@ -99,7 +99,7 @@ from the tracked Bazel configuration, so no row drifts from the build.
 
 The `sim` column says what answers for the GPU. `sim` compiles the
 capability override, so `GetCaps()` reads the device profile table named by
-`NANOCHAT_SIM_PROFILE` instead of reading the host. Every value is still
+`NANOCHAT_PROFILE` instead of reading the host. Every value is still
 computed by the reference loops, so the engine changes capabilities and never
 numerics.
 

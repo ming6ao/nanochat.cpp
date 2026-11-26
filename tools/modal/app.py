@@ -559,10 +559,9 @@ def _job(leg: Leg, timeout: int, *, image=None, needs_gpu: bool = True,
 def image_env(leg: Leg) -> dict:
     """The environment of one leg's image.
 
-    ``NANOCHAT_CPP_PRECISION`` and ``NANOCHAT_CUDA_ARCH`` are the leg's own two
-    fields, so the library resolves its build precision and its architecture
-    from the image, and the report's ``host`` block states the facts of that
-    build (section 7). The stage executables are named where the one build put
+    ``NANOCHAT_PROFILE`` names the row, so the library resolves its build
+    precision and its architecture from the declaration and the report's
+    ``host`` block states the facts of that build (section 7). The stage executables are named where the one build put
     them, because the installed distribution resolves
     ``bazel-bin/src/<name>`` from its own site-packages location, which is not
     the image tree (section 6.4 and B6).
@@ -572,9 +571,8 @@ def image_env(leg: Leg) -> dict:
         "NANOCHAT_CPP_BACKEND": "cuda",
         "NANOCHAT_CPP_LIB": LIBRARY,
         **STAGE_ENV,
-        "NANOCHAT_CPP_PRECISION": leg.precision,
-        "NANOCHAT_CUDA_ARCH": leg.arch,
-        "NANOCHAT_BAZEL_CACHE": f"{CACHE_ROOT}/{leg.name}",
+        "NANOCHAT_PROFILE": leg.name,
+        "NANOCHAT_CACHE": f"{CACHE_ROOT}/{leg.name}",
         "NANOCHAT_SANDBOX_BACKEND": "none",
         "NANOCHAT_TARGET": "local",
         "PYTHONPATH": f"{REPO_ROOT}/python:{REPO_ROOT}/notebooks",
@@ -676,7 +674,7 @@ IMAGE_IGNORE = (
     # The host file of ``docs/hosts.md`` pins the
     # compiler and the budget of the workstation, such as /usr/bin/gcc-12, which
     # an Ubuntu 22.04 image does not have. A deploy from a host that ran
-    # ``tools/kaggle/bootstrap.sh`` would otherwise build an image that cannot
+    # ``tools/kaggle/bootstrap.py`` would otherwise build an image that cannot
     # compile.
     ".bazelrc.local",
 )
@@ -1148,7 +1146,7 @@ WARM_TIMEOUT_SECONDS = 60 * 60
 @_job(H100, WARM_TIMEOUT_SECONDS, needs_gpu=False)
 def warm_h100() -> str:
     """Build the H100 leg into the cache Volume and return the cache path."""
-    return os.environ.get("NANOCHAT_BAZEL_CACHE", "")
+    return os.environ.get("NANOCHAT_CACHE", "")
 
 
 #: The warm function of each leg, by leg name.

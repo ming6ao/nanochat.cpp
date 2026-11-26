@@ -60,6 +60,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from . import paths
 from . import _core
 
 # ---------------------------------------------------------------------------
@@ -809,11 +810,8 @@ def _note_list(raw: Any) -> list[str]:
 
 
 def default_base_dir() -> Path:
-    """``NANOCHAT_BASE_DIR`` or ``~/.cache/nanochat``."""
-    override = os.environ.get("NANOCHAT_BASE_DIR")
-    if override:
-        return Path(override)
-    return Path.home() / ".cache" / "nanochat"
+    """The cache root, from the one accessor: :func:`nanochat_cpp.paths.base_dir`."""
+    return paths.base_dir()
 
 
 def checkpoint_root(source: str, base_dir: str | os.PathLike[str] | None = None) -> Path:

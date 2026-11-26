@@ -916,7 +916,7 @@ cc_test(
 #
 # The payload is a binary and not a test, because the preload has to happen at
 # process start. `//tests:cuda_sim_preload_test` is the test that sets
-# `LD_PRELOAD`, `NANOCHAT_SIM_LOG`, and `NANOCHAT_SIM_PROFILE`, then execs this
+# `LD_PRELOAD`, `NANOCHAT_SIM_LOG`, and `NANOCHAT_PROFILE`, then execs this
 # binary. It is `manual` because it links device code, so the CPU loop does not
 # compile it by accident; `//tests:sim_api` runs it.
 cc_binary(
@@ -939,7 +939,7 @@ cc_binary(
 )
 
 # The runner of the interposition path. The profile defaults to `h100`, and
-# `--test_env=NANOCHAT_SIM_PROFILE=<name>` selects another declared device. See
+# `--test_env=NANOCHAT_PROFILE=<name>` selects another declared device. See
 # the script for the three variables it supplies.
 sh_test(
     name = "cuda_sim_preload_test",

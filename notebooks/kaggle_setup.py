@@ -9,7 +9,7 @@ first (``docs/build.md``, the Python distribution):
   3.2 finds the shared
   library, so no clone and no build run;
 * the repository. When the package is absent, or a caller asks for the
-  fallback, the session fetches the tree, runs ``tools/kaggle/bootstrap.sh``,
+  fallback, the session fetches the tree, runs ``tools/kaggle/bootstrap.py``,
   reads the host contract, and builds the library.
 
 The pure helpers are testable without the shared library and without network
@@ -22,11 +22,12 @@ import importlib
 import importlib.metadata
 import os
 import subprocess
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
 __all__ = [
-    "BAZEL_CACHE_ENV",
+    "CACHE_ENV",
     "DEFAULT_REPO_DEST",
     "DEFAULT_REPO_URL",
     "DISTRIBUTION",
@@ -62,7 +63,7 @@ KAGGLE_BAZEL_CACHE = "/kaggle/working/bazel-cache"
 
 #: The variable that names the cache. It is the builder's own name, and a test
 #: contracts the two so a rename cannot leave this module behind.
-BAZEL_CACHE_ENV = "NANOCHAT_BAZEL_CACHE"
+CACHE_ENV = "NANOCHAT_CACHE"
 
 #: The distribution that carries both import packages (D1 and D2).
 DISTRIBUTION = "nanochat-cpp"
@@ -73,7 +74,7 @@ MODE_INSTALLED = "installed"
 #: A session prepared from a source-tree clone: the documented fallback.
 MODE_SOURCE = "source"
 
-#: The host contract file that ``tools/kaggle/bootstrap.sh`` writes.
+#: The host contract file that ``tools/kaggle/bootstrap.py`` writes.
 HOST_ENV_NAME = ".nanochat.env"
 
 
@@ -222,9 +223,9 @@ def revision(root: str | Path) -> str:
 
 
 def run_bootstrap(root: str | Path) -> None:
-    """Run ``tools/kaggle/bootstrap.sh`` for the session."""
-    script = Path(root) / "tools" / "kaggle" / "bootstrap.sh"
-    subprocess.run(["bash", str(script)], check=True)
+    """Run ``tools/kaggle/bootstrap.py setup`` for the session."""
+    script = Path(root) / "tools" / "kaggle" / "bootstrap.py"
+    subprocess.run([sys.executable, str(script), "setup"], check=True)
 
 
 def build_library(backend: str = "cuda", precision: str = "fp32",
@@ -284,11 +285,11 @@ def setup(url: str = DEFAULT_REPO_URL, dest: str | Path = DEFAULT_REPO_DEST,
     and ``None`` looks the installed one up.
 
     The Bazel cache is exported before the build, so every build of the session
-    reads one directory: the value in ``NANOCHAT_BAZEL_CACHE`` when the host
-    names one, and :data:`KAGGLE_BAZEL_CACHE` otherwise.
+    reads one directory: the value in ``NANOCHAT_CACHE`` when the host names
+    one, and :data:`KAGGLE_BAZEL_CACHE` otherwise.
     """
-    if not os.environ.get(BAZEL_CACHE_ENV, "").strip():
-        os.environ[BAZEL_CACHE_ENV] = KAGGLE_BAZEL_CACHE
+    if not os.environ.get(CACHE_ENV, "").strip():
+        os.environ[CACHE_ENV] = KAGGLE_BAZEL_CACHE
     module = package
     if module is None and prefer_installed:
         module = installed_package()

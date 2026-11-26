@@ -234,7 +234,7 @@ cc_library(
     name = "emulated_caps",
     srcs = ["emu_caps.cc"],
     copts = nanochat_copts(),
-    # The answer is the row `NANOCHAT_SIM_PROFILE` names, read through the
+    # The answer is the row `NANOCHAT_PROFILE` names, read through the
     # resolver, so no second row exists here. The tile is bf16 by construction.
     local_defines = ["NANOCHAT_PRECISION=1"],
     deps = [

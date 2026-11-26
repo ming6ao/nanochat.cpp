@@ -42,8 +42,9 @@ SPECIAL_COUNT = 9
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    base = Path(os.environ.get("NANOCHAT_BASE_DIR",
-                               str(Path.home() / ".cache" / "nanochat")))
+    from nanochat_cpp import paths  # noqa: PLC0415 - a tool, lazily
+
+    base = paths.base_dir()
     parser.add_argument("--parquet-dir", type=Path,
                         default=base / "base_data_climbmix")
     parser.add_argument("--max-chars", type=int, default=40_000_000)

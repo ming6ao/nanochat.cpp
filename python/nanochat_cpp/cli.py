@@ -221,7 +221,7 @@ _CACHE_FLAGS = ("--disk_cache", "--repository_cache", "--remote_cache")
 def _build_argv(argv: list[str]) -> list[str]:
     """The Bazel argument list for ``build``, with the cache flags appended.
 
-    ``NANOCHAT_BAZEL_CACHE`` reached the Python API and the Modal image and not
+    ``NANOCHAT_CACHE`` reached the Python API and the Modal image and not
     a hand-run build, because this command forwards its arguments straight to
     Bazel. Appending the flags from ``nanochat_cpp._build`` gives the flag line
     one home and the variable one meaning.
@@ -469,7 +469,7 @@ def _test_argv(argv: list[str]) -> list[str]:
                  f"--run_under={run_under}", "--spawn_strategy=local",
                  *configs]
     if device is not None:
-        arguments.append(f"--test_env=NANOCHAT_SIM_PROFILE={device}")
+        arguments.append(f"--test_env=NANOCHAT_PROFILE={device}")
     if gpu:
         # A GPU run selects the CUDA backend, so the shared workflow
         # (//src:model) links the kernels under test. One action at a time.
@@ -1334,7 +1334,7 @@ def _doctor_values() -> dict:
         ["systemctl", "--user", "show", "nanochat.slice", "-p",
          "MemoryCurrent", "-p", "MemoryMax", "-p", "CPUQuotaPerSecUSec"],
         capture_output=True, text=True).stdout.splitlines())
-    sim = os.environ.get("NANOCHAT_SIM_PROFILE", "unset")
+    sim = os.environ.get("NANOCHAT_PROFILE", "unset")
     if os.environ.get("NANOCHAT_SANDBOX_BACKEND"):
         backend = os.environ["NANOCHAT_SANDBOX_BACKEND"]
     elif _run(["systemd-run", "--user", "--scope", "--quiet", "true"],
@@ -1371,7 +1371,7 @@ def _plan_status() -> dict:
     why; the rest of the object keeps its shape so a reader never has to guess
     which keys exist.
 
-    The probe inherits the environment, so `NANOCHAT_SIM_PROFILE` makes it
+    The probe inherits the environment, so `NANOCHAT_PROFILE` makes it
     resolve against the simulated device, the same reading the ``sim`` key
     reports.
     """

@@ -368,15 +368,14 @@ class ImageTest(unittest.TestCase):
                       self.app.image_for(self.app.H100))
         self.assertEqual(sorted(self.app._IMAGES), ["h100"])
 
-    def test_the_h100_image_takes_its_precision_and_arch_from_the_leg(self) -> None:
+    def test_the_h100_image_names_its_row(self) -> None:
         env = self.app.image_env(self.app.H100)
-        self.assertEqual(env["NANOCHAT_CPP_PRECISION"], "bf16")
-        self.assertEqual(env["NANOCHAT_CUDA_ARCH"], "sm_90")
+        self.assertEqual(env["NANOCHAT_PROFILE"], "h100")
 
     def build_argv(self) -> list:
         """The argv the container build runs, with the process recorded."""
         with mock.patch.object(subprocess, "run") as run, \
-                mock.patch.dict(os.environ, {"NANOCHAT_BAZEL_CACHE": ""}):
+                mock.patch.dict(os.environ, {"NANOCHAT_CACHE": ""}):
             run.return_value = types.SimpleNamespace(returncode=0, stdout="",
                                                      stderr="")
             self.app._ensure_build()
@@ -472,7 +471,7 @@ class ImageTest(unittest.TestCase):
                   [],
                   [f"--@rules_cuda//cuda:archs={self.app.WGMMA_ARCH}"])]
         with mock.patch.object(subprocess, "run") as run, \
-                mock.patch.dict(os.environ, {"NANOCHAT_BAZEL_CACHE": ""}):
+                mock.patch.dict(os.environ, {"NANOCHAT_CACHE": ""}):
             for command, present, absent in cases:
                 payload = command.split('python3 -c "', 1)[1].rsplit('"', 1)[0]
                 exec(compile(payload, "<image build>", "exec"), {})
@@ -540,7 +539,7 @@ class ImageTest(unittest.TestCase):
         # other.
         for leg in self.app.LEG_ORDER:
             env = self.app.image_env(leg)
-            self.assertEqual(env["NANOCHAT_BAZEL_CACHE"],
+            self.assertEqual(env["NANOCHAT_CACHE"],
                              f"{self.app.CACHE_ROOT}/{leg.name}")
 
     def test_the_container_build_commits_the_cache(self) -> None:
@@ -595,7 +594,7 @@ class ImageTest(unittest.TestCase):
 
     def test_the_host_file_stays_out_of_the_image(self) -> None:
         # The host file pins /usr/bin/gcc-12, which the image does not have, so
-        # a deploy from a host that ran tools/kaggle/bootstrap.sh would build
+        # a deploy from a host that ran tools/kaggle/bootstrap.py would build
         # an image that cannot compile (section 8 row 10).
         self.assertIn(".bazelrc.local", self.app.IMAGE_IGNORE)
 

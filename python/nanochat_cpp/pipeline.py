@@ -55,6 +55,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import paths
 from . import _build, api, checkpoint, data, rl, runtime, sft, tasks
 
 __all__ = [
@@ -488,9 +489,9 @@ def _runs_dir(job: "Job") -> Path:
     """
     if job.out_root:
         return Path(job.out_root).expanduser()
-    value = os.environ.get(RUNS_DIR_ENV, "").strip()
-    if value:
-        return Path(value).expanduser()
+    named = paths.runs_dir()
+    if named is not None:
+        return named
     return Path(tempfile.gettempdir()) / "nanochat_cpp" / "runs"
 
 
@@ -508,9 +509,7 @@ def _published_tokenizer() -> Path:
     The rule is that function's rule, which is the only one that matters to the
     readers: ``<NANOCHAT_BASE_DIR>/tokenizer/tokenizer.nctoken``.
     """
-    base = os.environ.get(BASE_DIR_ENV, "").strip()
-    root = Path(base).expanduser() if base else Path.home() / BASE_DIR_DEFAULT
-    return root / TOKENIZER_DIRNAME / data.NCTOKEN1_NAME
+    return paths.base_dir() / TOKENIZER_DIRNAME / data.NCTOKEN1_NAME
 
 
 def _metric_records(path: str | os.PathLike) -> tuple[dict, ...]:

@@ -24,7 +24,7 @@ optional CUDA architecture, the precision, and the backend (section 3.3). Two
 inputs that differ give a different cache entry, so a stale library is never
 reused by accident.
 
-The Bazel cache is one variable with two transports: ``NANOCHAT_BAZEL_CACHE``
+The cache is one root with two folders: ``NANOCHAT_CACHE``
 names a directory, which becomes the disk cache and the repository cache
 together, or a URL, which becomes a remote cache. An image build can reach only
 the URL form, because a Modal Volume attaches to a function and never to an
@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -45,7 +46,7 @@ from pathlib import Path
 from typing import Sequence
 
 __all__ = [
-    "BAZEL_CACHE_ENV",
+    "CACHE_ENV",
     "BuildError",
     "BuildOptions",
     "CLI_NAME",
@@ -113,9 +114,13 @@ _COMPILERS = ("c++", "g++", "clang++", "nvcc")
 #: Environment values that mean "true".
 _TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
 
-#: The Bazel cache variable. A directory is the local disk cache and the
-#: repository cache; a URL is a remote cache.
-BAZEL_CACHE_ENV = "NANOCHAT_BAZEL_CACHE"
+#: One cache root for both build products: `<root>/lib` holds the compiled
+#: library and `<root>/bazel` holds Bazel's own caches.
+CACHE_ENV = "NANOCHAT_CACHE"
+
+#: The two folders under the root.
+LIBRARY_CACHE_DIRNAME = "lib"
+BAZEL_CACHE_DIRNAME = "bazel"
 
 #: The size and the age that bound the local disk cache. Bazel's own garbage
 #: collector reads both, so a long session cannot fill its disk.
@@ -141,12 +146,17 @@ def repo_root() -> Path:
     return Path(__file__).resolve().parents[2]
 
 
-def cache_dir() -> Path:
-    """The build cache: ``NANOCHAT_CPP_CACHE`` or ``~/.cache/nanochat_cpp``."""
-    value = os.environ.get("NANOCHAT_CPP_CACHE")
+def cache_root() -> Path:
+    """The cache root: ``NANOCHAT_CACHE`` or ``~/.cache/nanochat_cpp``."""
+    value = os.environ.get(CACHE_ENV, "").strip()
     if value:
         return Path(value).expanduser()
     return Path.home() / ".cache" / CACHE_DIRNAME
+
+
+def cache_dir() -> Path:
+    """The compiled library's cache: `<root>/lib`."""
+    return cache_root() / LIBRARY_CACHE_DIRNAME
 
 
 def _normalize_bazel_cache(value) -> str:
@@ -160,24 +170,58 @@ def _normalize_bazel_cache(value) -> str:
 
 
 def bazel_cache(value: str | None = None) -> str:
-    """The Bazel cache: ``NANOCHAT_BAZEL_CACHE``, or an empty string.
+    """The Bazel cache, derived from ``NANOCHAT_CACHE``.
 
-    The value is a directory or a cache URL. A ``~`` in a directory expands, so
-    a caller and the command it builds read one path, and a URL keeps its
-    scheme, because the scheme is what selects the transport.
+    An explicit argument wins, so a caller that resolved a value passes it
+    through. With no root the value is empty, which adds no cache flag and keeps
+    Bazel's own default. A root with a scheme is a remote cache and is used
+    verbatim, because a URL is not a directory and no folder hangs off it. Any
+    other root is a directory, and the Bazel caches live under ``bazel/``.
     """
-    if value is None:
-        value = os.environ.get(BAZEL_CACHE_ENV, "")
-    return _normalize_bazel_cache(value)
+    if value is not None:
+        return _normalize_bazel_cache(value)
+    root = os.environ.get(CACHE_ENV, "").strip()
+    if not root:
+        return ""
+    if "://" in root:
+        return root
+    return str(Path(root).expanduser() / BAZEL_CACHE_DIRNAME)
 
 
 #: The build precisions the tree supports (docs/precision.md).
 SUPPORTED_PRECISIONS = ("fp32", "bf16", "fp8")
 
 
+#: The declaration rows, read once. `backends/<name>/caps.json` is the one home
+#: of a device's facts (docs/capability_bits.md), so the builder reads the row
+#: rather than a second table of its own.
+_ROWS: dict = {}
+
+
+def declared_row(name: str) -> dict:
+    """The `devices[]` entry of `name`, or an empty dict when no file names it."""
+    if not _ROWS:
+        for backend_name in ("cpu", "cuda"):
+            path = repo_root() / "backends" / backend_name / "caps.json"
+            if not path.is_file():
+                continue
+            declaration = json.loads(path.read_text(encoding="utf-8"))
+            for entry in declaration.get("devices") or ():
+                _ROWS[str(entry.get("name", "")).lower()] = entry
+    return _ROWS.get(str(name).strip().lower(), {})
+
+
+def profile() -> str:
+    """The declaration row the run answers as, or an empty string."""
+    return os.environ.get("NANOCHAT_PROFILE", "").strip().lower()
+
+
 def precision() -> str:
-    """The requested precision: ``"fp32"``, ``"bf16"``, or ``"fp8"``."""
-    return os.environ.get("NANOCHAT_CPP_PRECISION", "fp32").strip().lower()
+    """The precision of the row ``NANOCHAT_PROFILE`` names: fp32, bf16, or fp8."""
+    row = declared_row(profile())
+    if row:
+        return str(row.get("reference_precision") or "fp32").strip().lower()
+    return "fp32"
 
 
 def backend(override: str | None = None) -> str:
@@ -192,12 +236,16 @@ def backend(override: str | None = None) -> str:
 
 
 def architecture() -> str:
-    """The requested CUDA architecture, or an empty string.
+    """The CUDA architecture of the row ``NANOCHAT_PROFILE`` names.
 
-    ``NANOCHAT_CUDA_ARCH`` names the architecture by hand, for example
-    ``sm_75``. When it is unset the builder leaves the choice to Bazel.
+    A row states the compute capability, so `h100` gives ``sm_90``. With no row
+    the value is empty and the builder leaves the choice to Bazel.
     """
-    return os.environ.get("NANOCHAT_CUDA_ARCH", "").strip()
+    row = declared_row(profile())
+    major, minor = row.get("compute_major"), row.get("compute_minor")
+    if major is None or minor is None or not int(major):
+        return ""
+    return f"sm_{int(major)}{int(minor)}"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -251,8 +299,12 @@ def _is_true(value: str) -> bool:
 
 
 def prebuilt_only() -> bool:
-    """True when ``NANOCHAT_CPP_PREBUILT`` forbids a build."""
-    return _is_true(os.environ.get("NANOCHAT_CPP_PREBUILT", ""))
+    """True when ``NANOCHAT_CPP_LIB`` names a library, which forbids a build.
+
+    A named path is a statement that the caller supplied the library, so a
+    second name to say "do not build" would be a switch beside a fact.
+    """
+    return bool(os.environ.get("NANOCHAT_CPP_LIB", "").strip())
 
 
 def source_files(root: Path | None = None) -> list[Path]:
@@ -393,8 +445,8 @@ def _cache_flags(options: BuildOptions) -> list[str]:
             probe.unlink()
         except OSError as error:
             raise BuildError(
-                f"{BAZEL_CACHE_ENV}={value} is not a writable directory: "
-                f"{error}; unset {BAZEL_CACHE_ENV} to build without a cache"
+                f"the Bazel cache {value} is not a writable directory: "
+                f"{error}; unset {CACHE_ENV} to build without a cache"
             ) from error
     return [
         f"--disk_cache={root / _DISK_CACHE_DIRNAME}",
@@ -668,8 +720,8 @@ def ensure_library(root: Path | None = None,
 
     if prebuilt_only():
         raise BuildError(
-            f"NANOCHAT_CPP_PREBUILT is set but no library was found: set "
-            f"NANOCHAT_CPP_LIB to a prebuilt {LIBRARY_NAME} or place one in "
+            f"NANOCHAT_CPP_LIB names no readable {LIBRARY_NAME}: point it at "
+            f"the prebuilt library, or unset it so the tree builds one in "
             f"{directory}")
 
     if find_compiler() is None:

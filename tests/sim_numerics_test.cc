@@ -3,7 +3,7 @@
 // The simulator's reference engine changes the *capabilities* a run reports,
 // never the arithmetic. This test drives the real model through a forward and a
 // backward pass, records the logits and every parameter gradient, then repeats
-// the whole thing with `NANOCHAT_SIM_PROFILE` naming each target device, and
+// the whole thing with `NANOCHAT_PROFILE` naming each target device, and
 // requires every recorded value to be bit-identical.
 //
 // The equality is structural: no CPU numeric path reads `GetCaps()`, so with
@@ -163,10 +163,10 @@ void ExpectIdentical(const Snapshot& a, const Snapshot& b,
 
 void SetProfile(const char* name) {
   if (name == nullptr) {
-    ::unsetenv("NANOCHAT_SIM_PROFILE");
+    ::unsetenv("NANOCHAT_PROFILE");
     return;
   }
-  ::setenv("NANOCHAT_SIM_PROFILE", name, 1);
+  ::setenv("NANOCHAT_PROFILE", name, 1);
 }
 
 }  // namespace

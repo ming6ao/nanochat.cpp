@@ -2,7 +2,7 @@
 //
 // An emulated translation unit is a real device source built by the host
 // compiler, and its host half asks whether the device holds the instruction.
-// The answer is the declaration row that `NANOCHAT_SIM_PROFILE` names, so one
+// The answer is the declaration row that `NANOCHAT_PROFILE` names, so one
 // run states one device.
 //
 // A row cannot state two facts, and this file states them: the device index is
@@ -25,7 +25,7 @@ constexpr char kDefaultProfile[] = "h100";
 }  // namespace
 
 Caps GetCaps() {
-  const char* named = std::getenv("NANOCHAT_SIM_PROFILE");
+  const char* named = std::getenv("NANOCHAT_PROFILE");
   const std::string wanted =
       (named != nullptr && *named != '\0') ? named : kDefaultProfile;
   const DeviceProfile* profile = FindDeviceProfile(wanted);

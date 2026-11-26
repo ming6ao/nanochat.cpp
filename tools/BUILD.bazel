@@ -14,7 +14,6 @@
 # in `docs/data.md`.
 
 load("@rules_python//python:defs.bzl", "py_test")
-load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -135,28 +134,111 @@ filegroup(
     srcs = ["gen_unicode_tables.py"],
 )
 
-# Kaggle Notebook host tooling. See docs/hosts.md.
+# Free-host Notebook tooling: one script with two actions, and the text of the
+# two files a session reads. See docs/hosts.md.
 filegroup(
     name = "kaggle_scripts",
-    srcs = [
-        "kaggle/bootstrap.sh",
-        "kaggle/github-setup.sh",
-    ],
+    srcs = ["kaggle/bootstrap.py"],
 )
 
-# T0 syntax test for the Kaggle host scripts. Hermetic and CPU-only: it runs
-# `bash -n` on each script and never touches the network.
-sh_test(
-    name = "kaggle_scripts_test",
-    srcs = ["kaggle/scripts_test.sh"],
-    args = [
-        "$(location kaggle/bootstrap.sh)",
-        "$(location kaggle/github-setup.sh)",
+# The environment variables the tree reads: one table, and a test that compares
+# it with the reads in both directions. The module is data, so the test carries
+# it as `srcs` and reads the tree through `data` of the whole listing.
+py_test(
+    name = "env_vars_test",
+    srcs = [
+        "env_vars_test.py",
+        "env_vars.py",
     ],
     data = [
-        "kaggle/bootstrap.sh",
-        "kaggle/github-setup.sh",
+        "//backends/cpu:BUILD.bazel",
+        "//backends/cpu:kernels.cc",
+        "//backends/cuda/gemm:dispatch.cc",
+        "//backends/cuda/gemm:dispatch_test.cc",
+        "//backends/cuda/gemm:gemm_benchmark.cc",
+        "//backends/cuda/gemm:gemm_gpu_test.cc",
+        "//backends/cuda/gemm:gemm_wgmma.cu",
+        "//backends/cuda/kernels:attention_benchmark.cc",
+        "//backends/cuda/kernels:attention_flash.cu",
+        "//backends/cuda/kernels:attention_hopper.cu",
+        "//backends/cuda/kernels:attention_test.cc",
+        "//backends/cuda:cuda_runtime_test.cc",
+        "//backends/cuda:gemm.cu",
+        "//bindings:nanochat_capi.cc",
+        "//bindings:nanochat_capi_test.cc",
+        "//include/nanochat:sandbox.h",
+        "//notebooks:kaggle_setup.py",
+        "//notebooks:kaggle_setup_test.py",
+        "//notebooks:session.py",
+        "//notebooks:session_test.py",
+        "//notebooks:target.py",
+        "//notebooks:target_test.py",
+        "//python:nanochat_cpp/_build.py",
+        "//python:nanochat_cpp/_core.py",
+        "//python:nanochat_cpp/_lib.py",
+        "//python:nanochat_cpp/chat.py",
+        "//python:nanochat_cpp/checkpoint.py",
+        "//python:nanochat_cpp/cli.py",
+        "//python:nanochat_cpp/data.py",
+        "//python:nanochat_cpp/gpu_queue.py",
+        "//python:nanochat_cpp/pgo.py",
+        "//python:nanochat_cpp/pipeline.py",
+        "//python:nanochat_cpp/prune.py",
+        "//python:nanochat_cpp/reference.py",
+        "//python:nanochat_cpp/rl.py",
+        "//python:nanochat_cpp/sandbox.py",
+        "//python:nanochat_cpp/session.py",
+        "//python:nanochat_cpp/toolchain.py",
+        "//python:nanochat_cpp_bridge/reference_tasks.py",
+        "//python:nanochat_cpp_bridge/torch_checkpoint.py",
+        "//python:tests/build_test.py",
+        "//python:tests/contract_test.py",
+        "//python:tests/cuda_sim_symbols_test.py",
+        "//python:tests/devices_test.py",
+        "//python:tests/distributed_test.py",
+        "//python:tests/gpu_queue_test.py",
+        "//python:tests/parity_dispatch_test.py",
+        "//python:tests/pipeline_test.py",
+        "//python:tests/rl_test.py",
+        "//python:tests/sandbox_test.py",
+        "//python:tests/session_test.py",
+        "//python:tests/supervisor_test.py",
+        "//python:tests/toolchain_test.py",
+        "//src:hw_gate.cc",
+        "//src:train_command.cc",
+        "//tests:BUILD.bazel",
+        "//tests:cuda_sim_preload_test.cc",
+        "//tests:cuda_sim_preload_test.sh",
+        "//tests:cuda_sim_test.cc",
+        "//tests:gemm_threads_test.cc",
+        "//tests:numerics_trace.cc",
+        "//tests:rl_parity_test.cc",
+        "//tests:score_parity_test.cc",
+        "//tests:sft_parity_test.cc",
+        "//tests:sim_numerics_test.cc",
+        "//third_party:rdma.bzl",
+        "//tools/cuda_sim/emu:emu_caps.cc",
+        "//tools/cuda_sim/emu:gemm_wgmma_emu_test.cc",
+        "//tools/cuda_sim:interposer.cc",
+        "//tools/modal:app.py",
+        "//tools/modal:modal_app_test.py",
+        "//tools:check_tokenizer_parity.py",
+        "//tools:kaggle/bootstrap.py",
+        "//tools:kaggle/bootstrap_test.py",
     ],
+    imports = ["."],
+    main = "env_vars_test.py",
+    size = "small",
+)
+
+# T0 test for the free-host session files. Hermetic and CPU-only: it compares
+# the text of .bazelrc.local and ~/.nanochat.env and runs no subprocess.
+py_test(
+    name = "kaggle_scripts_test",
+    srcs = ["kaggle/bootstrap_test.py"],
+    data = ["kaggle/bootstrap.py"],
+    main = "kaggle/bootstrap_test.py",
+    imports = ["kaggle"],
     size = "small",
 )
 

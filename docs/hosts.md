@@ -16,14 +16,37 @@ device a job runs on is [gpu-scheduling.md](gpu-scheduling.md)'s.
 
 ## Host differences
 
-| Concern | Workstation | Kaggle Notebook | Mechanism |
+| Concern | Workstation | Free Notebook | Mechanism |
 |---|---|---|---|
 | Host compiler | gcc-12 | image gcc | `.bazelrc.local` |
-| CUDA arch | none | sm_75 | `--@rules_cuda//cuda:archs=sm_75` |
-| Precision | fp32 | fp32 | build default |
+| Backend | `cpu`, or `cuda` on a Hopper host | `cpu` | `NANOCHAT_CPP_BACKEND` |
+| Device answer | `NANOCHAT_PROFILE`, or the card | the `h100` row | `NANOCHAT_PROFILE` |
 | Sandbox | systemd cgroups | none | `NANOCHAT_SANDBOX_BACKEND` |
-| GPU count | one | two | `NANOCHAT_GPU_DEVICES` |
 | Build jobs | four | two | `.bazelrc.local` |
+
+### A free host runs the emulation tier
+
+A Kaggle or Colab container has no Hopper GPU, so it runs no device code. It
+does not need one. The emulation tier builds the device sources with the host
+compiler and answers as the row that `NANOCHAT_PROFILE` names, so a free
+session keeps every correctness gate the tree has.
+
+```
+python3 tools/kaggle/bootstrap.py setup
+tools/nanochat test --profile h100 --suite correctness --no-compile
+```
+
+`--no-compile` skips the device build, which a free container cannot afford and
+does not need: the suite compares values, and the values come from the CPU.
+
+A free host proves the arithmetic, the addressing, the staging, and the call
+shape. It proves no rate and no ordering, because it runs no device. The
+`--suite kernel` and `--suite gemm` commands work there for the same reason, and
+so does the chain at the `demo` profile.
+
+The two files the session reads come from that one script. `.bazelrc.local`
+selects no architecture, and `~/.nanochat.env` selects the CPU backend and the
+`h100` row.
 
 ## Toolchain
 

@@ -10,7 +10,7 @@
 //
 // This is what makes the API interposer real rather than a library that is
 // merely linked in. `//tests:cuda_sim_preload_test` is the runner: it supplies
-// `LD_PRELOAD`, `NANOCHAT_SIM_LOG`, and `NANOCHAT_SIM_PROFILE`, then execs this
+// `LD_PRELOAD`, `NANOCHAT_SIM_LOG`, and `NANOCHAT_PROFILE`, then execs this
 // binary. The
 // GEMM invariant in particular derives from the real `gemm.cu` decision (which
 // compute type and algorithm the device code chooses), not from a record the
@@ -310,7 +310,7 @@ void CheckLog(const std::string& log, const std::string& profile,
               bool expect_tensor_cores) {
   // Invariant 7: the binding canary.
   ExpectTrue(CanaryNamesProfile(log, profile),
-             "the canary names NANOCHAT_SIM_PROFILE");
+             "the canary names NANOCHAT_PROFILE");
   const std::string other = profile == "h100" ? "t4" : "h100";
   ExpectTrue(!CanaryNamesProfile(log, other),
              "a canary for a different profile is not accepted");
@@ -460,7 +460,7 @@ int main() {
   // path itself must not be removed: the real CUDA runtime makes its first
   // call from an ELF constructor before `main`.
 
-  const char* profile = std::getenv("NANOCHAT_SIM_PROFILE");
+  const char* profile = std::getenv("NANOCHAT_PROFILE");
   const std::string wanted =
       (profile != nullptr && *profile != '\0') ? profile : "";
 

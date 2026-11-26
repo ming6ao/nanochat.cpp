@@ -215,11 +215,11 @@ def wheel_distribution_name(arch: str) -> str:
 def wheel_architecture() -> str:
     """The CUDA architecture a caller asks a wheel for, or an empty string.
 
-    ``NANOCHAT_CUDA_ARCH`` names it by hand, the same variable the Bazel build
-    reads (``nanochat_cpp._build.architecture``), and the value is normalised
-    to the wheel spelling: ``sm_75``. Unset means no
-    preference, so any installed wheel is usable. There is one environment
-    variable for the architecture and not two, so the build and the wheel
+    The architecture comes from the row that ``NANOCHAT_PROFILE`` names, which
+    is the same derivation the Bazel build reads
+    (``nanochat_cpp._build.architecture``), and the value is normalised to the
+    wheel spelling: ``sm_90``. No profile means no preference, so any installed
+    wheel is usable. One derivation serves both, so the build and the wheel
     search cannot disagree.
     """
     requested = _build.architecture()
@@ -299,7 +299,7 @@ def library_architecture(path) -> str:
 def _wrong_arch_message(asked: str, built: str) -> str:
     """The error of a wheel built for another architecture."""
     return (f"the installed wheel carries a library built for {built}, but "
-            f"NANOCHAT_CUDA_ARCH asks for {asked}; install the matching "
+            f"NANOCHAT_PROFILE asks for {asked}; install the matching "
             f"wheel: pip install 'nanochat-cpp' "
             f"{wheel_distribution_name(asked)}")
 

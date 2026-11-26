@@ -22,6 +22,8 @@ import copy
 import dataclasses
 import json
 import os
+
+from nanochat_cpp import paths
 import time
 from pathlib import Path
 
@@ -252,9 +254,10 @@ class Target:
     needs_local_devices = True
 
     def cache_root(self) -> Path:
-        """The staging root: ``NANOCHAT_BASE_DIR``, else the notebook root."""
-        value = os.environ.get("NANOCHAT_BASE_DIR")
-        return Path(value) if value else NOTEBOOK_BASE
+        """The staging root, from the one accessor, else the notebook root."""
+        if os.environ.get(paths.BASE_DIR_ENV, "").strip():
+            return paths.base_dir()
+        return NOTEBOOK_BASE
 
     def run_root(self) -> Path:
         """The local root that maps to the host run root.
@@ -262,9 +265,9 @@ class Target:
         ``NANOCHAT_RUNS_DIR`` when set. Otherwise the parent of the staging
         root, which is the notebook working directory beside the cache.
         """
-        value = os.environ.get("NANOCHAT_RUNS_DIR")
-        if value:
-            return Path(value).expanduser()
+        named = paths.runs_dir()
+        if named is not None:
+            return named
         return self.cache_root().parent
 
     def prepare(self, config, stage_root=None) -> JobPlan:
