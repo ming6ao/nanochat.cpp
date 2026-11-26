@@ -68,10 +68,11 @@ void RefusePointwiseBelowTheFloor(const PointwiseParams& params,
 }
 
 // The value of a scalar argument whose host copy is the one to check. A
-// coefficient the caller keeps on device (`ScalarArg::dev`, docs/scalar-
-// arguments.md) is read by the kernel, so reading it here would be the host
-// round trip `docs/api-surface.md` R3 rules out; that case passes unchecked. It
-// exists only in a debug build, where the checks below are the only callers.
+// coefficient the caller keeps on device (`ScalarArg::dev`) is read by the
+// kernel, so reading it here would add a host round trip. The debug check
+// avoids that round trip, so the case passes unchecked
+// (docs/kernels.md#a-parameter-check-in-a-debug-build). It exists only in a
+// debug build, where the checks below are the only callers.
 #ifndef NDEBUG
 bool FiniteArg(ScalarArg arg) {
   return arg.dev != nullptr || std::isfinite(arg.value);

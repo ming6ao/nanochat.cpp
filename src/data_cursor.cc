@@ -1,5 +1,5 @@
-// src/data_cursor.cc -- the data-cursor sidecar (section 11,
-// docs/api-surface.md R13).
+// src/data_cursor.cc -- the data-cursor sidecar
+// (docs/distributed.md#determinism-and-resume).
 //
 // The layout moved here unchanged from `src/train.cc`, which wrote it before
 // this unit existed, so a checkpoint written by an older run still resumes. A

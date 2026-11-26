@@ -303,6 +303,22 @@ resolution succeeded or failed.
   does not exist, because the planner would never resolve it and the backend
   would ship dead code that looks live.
 
+## Open work on this vocabulary
+
+Three changes are open. Each one reaches a frozen header or a declaration the
+build reads.
+
+- **A derived boolean layer.** `Caps::supports_fp8` is a lossy copy of two
+  bits, and `Supports(DType)` reads that copy, so one fact has four spellings.
+  The target is a direct read of `feature_mask`.
+- **The build offer.** A bit that describes the binary rather than the device is
+  declared per device today, so a declaration can claim an override the binary
+  never registers. The target is to emit those bits from the build.
+- **The rows that cannot differ.** The `utilities` and `primitives` arrays list
+  seam symbols that the linker already requires, and a check compares them with
+  the seam. The choice is to delete the arrays, or to keep them for a backend
+  that implements part of the seam.
+
 ## Changing this vocabulary
 
 The vocabulary is closed. A new bit is an addition and costs one deprecation

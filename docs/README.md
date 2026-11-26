@@ -5,12 +5,14 @@ subject is, how it works, and how to use it. A measured claim cites
 [baselines.json](baselines.json), not prose.
 
 New here? Start with [../README.md](../README.md) for the quickstart, then
-[build.md](build.md#layers-and-the-one-seam) for the shape of the system.
+[architecture.md](architecture.md) for the map of the tree, then
+[build.md](build.md#dependency-invariants) for the build edges.
 
 ## Seams, build, and models
 
 | Document | Contents |
 |---|---|
+| [architecture.md](architecture.md) | The map of the whole system: the product shape, the level stack, the components, the three seams, the data flow, the control flow, what the shape forbids, and where each subject lives |
 | [cli.md](cli.md) | The one command binary: the flag grammar, the ten model flags, the sandbox guard, the old program names, the exit codes, and the generated subcommand table |
 | [build.md](build.md) | What the build produces, the layers and the dependency invariants, the build configurations, the resource bounds, the third-party code, the backends and their precision, the Python distribution, the parity seam, what is not built yet, and the log of measured runs |
 | [kernels.md](kernels.md) | The backend seam: the kernel inventory, the tier column and the bring-up cost, the fusion boundary rule, the compute strategy, the API, `ScalarArg`, and the two kernel designs the tree does not implement. The GEMM section holds the warpgroup body, the record of the vendor mainloop that left the tree, and the rate backlog |
@@ -69,7 +71,7 @@ behaves today.
 
 ## The contract vocabulary
 
-Six documents hold the *vocabulary*: the names the two axes declare against,
+Four documents hold the *vocabulary*: the names the two axes declare against,
 and the authority a declaration is reviewed by. They sit here with the rest,
 because a reader needs one directory and a generator needs one label. Where a
 name matters, another document links to the table instead of copying it, and a
@@ -82,7 +84,6 @@ second copy of a closed list is the drift that
 | [capability_bits.md](capability_bits.md) | The fifteen capability bits, their meanings, their obligations, and the one spelling rule |
 | [block_kinds.md](block_kinds.md) | The block kinds, what each computes, the saved slots its backward reads, and the workspace-sharing rule |
 | [pointwise_ops.md](pointwise_ops.md) | The pointwise op codes and the declared accuracy bound of each |
-| [api-surface.md](api-surface.md) | The API of each component at HEAD, the smaller API proposed for each one, and the review rows that the code and the generators cite |
 
 Where each is read from: the tier table is [kernels.md](kernels.md), not here;
 the block kinds and their slots are

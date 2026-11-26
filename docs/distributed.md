@@ -426,6 +426,11 @@ sidecar keeps the main checkpoint byte-identical across ranks, so the
 checkpoint hash check stays valid, and `//src:train_parallel_test` pins the
 exact resume.
 
+One question stays open. Both drivers now share one resume rule, and the
+multi-process driver still carries its own launch and bookkeeping. The question
+is whether the mesh path replaces the multi-process path
+([the seam](#the-seam)).
+
 ## Tests
 
 | Tier | Test | Gate |
@@ -492,10 +497,9 @@ The companion documents are:
 
 ### Purpose
 
-[build.md](build.md#layers-and-the-one-seam) puts the training driver at level
-L5. Level L5
-holds `TrainLoop`, `Scheduler`, `Checkpointer`, `Logger`, and the MFU
-accounting. The driver is C++ by design.
+[architecture.md](architecture.md#the-level-stack) puts the training driver at
+level L5. Level L5 holds `TrainLoop`, `Scheduler`, `Checkpointer`, `Logger`, and
+the MFU accounting. The driver is C++ by design.
 
 The Python surface must not rebuild that driver. Today it does.
 
@@ -1228,7 +1232,7 @@ launcher over it.
 
 Related: this page,
 this page, python.md,
-[build.md](build.md#layers-and-the-one-seam), and
+[architecture.md](architecture.md#the-level-stack), and
 [model-bringup.md](model-bringup.md).
 
 ### Purpose of the runtime

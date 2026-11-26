@@ -21,7 +21,9 @@ Use it through `Model::Create` for a graph, `GenerateBatch` for sampling, and
 
 The topology lives in exactly two files: `model.cc` (train forward + backward)
 and `generate.cc` (prefill + decode + generate). No other file knows the
-architecture.
+architecture. Inference reads the weights through one narrow view,
+`src/inference_view.h`, so it names no training type and includes no training
+header.
 
 ### No autograd engine
 
@@ -283,6 +285,12 @@ model-bringup.md. The spec selector is
 such an addition: it is a sibling overload, so `Create(config)` and
 `Create(config, &error)` keep resolving to the original declaration and every
 existing call site compiles unchanged.
+
+The two overloads stay. A defaulted name makes `Create(config)` ambiguous, so a
+single request struct would be a frozen-header edit for no behaviour gain. The
+open question is whether the two names should merge later, and the evolution
+rules govern any answer
+([model-bringup.md](model-bringup.md#evolution-rules)).
 
 ## Optimizer
 

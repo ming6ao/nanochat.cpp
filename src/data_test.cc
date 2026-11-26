@@ -467,7 +467,8 @@ void TestDocumentLoader() {
 
 // The data-cursor sidecar's layout, pinned byte for byte. Both distribution
 // drivers write it through one unit, and checkpoints written before that unit
-// existed still resume, so the bytes may not drift (docs/api-surface.md R13).
+// existed still resume, so the bytes may not drift
+// (docs/distributed.md#determinism-and-resume).
 void TestDataCursorSidecar() {
   nanochat::DataLoaderState state;
   state.epoch = 2;

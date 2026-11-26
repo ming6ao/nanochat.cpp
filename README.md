@@ -79,8 +79,9 @@ tools/nanochat build //src:nanochat_cli
 
 The static library and the stage binary land in `bazel-bin/`. The entry
 point serializes builds, caps the Bazel heap, and applies the host budget.
-[docs/build.md](docs/build.md#layers-and-the-one-seam) gives the layers and the
-dependency rules.
+[docs/architecture.md](docs/architecture.md#the-level-stack) gives the layers,
+and [docs/build.md](docs/build.md#dependency-invariants) gives the dependency
+rules.
 
 ## Test
 
@@ -309,6 +310,8 @@ docs/               reference and how-to
 ## Documentation
 
 - [docs/README.md](docs/README.md): the full reference index.
+- [docs/architecture.md](docs/architecture.md): the map of the tree: the
+  components, the seams, the data flow, and the control flow.
 - [docs/build.md](docs/build.md): what the build produces, the layers, the
   dependency invariants, the build configurations, the resource bounds, the
   third-party code, the backends and their precision, the Python distribution,

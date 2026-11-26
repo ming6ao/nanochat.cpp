@@ -150,6 +150,31 @@ contract. It rises once per change set, under the evolution rules of
 number it implements. An addition is free, a removal needs one deprecation
 release, and a meaning change needs a new name.
 
+### A parameter check in a debug build
+
+The seam has no failure channel, so a bad parameter is a wrong number rather
+than a status. `src/kernel_params_check.h` gives a composition in `src/ops.cc`
+one way to state what the family it calls assumes, and a debug build then names
+the boundary and the condition that a caller broke.
+
+A release build pays nothing: under `NDEBUG` the macro is `((void)0)`. The check
+calls no kernel, reads no device memory, and waits for nothing, so a debug build
+keeps the asynchrony of a release build. A `ScalarArg` that the caller keeps on
+device passes unchecked, because reading it would add the host round trip the
+check exists to avoid.
+
+### The contract model (open)
+
+The header carries one contract and one version, because a backend implements
+the header as one job. A proposal splits it into one header per family, each
+with its own version, so a backend declares the families it implements and the
+build links a composition fallback for the rest.
+
+That is a different contract model, so it needs the architect before any header
+changes. The benefit is a bring-up that starts with one family rather than the
+whole seam, which makes the bring-up cost a per-family number
+([the primitive tier](#the-primitive-tier)).
+
 ## The GEMM: the warpgroup body and cuBLAS
 
 The tree asks one device path for a GEMM call and keeps cuBLAS for every call

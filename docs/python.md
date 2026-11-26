@@ -713,6 +713,16 @@ at when the targets land.
 The `toolchain_test.py` target is hermetic. It needs no library, no Bazel, and
 no GPU.
 
+## The door for Python (open)
+
+Two doors exist. The compute path loads the shared library in process and calls
+the C ABI. The orchestration path calls `tools/nanochat`, so it holds the process
+seam. The reinforcement-learning path runs a message loop with the worker.
+
+The open question is whether the C ABI stays the long-term door, or whether that
+surface moves behind a thin server process. The answer sets the boundary for
+every later Python feature.
+
 ## Decisions
 
 The design decisions are closed:
@@ -738,7 +748,8 @@ transition as training data; train and evaluate a new checkpoint; publish and
 fetch through the Hugging Face Hub.
 
 **The layers.** Four layers sit above the L0 to L6 stack of
-[build.md](build.md#layers-and-the-one-seam), and they do not renumber it. The top
+[architecture.md](architecture.md#the-level-stack), and they do not renumber
+it. The top
 layer is the human surface: goal intake, approvals, answers, and stop. Below it
 is the loop: controller, stuck detector, and safety gate. Then come the
 services: teacher gateway, trajectory store, dataset builder, checkpoint

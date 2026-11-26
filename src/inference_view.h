@@ -6,9 +6,10 @@
 #include "src/ops.h"
 
 // The values the inference graphs (`generate.cc`) read out of a model, and
-// nothing else (docs/api-surface.md R9). Inference needs the frozen weights,
-// the rotary tables, and the four mix scalars; it does not need the training
-// state, so this header names no training type and includes no training header.
+// nothing else (docs/model.md#fixed-graphs). Inference needs the frozen
+// weights, the rotary tables, and the four mix scalars; it does not need the
+// training state, so this header names no training type and includes no
+// training header.
 // `ViewForInference` builds the view, and its definition lives in
 // `src/inference_view.cc`, the one translation unit that also sees the concrete
 // model.

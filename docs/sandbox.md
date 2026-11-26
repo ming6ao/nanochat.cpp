@@ -229,7 +229,7 @@ running one, so gpu-scheduling.md states which one routes
 where.
 
 The entry point sits outside the model layers L0 to L6 in
-[build.md](build.md#layers-and-the-one-seam), and it changes neither the
+[architecture.md](architecture.md#the-level-stack), and it changes neither the
 kernel seam nor the public API. The emulation tier rides the same entry point:
 `tools/nanochat test --profile` runs the CPU-only capability, API, collective,
 and emulation checks with no GPU broker

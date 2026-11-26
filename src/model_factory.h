@@ -7,12 +7,12 @@
 #include "nanochat/config.h"
 #include "nanochat/model.h"
 
-// The body of the two public `Model::Create` overloads (docs/api-surface.md
-// R8). `src/model.cc` holds the train graph; this is the factory that turns a
-// `Config` into one. The config validation and the compute-dtype rejection
-// live here once, and so do the spec lookup, the config agreement check, the
-// plan, and the plan log line, so the graph file reads no spec and builds no
-// plan of its own.
+// The body of the two public `Model::Create` overloads
+// (docs/model.md#public-api). `src/model.cc` holds the train graph; this is
+// the factory that turns a `Config` into one. The config validation and the
+// compute-dtype rejection live here once, and so do the spec lookup, the config
+// agreement check, the plan, and the plan log line, so the graph file reads no
+// spec and builds no plan of its own.
 //
 // This header is private to `src/`: the rest of the tree calls `Model::Create`.
 

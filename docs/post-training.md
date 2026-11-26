@@ -101,6 +101,16 @@ Implementation: `include/nanochat/model.h`; `include/nanochat/kernels.h`;
 `backends/cuda/kernels/classifier.cu`; `include/nanochat/capi.h`;
 `bindings/nanochat_capi.cc`; `python/nanochat_cpp/api.py`.
 
+### One loop body (open)
+
+The loss and the normalizer are shared, and the loop is not. The target is one
+loop body, the one in `Model::TrainStep`, with accumulation, evaluation cadence,
+and save cadence as data on `TrainLoop`. The supervised and the mesh drivers
+then read the same schedule, and the copies cannot disagree on accumulation.
+
+Two tests state what the copies agree on today, and they must stay green through
+the change: `//tests:sft_step_parity_test` and `//tests:sft_loop_parity_test`.
+
 ## The chat data model
 
 The bridge owns the chat template and the loss mask. The C++ side receives

@@ -33,27 +33,9 @@ cannot take the host from another worker.
 
 ## Layers and the one seam
 
-Dependencies point downward. The tree has one interchangeable seam, and it is
-the kernel API at level 1.
-
-```text
-L6  App / CLI        the one binary and its subcommand table
-L5  Train driver     the training loop, the checkpointer, the logger, the MFU counter
-L4  Optim            AdamW, Muon, the scheduler, the parameter groups
-L3  Model / graphs   the model, prefill, decode, and the KV cache
-L2  Ops (internal)   the composite operations the graphs call
-L1  KERNEL API       <-- THE BACKEND SEAM
-L0  Backend          allocation, streams, launch, and the vendor runtime
-```
-
-Host utilities sit beside levels 2 to 5 and never above the kernel API. They
-are the tokenizer, the data loader, the random generator, the sampler, the
-scheduler, the logger, and the MFU counter. A host utility needs no device.
-
-Level 1 is a header of function declarations. Every name in it is a pointer to
-`ComputeType`, an opaque stream, or a plain scalar. The seam names no vendor
-type and no model. That is what makes a backend a build and link choice: the
-workflow above the seam compiles once and links against either backend.
+Dependencies point downward, and the tree has one interchangeable seam. The
+stack, the host utilities beside it, and what makes the seam a link decision
+are in [architecture.md](architecture.md#the-level-stack).
 
 ## Dependency invariants
 
