@@ -101,15 +101,27 @@ Implementation: `include/nanochat/model.h`; `include/nanochat/kernels.h`;
 `backends/cuda/kernels/classifier.cu`; `include/nanochat/capi.h`;
 `bindings/nanochat_capi.cc`; `python/nanochat_cpp/api.py`.
 
-### One loop body (open)
+### One loop body
 
-The loss and the normalizer are shared, and the loop is not. The target is one
-loop body, the one in `Model::TrainStep`, with accumulation, evaluation cadence,
-and save cadence as data on `TrainLoop`. The supervised and the mesh drivers
-then read the same schedule, and the copies cannot disagree on accumulation.
+One body orders every optimizer step, and it is `RunAccumulatedStep` in
+`src/train_step.cc`. It zeroes the gradient, runs each micro-batch's forward and
+backward with the divergence scale, reduces, and steps the optimizer. The
+pretraining loop and the SFT command both call it, so the two copies cannot
+disagree on accumulation.
 
-Two tests state what the copies agree on today, and they must stay green through
-the change: `//tests:sft_step_parity_test` and `//tests:sft_loop_parity_test`.
+Three things stay with the driver, and the body takes each as an argument. The
+pretraining loop sums the micro-batch losses, so one read gives the step mean;
+SFT keeps the last micro-batch's loss, which is what it logs. The pretraining
+loop measures the phase split through an observer, and SFT measures nothing. The
+evaluation and save cadence follow each driver's own flags.
+
+The schedules also differ by design: the pretraining loop reads a multiplier
+from the step, and SFT walks a progress stream. `SftSchedule` sets that
+multiplier in the body's pre-optimizer hook, so the reference advances it at the
+same point.
+
+Two tests pin the SFT semantics: `//tests:sft_step_parity_test` and
+`//tests:sft_loop_parity_test`.
 
 ## The chat data model
 

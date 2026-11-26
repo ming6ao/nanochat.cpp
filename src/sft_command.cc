@@ -53,6 +53,7 @@
 #include "src/recipe.h"
 #include "src/sft_shard.h"
 #include "src/train.h"
+#include "src/train_step.h"
 
 namespace nanochat {
 namespace {
@@ -158,6 +159,103 @@ bool LoadTokenBytes(const std::string& path, std::vector<int>* out,
 }  // namespace
 
 constexpr char kProgram[] = "sft_main";
+
+// The SFT driver's rows: the shard's packed rows in order, which open the next
+// epoch when they run out.
+class SftBatchSource : public MicroBatchSource {
+ public:
+  SftBatchSource(const SftShard* shard, int batch, int seq,
+                 std::vector<int>* tokens, std::vector<int>* targets,
+                 int* row_cursor, int* epoch, std::int64_t* rows_consumed)
+      : shard_(shard),
+        batch_(batch),
+        seq_(seq),
+        tokens_(tokens),
+        targets_(targets),
+        row_cursor_(row_cursor),
+        epoch_(epoch),
+        rows_consumed_(rows_consumed) {}
+
+  bool Next(Batch* batch) override {
+    for (int r = 0; r < batch_; ++r) {
+      if (*row_cursor_ >= shard_->rows) {
+        *row_cursor_ = 0;
+        ++*epoch_;
+      }
+      const std::size_t source = static_cast<std::size_t>(*row_cursor_) * seq_;
+      const std::size_t destination = static_cast<std::size_t>(r) * seq_;
+      std::copy_n(shard_->tokens.begin() + source, seq_,
+                  tokens_->begin() + destination);
+      std::copy_n(shard_->targets.begin() + source, seq_,
+                  targets_->begin() + destination);
+      ++*row_cursor_;
+      ++*rows_consumed_;
+    }
+    batch->tokens = tokens_->data();
+    batch->targets = targets_->data();
+    batch->batch = batch_;
+    batch->seq = seq_;
+    return true;
+  }
+
+ private:
+  const SftShard* shard_;
+  int batch_;
+  int seq_;
+  std::vector<int>* tokens_;
+  std::vector<int>* targets_;
+  int* row_cursor_;
+  int* epoch_;
+  std::int64_t* rows_consumed_;
+};
+
+// The progress stream (design decision D1): the reference advances progress
+// once per batch boundary and keeps its running maximum. The iteration count
+// applies when the run knows its total, and the fraction of the shard it
+// consumed applies otherwise. The count is relative to this invocation's first
+// step, so a resumed run walks its own warmdown instead of starting past the
+// end of the previous one, and the value is capped at 1 so the multiplier can
+// never go negative. The rate is set after the micro-batches and before the
+// optimizer step, which is where the reference advances it.
+class SftSchedule : public StepObserver {
+ public:
+  SftSchedule(Scheduler* scheduler, Optimizer* optimizer, int num_iterations,
+              int first_step, const SftShard* shard, const std::int64_t* rows,
+              float* progress, float* multiplier)
+      : scheduler_(scheduler),
+        optimizer_(optimizer),
+        num_iterations_(num_iterations),
+        first_step_(first_step),
+        shard_(shard),
+        rows_consumed_(rows),
+        progress_(progress),
+        multiplier_(multiplier) {}
+
+  void SetStep(int step) { step_ = step; }
+
+  void BeforeOptimizer() override {
+    const int iterations_done = step_ - first_step_ + 1;
+    const float approx_progress =
+        num_iterations_ > 0 ? static_cast<float>(iterations_done) /
+                                  static_cast<float>(num_iterations_)
+                            : static_cast<float>(*rows_consumed_) /
+                                  static_cast<float>(std::max(shard_->rows, 1));
+    *progress_ = std::min(1.0f, std::max(*progress_, approx_progress));
+    *multiplier_ = scheduler_->LrMultiplierForProgress(*progress_);
+    SetOptimizerProgressMultiplier(optimizer_, *multiplier_);
+  }
+
+ private:
+  Scheduler* scheduler_;
+  Optimizer* optimizer_;
+  int num_iterations_;
+  int first_step_;
+  int step_ = 0;
+  const SftShard* shard_;
+  const std::int64_t* rows_consumed_;
+  float* progress_;
+  float* multiplier_;
+};
 
 int RunSft(int argc, char** argv) {
   nanochat::TrainConfig config;
@@ -461,51 +559,23 @@ int RunSft(int argc, char** argv) {
   float last_multiplier = 1.0f;
   int last_step = target_steps;
 
-  for (int current = first_step; current <= target_steps; ++current) {
-    float last_micro_loss = 0.0f;
-    model->ZeroGrad();
-    for (int micro = 0; micro < config.grad_accum; ++micro) {
-      for (int r = 0; r < config.batch; ++r) {
-        if (row_cursor >= shard.rows) {
-          row_cursor = 0;
-          ++epoch;
-        }
-        const std::size_t source =
-            static_cast<std::size_t>(row_cursor) * shard_seq;
-        const std::size_t destination = static_cast<std::size_t>(r) * shard_seq;
-        std::copy_n(shard.tokens.begin() + source, shard_seq,
-                    tokens.begin() + destination);
-        std::copy_n(shard.targets.begin() + source, shard_seq,
-                    targets.begin() + destination);
-        ++row_cursor;
-        ++rows_consumed;
-      }
-      // The loss is the mean over the batch's valid targets, so the
-      // accumulation scale of `src/train.h` is 1 / grad_accum: the micro-batch
-      // sums then give the mean over the global batch.
-      last_micro_loss = model->ForwardLoss(tokens.data(), targets.data(),
-                                           config.batch, shard_seq);
-      model->BackwardAccumulate(1.0f / static_cast<float>(config.grad_accum));
-    }
+  SftBatchSource source(&shard, config.batch, shard_seq, &tokens, &targets,
+                        &row_cursor, &epoch, &rows_consumed);
+  SftSchedule schedule(scheduler.get(), optimizer.get(), config.num_iterations,
+                       first_step, &shard, &rows_consumed, &progress,
+                       &last_multiplier);
+  // The loss is the mean over the batch's valid targets, so the accumulation
+  // scale of `src/train.h` is 1 / grad_accum: the micro-batch sums then give
+  // the mean over the global batch. SFT runs one rank, so the world size is 1.
+  const float backward_scale = 1.0f / static_cast<float>(config.grad_accum);
 
-    // The progress stream (design decision D1): the reference advances progress
-    // once per batch boundary and keeps its running maximum. The iteration
-    // count when the run knows its total, and the fraction of the shard it
-    // consumed otherwise. The count is relative to this invocation's first
-    // step, so a resumed run walks its own warmdown instead of starting past
-    // the end of the previous one, and the value is capped at 1 so the
-    // multiplier can never go negative.
-    const int iterations_done = current - first_step + 1;
-    const float approx_progress =
-        config.num_iterations > 0
-            ? static_cast<float>(iterations_done) /
-                  static_cast<float>(config.num_iterations)
-            : static_cast<float>(rows_consumed) /
-                  static_cast<float>(std::max(shard.rows, 1));
-    progress = std::min(1.0f, std::max(progress, approx_progress));
-    last_multiplier = scheduler->LrMultiplierForProgress(progress);
-    nanochat::SetOptimizerProgressMultiplier(optimizer.get(), last_multiplier);
-    optimizer->Step(current);
+  for (int current = first_step; current <= target_steps; ++current) {
+    schedule.SetStep(current);
+    const StepOutcome outcome = RunAccumulatedStep(
+        model.get(), optimizer.get(), current, config.grad_accum,
+        backward_scale, LossAccumulation::kLast, LossRead::kEachMicroBatch,
+        &source, {}, &schedule);
+    const float last_micro_loss = outcome.loss;
     last_step = current;
 
     std::fprintf(stderr,

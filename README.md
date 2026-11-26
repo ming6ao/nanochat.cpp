@@ -67,7 +67,7 @@ start outside it. `tools/nanochat help` lists every command.
 # CPU reference backend, the default. This builds all targets.
 tools/nanochat build
 
-# CUDA backend for the default architecture, sm_75.
+# CUDA backend. The architecture and the precision stay at their defaults.
 tools/nanochat build --config=cuda
 
 # The Hopper hand-run target.

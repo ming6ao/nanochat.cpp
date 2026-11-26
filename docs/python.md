@@ -713,15 +713,16 @@ at when the targets land.
 The `toolchain_test.py` target is hermetic. It needs no library, no Bazel, and
 no GPU.
 
-## The door for Python (open)
+## The door for Python
 
 Two doors exist. The compute path loads the shared library in process and calls
 the C ABI. The orchestration path calls `tools/nanochat`, so it holds the process
 seam. The reinforcement-learning path runs a message loop with the worker.
 
-The open question is whether the C ABI stays the long-term door, or whether that
-surface moves behind a thin server process. The answer sets the boundary for
-every later Python feature.
+The C ABI is the long-term door. A server process is a serving framework, and it
+stays a non-goal ([../README.md](../README.md#what-this-is-not)). A new Python
+feature therefore chooses one of the two existing doors instead of adding a
+third.
 
 ## Decisions
 

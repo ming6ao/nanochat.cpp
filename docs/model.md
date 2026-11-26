@@ -286,10 +286,11 @@ such an addition: it is a sibling overload, so `Create(config)` and
 `Create(config, &error)` keep resolving to the original declaration and every
 existing call site compiles unchanged.
 
-The two overloads stay. A defaulted name makes `Create(config)` ambiguous, so a
-single request struct would be a frozen-header edit for no behaviour gain. The
-open question is whether the two names should merge later, and the evolution
-rules govern any answer
+The two overloads stay, and they do not merge. A defaulted name makes
+`Create(config)` ambiguous, so a request struct would move the ambiguity rather
+than remove it, and it would edit a frozen header for no behaviour gain. The
+factory in `src/model_factory.cc` holds the shared body, so the two names are two
+entry points over one implementation
 ([model-bringup.md](model-bringup.md#evolution-rules)).
 
 ## Optimizer

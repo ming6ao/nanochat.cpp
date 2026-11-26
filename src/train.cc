@@ -14,6 +14,7 @@
 // compute itself stays behind `Model`/`Optimizer`.
 
 #include "src/train.h"
+#include "src/train_step.h"
 
 #include <algorithm>
 #include <cctype>
@@ -715,6 +716,125 @@ void TrainLoop::AllReduceGradients() {
   for (GradientType* buffer : buffers) kernels::Free(buffer);
 }
 
+namespace {
+
+using StepClock = std::chrono::steady_clock;
+
+double SecondsBetween(StepClock::time_point start, StepClock::time_point end) {
+  return std::chrono::duration<double>(end - start).count();
+}
+
+// The phase split of one optimizer step. The device is synchronized at each
+// phase boundary, so the device time lands in the phase that issued it instead
+// of in the next phase's first blocking copy. The CPU backend's `Synchronize`
+// is a no-op. A drain empties the whole queue, so one at every boundary of
+// every step stops the host running ahead into the next step's data load. The
+// drains therefore run on a logged step only, and the marks on any other step
+// measure host issue time that nothing reads.
+class PhaseTimer : public StepObserver {
+ public:
+  PhaseTimer(bool drain, double* data_s, double* forward_s, double* backward_s,
+             double* sync_s, double* optim_s)
+      : drain_(drain),
+        data_s_(data_s),
+        forward_s_(forward_s),
+        backward_s_(backward_s),
+        sync_s_(sync_s),
+        optim_s_(optim_s) {}
+
+  void MarkStepStart() { optim_start_ = StepClock::now(); }
+  void MarkReduceStart() { sync_start_ = StepClock::now(); }
+
+  void BeforeData() override { data_start_ = StepClock::now(); }
+
+  void AfterGradReset() override {
+    Drain();
+    *optim_s_ += SecondsBetween(optim_start_, StepClock::now());
+  }
+
+  void AfterData() override {
+    data_end_ = StepClock::now();
+    *data_s_ += SecondsBetween(data_start_, data_end_);
+  }
+
+  void AfterForward() override {
+    Drain();
+    forward_end_ = StepClock::now();
+    *forward_s_ += SecondsBetween(data_end_, forward_end_);
+  }
+
+  void AfterBackward() override {
+    Drain();
+    *backward_s_ += SecondsBetween(forward_end_, StepClock::now());
+  }
+
+  void AfterReduce() override {
+    const StepClock::time_point now = StepClock::now();
+    *sync_s_ += SecondsBetween(sync_start_, now);
+    optim_start_ = now;
+  }
+
+  void AfterOptimizer() override {
+    Drain();
+    *optim_s_ += SecondsBetween(optim_start_, StepClock::now());
+  }
+
+ private:
+  void Drain() {
+    if (drain_) {
+      kernels::Synchronize();
+    }
+  }
+
+  bool drain_;
+  double* data_s_;
+  double* forward_s_;
+  double* backward_s_;
+  double* sync_s_;
+  double* optim_s_;
+  StepClock::time_point data_start_{};
+  StepClock::time_point data_end_{};
+  StepClock::time_point forward_end_{};
+  StepClock::time_point sync_start_{};
+  StepClock::time_point optim_start_{};
+};
+
+// The pretraining loop's rows: the loader over packed parquet rows, which opens
+// the next epoch when it runs dry during a step.
+class LoaderBatchSource : public MicroBatchSource {
+ public:
+  LoaderBatchSource(DataLoader* loader, int batch, int seq,
+                    std::vector<int>* tokens, std::vector<int>* targets)
+      : loader_(loader),
+        batch_(batch),
+        seq_(seq),
+        tokens_(tokens),
+        targets_(targets) {}
+
+  bool Next(Batch* batch) override {
+    if (!loader_->Next(tokens_->data(), targets_->data())) {
+      loader_->Reset();
+      if (!loader_->Next(tokens_->data(), targets_->data())) {
+        return false;
+      }
+    }
+    batch->tokens = tokens_->data();
+    batch->targets = targets_->data();
+    batch->batch = batch_;
+    batch->seq = seq_;
+    return true;
+  }
+
+ private:
+  DataLoader* loader_;
+  int batch_;
+  int seq_;
+  std::vector<int>* tokens_;
+  std::vector<int>* targets_;
+};
+
+}  // namespace
+
 float TrainLoop::Run() {
   const int seq = config_.effective_seq();
   const int batch = config_.batch;
@@ -779,94 +899,48 @@ float TrainLoop::Run() {
   // A resume continues the schedule from the stored step, so the learning-rate
   // warmup does not replay. `num_iterations` is absolute.
   for (int step = first_step; step <= config_.num_iterations; ++step) {
-    // Gradient accumulation: sum `grad_accum` micro-batch gradients (each
-    // scaled by 1/grad_accum) before one optimizer step. Mirrors nanochat's
-    // `loss = loss / grad_accum_steps` before each backward.
+    // Gradient accumulation: one optimizer step consumes `accum` micro-batches,
+    // and each micro-batch gradient carries 1/accum. The model's loss is a
+    // mean, so each rank holds the mean over its own batch; the backward
+    // carries 1/world_size as well, and the all-reduce sum then gives the mean
+    // over the global batch. That equals the one-rank update.
     const float inv_accum = 1.0f / static_cast<float>(accum);
-    // The model's loss is a mean, so each rank holds the mean over its own
-    // batch. The backward carries 1/world_size as well, and the all-reduce sum
-    // below then gives the mean over the global batch. That equals the one-rank
-    // update.
     const float backward_scale =
         DistributedBackwardScale(accum, config_.world_size);
 
-    // The phase split of one optimizer step. The device is synchronized at each
-    // phase boundary, so the device time lands in the phase that issued it
-    // instead of in the next phase's first blocking copy. The CPU backend's
-    // `Synchronize` is a no-op.
-    const auto mark = [] { return std::chrono::steady_clock::now(); };
-    const auto since = [](const std::chrono::steady_clock::time_point& a,
-                          const std::chrono::steady_clock::time_point& b) {
-      return std::chrono::duration<double>(b - a).count();
-    };
-    // The phase split is read once per logged step, so the boundary drains run
-    // on that step only. A drain empties the whole queue, so one at every
-    // boundary of every step stops the host running ahead into the next step's
-    // data load. On any other step the marks still accumulate, and they measure
-    // host issue time that nothing reads.
     const bool logging_step =
         config_.log_every > 0 && step % config_.log_every == 0;
-    const auto phase_end = [logging_step] {
-      if (logging_step) kernels::Synchronize();
-    };
     double data_s = 0.0;
     double forward_s = 0.0;
     double backward_s = 0.0;
     double sync_s = 0.0;
     double optim_s = 0.0;
+    PhaseTimer timer(logging_step, &data_s, &forward_s, &backward_s, &sync_s,
+                     &optim_s);
+    LoaderBatchSource source(train_loader_.get(), batch, seq, &tokens_,
+                             &targets_);
 
-    const auto optim_start = mark();
-    model_->ZeroGrad();
-    phase_end();
-    optim_s += since(optim_start, mark());
+    // The one loop body both training drivers share. The loss is read on a step
+    // that records it, and on the last step, which the run summary needs. The
+    // read empties the queue, so a step that does not log pays neither.
+    const bool read_loss = logging_step || step == config_.num_iterations;
+    timer.MarkStepStart();
+    const StepOutcome outcome = RunAccumulatedStep(
+        model_.get(), optimizer_.get(), step, accum, backward_scale,
+        LossAccumulation::kSum,
+        read_loss ? LossRead::kAfterStep : LossRead::kNever, &source,
+        [this, &timer] {
+          timer.MarkReduceStart();
+          // Sum the gradients across every rank before the step, so the clip
+          // sees the global mean gradient. A world size of 1 is a no-op.
+          AllReduceGradients();
+        },
+        &timer);
 
-    float loss_sum = 0.0f;
-    int micro_batches = 0;
-    for (int micro = 0; micro < accum; ++micro) {
-      const auto data_start = mark();
-      if (!train_loader_->Next(tokens_.data(), targets_.data())) {
-        train_loader_->Reset();
-        if (!train_loader_->Next(tokens_.data(), targets_.data())) break;
-      }
-      micro_batches = micro + 1;
-      const auto data_end = mark();
-      data_s += since(data_start, data_end);
-
-      // The loss stays on the device: this micro-batch's mean adds to a device
-      // total and the call empties no queue. The first micro-batch replaces the
-      // previous step's total.
-      model_->ForwardLossAccumulate(tokens_.data(), targets_.data(), batch, seq,
-                                    micro > 0);
-      phase_end();
-      const auto forward_end = mark();
-      forward_s += since(data_end, forward_end);
-
-      model_->BackwardAccumulate(backward_scale);
-      phase_end();
-      const auto backward_end = mark();
-      backward_s += since(forward_end, backward_end);
+    if (read_loss && outcome.micro_batches > 0) {
+      last_loss_ = outcome.loss * inv_accum;
     }
-    // Sum the gradients across every rank before the step. The clip then sees
-    // the global mean gradient. A world size of 1 is a no-op.
-    const auto sync_start = mark();
-    AllReduceGradients();
-    const auto sync_end = mark();
-    sync_s += since(sync_start, sync_end);
-
-    optimizer_->Step(step);
-    phase_end();
-    const auto optim_end = mark();
-    optim_s += since(sync_end, optim_end);
-
-    // The one read of the loss, and only a step that records it takes it. The
-    // read empties the queue, so a step that does not log pays neither. The
-    // last step reads it for the run summary.
-    if (micro_batches > 0 && (logging_step || step == config_.num_iterations)) {
-      loss_sum = model_->ConsumeLossSum();
-      last_loss_ = loss_sum * inv_accum;
-    }
-
-    const float loss = loss_sum * inv_accum;
+    const float loss = outcome.loss * inv_accum;
 
     // The training time excludes evaluation, so a periodic evaluation does not
     // distort the reported throughput.
@@ -884,10 +958,10 @@ float TrainLoop::Run() {
     double eval_s = 0.0;
     if (val_loader_ != nullptr && config_.eval_every > 0 &&
         step % config_.eval_every == 0) {
-      const auto eval_start = mark();
+      const StepClock::time_point eval_start = StepClock::now();
       const float bpb =
           EvalBpb(model_.get(), val_loader_.get(), config_.eval_steps);
-      eval_s = since(eval_start, mark());
+      eval_s = SecondsBetween(eval_start, StepClock::now());
       logger_->Info("step " + std::to_string(step) + " val bpb " +
                     std::to_string(bpb));
     }

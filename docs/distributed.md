@@ -426,10 +426,10 @@ sidecar keeps the main checkpoint byte-identical across ranks, so the
 checkpoint hash check stays valid, and `//src:train_parallel_test` pins the
 exact resume.
 
-One question stays open. Both drivers now share one resume rule, and the
-multi-process driver still carries its own launch and bookkeeping. The question
-is whether the mesh path replaces the multi-process path
-([the seam](#the-seam)).
+Both drivers share this rule, and both stay. The mesh driver is the target
+runtime, and the multi-process driver is the compatibility path for a host that
+allows one CUDA context per process ([the choice](#the-choice)). A resume
+therefore behaves the same on either path.
 
 ## Tests
 
