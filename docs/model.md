@@ -43,8 +43,8 @@ How the tree works without an engine:
   tensors that its backward reads into a named workspace slot: `rstd` for the
   norm, the softmax statistics `(m, l)` for attention, and the pre-activation
   for the pointwise family. The slot set is static. The slots are in
-  [Workspace and memory](#workspace-and-memory) and
-  [block_kinds.md](block_kinds.md).
+  [Workspace and memory](#workspace-and-memory) and the
+  [kinds table](contract.md#the-kinds).
 - **`Model::Backward()`** is a hand-written sequence of kernel backward calls in
   reverse order. The graph is the code.
 - **A macro or a template covers a trivial pointwise forward and backward pair
@@ -161,9 +161,9 @@ and nothing else.
 
 The ordered block list is the topological part of the description. A **block
 kind is a named meaning, not a code path**: it says what a position computes
-and nothing about which function runs there. [block_kinds.md](block_kinds.md)
-is the authority for the kind names, the arithmetic of each one, and the saved
-slots its backward reads, and [the slot rule](block_kinds.md#saved-slots-and-the-workspace-sharing-rule)
+and nothing about which function runs there. The
+[kinds table](contract.md#the-kinds) is the authority for the kind names, the arithmetic of each one, and the saved
+slots its backward reads, and [the slot rule](contract.md#saved-slots-and-the-workspace-sharing-rule)
 states how the workspace follows that declaration. None of the list is copied
 here.
 
@@ -188,7 +188,7 @@ The slot names above are the `BlockActivations` fields in `src/ops.h`, so the
 declaration and the workspace are the same list rather than two lists that
 must agree. A composition reads only the slots its kinds declare, which is
 what lets a fused override and a composition share one workspace
-([saved slots and the workspace-sharing rule](block_kinds.md#saved-slots-and-the-workspace-sharing-rule), and [when a composition cannot express its backward](kernels.md#when-a-composition-cannot-express-its-backward) condition 1 of
+([saved slots and the workspace-sharing rule](contract.md#saved-slots-and-the-workspace-sharing-rule), and [when a composition cannot express its backward](kernels.md#when-a-composition-cannot-express-its-backward) condition 1 of
 [model-bringup.md](model-bringup.md)).
 
 `Config` never learns which kind a block names, and the graph never learns
@@ -436,7 +436,7 @@ beta*C`, with `op(X) = Xᵀ` when the transpose flag is set.
 One call goes before all four rows. A `bf16` build asks the warpgroup body of
 kernels.md [The GEMM: the warpgroup body and
 cuBLAS](kernels.md#the-gemm-the-warpgroup-body-and-cublas) [Two kernel
-designs, and what landed](kernels.md#two-kernel-designs-and-what-landed)
+designs, and what landed](kernels.md#two-kernel-designs)
 first. A call of the body's class runs on the body or stops at the host, and
 every other call falls through to the four rows above. The candidate arm of
 the vendor mainloop runs only when a measurement names it.

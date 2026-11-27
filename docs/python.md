@@ -219,9 +219,9 @@ breaking change a caller of `nc.rl.run` must act on:
 `checkpoint` remains optional for a run that only reports, and `config`
 remains optional for a caller that owns no shape. A stage that warm starts and
 saves must pass both arguments, which is what `nanochat_cpp.pipeline` does at
-every stage ([post-training.md](post-training.md) [Reinforcement learning in a
-notebook](post-training.md#reinforcement-learning-in-a-notebook), [Invariants
-and non-goals](post-training.md#invariants-and-non-goals)).
+every stage ([hosts.md](hosts.md) [Reinforcement learning in a
+notebook](hosts.md#reinforcement-learning-in-a-notebook), [post-training.md](post-training.md)
+[Invariants and non-goals](post-training.md#invariants-and-non-goals)).
 
 Both facades resolve their child with `_build.stage_binary`, in the order of
 [kaggle delivery](#kaggle-delivery), so a tree checkout, a runfiles tree, and
@@ -499,8 +499,8 @@ local runner needs its own sandbox story, so it is a later change (section
 
 The reference checkout can be absent. `reference.find_reference_repo` raises
 `SystemExit` at `python/nanochat_cpp/reference.py`. `SystemExit` is not
-an `Exception`. The loop at `python/nanochat_cpp/chat_eval.py` has no
-per-task handler, so one unavailable task stops the other four.
+an `Exception`, so a per-task handler that catches `Exception` alone never
+sees it and one unavailable task stops the other four.
 
 `ChatEvaluator.run` isolates each task:
 
@@ -510,13 +510,13 @@ per-task handler, so one unavailable task stops the other four.
 - record a `TaskReport` with `skipped=True` and an `error` string;
 - continue to the next task, and return normally.
 
-`chat_core` is a mean over all five tasks (`chat_eval.py`,
-`:429-434`). So `chat_core` stays `None` when any task reports a skip.
+`chat_core` is a mean over all five tasks, and `chat.py` computes it in
+`ChatEvaluator.run`. So `chat_core` stays `None` when any task reports a skip.
 `categorical_core` stays valid when its three tasks ran. Both stay `None`
 rather than averaging over fewer tasks.
 
 The same isolation policy covers the other stop sites: the vocabulary mismatch
-at `python/nanochat_cpp/chat_eval.py`, and a library load failure.
+in `python/nanochat_cpp/chat.py`, and a library load failure.
 
 ### Sandbox route
 
@@ -541,7 +541,8 @@ argument assembly, the Bazel wiring, the build lock, and the sandbox and queue
 routing. `tools/nanochat` is the Python entry point that starts it, so the
 path stays stable for the Bazel `--run_under` strings. The resource launcher
 is `python/nanochat_cpp/sandbox.py`. See `docs/python.md` ([the network
-(the network rule)](sandbox.md#the-network-s2), decisions 1 and 10) and `docs/sandbox.md`.
+(the network rule)](session-isolation.md#the-network-s2), decisions 1 and 10) and
+`docs/sandbox.md`.
 
 `nanochat_cpp.toolchain` is the typed client. It exposes every command as a
 Python function, builds the argument list, runs `tools/nanochat` through

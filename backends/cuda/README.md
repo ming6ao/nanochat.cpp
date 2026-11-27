@@ -23,7 +23,7 @@ Shape, one object per device this backend supports:
 | Field | Meaning |
 |---|---|
 | `format`, `capability_vocabulary` | `nanochat.caps/1`, and the
-  `docs/versions.md` vocabulary number the `features` strings speak |
+  `docs/contract.md` vocabulary number the `features` strings speak |
 | `backend`, `vendor` | the axis and the silicon vendor |
 | `devices[]` | one entry per target, keyed by `name` — the lowercased join key
   `FindDeviceProfile` and `PeakFlopsForDevice` match |
@@ -33,7 +33,7 @@ Shape, one object per device this backend supports:
   `launch_us` | the profile facts, one field per `DeviceProfile` field |
 | `devices[].features` | Device offers and checked build claims. The build
   supplies the primitive tier, stateful updates, and registered overrides. The
-  check compares the claims with `docs/capability_bits.md`. |
+  check compares the claims with the bits table of `docs/contract.md`. |
 | `devices[].is_device` / `devices[].seam` | this backend is a device, and it
   implements `kKernelSeamVersion` 4 |
 | `devices[].pointwise_codes`, `devices[].reduce_ops` | the closed code lists of
@@ -83,7 +83,7 @@ mask = (caps.json features, minus build-owned and precision bits)
 - `Caps::Supports(DType)` reads precision support from the mask. The fp8 dtype
   tags read `fp8_storage`; the scaled GEMM gate reads `fp8_gemm`.
   `has_tensor_cores` stays a plain boolean: it is a fact about the part, not a
-  promise the backend makes (`docs/capability_bits.md` §5).
+  promise the backend makes (`docs/contract.md`, what is not a bit).
 
 If the `caps.json` profile cannot load, the mask has only the silicon's
 precision bits. The planner then rejects the missing tier and build offers by
@@ -170,9 +170,11 @@ registered:
 Two are not, and the reason is the vocabulary rather than the code:
 
 - `value_gate` — `override_value_gate` stays deprecated for one release. The
-  backend leaves this family unregistered, as `docs/capability_bits.md` states.
+  backend leaves this family unregistered, as the bits table of
+  `docs/contract.md` states.
 - `grad_norm` — the vocabulary has no override bit: `GradNorm` is a
-  composition with no fused counterpart (`docs/model-bringup.md`, `docs/capability_bits.md` §5).
+  composition with no fused counterpart (`docs/model-bringup.md`,
+  `docs/contract.md`, what is not a bit).
 
 `attention` is not registered either: `kFeatureFusedAttention` exists in the
 header (the v2 candidate of the

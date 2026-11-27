@@ -145,8 +145,8 @@ into time.
 
 Two further wins follow. The dense forward asks `CachedBuffer(0, 3 * matrix)`
 for its score, its probability, and its gradient scratch, which at this shape
-is 4.50 GiB in bf16. The tile asks for none, and [the H100 node run
-book](hosts.md#the-h100-node-run-book) records a bf16 margin of about 1 GiB at
+is 4.50 GiB in bf16. The tile asks for none, and [the H100 run
+book](h100-run-book.md#the-memory-plan) records a bf16 margin of about 1 GiB at
 batch 16, so the removal is a batch-size win as well as a time win. Second,
 the tile reads the model layout, so three transposes leave the path.
 

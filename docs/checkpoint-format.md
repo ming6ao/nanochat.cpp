@@ -14,26 +14,20 @@ flag on `Checkpoint::Load`, the `Checkpointer::LoadModel` choice, the
 
 The document specifies the checkpoint container: the file layout, the metadata
 block, the record layout, the reader modes, the version rules, and the schema in
-machine-readable form. The run order of the notebooks is
-[notebooks/README.md](../notebooks/README.md).
+machine-readable form. The notebook file set, the run order, and the Hub
+publishing are [the notebooks](hosts.md#the-notebooks) of `docs/hosts.md`.
 
 ## Decisions
 
 | Topic | Decision |
 |---|---|
-| File set | `setup.ipynb`, `pretrain.ipynb`, `eval.ipynb`, `posttrain.ipynb` |
-| Name prefix | No `nanochat-cpp-` prefix on any notebook |
 | Container | One format. Magic `NCHKPT01`. Writers write version 1; readers accept version 0 and version 1. |
 | Run metadata | One visitor block between the header and the parameter count ([the metadata section](#the-metadata-section)), with the drift rules of [compatibility rules](#compatibility-rules) |
 | Storage | fp32 for the canonical artifact. bf16 for a compact artifact. |
 | File suffix | `.ckpt` |
 | Writer | The notebooks save through the training runtime |
 | Reader | A parameter-only mode reads the parameter section and stops |
-| Repository | One repository for the model family. One folder per stage. |
-| Namespace | Derived from `HfApi.whoami()`, with an `HF_USERNAME` override |
-| Visibility | Public by default |
 | Schema | [The schema in machine-readable form](#the-schema-in-machine-readable-form). The layout lives in `src/data.cc`. |
-| Fine-tuning | The post-training notebook runs a one-device `MeshRuntime` loop |
 
 The `.ckpt` suffix names the `NCHKPT01` container. The suffix is cosmetic:
 the reader detects the container by the eight magic bytes. `nc.Model.save`
@@ -591,8 +585,8 @@ Parallel (FSDP).
 ### The current placement policy
 
 The runtime keeps one full model replica per device. It shards only the batch.
-`docs/distributed.md [The single-client multi-device
-runtime](distributed.md#the-single-client-multi-device-runtime)`
+`docs/mesh.md [The single-client multi-device
+runtime](mesh.md#the-single-client-multi-device-runtime)`
 states the policy:
 
 | Object | Placement |

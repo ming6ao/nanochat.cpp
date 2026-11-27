@@ -1,9 +1,10 @@
 """T0: the build document agrees with the build it describes.
 
-``tools/doc_facts.py`` reads three files: ``docs/build.md``, the tracked Bazel
-configuration, and the subcommand table of the stage binary. The build document
-holds two tables that a reader can derive from the build itself, and this suite
-proves the comparison works in both directions.
+``tools/doc_facts.py`` compares five generated tables with the five sources a
+reader can derive them from: the subcommand table of the stage binary, the
+command table of the entry point, the tracked Bazel configuration, the profile
+file, and the environment surface. This suite proves the comparison works in
+both directions.
 
 The cases are of three kinds. The first reads the committed tree, which must
 pass. The second mutates one cell, one row, one label, or one link of a copy,
@@ -37,7 +38,9 @@ CHECKED_DIRS = ("docs", "spec")
 CHECKED_FILES = (
     ".bazelrc",
     "src/commands.cc",
+    "python/nanochat_cpp/_entry.py",
     "tools/sandbox/profiles.json",
+    "tools/env_vars.py",
     "README.md",
     "AGENTS.md",
     "CONTRIBUTING.md",
@@ -173,7 +176,8 @@ class DocFactsTest(unittest.TestCase):
     def test_changed_subcommand_name_fails(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:
             root = self.copy_tree(Path(scratch))
-            self.mutate(root, "| `rl_step` |", "| `rlstep` |", "docs/cli.md")
+            self.mutate(root, "| `rl_step` |", "| `rlstep` |",
+                        "docs/command-line.md")
             self.check_fails(root, "subcommand row 7 is `rlstep`")
 
     def test_changed_subcommand_summary_fails(self) -> None:
@@ -181,18 +185,43 @@ class DocFactsTest(unittest.TestCase):
             root = self.copy_tree(Path(scratch))
             self.mutate(
                 root, "| `train` | one training run over packed parquet rows |",
-                "| `train` | one training run |", "docs/cli.md")
+                "| `train` | one training run |", "docs/command-line.md")
             self.check_fails(root, "subcommand `train` reads")
 
     def test_missing_subcommand_row_fails(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:
             root = self.copy_tree(Path(scratch))
-            doc = root / "docs/cli.md"
+            doc = root / "docs/command-line.md"
             text = doc.read_text(encoding="utf-8")
             kept = [line for line in text.splitlines()
                     if not line.startswith("| `eval_bench` |")]
             doc.write_text("\n".join(kept) + "\n", encoding="utf-8")
             self.check_fails(root, "8 subcommand rows")
+
+    # -- the entry point's commands ------------------------------------------
+
+    def test_changed_entry_point_summary_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            root = self.copy_tree(Path(scratch))
+            self.mutate(
+                root, "| `help` | this message |",
+                "| `help` | the usage |", "docs/command-line.md")
+            self.check_fails(root, "command `help` reads")
+
+    def test_changed_entry_point_name_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            root = self.copy_tree(Path(scratch))
+            self.mutate(root, "| `gpuq` |", "| `gpu_queue` |",
+                        "docs/command-line.md")
+            self.check_fails(root, "command row 7 is `gpu_queue`")
+
+    def test_an_alias_row_says_so(self) -> None:
+        """A row the command table marks as an alias states it."""
+        with tempfile.TemporaryDirectory() as scratch:
+            root = self.copy_tree(Path(scratch))
+            self.mutate(root, "alias for: run train -- <cmd...> (an alias)",
+                        "alias for: run train -- <cmd...>", "docs/command-line.md")
+            self.check_fails(root, "command `train` reads")
 
     # -- the sandbox profiles ------------------------------------------------
 
@@ -213,6 +242,28 @@ class DocFactsTest(unittest.TestCase):
                     if not line.startswith("| `kaggle-gpu` |")]
             doc.write_text("\n".join(kept) + "\n", encoding="utf-8")
             self.check_fails(root, "profile rows")
+
+    # -- the environment surface ---------------------------------------------
+
+    def test_changed_environment_default_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            root = self.copy_tree(Path(scratch))
+            self.mutate(
+                root,
+                "| `NANOCHAT_CPP_BACKEND` | `device` | `setting` | `cpu` |",
+                "| `NANOCHAT_CPP_BACKEND` | `device` | `setting` | `cuda` |",
+                "docs/environment.md")
+            self.check_fails(root, "`NANOCHAT_CPP_BACKEND` states")
+
+    def test_missing_environment_row_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            root = self.copy_tree(Path(scratch))
+            doc = root / "docs/environment.md"
+            text = doc.read_text(encoding="utf-8")
+            kept = [line for line in text.splitlines()
+                    if not line.startswith("| `NANOCHAT_WORLD_SIZE` |")]
+            doc.write_text("\n".join(kept) + "\n", encoding="utf-8")
+            self.check_fails(root, "variable rows")
 
     # -- the prose rules ---------------------------------------------------
 

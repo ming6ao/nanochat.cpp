@@ -302,8 +302,8 @@ arm is not in the tree, so the body is the one device path.
 1. **A refusal replaces the fallback inside the class.** cuBLAS keeps no call of
    the class, and it keeps every call outside it.
 2. **The fp8 tier is refused and withdrawn** in
-   [versions.md](versions.md), because its arm is parked and the
-   library leaves. The k-split, which stream-K also supplies, is the change
+   [the contract versions](contract.md#the-four-contracts), because its arm
+   is parked and the library leaves. The k-split, which stream-K also supplies, is the change
    that serves the rows which under-fill the GPU.
 3. **The device floor is `sm_90a`,** so the T4 leaves the supported list.
 4. **The closed shape list stops being a routing table.** It becomes the
@@ -440,16 +440,16 @@ sample are 1.96 ms of it, and all three are launch cost.
 callers are three sites in `src/ops.cc` and one in `src/hw_gate.cc`. The
 vendor fp8 arm held the tier's only device instantiation, and it left the tree
 with the rest of the vendor mainloop. The tier is therefore refused on the
-host and withdrawn in versions.md. Unparking one fp8 forward
-instantiation stays possible, and it is two more kernels and a 92-second
-target, which is the cost this plan exists to avoid.
+host and withdrawn in [the contract versions](contract.md#the-four-contracts).
+Unparking one fp8 forward instantiation stays possible, and it is two more
+kernels and a 92-second target, which is the cost this plan exists to avoid.
 
 **The device floor is `sm_90a`.** The body compiles for that architecture and
 the host check refuses every other device. The T4 leaves the supported list,
 which withdraws the fp32 tile and its two GPU gates. No tree claims a device
 it cannot serve. A withdrawal is a version change, so it belongs to
-versions.md and to the device declaration in
-`backends/cuda/caps.json`. An architecture above `sm_90a` needs its own target
+[the contract versions](contract.md#the-four-contracts) and to the device
+declaration in `backends/cuda/caps.json`. An architecture above `sm_90a` needs its own target
 and its own matrix instruction, so each one is a separate bring-up and this
 plan covers none of them.
 
@@ -659,11 +659,9 @@ hand warpgroup mainloop](#the-hand-warpgroup-mainloop), a measured row goes in
 [baselines.json](baselines.json), and an arm with its refusals goes in
 [backends/cuda/gemm/README.md](../backends/cuda/gemm/README.md).
 
-## Two kernel designs, and what landed
+## Two kernel designs
 
-The arithmetic below is agreed. Both changes keep the frozen seam's meaning
-and neither adds a family. Each section states what shipped, what the gate is,
-and what is left.
+Both changes keep the frozen seam's meaning, and neither adds a family.
 
 ### Vectorized row kernels
 
@@ -837,12 +835,6 @@ void ClassifierBackward(const ClassifierParams& params,
 The defaults keep every call site valid, and the null path keeps the current
 behaviour, so the kernel test compares the two paths.
 
-**What landed, and what each piece owns.** Both backend arms state both
-arguments. `backends/cuda/kernels/classifier.cu` writes the pair from the
-`RowLogSumExp` it already ran, and reads it instead of rebuilding.
-`backends/cpu/kernels.cc` does the same. `src/ops.h` gains `stats` and
-`dlogit_scale` on `ClassifierShape`.
-
 `ops::ClassifierBackward` returns a bool that says whether the call folded the
 scale. Only the fused arm can fold it, and the composition must still see its
 pass. `src/model.cc` allocates `classifier_stats_` as `2 * rows` floats. It
@@ -858,12 +850,12 @@ past it, which the test states as a `1e-6` tolerance. On a device both paths
 call the same float reduction, so the test compares those two for exact
 equality.
 
-**What this session did not measure, and what decides it.** The 17 GB and the
-step time are the design's arithmetic and not a recorded run. The gate is the
-step protocol of `docs/profiling.md`. It takes two untraced runs of 200
-steps on `base` at the H100, one before and one after. Each run reports the
-step time and the Model FLOPs share. A `base` row enters
-[baselines.json](baselines.json) only when the two runs agree on a direction.
+**What decides it.** The 17 GB and the step time are the design's arithmetic and
+not a recorded run. The gate is the step protocol of [profiling.md](profiling.md#the-measurement-protocol).
+It takes two untraced runs of 200 steps on `base` at the H100, one before and
+one after. Each run reports the step time and the Model FLOPs share. A `base`
+row enters [baselines.json](baselines.json) only when the two runs agree on a
+direction.
 
 The correctness gate ran here, and it needs no GPU.
 `//backends/cpu:kernels_test` compares the two paths. `tools/nanochat test
@@ -883,7 +875,7 @@ read gradients where it expects logits.
 
 ## See also
 
-- model.md — the graphs the seam serves, and the optimizer step.
+- [model.md](model.md) — the graphs the seam serves, and the optimizer step.
 - [build.md](build.md) — the layers and the dependency invariants.
 - [profiling.md](profiling.md) — the measurement protocol and the loop.
 - [precision.md](precision.md) — the fp8 tier.

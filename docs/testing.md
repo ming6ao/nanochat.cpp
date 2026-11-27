@@ -127,8 +127,8 @@ per-neighbor selection, including a mixed group.
 `//backends/cuda/collective:nvlink_test` (tags `gpu`, `manual`) reduces across
 two GPUs. On a host without NVLink peer access the T1 test exercises the
 host-staged fallback. See
-[distributed.md](distributed.md) [Native collectives over NVLink and
-RDMA](distributed.md#native-collectives-over-nvlink-and-rdma).
+[mesh.md](mesh.md) [Native collectives over NVLink and
+RDMA](mesh.md#native-collectives-over-nvlink-and-rdma).
 
 The suite targets carry the `sim` tag. They are CPU-only and fast, so they
 stay in the default `tools/nanochat test` loop; the tag exists so a merge gate
@@ -203,7 +203,7 @@ instead of derived a second time.
 
 ## Oracle fixtures
 
-`tests/debug_state.bin` is produced offline by nanochat's `gpt.py` (see
+`tests/data/debug_state.bin` is produced offline by nanochat's `gpt.py` (see
 model.md). `tests/oracle_test.cc` compares logits, loss, and
 gradients, then runs a few optimizer steps and matches losses. Tolerances are
 per backend: fp32 CUDA ~1e-5.
@@ -856,10 +856,10 @@ the design.
    again, because a byte order is not a contract but a discrete result is. No
    target runs one today ([the target list](#test-architecture-fixture-replay)).
 
-The status table in [post-training.md](post-training.md) marks the SFT
-renderer, the SFT packer, the SFT loop, the `rl_step` subcommand, and the RL
-fixture as
-**Done**. This trace gives kernel-level coverage of the discrete results only.
+The post-training rows of [the parity summary](parity.md#summary) carry the
+status of the SFT renderer, the SFT packer, the SFT loop, the `rl_step`
+subcommand, and the RL fixture. This trace gives kernel-level coverage of the
+discrete results only.
 The SFT arithmetic evidence is `//tests:sft_step_parity_test`, not this test.
 
 ### What the recon established
@@ -953,10 +953,10 @@ re-emission on this host reproduced the committed sha256 byte for byte.
 
 #### Fixture format
 
-The fixture reuses the little-endian record layout of `src/container.h` under
-its own magic `NANONUM1`. The container is `[8-byte magic][u32 version][u32
-count]`, then one record per `[u16 name length][name][u8 dtype][u8 width][u64
-shape...][payload]`.
+The fixture reuses the little-endian record layout of the `NCHKPT01` container
+(`src/data.cc`) under its own magic `NANONUM1`. The container is `[8-byte
+magic][u32 version][u32 count]`, then one record per `[u16 name length][name][u8
+dtype][u8 width][u64 shape...][payload]`.
 
 Every record name carries its section as a prefix. The fixture holds the
 sections in the order `fp32`, `bf16`, `fp8`, and each section carries the same

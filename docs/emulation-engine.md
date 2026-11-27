@@ -58,8 +58,9 @@ resolution:      rejected: the bf16 bit is absent
 2. **Precision is declared like anything else.** A device that offers no fp8
    path declares neither `fp8_storage` nor `fp8_gemm`, and the model either
    runs the dense path or fails with a named gap.
-3. **The bits are named in `docs/capability_bits.md`.** One table holds the
-   name, the meaning, the numeric obligation, and the owning layer.
+3. **The bits are named in the bits table of `docs/contract.md`.** One
+   table holds the name, the meaning, the numeric obligation, and the owning
+   layer.
 4. **The resolution happens once, when the planner builds the plan.** The plan
    names the implementation of each composition, and the fallbacks it declined.
 5. **A rejection names the gap.** The message lists the missing bits and the
@@ -529,5 +530,5 @@ the engine would agree with it by accident.
 - [kernels.md](kernels.md): the seam, the kernel inventory, and the GEMM arms.
 - attention.md [The Hopper path](attention.md#the-hopper-path): the Hopper path
   and its tile.
-- testing.md: the test tiers, the trace, and the tolerances.
-- precision.md: the fp8 design this document supports.
+- [testing.md](testing.md): the test tiers, the trace, and the tolerances.
+- [precision.md](precision.md): the fp8 design this document supports.

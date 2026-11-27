@@ -9,8 +9,10 @@ This file is about process.
 > **Run everything through `tools/nanochat`.** Do not call `bazel test`,
 > `nanochat_cli`, or any `*_test`/`*_dev` binary directly. The entry point
 > applies the resource sandbox, the GPU job queue, and the Bazel test wrapper
-> for you. Run `tools/nanochat help`; see [docs/sandbox.md](docs/sandbox.md)
-> and [docs/testing.md](docs/testing.md). Executables refuse to start outside it.
+> for you. Run `tools/nanochat help`; see
+> [docs/command-line.md](docs/command-line.md#the-entry-point),
+> [docs/sandbox.md](docs/sandbox.md) and [docs/testing.md](docs/testing.md).
+> Executables refuse to start outside it.
 
 The host: one **WSL2** machine with 12 vCPU and 7.8 GiB of memory. Its GPU is
 below `sm_75`, so the tree no longer supports that GPU: the CPU backend and the
@@ -31,7 +33,7 @@ through the integrator.
 | Workstream | Owns | Depends on |
 |---|---|---|
 | **Architect / Integrator** | `include/nanochat/*.h`, `MODULE.bazel`, `.bazelrc`, top-level `BUILD` files, `tools/nanochat`, `python/nanochat_cpp/cli.py`, `python/nanochat_cpp/_entry.py`, `README.md`, `AGENTS.md`, `CONTRIBUTING.md`, `docs/**` | — |
-| **Contract** (the architect) | `docs/versions.md`, `docs/capability_bits.md`, `docs/block_kinds.md`, `docs/pointwise_ops.md`, the frozen headers below, and this document | — |
+| **Contract** (the architect) | `docs/contract.md`, the frozen headers below, and this document | — |
 | **Model owners** (one per model) | `models/<name>/**` | `docs/**`, the frozen headers |
 | **Runtime** | `include/nanochat/tensor.h`, `src/tensor.cc`, `backends/cpu/` (`caps.json` is the device's single declaration; no header row is added per device) | frozen `kernels.h` |
 | **Oracle** | `tools/dump_*.py`, `tests/`, `tests/data/*.bin` | frozen `tensor.h` |
@@ -224,8 +226,9 @@ cc_test(
 
 ### 5.4 Discipline
 
-- **Tiny shapes by default.** All T1 tests use `B=2, T=8`, `head_dim=4`,
-  `num_heads=2`. Microseconds, not seconds.
+- **Tiny shapes by default.** The tier shapes are in
+  [docs/testing.md](docs/testing.md#the-four-conformance-tiers). A T1 test
+  takes microseconds, not seconds.
 - **Fixed seeds and committed fixtures.** The oracle is data, so GPU tests never
   need torch at runtime.
 - **One job at a time on the GPU.** No concurrent training, no concurrent
@@ -241,7 +244,8 @@ cc_test(
   worktree and piles up (see [docs/sandbox.md](docs/sandbox.md)).
 - **Never bypass the entry point.** Executables call
   `nanochat::RequireSandboxOrDie` at startup and exit with the corrective
-  command when launched outside `tools/nanochat`.
+  command when launched outside `tools/nanochat`
+  ([docs/command-line.md](docs/command-line.md#the-entry-point)).
 - **Benchmarks are separate from correctness.** A benchmark that runs anytime
   will eventually collide with a test; run benchmarks through the queue and
   record the commit hash.
@@ -342,7 +346,8 @@ This keeps GPU time bounded and predictable.
 - Running training or long benchmarks on the GPU outside the queue.
 - Running training, eval, a GPU test, or a benchmark without `tools/nanochat`.
 - Calling `bazel test`, `nanochat_cli`, or a `*_test`/`*_dev` binary directly
-  instead of going through `tools/nanochat`.
+  instead of going through `tools/nanochat`, whose command surface is in
+  [docs/command-line.md](docs/command-line.md#the-entry-point).
 - Using the GPU as the first place to test logic instead of the CPU reference.
 - Two agents editing the same file "because it was small".
 - Adding a third-party runtime dependency without an admission record in

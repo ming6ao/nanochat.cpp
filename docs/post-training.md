@@ -178,8 +178,8 @@ bridge masks the padding targets and the user targets to `-1`.
 The native C++ loader in `src/data.cc` reads parquet documents and tokenizes
 during the run. It uses best-fit packing for pretraining. The bridge owns the
 SFT renderer, the mixture, and the mask. The C++ packed-row loader owns the
-padding and the batching ([distributed.md](distributed.md) [Native collectives
-over NVLink and RDMA](distributed.md#native-collectives-over-nvlink-and-rdma),
+padding and the batching ([mesh.md](mesh.md) [Native collectives
+over NVLink and RDMA](mesh.md#native-collectives-over-nvlink-and-rdma),
 [SFT](#sft)). `DataLoader` does not know about chat data.
 
 ### Loop
@@ -311,8 +311,9 @@ second landed with B3: the load path and the save path are separate arguments.
   because a save path must never become a load path: it made an RL stage
   overwrite the checkpoint it warm started from (blocker B3 of
   `docs/post-training.md`). A stage therefore needs both arguments whenever it
-  starts from its parent, and the chain of `docs/post-training.md` [Reinforcement learning in a notebook](#reinforcement-learning-in-a-notebook), [invariants and non-goals](#invariants-and-non-goals)
-  always passes them.
+  starts from its parent, and the chain of `docs/hosts.md` [Reinforcement
+  learning in a notebook](hosts.md#reinforcement-learning-in-a-notebook),
+  [invariants and non-goals](#invariants-and-non-goals) always passes them.
 
 A graded reward and the per-row seed mix of B4 are what make the advantage
 vector non-zero beside that: the four samples of a group draw from four
@@ -402,119 +403,15 @@ Implementation: `src/sft_command.cc` with `python/nanochat_cpp/sft.py`, and
 
 ## Parity
 
-`parity.md` is the canonical list. The table below lists the entries that
-post-training uses. Add a new entry to `parity.md` when you record a new
+`parity.md` is the canonical list. Post-training rests on its evaluation and
+post-training rows, and [the parity summary](parity.md#summary) carries the
+status of each one. Add a new entry to `parity.md` when you record a new
 difference.
-
-| ID | Status | Difference |
-|---|---|---|
-| E1 | `open` | Sampled modes use the C++ RNG, not torch; greedy is bit-identical |
-| E3 | `equivalent` | Reference checkpoints converted torch to the checkpoint container |
-| E4 | `equivalent` | CORE and chat scoring use the C++ forward with the reference task logic |
-| E5 | `out-of-scope` | No distributed evaluation |
-| P1 | `open` | The calculator tool is absent in the MVP; the model samples its own python blocks |
-| P2 | `open` | A file-driven `rl_step` makes the rollouts lag one optimizer step |
-| P3 | `equivalent` | SFT starts from a converted reference base checkpoint |
-| P4 | `closed` | SFT data parity (interim name): the renderer, the mixture, and the packer match the reference |
-| P5 | `equivalent` | SFT arithmetic parity (interim name): the loss, the gradient, and the optimizer trajectory match on the CPU backend |
-| P6 | `open` | SFT loop parity: the driver gate has not run; the progress schedule and the momentum it computes are pinned at T0 |
-| P7 | `open` | SFT validation parity: the packed bits-per-byte is pinned; ChatCORE is not measured |
 
 ## Reinforcement learning in a notebook
 
-
-The hand-rolled loop, the one-call facade, the persistent worker, and the
-three-stage chain of [the chain: one job file, three
-stages](#the-chain-one-job-file-three-stages) exist. The multi-prompt C ABI
-binding and the tool-forcing driver are not implemented.
-
-This section shows how to run reinforcement learning (RL) in a notebook.
-[Implementations](distributed.md#implementations) of this page and `docs/distributed.md` [The training seam between
-Python and C++](distributed.md#the-training-seam-between-python-and-c),
-[Training loop integration](distributed.md#training-loop-integration) hold the
-same design from the other side. [the chain: one job file, three
-stages](#the-chain-one-job-file-three-stages) gives the one-job chain that
-runs this call last, after base training and SFT.
-
-### Purpose
-
-A notebook user must write the data policy and the reward policy. The user
-must not write the training mechanism. One call must start an RL run. The C++
-driver must hold the model and the optimizer.
-
-### Today: compose it by hand
-
-A user can write an RL loop today with the public API. The loop is long.
-
-```python
-import nanochat_cpp as nc
-from nanochat_cpp import chat
-
-model = nc.Model(nc.Config(...))
-opt = nc.Optimizer(model, num_iterations=steps)
-task = chat.build_task("gsm8k")
-stop = tokenizer.encode_special("<|assistant_end|>")
-
-for step in range(1, steps + 1):
-    ids, targets, weights = [], [], []
-    for conv in prompts:
-        prompt = render_for_completion(conv)
-        rows = model.generate(prompt, num_samples=4, temperature=1.0,
-                              stop_ids=[stop])
-        rew = [task.reward(conv, tokenizer.decode(r.tokens)) for r in rows]
-        mean = sum(rew) / len(rew)
-        for row, r in zip(rows, rew):
-            # Build tokens = prompt + row tokens. Pad to seq_len.
-            # Set targets = -1 on the prompt. Set weight = r - mean.
-            ...
-    model.forward_loss(ids, targets)
-    model.zero_grad()
-    model.backward_weighted(weights, scale=1.0 / valid_tokens)
-    opt.step(step)
-```
-
-The loop has six problems.
-
-1. The user writes the mechanism and duplicates `TrainLoop`.
-2. `render_for_completion` is private (`python/nanochat_cpp/chat.py`).
-3. Only GSM8K has a `reward` method (`python/nanochat_cpp/tasks.py`).
-4. `generate` takes one prompt and many samples. It does not do multi-prompt
-   rollout.
-5. The loop crosses the application binary interface (ABI) every step.
-6. The divisor lives in Python, not C++. This breaks the single-source rule.
-
-### The worker
-
-A long-lived process holds the model and the optimizer. It speaks a pipe
-protocol with the Python bridge. One step has seven parts.
-
-1. Python renders a batch of prompts.
-2. Python sends a `rollout` message.
-3. The worker generates rows and returns them.
-4. Python scores the rows and computes the advantage.
-5. Python sends an `advantage` message with weights.
-6. The worker runs one RL step. The step is `ForwardLoss`, then
-   `BackwardWeighted`, then `Optimizer::Step`.
-7. The worker returns the loss and the gradient norm.
-
-The `rl_step` subcommand shares the step logic. It reads a fixture. It is the
-correctness gate. The project trusts the worker only after
-`//tests:rl_parity_test` passes at tier T2.
-
-### Notebook concerns
-
-- **Kaggle.** The notebook sets `NANOCHAT_SANDBOX_BACKEND=none`
-  (`docs/python.md` [sandbox rule](python.md#sandbox-rule)). In this mode the facade must start the worker
-  directly. It must not call `tools/nanochat`, because Kaggle has no systemd
-  user manager.
-- **Workstation.** The facade calls `tools/nanochat` with a new profile and
-  command, for example `tools/nanochat train -- rl_worker ...`. The GPU queue
-  and the sandbox apply.
-- **Checkpoints.** The `rl` path already resolves to `chatrl_checkpoints`
-  (`python/nanochat_cpp/checkpoint.py`). A warm start and the optimizer state
-  use the checkpoint container.
-- **Sizes.** A notebook GPU is small. Keep the rollout batch and `num_samples`
-  small.
+The procedure a notebook follows — the hand-rolled loop, the worker it drives,
+and the notebook concerns — is in [the notebooks](hosts.md#the-notebooks).
 
 ### Convenience levels
 
@@ -621,7 +518,8 @@ tools/nanochat client --profile train -- python -m nanochat_cpp.pipeline <job>
 
 The first form is the one the Colab notebook and a workstation use; the second
 is the one the Modal `pipeline` function uses. [notebook
-concerns](#notebook-concerns) gives the three hosts and what each one records.
+concerns](hosts.md#notebook-concerns) gives the three hosts and what each one
+records.
 
 ---
 
@@ -657,6 +555,10 @@ The artifact contract of D6:
 The eval stage of [the pipeline module](#the-pipeline-module) writes no
 checkpoint and no directory: its whole record is one `stage` entry inside
 `deliver/pipeline_report.json`.
+
+A stage directory holds that stage's checkpoint and the record of its steps.
+[profiling.md](profiling.md#the-step-record) states those record files, the
+line a logged step writes, and the cadence that saves a checkpoint.
 
 The report is the review artifact. It holds these items:
 
@@ -700,8 +602,7 @@ surface's and `src/BUILD.bazel` is the owning workstream's.
 
 ### The pipeline module
 
-The module as it stands after the extension, whose design is
-[the scale-up of that chain](#the-scale-up-of-that-chain):
+The module as it stands:
 
 ```python
 # python/nanochat_cpp/pipeline.py
@@ -796,16 +697,15 @@ Each stage function is short and calls one facade:
 
 The eval stage is the one stage with no executable. It runs in the chain's own
 process through the in-process API, so it adds no third stage binary and no
-new build target (P4). It writes no checkpoint: its record names the RL file,
+new build target. It writes no checkpoint: its record names the RL file,
 so `deliver()` still copies `chatrl.ckpt`. The one limit worth knowing is the
 batch: `eval_batches` is 1 and it is not a tunable number in this plan. The
 corpus holds 119 tokens, so one epoch fills one 65-token row, and a batch of
 two rows cannot form. An evaluator that is asked for two rows reports no bytes
 and returns infinity, which is why the module passes `batch=1` by hand: the
 default of `api.evaluate` is 8. A tenfold larger corpus would allow more
-batches, and that corpus needs a producer, which is a separate work item
-(post-training.md [the scale-up of that chain](#the-scale-up-of-that-chain),
-[the three hosts](#the-three-hosts)).
+batches, and that corpus needs a producer of its own
+([the three hosts](#the-three-hosts)).
 
 The reward is a class with a `reward` method, which `_normalize_task` accepts,
 so no Hub dataset loads. It is graded: 1.0 for the right number, 0.5 for the
@@ -999,8 +899,7 @@ A5 and A6 fail today. A4 passes today for the wrong reason. A3 and the argv
 that `nc.sft.run` builds are what prove the chain.
 
 A10 to A13 are the eval stage's gate, and they land with the stage
-(post-training.md [the scale-up of that chain](#the-scale-up-of-that-chain),
-[parity](#parity)). A10 reads the two bits-per-byte numbers and the sampled
+(post-training.md [parity](#parity)). A10 reads the two bits-per-byte numbers and the sampled
 text out of the eval record, so an evaluator that reports no bytes, or a batch
 that cannot form, is a failure and not a quiet infinity. A11 compares the
 digest the report carries against the file after the stage, which is how "the
@@ -1034,8 +933,7 @@ Two targets, one source:
 A1 to A13 are the gate of one chain on one host. The Modal leg needs two more,
 and they live in `tools/modal/app.py`, not in the pipeline test: the entry point
 reads one report and judges it
-(post-training.md [the scale-up of that chain](#the-scale-up-of-that-chain),
-[orchestration and the sandbox](#orchestration-and-the-sandbox)).
+(post-training.md [orchestration and the sandbox](#orchestration-and-the-sandbox)).
 
 | Gate | Claim | Check |
 |---|---|---|
@@ -1053,123 +951,6 @@ device bound is about one millisecond inside a step of tens of milliseconds,
 so the MFU reads near 0.01 percent; and the chain is bound by launches, so a
 speed ratio below one is as correct as one above it. Recording them keeps a
 reader from reading either as a pass.
-
-## The scale-up of that chain
-
-
-### The scale-up decisions
-
-| # | Decision |
-|---|---|
-| P1 | Add a second profile, `standard`. Keep `demo` for the CPU test loop. `Job()` defaults to `standard`. |
-| P2 | Keep the sequence length at 64 and the base batch at one row. The committed corpus fills one 65-token row per epoch. |
-| P3 | The H100 leg runs at bf16. No leg of the chain runs an fp8 training path. |
-| P4 | Add the eval stage in process, through `api.evaluate`, `api.Model.load`, and `api.Tokenizer`. Add no third stage executable. |
-| P5 | The eval stage reads the base checkpoint and the RL checkpoint, so the report holds both numbers. |
-| P6 | Run one leg, as four functions over one image. One library per image keeps the architecture and the precision honest. |
-| P7 | Add one named config, `hopper`, for a hand run only. The build helper keeps its explicit flag triple. |
-| P8 | Gate the leg on evidence that bf16 ran. Do not gate on an fp8 speedup, and do not gate on MFU. |
-| P9 | Change no frozen header. `caps.json` already declares bf16 for the H100. |
-
-#### Why the H100 leg runs at bf16
-
-The leg declares
-bf16 and fp8. This plan takes bf16 for three reasons:
-
-- The build helper supports bf16 today. The H100 leg therefore adds no new build
-  precision, and no risk to the build path.
-- The chain is bound by launches at this shape. The device bound is 0.76 ms
-  inside a step of tens of milliseconds, so the precision does not change the
-  measured time.
-- The bf16 leg on an H100 runs the fp8 operators only when the chain runs the
-  hardware correctness gate. The chain's base stage is the mesh trainer, and it
-  does not call `RunHardwareCorrectnessGate`, so the first H100 run reported
-  `startup_check: not_run`. A hand-wired gate then failed in
-  `cublasLtMatmulAlgoGetHeuristic` with status 15 on Hopper. The
-  bf16 leg therefore proves the bf16 training path, not the fp8 operators.
-
-What the leg does not prove is the fp8 training graph and the fp8 planner
-rule. Those belong to a later row, and the row needs a Hopper benchmark first.
-
-### The shape and the schedule
-
-The shape has one home, `PROFILES` in `python/nanochat_cpp/pipeline.py`:
-
-| Field | `demo` | `standard` |
-|---|---|---|
-| `num_layers` | 2 | 8 |
-| `hidden_dim` | 64 | 512 |
-| `num_heads` | 4 | 8 |
-| `num_kv_heads` | 2 | 4 |
-| `seq_len` | 64 | 64 |
-| `vocab_size` | 487 | 487 |
-| `padded_vocab_size` | 512 | 512 |
-| `window_pattern` | `L` | `L` |
-
-The schedule grows by about a factor of two:
-
-| Field | Today | New |
-|---|---|---|
-| `base_steps` | 100 | 200 |
-| `sft_steps` | 100 | 200 |
-| `rl_steps` | 5 | 8 |
-| `num_prompts` | 4 | 4 |
-| `num_samples` | 4 | 4 |
-| `max_tokens` | 32 | 32 |
-| `eval_batches` | none | 1 |
-| `eval_samples` | none | 2 |
-
-`eval_batches` is one, and it is not a tunable number in this plan. The
-committed corpus holds 119 tokens, so one epoch fills one 65-token row and no
-more. A batch of two rows cannot form, and the evaluator then reports no bytes
-and returns infinity (`src/data.cc`, `src/eval.cc`). [the eval
-stage](#the-eval-stage) gives the consequence.
-
-The device work of one step grows by about 10 times, and the step count grows
-by about 2 times. The device bound stays far below the host overhead, so a
-local CPU chain costs tens of seconds and the default test loop stays near
-five seconds.
-
-`_check` rejects a job with a non-positive field in the new list. It also
-rejects a profile that breaks three rules of `Config::Validate`
-(`include/nanochat/config.h`):
-
-- `hidden_dim` must be divisible by `num_heads`;
-- `num_heads` must be divisible by `num_kv_heads`;
-- `vocab_size` must not be above `padded_vocab_size`.
-
-### The eval stage
-
-`stage_eval(job, base, rl)` runs after RL and writes no checkpoint.
-
-- Build the model with `api.Model(config(job))` and load it with
-  `api.Model.load(checkpoint)`.
-- Call
-  `api.evaluate(model, corpus["parquet"], tokenizer, steps=job.eval_batches, batch=1, seed=job.seed)`
-  for the base checkpoint and for the RL checkpoint. Pass `batch=1` by hand,
-  because the default of `api.evaluate` is 8.
-- Call `api.Model.generate(prompt, temperature=0.0, max_tokens=job.max_tokens)`
-  for `eval_samples` completions. Decode them with `api.Tokenizer.decode`.
-- Build the record with `_stage("eval", job.eval_batches, (), rl.checkpoint,
-  seconds, extra)`. The RL checkpoint exists, so `_stage` reads its digest and
-  its metadata block, and A11 can compare the two.
-
-The `checkpoint` field names the RL file on purpose. `deliver()` copies the
-checkpoint of the last stage, so the delivered file stays `chatrl.ckpt`.
-
-The `extra` field holds `bpb_base`, `bpb_rl`, `eval_batches`, `eval_batch`,
-`eval_corpus`, `evaluated`, `evaluated_sha256`, and `samples`.
-
-An evaluator call never calls `DataLoader::Reset`. The trainer resets the
-loader at the start of each step, and the evaluator does not (`src/train.cc`,
-`src/eval.cc`). The report therefore names one batch, not eight. A tenfold
-larger corpus would allow more batches, and that corpus needs a producer. The
-producer is a separate work item, because the image installs the `hub` extra
-and not the `hfdata` extra that holds `pyarrow` (`python/pyproject.toml`).
-
-Chat accuracy stays out of this plan. `ChatEvaluator` reads Hub datasets
-(eval.md [Chat evaluation](eval.md#chat-evaluation)), and no stage of this
-chain reads the Hub.
 
 ## Logs
 

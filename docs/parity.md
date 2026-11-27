@@ -49,8 +49,8 @@ Status values:
 
 Two data fixtures pin the model and optimizer against the reference:
 
-- `tests/debug_state.bin` (forward, backward, and a few optimizer steps) via
-  `tools/dump_fixtures.py oracle`.
+- `tests/data/debug_state.bin` (forward, backward, and a few optimizer steps)
+  via `tools/dump_fixtures.py oracle`.
 - `tests/data/train_parity.bin` (a full training trajectory: initial
   parameters, the exact token/target batch at every step, and the per-step
   loss, gradient norm, and parameter norms) via `tools/dump_fixtures.py train`.

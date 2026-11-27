@@ -4,8 +4,10 @@
 The script holds two kinds of check.
 
 The first kind compares a generated table with the tree it describes.
-``docs/build.md`` holds two such tables: the subcommand table of the stage
-binary, and the table of named build configurations. Both sit between a
+``docs/command-line.md`` holds two such tables: the subcommand table of the
+stage binary, and the command table of the entry point. ``docs/build.md`` holds
+the table of named build configurations, ``docs/sandbox.md`` holds the profiles,
+and ``docs/environment.md`` holds the environment surface. Each sits between a
 ``BEGIN GENERATED`` and an ``END GENERATED`` marker pair, so this script can
 compare them without touching the prose around them.
 
@@ -58,12 +60,24 @@ BAZELRC = ".bazelrc"
 #: The subcommand table of the stage binary: the authority for section one.
 COMMANDS = "src/commands.cc"
 
+#: The command table of the entry point: the authority for its own region. The
+#: module states the table as data, so the reader parses the literal and never
+#: imports the tool it describes.
+ENTRY = "python/nanochat_cpp/_entry.py"
+
+#: The environment surface: the authority for the variable table. The module is
+#: data with no reader, so this reads the literal for the same reason it reads
+#: the entry point's command table that way.
+ENVIRONMENT = "tools/env_vars.py"
+
 #: The document that owns each generated region. A region moves on its own, so
 #: a document that gains one keeps the other where it was.
 REGIONS = {
-    "subcommands": "docs/cli.md",
+    "subcommands": "docs/command-line.md",
+    "entry-point-subcommands": "docs/command-line.md",
     "build-configurations": "docs/build.md",
     "sandbox-profiles": "docs/sandbox.md",
+    "environment-vars": "docs/environment.md",
 }
 
 #: The directory whose documents hold prose as well as structure.
@@ -103,6 +117,9 @@ COLUMN = {
 
 #: The cell of a value that a configuration does not set.
 UNSET = "\u2014"
+
+#: The columns of the environment table, in the order the document states them.
+ENV_COLUMNS = ("Variable", "Axis", "Kind", "Default", "Note")
 
 #: The simulator engine a define selects, in the order each one wins.
 SIMULATOR = (
@@ -505,17 +522,126 @@ def _commands(path: Path) -> list[tuple[str, str]]:
             for match in COMMAND_ROW.finditer(path.read_text(encoding="utf-8"))]
 
 
+def _summary_column(table: list[tuple[str, list[str], bool]]) -> int:
+    """The column the help text aligns every summary on, from its continuations."""
+    return min((len(line) - len(line.lstrip())
+                for _, help_lines, _ in table for line in help_lines[1:]),
+               default=0)
+
+
+def _summary(help_lines: list[str], column: int) -> str:
+    """The summary a row of the entry point's help text states.
+
+    One summary column aligns the help text: a continuation line is indented to
+    it, and the first line states its summary from there. A command word that
+    overflows the column carries its summary on the continuation lines alone,
+    and one that stops short of the column leaves its summary a few spaces
+    before it.
+    """
+    first = help_lines[0]
+    parts = []
+    if len(first) > column and first[column - 1] == " ":
+        parts.append(first[column:].strip())
+    parts += [line.strip() for line in help_lines[1:]]
+    return " ".join(part for part in parts if part)
+
+
+def _entry_commands(path: Path) -> list[tuple[str, str, bool]]:
+    """The command table of the entry point, in help order.
+
+    The module holds the table as a tuple of ``Command`` calls, so this reads
+    the three literal arguments of each one: the name, the help lines, and
+    whether the row is an alias.
+    """
+    import ast
+
+    table: list[tuple[str, list[str], bool]] = []
+    for node in ast.parse(path.read_text(encoding="utf-8")).body:
+        if not isinstance(node, ast.Assign):
+            continue
+        if not any(isinstance(target, ast.Name) and target.id == "COMMANDS"
+                   for target in node.targets):
+            continue
+        for call in node.value.elts:
+            alias = any(keyword.arg == "alias"
+                        and ast.literal_eval(keyword.value) is True
+                        for keyword in call.keywords)
+            table.append((ast.literal_eval(call.args[0]),
+                          ast.literal_eval(call.args[1]), alias))
+
+    column = _summary_column(table)
+    return [(name, _summary(help_lines, column), alias)
+            for name, help_lines, alias in table]
+
+
+def _entry_cell(summary: str, alias: bool) -> str:
+    """The summary cell of an entry point row, which marks an alias."""
+    return f"{summary} (an alias)" if alias else summary
+
+
+def _environment(path: Path) -> list[dict[str, str]]:
+    """The environment surface, in the order the module stores the table.
+
+    The module holds the table as a tuple of ``EnvVar`` calls, so this reads
+    the five literal arguments of each one: the name, the axis, the kind, the
+    default, and the note.
+    """
+    import ast
+
+    table: list[dict[str, str]] = []
+    for node in ast.parse(path.read_text(encoding="utf-8")).body:
+        if not isinstance(node, ast.Assign):
+            continue
+        if not any(isinstance(target, ast.Name) and target.id == "ENV_VARS"
+                   for target in node.targets):
+            continue
+        for call in node.value.elts:
+            name, axis, kind, default, note = (
+                ast.literal_eval(argument) for argument in call.args)
+            table.append({"name": name, "axis": axis, "kind": kind,
+                          "default": default, "note": note})
+    return table
+
+
+def _env_cells(entry: dict[str, str]) -> list[str]:
+    """One row of the environment table, in column order.
+
+    An empty default is the absence of one, so the cell says so with a dash
+    rather than an empty pair of quotes.
+    """
+    default = entry["default"]
+    return [f"`{entry['name']}`", f"`{entry['axis']}`", f"`{entry['kind']}`",
+            f"`{default}`" if default else UNSET,
+            _table_cell(entry["note"])]
+
+
+def _table_cell(text: str) -> str:
+    """A cell whose pipe is escaped, so that its row stays one row."""
+    return text.replace("|", "\\|")
+
+
 def _rows(body: str) -> list[list[str]]:
     """The data rows of a Markdown table, without its header and separator."""
     cells: list[list[str]] = []
     for line in body.splitlines():
         if not line.lstrip().startswith("|"):
             continue
-        row = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        row = [cell.strip()
+               for cell in re.split(r"(?<!\\)\|", line.strip().strip("|"))]
         if all(set(cell) <= set("-: ") for cell in row):
             continue
         cells.append(row)
     return cells[1:]
+
+
+def _header(body: str) -> list[str]:
+    """The cells of the header row of the first table in a region."""
+    for line in body.splitlines():
+        if not line.lstrip().startswith("|"):
+            continue
+        return [cell.strip()
+                for cell in re.split(r"(?<!\\)\|", line.strip().strip("|"))]
+    return []
 
 
 def _config_name(cell: str) -> str:
@@ -593,38 +719,54 @@ def _check_configurations(doc: str, text: str, default: dict[str, str],
     return failures
 
 
+def _check_table(doc: str, text: str, region: str, noun: str, source: str,
+                 expected: list[tuple[str, str]]) -> list[str]:
+    """A two-column table matches its source, in order and in text."""
+    failures: list[str] = []
+    body = _region(text, region)
+    if body is None:
+        return [f"{doc}: no {region} region"]
+
+    rows = [(row[0].strip().strip("`"),
+             (row[1] if len(row) > 1 else "").replace("\\|", "|"))
+            for row in _rows(body) if len(row) > 1]
+    names = [name for name, _ in rows]
+    wanted = [name for name, _ in expected]
+    if names != wanted:
+        for index, (got, want) in enumerate(zip(names, wanted)):
+            if got != want:
+                failures.append(
+                    f"{doc}: {noun} row {index + 1} is `{got}`, "
+                    f"{source} has `{want}`")
+                break
+        else:
+            extra = names[len(wanted):] or wanted[len(names):]
+            failures.append(
+                f"{doc}: {len(names)} {noun} rows, {source} has "
+                f"{len(wanted)}; the difference starts at `{extra[0]}`")
+        return failures
+
+    for (name, cell), (_, want) in zip(rows, expected):
+        if cell != want:
+            failures.append(
+                f"{doc}: {noun} `{name}` reads \"{cell}\", "
+                f"{source} says \"{want}\"")
+    return failures
+
+
 def _check_commands(doc: str, text: str,
                     commands: list[tuple[str, str]]) -> list[str]:
     """The subcommand table matches the source, in order and in summary."""
-    failures: list[str] = []
-    region = _region(text, "subcommands")
-    if region is None:
-        return [f"{doc}: no subcommands region"]
+    return _check_table(doc, text, "subcommands", "subcommand", COMMANDS,
+                        commands)
 
-    rows = [(row[0].strip().strip("`"), row[1] if len(row) > 1 else "")
-            for row in _rows(region) if len(row) > 1]
-    names = [name for name, _ in rows]
-    expected = [name for name, _ in commands]
-    if names != expected:
-        for index, (got, want) in enumerate(zip(names, expected)):
-            if got != want:
-                failures.append(
-                    f"{doc}: subcommand row {index + 1} is `{got}`, "
-                    f"{COMMANDS} has `{want}`")
-                break
-        else:
-            extra = names[len(expected):] or expected[len(names):]
-            failures.append(
-                f"{doc}: {len(names)} subcommand rows, {COMMANDS} has "
-                f"{len(expected)}; the difference starts at `{extra[0]}`")
-        return failures
 
-    for (name, summary), (_, want) in zip(rows, commands):
-        if summary != want:
-            failures.append(
-                f"{doc}: subcommand `{name}` reads \"{summary}\", "
-                f"{COMMANDS} says \"{want}\"")
-    return failures
+def _check_entry_commands(doc: str, text: str,
+                          commands: list[tuple[str, str, bool]]) -> list[str]:
+    """The entry point's table matches its command table, row by row."""
+    return _check_table(doc, text, "entry-point-subcommands", "command", ENTRY,
+                        [(name, _entry_cell(summary, alias))
+                         for name, summary, alias in commands])
 
 
 def _profiles(root: Path) -> list[tuple[str, dict]]:
@@ -681,6 +823,52 @@ def _write_profiles(profiles: list[tuple[str, dict]]) -> str:
     return "\n".join(lines)
 
 
+def _check_env_vars(doc: str, text: str,
+                    table: list[dict[str, str]]) -> list[str]:
+    """The environment table states exactly what the module declares."""
+    failures: list[str] = []
+    region = _region(text, "environment-vars")
+    if region is None:
+        return [f"{doc}: no environment-vars region"]
+    rows = [row for row in _rows(region) if row]
+    names = [row[0].strip().strip("`") for row in rows]
+    want = [entry["name"] for entry in table]
+    if names != want:
+        for index, (got, expected) in enumerate(zip(names, want)):
+            if got != expected:
+                failures.append(
+                    f"{doc}: variable row {index + 1} is `{got}`, "
+                    f"{ENVIRONMENT} has `{expected}`")
+                break
+        else:
+            extra = names[len(want):] or want[len(names):]
+            failures.append(
+                f"{doc}: {len(names)} variable rows, {ENVIRONMENT} has "
+                f"{len(want)}; the difference starts at `{extra[0]}`")
+        return failures
+
+    header = _header(region)
+    if header != list(ENV_COLUMNS):
+        failures.append(
+            f"{doc}: the environment table is headed {header}, "
+            f"not {list(ENV_COLUMNS)}")
+    for row, entry in zip(rows, table):
+        cells = _env_cells(entry)
+        got = [cell.strip() for cell in row]
+        if got != cells:
+            failures.append(
+                f"{doc}: `{entry['name']}` states {got}, "
+                f"{ENVIRONMENT} supplies {cells}")
+    return failures
+
+
+def _write_env_vars(table: list[dict[str, str]]) -> str:
+    lines = ["| " + " | ".join(ENV_COLUMNS) + " |",
+             "|" + "---|" * len(ENV_COLUMNS)]
+    lines += ["| " + " | ".join(_env_cells(entry)) + " |" for entry in table]
+    return "\n".join(lines)
+
+
 def _region(text: str, name: str) -> str | None:
     for match in REGION.finditer(text):
         if match.group("name") == name:
@@ -691,6 +879,13 @@ def _region(text: str, name: str) -> str | None:
 def _write_subcommands(commands: list[tuple[str, str]]) -> str:
     lines = ["| Subcommand | Purpose |", "|---|---|"]
     lines += [f"| `{name}` | {summary} |" for name, summary in commands]
+    return "\n".join(lines)
+
+
+def _write_entry_subcommands(commands: list[tuple[str, str, bool]]) -> str:
+    lines = ["| Command | Summary |", "|---|---|"]
+    lines += [f"| `{name}` | {_table_cell(_entry_cell(summary, alias))} |"
+              for name, summary, alias in commands]
     return "\n".join(lines)
 
 
@@ -722,6 +917,8 @@ def _check_regions(root: Path) -> list[str]:
     """The generated tables agree with the tree, document by document."""
     failures: list[str] = []
     commands = _commands(root / COMMANDS)
+    entry_commands = _entry_commands(root / ENTRY)
+    variables = _environment(root / ENVIRONMENT)
     default, overlay, order = _configurations(
         (root / BAZELRC).read_text(encoding="utf-8").splitlines())
 
@@ -733,25 +930,32 @@ def _check_regions(root: Path) -> list[str]:
         text = path.read_text(encoding="utf-8")
         if name == "subcommands":
             failures += _check_commands(doc, text, commands)
+        elif name == "entry-point-subcommands":
+            failures += _check_entry_commands(doc, text, entry_commands)
         elif name == "build-configurations":
             failures += _check_configurations(doc, text, default, overlay, order)
         elif name == "sandbox-profiles":
             failures += _check_profiles(doc, text, _profiles(root))
+        elif name == "environment-vars":
+            failures += _check_env_vars(doc, text, variables)
     return failures
 
 
-def _write_regions(root: Path) -> bool:
-    """Rewrite every generated region, and say whether anything changed."""
+def _write_regions(root: Path) -> list[str]:
+    """Rewrite every generated region, and name the documents it changed."""
     commands = _commands(root / COMMANDS)
     default, overlay, order = _configurations(
         (root / BAZELRC).read_text(encoding="utf-8").splitlines())
     bodies = {
         "subcommands": _write_subcommands(commands),
+        "entry-point-subcommands": _write_entry_subcommands(
+            _entry_commands(root / ENTRY)),
         "build-configurations": _write_configurations(default, overlay, order),
         "sandbox-profiles": _write_profiles(_profiles(root)),
+        "environment-vars": _write_env_vars(_environment(root / ENVIRONMENT)),
     }
 
-    changed = False
+    changed: list[str] = []
     for name, doc in sorted(REGIONS.items()):
         path = root / doc
         if not path.is_file():
@@ -760,7 +964,8 @@ def _write_regions(root: Path) -> bool:
         updated = _replace_region(text, name, bodies[name])
         if updated != text:
             path.write_text(updated, encoding="utf-8")
-            changed = True
+            if doc not in changed:
+                changed.append(doc)
     return changed
 
 
@@ -794,9 +999,9 @@ def main(argv: list[str]) -> int:
 
     if mode == "write":
         changed = _write_regions(root)
-        if changed:
-            print(f"{DOC}: rewrote the marked regions")
-        else:
+        for doc in changed:
+            print(f"{doc}: rewrote the marked regions")
+        if not changed:
             print(f"{DOC}: the marked regions already agree with the tree")
         return 0
 

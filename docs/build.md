@@ -23,8 +23,8 @@ person handles are few.
 - **The tests.** Every gate of the tree is a target, so one build compiles what
   `tools/nanochat test` then runs.
 
-The subcommand table, its flag grammar, and the exit codes are in
-[cli.md](cli.md).
+The subcommand table, its flag grammar, the entry point, and the exit codes
+are in [command-line.md](command-line.md).
 
 Every executable calls the sandbox guard at startup. A binary that starts
 outside `tools/nanochat` exits with the corrective command. The guard applies

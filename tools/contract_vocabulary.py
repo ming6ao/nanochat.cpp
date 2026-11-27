@@ -2,9 +2,9 @@
 """Generate the capability rows that are data, and check the rows that are
 prose.
 
-The capability vocabulary splits by *content*.
-``docs/capability_bits.md`` section 3 is the authority for the fifteen names and
-their order, and ``include/nanochat/tensor.h`` is the authority for the values.
+The capability vocabulary splits by *content*. The bits table of
+``docs/contract.md`` is the authority for the fifteen names and their order, and
+``include/nanochat/tensor.h`` is the authority for the values.
 A table that holds nothing but a name, a bit and a position is therefore
 derived, and a table that also carries a hand-written sentence is not:
 
@@ -27,7 +27,7 @@ tree unchanged.
 The same ``--check`` also checks the block-kind aliases and the seam tier table,
 which consume the same parse:
 
-* **kind half** -- ``docs/block_kinds.md`` section 2 names a kind that
+* **kind half** -- the kinds table of ``docs/contract.md`` names a kind that
   ``src/model_spec.cc`` does not accept, or ``src/model_spec.cc`` accepts a
   spelling that has no prose row. The reader is the field-list authority
   (``include/nanochat/model_spec.h``), so the divergences are an explicit alias
@@ -60,8 +60,9 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
-#: The prose authority for the fifteen names and their order.
-SPEC_BITS = "docs/capability_bits.md"
+#: The prose authority for the fifteen names and their order: the bits table
+#: of ``docs/contract.md``.
+SPEC_BITS = "docs/contract.md"
 
 #: The authority for the values: one `kFeature*` constant per bit.
 TENSOR_H = "include/nanochat/tensor.h"
@@ -69,8 +70,9 @@ TENSOR_H = "include/nanochat/tensor.h"
 #: The authority for the seam inventory the six closed lists are read from.
 KERNELS_H = "include/nanochat/kernels.h"
 
-#: The prose authority for the block kinds (``docs/block_kinds.md``).
-SPEC_KINDS = "docs/block_kinds.md"
+#: The prose authority for the block kinds: the kinds table of the same
+#: ``docs/contract.md``.
+SPEC_KINDS = "docs/contract.md"
 
 #: The reader whose closed block-entry vocabularies the kind half compares.
 MODEL_SPEC_CC = "src/model_spec.cc"
@@ -107,7 +109,7 @@ FORMAT_ON = "// clang-format on"
 
 #: The header spellings that differ from the mechanical rule
 #: (`kFeature` + upper camel case of the vocabulary name).
-#: `docs/capability_bits.md` section 2 states the rule;
+#: The naming rule of `docs/contract.md` states the rule;
 #: `include/nanochat/tensor.h` spells these two differently, so the row records
 #: what the header says. Keyed by vocabulary name, valued by the header's
 #: constant.
@@ -127,10 +129,10 @@ OVERRIDE_GROUP = "Override"
 #: are measured against rather than a mechanism it offers.
 FP8_PAIR = ("fp8_storage", "fp8_gemm")
 
-#: The reader's closed block-entry vocabularies, one per group of
-#: `docs/block_kinds.md` section 1. `kDTypeRows` is deliberately absent: a
+#: The reader's closed block-entry vocabularies, one per group of the block
+#: entry in `docs/contract.md`. `kDTypeRows` is deliberately absent: a
 #: per-block dtype policy is a field of the entry, not a kind
-#: (`docs/block_kinds.md` section 6).
+#: (`docs/contract.md`, "what is not a block kind").
 READER_KIND_TABLES = (
     "kNormRows",
     "kAttentionRows",
@@ -140,8 +142,9 @@ READER_KIND_TABLES = (
     "kResidualRows",
 )
 
-#: `src/model_spec.cc` accepts these spellings; `docs/block_kinds.md` section 2
-#: names the kind each one stands for, or `None` when it names no kind at all.
+#: `src/model_spec.cc` accepts these spellings; the kinds table of
+#: `docs/contract.md` names the kind each one stands for, or `None` when it
+#: names no kind at all.
 #: One row per divergence, with the reason on the row: the reader is the
 #: field-list authority (`include/nanochat/model_spec.h`), so the mapping is
 #: recorded here rather than papered over by a rename on either side.
@@ -150,12 +153,12 @@ KIND_ALIASES: dict[str, tuple[str | None, str]] = {
     "rms_norm": ("rms_norm", "the same spelling on both sides"),
     # The prose carries the mask as the `attention_variant` field (`full` or
     # `sliding`); the reader carries it in `AttentionKind` instead, so its two
-    # values stand for the one attention kind of section 2.
+    # values stand for the one attention kind of that table.
     "causal": ("gqa_self_attention",
                "the full-context mask of the one attention kind; the prose "
                "calls the mask `attention_variant = full`"),
     "sliding_window": ("gqa_self_attention",
-                       "the windowed mask of the same kind; section 2 states "
+                       "the windowed mask of the same kind; that table says "
                        "that the variant is a field and not a kind"),
     # The prose's one attention kind carries the head mapping; the reader's
     # `AttentionVariant` spells the two cases of that mapping.
@@ -165,12 +168,13 @@ KIND_ALIASES: dict[str, tuple[str | None, str]] = {
     "gqa": ("gqa_self_attention",
             "the group head mapping the prose kind is named for"),
     # A field's absence value, not a kind: recorded, not resolved. The prose's
-    # closure rule (section 2) says every value a block may name appears there,
+    # closure rule of that table says every value a block may name appears
+    # there,
     # so this row is an F17 instance for the contract owner.
     "none": (None,
              "the position field's absence value: a block that names it "
-             "enters no position into q and k, so section 2 lists no kind for "
-             "it. Recorded, not resolved"),
+             "enters no position into q and k, so the kinds table lists no "
+             "kind for it. Recorded, not resolved"),
     "rope": ("rope", "the same spelling on both sides"),
     # A spelling divergence `src/model_spec.cc:213-214` does not record: the
     # prose spells the relu-squared MLP `relu2_mlp` and the reader
@@ -192,7 +196,7 @@ KIND_ALIASES: dict[str, tuple[str | None, str]] = {
 
 #: The tier of every symbol in `include/nanochat/kernels.h`, keyed by symbol.
 #: The tier names are the tree's own (`docs/kernels.md` "Kernel tiers",
-#: `docs/capability_bits.md` section 5). Utilities and primitives are tier
+#: `docs/contract.md` "what is not a bit"). Utilities and primitives are tier
 #: labels only; the linker enforces those symbols. Stateful and override bits
 #: are build claims checked against the seam and backend registration.
 SEAM_TIERS: dict[str, tuple[str, str]] = {
@@ -222,7 +226,7 @@ SEAM_TIERS: dict[str, tuple[str, str]] = {
     "AdamWUpdate": ("stateful", "the `stateful_adamw` bit"),
     "MuonUpdate": ("stateful", "the `stateful_muon` bit"),
     # The four compositions a backend may serve with one fused kernel, one
-    # `override_*` bit each (docs/capability_bits.md bits 12 to 15).
+    # `override_*` bit each (docs/contract.md, the bits table, 12 to 15).
     "RmsNormForward": ("override", "the `override_rms_norm` family"),
     "RmsNormBackward": ("override", "the `override_rms_norm` family"),
     "QkPrepForward": ("override", "the `override_qk_prep` family"),
@@ -230,9 +234,11 @@ SEAM_TIERS: dict[str, tuple[str, str]] = {
     "ClassifierForward": ("override", "the `override_classifier` family"),
     "ClassifierBackward": ("override", "the `override_classifier` family"),
     "ValueGateForward": ("override", "a composition with no override bit "
-                                       "yet (docs/capability_bits.md 5)"),
+                                       "yet (docs/contract.md, what is not a "
+                                       "bit)"),
     "ValueGateBackward": ("override", "a composition with no override bit "
-                                        "yet (docs/capability_bits.md 5)"),
+                                        "yet (docs/contract.md, what is not a "
+                                        "bit)"),
     # The two compositions with no fused counterpart and no bit.
     "GradNorm": ("composition", "built from SpanReduce"),
     "ScalarDot": ("composition", "built from SpanReduce"),
@@ -241,7 +247,7 @@ SEAM_TIERS: dict[str, tuple[str, str]] = {
 
 @dataclass(frozen=True)
 class CapabilityRow:
-    """One row of `docs/capability_bits.md` section 3, joined to the header."""
+    """One row of the bits table in `docs/contract.md`, joined to the header."""
 
     position: int  # the spec's row number, 1-based: the order column
     name: str  # the vocabulary spelling
@@ -268,7 +274,8 @@ def _line_of(text: str, offset: int) -> int:
 
 
 def mechanical_constant(name: str) -> str:
-    """`kFeature` + upper camel case of `name` (`docs/capability_bits.md` 2)."""
+    """`kFeature` + upper camel case of `name` (docs/contract.md, the naming
+    rule)."""
     return "kFeature" + "".join(part[:1].upper() + part[1:]
                                 for part in name.split("_") if part)
 
@@ -284,7 +291,7 @@ def snake_case(name: str) -> str:
 
 
 def parse_vocabulary(text: str) -> list[tuple[int, str, str]]:
-    """The `| # | Name | Group |` rows of `docs/capability_bits.md` section 3.
+    """The `| # | Name | Group |` rows of the bits table in `docs/contract.md`.
 
     Returns `(position, name, group)` in the order the spec lists them, which is
     the order every generated table carries.
@@ -335,7 +342,7 @@ def capability_rows(root: Path) -> list[CapabilityRow]:
     A vocabulary name whose constant the header does not define yields a row
     with `constant` and `bit` unset; no table here can carry it, because a name
     with no constant is a promise the planner can never see
-    (`docs/capability_bits.md` section 5).
+    (`docs/contract.md`, "what is not a bit").
     """
     vocabulary = parse_vocabulary(_read(root, SPEC_BITS))
     constants = parse_header_constants(_read(root, TENSOR_H))
@@ -451,11 +458,12 @@ def parse_enum(text: str, name: str) -> list[str]:
 
 
 def parse_prose_kinds(text: str) -> dict[str, str]:
-    """The kind rows of `docs/block_kinds.md` section 2, as kind -> group.
+    """The kind rows of the kinds table in `docs/contract.md`, as kind -> group.
 
-    Each `### Group` heading introduces a table whose first column is the kind
-    name. A kind is a meaning, so the group is carried beside it: it is what a
-    reader needs to find the prose row again.
+    Each `### Group` heading introduces a table whose first column begins with
+    the kind name in backticks, followed by nothing or by a note such as the
+    spelling a `spec.json` writes. A kind is a meaning, so the group is carried
+    beside it: it is what a reader needs to find the prose row again.
     """
     kinds: dict[str, str] = {}
     in_section = False
@@ -473,11 +481,11 @@ def parse_prose_kinds(text: str) -> dict[str, str]:
         if not line.startswith("|"):
             continue
         cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
-        if not cells or not cells[0].startswith("`"):
+        if not cells:
             continue
-        name = cells[0].strip("`")
-        if re.fullmatch(r"[a-z0-9_]+", name):
-            kinds[name] = group
+        name = re.match(r"`([a-z0-9_]+)`", cells[0])
+        if name is not None:
+            kinds[name.group(1)] = group
     return kinds
 
 
@@ -486,7 +494,7 @@ def parse_reader_kinds(text: str) -> dict[str, list[str]]:
 
     Returns `table -> spellings` in declaration order, for the six tables a
     block entry names a kind in. The dtype policy table is not one of them
-    (`docs/block_kinds.md` section 6).
+    (`docs/contract.md`, "what is not a block kind").
     """
     tables: dict[str, list[str]] = {}
     for name in READER_KIND_TABLES:
@@ -693,14 +701,14 @@ def check_capability_names(root: Path,
         if index >= len(expected):
             mismatches.append(Mismatch(
                 where, f"row {index + 1} is `{match.group(1)}`, which "
-                       f"docs/capability_bits.md section 3 has no constant "
+                       f"the bits table of {SPEC_BITS} has no constant "
                        f"for"))
             continue
         row = expected[index]
         if match.group(1) != row.name:
             mismatches.append(Mismatch(
                 where, f"row {index + 1} is `{match.group(1)}` but "
-                       f"docs/capability_bits.md section 3 puts "
+                       f"the bits table of {SPEC_BITS} puts "
                        f"`{row.name}` there"))
         if match.group(2) != row.constant:
             mismatches.append(Mismatch(
@@ -724,7 +732,7 @@ def check_capability_names(root: Path,
     if len(found) < len(expected):
         mismatches.append(Mismatch(
             CAPABILITY_NAMES_H,
-            f"{len(found)} rows, but docs/capability_bits.md section 3 and "
+            f"{len(found)} rows, but the bits table of {SPEC_BITS} and "
             f"include/nanochat/tensor.h define {len(expected)}"))
     return mismatches
 
@@ -799,8 +807,8 @@ def check_caps_json(root: Path, rows: list[CapabilityRow]) -> list[Mismatch]:
                 row = f"row {index + 1} (`{feature}`)"
                 if feature not in order:
                     mismatches.append(Mismatch(
-                        where, f"{row} is not a name in "
-                               f"docs/capability_bits.md section 3"))
+                        where, f"{row} is not a name in the bits table of "
+                               f"{SPEC_BITS}"))
                     continue
                 if bits.get(feature) is None:
                     mismatches.append(Mismatch(
@@ -923,7 +931,8 @@ def check_generated_backend_features(
 
 
 def check_block_kinds(root: Path) -> list[Mismatch]:
-    """`docs/block_kinds.md` section 2 against the spellings the reader accepts.
+    """The kinds table of `docs/contract.md` against the spellings that
+    `src/model_spec.cc` accepts.
 
     Both directions fail: a kind the prose names and the reader does not accept
     is a model package that cannot load, and a spelling the reader accepts with
@@ -933,7 +942,8 @@ def check_block_kinds(root: Path) -> list[Mismatch]:
     """
     prose = parse_prose_kinds(_read(root, SPEC_KINDS))
     if not prose:
-        return [Mismatch(SPEC_KINDS, "no kind row was found in section 2")]
+        return [Mismatch(
+            SPEC_KINDS, "no kind row was found in the kinds table")]
     reader_text = _read(root, MODEL_SPEC_CC)
     if not reader_text:
         return [Mismatch(MODEL_SPEC_CC, "the file is missing")]
@@ -947,8 +957,8 @@ def check_block_kinds(root: Path) -> list[Mismatch]:
         if kind not in claimed:
             mismatches.append(Mismatch(
                 f"{SPEC_KINDS} ({group})",
-                f"section 2 names `{kind}`, which {MODEL_SPEC_CC} does not "
-                f"accept and no alias row in this script maps"))
+                f"the kinds table names `{kind}`, which {MODEL_SPEC_CC} does "
+                f"not accept and no alias row in this script maps"))
     # Reader -> prose: an accepted spelling with no alias row, or with one that
     # points at a kind the prose does not name.
     for spelling, table in accepted.items():
@@ -956,15 +966,16 @@ def check_block_kinds(root: Path) -> list[Mismatch]:
             mismatches.append(Mismatch(
                 MODEL_SPEC_CC,
                 f"{table} accepts `{spelling}`, which has no prose row in "
-                f"{SPEC_KINDS} section 2 and no alias row in this script: "
-                f"add one of the two"))
+                f"the kinds table of {SPEC_KINDS} and no alias row in this "
+                f"script: add one of the two"))
             continue
         kind, _ = KIND_ALIASES[spelling]
         if kind is not None and kind not in prose:
             mismatches.append(Mismatch(
                 MODEL_SPEC_CC,
                 f"{table} accepts `{spelling}`, whose alias row names "
-                f"`{kind}`; {SPEC_KINDS} section 2 has no such kind"))
+                f"`{kind}`; the kinds table of {SPEC_KINDS} has no such "
+                f"kind"))
     # An alias row that names a spelling the reader no longer accepts.
     for spelling in KIND_ALIASES:
         if spelling not in accepted:
@@ -1028,8 +1039,8 @@ def check(root: Path) -> int:
                   for path in CAPS_JSON if _read(root, path))
     print(f"checked {len(rows) - len(absent)} rows of {CAPABILITY_NAMES_H} and "
           f"{devices} features[] array(s) in {len(CAPS_JSON)} declarations: "
-          f"name, bit, and order agree with {SPEC_BITS} section 3 and "
-          f"{TENSOR_H}", file=sys.stderr)
+          f"name, bit, and order agree with the bits table of {SPEC_BITS} "
+          f"and {TENSOR_H}", file=sys.stderr)
     for name in absent:
         print(f"recorded: `{name}` is a vocabulary bit with no constant in "
               f"{TENSOR_H}, so no table here carries it", file=sys.stderr)
@@ -1039,7 +1050,8 @@ def check(root: Path) -> int:
           "include/nanochat/kernels.h", file=sys.stderr)
     kinds = parse_prose_kinds(_read(root, SPEC_KINDS))
     seam = parse_seam(_read(root, KERNELS_H))
-    print(f"checked {len(kinds)} kinds of {SPEC_KINDS} section 2 against "
+    print(f"checked {len(kinds)} kinds of the kinds table in {SPEC_KINDS} "
+          f"against "
           f"{MODEL_SPEC_CC}, and {len(seam)} seam symbols of {KERNELS_H} "
           f"against the tier table: all {len(seam)} symbols are classified",
           file=sys.stderr)

@@ -12,8 +12,8 @@ New here? Start with [../README.md](../README.md) for the quickstart, then
 
 | Document | Contents |
 |---|---|
-| [architecture.md](architecture.md) | The map of the whole system: the product shape, the level stack, the components, the three seams, the data flow, the control flow, what the shape forbids, and where each subject lives |
-| [cli.md](cli.md) | The one command binary: the flag grammar, the ten model flags, the sandbox guard, the old program names, the exit codes, and the generated subcommand table |
+| [architecture.md](architecture.md) | The map of the whole system: the product shape, the level stack, the components, the three seams, the data flow, the control flow, and what the shape forbids |
+| [command-line.md](command-line.md) | How the tree is invoked: the stage binary's flag grammar, the ten model flags, the sandbox guard, the old program names, the exit codes, and the generated subcommand table, then the entry point's job and the generated table of the commands it takes |
 | [build.md](build.md) | What the build produces, the layers and the dependency invariants, the build configurations, the resource bounds, the third-party code, the backends and their precision, the Python distribution, the parity seam, and the log of measured runs |
 | [kernels.md](kernels.md) | The backend seam: the kernel inventory, the tier column and the bring-up cost, the fusion boundary rule, the API, `ScalarArg`, and the two kernel designs the tree does not implement. The GEMM section holds the warpgroup body and the record of the vendor mainloop that left the tree |
 | [model.md](model.md) | The five graphs, the no-autograd policy, the model description and its block kinds, the device-and-graph plan with its ten compositions, the workspace and recompute, the public API, and the Muon step with its cuBLAS seam |
@@ -36,7 +36,8 @@ New here? Start with [../README.md](../README.md) for the quickstart, then
 |---|---|
 | [data.md](data.md) | The data path: the native parquet reader, the tokenizer, the artifact format, row packing, and the command-line flags, including the parquet reader design |
 | [post-training.md](post-training.md) | Supervised fine-tuning and reinforcement learning, RL in a notebook, one chain on three hosts, and the scale-up of that chain. This document owns the chain |
-| [distributed.md](distributed.md) | Data-parallel training and the device mesh: the gradient seam, both implementations, sharding, resume, launch, the Python/C++ seam, the native collectives, and the single-client runtime. The chain itself is [post-training.md](post-training.md#one-chain-on-three-hosts) |
+| [distributed.md](distributed.md) | Data-parallel training: the gradient seam, both implementations, sharding, resume, launch, and the Python/C++ seam. The transport is [mesh.md](mesh.md), and the chain itself is [post-training.md](post-training.md#one-chain-on-three-hosts) |
+| [mesh.md](mesh.md) | The mesh: the native collectives over NVLink and RDMA, the transport selection, the ring schedule and the watchdog, the peer discovery, and the single-client multi-device runtime that drives one program across every local device |
 | [eval.md](eval.md) | Base and chat evaluation, and the forward-only workspace |
 | [python.md](python.md) | The single Python surface: the in-process compute API, planning, chat evaluation, checkpoints, and the orchestration layer |
 
@@ -44,7 +45,7 @@ New here? Start with [../README.md](../README.md) for the quickstart, then
 
 | Document | Contents |
 |---|---|
-| [profiling.md](profiling.md) | The measurement protocol, the benchmark registry and the report schema, the step record, the profile-guided optimization loop, and the CPU backend measurement record |
+| [profiling.md](profiling.md) | The measurement protocol, the benchmark registry and the report schema, the step record and the run record it writes, the profile-guided optimization loop, and the CPU backend procedure |
 | [roofline.md](roofline.md) | The analytic bound: the operation counters, the device rates, the roofline report, and the attainment record |
 | [attention.md](attention.md) | The attention family: the forward paths and the backward, the window saving, the tensor-core decision, the bf16 tile, the flash kernel, and the Hopper path with its measured reason, decisions, geometry, seam change, forward tile, dispatch, and risks |
 
@@ -57,9 +58,12 @@ meet in the attainment record, which `roofline.md` owns.
 
 | Document | Contents |
 |---|---|
-| [hosts.md](hosts.md) | The toolchain and the resources of each host, with a run book for a Kaggle notebook and for an H100 node |
+| [hosts.md](hosts.md) | The toolchain and the resources of each host, the run book for a Kaggle session, and the procedure the notebooks run |
+| [h100-run-book.md](h100-run-book.md) | The run book for one depth-24 pretraining run on eight H100 GPUs: the memory plan, the batch plan, the data plan, the launch, the acceptance criteria, and the record to keep |
 | [dependency-admission.md](dependency-admission.md) | How the tree admits a third-party dependency: the five facts a proposal needs, the admitted set, and the first record, the Abseil 20260817.0 pin with its graph cost, its boundary rule, its gates, and its rollback |
-| [sandbox.md](sandbox.md) | Execution sandbox and host resource governance: the profiles, the entry point, the runtime guard, the Bazel routing, and the session enclave |
+| [sandbox.md](sandbox.md) | Execution sandbox and host resource governance: the profiles, the entry point, the runtime guard, and the Bazel routing |
+| [session-isolation.md](session-isolation.md) | The session boundary: the session scope, the supervisor's namespace, the writable set, and the incidents it prevents |
+| [environment.md](environment.md) | The environment surface: the three kinds of `NANOCHAT_*` variable, what an axis is, and the generated table of every one, with its default and its rule |
 | [gpu-scheduling.md](gpu-scheduling.md) | Which device runs a job: the local queue, the three remote paths, and the capability matrix of each |
 
 ## The records
@@ -72,12 +76,12 @@ behaves today.
 
 | File | Contents |
 |---|---|
-| [baselines.json](baselines.json) | The measured baselines: the attention and GEMM families, `pointwise_bf16`, `cpu_train`, and `cpu_gemm`. Each entry names the command that produced it and the revision. Update an entry only with a real run, and keep `validated_on` naming the device that measured it. A GPU the tree no longer supports contributes no entry |
+| [baselines.json](baselines.json) | The measured baselines, and the record names its own entries. Each entry names the command that produced it and the revision. Update an entry only with a real run, and keep `validated_on` naming the device that measured it. A GPU the tree no longer supports contributes no entry |
 
 ## The contract vocabulary
 
-Four documents hold the *vocabulary*: the names the two axes declare against,
-and the authority a declaration is reviewed by. They sit here with the rest,
+One document holds the *vocabulary*: the names the two axes declare against,
+and the authority a declaration is reviewed by. It sits here with the rest,
 because a reader needs one directory and a generator needs one label. Where a
 name matters, another document links to the table instead of copying it, and a
 second copy of a closed list is the drift that
@@ -85,15 +89,12 @@ second copy of a closed list is the drift that
 
 | File | Contents |
 |---|---|
-| [versions.md](versions.md) | The four contract versions and the rules that move them: additions are free, a removal needs a deprecation release, a meaning change needs a new name |
-| [capability_bits.md](capability_bits.md) | The fifteen capability bits, their meanings, their obligations, and the one spelling rule |
-| [block_kinds.md](block_kinds.md) | The block kinds, what each computes, the saved slots its backward reads, and the workspace-sharing rule |
-| [pointwise_ops.md](pointwise_ops.md) | The pointwise op codes and the declared accuracy bound of each |
+| [contract.md](contract.md) | The four closed vocabularies: the capability bits with their meanings, obligations, and one spelling rule; the block kinds with what each computes, the saved slots its backward reads, and the workspace-sharing rule; the pointwise op codes with the declared accuracy bound of each; and the four contract versions with the rules that move them |
 
 Where each is read from: the tier table is [kernels.md](kernels.md), not here;
 the block kinds and their slots are
 [model.md](model.md) § The model description and
-[block_kinds.md](block_kinds.md); the matrix is
+[the kinds table](contract.md#the-kinds); the matrix is
 [model-bringup.md](model-bringup.md#the-conformance-matrix).
 
 ## What a document states

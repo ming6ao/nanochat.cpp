@@ -242,10 +242,11 @@ and choose a host:
   H100 at bf16. `modal deploy tools/modal/app.py` deploys the app. See the
   Modal part of [docs/hosts.md](docs/hosts.md).
 - **H100 node**: the memory plan, the batch plan, and the launch are in the
-  H100 node run book of [docs/hosts.md](docs/hosts.md).
+  [H100 run book](docs/h100-run-book.md).
 
 The design in [docs/distributed.md](docs/distributed.md) covers data-parallel
-training and replicated inference across local devices.
+training, and [docs/mesh.md](docs/mesh.md) covers the transport and the
+replicated inference across local devices.
 
 ## Evaluate
 
@@ -316,17 +317,21 @@ docs/               reference and how-to
   dependency invariants, the build configurations, the resource bounds, the
   third-party code, the backends and their precision, the Python distribution,
   the parity seam, and the log of measured runs.
-- [docs/cli.md](docs/cli.md): the one command binary, its flags, and its
-  exit codes.
+- [docs/command-line.md](docs/command-line.md): how the tree is invoked: the
+  stage binary and its flags, the entry point's commands, and the exit codes.
 - [docs/testing.md](docs/testing.md): test tiers, the oracle, and the gates.
-- [docs/sandbox.md](docs/sandbox.md): the resource budgets and the agent
-  session scope.
+- [docs/sandbox.md](docs/sandbox.md): the resource budgets, the entry point,
+  and the runtime guard.
+- [docs/session-isolation.md](docs/session-isolation.md): the boundary around
+  one agent session, and the incidents that set it.
 - [docs/gpu-scheduling.md](docs/gpu-scheduling.md): the local GPU queue and
   the remote paths.
 - [docs/post-training.md](docs/post-training.md): SFT, RL, and the chain.
 - [docs/python.md](docs/python.md): the Python API and the toolchain.
-- [docs/hosts.md](docs/hosts.md): the toolchain, the resources,
-  and the run books of the other hosts.
+- [docs/hosts.md](docs/hosts.md): the toolchain, the resources, and the
+  notebooks.
+- [docs/h100-run-book.md](docs/h100-run-book.md): the run book for one
+  depth-24 run on eight H100s.
 - [docs/parity.md](docs/parity.md): the known differences from the reference.
 - [CONTRIBUTING.md](CONTRIBUTING.md): style and the Definition of Done.
 - [AGENTS.md](AGENTS.md): multi-agent coordination on the shared host.

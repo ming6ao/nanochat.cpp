@@ -567,7 +567,9 @@ satisfy](#what-a-remote-target-must-satisfy) asks for them:
 
 ## See also
 
-- sandbox.md — the budget, the profiles, and the session enclave.
-- hosts.md — the host differences and the
+- [sandbox.md](sandbox.md) — the budget and the profiles.
+- [session-isolation.md](session-isolation.md) — the session boundary, the
+  namespace, and the writable set.
+- [hosts.md](hosts.md) — the host differences and the
   three-host chain.
 - [profiling.md](profiling.md) — how a measured row is recorded.

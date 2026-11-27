@@ -4,8 +4,9 @@ This document describes how to profile a step in `nanochat.cpp`: how to time
 it, which benchmark measures it, and what the CPU backend measured. The
 general method is in the `performance-investigation` skill. [The profile-guided
 optimization loop](#the-profile-guided-optimization-loop) is the loop that
-follows a measurement. [CPU backend
-performance](#cpu-backend-performance) is the CPU backend record.
+follows a measurement. [The step record](#the-step-record) is what a run writes
+about itself. [CPU backend performance](#cpu-backend-performance) is the CPU
+backend procedure.
 
 The bound that judges a step, and the distance from a measured step to that
 bound, are [roofline.md](roofline.md).
@@ -305,8 +306,89 @@ the throughput of a step. A phase reads zero when it did not run on that step,
 which is how a reader tells a step that ran no data fetch from one that took no
 time to fetch.
 
-`Logger` writes the record: to a file when it is given a path, and to standard
-output when it is not.
+`Logger` writes the record: to standard output always, and into a file when a
+run names one.
+
+### The log line
+
+One logged step is one line. `Logger` prints it to standard output always, and
+to the file `--log` names when a run gives one, opened to append, so a resume
+keeps the record the earlier run wrote. A run log therefore holds two kinds of
+line: the record of a logged step, and a `[nanochat] ` note.
+
+The record line is one fixed format in `src/train.cc`, so a reader parses it and
+a benchmark compares two of them field by field instead of by eye:
+
+```
+step %06d | loss %.6f | lr %.6g | grad_norm %.6g | tok/s %.3f | mfu %.2f%% | model_tflops %.3f | optim_tflops %.3f | step_ms %.3f | data_ms %.3f | fwd_ms %.3f | bwd_ms %.3f | sync_ms %.3f | opt_ms %.3f | eval_ms %.3f
+```
+
+`--log-every` sets the cadence, and zero turns the line off. The last step's
+loss is read even when that step is not logged, because the closing
+`training complete at step` note reports it.
+
+An evaluation runs before the step it belongs to is logged, so its milliseconds
+ride in that step's own record and no evaluation is charged to a step it did not
+run on. `--eval-every` sets that cadence, `--eval-steps` the number of
+validation batches, and a periodic evaluation writes its own note,
+`[nanochat] step N val bpb`, before the record line.
+
+### The run directory
+
+One run owns one directory, `<root>/<run_id>`. The root is the job's `out_root`,
+then `NANOCHAT_RUNS_DIR`, then a temporary root, so a test run never writes into
+the source tree (`python/nanochat_cpp/pipeline.py`). A chain writes one
+subdirectory per stage inside that directory, and
+[post-training.md](post-training.md#one-chain-on-three-hosts) states that
+layout.
+
+The directory holds the checkpoint, and the record of its steps beside it.
+
+### The metric record
+
+The mesh driver writes two files, and Python reads them and displays the rows
+without computing a record of its own.
+
+- `metrics.jsonl` holds one JSON object per step. The driver appends the record
+  as the step ends and flushes it, so a reader that polls the file sees the last
+  step while the run is still going. A resume appends to the file it found; only
+  a run that starts from the first step truncates it. The shape is
+  `MeshStepRecord` in `src/mesh_train.h`, and it follows the step record above
+  and adds one loss entry per device: `version`, `step`, `loss`, `grad_norm`,
+  `tokens_per_sec`, `mfu`, `model_tflops`, `optim_tflops`, `step_seconds`,
+  `data_seconds`, `compute_seconds`, `seconds`, and `device_loss`. The three
+  time fields are measured, never estimated: `step_seconds` is the wall clock
+  between two step starts, `data_seconds` is the batch load, and
+  `compute_seconds` is the training call.
+- `summary.json` is one object, written when the run stops. It holds the
+  schema `version`, the `checkpoint` path, the `steps` the run took,
+  `mean_loss`, `steady_mfu`, and one `replica_digests` entry per rank. A run
+  that a signal stopped still writes it.
+
+The three files are siblings, so one directory is one run and a run is never
+split across two. A field a consumer does not know is ignored, and an unknown
+schema version is rejected.
+
+The stage binary keeps the same record in the two files its flags name, `--log`
+for the lines above and `--checkpoint` for the container, so a single-process
+run has no run directory to find.
+
+### The checkpoint cadence
+
+`--save-every N` writes a checkpoint every N steps, and zero disables the
+periodic save. The last step is saved whenever the run names a checkpoint path,
+so a run shorter than one interval still leaves a container. A run that performs
+no step keeps the step record it was resumed from instead of writing a newer
+one.
+
+A resume reads the step and the data cursor from the container, so the cadence
+is absolute: a resumed run saves at the same steps the interrupted one would
+have, and it writes the token stream on from the cursor rather than from the
+start. The mesh driver saves on the same rule, and it also saves before a
+signal leaves, so a stopped run keeps the work it did.
+
+The container itself, its metadata block, and its version rules are
+[checkpoint-format.md](checkpoint-format.md)'s subject.
 
 ## Root-cause checklist
 
@@ -417,9 +499,11 @@ artifact. CUPTI does not initialise on the local GPU under WSL2 and it does
 initialise in the Modal container, so the trace must come from the container
 (profiling.md [the scheduling graph](#the-scheduling-graph)).
 
-Read profiling.md for the measurement protocol and the
-root-cause checklist. Read [post-training.md](post-training.md)
-for the two Modal legs and the two gates of [post-training.md](post-training.md#the-scale-up-of-that-chain).
+[The measurement protocol](#the-measurement-protocol) and [the root-cause
+checklist](#root-cause-checklist) hold the method. Read
+[post-training.md](post-training.md#one-chain-on-three-hosts) for the two Modal
+legs, and [the two gates of the leg](post-training.md#the-two-gates-of-the-leg)
+for their gates.
 
 One command runs one loop for one target. A target is a stage and a device:
 the stage is `base`, `sft`, `rl`, or `eval`, and the device is `h100` or `t4`.
@@ -766,7 +850,7 @@ whole activation. They own a ceiling of 0.2726 on that trace. A device path
 needs a new seam entry or a new `PointwiseOp` code. Such a change edits
 `include/nanochat/kernels.h`, a frozen header, so the architect must approve it
 before a loop takes it. [kernels.md](kernels.md) [the two kernel
-designs](kernels.md#two-kernel-designs-and-what-landed) carries the related
+designs](kernels.md#two-kernel-designs) carries the related
 design, which removes the two per-layer scalar readbacks without touching the
 Smear path.
 
@@ -798,29 +882,31 @@ prerequisite.
 
 ## CPU backend performance
 
-### The measured baseline
-
-This document records a baseline for base training on the CPU. The baseline
-compares the PyTorch nanochat reference with the `nanochat.cpp` CPU backend.
-Use this baseline to measure a future change to the CPU backend.
-
 The CPU backend in `backends/cpu/kernels.cc` started as a correctness
 reference. A blocked and threaded GEMM followed, and the optimizer and the
-elementwise families became vectorized. The scalar baseline and the promoted
-baseline are both below.
+elementwise families became vectorized.
 
-#### Host and configuration
+What that bought is the `cpu_train` entry of [baselines.json](baselines.json).
+The entry states the host, the shape, the horizon, the revision of each
+baseline, every run, and the ratios between them, so the numbers are not
+restated here. This section states how to measure the pair again, which is the
+part an entry cannot carry. The run that made the entry is the dated CPU
+baseline of [the log](#logs).
 
-- Host: 12 vCPU under WSL2, 7.8 GiB RAM. The GPU is not used.
-- Sandbox profile: `train` (800% CPU, 8 cores, 6 GiB).
-- Model: depth 4, dimension 256, 2 heads, 2 key/value heads, head dimension 128.
-- Context length: 512. Window pattern: `L` (full attention).
-- Device batch: 2. Total batch: 1024. Gradient accumulation: 1.
-- Steps: 10. Warmup: 1. Evaluation, sampling, and saving disabled.
-- Parameter count: 36,700,242. Estimated operations per token: 7.195896e7.
-- Training tokens per run: 10,240.
+### The pair
 
-#### Procedure
+The pair is the PyTorch nanochat reference and the `nanochat.cpp` CPU backend,
+at one shape and one horizon, on a host with no device. The entry's `config`
+block states the shape and the horizon, and its `promoted_measurement` block
+states the protocol: one warmup run, then the best mean rate over the steady
+steps of three measured runs. A rerun starts from the entry and not from a copy
+of it.
+
+The rate is a mean over the steady steps. The first step carries the first-run
+cost, so it stays out of the mean. Add a row to the entry, with its revision,
+when a change moves the rate.
+
+### The procedure
 
 1. Start from the PyTorch reference directory.
 
@@ -864,66 +950,16 @@ baseline are both below.
      --checkpoint <checkpoint-dir>/model.ckpt --log <checkpoint-dir>/train.log
    ```
 
-#### Results
+### The correctness gate
 
-The table gives the mean rate for steps 1 to 9. Step 0 contains the first-run
-cost and is not part of the mean. The promoted row gives the best mean rate
-over steps 2 to 10 of three measured runs. See "Promoted baseline" below.
-
-| Configuration | Revision | Threads | tokens/s | GFLOP/s | seconds per 10k tokens |
-|---|---|---:|---:|---:|---:|
-| PyTorch CPU, 8 threads | reference | 8 | 1,299 | 93.5 | 7.7 |
-| PyTorch CPU, 1 thread | reference | 1 | 454 | 32.7 | 22.0 |
-| `nanochat.cpp` CPU, scalar | `759083e` | 1 | 7.2 | 0.51 | 1,398 |
-| `nanochat.cpp` CPU, promoted | `124ceb0` | 8 | 591.1 | 42.5 | 16.9 |
-
-The ratios are:
-
-- PyTorch at 8 threads against the scalar `nanochat.cpp`: about 182 times.
-- PyTorch at 1 thread against the scalar `nanochat.cpp`: about 63 times.
-- PyTorch at 8 threads against the promoted `nanochat.cpp`: about 2.2 times.
-- The promoted `nanochat.cpp` against the scalar `nanochat.cpp`: about 82
-  times.
-
-#### The promoted baseline
-
-The promoted baseline is the rate after the blocked and threaded GEMM,
-the vectorized optimizer, and the vectorized elementwise families landed. The
-measurement follows [the measurement
-protocol](#the-measurement-protocol). The device was idle. The GPU had no compute process. The `nanochat.slice` sandbox had no
-task.
-
-One warmup run precedes three measured runs. Each run is the bridge command in
-step 4 above under the `train` profile. The profile gives 8 CPU threads. The
-rate is the mean over steps 2 to 10. Step 1 is not part of the mean, because
-it contains the first-run cost.
-
-| Run | tokens/s | seconds per step |
-|---|---:|---:|
-| warmup | 588.3 | 1.741 |
-| run 1 | 582.3 | 1.759 |
-| run 2 | 591.1 | 1.732 |
-| run 3 | 585.4 | 1.749 |
-
-The best-of-N rate is 591.1 tokens/s at 8 threads. The step time is 1.732
-seconds. The gate is at most 5 seconds per step. The gate result is pass.
-
-The end-to-end speedup against the 7.2 tokens/s baseline is 82.1 times.
-
-The revision is `124ceb0`. The raw log is
-`/tmp/cpu-gap-p4b-run2.log`. The machine-readable value is
-`/tmp/cpu-gap-p4b-e2e.json`.
-
-The three correctness tests pass:
+The three correctness tests pass before a rate is recorded:
 
 ```bash
 tools/nanochat test --nocache_test_results \
   //backends/cpu:kernels_test //tests:oracle_test //tests:train_parity_test
 ```
 
-The log is `/tmp/cpu-gap-p4-section8.log`.
-
-#### Findings
+### The findings
 
 The findings below describe the scalar baseline at revision `759083e`.
 
@@ -940,30 +976,6 @@ The findings below describe the scalar baseline at revision `759083e`.
 5. Set `MKL_NUM_THREADS` together with `OMP_NUM_THREADS`. Without that setting,
    the first run reached only 1,049 tokens/s, because the math library started
    more threads than the 8-core cgroup allows.
-
-#### Revisions
-
-Record the revision of this repository and the revision of the reference
-repository with every new measurement. The scalar baseline comes from
-`nanochat.cpp` revision `759083e` on branch `cpu`. The promoted baseline comes
-from `nanochat.cpp` revision `124ceb0`. The reference is the PyTorch nanochat
-checkout.
-
-#### Raw data
-
-The summary data is the `cpu_train` entry of [baselines.json](baselines.json).
-The raw logs are
-in `/tmp/`:
-
-| File | Content |
-|---|---|
-| `cpp_10step.log` | The scalar `nanochat.cpp` CPU run. |
-| `torch_t1*.log` | The PyTorch runs with one thread. |
-| `torch_t8*.log` | The PyTorch runs with eight threads. |
-| `torch_10step.log` | The first PyTorch run, with `MKL_NUM_THREADS` unset. |
-| `cpu-gap-p4-run*.log` | The promoted `nanochat.cpp` runs. |
-| `cpu-gap-p4b-run*.log` | The promoted-baseline re-measurement runs. |
-| `cpu-gap-p4-section8.log` | The three correctness tests of the promoted baseline. |
 
 ## Logs
 
@@ -1005,3 +1017,27 @@ measured 64.76 ms and 1.5704 percent, which is 6.4 percent of the step. Two
 runs of the unchanged tree differ by 9.1e-4 relative on the loss over 200
 steps, which is the noise floor the gate now compares against. The profiler
 itself cost 28 percent of the older 322 ms step, and 1.7 times this one.
+
+### 2026-10-04 — the CPU baseline of base training, against the PyTorch reference
+
+The pair of [CPU backend performance](#cpu-backend-performance) ran on the
+workstation with no device, under the `train` sandbox profile: 800% CPU on 8
+cores, 6 GiB of memory. The commands are that section's procedure, and the
+numbers are the `cpu_train` entry of [baselines.json](baselines.json).
+
+The host and the configuration of both runs:
+
+- Host: 12 vCPU under WSL2, 7.8 GiB RAM. The GPU was not used.
+- Sandbox profile: `train` (800% CPU, 8 cores, 6 GiB).
+- Model: depth 4, dimension 256, 2 heads, 2 key/value heads, head dimension 128.
+- Context length: 512. Window pattern: `L` (full attention).
+- Device batch: 2. Total batch: 1024. Gradient accumulation: 1.
+- Steps: 10. Warmup: 1. Evaluation, sampling, and saving disabled.
+- Parameter count: 36,700,242. Estimated operations per token: 7.195896e7.
+- Training tokens per run: 10,240.
+
+The promoted backend reached the rate and the step time the entry's
+`promoted_measurement` block states, against a step-time gate of 5 seconds, and
+the three correctness tests of [the correctness
+gate](#the-correctness-gate) passed. The first PyTorch run reached 1,049 tokens
+a second, which is what named the thread oversubscription of `MKL_NUM_THREADS`.

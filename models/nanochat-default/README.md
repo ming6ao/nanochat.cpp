@@ -25,9 +25,9 @@ references are to `include/nanochat/config.h` unless another file is named.
 
 | `spec.json` field | Value | Reproduces | Authority |
 |---|---|---|---|
-| `spec_version` | `1` | The only spec format ever written | `include/nanochat/model_spec.h:156`; `docs/versions.md` §2 |
+| `spec_version` | `1` | The only spec format ever written | `include/nanochat/model_spec.h:156`; `docs/contract.md`, the current versions |
 | `name` | `nanochat-default` | The package identity | `include/nanochat/model_spec.h:161-170` |
-| `requires` | `rope`, `sliding_window`, `value_gate`, `primitive_tier_complete` | The mechanisms the block list and policies need: rotary positions, the `S` mask, the value gate, and the complete primitive seam | `docs/capability_bits.md` §3 |
+| `requires` | `rope`, `sliding_window`, `value_gate`, `primitive_tier_complete` | The mechanisms the block list and policies need: rotary positions, the `S` mask, the value gate, and the complete primitive seam | `docs/contract.md`, the bits table |
 | `dimensions.num_heads` | `6` | `Config::num_heads` | `config.h:14` |
 | `dimensions.num_kv_heads` | `6` | `Config::num_kv_heads` | `config.h:15` |
 | `dimensions.hidden_dim` | `768` | `Config::hidden_dim` | `config.h:16` |
@@ -54,8 +54,9 @@ mechanism mask the bring-up reports carries the same claim as the policy.
 
 The phase-1 contract policy that governs this list is:
 
-- a `requires` string is spelled exactly as `docs/capability_bits.md` spells
-  it; that file is the vocabulary authority, verbatim;
+- a `requires` string is spelled exactly as the bits table of
+  `docs/contract.md` spells it; that table is the vocabulary authority,
+  verbatim;
 - a model requires only semantic bits — `gqa`, `rope`, `sliding_window`,
   `value_gate`, a precision bit (`fp32` or `bf16`), `fp8_storage` only when the
   model's numeric contract needs it, and `primitive_tier_complete` for the tier
@@ -79,7 +80,8 @@ work, so no package build was attempted for this data-only node.
 the field "group-query attention" (`config.h:15`), but this default has one
 key/value head per query head, so the general GQA mapping degenerates to MHA.
 The `gqa` capability bit is defined for *fewer* key/value heads than query heads
-(`docs/capability_bits.md` §3, bit 1), so `spec.json` does not require it.
+(`docs/contract.md`, the bits table, bit 1), so `spec.json` does not require
+it.
 
 The MLP width and `head_dim` stay derived, so neither appears in the spec:
 `Config::mlp_dim()` is `4 * hidden_dim` (`config.h:34`) and
@@ -133,8 +135,9 @@ The default is untied. `src/model.cc:187-198` allocates `lm_head.weight` and
 `transformer.wte.weight` as two parameters, and `HeadKind` currently declares
 only `kUntiedLinear` (`include/nanochat/model_spec.h:87-90`), so
 `head.kind = untied_linear` records today's behaviour. A tied head would be a
-new `HeadKind` name under the meaning-change rule (`docs/versions.md` §3.3), not
-a flag on this one.
+new `HeadKind` name under the meaning-change rule
+(`docs/contract.md`, a meaning change needs a new name), not a flag on this
+one.
 
 ### Loss row weighting and masking
 
@@ -249,7 +252,7 @@ committed as an empty placeholder. Every kind in this block list has a shared
 implementation in the composition tier (`src/ops.cc`): `rms_norm`, attention,
 `rope`, the relu-squared MLP, and the ResFormer residual blend. A model package
 creates `block_kinds/` only for a kind with no shared implementation
-(`docs/block_kinds.md`).
+(`docs/contract.md`, the kinds table).
 
 The rule is: per model by default, shared only as a contract change. Sharing a
 kind across models means one owner's edit reaches another model, and
@@ -262,10 +265,10 @@ only as a recorded contract change.
 This package edits only its own directory. Two vocabulary gaps belong to the
 contract-header and spec-vocabulary owners:
 
-1. **The block-kind spellings disagree.** `docs/block_kinds.md` §1-2 names the
-   attention kind `gqa_self_attention` with an `attention_variant` of `full` /
-   `sliding`, and names the residual kinds `plain_residual` /
-   `value_gated_residual`. `include/nanochat/model_spec.h` instead declares
+1. **The block-kind spellings disagree.** `docs/contract.md`, the block entry
+   and the kinds table, names the attention kind `gqa_self_attention` with an
+   `attention_variant` of `full` / `sliding`, and names the residual kinds
+   `plain_residual` / `value_gated_residual`. `include/nanochat/model_spec.h` instead declares
    `AttentionKind { kCausal, kSlidingWindow }`,
    `AttentionVariant { kMha, kGqa }`, and
    `ResidualKind { kPlain, kBlend }`. The header's split is what reproduces

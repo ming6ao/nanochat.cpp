@@ -220,17 +220,18 @@ The rates are dense and non-sparse. State that in a declaration, because a
 vendor sheet often quotes the sparse rate.
 
 `launch_us` is the one field the tree has not measured directly. The declared
-5.0 µs is a nominal constant, and the launch row of a report is the launch count
-times that constant. It is closest to right at a shape with many launches. The
-traced step of the local artifact
+constant is a nominal cost, so the launch row of a report is the launch count
+times that constant. It is closest to right at a shape with many launches.
+`backends/<name>/caps.json` states the constant, and `tools/nanochat devices
+--json` prints the declared set. The traced step of the local artifact
 `profiles/h100-base-after-gradnorm/REPORT.md` holds 7,882 launches, so the
-constant predicts 39.4 ms. The step's wall time is 76.9 ms against 38.7 ms of
-device busy time, so the two agree to 0.7 ms there.
+constant prices 23.6 ms of that step.
 
 What the constant hides is the split. Of those launches, 23.3 ms is the host's
 own work after a launch, 6.1 ms follows a kernel-function lookup, and 8.1 ms
-is `cudaMalloc`. Only a trace separates the three, and only the last two are
-cheap to remove.
+is `cudaMalloc`. The constant therefore prices the post-launch host work to
+0.3 ms and leaves the other two to a trace. Only the last two are cheap to
+remove.
 
 The ridge point is a rate divided by the bandwidth. It decides which limit
 binds, and [the estimator](#the-estimator) uses it.
@@ -414,8 +415,8 @@ Two results follow.
    `memory`.
 2. **A step time is recorded, and the chain does not claim a throughput.** The
    step is an order of magnitude below the host program, so the record is a step
-   time and a roofline ratio, not a rate (the two gates of post-training.md
-   [The scale-up of that chain](post-training.md#the-scale-up-of-that-chain),
+   time and a roofline ratio, not a rate
+   ([the two gates of the leg](post-training.md#the-two-gates-of-the-leg),
    [orchestration and the sandbox](post-training.md#orchestration-and-the-sandbox)).
 
 The optimizer row of the `standard` report reads `limit: memory`: 386 MB of
@@ -712,7 +713,7 @@ The record for the depth-24 shape:
 
 | Date | Revision | Device | Build | Precision | Configuration | Bound | Measured | Fraction | Validated on | Gap cause |
 |---|---|---|---|---|---|---|---|---|---|---|
-| — | reference `a825e63` | 8 x H100 | fp8 | fp8 | d24, batch 16, grad-accum 4, 5.84e9 tokens | 57 min | 99 min | 0.57 | reference PyTorch run | The reference run, not this tree ([the H100 node run book](hosts.md#the-h100-node-run-book)) |
+| — | reference `a825e63` | 8 x H100 | fp8 | fp8 | d24, batch 16, grad-accum 4, 5.84e9 tokens | 57 min | 99 min | 0.57 | reference PyTorch run | The reference run, not this tree ([the H100 run book](h100-run-book.md)) |
 | — | this tree | 8 x H100 | fp8 | fp8 | d24, batch 16, grad-accum 4, 5.84e9 tokens | 56 min | pending | — | pending | The bound includes the row kernels and the two optimizer rows, from `tools/nanochat roofline --muon-ns-steps 5` |
 
 The record at the reference throughput shape of [the reference throughput
@@ -867,11 +868,11 @@ in `//tests:device_profile_test`. Check 6 needs the A0 measurement.
 
 ## See also
 
-- profiling.md — the measurement protocol and the anchors.
-- emulation-engine.md — the emulation tier.
-- kernels.md — the kernel inventory.
-- precision.md — the fp8 rule and the layer set.
-- attention.md — the option decision the
+- [profiling.md](profiling.md) — the measurement protocol and the anchors.
+- [emulation-engine.md](emulation-engine.md) — the emulation tier.
+- [kernels.md](kernels.md) — the kernel inventory.
+- [precision.md](precision.md) — the fp8 rule and the layer set.
+- [attention.md](attention.md#the-tensor-core-decision) — the option decision the
   model gates.
 
 ## Logs

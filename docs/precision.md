@@ -63,11 +63,11 @@ PyTorch reference makes the same choice and uses fp32 on pre-Ampere hardware
 
 ## Device capabilities
 
-The table is from `src/device_profile.cc`. The rates are dense.
-
-| Device | Major.Minor | Tensor cores | fp32 | bf16 | fp8 |
-|---|---|---|---|---|---|
-| h100 | 9.0 | yes | 66.9 TFLOP/s | 989 TFLOP/s | 1979 TFLOP/s |
+The rates are per device and dense, and each one is declared in
+`backends/<name>/caps.json`: the fp32 CUDA-core rate, the bf16 tensor-core rate
+or 0 when the GPU has no bf16, and the fp8 tensor-core rate or 0. [the device
+limit table](roofline.md#the-device-limit-table) states the fields of a
+declaration and how `src/device_profile.cc` derives one row from it.
 
 The device table carries no fp16 field, and the estimator has no fp16 mode.
 
@@ -545,7 +545,7 @@ The first six checks need no GPU.
 
 - [build.md](build.md) — backends and the build configuration.
 - [kernels.md](kernels.md) — the backend seam and the GEMM entry points.
-- roofline.md — the precision assignment in the
-  analytic model.
+- [roofline.md](roofline.md#the-precision-assignment) — the precision assignment in
+  the analytic model.
 - [hosts.md](hosts.md) — the host and the Kaggle
   procedure.

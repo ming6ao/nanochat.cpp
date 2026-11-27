@@ -12,6 +12,8 @@ The module imports only the Python standard library.
 from __future__ import annotations
 
 import dataclasses
+import json
+from pathlib import Path
 
 __all__ = ["Command", "COMMANDS", "command", "names", "usage"]
 
@@ -139,10 +141,27 @@ COMMANDS = (
 
 #: The usage header and the trailing profile lines.
 _HEADER = "tools/nanochat <command> [args...]"
-_FOOTER = (
-    "Profiles: t0-cpu t1-gpu t2-parity t3-bench build train eval",
-    "Profile budgets: tools/sandbox/profiles.json",
-)
+
+#: The profile file the launcher reads, resolved from this module so that a run
+#: from any working directory names the same file. It sits outside the import
+#: package, so a run whose tree does not carry it states no profile list rather
+#: than failing to print the help text.
+_PROFILES = (Path(__file__).resolve().parents[2] / "tools" / "sandbox" /
+             "profiles.json")
+_BUDGETS = "Profile budgets: tools/sandbox/profiles.json"
+
+
+def _profile_line() -> tuple[str, ...]:
+    """The footer line that lists every declared profile, in file order."""
+    try:
+        declared = json.loads(_PROFILES.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ()
+    names = tuple(declared.get("profiles", {}))
+    return ("Profiles: " + " ".join(names),) if names else ()
+
+
+_FOOTER = (*_profile_line(), _BUDGETS)
 
 _BY_NAME = {entry.name: entry for entry in COMMANDS}
 

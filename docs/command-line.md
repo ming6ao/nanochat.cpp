@@ -94,6 +94,74 @@ subcommand adds one row and one handler. The generator is
 | `eval_bench` | the forward-only evaluation benchmark |
 <!-- END GENERATED: subcommands -->
 
+## The entry point
+
+`tools/nanochat` is the only legal way to run the tree. Every executable calls
+the sandbox guard at startup and stops with the corrective command when it was
+started any other way, so a test, a benchmark, and a stage command all begin
+here.
+
+The entry point has four jobs for the command it is given: it chooses a sandbox
+profile, it applies that profile's budget, it submits the job to the GPU queue
+when the command needs the device, and it runs the binary under the budget. The
+profiles are in [sandbox.md](sandbox.md#profiles), and the queue is in
+[gpu-scheduling.md](gpu-scheduling.md#the-local-queue).
+
+The table is generated from the command table that
+`python/nanochat_cpp/_entry.py` states, so a new subcommand is one row there,
+and its summary is the help line the entry point prints. A row marked as an
+alias forwards to another command and reads the same. The generator is
+`tools/doc_facts.py --write`.
+
+<!-- BEGIN GENERATED: entry-point-subcommands -->
+| Command | Summary |
+|---|---|
+| `build` | bazel build (default //...; serialized) |
+| `test` | run tests; every test is sandboxed per action, and every GPU action is submitted to the queue `--profile NAME` runs the suites as one `--no-compile` skips the device compile that a profiled run performs first declared device (backends/*/caps.json): it compiles the device backend for that GPU, then selects the reference engine and passes the profile. Suites: api correctness fp8-fast gemm kernel profile all (default all, as //tests:sim_all). |
+| `check` | build, then CPU tests (and GPU tests with --gpu) |
+| `lint` | style gate: clang-format + the text checks |
+| `shutdown` | stop this workspace's Bazel server now |
+| `prune` | reap orphaned Bazel output bases (dry run by default) |
+| `gpuq` | the GPU job queue: submit, list, status, wait, logs, cancel, start, stop, prune |
+| `session` | the agent session scope: start, status, stop; options: --id NAME --net host\|deny --agent NAME --architect; a build in a session worktree runs inside the boundary |
+| `run` | run a command under a sandbox profile; a GPU profile is submitted to the queue |
+| `dist` | one process per rank; one queue job for the group; sets the NANOCHAT_* rank variables and expands a `{rank}` token in the command |
+| `client` | one client process; one queue job for the full device set; the client sees all local devices as one mesh |
+| `train` | alias for: run train -- <cmd...> (an alias) |
+| `rl` | alias for: run train -- <cmd...> (an alias) |
+| `eval` | alias for: run eval  -- <cmd...> (an alias) |
+| `bench` | build and run a named benchmark in the queue; `all` runs every one the GPU takes; `-- <cmd...>` runs a binary the caller names. --out DIR keeps one document per binary, --merge PATH joins them |
+| `profile` | build + run the attention benchmark in the queue |
+| `roofline` | build + run the performance model (roofline bound) CPU only, no GPU queue |
+| `attain` | join a bound with a measurement |
+| `devices` | list the declared device names (backends/*/caps.json) |
+| `pgo` | the profile-guided optimization loop: measure, trace, analyze, compare, status |
+| `doctor` | print environment, device, sandbox, and queue state |
+| `verify` | alias for: run t2-parity -- <cmd...> (an alias) |
+| `gpu` | submit one job to the GPU queue |
+| `help` | this message |
+<!-- END GENERATED: entry-point-subcommands -->
+
+## Exit codes
+
+A test target, a shell pipeline, and the GPU queue each read the code, so every
+code the binary produces has one meaning.
+
+- `0` states success. A help request is a success too, so `help`, `-h`, and
+  `--help` print a usage block and exit `0`, as does a handler that finishes
+  its work.
+- `2` states that the run did not begin: a usage or argument error, a missing
+  or unknown subcommand, or a start outside the entry point. A usage error is
+  an unknown flag, a flag with no value, a value after a switch, a value the
+  parser cannot read, or a required flag that the command did not receive. The
+  sandbox guard stops a binary that the entry point did not launch, and the
+  hardware-correctness gate of a training run stops a device it cannot use.
+  Each of those exits with `2`.
+- Any other non-zero code is the handler's own. The subcommand dispatch returns
+  the handler's value unchanged, and a handler has the shape of a `main`, so a
+  failure after the parse exits with the code that handler chose: `1` for a
+  fixture it cannot read, for instance. Nothing rewrites a handler's code.
+
 ## See also
 
 - [sandbox.md](sandbox.md#profiles) — the profiles and the budget of each.

@@ -2,8 +2,7 @@
 
 This page is the map of the tree: the product shape, the level stack, the
 components, the three seams, the data flow, and the control flow.
-[Where each subject lives](#where-each-subject-lives) names the document that
-owns each subject.
+[README.md](README.md) is the index of the subject each document owns.
 
 ## What the tree is
 
@@ -46,15 +45,15 @@ The build edges that hold this shape are
 
 | Component | Responsibility | Authority |
 |---|---|---|
-| Contract headers | The names both axes declare against: dtypes, precision tags, capability bits, the seam, the graphs | [versions.md](versions.md#the-four-contracts) |
+| Contract headers | The names both axes declare against: dtypes, precision tags, capability bits, the seam, the graphs | [The contract versions](contract.md#the-four-contracts) |
 | Backend seam | One declaration per kernel, in families, with no vendor type | [kernels.md](kernels.md#the-seam-and-its-four-tiers) |
 | CPU backend | The reference loops that compute every value | [emulation-engine.md](emulation-engine.md#the-three-backends) |
 | CUDA backend | The device bodies, the hand GEMM, cuBLAS, the collectives | [kernels.md](kernels.md#the-gemm-the-warpgroup-body-and-cublas) |
-| Capability data | One declaration per device, and the bits a model requires | [capability_bits.md](capability_bits.md#the-four-places-a-bit-name-appears) |
+| Capability data | One declaration per device, and the bits a model requires | [The capability bits](contract.md#the-four-places-a-bit-name-appears) |
 | Planner | A pure answer: which implementation runs each composition, on this device | [model.md](model.md#the-device-and-graph-plan) |
 | Engine | The five graphs, the workspace, and the batched sampler | [model.md](model.md#fixed-graphs) |
 | Optimizer | AdamW, Muon, the parameter groups, and the schedule | [model.md](model.md#optimizer) |
-| Harness | The one binary, the loop, the checkpointer, the logger, the meter | [cli.md](cli.md#the-subcommands) |
+| Harness | The one binary, the loop, the checkpointer, the logger, the meter | [command-line.md](command-line.md#the-subcommands) |
 | Data path | The parquet reader, the tokenizer, and row packing | [data.md](data.md#architecture-and-file-layout) |
 | C ABI | A flat mirror of the engine for another language | [python.md](python.md#the-c-surface) |
 | Python surface | Compute, planning, chat evaluation, and orchestration | [python.md](python.md#package-layout) |
@@ -94,7 +93,7 @@ profile and applies a budget, and the handler sees only its arguments.
 
 Every handler calls the resource guard first, so a binary that starts outside
 the entry point exits with the corrective command
-([cli.md](cli.md#the-sandbox)). A run that needs the device joins the queue, and
+([command-line.md](command-line.md#the-sandbox)). A run that needs the device joins the queue, and
 one worker owns the device
 ([gpu-scheduling.md](gpu-scheduling.md#the-local-queue)).
 
@@ -140,7 +139,7 @@ tools/nanochat <command> -- <flags>
 
 A command lives in one handler with the shape of a `main`, and an old program
 name calls the same handler. The grammar and the exit codes are in
-[cli.md](cli.md#the-grammar).
+[command-line.md](command-line.md#the-grammar).
 
 ### A training step
 
@@ -186,27 +185,6 @@ evaluation, and reinforcement-learning rollouts
 - **No impure plan.** The planner allocates nothing and changes no state
   ([model.md](model.md#purity)).
 - **No entry without the guard.** Every handler calls it first
-  ([cli.md](cli.md#the-sandbox)).
+  ([command-line.md](command-line.md#the-sandbox)).
 - **No detected fact overridden by a declaration**
-  ([capability_bits.md](capability_bits.md#the-four-places-a-bit-name-appears)).
-
-## Where each subject lives
-
-| Subject | Document |
-|---|---|
-| The graphs, the workspace, the sampler, the optimizer | [model.md](model.md) |
-| The kernel seam, its tiers, the hand GEMM | [kernels.md](kernels.md) |
-| The device-and-graph plan | [model.md](model.md#the-device-and-graph-plan) |
-| The capability bits and their obligations | [capability_bits.md](capability_bits.md) |
-| The block kinds and their saved slots | [block_kinds.md](block_kinds.md) |
-| The command binary and its grammar | [cli.md](cli.md) |
-| The data path and the tokenizer | [data.md](data.md) |
-| The checkpoint container | [checkpoint-format.md](checkpoint-format.md) |
-| Data-parallel training and the mesh | [distributed.md](distributed.md) |
-| Supervised fine-tuning and reinforcement learning | [post-training.md](post-training.md) |
-| The Python surface and the C ABI | [python.md](python.md) |
-| The resource budget and the device queue | [sandbox.md](sandbox.md), [gpu-scheduling.md](gpu-scheduling.md) |
-| A device answer without a device | [emulation-engine.md](emulation-engine.md) |
-| The build, the layers, and the third-party set | [build.md](build.md) |
-| The tests, the tiers, and the gates | [testing.md](testing.md) |
-| The measured numbers | [roofline.md](roofline.md) |
+  ([the capability bits](contract.md#the-four-places-a-bit-name-appears)).

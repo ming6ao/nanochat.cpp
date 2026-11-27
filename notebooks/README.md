@@ -14,7 +14,7 @@ builds from source, because the install root carries no `tools/nanochat` and no
 stage binary. Its four cells are setup, environment, run, and collect, and
 `colab_setup.py` holds the two calls they make. `pipeline_job.json` is the
 committed example job. See `docs/post-training.md` [the chain: one job file,
-three stages].
+three stages], and `docs/hosts.md` [the notebooks] for the run order of all six.
 
 ## Run order
 

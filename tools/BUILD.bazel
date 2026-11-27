@@ -69,7 +69,7 @@ filegroup(
 )
 
 # The capability vocabulary generator and checker
-# (docs/capability_bits.md).
+# (docs/contract.md).
 # `--write` owns the generated name, bit, and backend build-feature rows;
 # `--check` compares the rows that carry prose and each declaration's build
 # claims against the seam and fused registrations. A test lists its source inputs
@@ -243,7 +243,7 @@ py_test(
 )
 
 # T0 gate for the capability vocabulary and the seam tiers
-# (docs/capability_bits.md). `--check` compares capability names and values,
+# (docs/contract.md). `--check` compares capability names and values,
 # build claims against the seam and fused registrations, block kinds against
 # src/model_spec.cc, and every seam symbol against the tier table. Mutation
 # cases cover both build-claim directions and tier classification. Hermetic and
@@ -259,8 +259,7 @@ py_test(
         "//backends/cuda:fused_overrides_source",
         "//include/nanochat:kernels.h",
         "//include/nanochat:tensor.h",
-        "//docs:block_kinds.md",
-        "//docs:capability_bits.md",
+        "//docs:contract.md",
         "//src:capability_names.h",
         "//src:device_profile.cc",
         "//src:model_spec.cc",
@@ -304,8 +303,10 @@ py_test(
         "//:CONTRIBUTING.md",
         "//:README.md",
         "//docs:markdown",
+        "//python:nanochat_cpp",
         "//src:commands.cc",
         "//tools/sandbox:profiles.json",
+        "env_vars.py",
     ],
     size = "small",
 )
