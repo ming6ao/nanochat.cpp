@@ -28,7 +28,7 @@ The cache is one root with two folders: ``NANOCHAT_CACHE``
 names a directory, which becomes the disk cache and the repository cache
 together, or a URL, which becomes a remote cache. An image build can reach only
 the URL form, because a Modal Volume attaches to a function and never to an
-image (docs/performance.md section 2.1). An unset variable builds without a
+image (docs/python.md, on-demand build). An unset variable builds without a
 cache, so a host that names none is unchanged.
 
 This module imports only the Python standard library.
@@ -424,7 +424,7 @@ def _cache_flags(options: BuildOptions) -> list[str]:
 
     A URL names a remote cache. It is the only transport an image build can
     reach, because a Modal Volume attaches to a function and never to an image
-    (docs/performance.md section 2.1).
+    (docs/python.md, on-demand build).
 
     A cache is an optimization, so a directory that cannot be written is a
     ``BuildError`` that names the variable. A cache that silently disappears

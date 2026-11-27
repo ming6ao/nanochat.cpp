@@ -860,7 +860,7 @@ equality.
 
 **What this session did not measure, and what decides it.** The 17 GB and the
 step time are the design's arithmetic and not a recorded run. The gate is the
-step protocol of `docs/performance.md`. It takes two untraced runs of 200
+step protocol of `docs/profiling.md`. It takes two untraced runs of 200
 steps on `base` at the H100, one before and one after. Each run reports the
 step time and the Model FLOPs share. A `base` row enters
 [baselines.json](baselines.json) only when the two runs agree on a direction.
@@ -885,7 +885,7 @@ read gradients where it expects logits.
 
 - model.md — the graphs the seam serves, and the optimizer step.
 - [build.md](build.md) — the layers and the dependency invariants.
-- [performance.md](performance.md) — the measurement protocol and the loop.
+- [profiling.md](profiling.md) — the measurement protocol and the loop.
 - [precision.md](precision.md) — the fp8 tier.
 - [emulation-engine.md](emulation-engine.md) — the interposer and the emulation
   engine.

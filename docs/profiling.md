@@ -1,11 +1,14 @@
-# Performance: measurement, the optimization loop, and the CPU backend
+# Profiling: the protocol, the benchmarks, and the optimization loop
 
-This document describes how to measure a performance gap in `nanochat.cpp`,
-how to run the optimization loop that follows a measurement, and what the CPU
-backend measured. The general method is in the `performance-investigation`
-skill. [The profile-guided optimization
-loop](#the-profile-guided-optimization-loop) is the loop. [CPU backend
+This document describes how to profile a step in `nanochat.cpp`: how to time
+it, which benchmark measures it, and what the CPU backend measured. The
+general method is in the `performance-investigation` skill. [The profile-guided
+optimization loop](#the-profile-guided-optimization-loop) is the loop that
+follows a measurement. [CPU backend
 performance](#cpu-backend-performance) is the CPU backend record.
+
+The bound that judges a step, and the distance from a measured step to that
+bound, are [roofline.md](roofline.md).
 
 The host is one WSL2 machine whose GPU is below `sm_75`, so the tree no longer
 supports it and no device number here came from this host any more. A device
@@ -252,8 +255,8 @@ the skill's `summarize_times.py`.
 The four identity keys join a measured row to a predicted one: `family`,
 `phase`, `precision`, and `shape`. The model names the family and the phase,
 and the benchmark names the same family and adds the shape
-([performance-model.md](performance-model.md) [the numbers a benchmark
-reports](performance-model.md#the-numbers-a-benchmark-reports)). Both sides
+([roofline.md](roofline.md) [the numbers a benchmark
+reports](roofline.md#the-numbers-a-benchmark-reports)). Both sides
 state `ms` in milliseconds and both state `work_ratio`, so a predicted row and
 a measured row compare field by field with no conversion step:
 
@@ -265,8 +268,8 @@ tools/nanochat attain --bench bench.json --roofline roof.json
 
 `attain` prints the fraction of the bound each family reached, the binding
 limit, and the gap. Its output is the attainment record of
-performance-model.md [the attainment
-record](performance-model.md#the-attainment-record).
+roofline.md [the attainment
+record](roofline.md#the-attainment-record).
 
 **A family is a join key, so a pair joins only work both sides state.** A
 per-kernel benchmark states the kernel it times. One model row can cover
@@ -278,15 +281,10 @@ aggregate would read the whole step against one pass, a fraction far above
 
 `grad_norm` and `decode` join nothing for the same reason: the model states no
 clip row, and it prices a decode step with `EstimateDecodeFlops` and not with
-a row. A family that matches no model row is reported unjoined.
-
-**An aggregate row is compared against the sum of its members.** `AGGREGATES`
-in `python/nanochat_cpp/attain.py` states the member families of an aggregate
-row, and `attain` sums their rows of the same phase and precision. The sum is
-the aggregate's own unit, so one bound meets one measurement. A group states a
-fraction only when every member is present once and the summed traffic is the
-bound's traffic within one percent. Otherwise it states the member that is
-missing, or how far the traffic falls short, and it states no fraction.
+a row. A family that matches no model row is reported unjoined. An aggregate
+row is read from the sum of its members, and [the attainment
+record](roofline.md#the-attainment-record) states when the sum can carry a
+fraction.
 
 ## The step record
 
@@ -294,9 +292,11 @@ One record shape holds a step, and every stage writes it. `LogRecord` is that
 shape: the step number, the loss, the learning rate, the gradient norm, the
 tokens a second, and the utilization beside it.
 
-`mfu` divides the model arithmetic by the declared peak. The optimizer's rate is
-reported beside it and never added to it, so a fused Muon step cannot inflate
-the number a reader compares against a bound.
+`mfu` divides the model arithmetic by [the weighted
+peak](roofline.md#the-weighted-peak), so a mixed-precision step has one
+denominator. The optimizer's rate is reported beside it and never added to it,
+so a fused Muon step cannot inflate the number a reader compares against a
+bound.
 
 The time fields are one step split by phase: `step_ms` is the training time,
 and it holds the data fetch, the forward, the backward, the sync, and the
@@ -333,7 +333,7 @@ each of them.
 
 The checklist orders the parts by hand. For the loop that measures the split
 from a device trace and lands the two largest items, read
-[performance.md](performance.md). The loop writes
+[profiling.md](profiling.md). The loop writes
 its artifacts under `profiles/`, which git ignores: a trace is a measurement
 of one host on one day, and it is hundreds of megabytes.
 
@@ -415,9 +415,9 @@ GPU was idle for 81 percent of a base step on the H100, so that step was not
 arithmetic bound. The record is `profiles/h100-base-20step/REPORT.md`, a local
 artifact. CUPTI does not initialise on the local GPU under WSL2 and it does
 initialise in the Modal container, so the trace must come from the container
-(performance.md [the scheduling graph](#the-scheduling-graph)).
+(profiling.md [the scheduling graph](#the-scheduling-graph)).
 
-Read performance.md for the measurement protocol and the
+Read profiling.md for the measurement protocol and the
 root-cause checklist. Read [post-training.md](post-training.md)
 for the two Modal legs and the two gates of [post-training.md](post-training.md#the-scale-up-of-that-chain).
 
@@ -717,7 +717,7 @@ the H100, traced:
 | Kernels shorter than 3 us | 94049 of 190317 in the whole trace |
 
 The analyzer reports this signature table for that step, and
-`docs/performance.md` [The profile-guided optimization
+`docs/profiling.md` [The profile-guided optimization
 loop](#the-profile-guided-optimization-loop), [the debugging interface](#the-debugging-interface)
 records the command that writes it again:
 

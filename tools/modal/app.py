@@ -232,7 +232,8 @@ POINTWISE_BENCH_BIN = _bazel_bin(POINTWISE_BENCH_TARGET)
 
 #: The three family benchmarks below the ridge point, and the QkPrep fusion
 #: boundary. Each states its rows through the shared protocol, so one job per
-#: family is one document of one workload (docs/performance.md section 3.3).
+#: family is one document of one workload (docs/profiling.md, machine-readable
+#: output).
 RMS_NORM_BENCH_TARGET = "//backends/cuda/kernels:rms_norm_benchmark"
 RMS_NORM_BENCH_BIN = _bazel_bin(RMS_NORM_BENCH_TARGET)
 GRAD_NORM_BENCH_TARGET = "//backends/cuda/kernels:grad_norm_benchmark"
@@ -657,7 +658,7 @@ IMAGE_IGNORE = (
     "bazel-*",
     # Bytecode of the host interpreter.
     "**/__pycache__",
-    # The profile artifacts of ``docs/performance.md``: local measurements, and
+    # The profile artifacts of ``docs/profiling.md``: local measurements, and
     # one trace is hundreds of megabytes. The loop passes its job file as a
     # JSON string, so the image never reads them.
     "profiles",

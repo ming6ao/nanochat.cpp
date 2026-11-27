@@ -562,7 +562,7 @@ satisfy](#what-a-remote-target-must-satisfy) asks for them:
 2. No remote target states the GPU in the roofline spelling.
 3. `gpuq list` sees local jobs only.
 4. No two targets enforce their budgets alike, so a rate measured on one is not
-   a rate on another. Record the device, as `docs/performance.md` already
+   a rate on another. Record the device, as `docs/profiling.md` already
    requires.
 
 ## See also
@@ -570,4 +570,4 @@ satisfy](#what-a-remote-target-must-satisfy) asks for them:
 - sandbox.md — the budget, the profiles, and the session enclave.
 - hosts.md — the host differences and the
   three-host chain.
-- [performance.md](performance.md) — how a measured row is recorded.
+- [profiling.md](profiling.md) — how a measured row is recorded.

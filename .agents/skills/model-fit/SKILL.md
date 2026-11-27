@@ -100,7 +100,7 @@ The device table mirrors `src/device_profile.cc`. See
 
 The throughput model is an estimate. It uses the rate tables and a fixed
 efficiency. Replace it with a measurement when a device is available. The
-measurement method is in `docs/performance.md`.
+measurement method is in `docs/profiling.md`.
 
 ## Caveats
 

@@ -15,7 +15,7 @@ one H100. Pass that name in `--name`. Without it the folder is
 `<stage>-<device>`.
 
 The design, the work rows, and the reasoning are in
-[`docs/performance.md`](../../../docs/performance.md) Part 1.
+[`docs/profiling.md`](../../../docs/profiling.md), the profile-guided optimization loop.
 Read it before the first iteration of a new target.
 
 ## When to use it
@@ -26,7 +26,7 @@ Read it before the first iteration of a new target.
 - "Is this change faster? Measure it before and after."
 
 Do not use it for a single kernel. Use `tools/nanochat profile` and
-`docs/performance.md` section 4 for one kernel family.
+`docs/profiling.md`, the debugging interface, for one kernel family.
 
 ## Run it
 

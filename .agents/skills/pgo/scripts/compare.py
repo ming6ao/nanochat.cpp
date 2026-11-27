@@ -2,7 +2,8 @@
 """Run the ``compare`` phase of the profile-guided optimization loop.
 
 The loop is ``nanochat_cpp.pgo``; this file only finds the tree and calls it.
-See ``docs/performance.md`` (Part 1) and the skill's ``SKILL.md``.
+See ``docs/profiling.md``, the profile-guided optimization loop, and the
+skill's ``SKILL.md``.
 """
 
 from __future__ import annotations

@@ -1,4 +1,4 @@
-"""Tests for the attainment join (docs/performance-model.md section 10).
+"""Tests for the attainment join (docs/roofline.md, the attainment record).
 
 The join is the one place a bound and a measurement meet, so these tests pin the
 three rules the record rests on:

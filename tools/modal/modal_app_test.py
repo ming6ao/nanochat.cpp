@@ -235,7 +235,7 @@ class AppTest(unittest.TestCase):
         # `tools/nanochat bench <name>` states that the name is the one this app
         # spells, and a baseline records the command it was measured with. An
         # entry the table does not hold is therefore a number no reader can
-        # reproduce (docs/performance.md section 1).
+        # reproduce (docs/profiling.md, measure through the entry point).
         from nanochat_cpp import cli
 
         missing = sorted(set(cli.BENCHMARKS) - set(self.app.GPU_JOBS))

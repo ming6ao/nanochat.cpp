@@ -44,9 +44,14 @@ New here? Start with [../README.md](../README.md) for the quickstart, then
 
 | Document | Contents |
 |---|---|
-| [performance.md](performance.md) | How to measure, the debugging interface, the profile-guided optimization loop, and the CPU backend measurement record |
-| [performance-model.md](performance-model.md) | The analytic throughput model: the operation counters, the device rates, the roofline, and the attainment record |
+| [profiling.md](profiling.md) | The measurement protocol, the benchmark registry and the report schema, the step record, the profile-guided optimization loop, and the CPU backend measurement record |
+| [roofline.md](roofline.md) | The analytic bound: the operation counters, the device rates, the roofline report, and the attainment record |
 | [attention.md](attention.md) | The attention family: the forward paths and the backward, the window saving, the tensor-core decision, the bf16 tile, the flash kernel, and the Hopper path with its measured reason, decisions, geometry, seam change, forward tile, dispatch, and risks |
+
+`profiling.md` answers what a run measured and how to measure it again.
+`roofline.md` answers what the step could reach without a device, and how far a
+measured step is from that bound. A row of a benchmark and a row of the bound
+meet in the attainment record, which `roofline.md` owns.
 
 ## Hosts and tools
 

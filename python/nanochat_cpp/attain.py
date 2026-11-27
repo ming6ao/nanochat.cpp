@@ -6,21 +6,21 @@ reads a `nanochat.roofline.v3` document and a `nanochat.bench.v3` document, join
 their rows on the four identity keys (`family`, `phase`, `precision`, `shape`),
 and prints the fraction of the bound the device reached.
 
-The record it prints is the row of `docs/performance-model.md` section 10. A
+The record it prints is the row of `docs/roofline.md`, the attainment record. A
 hand-kept table drifts from the numbers it claims, so the row is generated from
 the two files instead of transcribed.
 
-Two rules come from the model document and are enforced here:
+Two rules come from the roofline document and are enforced here:
 
 * The fraction is the bound over the measurement. A value above 1.0 is a
   finding, not a success: it means the declared peak rate is too low or the
   measurement does not describe the work the model counted
-  (`docs/performance-model.md` section 9). It is reported unclamped.
+  (`docs/roofline.md`, the reference points). It is reported unclamped.
 * A bound is only a prediction once a device has tested it. Each joined row
   states the device that validated it (`validated_on`), which is the device the
   benchmark ran on. When that differs from the device the bound was computed
   for, the row says so, because a bound for one GPU says nothing about another
-  (`docs/performance-model.md` section 10).
+  (`docs/roofline.md`, the attainment record).
 
 An aggregate row of the counter table is compared against the sum of its member
 families and never against one kernel. `AGGREGATES` states the members, and a
@@ -43,7 +43,7 @@ IDENTITY_KEYS = ("family", "phase", "precision", "shape")
 # pass of the step and one kernel is one pass. This table is the single statement
 # of the members, and `group_records` sums them, so the comparison is made in the
 # aggregate's own unit. The traffic sum is the check on the table: a member left
-# out shows up as a shortfall (docs/performance.md section 3).
+# out shows up as a shortfall (docs/roofline.md, the attainment record).
 AGGREGATES = {
     "norms_and_pointwise": ("rms_norm", "pointwise", "qk_prep",
                             "value_gate"),
@@ -323,7 +323,7 @@ def _format_fraction(value) -> str:
 
 
 def markdown_rows(record: dict) -> str:
-    """The rows of `docs/performance-model.md` section 10, as Markdown."""
+    """The attainment record rows of `docs/roofline.md`, as Markdown."""
     lines = [
         "| Family | Phase | Precision | Shape | Bound (ms) | Measured (ms) "
         "| Fraction | Issue/need | Limit | Validated on | Gap cause |",
@@ -388,8 +388,7 @@ def main(argv: list[str]) -> int:
                   "[--json] [--markdown]")
             print("")
             print("Joins a nanochat.bench.v3 report with a nanochat.roofline.v3")
-            print("report and prints the attainment record (docs/performance.md,")
-            print("docs/performance-model.md section 10).")
+            print("report and prints the attainment record of docs/roofline.md.")
             return 0
         if argument == "--json":
             as_json = True

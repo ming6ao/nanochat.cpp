@@ -1,6 +1,6 @@
 {
   "schema": "nanochat.baselines.v3",
-  "note": "Measured baselines for this repository, one entry per subject. Each entry is the report of the command in its `measurement` field at the revision it names, and each names the device that validated it in `validated_on`. Update an entry only with a real run. docs/performance.md, baselines gives the rule. The attainment record of docs/performance-model.md, the attainment record is a different artifact: `tools/nanochat attain` generates it from a bound and a measurement at one revision.",
+  "note": "Measured baselines for this repository, one entry per subject. Each entry is the report of the command in its `measurement` field at the revision it names, and each names the device that validated it in `validated_on`. Update an entry only with a real run. docs/profiling.md, baselines gives the rule. The attainment record of docs/roofline.md, the attainment record is a different artifact: `tools/nanochat attain` generates it from a bound and a measurement at one revision.",
   "host": "A WSL2 workstation with 12 vCPU and 7.8 GiB, unless the entry says otherwise",
   "baselines": {
     "attention_flash_ldmatrix": {
@@ -722,7 +722,7 @@
         "flops_per_token": 71958960
       },
       "promoted_measurement": {
-        "protocol": "docs/performance.md, the measurement protocol",
+        "protocol": "docs/profiling.md, the measurement protocol",
         "command": "tools/nanochat run train -- bazel-bin/src/nanochat_cli train --train-parquet <train-parquet> --tokenizer <tokenizer.nctoken> --layers 4 --heads 4 --kv-heads 4 --hidden 512 --seq 512 --vocab <vocab> --window-pattern L --batch 2 --grad-accum 1 --num-iterations 10 --warmup-steps 1 --eval-every -1 --save-every -1 --checkpoint <checkpoint-dir>/model.ckpt --log <checkpoint-dir>/train.log",
         "rule": "one warmup run, then the best mean tokens/s over steps 2 to 10 of three measured runs",
         "threads": 8,
@@ -741,7 +741,7 @@
         },
         "step_time_gate_seconds": 5.0,
         "step_time_gate_result": "pass",
-        "correctness_gate": "docs/performance.md, the measurement protocol",
+        "correctness_gate": "docs/profiling.md, the measurement protocol",
         "correctness_gate_result": "pass"
       },
       "runs": [
@@ -1169,7 +1169,7 @@
       ]
     },
     "train_h100_big": {
-      "note": "One base stage of the chain at the reference throughput shape, measured without a profiler on one H100 80GB HBM3 at bf16. The shape is the `big` profile of python/nanochat_cpp/pipeline.py and the default of `tools/nanochat roofline`: 20 layers, 10 query heads, 5 key-value heads, hidden 1280, sequence 1024, vocabulary 32768, window SSL, batch 16, grad-accum 1, one device. That is 16384 tokens per optimizer step. Two runs of 12 steps each: step 1 is the warmup and is reported apart, and the eleven steady steps are the rows. The binding is the roofline bound of docs/performance-model.md, the attainment record with the five Polar Express iterations the shipped optimizer runs (include/nanochat/optim.h, OptimizerConfig::muon_ns_steps), so the fraction is 0.3553. The measured model rate is 234 TFLOP/s against the 989 TFLOP/s declared peak, and the engine's own MFU line reads 23.66 percent, which is the same number. This entry is a step measurement and not a kernel measurement: it names no row of the counter table, because no trace was taken and the split by family is therefore unknown at this shape.",
+      "note": "One base stage of the chain at the reference throughput shape, measured without a profiler on one H100 80GB HBM3 at bf16. The shape is the `big` profile of python/nanochat_cpp/pipeline.py and the default of `tools/nanochat roofline`: 20 layers, 10 query heads, 5 key-value heads, hidden 1280, sequence 1024, vocabulary 32768, window SSL, batch 16, grad-accum 1, one device. That is 16384 tokens per optimizer step. Two runs of 12 steps each: step 1 is the warmup and is reported apart, and the eleven steady steps are the rows. The binding is the roofline bound of docs/roofline.md, the attainment record with the five Polar Express iterations the shipped optimizer runs (include/nanochat/optim.h, OptimizerConfig::muon_ns_steps), so the fraction is 0.3553. The measured model rate is 234 TFLOP/s against the 989 TFLOP/s declared peak, and the engine's own MFU line reads 23.66 percent, which is the same number. This entry is a step measurement and not a kernel measurement: it names no row of the counter table, because no trace was taken and the split by family is therefore unknown at this shape.",
       "date": "2026-11-10",
       "nanochat_cpp_revision": "d6f0365",
       "working_tree": "The base stage and the seam are d6f0365. The run carried the roofline default of this commit's successor, which touches src/performance_model.cc, src/roofline_command.cc, and src/harness_test.cc only; no model, kernel, or optimizer source differed from d6f0365.",
@@ -1223,7 +1223,7 @@
         }
       ],
       "promoted_measurement": {
-        "protocol": "docs/performance.md, baselines, and docs/performance-model.md, the attainment record",
+        "protocol": "docs/profiling.md, baselines, and docs/roofline.md, the attainment record",
         "best_run": "run0",
         "step_ms_median": 180.372,
         "tokens_per_second": 90834,
@@ -1233,9 +1233,9 @@
         "bound_command": "tools/nanochat run t0-cpu -- ./bazel-bin/src/nanochat_cli roofline --precision bf16",
         "bound_mfu": 0.6657,
         "fraction_of_bound": 0.3553,
-        "fraction_note": "The bound assumes every row at its declared peak. The gap is 2.81 times, and the three causes a later measurement must separate are the achieved GEMM rate, the launch and host path, and the orthogonalisation bound of docs/performance-model.md, the attainment record."
+        "fraction_note": "The bound assumes every row at its declared peak. The gap is 2.81 times, and the three causes a later measurement must separate are the achieved GEMM rate, the launch and host path, and the orthogonalisation bound of docs/roofline.md, the attainment record."
       },
-      "origin": "docs/performance-model.md, the attainment record, profiles/h100-big-ref/REPORT.md",
+      "origin": "docs/roofline.md, the attainment record, profiles/h100-big-ref/REPORT.md",
       "validated_on_host": "Modal H100 image, bf16, tools/modal/app.py H100 leg"
     },
     "attention_wgmma_probe": {
@@ -4151,7 +4151,7 @@
       ]
     },
     "gemm_wgmma": {
-      "note": "**The eighth reading, and the first with a class behind it.** The hand warpgroup tile of `docs/kernels.md`, the hand warpgroup mainloop against cuBLAS, at the sweep protocol of docs/performance.md, the measurement protocol: one run of one binary on an H100 80GB HBM3 at bf16, `--rows all --arms cublas,wgmma --rounds 9`, with 100 MiB of buffer written before every timed call and the minimum of nine rounds a cell. The fraction is the cuBLAS time over the tile's, so 1.00 is parity. This session reads 0.807 to 1.024 over the fifteen rows at a mean of 0.894, and two rows are at or past parity: `linear:wgrad:kv` at 1.024 and `linear:dgrad:fc` at 1.019. **Every row here is in the performance class and every row is cold.** The class is `backends/cuda/gemm/gemm_class.h`, and its rule stops a call at the host instead of timing it, so a refused shape cannot be a row of a sweep. `//backends/cuda/gemm:gemm_class_test` states that the tightest shipped row, `linear:wgrad:kv`, keeps 2.7 times the intensity margin and 1.8 times the launch margin. The flush runs before every call unless it is under four times the call's roofline time, and the only three rows of this session that record `once` are the three smallest Muon rows, which are batched and outside the class. Three measurement changes of this revision moved these numbers and each one is a correction: the iteration count now follows each row's own work, so a round holds at least fifty milliseconds and the pipeline fill of the first call spreads over many calls; the flush rule above; and the removed cost is the median of the flush's own loop, not its minimum. Two earlier sessions of the same binary read a mean absolute difference of 1.8 percent on these rows, and `linear:fwd:kv` moved 6.0 percent between the first two, so a row here is read to a few percent and not to a tenth.",
+      "note": "**The eighth reading, and the first with a class behind it.** The hand warpgroup tile of `docs/kernels.md`, the hand warpgroup mainloop against cuBLAS, at the sweep protocol of docs/profiling.md, the measurement protocol: one run of one binary on an H100 80GB HBM3 at bf16, `--rows all --arms cublas,wgmma --rounds 9`, with 100 MiB of buffer written before every timed call and the minimum of nine rounds a cell. The fraction is the cuBLAS time over the tile's, so 1.00 is parity. This session reads 0.807 to 1.024 over the fifteen rows at a mean of 0.894, and two rows are at or past parity: `linear:wgrad:kv` at 1.024 and `linear:dgrad:fc` at 1.019. **Every row here is in the performance class and every row is cold.** The class is `backends/cuda/gemm/gemm_class.h`, and its rule stops a call at the host instead of timing it, so a refused shape cannot be a row of a sweep. `//backends/cuda/gemm:gemm_class_test` states that the tightest shipped row, `linear:wgrad:kv`, keeps 2.7 times the intensity margin and 1.8 times the launch margin. The flush runs before every call unless it is under four times the call's roofline time, and the only three rows of this session that record `once` are the three smallest Muon rows, which are batched and outside the class. Three measurement changes of this revision moved these numbers and each one is a correction: the iteration count now follows each row's own work, so a round holds at least fifty milliseconds and the pipeline fill of the first call spreads over many calls; the flush rule above; and the removed cost is the median of the flush's own loop, not its minimum. Two earlier sessions of the same binary read a mean absolute difference of 1.8 percent on these rows, and `linear:fwd:kv` moved 6.0 percent between the first two, so a row here is read to a few percent and not to a tenth.",
       "device": "NVIDIA H100 80GB HBM3 (sm_90)",
       "validated_on": "NVIDIA H100 80GB HBM3 (sm_90)",
       "precision": "bf16",

@@ -27,7 +27,7 @@ const Command kCommands[] = {
      &RunRlWorker},
     {"rl_step", "rl_step", "one file-driven reinforcement-learning step",
      &RunRlStep},
-    {"roofline", "roofline", "the performance model and the roofline report",
+    {"roofline", "roofline", "the roofline bound and the attainment record",
      &RunRoofline},
     {"eval_bench", "eval_bench", "the forward-only evaluation benchmark",
      &RunEvalBench},

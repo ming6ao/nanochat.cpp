@@ -285,4 +285,4 @@ architect-owned and local to the seam, as
   graph topology is needed.
 - **Optimize**: profile on native Linux, because CUPTI is unavailable under
   WSL2. Priority order: attention forward and backward, Muon, `QkPrep`, and the
-  sparse embedding backward ([performance.md](performance.md)).
+  sparse embedding backward ([profiling.md](profiling.md)).

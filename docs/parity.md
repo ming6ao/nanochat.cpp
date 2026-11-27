@@ -302,7 +302,7 @@ batched cuBLAS GEMMs, with the softmax and its gradient as custom row kernels
 (`backends/cuda/kernels/attention.cu`). Both compute the same causal,
 optionally sliding-window, grouped-query softmax attention with the same mask
 and the same statistics contract; only the summation order differs. See
-[performance.md](performance.md).
+[profiling.md](profiling.md).
 
 ### D4 — Initialization RNG
 

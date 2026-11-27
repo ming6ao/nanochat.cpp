@@ -247,8 +247,8 @@ cc_test(
   record the commit hash.
 - **Profile artifacts are not source.** `profiles/` is ignored by git, and one
   trace is hundreds of megabytes. Keep every record and the last two traces per
-  target. The retention command is in [docs/performance.md](docs/performance.md)
-  [retention](docs/performance.md#retention).
+  target. The retention command is in [docs/profiling.md](docs/profiling.md)
+  [retention](docs/profiling.md#retention).
 - **`CUDA_LAUNCH_BLOCKING=1`** only for debugging, never for timing.
 - **Profile on native Linux.** Under WSL2, CUPTI is unavailable; do not try
   Nsight there.
@@ -324,11 +324,13 @@ This keeps GPU time bounded and predictable.
 - `backends/cuda/kernels/README.md`: the convention for the per-kernel tests
   and benchmarks that sit next to each kernel.
 - `dev/kernels/README.md`: the convention for the unpromoted prototypes.
-- `docs/performance.md`: the performance measurement protocol, the debugging
-  interface (`tools/nanochat doctor` / `profile`), and the benchmark battery.
-  Read it before investigating a slowdown. `tools/nanochat doctor` is the
-  first command to run when a timing looks wrong. Part 1 holds the
-  profile-guided optimization loop.
+- `docs/profiling.md`: the measurement protocol, the debugging interface
+  (`tools/nanochat doctor` / `profile`), and the benchmark battery. Read it
+  before investigating a slowdown. `tools/nanochat doctor` is the first command
+  to run when a timing looks wrong. The profile-guided optimization loop is
+  there too, under its own heading.
+- `docs/roofline.md`: the bound that judges a step, and the attainment record
+  that joins a bound with a measurement.
 - `docs/baselines.json`: the measured baselines. A performance claim cites one
   entry, not a number in prose.
 

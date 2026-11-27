@@ -577,7 +577,8 @@ def _median(values: Sequence[float]) -> float:
     A median and not a mean, because one stall is enough to move a mean of a
     short run: the first step pays the first cuBLAS handle and the first file
     read, and a checkpoint write pays the disk. The median of the steady window
-    names the step a run actually repeats (``docs/performance.md`` section 2).
+    names the step a run actually repeats (``docs/profiling.md``, the
+    measurement protocol).
     """
     numbers = sorted(float(value) for value in values)
     if not numbers:

@@ -90,7 +90,7 @@ subcommand adds one row and one handler. The generator is
 | `sft` | supervised fine-tuning on a packed SFT shard |
 | `rl_worker` | the reinforcement-learning worker the Python bridge drives |
 | `rl_step` | one file-driven reinforcement-learning step |
-| `roofline` | the performance model and the roofline report |
+| `roofline` | the roofline bound and the attainment record |
 | `eval_bench` | the forward-only evaluation benchmark |
 <!-- END GENERATED: subcommands -->
 

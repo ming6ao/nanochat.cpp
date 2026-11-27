@@ -526,7 +526,7 @@ tools/nanochat bench -- ./bazel-bin/src/nanochat_cli train --profile big --muon
 
 The `muon:` rows carry `ns=` in the shape column and `polar:` carries the
 products alone, so the elementwise share is one subtraction
-([the measurement protocol](performance.md#the-measurement-protocol)).
+([the measurement protocol](profiling.md#the-measurement-protocol)).
 
 ### Optimizer state
 

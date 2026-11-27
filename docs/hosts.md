@@ -238,7 +238,7 @@ node run book](#the-h100-node-run-book).
 A run book for one depth-24 pretraining run on eight H100 GPUs. It states the
 memory plan, the batch plan, the data plan, the launch, the acceptance
 criteria, and the record to keep. The designs it depends on are precision.md,
-[attention.md](attention.md), [performance-model.md](performance-model.md),
+[attention.md](attention.md), [roofline.md](roofline.md),
 and [emulation-engine.md](emulation-engine.md).
 
 ### Goal
@@ -416,7 +416,7 @@ The acceptance run has four criteria. Agree them before the run.
 | # | Criterion | Measure |
 |---|---|---|
 | 1 | The loss curve matches the reference shape | The bits-per-byte curve against the reference curve |
-| 2 | The step time reaches the bound | The measured step against the bound in performance-model.md |
+| 2 | The step time reaches the bound | The measured step against the bound in roofline.md |
 | 3 | The capability reaches the target | The CORE score against the GPT-2 threshold of 0.256525 |
 | 4 | The run is reproducible | Two short runs at the same seed give the same loss |
 

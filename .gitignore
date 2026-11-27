@@ -6,7 +6,8 @@
 /.nanochat.env
 # Profile artifacts: traces, measurements, and the reports of a loop run. They
 # are measurements of one host on one day, not source, and a trace is hundreds
-# of megabytes. docs/performance.md Part 1 says how to regenerate them.
+# of megabytes. The retention rule and the command that regenerates them are
+# in docs/profiling.md.
 /profiles/
 
 # Python bytecode caches from the tool and test scripts.

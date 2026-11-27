@@ -795,9 +795,9 @@ cc_test(
 # One benchmark per family, named for the family it measures, so a reader of a
 # file name knows its subject. Every row states its byte rate and its share of
 # the GPU's memory peak, and every row is timed through the shared protocol, so
-# a row here joins a row of `pointwise_benchmark` (`docs/performance.md` section
-# 3.3). A family whose rows are the whole step of one op rather than a row of
-# the model lives in `dev/kernels/`.
+# a row here joins a row of `pointwise_benchmark` (`docs/profiling.md`,
+# machine-readable output). A family whose rows are the whole step of one op
+# rather than a row of the model lives in `dev/kernels/`.
 
 # The row normalisation family: one `RmsNormForward` call per row.
 cuda_binary(
@@ -878,7 +878,7 @@ cuda_binary(
 # The rate report of the attention family: the Hopper tile and the cuBLAS
 # decomposition over the model's own shapes, and the floor ladders of the tile.
 # One binary states both arms, so a tile row and its baseline row are one
-# measurement of one workload (docs/attention.md Part 8, docs/performance.md).
+# measurement of one workload (docs/attention.md Part 8, docs/profiling.md).
 #
 # **It builds at `sm_90a` and nowhere else.** The tile is architecture
 # conditional, and the tile's own target states the architecture, so this one

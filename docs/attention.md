@@ -25,7 +25,7 @@ forward of the flash family left the tree when the Hopper tile was promoted,
 because the tile replaces them on every shape either covered. The flash
 backward still ships. The table above states what the tree runs today.
 
-Read [performance.md](performance.md) for the measurement protocol and
+Read [profiling.md](profiling.md) for the measurement protocol and
 [kernels.md](kernels.md) for the family inventory.
 
 ## The window saving
@@ -546,7 +546,7 @@ The family issues nine products per query and key pair: five in the query
 kernel, which is two in pass 0 and three in pass 1, and four in the key and
 value kernel. The banded loop issues five, and the counter table counts four.
 The backward row therefore gains an issued-work ratio of 2.25 in the report of
-[performance-model.md](performance-model.md) [The work-ratio check](performance-model.md#the-work-ratio-check), and the design states
+[roofline.md](roofline.md) [The work-ratio check](roofline.md#the-work-ratio-check), and the design states
 that number rather than hiding it.
 
 One product per pair is 0.433 TFLOP of this step, so the four products the
@@ -608,7 +608,7 @@ that misses its rate gate is reported and not promoted. The rate a change must
 reach and the rate it read are both rows of
 [baselines.json](baselines.json). The measurement is one base stage of the
 `big` profile through `tools/modal/app.py::measure_stage`, at the protocol of
-[performance.md](performance.md) [Baselines](performance.md#baselines).
+[profiling.md](profiling.md) [Baselines](profiling.md#baselines).
 
 The two revisions after those readings moved the rate and changed no gate. The
 ldmatrix revision put the production forward at 71.9 TFLOP/s and the backward
@@ -692,7 +692,7 @@ full-causal backward is slower than the banded loop it replaces.
   offset expression in one change.
 - **This design does not touch the GEMM, the optimizer, or the launch count.**
   Those are the larger terms of the step, and
-  [performance-model.md](performance-model.md) [The split at the throughput shape](performance-model.md#the-split-at-the-throughput-shape) states the share of
+  [roofline.md](roofline.md) [The split at the throughput shape](roofline.md#the-split-at-the-throughput-shape) states the share of
   each.
 
 ### Alignment with the reference kernel
@@ -1030,8 +1030,8 @@ size, so the tile cannot reach the probe's rate.
 ## See also
 
 - [the Hopper path](#the-hopper-path) — the tile, its geometry, and its risks.
-- [performance.md](performance.md) — the measurement protocol.
-- [performance-model.md](performance-model.md) — the bound that judges a tile.
+- [profiling.md](profiling.md) — the measurement protocol.
+- [roofline.md](roofline.md) — the bound that judges a tile.
 - [precision.md](precision.md) — the fp32, bf16, and fp8 policies.
 - [kernels.md](kernels.md) — the family inventory.
 - [emulation-engine.md](emulation-engine.md) — the emulation engine limits.

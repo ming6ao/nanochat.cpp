@@ -174,7 +174,7 @@ above a group's element count is the whole promotion.
 - **A benchmark states the kernel it times.** `family` is a join key for
   `tools/nanochat attain`. The model prices several kernels in one
   `norms_and_pointwise` row, so those kernels keep their own family names
-  (`docs/performance.md` section 3).
+  (`docs/profiling.md`, the debugging interface).
 - **Name the workloads and the paths, not the rows.** `--shapes` names the
   workload list and `--paths` names the implementation measured on it, so one
   run states one candidate beside its baseline. `rows` is the report's word for a

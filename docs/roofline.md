@@ -1,4 +1,4 @@
-# The performance model
+# The roofline: the counters, the device rates, the bound, and the attainment record
 
 The counter table, the precision assignment, the device limit table, the
 estimator, and the report numbers are in the tree, and
@@ -14,10 +14,10 @@ standalone estimator in `.agents/skills/model-fit/scripts/model_fit.py`. This
 document turns the second one into a project artifact, and binds it to the
 device limit table and to the benchmark report.
 
-The model answers one question without a GPU: what is the fastest possible
+The roofline answers one question without a GPU: what is the fastest possible
 step at this shape, and what limits it?
 
-- [performance.md](performance.md) — the measurement protocol.
+- [profiling.md](profiling.md) — the measurement protocol.
 - [emulation-engine.md](emulation-engine.md) — the emulation tier.
 - [kernels.md](kernels.md) — the kernel inventory the model counts.
 - [precision.md](precision.md) — the fp8 tier and the layer set.
@@ -55,7 +55,7 @@ The emulation tier proves values. It does not prove time.
 | Reference engine | The graph arithmetic | No |
 | API interposer | The call shape | No |
 | Emulation engine | The device-code arithmetic | No |
-| Performance model | The step-time bound | Yes |
+| Roofline | The step-time bound | Yes |
 
 The reference engine runs on the CPU at the CPU rate. The emulation engine
 runs each CUDA thread as a host fiber, at the host rate. Neither rate is the
@@ -520,8 +520,8 @@ join when they agree on every token they both state, so a bound that also
 names the layer count still meets a measured row that does not.
 
 One model row can cover several kernels, so a `norms_and_pointwise`
-measurement joins nothing (performance.md [The debugging
-interface](performance.md#the-debugging-interface)).
+measurement joins nothing (profiling.md [The debugging
+interface](profiling.md#the-debugging-interface)).
 
 `tools/nanochat attain --bench FILE --roofline FILE` performs the join. It is
 the only place the two reports meet, and [the attainment
@@ -624,7 +624,7 @@ compares the two.
 - The model's `work_ratio` is `issued_flops / flops`, and 0 when the row counts
   no arithmetic.
 
-[the attention benchmark](performance.md#the-attention-benchmark) gives the precedent. The earlier attention
+[the attention benchmark](profiling.md#the-attention-benchmark) gives the precedent. The earlier attention
 tile recomputed the query-key product once per owned output dimension, so the
 issued work grew with the square of the head width. A measured ratio near 2.0
 at `d8_s512` shows that fault with no device in the loop, and the predicted
@@ -694,11 +694,19 @@ Two rules come out of the join and are enforced by it:
    the bound and the measurement name different GPUs.
 
 An aggregate row of the counter table is read from the sum of its member
-families, because one kernel is not the aggregate. The record states the
-summed time and its fraction of the bound. When the sum cannot show that it
-covers the bound, the record states the member that is missing or the
-shortfall instead of a fraction (performance.md [The debugging
-interface](performance.md#the-debugging-interface)).
+families, because one kernel is not the aggregate. `AGGREGATES` in
+`python/nanochat_cpp/attain.py` states the member families of an aggregate
+row, and the join sums their rows of the same phase and precision. The sum is
+the aggregate's own unit, so one bound meets one measurement. The record states
+the summed time and its fraction of the bound.
+
+The record states a fraction only when that sum can carry one. Every member
+must be present once, and the summed traffic must be the bound's traffic within
+one percent. Otherwise the record states the member that is missing, or how far
+the traffic falls short, and it states no fraction. A per-kernel row joins
+nothing against an aggregate for the same reason: no single-kernel benchmark
+states the traffic the aggregate counts ([profiling.md](profiling.md) [the
+debugging interface](profiling.md#the-debugging-interface)).
 
 The record for the depth-24 shape:
 
@@ -859,7 +867,7 @@ in `//tests:device_profile_test`. Check 6 needs the A0 measurement.
 
 ## See also
 
-- performance.md — the measurement protocol and the anchors.
+- profiling.md — the measurement protocol and the anchors.
 - emulation-engine.md — the emulation tier.
 - kernels.md — the kernel inventory.
 - precision.md — the fp8 rule and the layer set.

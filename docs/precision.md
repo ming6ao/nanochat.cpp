@@ -484,7 +484,7 @@ in fp32 from the moment the fp32 accumulator writes it, and never quantize it.
 A safe first implementation uses fp8 in the forward only and bf16 in the
 backward, because the backward carries the smaller arithmetic share and the
 bf16 path already exists. Add fp8 to the backward after the forward gates
-pass, and measure both. [performance-model.md](performance-model.md) holds the
+pass, and measure both. [roofline.md](roofline.md) holds the
 bound for each option.
 
 ### The optimizer and the checkpoint
@@ -545,7 +545,7 @@ The first six checks need no GPU.
 
 - [build.md](build.md) — backends and the build configuration.
 - [kernels.md](kernels.md) — the backend seam and the GEMM entry points.
-- performance-model.md — the precision assignment in the
+- roofline.md — the precision assignment in the
   analytic model.
 - [hosts.md](hosts.md) — the host and the Kaggle
   procedure.

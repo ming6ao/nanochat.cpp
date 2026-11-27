@@ -512,7 +512,7 @@ comparison above states the tile's own values. The flash family states its own
 | The per-lane layout of a tile | the engine holds the slots a lane owns, so the values are right and the ownership is not proven | a GPU |
 | A missing fence or a weak wait | no asynchronous step is deferred | a GPU |
 | A spin wait on another thread's flag | the engine runs one fiber at a time, so a spin never yields to the scheduler | review, and a GPU |
-| Registers, occupancy, bank conflicts, rate | the host has no such property | a GPU, and [performance.md](performance.md) |
+| Registers, occupancy, bank conflicts, rate | the host has no such property | a GPU, and [profiling.md](profiling.md) |
 | The call shape of a vendor library | the interposer records and does not compute | a GPU |
 | A read of an uninitialized `__shared__ bool` | the poison byte is not a legal `bool`, so the read is visible and is still undefined by the language; the fill takes a real defect and stops hiding it behind zero | a GPU |
 | A functional PTX interpreter | it is a large external dependency, and it does not target this toolkit | not a goal |
