@@ -7,7 +7,7 @@ on Hopper and Ada, and it computes in bf16.
 Select the tier with a build configuration:
 
 ```bash
-tools/nanochat build                     # fp32 on Turing and the CPU
+tools/nanochat build                     # fp32 on the CPU and the host compiler
 tools/nanochat build --config=bf16       # bf16 compute, fp32 state
 tools/nanochat build --config=hopper     # sm_90, bf16 compute
 tools/nanochat test --config=bf16

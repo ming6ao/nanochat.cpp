@@ -222,7 +222,7 @@ constant of the flagship model. The contract does not know the model (Rule 1).
 |---|---|
 | **Name** | `override_qk_prep` — `Caps::kFeatureOverrideQkPrep` |
 | **Meaning** | A single-kernel implementation of the `QkPrep` composition (norm on `head_dim`, rotate, scale), resolvable as a fused override |
-| **Numeric obligation** | As bit 12: the composition's trace within tolerance at `T1` shapes, and only the saved slots the `rms_norm` and `rope` kinds declare in [block_kinds.md](block_kinds.md), which is the union a composition spanning two kinds declares. `QkPrep` is the reference case for the whole override tier — `docs/kernels.md` § Candidate v2 fusion already requires the fused pair to carry the same golden trace as the composition |
+| **Numeric obligation** | As bit 12: the composition's trace within tolerance at `T1` shapes, and only the saved slots the `rms_norm` and `rope` kinds declare in [block_kinds.md](block_kinds.md), which is the union a composition spanning two kinds declares. `QkPrep` is the reference case for the whole override tier, and [the fallback chain](kernels.md#the-fallback-chain) already requires the fused pair and the composition to satisfy the same fixture |
 | **Owning layer** | The backend registration that writes it |
 | **Declared by** | backend registration; `caps.json` carries the checked claim |
 

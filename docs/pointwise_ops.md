@@ -215,8 +215,8 @@ every row and every number downstream still looks plausible.
 
 ## The accuracy bounds
 Every code carries **one declared absolute bound per element**, asserted over
-a stated operand envelope. This is the absolute-per-code form, taken as the
-working answer to the open question of `docs/model-bringup.md`.
+a stated operand envelope. This is the absolute-per-code form, and every
+declared bound is an absolute value per element.
 
 | Code | Declared bound (absolute, per element) | Operand envelope the bound is asserted over |
 |---|---|---|

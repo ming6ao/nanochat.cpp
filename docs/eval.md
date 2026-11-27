@@ -400,7 +400,8 @@ save activations. Enable grad mode before the forward.
 `train.cc` calls `EvalBpb` for the online validation metric. That call gains
 the same benefit with no change.
 
-`ScoreBatch` (sections 3.2 and 4.3) can use the same forward core later.
+[`ScoreBatch`](#scorebatch) can use [the forward core](#forward-core) of the
+workspace later.
 
 ### Tests and gates
 
@@ -423,8 +424,8 @@ At `batch = 32`, `seq = 1024`, 12 layers, fp32:
 | Grad mode, no tiling | about 7 GB |
 | Grad mode with tiling | about 3 GB |
 
-The last row fits the T4's 16 GB. The base evaluation gate then matches the
-reference batch size.
+The last row fits in the device memory that `backends/cuda/caps.json`
+declares. The base evaluation gate then matches the reference batch size.
 
 ### Reproduction
 

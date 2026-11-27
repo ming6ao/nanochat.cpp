@@ -46,9 +46,16 @@ outside `tools/nanochat`. The profiles, and the numbers in them, are in
 
 ## The old program names
 
-`src/<name>_main.cc` is a thin alias that calls the same handler, so an old
-label, path, or log pattern keeps working. The alias passes its argument list
-through unchanged, which is why every handler has the shape of a `main`.
+An old program name is a row in the subcommand table of `src/commands.cc`. The
+row names the command, the old name, and the one handler both reach, so an old
+label, path, or log pattern keeps working. The handler has the shape of a
+`main`, and it passes its argument list through unchanged.
+
+Two programs sit outside that table. `//src:plan_main` prints the
+device-and-graph plan, and it links the public headers alone, so a plan needs no
+model, no checkpoint, and no tokenizer. `//src/tokenizer:tok_train_main` trains
+a byte pair encoding vocabulary and writes an `NCTOKEN1` artifact, and the
+tokenizer package is a host utility with no kernel dependency.
 
 ## One flag table
 

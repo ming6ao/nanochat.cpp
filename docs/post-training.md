@@ -483,46 +483,6 @@ The loop has six problems.
 5. The loop crosses the application binary interface (ABI) every step.
 6. The divisor lives in Python, not C++. This breaks the single-source rule.
 
-### The target: one call
-
-The plan gives the notebook one facade call. The call follows the proposed
-supervised fine-tuning call in `docs/distributed.md` [Native collectives over
-NVLink and RDMA](distributed.md#native-collectives-over-nvlink-and-rdma),
-[keep the Python surface thin](distributed.md#keep-the-python-surface-thin).
-
-```python
-nc.rl.run(
-    task="gsm8k",
-    prompts=conversations,
-    num_samples=4,
-    steps=1000,
-    config=shape,                       # the model shape, as model flags
-    warm_start="chatsft.nchkpt01",      # the load path
-    checkpoint="chatrl.nchkpt01",       # the save path
-    checkpoint_interval=100,
-)
-```
-
-The user writes prompts and selects a task. The user does not write a loop.
-Python still owns the reward, so Python stays in the control loop. The
-mechanism moves into a persistent C++ worker.
-
-Three arguments carry three separate facts, and the second is why the call is
-safe to make at all:
-
-- `warm_start` is the container the worker loads the weights and the optimizer
-  moments from. It reaches the worker as `--checkpoint`.
-- `checkpoint` is the container the worker saves to, and nothing else. A save
-  path never becomes a load path, so a stage that warm starts from the SFT
-  checkpoint and saves to its own file keeps its parent intact (blocker B3 of
-  `docs/post-training.md`). The legacy rule that derived the load path from
-  `checkpoint` is removed, and `docs/python.md` [the stage facades, the model flags, and the load path](python.md#the-stage-facades-the-model-flags-and-the-load-path) records that as a
-  breaking change.
-- `config` is the model shape. It reaches the worker through
-  `nanochat_cpp.api.model_flags`, the one model flag list on the Python side, so
-  the worker rebuilds the shape of the run it warm starts from and the two
-  stages cannot drift (B1 and B2 of the same plan).
-
 ### The worker
 
 A long-lived process holds the model and the optimizer. It speaks a pipe
@@ -554,7 +514,7 @@ correctness gate. The project trusts the worker only after
   (`python/nanochat_cpp/checkpoint.py`). A warm start and the optimizer state
   use the checkpoint container.
 - **Sizes.** A notebook GPU is small. Keep the rollout batch and `num_samples`
-  small. The plan caps the shapes at tier T1 and tier T2.
+  small.
 
 ### Convenience levels
 
@@ -734,15 +694,14 @@ The owners of D9:
 | `notebooks/colab_pipeline.ipynb`, `notebooks/colab_setup.py` | Notebooks |
 | `docs/**`, `AGENTS.md`, and the root `BUILD.bazel` files | Architect |
 
-A per-directory `BUILD.bazel` belongs to that directory's owner (`AGENTS.md`
-[the three hosts](#the-three-hosts)), so `python/BUILD.bazel` is the Python
+A per-directory `BUILD.bazel` belongs to that directory's owner, as
+[../AGENTS.md](../AGENTS.md) states, so `python/BUILD.bazel` is the Python
 surface's and `src/BUILD.bazel` is the owning workstream's.
 
 ### The pipeline module
 
 The module as it stands after the extension, whose design is
-[post-training.md](post-training.md) [The scale-up of that
-chain](#the-scale-up-of-that-chain), sections 5 and 6:
+[the scale-up of that chain](#the-scale-up-of-that-chain):
 
 ```python
 # python/nanochat_cpp/pipeline.py
@@ -1119,9 +1078,9 @@ bf16 and fp8. This plan takes bf16 for three reasons:
 
 - The build helper supports bf16 today. The H100 leg therefore adds no new build
   precision, and no risk to the build path.
-- The chain is bound by launches at this shape. Section 14 gives a 0.76 ms device
-  bound inside a step of tens of milliseconds, so the precision does not change
-  the measured time.
+- The chain is bound by launches at this shape. The device bound is 0.76 ms
+  inside a step of tens of milliseconds, so the precision does not change the
+  measured time.
 - The bf16 leg on an H100 runs the fp8 operators only when the chain runs the
   hardware correctness gate. The chain's base stage is the mesh trainer, and it
   does not call `RunHardwareCorrectnessGate`, so the first H100 run reported

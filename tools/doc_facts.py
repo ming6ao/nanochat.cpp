@@ -174,10 +174,13 @@ NUMBERED_HEADING = re.compile(
     r"^(?P<hashes>#{2,6})\s+(?:Part\s+)?\d+(?:\.\d+)*\.?\s+\S"
 )
 
-#: A prose reference to a numbered section of a document.
+#: A prose reference to a numbered section of a document. The plural and the
+#: capital are the forms a writer reaches for, so both are caught: ``Section
+#: 12.2``, ``sections 5 and 6``, ``Part 1``, and ``§ 12``.
 SECTION_REFERENCE = re.compile(
     r"(?:\u00a7\s*\d+(?:\.\d+)*)"
-    r"|\b(?:Parts?|section)\s+\d+(?:\.\d+)*",
+    r"|\b(?:parts?|sections?)\s+\d+(?:\.\d+)*",
+    re.I,
 )
 
 #: A link whose fragment carries a number instead of a heading name.

@@ -83,7 +83,8 @@ Use SQLite for the job records and the state machine, and plain files for the
 logs. Five reasons support this choice.
 
 1. `sqlite3` is in the Python standard library. It is not a third-party
-   dependency, so the non-goal in [non-goals and open gaps](#non-goals-and-open-gaps) stays true.
+   dependency, so the non-goal in [non-goals and the limits of the
+   design](#non-goals-and-the-limits-of-the-design) stays true.
 2. The claim is one transaction. Two workers cannot claim the same job.
 3. Recovery after a crash is one query. A torn write cannot corrupt the state.
 4. Status is one query. Many clients can read while the worker writes, because
@@ -428,7 +429,8 @@ column says so.
 
 ### The local queue as a target
 
-The target of sections 2 and 3. It selects the GPU from the host's pool,
+The target of [the job and the target](#the-job-and-the-target) and of [the
+local queue](#the-local-queue). It selects the GPU from the host's pool,
 serializes every job, and records each one. It is the only target that states
 the fields of [the job and the target](#the-job-and-the-target) in one place.
 
@@ -539,7 +541,7 @@ sentence in each function. Condition 4 is a provider call.
     the code cites a document, so a change here reaches no source file. A
     comment cites a symbol, a test target, or a `docs/` name.
 
-## Non-goals and open gaps
+## Non-goals and the limits of the design
 
 Non-goals:
 
@@ -553,15 +555,15 @@ Non-goals:
 - Cost arbitration. A caller decides what to spend, and this document records
   no price.
 
-Open gaps, in the order that [what a remote target must
+The design carries four limits, in the order that [what a remote target must
 satisfy](#what-a-remote-target-must-satisfy) asks for them:
 
 1. No remote target returns a report file, so no remote row joins a baseline.
 2. No remote target states the GPU in the roofline spelling.
 3. `gpuq list` sees local jobs only.
-4. No target enforces the budgets of two targets alike, so a rate measured on
-   one is not a rate on another. Record the device, as
-   `docs/performance.md` already requires.
+4. No two targets enforce their budgets alike, so a rate measured on one is not
+   a rate on another. Record the device, as `docs/performance.md` already
+   requires.
 
 ## See also
 

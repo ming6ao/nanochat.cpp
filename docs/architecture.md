@@ -51,7 +51,7 @@ The build edges that hold this shape are
 | CPU backend | The reference loops that compute every value | [emulation-engine.md](emulation-engine.md#the-three-backends) |
 | CUDA backend | The device bodies, the hand GEMM, cuBLAS, the collectives | [kernels.md](kernels.md#the-gemm-the-warpgroup-body-and-cublas) |
 | Capability data | One declaration per device, and the bits a model requires | [capability_bits.md](capability_bits.md#the-four-places-a-bit-name-appears) |
-| Planner | A pure answer: which implementation runs each composition, on this device | [planner.md](planner.md) |
+| Planner | A pure answer: which implementation runs each composition, on this device | [model.md](model.md#the-device-and-graph-plan) |
 | Engine | The five graphs, the workspace, and the batched sampler | [model.md](model.md#fixed-graphs) |
 | Optimizer | AdamW, Muon, the parameter groups, and the schedule | [model.md](model.md#optimizer) |
 | Harness | The one binary, the loop, the checkpointer, the logger, the meter | [cli.md](cli.md#the-subcommands) |
@@ -117,7 +117,7 @@ The description is data: `spec.json` becomes `ModelSpec`, and
 `ModelSpecToConfig` derives the runtime `Config`. The plan then reads the
 description, the graph kind, the device index, and the device capabilities. It
 allocates nothing and launches nothing, so a caller can print or refuse it
-([planner.md](planner.md)).
+([model.md](model.md#the-device-and-graph-plan)).
 
 A run writes three things. The checkpoint is one versioned container
 ([checkpoint-format.md](checkpoint-format.md#byte-layout)). The log holds the
@@ -184,7 +184,7 @@ evaluation, and reinforcement-learning rollouts
 - **No run-time precision switch.** Precision is a build and link decision
   ([precision.md](precision.md#the-rule)).
 - **No impure plan.** The planner allocates nothing and changes no state
-  ([planner.md](planner.md#purity)).
+  ([model.md](model.md#purity)).
 - **No entry without the guard.** Every handler calls it first
   ([cli.md](cli.md#the-sandbox)).
 - **No detected fact overridden by a declaration**
@@ -196,7 +196,7 @@ evaluation, and reinforcement-learning rollouts
 |---|---|
 | The graphs, the workspace, the sampler, the optimizer | [model.md](model.md) |
 | The kernel seam, its tiers, the hand GEMM | [kernels.md](kernels.md) |
-| The device-and-graph plan | [planner.md](planner.md) |
+| The device-and-graph plan | [model.md](model.md#the-device-and-graph-plan) |
 | The capability bits and their obligations | [capability_bits.md](capability_bits.md) |
 | The block kinds and their saved slots | [block_kinds.md](block_kinds.md) |
 | The command binary and its grammar | [cli.md](cli.md) |

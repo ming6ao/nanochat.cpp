@@ -53,6 +53,83 @@ How the tree works without an engine:
   `backends/cuda/kernels/`, plus the torch oracle in `tests/`
   ([testing.md](testing.md)).
 
+## The device-and-graph plan
+
+A plan answers one question: on this device, which implementation runs each
+composition of this graph, and why not when nothing can. `BuildPlan` answers it,
+and the answer is a value that a caller can print, compare, or refuse.
+
+The name is overloaded in the tree, and the distinction is worth one paragraph.
+*This* plan is the device-and-graph plan. `python/nanochat_cpp/plan.py` is the
+training-hyperparameter planner: it chooses learning rates, batch sizes, and
+schedules, and it never chooses an implementation. The two do not call each
+other, and the names are not synonyms.
+
+### The request
+
+`PlanRequest` holds three things: the model description, the graph kind, and the
+device index. A negative index means the backend's default device. The model
+description is borrowed, so it must outlive the call.
+
+### The graphs the plan chooses inside
+
+Five kinds, closed: train, prefill, decode, eval, and generate. The topology of
+each one lives in the graph files. A plan chooses implementations inside a
+graph, and it never chooses new topology, so a backend cannot reorder a block or
+add an edge.
+
+### The compositions
+
+Ten, closed, and the names travel: `embedding`, `rms_norm`, `qk_prep`,
+`attention`, `mlp`, `classifier`, `value_gate`, `grad_norm`, `adam_w`, and
+`muon`. A composition is not a kernel name. It is the piece of the graph that
+one family implements whole, so a capability declaration and a registration
+spell it exactly as `CompositionName` does.
+
+### The registration
+
+A backend offers a fused family by returning a static array of `FusedOverride`
+entries. An entry names a composition, a family, and one capability bit. It
+names no graph, no block, and no kernel symbol.
+
+A registration whose bit is clear is ignored, not rejected, so a backend lands
+the entry before the family passes its gate. The bit is the switch. Four
+compositions have a legal fusion under the boundary rule: `rms_norm`,
+`qk_prep`, `attention`, and `classifier`.
+
+### The answer
+
+`Plan` holds `ok`, the graph, the device, and the identity of the description it
+was built for. `choices` holds one entry per composition the graph runs, and
+each entry names the implementation, states whether a fused family won, and
+lists every candidate it declined with the reason. `gaps` lists the
+compositions that could not be placed, and it is empty exactly when `ok` is
+true.
+
+### When it refuses
+
+Three refusals, and none of them throws: a null model description, a description
+that fails validation, and a device that does not report the bits the
+description requires. Each returns a plan with `ok` false, every unplaceable
+composition in `gaps`, and the same summary in `why_not`.
+
+### Purity
+
+`BuildPlan` reads the description, the graph kind, the device index, and
+`kernels::GetCaps`. It allocates no device memory, launches no kernel, warms no
+cache, and changes no global state. Two calls with equal inputs return the same
+plan.
+
+That is what lets a test build a plan for a fabricated capability mask, and it
+is what lets the emulation tier prove a backend before that backend exists.
+
+### Who reads the plan
+
+`Model::Create` builds a plan before it allocates. `//src:plan_main` prints one,
+and `tools/nanochat doctor` runs it with a probe description, so a user sees the
+plan before a model loads. Two tests hold it: `//src:plan_test` for the same
+device cases and `//tests:plan_gate_test` for the gate.
+
 ## The model description
 
 The architecture is data. `models/<name>/spec.json` is the description, parsed
@@ -84,20 +161,16 @@ and nothing else.
 
 The ordered block list is the topological part of the description. A **block
 kind is a named meaning, not a code path**: it says what a position computes
-and nothing about which function runs there. The names, the arithmetic, the
-closed list, and the sharing rules are block_kinds.md, which is the
-authority and is not restated here. What follows is the inventory the tree
-actually parses (`src/model_spec.cc` holds the accepted strings) with the
-slots each backward reads, because the slot set is what the workspace is sized
-from.
+and nothing about which function runs there. [block_kinds.md](block_kinds.md)
+is the authority for the kind names, the arithmetic of each one, and the saved
+slots its backward reads, and [the slot rule](block_kinds.md#saved-slots-and-the-workspace-sharing-rule)
+states how the workspace follows that declaration. None of the list is copied
+here.
 
-| Field and value | In the graph | Saved slots its backward reads |
-|---|---|---|
-| `norm` = `rms_norm` | before attention and before the MLP | the input rows (`xr`, `x_mid`) and the per-row `rstd` (`rstd1`, `rstd2`) |
-| `attention` = `causal` or `sliding_window`, with `attention_variant` = `mha` or `gqa` | the pairwise operator over the sequence | `q_final`, `k_final`, `v_final`, `attn_stats` |
-| `position` = `rope` (or `none`) | position, on q and k, with the qk scale | `q_pre`, `k_pre`, plus the `cos`/`sin` tables (constants, not slots) |
-| `mlp` = `relu_square` | the feed-forward transform | `pre_act`, and deliberately not `act` |
-| `residual` = `blend` (the ResFormer residual) or `plain` | how a sublayer output rejoins the stream | `plain`: none. `blend`: `ve_values`, `ve_gate`, and the hidden rows `h` that fed the gate |
+`src/model_spec.cc` holds the strings a `spec.json` may name. The tree accepts
+`rms_norm`, `causal` or `sliding_window`, `rope` or `none`, `relu_square`, and
+`plain` or `blend`. A block that names any other string is refused at load with
+its name in the error.
 
 The mask (`attention`) and the head mapping (`attention_variant`) are fields
 of the entry and not kinds: the two masks differ only in which keys a query

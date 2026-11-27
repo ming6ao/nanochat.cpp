@@ -83,8 +83,8 @@ stay architect-owned, and additive changes are preferred.
 A bring-up may not edit a frozen header, a shared build file, or another
 package without a contract extension first; that is the rejection list of
 [docs/model-bringup.md](docs/model-bringup.md). The device axis is
-closed: no new backend is planned, so the two GPUs the tree runs on are the
-two it will run on.
+closed: no new backend is planned, so the one GPU the tree runs on is the one
+it will run on.
 
 ---
 
@@ -247,8 +247,8 @@ cc_test(
   record the commit hash.
 - **Profile artifacts are not source.** `profiles/` is ignored by git, and one
   trace is hundreds of megabytes. Keep every record and the last two traces per
-  target. The retention command is in
-  [docs/performance.md](docs/performance.md) Part 1, section 4.
+  target. The retention command is in [docs/performance.md](docs/performance.md)
+  [retention](docs/performance.md#retention).
 - **`CUDA_LAUNCH_BLOCKING=1`** only for debugging, never for timing.
 - **Profile on native Linux.** Under WSL2, CUPTI is unavailable; do not try
   Nsight there.
@@ -268,8 +268,9 @@ The integrator runs, for each change that lands on `main`:
   replays a 10-layer trace, which is too slow for the inner loop; run it
   through the simulator suite below.
 - `//python:pipeline_test` rides that loop too. It is the gate of the whole
-  post-training chain ([docs/post-training.md](docs/post-training.md) section
-  7): one job file, base then SFT then RL at the `demo` profile, over the
+  post-training chain ([the integration
+  gate](docs/post-training.md#the-integration-gate)): one job file, base then
+  SFT then RL at the `demo` profile, over the
   committed fixtures and the real stage executables, about 5 s. It has no CUDA
   twin: the chain's device leg was retired when `src/ops.cc` began to refuse a
   run whose narrowest pointwise pass moves less than one launch of traffic

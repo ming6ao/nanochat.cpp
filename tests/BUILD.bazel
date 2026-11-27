@@ -701,6 +701,8 @@ cc_test(
 # cross-package isolation gate fails with the offending fixture and record
 # named. Both scripts travel in the runfiles, and both run in check mode against
 # the committed tree, so the suite writes nothing into `models/` or `tests/`.
+# `//docs:markdown` carries the document that holds the matrix region, because a
+# check that never reads it cannot notice a hand-edited row.
 # Hermetic and CPU-only: the standard library, no torch, no GPU, no network.
 py_test(
     name = "matrix_gate_test",
@@ -708,6 +710,8 @@ py_test(
     data = [
         "//backends/cpu:caps_json",
         "//backends/cuda:caps_json",
+        # The document the matrix region lives in, and the one the check reads.
+        "//docs:markdown",
         "//models/nanochat-default:files",
         # The isolation gate script and the fixture generator it drives.
         "//tools:isolation_gate",

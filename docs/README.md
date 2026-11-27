@@ -14,14 +14,12 @@ New here? Start with [../README.md](../README.md) for the quickstart, then
 |---|---|
 | [architecture.md](architecture.md) | The map of the whole system: the product shape, the level stack, the components, the three seams, the data flow, the control flow, what the shape forbids, and where each subject lives |
 | [cli.md](cli.md) | The one command binary: the flag grammar, the ten model flags, the sandbox guard, the old program names, the exit codes, and the generated subcommand table |
-| [build.md](build.md) | What the build produces, the layers and the dependency invariants, the build configurations, the resource bounds, the third-party code, the backends and their precision, the Python distribution, the parity seam, what is not built yet, and the log of measured runs |
-| [kernels.md](kernels.md) | The backend seam: the kernel inventory, the tier column and the bring-up cost, the fusion boundary rule, the compute strategy, the API, `ScalarArg`, and the two kernel designs the tree does not implement. The GEMM section holds the warpgroup body, the record of the vendor mainloop that left the tree, and the rate backlog |
-| [model.md](model.md) | The five graphs, the no-autograd policy, the model description and its block kinds, the workspace and recompute, the public API, and the Muon step with its cuBLAS seam |
-| [planner.md](planner.md) | The device-and-graph plan: the five graphs, the ten compositions, the fused registration, the answer, and the three refusals |
-| [model-bringup.md](model-bringup.md) | The model slot: its directory, its description format, isolation, the conformance matrix row it owns, the checklist, and the evolution rules. The device axis is closed |
-| [conformance-matrix.md](conformance-matrix.md) | The model/device/tier/graph matrix. **Generated** by `tools/gen_matrix.py`; do not edit a row |
+| [build.md](build.md) | What the build produces, the layers and the dependency invariants, the build configurations, the resource bounds, the third-party code, the backends and their precision, the Python distribution, the parity seam, and the log of measured runs |
+| [kernels.md](kernels.md) | The backend seam: the kernel inventory, the tier column and the bring-up cost, the fusion boundary rule, the API, `ScalarArg`, and the two kernel designs the tree does not implement. The GEMM section holds the warpgroup body and the record of the vendor mainloop that left the tree |
+| [model.md](model.md) | The five graphs, the no-autograd policy, the model description and its block kinds, the device-and-graph plan with its ten compositions, the workspace and recompute, the public API, and the Muon step with its cuBLAS seam |
+| [model-bringup.md](model-bringup.md) | The model slot: its directory, its description format, isolation, the checklist, the evolution rules, and the model/device/tier/graph matrix that `tools/gen_matrix.py` generates in place. The device axis is closed |
 | [examples.md](examples.md) | The two smallest examples of the public API: what each one shows, how to run it, the six design decisions, and its line budget |
-| [checkpoint-format.md](checkpoint-format.md) | The checkpoint container: the version 1 and version 0 layouts, the run-metadata decisions, the compatibility rules, and the notebook lifecycle |
+| [checkpoint-format.md](checkpoint-format.md) | The checkpoint container: the version 1 and version 0 layouts, the run-metadata decisions, the compatibility rules, and the schema in machine-readable form |
 
 ## Precision and numerics
 
@@ -29,7 +27,7 @@ New here? Start with [../README.md](../README.md) for the quickstart, then
 |---|---|
 | [precision.md](precision.md) | The precision policy: fp32, bf16, and the fp8 tier, with the storage tags, the scale rule, the scaled GEMM, the layer set, and the fp8 backward pass |
 | [testing.md](testing.md) | The test tiers, the oracle harness, the finite-difference checks, the parity gates, the correctness gates, and the numerics integration test |
-| [emulation-engine.md](emulation-engine.md) | The emulation tier, and the layers it rests on: one device declaration, one resolver, the seam, and the library policy. The three backends, the engine's vocabulary and one rule, the status of each part, and the limits. bf16 and fp8 |
+| [emulation-engine.md](emulation-engine.md) | The emulation tier, and the layers it rests on: one device declaration, one resolver, the seam, and the library policy. The three backends, the engine's vocabulary and one rule, the status of each part, and the limits of what a host can prove. The bf16 and fp8 numerics rest on one shared rounding header |
 | [parity.md](parity.md) | Known differences from the PyTorch reference, with status, including supervised fine-tuning reference parity |
 
 ## Data, training, and the pipeline
@@ -37,19 +35,18 @@ New here? Start with [../README.md](../README.md) for the quickstart, then
 | Document | Contents |
 |---|---|
 | [data.md](data.md) | The data path: the native parquet reader, the tokenizer, the artifact format, row packing, and the command-line flags, including the parquet reader design |
-| [post-training.md](post-training.md) | Supervised fine-tuning and reinforcement learning, RL in a notebook, one chain on three hosts, and the scale-up of that chain |
-| [distributed.md](distributed.md) | Data-parallel training and the device mesh: the gradient seam, both implementations, sharding, resume, launch, the Python/C++ seam, the native collectives, and the single-client runtime |
+| [post-training.md](post-training.md) | Supervised fine-tuning and reinforcement learning, RL in a notebook, one chain on three hosts, and the scale-up of that chain. This document owns the chain |
+| [distributed.md](distributed.md) | Data-parallel training and the device mesh: the gradient seam, both implementations, sharding, resume, launch, the Python/C++ seam, the native collectives, and the single-client runtime. The chain itself is [post-training.md](post-training.md#one-chain-on-three-hosts) |
 | [eval.md](eval.md) | Base and chat evaluation, and the forward-only workspace |
-| [python.md](python.md) | The single Python surface: the in-process compute API, planning, chat evaluation, checkpoints, and the self-evolution loop |
+| [python.md](python.md) | The single Python surface: the in-process compute API, planning, chat evaluation, checkpoints, and the orchestration layer |
 
 ## Performance
 
 | Document | Contents |
 |---|---|
-| [performance.md](performance.md) | How to measure, the debugging interface, the profile-guided optimization loop, and the CPU backend record |
-| [performance-model.md](performance-model.md) | The analytic throughput model: the operation counters, the device rates, the roofline, and the prediction record |
-| [attention.md](attention.md) | The family view: the three attention paths, the window saving, the tensor-core decision, the bf16 tile, and the flash kernel |
-| [attention-hopper.md](attention-hopper.md) | The Hopper path: the measured reason, the decisions, the geometry, the seam change, the forward tile, the phase record, the dispatch, the risks, the rate backlog, and the backward tile it plans |
+| [performance.md](performance.md) | How to measure, the debugging interface, the profile-guided optimization loop, and the CPU backend measurement record |
+| [performance-model.md](performance-model.md) | The analytic throughput model: the operation counters, the device rates, the roofline, and the attainment record |
+| [attention.md](attention.md) | The attention family: the forward paths and the backward, the window saving, the tensor-core decision, the bf16 tile, the flash kernel, and the Hopper path with its measured reason, decisions, geometry, seam change, forward tile, dispatch, and risks |
 
 ## Hosts and tools
 
@@ -57,12 +54,15 @@ New here? Start with [../README.md](../README.md) for the quickstart, then
 |---|---|
 | [hosts.md](hosts.md) | The toolchain and the resources of each host, with a run book for a Kaggle notebook and for an H100 node |
 | [dependency-admission.md](dependency-admission.md) | How the tree admits a third-party dependency: the five facts a proposal needs, the admitted set, and the first record, the Abseil 20260817.0 pin with its graph cost, its boundary rule, its gates, and its rollback |
-| [sandbox.md](sandbox.md) | Execution sandbox and host resource governance. The session enclave is its design record |
+| [sandbox.md](sandbox.md) | Execution sandbox and host resource governance: the profiles, the entry point, the runtime guard, the Bazel routing, and the session enclave |
 | [gpu-scheduling.md](gpu-scheduling.md) | Which device runs a job: the local queue, the three remote paths, and the capability matrix of each |
 
 ## The records
 
-One file holds the measured history. It is not a reference for how the tree
+The measured history has two homes. A run that a command and a revision can
+reproduce is an entry of [baselines.json](baselines.json). A run that no such
+entry holds is an entry of the `Logs` section of the document that owns the
+subject, and that section is a record and not a reference for how the tree
 behaves today.
 
 | File | Contents |
@@ -89,7 +89,7 @@ Where each is read from: the tier table is [kernels.md](kernels.md), not here;
 the block kinds and their slots are
 [model.md](model.md) § The model description and
 [block_kinds.md](block_kinds.md); the matrix is
-[conformance-matrix.md](conformance-matrix.md).
+[model-bringup.md](model-bringup.md#the-conformance-matrix).
 
 ## What a document states
 
@@ -103,9 +103,12 @@ material.
 - **No bare label.** A short form that a reader must resolve in another
 document is not a reference. Name the subject, and link for depth only.
 
-A dated record of a real run is the exception, and it has one home: the `Logs`
-section at the end of the document that owns the subject. An entry states the
-command and what happened, and nothing else.
+A dated record of a real run is the exception, and it has two record homes: a
+`Logs` entry at the end of the document that owns the subject, or
+[baselines.json](baselines.json) when a command and a revision can reproduce it.
+A phase table, an ordered backlog, and a migration history are not records, and
+they stay out of the set. A `Logs` entry states the command and what happened,
+and nothing else.
 
 ## How to add a document, and to retire one
 

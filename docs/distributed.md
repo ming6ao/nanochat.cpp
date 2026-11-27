@@ -17,7 +17,7 @@ tools/nanochat dist --nproc-per-node 2 -- nanochat_cli train --preset track3
 tools/nanochat client --profile train --mesh 2 -- nanochat_cli train --layers 12
 ```
 
-Sections 1 to 13 cover the model, the loop, and the data. [The training seam
+The first part covers the model, the loop, and the data. [The training seam
 between Python and C++](#the-training-seam-between-python-and-c) is the seam
 between Python and C++, [native collectives over NVLink and
 RDMA](#native-collectives-over-nvlink-and-rdma) is the native collective, and
@@ -27,8 +27,8 @@ runtime.
 
 ## Goal
 
-Run the modded-nanogpt Track 3 model on two T4 GPUs in a Kaggle notebook, and
-the same model on eight H100 GPUs. The GPUs train one model with data
+Run the modded-nanogpt Track 3 model on one device group, from two devices to
+eight H100 GPUs. The GPUs train one model with data
 parallel, in C++ with no Python framework.
 
 This document covers the gradient synchronization seam and the launch. It does
@@ -41,7 +41,7 @@ In scope:
 - Data parallel training on two devices.
 - Document sharding by rank.
 - Gradient all-reduce, averaged across ranks.
-- A two-process launch on Kaggle.
+- A two-process launch on one host.
 - The Track 3 model configuration.
 
 Out of scope:
@@ -365,41 +365,6 @@ and sets no rank variable.
 The launch stays for the process-isolation case: some drivers forbid two CUDA
 contexts in one process, and one bad device then stops one worker only.
 
-### The best fit and the measured run
-
-The model-fit skill (`.agents/skills/model-fit/`) computes the shape and the
-memory. The best fit for the two T4 GPUs is `L16 C1024 H8 KV4 T4096 b1`: about
-252M parameters, about 9.1 GiB of GPU memory, and an estimated 5.1k tokens/s
-global.
-
-The measured 500-step run on two T4 GPUs uses the native ring collective
-(`--config=cuda`), the windowed attention backward, and pinned host staging.
-It runs `--grad-accum 8`. The global batch is 65536 tokens, not the reference
-524288.
-
-| Property | Value |
-|---|---|
-| Exit status | 0 on both ranks |
-| First loss | 10.40 |
-| Final loss | 3.59 (rank 0), 3.75 (rank 1) |
-| Validation bpb | 1.88 at step 50, 1.13 at step 450 |
-| Throughput | about 1470 tokens/s per rank, about 2940 global |
-| MFU | 0.30 steady state (fp32 peak, 8.1 TFLOP/s) |
-| Phase split | forward 30.5%, backward 59.6%, sync 3.0%, optimizer 6.7%, data 0.1% |
-| Checkpoints | byte-identical on the two ranks |
-
-The backward still dominates the step. Two changes raise the MFU above the
-30% target. The windowed attention backward
-(`backends/cuda/kernels/attention.cu`) runs the banded query-block schedule,
-so the `SSSL` sliding-window layers no longer pay for a dense `seq x seq`
-backward; that cut the backward by about a quarter. The host-staged ring uses
-pinned host memory, which cut the sync from about 2.5 s to about 0.7 s per
-step. The 70 W T4 power cap holds the sustained SM clock near 900 MHz, so the
-achievable MFU stays below the boost-clock peak.
-
-The remaining headroom is the overlap of the reduction with the backward and a
-fused windowed attention forward on the backward path.
-
 ## Determinism and resume
 
 The two ranks produce the same parameter update, because the gradient sum is
@@ -444,42 +409,18 @@ therefore behaves the same on either path.
 
 The host reference uses two processes on the CPU backend. This test needs no
 GPU. The ring schedule runs on the CPU with the memory transport. The T1 and
-T2 gates run on Kaggle, because the WSL2 host has one GPU ([The two-GPU Kaggle
-session](#the-two-gpu-kaggle-session)).
+T2 gates need a host with two devices, and the WSL2 host has one GPU.
 
 The per-step parameter equality of a two-rank run and a one-rank run needs the
 data split of [data sharding](#data-sharding). Until then, the T2 gate is the
 validation loss on the fixed validation set.
 
-## The two-GPU Kaggle session
-
-**The two-GPU notebook is retired.** A session repeats its steps by hand. They
-use the single-client multi-device runtime, so one process owns both GPUs
-([The single-client multi-device
-runtime](#the-single-client-multi-device-runtime)). The multi-process plan is
-[Launch](#launch).
-
-The steps are:
-
-1. Build the Turing shared library, `--config=cuda --@rules_cuda//cuda:archs=sm_75`.
-   The library already holds the mesh runtime.
-2. Stage one ClimbMix shard, the validation shard, and the tokenizer.
-3. Run the best-fit model with one `MeshRuntime` over the two GPUs.
-4. Compare the two replica parameter digests, and keep the canonical
-   checkpoint.
-5. Load the checkpoint in process. Run the base evaluation, the supervised
-   fine-tuning, and the chat evaluation.
-
-The runtime stages the gradients through the kernel seam, so the CUDA build
-needs no vendor collective. The T4 GPUs do not have a peer link, so the
-peer-to-peer fast path waits.
-
 ## The training seam between Python and C++
 
 
 This section states the boundary between the Python surface and the C++
-training driver. [the mesh path uses one C++
-driver](#the-mesh-path-uses-one-c-driver) extends the boundary to the mesh
+training driver. [the C++ driver owns the mesh
+loop](#the-c-driver-owns-the-mesh-loop) extends the boundary to the mesh
 training driver.
 
 `post-training.md` stays the design of record for the post-training
@@ -511,9 +452,8 @@ duplicates `TrainLoop`.
 
 The mesh client repeated the same defect. `notebooks/mesh_train.py` owned the
 step loop, the metric record, the MFU, the summary, and the job serializer.
-The C++ mesh runtime provided one step and no loop. Section 5.8 records the
-defect, and [the mesh path uses one C++
-driver](#the-mesh-path-uses-one-c-driver) gives the target.
+The C++ mesh runtime provided one step and no loop, and [the C++ driver owns
+the mesh loop](#the-c-driver-owns-the-mesh-loop) gives the target.
 
 This document defines the correct split. It then proposes the smallest
 interface that removes the duplication.
@@ -535,8 +475,7 @@ This document proposes the same shape for training. The proposed rule is:
 
 Mechanism and policy meet at one interface. The interface carries data. It
 does not carry the per-step control flow, with one exception for reinforcement
-learning ([the reinforcement-learning path is a message
-loop](#the-reinforcement-learning-path-is-a-message-loop)).
+learning, which is a message loop of its own.
 
 ### What C++ owns
 
@@ -558,10 +497,8 @@ The step arithmetic already lives in C++ and is correct.
 
 The gaps are in the driver, not in the arithmetic. `TrainLoop` reads parquet
 documents through `DataLoader` and uses the unweighted path only. The mesh
-driver gained a packed `NCSFT001` shard path and a weights-only warm start
-([the packed-row data path (partly
-done)](#the-packed-row-data-path-partly-done)). The `TrainLoop` packed-row
-source and the weighted step remain open.
+driver gained a packed `NCSFT001` shard path and a weights-only warm start. The
+`TrainLoop` packed-row source and the weighted step remain open.
 
 ### What Python owns
 
@@ -602,151 +539,6 @@ valid count, the pass count, and the example count per rank. Python would
 compute that divisor today, so the normalization would not be the single
 source of truth. The divisor moves into C++ with the reinforcement-learning
 step.
-### Target design
-
-#### Extend the C interface
-
-Add the calls below to `include/nanochat/capi.h`. Each call maps to one
-existing C++ method or one new driver method.
-
-| Call | Maps to |
-|---|---|
-| `nanochat_train_step` | `Model::TrainStep`; returns the loss |
-| `nanochat_backward_accumulate` | `Model::BackwardAccumulate` |
-| `nanochat_rl_step` | a new file-driven reinforcement-learning step |
-
-No new batch type is necessary. A target of `-1` already encodes the loss mask
-for supervised fine-tuning (`include/nanochat/model.h`). The weighted
-backward already carries the per-row weight for reinforcement learning
-(`include/nanochat/model.h`). A separate mask field would create two mask
-channels with no precedence rule.
-
-#### The packed-row data path (partly done)
-
-`DocumentSource` yields raw text (`include/nanochat/dataloader.h`). The
-`DataLoader` tokenizes and packs that text. A supervised fine-tuning source
-cannot use `DocumentSource`, because Python already rendered the text into
-token ids and targets.
-
-The mesh driver now reads one packed `NCSFT001` shard. Python writes the shard
-with `nanochat_cpp.sft.pack`. The shard is a typed-record file
-(`src/record_file.h`) with two `int32` records, `tokens` and `targets`, each
-of shape `[rows, seq]`. A target of `-1` marks an ignored position. The file
-is self-describing and versioned, so `src/sft_shard.h` holds only the typed
-view, and the `nanochat_cli sft` stage and the mesh driver share one loader.
-The driver loads the shard and cycles the rows, so it needs no reader thread.
-
-`TrainLoop` still reads parquet only. A packed-row source beside
-`DocumentSource` in `include/nanochat/dataloader.h` remains open, so a
-parquet-free `TrainLoop` can run. The header is harness-owned, so that change
-needs no frozen-header edit.
-
-#### Explicit rates and the warm start (partly done)
-
-The mesh driver takes an explicit optimizer and schedule, so a fine-tuning run
-passes its own rates and does not use the `track3` preset. It also takes a
-weights-only warm start: the driver loads the parameter records of a base
-checkpoint and keeps the fresh optimizer state
-(`docs/checkpoint-format.md` [the runtime
-load](checkpoint-format.md#the-runtime-load)).
-
-`TrainLoop` (`src/train.h`) still lacks the packed-row source and these items
-from post-training.md:
-
-1. A progress-based learning-rate schedule.
-2. A flat or ramped Muon momentum option.
-3. Hyperparameter inheritance from a base checkpoint.
-4. An optimizer-state warm start from a base checkpoint.
-
-The driver owns the step counter. The caller must not pass a step number for
-the schedule. `Checkpointer` must also restore the counter, or the resume will
-restart the schedule.
-
-#### The reinforcement-learning path is a message loop
-
-Reinforcement learning differs from supervised fine-tuning. The reward lives
-in Python, and Python must compute it for each rollout. Python is therefore in
-the control loop for every step. This is the one exception to the data-only
-rule.
-
-The design follows post-training.md [orchestration and the
-sandbox](post-training.md#orchestration-and-the-sandbox):
-
-- The `rl_step` subcommand consumes rollouts and advantages from a
-  fixture. It is the correctness gate for the objective, and it uses
-  `nanochat_rl_step`.
-- A persistent worker holds the model and the optimizer. It exchanges rollout
-  and advantage messages with the Python bridge over pipes.
-
-The divisor from [the reinforcement-learning
-divisor](#the-reinforcement-learning-divisor) lives in the C++ step, not in
-Python.
-
-#### Keep the Python surface thin
-
-Python keeps four jobs:
-
-1. Render a batch of conversations to tokens and targets.
-2. Download and mix the datasets.
-3. Compute the reward and extract the answer.
-4. Report the task metrics.
-
-For supervised fine-tuning, Python then writes a packed shard and launches the
-C++ driver. Python never steps the optimizer.
-
-Proposed Python shape:
-
-```python
-# Python renders the conversations and writes a packed shard.
-shard = nc.sft.pack("chatsft.nchsft", conversations, tokenizer, seq_len=512)
-# The facade launches the C++ driver through tools/nanochat, so the
-# sandbox and the GPU queue apply.
-nc.sft.run(shard, "chatsft.nchkpt01", num_iterations=1000)
-```
-
-`nc.sft.run` calls the toolchain, which runs
-`tools/nanochat train -- nanochat_cli sft
-...`. It does not run an in-process loop.
-
-A workstation run therefore obeys the entry-point rule in `AGENTS.md` section
-8. A Kaggle notebook uses the `none` sandbox backend, as python
-[token lifetime and slot ownership](#token-lifetime-and-slot-ownership)
-describes.
-
-`render_conversation` becomes a public function in `nanochat_cpp.chat`. The
-underscore helpers stay internal.
-
-The reference mixture and the packer live in `nanochat_cpp.sft_data`. The
-mixture is SmolTalk, MMLU, and GSM8K. `sft_data.pack_rows` implements the
-BOS-aligned best-fit packer with BOS padding and a `-1` mask. It mirrors
-`sft_data_generator_bos_bestfit` in `scripts/chat_sft.py`.
-
-#### The mesh path uses one C++ driver
-
-The mesh path follows the same split. The C++ `src/mesh_train.cc` driver owns
-the loop, the metric record, the summary, the checkpoint interval, and the
-resume. It owns the parquet loader too, and it accepts an injected document
-source, so a test supplies documents without parquet.
-
-A coarse C interface in `capi.h` carries the driver. The client fills one
-caller-owned config struct and calls one run function. The run call takes the
-struct, not a file. Python owns the job file for the child process, so the C
-interface carries no serializer and no parser.
-
-`notebooks/mesh_train.py` keeps four jobs. It builds the driver config from
-the notebook arguments, writes the job file, launches the child through
-`tools/nanochat client`, and polls `metrics.jsonl` and `worker.log`. It does
-not step the optimizer, compute the MFU, or write the summary.
-
-The notebook builds the Python driver config directly, so no second config
-class exists. The phase removes `iterate()`, `mfu()`, `format_row()`, `job()`,
-and `from_job()`. `read_metrics()`, `read_summary()`, and `MeshLiveRun` stay,
-because they read and display a file that C++ wrote. A file reader is not
-mechanism.
-
-The C interface carries data only. No callback from C++ into Python exists, as
-[non-goals](#non-goals) states.
-
 ### Non-goals
 
 - A distributed supervised fine-tuning run. The C++ workflow has no distributed
@@ -964,7 +756,6 @@ class RingTransports {
 
 The selection is per neighbor. So one group can use NVLink on one edge and
 RDMA on the other. A mixed group is the normal case at a node boundary.
-Section 11.2 records the rule.
 
 ### The control plane
 
@@ -1169,7 +960,8 @@ node. Treat the node as one resource.
 - One rank per GPU. Set `CUDA_VISIBLE_DEVICES` to the rank, as the ring
   already does.
 - The T1 and T2 gates run on the node, under the broker. Keep the GPU tiers
-  serialized, as `AGENTS.md` [double buffering](#double-buffering) requires.
+  serialized, because [../AGENTS.md](../AGENTS.md) gives the one GPU to one job
+  at a time.
 - Deploy the broker on the node. Do not point the node at the WSL2 broker
   configuration.
 
@@ -1589,23 +1381,17 @@ loop](#the-c-driver-owns-the-mesh-loop) records this decision.
 The loader yields a global batch. The runtime owns the split. The user does
 not see a rank.
 
-In phase 2 the controller reads one global batch and slices it. This path
-matches the reference rule in `docs/distributed.md`
-[architecture](#architecture): one global token batch splits into contiguous
-slices. The CPU mesh test needs no overlap, so the simple path is enough. The
-host batch is small. A 524288-token batch needs about 4 MiB for the tokens and
-the targets.
+The controller reads one global batch and slices it. This path matches the
+reference rule in `docs/distributed.md` [architecture](#architecture): one
+global token batch splits into contiguous slices. The host batch is small, so
+a 524288-token batch needs about 4 MiB for the tokens and the targets.
 
-The controller path needs a small interface change. The per-replica
-`TrainLoop` gains an entry point that accepts an injected batch. The current
-`Run()` reads its own data, so it cannot serve the mesh. Section 17 phase 2
-covers this change.
+The per-replica `TrainLoop` accepts an injected batch for this path. Its own
+`Run()` reads its own data, so it cannot serve the mesh.
 
-In phase 5 the read moves behind the runtime. Each device thread reads its own
-shard through a pinned double buffer. That change helps the overlap of the
-data read with the step. It is not necessary for correctness. [the controller
-reads the global batch in phase
-2](#the-controller-reads-the-global-batch-in-phase-2) records this decision.
+Each device thread may read its own shard through a pinned double buffer. That
+change helps the overlap of the data read with the step. It is not necessary
+for correctness.
 
 ### Checkpoints
 
@@ -1664,7 +1450,7 @@ Runtime B stays a supported backend. It is not a second API. Three cases need
 it:
 
 - Some drivers forbid more than one CUDA context in one process.
-- Kaggle runs two T4 GPUs, and a notebook can prefer process isolation.
+- A notebook can prefer process isolation.
 - One bad device stops one worker, not the whole client.
 
 Runtime B shares the mesh code and the placement code. So the extra cost is
@@ -1697,13 +1483,14 @@ properties.
 | T2 GPU | A two-device run versus one device | The validation loss matches one device |
 
 The CPU tests carry the mesh logic. The development host has one GPU, so the
-CPU path is the main gate. This matches [kernels.md](kernels.md) § Compute
-strategy and `AGENTS.md` [device list](#device-list).
+CPU path is the main gate. This matches [kernels.md](kernels.md) [the
+primitive tier](kernels.md#the-primitive-tier) and [the device
+list](#device-list).
 
 ### Resolved decisions
 
-This section answers the four questions that the first draft left open. Each
-answer gives the decision and the reason.
+This section answers the questions that the first draft left open. Each answer
+gives the decision and the reason.
 
 #### The mesh has one axis
 
@@ -1719,30 +1506,15 @@ Reasons:
 `MeshSpec` already carries vectors for the shape and the names. So a later
 second axis is an additive change. The first axis keeps the name `"data"`.
 
-#### The controller reads the global batch in phase 2
-
-Decision: in phase 2 the controller reads one global batch and slices it.
-Phase 5 moves the read behind the runtime.
-
-Reasons:
-
-- The contiguous global slice matches the reference rule in
-  `docs/distributed.md` [architecture](#architecture).
-- The CPU mesh test needs no overlap, and phase 2 must stay small.
-- The host batch is small. A 524288-token batch needs about 4 MiB.
-
-Phase 5 adds a pinned double buffer per device and reads each shard on its
-device thread. That change is an optimization. It does not change the result.
-
 #### The compatibility runtime stays
 
 Decision: Runtime B stays a supported backend. It is a construction option,
-not a second API. The project does not remove it at phase 5.
+not a second API. The project does not remove it.
 
 Reasons:
 
 - Some drivers forbid more than one CUDA context in one process.
-- Kaggle runs two T4 GPUs, and a notebook can prefer process isolation.
+- A notebook can prefer process isolation.
 - One bad device stops one worker, not the whole client.
 
 Runtime B shares the mesh code and the placement code. So the cost is small. A

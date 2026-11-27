@@ -498,10 +498,10 @@ working unprivileged on this host.
 
 ## The session enclave
 
-_A design record. Stages S1 and S2 are in the tree: the record, the slice, the
-build routing, the private network namespace, and the two read-backs. Stages
-S3 and S4 are planned. The GPU queue is another subject: it is in
-gpu-scheduling.md, and it moves nothing into a session._
+_A design record. All four stages are in the tree: the record, the slice, the
+build routing, the private network namespace, the supervisor's namespace, and
+the writable set, each with its read-back. The GPU queue is another subject: it
+is in gpu-scheduling.md, and it moves nothing into a session._
 
 ### The problem
 

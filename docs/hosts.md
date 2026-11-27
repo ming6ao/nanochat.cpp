@@ -82,28 +82,23 @@ different `rules_cuda` toolchain. It is a separate project with its own risk.
 
 ### Named configs
 
-| Config | Arch | Precision | Backend |
-|---|---|---|---|
-| default | sm_75 | fp32 | cpu |
-| `cuda` | sm_75 | fp32 | cuda |
-| `hopper` | sm_90 | bf16 | cuda |
+The named configurations and the values each one sets are the table of
+[build.md](build.md#build-configurations). This host adds no configuration of
+its own.
 
-A Turing build passes `--config=cuda --@rules_cuda//cuda:archs=sm_75`, because
-Turing has no bf16, so the tree does not serve it ([precision.md](precision.md)). The
-tree keeps no named Turing config: the build helper emits the flags.
-
-The `hopper` config selects the bf16 CUDA build for a Hopper GPU, `sm_90`. It
-is the hand-run form of the same build the chain's H100 leg runs. A simulated
-build adds the engine: `--config=hopper --config=sim` answers from the device
-profile table instead of the GPU
+The `hopper` config is the hand-run form of the same build the chain's H100 leg
+runs. A simulated build adds the engine: `--config=hopper --config=sim`
+answers from the device profile table instead of the GPU
 ([build.md](build.md#backends-precision-and-devices)). It is a hand-run
 shorthand only: `_build._build_command` still emits its explicit flag triple,
 `--config=cuda --define=precision=<p> --@rules_cuda//cuda:archs=<a>`, and
 never a named config, so the H100 leg and a hand run are the same build.
 
-The Kaggle host file sets the arch to sm_75 and the resource budget. It does
-not set the backend. The backend stays per-command, so the CPU test loop keeps
-the CPU backend and fp32.
+The Kaggle host file sets the job and memory budget of the Bazel server: two
+jobs, 2048 MB of local memory, and a 1024 MB heap. It states no CUDA
+architecture, because the session compiles no device code. It does not set the
+backend either: the environment file selects the CPU backend, so the CPU test
+loop keeps the CPU backend and fp32.
 
 ## The sandbox on a host without cgroups
 
@@ -127,7 +122,10 @@ host with fewer cores must lower `--jobs` and `--local_resources`.
 
 Put the host values in `.bazelrc.local`.
 
-##!/usr/bin/env bash
+### The Kaggle notebook run book
+
+```bash
+#!/usr/bin/env bash
 set -euo pipefail
 
 : "${GH_TOKEN:?set GH_TOKEN from a Kaggle secret}"
@@ -217,6 +215,7 @@ A Kaggle session ends at the time limit. The container and its processes stop.
 
 ### Definition of done
 
+1. `python3 tools/kaggle/bootstrap.py setup` prepares a fresh session.
 2. `tools/nanochat build` succeeds with the `none` sandbox.
 3. `tools/nanochat test` passes.
 4. The T1 GPU tests pass in fp32.
@@ -264,7 +263,8 @@ average of 1.65 hours over five runs.
 
 Prerequisites:
 
-   ring has its NVLink transport.
+1. The native ring selects a transport per peer, and this node's ring has its
+   NVLink transport.
 2. The bf16 compute path from `docs/precision.md` Stage 2a.
 3. The fp8 path from precision.md, if fp8 is used.
 4. The acceptance criteria in [the H100 node run book](#the-h100-node-run-book). Agree them before the run starts.

@@ -4,7 +4,7 @@ One Bazel workspace builds every host and every precision. `tools/nanochat`
 selects the configuration, applies the sandbox, and runs the command.
 
 ```bash
-tools/nanochat build                     # every target: CPU, fp32, sm_75
+tools/nanochat build                     # every target: CPU, fp32, sm_90
 tools/nanochat build --config=hopper     # every target: Hopper, bf16
 tools/nanochat test                      # every non-GPU test
 tools/nanochat lint                      # the style gate
@@ -76,7 +76,7 @@ frozen header are in
 
 Architecture, precision, backend, and device answer are build and link
 choices, and they are not run-time switches. The default build is the CPU
-backend at fp32, for the oldest supported architecture, with no answer
+backend at fp32, for the one architecture the tree declares, with no answer
 override. The backends are libraries and not artefacts: the workflow compiles
 once and links either one.
 
@@ -122,9 +122,9 @@ warning, and `nanochat.bzl` names the number and the reason.
 
 `cuda` and `hopper` differ in scope, and not in kind. `cuda` selects the
 backend alone, so the architecture and the precision stay at their defaults
-and the build serves the oldest GPU at fp32. `hopper` is a complete device
-build (the backend, `sm_90`, and bf16), and it is the choice for a check that
-needs a GPU.
+and the build serves the one GPU the tree declares at fp32. `hopper` is a
+complete device build (the backend, `sm_90`, and bf16), and it is the choice
+for a check that needs a GPU.
 
 The commands a task usually wants are these.
 
@@ -133,18 +133,17 @@ The commands a task usually wants are these.
 | the whole tree, to run the tests | `tools/nanochat build` |
 | a real Hopper GPU | `tools/nanochat build --config=hopper` |
 | a simulated device, with no GPU | `tools/nanochat test --profile h100` |
-| bf16 on an Ampere GPU | `tools/nanochat build --config=cuda --config=bf16 --@rules_cuda//cuda:archs=sm_80` |
 
 Two things about the table are easy to miss.
 
 - **A precision needs an architecture that has it.** `--config=bf16` alone
-  leaves the oldest architecture in place, and a bf16 build on a GPU without
+  leaves the declared architecture in place, and a bf16 build on a GPU without
   bf16 fails at model creation, with the device name in the message.
 - **No configuration selects the collective or the warning level.** The native
   ring is the one implementation and it is the default, and a warning is always
   an error, so `--config=cuda` is the whole backend choice.
 
-The architecture is the oldest GPU the tree supports. An older GPU is not a
+The architecture is the one GPU the tree declares. Any other GPU is not a
 target, so a binary built here holds no code for one.
 
 `tools/nanochat build` and `tools/nanochat test --profile` answer different
@@ -239,8 +238,8 @@ A Hopper target still names its own architecture. The rule that compiles a
 CUDA target takes an architecture list, and that value replaces the
 command-line default for that target alone. The warpgroup body needs the
 Hopper tensor-core architecture spelling, so its target states it and the
-tree's default build stays at the oldest supported architecture. No tracked
-configuration line changes, and no command line gains a flag.
+tree's default build stays at the one architecture the tree declares. No
+tracked configuration line changes, and no command line gains a flag.
 
 ## Backends, precision, and devices
 
@@ -249,7 +248,7 @@ A backend is selected at build and link time.
 | Backend | Implements | Notes |
 |---|---|---|
 | the CPU backend | every function of the seam, with plain loops | the reference, the correctness baseline, and the fixture producer; the math library and the host thread runtime |
-| the CUDA backend | every function of the seam; cuBLAS for GEMM | fp32 on the oldest GPU, bf16 on newer GPUs; no cuDNN, no vendor collective |
+| the CUDA backend | every function of the seam; cuBLAS for GEMM | fp32 or bf16, by the build; no cuDNN, no vendor collective |
 
 A backend is also the unit of the **library policy**. The policy names the
 seam entries that the backend serves itself. It also names the entries that
@@ -270,8 +269,8 @@ build selects the source, or the code reads the build's compute type. No
 source tests the numeric define; the one header that defines the value is the
 only file that may branch on it.
 
-- The oldest GPU and the CPU compute in fp32.
-- Ampere and newer GPUs compute in bf16.
+- The CPU computes in fp32, and so does a default device build.
+- A bf16 build computes in bf16 on the one GPU the tree declares.
 - The fp8 compute type computes in bf16 and quantizes the eligible matrix
   multiplications.
 - The persistent state stays fp32 in every build, so the parameter gradient is
@@ -293,10 +292,10 @@ The declaration is the device axis, and a host is a row of it. `cpu` sits
 beside the GPUs, and the emulated part is a row of its own rather than a fixed
 answer in code.
 
-Two GPUs serve the tree today: a Hopper training GPU and the oldest supported
-Turing GPU. The Turing GPU has fp32 arithmetic, tensor-core instructions, and
-no bf16 arithmetic. Hopper adds bf16 arithmetic. A device declares only the
-precision and the capability bits that its silicon honors, because a
+One GPU serves the tree today: the Hopper training GPU of
+`backends/cuda/caps.json`. It has fp32, bf16, and fp8 arithmetic, tensor-core
+instructions, and a 232,448-byte shared-memory limit. A device declares only
+the precision and the capability bits that its silicon honors, because a
 declaration may not grant what the GPU lacks. The planner and the roofline
 report refuse a device that has no row, and they name it.
 
@@ -429,28 +428,6 @@ The producer lives in the adapter package, and the fixture travels as data. A
 new comparison adds a kind to that package and a test that reads the bytes.
 The known differences from the reference implementation, with their status,
 are in [parity.md](parity.md).
-
-## Not yet built
-
-These designs have no code yet. Each states the change and the check that
-accepts it.
-
-**Tensor cores in the attention kernel.** The attention kernel computes fp32
-statistics with an online softmax and does not use tensor cores. A tensor-core
-variant is the largest available gain on a small GPU. It belongs in the
-unpromoted prototype area first, and it must beat the current kernel at the
-training shape on a real measurement.
-
-**Two GPUs from one notebook.** A notebook host provides two GPUs. Two
-independent jobs, one per GPU, need no change. Data-parallel training over
-both GPUs needs the device mesh and the gradient seam of
-[distributed.md](distributed.md).
-
-**An image with no toolkit.** The container currently holds the source tree,
-the toolchain, and a cache volume. An image that installs only the binary
-wheel needs no toolkit, no Bazel, and no cache, and it shortens every rebuild.
-The change is one install line, and the check is a cold container that trains
-one step.
 
 ## Logs
 

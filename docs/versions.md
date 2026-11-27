@@ -242,20 +242,20 @@ Three properties carry over unchanged:
 
 ## Change log
 
-One row per version movement. A row names the phase of
-[docs/model-bringup.md](model-bringup.md), the
-contract, the movement, the change, and the reason the movement was worth
-stating. A movement with no reason is a movement that was not reviewed.
+One row per version movement. A row names the contract, the movement, the
+change, and the reason the movement was worth stating. A movement with no
+reason is a movement that was not reviewed.
 
-| Phase | Contract | Movement | Change | Why |
-|---|---|---|---|---|
-| before P0 | Fixture format | — → 1 | The record encoding, its version word, and the four magic words (`NANOORC1`, `NANOEVL1`, `NANOTOK1`, `NANONUM1`) | none: predates this campaign |
-| P0 | Kernel seam | 0 → 1 | `RowReduce` and `SpanReduce` added; `PointwiseForward`/`PointwiseBackward` take a `PointwiseParams` block instead of a scalar argument list; `kExp`, `kRsqrt`, `kLog`, `kRowScale` added to the closed `PointwiseOp`; the accuracy bound per code becomes a seam obligation | The primitive tier's first shape: two reductions and the pointwise block |
-| P0 | Capability vocabulary | — → 1 | The fifteen bit names of [capability_bits.md](capability_bits.md) replace the ad-hoc booleans on `Caps` | [the capability negotiation](emulation-engine.md#the-device-answer) rules 1 to 3: the mask, the declaration, the named rejection |
-| after P2 | Capability vocabulary | 1 → 2 | The backend build supplies the primitive-tier, stateful, and registered-override bits. `caps.json` keeps checked feature claims, removes the duplicate `stateful` array and precision booleans, and marks `override_value_gate` deprecated for one release | One mask source per fact, with a two-way check between build offers and declaration claims |
-| P2 | Spec format | — → 1 | The first `models/nanochat-default/spec.json`: the closed `ModelSpec` field list ([the model description](model.md#the-model-description)) and the block kind names of [block_kinds.md](block_kinds.md) | The block kinds, and where a kind's implementation lives |
-| after P2 | Kernel seam | 2 → 3 | `kAffine`, `kSigmoid` and `kRotatePair` added to the closed `PointwiseOp`; `table`, `heads` and `seq` added to `PointwiseParams`; three new accuracy bounds in [pointwise_ops.md](pointwise_ops.md) [what a reader can detect, per contract](#what-a-reader-can-detect-per-contract). No entry point moves | [when a composition cannot express its backward](kernels.md#when-a-composition-cannot-express-its-backward) of the design: when a composition needs an operation the primitive set lacks, add the primitive and do not keep a host leg. An addition under [additions are free](#additions-are-free), so no deprecation release and no decision record beyond this row |
-| — | Fixture format | 1 (unchanged) | This campaign changes no fixture byte. If a reader change needs a bump, the Oracle node implements the current-and-previous acceptance and reports the row for [current versions](#current-versions) and [change log](#change-log) rather than editing this directory | — |
+| Contract | Movement | Change | Why |
+|---|---|---|---|
+| Fixture format | — → 1 | The record encoding, its version word, and the four magic words (`NANOORC1`, `NANOEVL1`, `NANOTOK1`, `NANONUM1`) | none: predates this campaign |
+| Kernel seam | 0 → 1 | `RowReduce` and `SpanReduce` added; `PointwiseForward`/`PointwiseBackward` take a `PointwiseParams` block instead of a scalar argument list; `kExp`, `kRsqrt`, `kLog`, `kRowScale` added to the closed `PointwiseOp`; the accuracy bound per code becomes a seam obligation | The primitive tier's first shape: two reductions and the pointwise block |
+| Capability vocabulary | — → 1 | The fifteen bit names of [capability_bits.md](capability_bits.md) replace the ad-hoc booleans on `Caps` | [the capability negotiation](emulation-engine.md#the-device-answer) rules 1 to 3: the mask, the declaration, the named rejection |
+| Capability vocabulary | 1 → 2 | The backend build supplies the primitive-tier, stateful, and registered-override bits. `caps.json` keeps checked feature claims, removes the duplicate `stateful` array and precision booleans, and marks `override_value_gate` deprecated for one release | One mask source per fact, with a two-way check between build offers and declaration claims |
+| Spec format | — → 1 | The first `models/nanochat-default/spec.json`: the closed `ModelSpec` field list ([the model description](model.md#the-model-description)) and the block kind names of [block_kinds.md](block_kinds.md) | The block kinds, and where a kind's implementation lives |
+| Kernel seam | 2 → 3 | `kAffine`, `kSigmoid` and `kRotatePair` added to the closed `PointwiseOp`; `table`, `heads` and `seq` added to `PointwiseParams`; three new accuracy bounds in [pointwise_ops.md](pointwise_ops.md) [what a reader can detect, per contract](#what-a-reader-can-detect-per-contract). No entry point moves | [when a composition cannot express its backward](kernels.md#when-a-composition-cannot-express-its-backward) of the design: when a composition needs an operation the primitive set lacks, add the primitive and do not keep a host leg. An addition under [additions are free](#additions-are-free), so no deprecation release and no decision record beyond this row |
+| Kernel seam | 3 → 4 | `SumFp32` added, and `SmearParams::lambda` becomes a `ScalarArg`. No other entry point moves | The last blocking host traffic of a training step: the per-row loss copy, once per micro-batch, and the scalar readback the optimizer no longer makes. Neither change moves a pointer's type or alters a composition's arithmetic, so a seam-3 backend still resolves |
+| Fixture format | 1 (unchanged) | This change alters no fixture byte. If a reader change needs a bump, the Oracle node implements the current-and-previous acceptance and reports the row for [current versions](#current-versions) and [change log](#change-log) rather than editing this directory | — |
 
 The seam row is deliberately one row, not two. [contract versioning](model-bringup.md#contract-versioning) puts one
 number on the whole seam, so the reductions and the pointwise change land

@@ -357,9 +357,9 @@ Two traps follow from the reference:
   follows `num_scaling_params`.
 
 A new tool `tools/dump_fixtures.py plan` writes `tests/data/plan_fixture.bin`
-from the reference. The Oracle workstream owns the tool and the fixture
-(`AGENTS.md` [purpose](#purpose)). The test `plan_test.py` compares every
-field. The existing `tools/dump_fixtures.py train` holds token and loss data
+from the reference. The Oracle workstream owns the tool and the fixture, as the
+ownership map of [../AGENTS.md](../AGENTS.md) states. The test `plan_test.py`
+compares every field. The existing `tools/dump_fixtures.py train` holds token and loss data
 only, so it cannot pin the plan.
 
 ### The Python surface
@@ -616,49 +616,14 @@ every key, taken from the C values rather than invented here.
 reads the header prefix (the magic and the version word) and returns
 `"version-0"` or `"version-1"`. `parse_checkpoint` keeps its two-element
 tuple, so `read_metadata` is additive and no existing caller changes
-(`docs/checkpoint-format.md` sections 5.3 and 5.4 for the block itself).
-
-## Removed files
-
-This section is the historical migration record. The project removed the
-listed files, and the migration is complete.
-
-| Path | Action |
-|---|---|
-| `python/nanochat_cpp/base_train.py` | Remove. |
-| `python/nanochat_cpp/base_eval.py` | Remove. |
-| `python/nanochat_cpp/chat_eval.py` | Remove. |
-| `python/nanochat_cpp/config.py` | Remove. `plan.py` replaces its math without torch. |
-| `python/nanochat_cpp/launcher.py` | Remove. The orchestration layer replaces it. |
-| `python/nanochat_cpp/selftest.py` | Remove. The `py_test` targets replace it. |
-| `tools/nanochat_cpp` | Remove. |
-| `tools/nanochat_cpp_selftest.sh` | Remove. A `py_test` target replaces it. |
-| `docs/python-bridge.md` | Remove. This document replaces it. |
-| `docs/python-api.md` | Remove. This document replaces it. |
+([checkpoint-format.md](checkpoint-format.md) [the metadata
+section](checkpoint-format.md#the-metadata-section) states the block itself).
 
 ## Documentation
 
-This document must also carry the content that the removed documents hold
-today. [sandbox rule](#sandbox-rule) carries the `nanochat_init` sandbox rule.
+[sandbox rule](#sandbox-rule) carries the `nanochat_init` sandbox rule, and
 [kaggle delivery](#kaggle-delivery) carries the Kaggle install cell and the
-library search order. A later edit adds the C ABI contract from
-`python-api.md` [planning layer](#planning-layer).
-
-Update these references.
-
-| File | Change |
-|---|---|
-| `docs/README.md` | Replace the two Python rows with `python.md`. |
-| `docs/eval.md` sections 4 and 5 | Point at the `ChatEvaluator` surface. |
-| `docs/post-training.md` | Point at `python.md`. |
-| `docs/parity.md` | Point at `python.md`. |
-| `docs/testing.md` | Point at `python.md`. |
-| `docs/performance.md` | Repoint the command examples. |
-| `docs/baselines.json` | Repoint the recorded command. |
-| `docs/data.md` | Repoint the command. |
-| `README.md` | Replace the `tools/nanochat_cpp base_train` quickstart. |
-| `tools/check_tokenizer_parity.py` | Point at `python.md`. |
-| `tools/convert_checkpoint.py` | Point at `python.md`. |
+library search order.
 
 ## Migration
 
@@ -674,8 +639,8 @@ This section is the historical migration record. The steps are complete.
 3. Add `chat.py` and a fixture test.
 4. Add `toolchain.py`, `_entry.py`, and `doctor --json`.
 5. Write this document. Mark the two old documents as deprecated.
-6. Remove the files in [removed files](#removed-files) and their build targets.
-7. Delete the two old documents and fix the references in [documentation](#documentation).
+6. Remove the old Python modules and their build targets.
+7. Delete the two old documents and fix every reference to them.
 8. Run `tools/nanochat check`.
 
 Steps 1 to 4 add the replacement. Steps 6 and 7 remove the old surface.
@@ -739,123 +704,3 @@ The design decisions are closed:
 4. **The parameter categories.** [parameter categories and parity fixture](#parameter-categories-and-parity-fixture) pins `total` and the category for
    every C++ name.
 
-## The self-evolution loop (not implemented)
-
-The loop accepts a goal, reasons with a checkpoint, acts on the tree, measures
-the result, and asks for help when it is stuck. It records each help event,
-trains on the record, and publishes a new checkpoint. Six jobs follow: accept
-a goal; reason and act with a checkpoint; detect a stuck state; record every
-transition as training data; train and evaluate a new checkpoint; publish and
-fetch through the Hugging Face Hub.
-
-**The layers.** Four layers sit above the L0 to L6 stack of
-[architecture.md](architecture.md#the-level-stack), and they do not renumber
-it. The top
-layer is the human surface: goal intake, approvals, answers, and stop. Below it
-is the loop: controller, stuck detector, and safety gate. Then come the
-services: teacher gateway, trajectory store, dataset builder, checkpoint
-registry, verifier, and code editor. The bottom of the four is the existing
-toolchain and API. The dependencies point down.
-
-**The principles.** The checkpoint is the substrate and the controller is only
-process. The teacher is a scaffold that the trajectory dataset removes. A
-human is the top tier. Every transition is data, a failed step and a human
-correction included. Each resource has one writer, and a failed build discards
-the edit. Every child job runs under `tools/nanochat`. The controller is the
-one exception: it runs for hours and blocks on human input, so it sets
-`NANOCHAT_SANDBOX_BACKEND=none` for itself.
-
-| Role | Responsibility | Model |
-|---|---|---|
-| Controller | owns the loop and the state | deterministic code |
-| Policy | reasons and proposes an action | `nanochat` checkpoint |
-| Teacher | resolves a stuck step | external strong model |
-| Human | sets the goal, approves, and answers | human |
-| Verifier | scores an outcome | tests, evals, and rewards |
-| Editor | writes code and fixes a build | policy or teacher |
-
-The controller never generates text. It selects an action.
-
-**The control loop.** One iteration is one step through `IDLE`, `PLAN`,
-`REASON`, `ACT`, `OBSERVE`, `VERIFY`, `REFLECT`, and then one of `STUCK`,
-`ESCALATE`, `WAIT_HUMAN`, `TRAIN`, `DEPLOY`, `DONE`, or `FAILED`. `ACT` runs
-the action under the sandbox, `WAIT_HUMAN` blocks durably so that a restart
-resumes the goal, and `TRAIN` unloads the reason model first. The controller
-enforces a budget of tokens, teacher calls, GPU seconds, and wall clock at
-each transition, and a spent budget parks the goal.
-
-**The components.** The controller selects the state, enforces the budget,
-calls the safety gate, and writes one trajectory record per transition. The
-goal manager persists each goal with its budget and status. The policy has two
-backends: `NanochatPolicy` loads a checkpoint through `api.py` on the local
-GPU, and `TeacherPolicy` calls one configurable remote model. Either returns a
-shell action, a code patch, a question, or a stop, and the executor runs it
-through `toolchain.py`, never through Bazel or a binary directly. The stuck
-detector fires on a repeated error, a flat verifier score, a step or budget
-limit, no valid action, or a repeated action with no state change. The
-escalation manager routes the event to the teacher, then to the human, and
-blocks the goal durably. The trajectory store is an append-only JSON Lines log
-with a SQLite index and a content hash per record, and the dataset builder
-renders it with `chat.py` for the template and the loss mask and `sft_data.py`
-for the mixture. The verifier treats a build or lint failure as a hard
-failure, then scores the `tools/nanochat check` and `tasks.py` pass rates over
-a pre-populated cache, so a scored goal needs no network. The code editor
-applies a patch, builds and tests it, restores the previous revision on
-failure, and records the failed patch as a negative sample. The lifecycle
-manager owns the GPU tenure and frees the model with `nanochat_model_free`
-before it releases the GPU. The registry holds the version graph, marks one
-version current, and restores the parent when a metric does not improve. The
-Hub transport publishes the container through the `hf` command line interface.
-The safety gate checks every action against a short rule list and a small
-denylist, and the observer writes one log line per step.
-
-**The data model.** A trajectory record carries `id` (the content hash),
-`goal_id`, `step`, `state` (the chat history and a bounded workspace digest),
-`action`, `observation` (exit code, output, and duration), `score`, `stuck`,
-the `intervention` or null, `policy`, `checkpoint`, `revision`, and `time`.
-The data splits into a positive set, an intervention set of teacher or human
-answers, which has the highest value, and a negative set for a later
-preference method. A checkpoint version carries `version`, `parent`,
-`revision`, `dataset` (the training-set hash), `metrics`, and `hub_path`.
-
-**The teacher exit.** Each intervention is a labeled example, and each
-training round distills the teacher into the checkpoint. The loop drops the
-online teacher when a checkpoint stays within 5 percent of the teacher pass
-rate over 20 consecutive held-out tasks with no escalation. The teacher
-returns only for a new task type.
-
-**GPU tenure.** There is one GPU, so the work is serial. Reasoning and
-training both hold it, an evaluation holds it briefly, and a teacher call uses
-only the network. The reason model and the training job therefore cannot share
-the GPU, so the unload step is mandatory.
-
-| Failure | Response |
-|---|---|
-| A build or a test fails | discard the patch, restore the revision, record a negative sample |
-| Training diverges | restore the parent checkpoint |
-| The Hub is down | continue with the local cache |
-| The teacher returns garbage | retry once, then escalate to the human |
-| The human does not answer | park the goal and keep the loop on other goals |
-| The GPU is busy | wait in the queue |
-
-**Safety.** The sandbox protects the host, not the goal, so a separate gate
-applies. A code edit outside the owned directory, a Hub upload, and a Hub
-delete each need human approval. The caps are 200k policy tokens, 10 teacher
-calls, one GPU hour, and six hours of wall clock by default. One action writes
-one immutable audit record. A stop file is checked at every transition, and
-`SIGINT` stops a blocked controller.
-
-**The layout.** One package `python/nanochat_cpp/evolve/` holds the modules
-named above, plus one tool, `tools/evolve`. The state lives outside the tree
-under `~/.cache/nanochat_cpp/evolve/`, and one goal is active at a time. The
-system adds no C++ kernel and no public C function; it reuses `toolchain.py`,
-`api.py`, `chat.py`, `sft.py`, `sft_data.py`, `rl.py`, `tasks.py`,
-`checkpoint.py`, the C ABI in `include/nanochat/capi.h`, the `tools/nanochat`
-entry point, and `notebooks/pi_agent.py`, which is the precedent for the
-teacher path.
-
-**The one open risk.** A weak verifier lets the loop drift, so keep held-out
-tests against reward hacking. The other risks have a control in the table
-above: the teacher spend has a hard cap, an unsafe edit has a rollback gate,
-SFT keeps a mixed dataset and a regression suite, and the controller relies on
-`nanochat.slice` for its host limit.

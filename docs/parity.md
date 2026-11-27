@@ -550,7 +550,7 @@ next to the rows they qualify.
   it as a direct warm start. `//tests:sft_parity_test` restates the header with
   the shape the tensors have, in its own temporary directory. The two real
   fixes are a fixture that records the tiny config, or a warm-start load that
-  skips the recorded-config check. Section 10 of the plan records it.
+  skips the recorded-config check.
 
 ### T1 — Native tokenizer reimplementation
 
@@ -589,9 +589,9 @@ only.
 
 **Status:** `open`. The reference shards documents by rank, reduces the
 gradients with an all-reduce, and makes the ranks agree on `inf` and `nan`
-handling. `nanochat.cpp` runs one process. The project now targets two T4 GPUs
-in a Kaggle Notebook, so data parallel training enters the scope. The design
-is in [distributed.md](distributed.md).
+handling. `nanochat.cpp` runs one process, and the tree trains on one device
+group, so data parallel training is in scope. The design is in
+[distributed.md](distributed.md).
 
 The tree implements the C++ host reference and the harness integration for
 architecture support. The model's loss is a mean, so the harness scales each
@@ -642,7 +642,7 @@ mark it `open` until measured.
 
 ### What the label requires
 
-[docs/parity.md](parity.md) defines a parity claim. Three items are necessary:
+This document defines a parity claim. Three items are necessary:
 
 1. A row in the parity table with a status. The status is `closed`,
    `equivalent`, `open`, or `out-of-scope`.

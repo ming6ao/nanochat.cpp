@@ -4,8 +4,8 @@ The tree holds one model, and it holds the slot for a second one. This
 document states the slot: what a model package contains, what a new model may
 edit, and what proves that adding one leaves the first model unchanged.
 
-The device axis is closed. A new backend is not planned, so the two GPUs this
-tree runs on are the two it will run on. Their declaration is
+The device axis is closed. A new backend is not planned, so the one GPU the
+tree runs on is the one it will run on. Its declaration is
 `backends/*/caps.json`, and the four layers behind it are in
 [emulation-engine.md](emulation-engine.md). The tiers of the kernel seam are
 in [kernels.md](kernels.md#the-seam-and-its-four-tiers).
@@ -74,9 +74,9 @@ models/<name>/
 ```
 
 `block_kinds/` is per model by default. A kind shared by two models moves to a
-shared package only as a contract change, because `AGENTS.md` [the model
-description](#the-model-description) forbids two model owners editing one
-file.
+shared package only as a contract change, because
+[../AGENTS.md](../AGENTS.md) gives one owner to one file and forbids two model
+owners editing one of them.
 
 ## The model description
 
@@ -201,20 +201,32 @@ Four things belong to a model rather than to this document:
 
 - **Its rows.** The generator reads `models/*/spec.json`, so a model that is
   declared has a row.
-- **Its graph coverage.** A passing row proves the train step and decode, and a
-  complete row proves all five graphs of [model.md](model.md). A row that skips
-  a graph names the one it skips.
+- **Its graph coverage.** A complete row proves all five graphs of
+  [model.md](model.md).
 - **Its fixtures and tolerances.** They live under `models/<name>/fixtures/`
   and `tolerances.json`, so a model owns its numeric contract. A tolerance
   change is a contract-owner review, because a loosened tolerance turns the
   isolation gate into self-certification.
-- **Its rendering.** The committed matrix is
-  [conformance-matrix.md](conformance-matrix.md), rendered by
-  `python3 tools/gen_matrix.py` and validated by the same program with
-  `--check`. `//tests:matrix_gate_test` runs the check in the T0 loop.
+- **Its rendering.** The committed matrix is the generated region below,
+  rendered by `python3 tools/gen_matrix.py` and validated by the same program
+  with `--check`. `//tests:matrix_gate_test` runs the check in the T0 loop.
 
 `tools/isolation_gate.py` is the companion gate of [cross-package
 non-interference](#cross-package-non-interference).
+
+<!-- BEGIN: conformance-matrix -->
+Models: nanochat-default.  Flagship (T2): nanochat-default.
+
+| Model | Tier | Device | Graphs | Status |
+|---|---|---|---|---|
+| nanochat-default | T0 CPU | cpu | train step, prefill, decode, eval, generate | pass |
+| nanochat-default | Emulation | h100 | train step, prefill, decode, eval, generate | pass |
+| nanochat-default | T2 GPU parity | gpu | train step, prefill, decode, eval, generate | pending |
+
+Tier rule: T0 CPU for every model; Emulation for a device with no physical sample; T1 GPU correctness on real silicon; T2 GPU parity only for the flagship, at a wave boundary.
+
+A passing row covers at least `train step` and `decode`; a row that skips a graph must say so in the Graphs column.
+<!-- END: conformance-matrix -->
 
 ## The model checklist
 
@@ -260,8 +272,8 @@ extension first:
 
 The public API (`model.h`, `config.h`, `tensor.h`, `kernels.h`) is stable by
 default. Prefer an additive change. Keep an edit to a frozen header
-architect-owned and local to the seam, as `AGENTS.md` [purpose and
-scope](#purpose-and-scope) requires.
+architect-owned and local to the seam, as
+[../AGENTS.md](../AGENTS.md) requires.
 
 - **Add a model**: add `models/<name>/` that ships a `spec.json`. No layer above
   it changes.
@@ -274,15 +286,3 @@ scope](#purpose-and-scope) requires.
 - **Optimize**: profile on native Linux, because CUPTI is unavailable under
   WSL2. Priority order: attention forward and backward, Muon, `QkPrep`, and the
   sparse embedding backward ([performance.md](performance.md)).
-
-## Appendix A. The model contract in one page
-
-A model brings:
-
-- `models/<name>/spec.json`
-- `models/<name>/fixtures/*.bin`
-- `models/<name>/tolerances.json`
-- `models/<name>/BUILD.bazel`
-
-The model edits no other directory. The contract party supplies the seam, the
-spec vocabulary, and the capability bits when a model needs a new one.

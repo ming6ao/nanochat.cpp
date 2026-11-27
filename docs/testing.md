@@ -18,7 +18,8 @@ been tested on CPU. All tiers run under a resource profile; see
 ### The four conformance tiers
 
 Four of the tiers above are the **conformance** tiers, and those four are the
-Tier axis of the matrix in [conformance-matrix.md](conformance-matrix.md):
+Tier axis of the matrix in
+[model-bringup.md](model-bringup.md#the-conformance-matrix):
 
 | Tier | Proves | Needs silicon |
 |---|---|---|
@@ -47,9 +48,9 @@ train step and breaks in prefill looks green.
 
 **The matrix is generated and checked, never maintained.** It is rendered by
 `python3 tools/gen_matrix.py` from `models/*/spec.json` and
-`backends/*/caps.json`, and a document is validated against the derivation
-with `python3 tools/gen_matrix.py --check --matrix
-docs/conformance-matrix.md`. A row for an undeclared model, a tier the tier
+`backends/*/caps.json`, and the region is validated against the derivation
+with `python3 tools/gen_matrix.py --check`. A row for an undeclared model, a
+tier the tier
 rule does not produce, a duplicate row, and a passing row that skips the train
 step or decode all fail, with the offending label named.
 `//tests:matrix_gate_test` runs the check in the T0 loop, so a hand-edited row
@@ -127,8 +128,7 @@ per-neighbor selection, including a mixed group.
 two GPUs. On a host without NVLink peer access the T1 test exercises the
 host-staged fallback. See
 [distributed.md](distributed.md) [Native collectives over NVLink and
-RDMA](distributed.md#native-collectives-over-nvlink-and-rdma), [The two-GPU
-Kaggle session](distributed.md#the-two-gpu-kaggle-session).
+RDMA](distributed.md#native-collectives-over-nvlink-and-rdma).
 
 The suite targets carry the `sim` tag. They are CPU-only and fast, so they
 stay in the default `tools/nanochat test` loop; the tag exists so a merge gate
@@ -182,33 +182,14 @@ the common record layouts stable, and `tools/fixture_common.py` holds the
 shared helpers. Each fixture kind keeps its own format and runtime
 requirements.
 
-### The two SFT fixture kinds
-
-`tools/dump_fixtures.py sft` writes four files, and
-`tools/dump_fixtures.py sft_loop` writes the fifth. Both are tier T0.
-
-`tests/data/sft_pack_fixture.bin` is `NANCHAT1` plus JSON: the eight
-conversations, the reference render, the transcribed packer, the synthetic
-mixture order, and the fixture tokenizer.
-
-`tests/data/sft_step_fixture.bin` is a `NANOORC1` record file: the pinned
-settings and the per-step loss, gradient norm, parameter L2, rate multiplier,
-and Muon momentum of an eight-step reference trajectory.
-
-`tests/data/sft_rows_fixture.nchsft` is the `NCSFT001` packed row shard that
-the same packer produced.
-
-`tests/data/sft_base_fixture.ckpt` is the `NCHKPT01` checkpoint with the
-reference parameters and the reference optimizer moments at step 0.
-
-`tests/data/sft_loop_fixture.bin` is a second `NANOORC1` file: the progress
-stream, the rate multiplier, the momentum, the epoch, the loss curve, and the
-packed bits-per-byte of the same eight steps.
-
-Both kinds are hermetic. They read a reference checkout to generate the bytes
-and never again afterwards: every gate that consumes a fixture imports no
-torch, opens no network socket, and needs no tokenizer artifact. `sft_loop`
-reads the shard, the base checkpoint, and the pack fixture, so it runs second.
+Two of the kinds are the SFT pair. `tools/dump_fixtures.py sft` writes four
+files, and `tools/dump_fixtures.py sft_loop` writes the fifth, and both are
+tier T0. What each file holds, and the settings the two share, are [the
+fixtures](parity.md#fixtures) of `docs/parity.md`. Both kinds are hermetic: they
+read a reference checkout to generate the bytes and never again afterwards, so
+every gate that consumes a fixture imports no torch, opens no network socket,
+and needs no tokenizer artifact. `sft_loop` reads the shard, the base
+checkpoint, and the pack fixture, so it runs second.
 The pinned settings live in one module, `tools/sft_fixture.py`, which both
 kinds import, so the step and the loop fixtures cannot disagree.
 
@@ -277,10 +258,11 @@ generated on the CPU with torch and the runtime tests never import torch.
 
 ## SFT parity gates
 
-The supervised-fine-tuning rungs of `docs/parity.md` [Supervised fine-tuning
-reference parity](parity.md#supervised-fine-tuning-reference-parity), [the
-four rungs](parity.md#the-four-rungs) have one gate each. Every one compares
-one backend against one committed fixture, as `docs/parity.md` requires.
+[Supervised fine-tuning reference parity](parity.md#supervised-fine-tuning-reference-parity)
+in `docs/parity.md` owns the claim: [the four rungs](parity.md#the-four-rungs),
+the pinned settings, and the fixtures. This section lists the gate of each rung
+and the state of every gate. Each gate compares one backend against one
+committed fixture, as `docs/parity.md` requires.
 
 | Gate | Tier | Fixture | What it compares |
 |---|---|---|---|
@@ -524,7 +506,8 @@ only gate that can prove the claim.
 
 Two limits are load bearing. [the reason this stays
 fast](#the-reason-this-stays-fast) states that the interposer proves the call
-shape and computes nothing. Section 14 states that only hardware proves a
+shape and computes nothing. [emulation-engine.md](emulation-engine.md)
+[limits](emulation-engine.md#limits) states that only hardware proves a
 tensor-core layout.
 
 ### Extend the tier
@@ -552,8 +535,8 @@ Gate: the test passes.
 #### The shared rounding header
 
 The header is `include/nanochat/fp8.h`. It sits under `include/nanochat/`, so
-the CPU backend and the emulation engine both reach it below the seam. This
-resolves open question 1 of emulation-engine.md.
+the CPU backend and the emulation engine both reach it below the seam, and the
+two share one rounding.
 
 The header holds the encoding, the decoding, and the round trip for both
 formats:
@@ -578,7 +561,8 @@ Gate: the test passes. It passes today.
 #### The fp8 graph of the CPU backend
 
 Add the storage tags and the scaled GEMM seam
-(precision.md sections 3 and 5). Implement
+([precision.md](precision.md) [the storage tags](precision.md#the-storage-tags)
+and [the GEMM seam](precision.md#the-gemm-seam)). Implement
 `GemmScaledFp8` in `backends/cpu/kernels.cc`. The implementation quantizes,
 accumulates in fp32, and dequantizes.
 
@@ -603,7 +587,8 @@ tools/nanochat test --profile h100 --suite correctness --config=fp8
 
 The run must reach the committed fp8 golden. The golden is the CPU emitter's
 output ([the fp8 trace leg](#the-fp8-trace-leg)), so the CPU and emulation
-legs hold today. The device leg waits for a Hopper measurement.
+legs hold today. The device leg is retired
+([the target list](#test-architecture-fixture-replay)).
 
 #### The `cublasLt` coverage
 
@@ -867,9 +852,9 @@ the design.
 5. Floating-point results are not records. Their contract is the per-stage
    parity tests of testing.md, each with one bound and one
    committed fixture.
-6. The device leg repeats across two runs and compares the discrete records
-   again. The device kernels use atomic scatter-add operations, so a byte order
-   is not a contract, but a discrete result is.
+6. A device run would repeat across two runs and compare the discrete records
+   again, because a byte order is not a contract but a discrete result is. No
+   target runs one today ([the target list](#test-architecture-fixture-replay)).
 
 The status table in [post-training.md](post-training.md) marks the SFT
 renderer, the SFT packer, the SFT loop, the `rl_step` subcommand, and the RL
@@ -909,14 +894,16 @@ compares its own section of one committed fixture.
 The contract has four clauses.
 
 1. Each leg equals its fixture section, byte for byte.
-2. The device leg reproduces its section across two runs.
+2. A device run reproduces its section across two runs. No target runs one
+today ([the target list](#test-architecture-fixture-replay)).
 3. The greedy token identifiers and the argmax equal the section on every
    target.
 4. The caps invariant is exact: a simulated profile changes no value.
 
 Clause 3 uses the sampled evaluation entry of [parity.md](parity.md#e1-sampled-evaluation-rng). parity.md records greedy
-generation as bit-identical. Clause 3 holds only for a peaked model head.
-[greedy tie rule](#greedy-tie-rule) defines the tie rule.
+generation as bit-identical. Clause 3 holds only for a peaked model head, and
+a 10-layer model agrees on all three targets. [greedy tie rule](#greedy-tie-rule)
+defines the tie rule.
 
 ### Record classes and where the bounds live
 
@@ -1030,8 +1017,9 @@ the four phases.
 
 #### Reference configuration
 
-The device leg needs a CUDA GPU at `sm_75` or newer, so it runs on the Kaggle
-T4 or the H100 node. The sandbox caps memory at 5 GiB high and 6 GiB max.
+The trace is pinned to the shape of the committed golden, so a device run needs
+a GPU at `sm_75` or newer and a fixture of its own. The sandbox caps memory at
+5 GiB high and 6 GiB max.
 
 ```text
 num_layers = 10
@@ -1136,15 +1124,3 @@ per-merge GPU budget in the merge-gate section of [AGENTS.md](../AGENTS.md).
   flips no identifier is caught by the parity tests, not here.
 - The GPU's memory and the 5 GiB sandbox cap bound the sequence length and the
   vocabulary. Keep `seq_len` at or below 256.
-
-### Open questions
-
-1. Does clause 3 hold on a CUDA GPU for a 10-layer model? Resolved by Phase 3:
-   the identifiers agree on all three targets.
-2. Does the operator accept the reduction in [the reduction, stated first](#the-reduction-stated-first)? If the operator needs
-   bit equality on the device leg, choose Path B.
-3. Should the comparison run in continuous integration, or only at merge? The
-   GPU tier suggests merge only, and that section settles it. The `manual` tag
-   keeps the CPU target out of the inner loop.
-4. Is `vocab_size = 512` acceptable for the parity goal? The production model
-   uses 32768.

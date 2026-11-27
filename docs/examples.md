@@ -109,23 +109,20 @@ comments cite an answer by its ID.
 
 ## Line budget
 
-An example stays small enough to read in one sitting. The budget is a ceiling
-on lines of code, with the header comment excluded, because the header comment
-is where the run command and the one-line change live:
+An example stays small enough to read in one sitting. `hello_world` has a
+budget of 70 code lines, and `checkpoint_roundtrip` has a target of 90.
 
-| Example | Budget | Today |
-|---|---|---|
-| `hello_world/hello_world.cc` | 70 | 66 code lines, 97 with comments and blanks |
-| `checkpoint_roundtrip/checkpoint_roundtrip.cc` | 90 | 194 code lines, 256 with comments and blanks |
+The budget counts code lines only. The header comment stays outside the count,
+because it holds the run command and the one-line change.
 
-`hello_world` sits under its budget. `checkpoint_roundtrip` is over it, and
-the overrun is the printing: the format name, the stage name, the dtype name,
-and the shape text are one small switch or helper each, and the metadata block
-and the record table are one line per field and per record. The plan's 90-line
-target assumed a two-line metadata print. Cutting it back to the budget means
-dropping the table that makes the example useful as documentation, so the file
-keeps the table and the budget for this example is the honest number: treat 90
-as the target and about 200 as the ceiling.
+The budget is a target for a new example and not a gate on a change. A round
+trip prints more than an inference run: the format name, the stage name, the
+dtype name, the shape text, and one line per field and per record. Cutting the
+example back to 90 lines means dropping the table that makes it useful as
+documentation, so treat 90 as the target and about 200 as the honest ceiling.
+
+A change that pushes an example past its ceiling states why in the same change,
+or it drops a feature.
 
 ## Guard rails
 

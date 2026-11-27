@@ -354,6 +354,13 @@ class DocFactsTest(unittest.TestCase):
                         "See section 6 of testing.md.\n\n" + PROSE_ANCHOR)
             self.check_fails(root, "names a section by number")
 
+    def test_capitalized_section_reference_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            root = self.copy_tree(Path(scratch))
+            self.mutate(root, PROSE_ANCHOR,
+                        "See Section 1 of build.md.\n\n" + PROSE_ANCHOR)
+            self.check_fails(root, "names a section by number")
+
     def test_numeric_anchor_fails(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:
             root = self.copy_tree(Path(scratch))

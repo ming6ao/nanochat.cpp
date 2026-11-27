@@ -13,7 +13,8 @@ T4: base training, then SFT, then RL, from one job file. It clones the tree and
 builds from source, because the install root carries no `tools/nanochat` and no
 stage binary. Its four cells are setup, environment, run, and collect, and
 `colab_setup.py` holds the two calls they make. `pipeline_job.json` is the
-committed example job. See `docs/post-training.md` Part 2, section 6.2.
+committed example job. See `docs/post-training.md` [the chain: one job file,
+three stages].
 
 ## Run order
 
@@ -45,7 +46,8 @@ driver warm start uses the same parameter-only read.
 
 The C++ mesh training driver writes `metrics.jsonl` and `summary.json` in the
 run directory. The notebook polls the two files, so a cell never blocks on the
-training loop. See `docs/distributed.md` Part 1, section 6.6.
+training loop. See `docs/distributed.md` [invariants] for the one metric
+record.
 
 ## Hugging Face Hub layout
 

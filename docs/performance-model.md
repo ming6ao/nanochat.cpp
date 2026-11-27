@@ -502,8 +502,7 @@ harness therefore drains at a phase boundary only on a step that logs
 (`log_every`), so a run pays for the split once per `log_every` steps and
 never on the steps between. The record of a logged step is exact. kernels.md
 [the vectorized row kernels](kernels.md#vectorized-row-kernels) holds the
-arithmetic and [the rate backlog](kernels.md#the-rate-backlog) holds the
-change.
+arithmetic and the change.
 
 A *row* joins a benchmark row on four identity keys, and both schemas state
 them with the same spelling:
@@ -644,20 +643,15 @@ with the bound for the same family.
 
 | Reference | Measured | Bound | Fraction |
 |---|---:|---:|---:|
-| The `lm_head` GEMM, `M=16384 N=32768 K=768`, fp32, T4, in PyTorch | 92.9 ms | 8.1 TFLOP/s | 1.09 |
-| The same GEMM in nanochat.cpp, before the call fix | 229.1 ms | 8.1 TFLOP/s | 0.44 |
-| The full d12 forward, `B=16 T=1024`, fp32, T4 | 679 ms | 8.1 TFLOP/s | — |
 | The depth-24 run, eight H100 GPUs, fp8 | 99 min | about 57 min | 0.57 |
 
-Two lessons come from the table.
+Two rules govern the fraction.
 
-1. **A fraction above 1.0 means the table peak is wrong.** The first row is
-   8.8 TFLOP/s measured against an 8.1 TFLOP/s table value. The table rate is
-   likely a base-clock value. Fix the table, and do not absorb the fault into a
-   factor.
-2. **The fraction is a diagnostic, not an input.** The 0.44 row is a real
-   defect that the fix in `backends/cuda/gemm.cu` removed. The model points at
-   the family; the measurement confirms it.
+1. **A fraction above 1.0 means the table peak is wrong.** A measured rate above
+   the table value is not a factor to absorb. The table rate is likely a
+   base-clock value, so fix the table.
+2. **The fraction is a diagnostic, not an input.** The model points at the
+   family, and a measurement confirms it.
 
 The d24 fraction of 0.57 is the target to beat. Each of the four gap items in
 [the bound at the depth-24 shape](#the-bound-at-the-depth-24-shape) is a
@@ -826,10 +820,10 @@ comparison of a bound with a measurement at one revision, and it is generated.
 4. The roofline labels the dense attention and the cast as memory bound, and the
    matrix multiplies as compute bound.
 5. The estimator reproduces the bound in [the bound at the depth-24 shape](#the-bound-at-the-depth-24-shape) for the depth-24 shape.
-6. The measured attention rows from phase A0 of
-   attention.md appear in [the backward tile](attention-hopper.md#the-backward-tile) with their fractions, from
-   `tools/nanochat attain`. `//python:attain_test` holds the join, the shape
-   matching, the fraction rule, and the validating-device rule.
+6. The measured attention rows of
+   attention.md [The Hopper path](attention.md#the-hopper-path) appear with their
+   fractions, from `tools/nanochat attain`. `//python:attain_test` holds the
+   join, the shape matching, the fraction rule, and the validating-device rule.
 7. The phase sums equal `step_seconds`, and the depth-24 values of [the numbers a benchmark reports](#the-numbers-a-benchmark-reports)
    are reproduced. A plan without Muon steps adds no Muon row.
 

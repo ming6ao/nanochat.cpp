@@ -75,8 +75,8 @@ A plan has one dimension more than a model: `(model, device, graph)`. Decode
 and training want different choices on one device, and a mesh run wants one
 plan per rank, so the planner is not a member of the model.
 
-[planner.md](planner.md) states the request, the five graphs, the ten
-compositions, the registration, and the refusals.
+[model.md](model.md#the-device-and-graph-plan) states the request, the five
+graphs, the ten compositions, the registration, and the refusals.
 
 A plan is pure, so a test builds one for a fabricated capability mask. That is
 what lets this tier prove a backend before the backend exists.
@@ -387,11 +387,9 @@ computes its only numeric answer. The fp8 layer set is the eligible matrix
 multiplies of [precision.md](precision.md), and `src/fp8_policy.h` states the
 rule.
 
-The declaration states the fp8 support and the fp8 rate:
-
-| Device | fp32 | bf16 | fp8 | fp8 support |
-|---|---:|---:|---:|---|
-| h100 | 66.9 TFLOP/s | 989 TFLOP/s | 1,979 TFLOP/s | yes |
+`backends/cuda/caps.json` declares the fp8 support of each device and its
+three rates: fp32, bf16, and fp8. That file is the one copy of the numbers, so
+this document states the rule and not the rates.
 
 The rate is dense and non-sparse. `//tests:device_profile_test` holds three
 rules. A nonzero fp8 rate means the support flag is set, and the opposite. An
@@ -529,7 +527,7 @@ the engine would agree with it by accident.
 
 - [build.md](build.md): the layers, the build configurations, and the backends.
 - [kernels.md](kernels.md): the seam, the kernel inventory, and the GEMM arms.
-- attention.md [The Hopper path](attention-hopper.md): the Hopper path, and the plan of its
-  backward tile.
+- attention.md [The Hopper path](attention.md#the-hopper-path): the Hopper path
+  and its tile.
 - testing.md: the test tiers, the trace, and the tolerances.
 - precision.md: the fp8 design this document supports.

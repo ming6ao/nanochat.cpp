@@ -101,8 +101,8 @@ launch + elementwise = loop - polar:step
 share of the step     = (launch + elementwise) / muon:step(ns=5)
 ```
 
-The removed rows put the share above the 2 percent floor of the [the
-cause](#the-cause) inequality at both profiles. The batched GEMM was therefore
+The removed rows put the share above the 2 percent floor of the stage
+inequality at both profiles. The batched GEMM was therefore
 written instead of stopping on a negative result.
 
 **The pass savings, measured end to end.** The fusion folds three elementwise
@@ -436,63 +436,24 @@ the throughput, together. One idea of the pair may be smaller than the bar.
 The loop stops at the iteration cap, or when the best remaining pair falls
 below the bar.
 
-### What the tree holds today
-
-| Part | Path | State |
-|---|---|---|
-| One H100 base trace, traced and analyzed | `profiles/h100-base-20step/` | A local artifact, and git ignores it. 20 steps, 190317 device operations |
-| The same trace after the gradient-norm fix | `profiles/h100-base-after-gradnorm/` | A local artifact. The step falls from 76.9 to 36.6 ms of device time, and 25.4 ms of the remaining device time is 7,190 tiny GEMM launches |
-| One measured base step at the reference shape | `profiles/h100-big-ref/`, and the `train_h100_big` entry of [baselines.json](baselines.json) | Measured. 180.37 ms per step against a 64.09 ms bound, so the fraction is 0.355. No trace yet, so the gap is not split |
-| The analyzer that produced it | `.agents/skills/pgo/scripts/summarize_trace.py` | The standalone form. `nanochat_cpp.pgo analyze` is the tested form |
-| The Modal function that produced it | `tools/modal/app.py`, `profile_h100` | Done for `base` on `h100` only |
-| The uniform step record | `include/nanochat/logger.h`, `LogRecord` | Done. `step_ms`, `mfu`, `forward_ms`, `backward_ms`, `optim_ms`, `sync_ms`, `data_ms` |
-| The predicted step time | `tools/nanochat roofline` | Done. CPU only, no queue |
-| The stage loggers | `src/sft_command.cc`, `src/rl_worker_command.cc` | **Gap.** Both print free text, so only `base` writes `metrics.jsonl` |
-| The deterministic loop | `python/nanochat_cpp/pgo.py`, `python/tests/pgo_test.py` | Done. Five commands, five schemas, 29 T0 tests |
-| The stage-generic tracer and measurer | `tools/modal/app.py`, `profile_stage` and `measure_stage` | Done. Four stages, both devices, the 180 second cap, one driver |
-| The procedure | `.agents/skills/pgo/` | Done. `SKILL.md`, three references, four wrappers, one wrapper test |
-| The entry point | `tools/nanochat pgo` | Done. A forwarder, so the loop obeys the one-command rule |
-| A Bazel disk cache for the image | `.bazelrc`, `tools/modal/app.py` | **Landed as a run-time cache.** The image holds no build, and each container builds once against `NANOCHAT_BAZEL_CACHE` on the `nanochat-build-cache` Volume. [the traps this work already hit](#the-traps-this-work-already-hit) records why the image cannot hold it |
-
-#### The traps this work already hit
-
-| Trap | Fact |
-|---|---|
-| A bare `--` before the application | Version 2023.4.4 reads it as an empty long option and rejects the whole line as ambiguous. Put the application directly after the options |
-| `--duration` | Absent in 2023.4.4. Enforce the 3 minute cap from the host and accept a non-zero exit that still wrote a trace |
-| `cublas_api_sum` | Not a report name in 2023.4.4, and the database holds no cuBLAS table. A host question needs `--sample=cpu --backtrace=fp` |
-| The profiler itself | It adds about 28 percent to the step time. Score on the untraced run only |
-| `add_local_dir` | It hashes the tree, so each patch invalidates the image. A disk cache Volume is required for this loop to be affordable |
-| CUPTI on the local GPU | Not available under WSL2. Every trace comes from the container |
-| A Volume inside an image build | Modal attaches a Volume to a function, not to an image, so `--disk_cache` cannot reach a build inside an image. Row PGO.5 is therefore a run-time cache and not an image cache, and the build moved to the container for that reason |
-| `--sample` in 2023.4.4 | Valid, and it needs `--backtrace` to name a function. The default trace takes no sample |
-| A stage that needs a warm start | `sft`, `rl`, and `eval` run here on a fresh model. The trace measures a throughput, and the shapes do not change |
-
 ### The loop
 
-#### The phases
+One command runs one step of the loop, and `tools/nanochat pgo status
+--stage S --device D` prints the step the loop needs next, so an interrupted
+session resumes in one command. `pgo measure --point before` writes
+`before/measurement.json`, `pgo trace` writes `before/trace/`, and `pgo
+analyze` writes `before/analysis.json` and `before/chrome.json`. `pgo compare`
+writes `verdict.json` and `loop.json`, and `pgo measure --point after` writes
+`after/measurement.json`. The `pgo` rows forward to
+`python -m nanochat_cpp.pgo`, and the skill's four wrappers forward there too.
+`pgo trace` runs `modal run tools/modal/app.py::profile_stage`, and `pgo
+measure` runs `::measure_stage`; each one then copies the artifacts home with
+`modal volume get`.
 
-| Phase | Command | Artifact |
-|---|---|---|
-| 0 baseline | `tools/nanochat pgo measure --stage base --device h100 --point before` | `before/measurement.json` |
-| 1 trace | `tools/nanochat pgo trace --stage base --device h100` | `before/trace/` |
-| 2 analyze | `tools/nanochat pgo analyze --stage base --device h100` | `before/analysis.json`, `before/chrome.json` |
-| 3 rank | the `pgo-analyst` subagent reads `analysis.json` and the source | `ideas.json`, exactly two ideas |
-| 4 implement | two `pgo-implementer` subagents, one worktree each, or one when the file sets overlap | `idea-K/patch.diff`, `evidence.json` |
-| 5 verify | one `pgo-verifier` on the patch, then the combined gate on the merged tree | `gate.json` |
-| 6 apply and measure | apply both patches, then `measure --point after` | `after/measurement.json` |
-| 7 compare and record | `tools/nanochat pgo compare --stage base --device h100` | `verdict.json`, `loop.json` |
-
-`tools/nanochat pgo status --stage S --device D` prints the phase the loop
-needs next, so an interrupted session resumes in one command. The `pgo` rows
-forward to `python -m nanochat_cpp.pgo`, and the skill's four wrappers forward
-there too. `pgo trace` runs `modal run tools/modal/app.py::profile_stage`, and
-`pgo measure` runs `::measure_stage`; each one then copies the artifacts home
-with `modal volume get`.
-
-The orchestrator runs phases 0, 1, 2, 6, and 7 as scripts, so a number in the
-state file never comes from a language model. Phases 3, 4, and 5 are the three
-agent roles of [the scheduling graph](#the-scheduling-graph).
+The orchestrator runs the measure, the trace, the analysis, the apply, and the
+compare as scripts, so a number in the state file never comes from a language
+model. The rank, the implement, and the verify steps are the three agent roles
+of [the scheduling graph](#the-scheduling-graph).
 
 #### The measurement protocol of the loop
 
@@ -708,12 +669,13 @@ The rules that keep the graph safe in this repository:
 
 - An implementer never touches a GPU and never calls Modal. It builds its
   worktree and runs the T0 tier. Measurement stays in the orchestrator, so the
-  loop keeps the single-GPU discipline of `AGENTS.md` [the scheduling graph](#the-scheduling-graph).
+  loop keeps the single-GPU discipline that [the scheduling graph](#the-scheduling-graph) states.
 
   It never edits a frozen header, `MODULE.bazel`, `.bazelrc`, or another
   workstream's directory. A patch that needs one comes back rejected.
-- One writer per worktree, per `AGENTS.md` [what the tree holds today](#what-the-tree-holds-today). Two implementers run in
-  parallel only when the analyst's file sets do not intersect.
+- One writer per worktree, as [../AGENTS.md](../AGENTS.md) states in its rules
+  on worktrees. Two implementers run in parallel only when the analyst's file
+  sets do not intersect.
 - The two verifiers run in parallel on the two patches. The combined gate is
   one run, in the orchestrator, because it reads the merged tree.
 - No role commits. The orchestrator applies the patches to the working tree and
@@ -756,7 +718,7 @@ the H100, traced:
 
 The analyzer reports this signature table for that step, and
 `docs/performance.md` [The profile-guided optimization
-loop](#the-profile-guided-optimization-loop), [reproduction](#reproduction)
+loop](#the-profile-guided-optimization-loop), [the debugging interface](#the-debugging-interface)
 records the command that writes it again:
 
 | Signature | Ceiling |
@@ -777,54 +739,36 @@ tree. The second idea the loop took from the same trace is the per-layer
 blocking scalar read, and it stays open. Iteration 2 of this target needs a
 fresh trace of the current tree, because the signature table has moved.
 
-### The first iteration, measured
+### The noise floor of the gate
 
-The loop ran on `base` on the H100 with a cap of one iteration. The tree
-before the iteration measured 69.18 ms per step, 59209 tokens per second, and
-1.4845 percent MFU.
-
-The trace put the host side of the step first: `driver_call_overhead` 0.3241,
-`blocking_dtoh_scalars` 0.3197, `host_own_code` 0.2726, and `tiny_gemm_tile`
-0.2172. The pair held two ideas:
-
-1. one staged read per scalar array per pass, in `src/model.cc`, replacing 32
-   synchronous copies per step with two;
-2. one batched GEMM per head in the grouped-query attention backward, in
-   `backends/cuda/kernels/attention.cu`, replacing 2048 launches per step with a
-   call per head.
-
-The measurement returned 42.90 ms per step, 95496 tokens per second, and
-2.3512 percent MFU. The gain was 38.0 percent of the step and 58.4 percent of
-the MFU. The two points of the comparison do not overlap. Idea 1 alone
-measured 64.76 ms and 1.5704 percent, which is 6.4 percent of the step.
-
-Two things about the tree came out of the iteration and belong in the plan.
-
-The first is the noise floor of the correctness gate. Two runs of the
-unchanged tree differ by 9.1e-4 relative on the loss over 200 steps. The
-cublasLt plan cache picks its algorithm by timing, so the reduction
+Two runs of the unchanged tree differ by 9.1e-4 relative on the loss over 200
+steps. The cublasLt plan cache picks its algorithm by timing, so the reduction
 order follows the run. A declared tolerance of 1e-4 therefore sits below the
-tree's own spread, and it fails for every patch. The gate now compares against
-the measured floor, which `references/gates.md` of the skill records.
+tree's own spread, and it fails for every patch. The gate compares against the
+measured floor, which `references/gates.md` of the skill records, and
+[the log](#logs) states the run that measured it.
 
-The second is the cost of the profiler. It was 28 percent of an older 322 ms
-step, and it was 1.7 times a 69 ms step. The step issues about 16000 driver
-calls either way, and each call costs about 3 microseconds to instrument. The
-overhead therefore follows the call count, so a faster step carries a larger
-multiple. Nothing in the loop compares a traced millisecond with a measured
-one, which is why [the measurement protocol in the profile-guided optimization
-loop](#the-measurement-protocol-of-the-loop)
-holds.
+### The cost of the profiler
 
-`iter-01/ideas.json` records the candidate the pair did not take. Both
+The profiler cost 28 percent of an older 322 ms step, and 1.7 times a 69 ms
+step. The step issues about 16000 driver calls either way, and each call costs
+about 3 microseconds to instrument. The overhead therefore follows the call
+count, so a faster step carries a larger multiple. Nothing in the loop compares
+a traced millisecond with a measured one, which is why [the measurement protocol
+in the profile-guided optimization
+loop](#the-measurement-protocol-of-the-loop) holds.
+
+### The host path the pair did not take
+
+`iter-01/ideas.json` records a candidate of the same trace. Both
 `ops::SmearForward` and `ops::SmearBackward` run on the host and stage the
-whole activation. They own the 25 ms stall of the trace, and their ceiling is
-0.2726. A device path needs a new seam entry or a new `PointwiseOp` code. Such
-a change edits `include/nanochat/kernels.h`, a frozen header, so the architect
-must approve it before iteration 2 takes it. [kernels.md](kernels.md) [the two
-kernel designs](kernels.md#two-kernel-designs-and-what-landed) carries the
-related design, which removes the two per-layer scalar readbacks without
-touching the Smear path.
+whole activation. They own a ceiling of 0.2726 on that trace. A device path
+needs a new seam entry or a new `PointwiseOp` code. Such a change edits
+`include/nanochat/kernels.h`, a frozen header, so the architect must approve it
+before a loop takes it. [kernels.md](kernels.md) [the two kernel
+designs](kernels.md#two-kernel-designs-and-what-landed) carries the related
+design, which removes the two per-layer scalar readbacks without touching the
+Smear path.
 
 ### Cost and wall clock
 
@@ -854,7 +798,6 @@ prerequisite.
 
 ## CPU backend performance
 
-
 ### The measured baseline
 
 This document records a baseline for base training on the CPU. The baseline
@@ -862,9 +805,9 @@ compares the PyTorch nanochat reference with the `nanochat.cpp` CPU backend.
 Use this baseline to measure a future change to the CPU backend.
 
 The CPU backend in `backends/cpu/kernels.cc` started as a correctness
-reference. Phases 1 to 3 of this document added a blocked and
-threaded GEMM. They also vectorized the optimizer and the elementwise
-families. The scalar baseline and the promoted baseline are both below.
+reference. A blocked and threaded GEMM followed, and the optimizer and the
+elementwise families became vectorized. The scalar baseline and the promoted
+baseline are both below.
 
 #### Host and configuration
 
@@ -942,12 +885,12 @@ The ratios are:
 - The promoted `nanochat.cpp` against the scalar `nanochat.cpp`: about 82
   times.
 
-#### Promoted baseline (Phase 4)
+#### The promoted baseline
 
-Phase 4 of this document promotes the Phase 1 to 3 changes and
-records the new baseline. The measurement follows the protocol in Cause,
-design, and plan, [measurement protocol](#measurement-protocol). The device
-was idle. The GPU had no compute process. The `nanochat.slice` sandbox had no
+The promoted baseline is the rate after the blocked and threaded GEMM,
+the vectorized optimizer, and the vectorized elementwise families landed. The
+measurement follows [the measurement
+protocol](#the-measurement-protocol). The device was idle. The GPU had no compute process. The `nanochat.slice` sandbox had no
 task.
 
 One warmup run precedes three measured runs. Each run is the bridge command in
@@ -971,7 +914,7 @@ The revision is `124ceb0`. The raw log is
 `/tmp/cpu-gap-p4b-run2.log`. The machine-readable value is
 `/tmp/cpu-gap-p4b-e2e.json`.
 
-The three correctness tests in [correctness gates](#correctness-gates) pass:
+The three correctness tests pass:
 
 ```bash
 tools/nanochat test --nocache_test_results \
@@ -1019,236 +962,46 @@ in `/tmp/`:
 | `torch_t8*.log` | The PyTorch runs with eight threads. |
 | `torch_10step.log` | The first PyTorch run, with `MKL_NUM_THREADS` unset. |
 | `cpu-gap-p4-run*.log` | The promoted `nanochat.cpp` runs. |
-| `cpu-gap-p4b-run*.log` | The Phase 4 re-measurement runs. |
-| `cpu-gap-p4-section8.log` | The [correctness gates](#correctness-gates) correctness tests. |
+| `cpu-gap-p4b-run*.log` | The promoted-baseline re-measurement runs. |
+| `cpu-gap-p4-section8.log` | The three correctness tests of the promoted baseline. |
 
-### Cause, design, and plan
+## Logs
 
-This document turns the CPU gap analysis into a work order. It states the
-measured problem, the design of the fix, the work phases, the owner of each
-phase, and the numeric gate that closes it.
+A dated record of a real run, newest first. An entry states the command and
+what happened. This is a record and not a reference: it holds the measurements
+that no other file holds.
 
-Status at writing: a proposal. No code change existed then, and the analysis
-had measurements but no measured predictions. The phase results record them
-below.
+### 2026-11-02 — the first iteration of the loop on `base` at the H100
 
-Related documents:
-
-- The measured baseline, above.
-- Sections 1 to 7 above: the measurement protocol.
-- [testing.md](testing.md): the test tiers and the definition of done.
-- [build.md](build.md): backend selection.
-- [build.md](build.md#dependency-invariants): the dependency rules.
-- [AGENTS.md](../AGENTS.md): the ownership map.
-
----
-
-#### Purpose
-
-The CPU backend is the correctness reference. It is also 182 times slower than
-the PyTorch reference for base training. This plan closes most of that gap
-without a third-party runtime dependency.
-
-The plan has stages. Phase 1 is the critical change and carries a kill gate.
-The later phases are optional.
-
----
-
-#### The measured problem
-
-The gap and the configuration are in The measured baseline, above.
-
-| Stack | tokens/s | seconds per step |
-|---|---:|---:|
-| PyTorch reference, 8 threads | 1,299 | 0.79 |
-| nanochat.cpp, CPU backend | 7.2 | 143 |
-
-The ratio is 182 times.
-
-The table gives the cost of each family for one training step. Each number is
-a measured best-of-N.
-
-| Component | ms per step | Share | Rate |
-|---|---:|---:|---:|
-| lm_head dgrad GEMM | 72,604 | 51% | 0.24 GFLOP/s |
-| lm_head wgrad GEMM | 22,953 | 16% | 0.75 GFLOP/s |
-| lm_head forward GEMM | 17,598 | 12% | 0.98 GFLOP/s |
-| Muon optimizer | 12,673 | 9% | |
-| MLP GEMMs, forward and backward | ~13,000 | 9% | ~1 GFLOP/s |
-| Classifier softcap and cross-entropy | 2,304 | 1.6% | 0.17 GFLOP/s |
-| Attention, forward and backward | ~1,550 | 1.1% | ~3 GFLOP/s |
-| AdamW | 135 | 0.1% | 2.2 GFLOP/s |
-| Total | ~143,000 | 100% | |
-
-The three language-model head GEMMs alone are 113 s. The shapes are:
-
-| GEMM | M | N | K | Note |
-|---|---:|---:|---:|---|
-| forward | 1024 | 32768 | 256 | |
-| wgrad | 32768 | 256 | 1024 | transposed A |
-| dgrad | 1024 | 256 | 32768 | worst access pattern |
-
----
-
-#### The cause
-
-`Gemm` in `backends/cpu/kernels.cc` is a scalar triple loop. The loop order is
-`i`, `j`, `l`. The code reads operand `b` as `b[l * ldb + j]`. The inner loop
-steps `l`, so each load lands on a different cache line. The `dgrad` shape has
-the worst pattern and runs at 0.24 GFLOP/s.
-
-The same code has no threads and no single-instruction-multiple-data
-vectorization.
-
-A first try used `gprof`. The flat profile blamed `AttentionForward` for 89%
-of the time. The direct measurement showed that attention is 1% of the step.
-The `-O2` inlining breaks the `gprof` call graph. Do not use `gprof` for this
-backend. Use the microbenchmark in [reproduction](#reproduction).
-
----
-
-#### Design
-
-##### The GEMM change
-
-Change only the body of `kernels::Gemm`. Keep the signature and the operand
-semantics. The new body does this:
-
-1. Walk the output rows `i` in the outer loop.
-2. Hold one accumulator row of `n` values in `double`.
-3. For each reduction step `l`, broadcast `a` and accumulate the whole row of
-   `b` into the accumulator.
-4. Write the accumulator row to `c` at the end.
-
-This order makes the `b` read contiguous in `j`. It removes the cache-line
-stride of the shipped order. The `a` read becomes a scalar broadcast.
-
-The `double` accumulator stays. It is the arithmetic of the shipped code. It
-avoids the parity risk in [numerics](#numerics).
-
-##### Threading contract
-
-Parallelize the output-row loop with OpenMP. `docs/build.md` already lists
-OpenMP as an allowed CPU dependency.
-
-The thread count comes from the environment:
-
-- `python/nanochat_cpp/sandbox.py` sets `OMP_NUM_THREADS` for every profile.
-- The same wrapper sets `NANOCHAT_NUM_THREADS` for library thread pools.
-- If neither variable exists, OpenMP uses the hardware concurrency.
-
-Do not hardcode a thread count. Do not create threads per `Gemm` call. Let
-OpenMP manage the pool.
-
-The build must add `-fopenmp` to the CPU backend. The file is
-`backends/cpu/BUILD.bazel`, which the Runtime workstream owns.
-
-##### Numerics
-
-The `double` accumulator keeps the summation precision of the shipped code.
-The reordered summation changes the rounding slightly, but at `double`
-precision the difference is negligible.
-
-Do not switch to an fp32 accumulator in Phase 1. At `K=4096` the fp32
-accumulator differs from the shipped code by 5.7e-5. The oracle tolerance is
-1e-5. An fp32 accumulator needs a full parity check first.
-
-##### Later stages
-
-Phase 2 adds register blocking and operand packing. This is the path to the
-OpenBLAS rate.
-
-Phase 3 accelerates `MuonUpdate`, the classifier, and attention. These become
-the largest items after Phase 1.
-
----
-
-#### Ownership and interfaces
-
-The frozen seam does not change. `include/nanochat/kernels.h` keeps every
-signature. The public API and the model do not change.
-
-| Item | Owner (directory) |
-|---|---|
-| `kernels::Gemm` body and `backends/cpu/BUILD.bazel` | Runtime (`backends/cpu/`) |
-| `MuonUpdate` body | Runtime (`backends/cpu/`) |
-| Classifier and attention bodies | Runtime (`backends/cpu/`) |
-| This document and the baseline documents | Architect (`docs/`) |
-
-One writer per file. Coordinate before a change to a shared file. See
-AGENTS.md [purpose](#purpose).
-
----
-
-#### Correctness gates
-
-Run these tests after every phase:
-
-- `tools/nanochat test //backends/cpu:kernels_test`
-- `tools/nanochat test //tests:oracle_test`
-- `tools/nanochat test //tests:train_parity_test`
-
-The `train_parity` gate is the strict one. It compares the loss, the gradient,
-and the parameter trajectory against the PyTorch reference. A fast wrong
-answer is not progress.
-
-Also run the full CPU suite before a merge:
-
-- `tools/nanochat test`
-
----
-
-#### Measurement protocol
-
-1. Record the revision with `tools/nanochat doctor`.
-2. Confirm the device is idle and no other CPU job runs.
-3. Warm up. Then time a batch with the best-of-N rule.
-4. Report the best round for throughput. State the thread count.
-5. Set `OMP_NUM_THREADS` and `MKL_NUM_THREADS` together for the PyTorch side.
-   Without the second setting the first run reached only 1,049 tokens/s.
-6. Keep the before and after numbers with the revision and the configuration.
-
----
-
-#### Alternatives considered and rejected
-
-- **Link a CPU BLAS as the first step.** A BLAS reaches 258 to 414 GFLOP/s.
-  It also adds a third-party runtime dependency, which the design avoids.
-  Keep it as the Phase 2 fallback, not the first step.
-- **Use an fp32 accumulator immediately.** It is faster on paper. It changes
-  the rounding by up to 5.7e-5 and risks the oracle. Rejected for Phase 1.
-- **Parallelize without reordering the loops.** Threads alone give only 3.4
-  times at `dgrad`. The loop order is the main cause. Rejected.
-- **Use `gprof` for the attribution.** It misattributes the time under `-O2`.
-  Rejected. Use the direct microbenchmark.
-- **Add a framework or a code generator.** The design forbids a framework
-  dependency and an autograd engine. Rejected.
-
----
-
-#### Reproduction
-
-The microbenchmark sources are in `/tmp/nanochat-cpu-bench/`. Compile and run
-them against the CPU backend:
+The loop ran on `base` on the H100 with a cap of one iteration. These are the
+commands of its deterministic half, in the order the loop runs them.
 
 ```bash
-cd ~/repos/nanochat.cpp
-g++ -O2 -std=c++20 -fopenmp -DNANOCHAT_PRECISION=0 -Iinclude -I. \
-  backends/cpu/kernels.cc /tmp/nanochat-cpu-bench/gemm_omp.cc \
-  -o /tmp/nanochat-cpu-bench/gemm_omp
-tools/nanochat run train -- /tmp/nanochat-cpu-bench/gemm_omp
+tools/nanochat pgo init --stage base --device h100 --iterations 1
+tools/nanochat pgo measure --stage base --device h100 --point before
+tools/nanochat pgo trace --stage base --device h100
+tools/nanochat pgo analyze --stage base --device h100
+tools/nanochat pgo measure --stage base --device h100 --point after
+tools/nanochat pgo compare --stage base --device h100
 ```
 
-The end-to-end run is the bridge command in The measured baseline, step 4.
+The tree before the iteration measured 69.18 ms per step, 59209 tokens per
+second, and 1.4845 percent MFU.
 
----
+The trace put the host side of the step first: `driver_call_overhead` 0.3241,
+`blocking_dtoh_scalars` 0.3197, `host_own_code` 0.2726, and `tiny_gemm_tile`
+0.2172. The pair held two ideas:
 
-#### References
+1. one staged read per scalar array per pass, in `src/model.cc`, replacing 32
+   synchronous copies per step with two;
+2. one batched GEMM per head in the grouped-query attention backward, in
+   `backends/cuda/kernels/attention.cu`, replacing 2048 launches per step with a
+   call per head.
 
-- The shipped GEMM: `backends/cpu/kernels.cc`, function `Gemm`.
-- The kernel seam: `include/nanochat/kernels.h`, function `Gemm`.
-- The measurement protocol: performance.md.
-- The test tiers: testing.md.
-- The backend rules: build.md, kernels.md.
-- The ownership map: AGENTS.md.
-- The measured baseline, above.
+The measurement returned 42.90 ms per step, 95496 tokens per second, and
+2.3512 percent MFU. The gain was 38.0 percent of the step and 58.4 percent of
+the MFU. The two points of the comparison do not overlap. Idea 1 alone
+measured 64.76 ms and 1.5704 percent, which is 6.4 percent of the step. Two
+runs of the unchanged tree differ by 9.1e-4 relative on the loss over 200
+steps, which is the noise floor the gate now compares against. The profiler
+itself cost 28 percent of the older 322 ms step, and 1.7 times this one.

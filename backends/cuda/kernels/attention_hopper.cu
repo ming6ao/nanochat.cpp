@@ -26,15 +26,16 @@
 //
 // **The measured rate.** The probe of `dev/kernels/wgmma_bench.cu` states this
 // geometry at 395.6 TFLOP/s dense and 390.9 causal, against 71.9 for the
-// `mma.sync` family of Part 7 on the GPU, which is the number this file
-// exists to move. The probe's rows also state the two levers that remain and
+// `mma.sync` family of `docs/attention.md` [The flash kernel] on the GPU, which
+// is the number this file exists to move. The probe's rows also state the two levers that remain and
 // are not here: the value transposition off the producer's path, and the
 // intensity of the grouped-query pair.
 //
 // **What this file does not do.** It covers the forward of `head_dim` 128
 // only, because the tile's key width is the instruction's and the head width is
 // its pass depth. It writes the output and both statistics of the family
-// unchanged, so the backward of Part 7 reads them as it does today.
+// unchanged, so the backward of `docs/attention.md` [The flash kernel] reads
+// them as it does today.
 //
 // The tile is architecture conditional: the target states `archs = ["sm_90a"]`,
 // which replaces the command line for that target alone, so no build command
@@ -238,7 +239,7 @@ __device__ __forceinline__ void StageQueryTile(char* stage,
 //: interleaved form keeps adjacent. The store order is the straight one: moving
 //: the piece each lane writes by the lane's own index spreads the banks, and it
 //: measured a third of the rate because the eight rows then leave the register
-//: file (section 9.8 of Part 8).
+//: file (the two rings of `docs/attention.md` [The forward tile]).
 __device__ __forceinline__ void StageTransposeValue(char* stage,
                                                     const char* source,
                                                     int thread) {
@@ -765,9 +766,9 @@ bool MakePanelMap(CUtensorMap* map, const void* source, int panel, int kv_len,
 //:
 //: The rule is the family's own: an arm takes a shape when a run of its report
 //: beats the family on every production row, at one protocol and one revision.
-//: The tile's floor is what decides that, and section 9.9 of Part 8 states it:
-//: a block of two key tiles is a latency and not a rate, so every staging and
-//: store path of this file moves sixteen bytes an access.
+//: The tile's floor is what decides that, and `docs/attention.md` [The
+//: geometry] states it: a block of two key tiles is a latency and not a rate,
+//: so every staging and store path of this file moves sixteen bytes an access.
 //:
 //: The runs of one session, at one protocol and one revision, read the tile at
 //: 0.0215 ms against the family's 0.0426 on `d8_s512`, 0.0190 against 0.0297 on
