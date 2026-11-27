@@ -1,5 +1,5 @@
 // The reference backend's capability report
-// (docs/capability_bits.md#the-four-places-a-bit-name-appears).
+// (docs/contract.md#the-four-places-a-bit-name-appears).
 //
 // Two facts, and they are coupled. `kernels::GetCaps()` answers with the nine
 // bits `backends/cpu/caps.json` declares for the `cpu` entry, read through
@@ -36,10 +36,10 @@ int BitCount(std::uint64_t mask) {
 }
 
 // The reference feature set the vocabulary implies: every named bit except the
-// four overrides and the fp8 pair. `docs/capability_bits.md` section 3 makes an
-// override bit device-only, and `backends/cpu/caps.json` declares no fp8 bit,
-// because its fp8 emulation is the oracle a GPU's fp8 bits are measured against
-// rather than a mechanism this device offers.
+// four overrides and the fp8 pair. The bits table of `docs/contract.md` makes
+// an override bit device-only, and `backends/cpu/caps.json` declares no fp8
+// bit, because its fp8 emulation is the oracle a GPU's fp8 bits are measured
+// against rather than a mechanism this device offers.
 std::uint64_t ExpectedReferenceMask() {
   std::uint64_t overrides = 0;
   for (int i = 0; i < nanochat::kCapabilityNameCount; ++i) {

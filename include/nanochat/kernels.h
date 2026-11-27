@@ -349,8 +349,8 @@ struct AttentionParams {
 // already the layout of a model's tables. `heads` is the number of head rows
 // that share one table position, so head row `r` reads position
 // `t = (r / heads) % seq`. The code runs one thread per pair, which is what
-// keeps `out` allowed to alias `a`. docs/pointwise_ops.md section 3.2 states
-// the arithmetic and the rejected calls.
+// keeps `out` allowed to alias `a`. The `kRotatePair` row of
+// `docs/contract.md` states the arithmetic and the rejected calls.
 //
 // Accuracy. The arithmetic codes (kScale, kScaleAdd, kGateMul, kReluSquare,
 // kRowScale) are bit-exact across devices and the pointwise gate compares them
@@ -358,7 +358,7 @@ struct AttentionParams {
 // bit-exact across devices and cannot be: exp, tanh and rsqrt differ in the
 // last bit between a libm, a device intrinsic, and a hand-written polynomial.
 // Their accuracy obligation is therefore a declared bound per code, and it
-// lives in docs/pointwise_ops.md, which is the authority for the bounds; this
+// lives in docs/contract.md, which is the authority for the bounds; this
 // header is the authority for the code list. A code with no declared bound
 // there does not ship. One scalar argument to a kernel family.
 //

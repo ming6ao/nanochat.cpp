@@ -1,24 +1,25 @@
 // Reusable graph pieces shared by the training graph and the inference graphs.
-// This file is the *composition tier* (`docs/block_kinds.md` section 4): every
-// named piece below is written over the primitives of the kernel seam - `Gemm`,
-// `RowReduce`, `SpanReduce`, `Pointwise` (with all twelve codes of
-// `docs/pointwise_ops.md`, among them kAffine, kSigmoid and the kRotatePair
-// rotation) and `Embedding` - so a device that supplies the primitive tier can
-// run the whole graph, and a backend's fused family is an optimization behind
-// an `override_*` capability bit rather than a second implementation the tree
-// depends on. No composition here stages an activation through the host: the
-// rotary leg, the norm's epsilon and the value gate's unit operand all have a
+// This file is the *composition tier* (`docs/contract.md`, where a kind's
+// implementation lives): every named piece below is written over the primitives
+// of the kernel seam - `Gemm`, `RowReduce`, `SpanReduce`, `Pointwise` (with all
+// twelve codes of `docs/contract.md`, among them kAffine, kSigmoid and the
+// kRotatePair rotation) and `Embedding` - so a device that supplies the
+// primitive tier can run the whole graph, and a backend's fused family is an
+// optimization behind an `override_*` capability bit rather than a second
+// implementation the tree depends on. No composition here stages an activation
+// through the host: the rotary leg, the norm's epsilon and the value gate's
+// unit operand all have a
 // code.6 asks. Two consequences are worth knowing while reading. * A
 // composition declares its saved slots and its backward reads only those
-// (`docs/block_kinds.md` section 3). The slots are the caller's buffers, so a
-// fused override and this composition can share one workspace: `rstd`,
-// `q_pre`/`k_pre`, `pre_act`, `ve_values`/`ve_gate` and `attn_stats` are all
-// named on the way. * `Attention` is the documented exception: its iteration
-// space is T x T, no composition of the other primitives reproduces its tiling
-// without materializing a T x T tensor, so the attention kind is served by the
-// primitive directly. It is the only seam family this file calls that is not a
-// primitive. `src/ops.h` is the inventory; the topology is in `model.cc` and
-// `generate.cc`. md.
+// (`docs/contract.md`, saved slots and the workspace-sharing rule). The slots
+// are the caller's buffers, so a fused override and this composition can share
+// one workspace: `rstd`, `q_pre`/`k_pre`, `pre_act`, `ve_values`/`ve_gate` and
+// `attn_stats` are all named on the way. * `Attention` is the documented
+// exception: its iteration space is T x T, no composition of the other
+// primitives reproduces its tiling without materializing a T x T tensor, so
+// the attention kind is served by the primitive directly. It is the only seam
+// family this file calls that is not a primitive. `src/ops.h` is the
+// inventory; the topology is in `model.cc` and `generate.cc`. md.
 
 #include "src/ops.h"
 
@@ -224,7 +225,7 @@ void PwBack(PointwiseOp op, int count, const ComputeType* a,
 // An elementwise product: `kRowScale` with a row width of one, which is the
 // whole-buffer case of the broadcast (every element is its own row). The
 // primitive set has no dedicated multiply code because this is its degenerate
-// form (`docs/pointwise_ops.md` section 3.1).
+// form (`docs/contract.md`, the `kRowScale` row).
 void Mul(const ComputeType* a, const ComputeType* b, ComputeType* out,
          int count) {
   Pw(PointwiseOp::kRowScale, count, a, b, out, 1.0f, 0.0f, /*row_width=*/1);
@@ -943,10 +944,10 @@ void QkPrepBackward(int batch, int seq, int num_heads, int num_kv_heads,
 }
 
 // ---------------------------------------------------------------------------
-// Attention: the documented exception (`docs/block_kinds.md` section 2). Its
-// iteration space is T x T, no composition of the other primitives reproduces
-// its tiling without materializing a T x T tensor, so the primitive is called
-// directly.
+// Attention: the documented exception (`docs/contract.md`, the kinds table),
+// its iteration space is T x T, no composition of the other primitives
+// reproduces its tiling without materializing a T x T tensor, so the primitive
+// is called directly.
 // ---------------------------------------------------------------------------
 
 namespace {
@@ -1061,7 +1062,7 @@ void ValueGateForward(std::int64_t rows, int hidden, int num_kv_heads,
   }
   // gate = 3 * sigmoid(pre): `kSigmoid` is the bare sigmoid, and the gate
   // factor `m` is the following `kScale` rather than a third meaning for a
-  // code's alpha (`docs/pointwise_ops.md` section 3).
+  // code's alpha (`docs/contract.md`, the codes table).
   Pw(PointwiseOp::kSigmoid, n * num_kv_heads, pre.compute(), nullptr, gate_out);
   Pw(PointwiseOp::kScale, n * num_kv_heads, gate_out, nullptr, gate_out, 3.0f);
 }
@@ -1175,7 +1176,7 @@ void MlpBackward(const ComputeType* h, const ComputeType* c_fc,
   LinearDgrad(dout, c_proj, dact, rows, mlp_dim, hidden, false, fp8);
   // `relu^2`'s backward needs the sign and the value of the pre-activation, so
   // `act` is derivable from the declared `pre_act` slot and is not declared
-  // (`docs/block_kinds.md` section 2).
+  // (`docs/contract.md`, the kinds table).
   PwBack(PointwiseOp::kReluSquare, static_cast<int>(rows * mlp_dim), pre_act,
          nullptr, dact, dpre, nullptr);
   LinearWgrad(h, dpre, c_fc_grad, rows, hidden, mlp_dim, fp8);

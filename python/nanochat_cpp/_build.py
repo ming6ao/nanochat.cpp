@@ -193,7 +193,7 @@ SUPPORTED_PRECISIONS = ("fp32", "bf16", "fp8")
 
 
 #: The declaration rows, read once. `backends/<name>/caps.json` is the one home
-#: of a device's facts (docs/capability_bits.md), so the builder reads the row
+#: of a device's facts (docs/contract.md), so the builder reads the row
 #: rather than a second table of its own.
 _ROWS: dict = {}
 

@@ -58,7 +58,7 @@ void SyntheticTables(int seq, int half, std::vector<float>* cos,
 // The tables a model shape carries, fp32 of shape [seq, head_dim / 2] as the
 // seam says: angle(t, d) = t * rope_base ** (-2d / head_dim), the same
 // arithmetic as `TrainModel::BuildRope` in src/model.cc and the `rope`
-// obligation of docs/capability_bits.md. `rope_base` is 100000.0f in every
+// obligation of docs/contract.md. `rope_base` is 100000.0f in every
 // shipped shape (models/nanochat-default/spec.json).
 void ModelTables(int seq, int head_dim, float rope_base,
                  std::vector<float>* cos, std::vector<float>* sin) {

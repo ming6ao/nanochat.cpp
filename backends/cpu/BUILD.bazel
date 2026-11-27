@@ -7,7 +7,7 @@ load("//:nanochat.bzl", "nanochat_copts", "precision_defines")
 package(default_visibility = ["//visibility:public"])
 
 # The CPU declaration's device facts and feature claims
-# (`docs/capability_bits.md`). The linked seam supplies its utilities, primitive
+# (`docs/contract.md`). The linked seam supplies its utilities, primitive
 # symbols, and stateful updates, so `caps.json` does not repeat those inventories.
 # Exported as a file so the device-profile derivation (`src/device_profile.cc`)
 # and `//backends/cpu:caps_test` read the same bytes. It declares no override bit,
@@ -17,8 +17,8 @@ filegroup(
     srcs = ["caps.json"],
 )
 
-# The string-to-constant table of `docs/capability_bits.md` section 2: one row per
-# vocabulary name, carrying the `kFeature*` constant the frozen
+# The string-to-constant table of `docs/contract.md`, the naming rule: one row
+# per vocabulary name, carrying the `kFeature*` constant the frozen
 # `include/nanochat/tensor.h` actually defines. `caps_test` checks the
 # declaration against it, so a declared name with no constant fails loudly
 # instead of being dropped on the floor. The table includes `tensor.h`, so it
@@ -83,7 +83,7 @@ cc_test(
 )
 
 # The declaration's own gate: caps.json is data, so this test is what keeps it
-# honest. It reads its bits against the vocabulary of docs/capability_bits.md and
+# honest. It reads its bits against the vocabulary of docs/contract.md and
 # fails on any fused-override bit, which is the section 7.4 consequence stated as
 # data.
 cc_test(

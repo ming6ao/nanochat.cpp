@@ -33,7 +33,7 @@ filegroup(
 )
 
 # The one place a capability *name* meets a capability *bit*: the table that
-# maps the `docs/capability_bits.md` vocabulary onto the `kFeature*` constants in
+# maps the `docs/contract.md` vocabulary onto the `kFeature*` constants in
 # `nanochat/tensor.h`, with a compile-time distinctness check and a run-time
 # check that fails loudly on a name with no mapping. Host-only, so the runtime,
 # the caps test, and the override registrations share it.

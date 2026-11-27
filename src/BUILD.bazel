@@ -8,8 +8,8 @@ package(default_visibility = ["//visibility:public"])
 
 # The files a check reads as text rather than compiles:
 # `tools/contract_vocabulary.py --check` compares the capability rows of
-# `capability_names.h` against `docs/capability_bits.md` and
-# `include/nanochat/tensor.h`, and the block kinds of `docs/block_kinds.md`
+# `capability_names.h` against `docs/contract.md` and
+# `include/nanochat/tensor.h`, and the block kinds of `docs/contract.md`
 # against the spellings `model_spec.cc` accepts. It also checks the generated
 # backend build-feature table in `device_profile.cc`. `tools/doc_facts.py
 # --check` compares the subcommand table against `commands.cc`. A Bazel test sees
@@ -74,10 +74,10 @@ cc_library(
 
 # The capability vocabulary above the seam: the vocabulary spelling of every bit,
 # the `kFeature*` constant it maps to, and the model-terms consequence of a
-# device not declaring it (`docs/capability_bits.md` sections 2 and 4). The spec
-# reader needs it to turn `requires` into a mask, and the planner needs it to name
-# a missing bit; neither can borrow a backend's table, because `src/` compiles
-# against either backend.
+# device not declaring it (`docs/contract.md`, the naming rule and precision
+# is declared like anything else). The spec reader needs it to turn `requires`
+# into a mask, and the planner needs it to name a missing bit; neither can
+# borrow a backend's table, because `src/` compiles against either backend.
 cc_library(
     name = "capability_names",
     srcs = ["capability_names.cc"],
@@ -177,7 +177,7 @@ cc_test(
 )
 
 # The reference backend's capability report
-# (docs/capability_bits.md#the-four-places-a-bit-name-appears). The
+# (docs/contract.md#the-four-places-a-bit-name-appears). The
 # plan test above supplies a *fabricated* mask; this one reads the mask the
 # reference backend actually reports, so the declaration in
 # `backends/cpu/caps.json` and `GetCaps()` cannot drift apart, and so the

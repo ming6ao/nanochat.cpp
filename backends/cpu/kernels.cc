@@ -83,8 +83,8 @@ inline ComputeType ToCompute(float v) { return ToComputeT(v); }
 
 inline float Sigmoid(float x) { return 1.0f / (1.0f + std::exp(-x)); }
 
-// The `kRowScale` guard (docs/pointwise_ops.md section 3.1). A width of 0, a
-// width larger than the count, and a count that is not a multiple of it are
+// The `kRowScale` guard (docs/contract.md, the `kRowScale` row). A width of 0,
+// a width larger than the count, and a count that is not a multiple of it are
 // declared errors, because a wrong width silently reads the wrong row and every
 // number downstream still looks plausible. The seam has no error return, so the
 // rejection is a message naming the count and the width plus no write at all: a
@@ -102,11 +102,11 @@ inline void RejectRowScaleWidth(const char* entry, int count, int row_width) {
                entry, count, row_width);
 }
 
-// The `kRotatePair` guard (docs/pointwise_ops.md section 3.2). The head width
-// must be even and must tile the count, and the head rows must tile the table
-// positions, because a wrong `heads` or `seq` reads the wrong table position
-// for every row and the activation still looks plausible. Same contract as the
-// row-broadcast guard: a named message and no write at all.
+// The `kRotatePair` guard (docs/contract.md, the `kRotatePair` row). The head
+// width must be even and must tile the count, and the head rows must tile the
+// table positions, because a wrong `heads` or `seq` reads the wrong table
+// position for every row and the activation still looks plausible. Same
+// contract as the row-broadcast guard: a named message and no write at all.
 inline bool ValidRotate(int count, const PointwiseParams& p) {
   if (p.row_width < 2 || p.row_width % 2 != 0 || p.row_width > count) {
     return false;
@@ -228,10 +228,11 @@ Caps GetCaps() {
   caps.has_tensor_cores = false;
   // The mechanism bits are the ones `backends/cpu/caps.json` declares for the
   // `cpu` entry, read through the leaf `nanochat/device_profile.h`. The
-  // declaration is the single source (`docs/capability_bits.md` section 1), so
-  // this backend reports the nine bits it promises rather than a second
-  // hand-written list. A declaration that cannot be found is a bare binary
-  // outside the runfiles tree, so it keeps the CPU backend's precision answer.
+  // declaration is the single source (`docs/contract.md`, the four places a
+  // bit name appears), so this backend reports the nine bits it promises rather
+  // than a second hand-written list. A declaration that cannot be found is a
+  // bare binary outside the runfiles tree, so it keeps the CPU backend's
+  // precision answer.
   caps.feature_mask = DeclaredFeatureMask("cpu");
   if (caps.feature_mask == 0) {
     // The fallback keeps the CPU reference's fp32 and bf16 support. It does not
@@ -1092,9 +1093,9 @@ void AttentionBackward(const AttentionParams& params, const ComputeType* q,
 // ---------------------------------------------------------------------------
 //
 // One loop over the flat element count and one `switch` arm per code
-// (docs/pointwise_ops.md). The switch has no `default` arm on purpose: the enum
-// is closed, so a code this file forgets is a compile error rather than a
-// silent fallthrough.
+// (docs/contract.md, why the enum stays closed). The switch has no `default`
+// arm on purpose: the enum is closed, so a code this file forgets is a compile
+// error rather than a silent fallthrough.
 //
 // `kRowScale` is the row broadcast (the row-scale code of the op table):
 // `a` holds one scalar per row and `b`/`out` hold `count` values, so
@@ -1226,9 +1227,9 @@ void PointwiseBackward(const PointwiseParams& params, const ComputeType* a,
     }
     const int rows = n / row_width;
     // `da[r] = sum_c dy[r, c] * b[r, c]` is the per-row reduction of
-    // docs/pointwise_ops.md section 3.1. It runs as a loop over the row the
-    // caller already gave us, so the forward's broadcast costs no allocation
-    // here either.
+    // docs/contract.md, the `kRowScale` row. It runs as a loop over the row
+    // the caller already gave us, so the forward's broadcast costs no
+    // allocation here either.
     if (da != nullptr) {
       for (int r = 0; r < rows; ++r) {
         const std::int64_t base = static_cast<std::int64_t>(r) * row_width;
@@ -1256,7 +1257,7 @@ void PointwiseBackward(const PointwiseParams& params, const ComputeType* a,
     }
     if (da == nullptr) return;
     // The transposed rotation: the rotation is linear, so the backward reads
-    // `dy` and never `a` (docs/pointwise_ops.md section 3.2).
+    // `dy` and never `a` (docs/contract.md, the `kRotatePair` row).
     const int width = params.row_width;
     const int half = width / 2;
     const int rows = n / width;
@@ -1312,7 +1313,7 @@ void PointwiseBackward(const PointwiseParams& params, const ComputeType* a,
         // d/da exp(a) = exp(a), recomputed from `a`. The contract says the
         // backward reads its operands and never `out`, so a fused override and
         // a composition can share one workspace
-        // (docs/pointwise_ops.md section 2).
+        // (docs/contract.md, the parameter block).
         if (da != nullptr) da[i] = ToCompute(dyv * std::exp(av));
         break;
       case PointwiseOp::kRsqrt: {

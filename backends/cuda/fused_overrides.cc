@@ -18,19 +18,20 @@
 //
 // This backend implements five fused families, and registers three of them.
 // `override_value_gate` is deprecated and leaves the vocabulary after one
-// release (`docs/capability_bits.md`). The `value_gate` family stays
-// unregistered. The other unregistered composition is `grad_norm`:
+// release (`docs/contract.md`, a removal needs one deprecation release). The
+// `value_gate` family stays unregistered. The other unregistered composition is
+// `grad_norm`:
 //
 //   * `grad_norm` -- the vocabulary has no override bit at all: `GradNorm` is a
 //     composition with no fused counterpart in the partition, and
-//     `docs/capability_bits.md` section 5 names it explicitly. Nothing is
+//     `docs/contract.md`, what is not a bit, names it explicitly. Nothing is
 //     registered here, and the family keeps its trace comparison against the
 //     composition all the same, so a later removal has the gate section 7.6
 //     requires.
 //
 // `attention` is deliberately unregistered too: `include/nanochat/tensor.h`
 // declares `kFeatureFusedAttention` (the v2 candidate of the fusion rule)
-// and `docs/capability_bits.md` gives it no name, so no device could
+// and `docs/contract.md` gives it no name, so no device could
 // declare it and no caps file here does.
 //
 // md.
@@ -72,8 +73,8 @@ constexpr int kFusedOverrideCount =
 // vocabulary name maps to is a fatal error rather than a registration the
 // planner silently skips, because that bit can never be set in any
 // `feature_mask` and the entry would be dead code that looks live
-// (`docs/capability_bits.md` section 5). The bit is spelled in the message so a
-// reviewer can look it up.
+// (`docs/contract.md`, what is not a bit). The bit is spelled in the message so
+// a reviewer can look it up.
 //
 // Membership of `composition` in `nanochat/plan.h`'s closed `CompositionKind`
 // list is checked by the planner's own registration test rather than here: the
@@ -101,8 +102,8 @@ void VerifyRegistrationsOnce() {
       std::fprintf(
           stderr,
           "fatal: fused override %d (family \"%s\") is gated on a "
-          "capability bit that docs/capability_bits.md version 2 does "
-          "not name (backends/cuda/caps_names.h has no row for it), so "
+          "capability bit that the bits table of docs/contract.md, version "
+          "2, does not name (backends/cuda/caps_names.h has no row for it), so "
           "no device can set it and the plan would never resolve the "
           "entry\n",
           i, entry.family);

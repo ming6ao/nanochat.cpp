@@ -151,8 +151,8 @@ std::int64_t CountValidTargets(const int* targets, std::int64_t rows) {
 // at the end of the scope that owns it.
 // One pointwise call with the parameter block spelled out. The family replaced
 // its scalar argument list with `PointwiseParams` for the row broadcast and the
-// transcendental codes (docs/pointwise_ops.md section 2), so the graph reads
-// one field per meaning instead of a positional argument.
+// transcendental codes (docs/contract.md, the parameter block), so the graph
+// reads one field per meaning instead of a positional argument.
 void Pw(PointwiseOp op, int count, const ComputeType* a, const ComputeType* b,
         ComputeType* out, float alpha = 1.0f, float beta = 0.0f) {
   if (count <= 0) return;
@@ -965,7 +965,8 @@ void TrainModel::RunForward(const int* tokens, const int* targets, int batch,
 
   // The classifier composition, not the fused family: the loss is built from
   // `Pointwise`, `RowReduce` and the per-row `Embedding` gather
-  // (docs/block_kinds.md section 4: the composition tier is the definition).
+  // (docs/contract.md, where a kind's implementation lives: the composition
+  // tier is the definition).
   ops::ClassifierShape classifier;
   classifier.vocab_size = vocab;
   classifier.padded_vocab_size = padded_vocab;

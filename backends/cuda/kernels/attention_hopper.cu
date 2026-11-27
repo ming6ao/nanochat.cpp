@@ -27,9 +27,9 @@
 // **The measured rate.** The probe of `dev/kernels/wgmma_bench.cu` states this
 // geometry at 395.6 TFLOP/s dense and 390.9 causal, against 71.9 for the
 // `mma.sync` family of `docs/attention.md` [The flash kernel] on the GPU, which
-// is the number this file exists to move. The probe's rows also state the two levers that remain and
-// are not here: the value transposition off the producer's path, and the
-// intensity of the grouped-query pair.
+// is the number this file exists to move. The probe's rows also state the two
+// levers that remain and are not here: the value transposition off the
+// producer's path, and the intensity of the grouped-query pair.
 //
 // **What this file does not do.** It covers the forward of `head_dim` 128
 // only, because the tile's key width is the instruction's and the head width is

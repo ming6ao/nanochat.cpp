@@ -1,11 +1,11 @@
 // T1 GPU correctness + finite-difference test for the Pointwise family: the
-// nine codes of docs/pointwise_ops.md -- scale, scale-add, gate-mul, relu^2,
+// nine codes of docs/contract.md -- scale, scale-add, gate-mul, relu^2,
 // softcap, exp, rsqrt, log, and the row broadcast -- forward and backward. Tiny
 // shapes only.
 //
 // The forward gate asserts the code's *declared absolute bound* and never bit
-// equality (docs/pointwise_ops.md section 4.1): a device `expf` and a host
-// `std::exp` are both correct and disagree in the last place, so only an
+// equality (docs/contract.md, how a gate asserts a bound): a device `expf` and
+// a host `std::exp` are both correct and disagree in the last place, so only an
 // absolute bound states what a downstream sum receives. Each code is fed an
 // operand set inside its own envelope, which is the second half of the
 // declaration.
@@ -41,8 +41,8 @@ using nanochat::dev::rowref::RotatePairForward;
 constexpr float kAlpha = 1.5f;
 constexpr float kBeta = 0.5f;
 
-// The declared bounds of docs/pointwise_ops.md section 4, one constant per code
-// so a call site cannot quietly use another code's number.
+// The declared bounds of docs/contract.md, the accuracy bounds, one constant
+// per code so a call site cannot quietly use another code's number.
 constexpr double kScaleBound = 8e-6;
 constexpr double kScaleAddBound = 2e-5;
 constexpr double kGateMulBound = 4e-6;  // bounded, not bit-exact
@@ -174,12 +174,12 @@ std::vector<float> Ranged(const std::vector<float>& signed_set, float lo,
   return out;
 }
 
-// `kRotatePair` end to end (docs/pointwise_ops.md section 3.2): the forward
-// against its declared bound, the backward against the reference, a central
-// finite difference that proves the two are adjoint, the in-place alias the
-// composition relies on, the ignored `beta`, and the rejected geometries. Shape
-// is the T1 shape: batch 2, seq 8, 2 heads, head width 4, so 32 head rows of 4
-// elements over a 16-entry table.
+// `kRotatePair` end to end (docs/contract.md, the `kRotatePair` row): the
+// forward against its declared bound, the backward against the reference, a
+// central finite difference that proves the two are adjoint, the in-place
+// alias the composition relies on, the ignored `beta`, and the rejected
+// geometries. Shape is the T1 shape: batch 2, seq 8, 2 heads, head width 4, so
+// 32 head rows of 4 elements over a 16-entry table.
 void TestRotatePair(Rng* rng) {
   const int batch = 2;
   const int seq = 8;
@@ -375,9 +375,10 @@ int main() {
   }
 
   // --- kRowScale: the row broadcast --------------------------------------
-  // The value-gate shape of docs/pointwise_ops.md section 3.1: B=2, T=8, two KV
-  // heads, head_dim 4 gives 32 dense rows of width 4 over 16 row scalars, so
-  // `a` holds `count / row_width` values and `b`/`out` hold `count`.
+  // The value-gate shape of docs/contract.md, the `kRowScale` row: B=2, T=8,
+  // two KV heads, head_dim 4 gives 32 dense rows of width 4 over 16 row
+  // scalars, so `a` holds `count / row_width` values and `b`/`out` hold
+  // `count`.
   {
     const int rows = 2 * 8 * 2;
     const int width = 4;
@@ -396,7 +397,7 @@ int main() {
     const std::vector<float> want = FromStorage(out.Download());
 
     // The code reads no scalar of the parameter block: its field list is
-    // `row_width` alone (docs/pointwise_ops.md section 3), so a stale `alpha`
+    // `row_width` alone (docs/contract.md, the codes table), so a stale `alpha`
     // and `beta` must not move the answer.
     PointwiseParams stale = p;
     stale.alpha = 3.5f;

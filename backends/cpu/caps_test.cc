@@ -2,7 +2,7 @@
 //
 // `caps.json` is data, so nothing in it can be a compile error and nothing in
 // it can be caught by the compiler. This test is the gate instead: every bit it
-// declares is a name from `docs/capability_bits.md` section 3 **and** resolves
+// declares is a name from `docs/contract.md`, the bits table, **and** resolves
 // to a `kFeature*` constant in the frozen `include/nanochat/tensor.h` through
 // `caps_names.h`. The declaration carries no fused-override bit, and it does
 // not duplicate the utility or primitive symbol lists that the linker requires.
@@ -89,7 +89,7 @@ bool Contains(const std::vector<std::string>& list, const std::string& name) {
   return false;
 }
 
-// The vocabulary of `docs/capability_bits.md` section 3, in declaration order.
+// The vocabulary of `docs/contract.md`, the bits table, in declaration order.
 // The test carries the list because `docs/` is prose and the backend may not
 // reach into it.
 // BEGIN GENERATED (tools/contract_vocabulary.py --write)
@@ -137,7 +137,7 @@ const char* const kReferenceFeatures[] = {
 // clang-format on
 // END GENERATED (tools/contract_vocabulary.py --write)
 
-// The twelve op codes of `docs/pointwise_ops.md` section 3.
+// The twelve op codes of `docs/contract.md`, the codes table.
 // BEGIN GENERATED (tools/contract_vocabulary.py --write)
 // clang-format off
 const char* const kPointwiseCodes[] = {
@@ -173,8 +173,8 @@ void CheckBits(const std::vector<std::string>& features) {
     }
     Check(known, "feature is a vocabulary name: " + feature);
     // The name has to reach a `kFeature*` constant in the frozen header. A
-    // string with no constant is the silent lie `docs/capability_bits.md`
-    // section 2 forbids: the planner would never see the bit.
+    // string with no constant is the silent lie `docs/contract.md`, the naming
+    // rule, forbids: the planner would never see the bit.
     const std::uint64_t bit =
         nanochat::cpu_backend::CapabilityBitForName(feature.c_str());
     Check(bit != 0,
@@ -257,9 +257,9 @@ int main() {
   const std::string text = ReadFile(path);
 
   // The declaration's own identity and the two contract versions it belongs to
-  // (docs/versions.md section 2): capability vocabulary 2 and kernel seam 4.
-  // The file format is shared with every other backend's `caps.json`, so one
-  // derivation reads all of them.
+  // (docs/contract.md, current versions): capability vocabulary 2 and kernel
+  // seam 4. The file format is shared with every other backend's `caps.json`,
+  // so one derivation reads all of them.
   Check(text.find("\"format\": \"nanochat.caps/1\"") != std::string::npos,
         "caps.json declares the shared nanochat.caps/1 format");
   Check(text.find("\"capability_vocabulary\": 2") != std::string::npos,
@@ -286,9 +286,9 @@ int main() {
   Check(text.find("\"stateful\"") == std::string::npos,
         "caps.json has no duplicate stateful array");
 
-  // Both attention variants at one tile size (`capability_bits.md` bit 3): the
-  // variants differ only in the mask, so a device that runs one at a tile runs
-  // the other at the same tile.
+  // Both attention variants at one tile size (`docs/contract.md`, bit 3 in
+  // the bits table): the variants differ only in the mask, so a device that
+  // runs one at a tile runs the other at the same tile.
   const std::vector<std::string> variants = Strings(text, "variants");
   Check(Contains(variants, "full"), "declared attention variant: full");
   Check(Contains(variants, "sliding"), "declared attention variant: sliding");

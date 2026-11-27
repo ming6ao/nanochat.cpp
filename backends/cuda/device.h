@@ -40,11 +40,11 @@ void ReportCudaError(cudaError_t status, const char* what);
 // ---------------------------------------------------------------------------
 //
 // `Caps::feature_mask` is filled from exactly two sources and no third one
-// (section 9 rule 1, `docs/capability_bits.md` section 1): the
-// caps.json-derived profile entry for the device the runtime reports, and the
-// precision facts the silicon itself reports. Both helpers below are exposed so
-// a test can compare `GetCaps` against the two inputs it claims to read instead
-// of against a copy of the answer.
+// (section 9 rule 1; `docs/contract.md`, the four places a bit name appears):
+// the caps.json-derived profile entry for the device the runtime reports, and
+// the precision facts the silicon itself reports. Both helpers below are
+// exposed so a test can compare `GetCaps` against the two inputs it claims to
+// read instead of against a copy of the answer.
 
 // The bits `backends/cuda/caps.json` declares for `device_name`, read through
 // the derived profile entry (`nanochat/device_profile.h`) with the same

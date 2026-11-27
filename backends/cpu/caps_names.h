@@ -3,7 +3,7 @@
 
 // The one place a capability *name* meets a capability *bit* in this directory.
 //
-// `docs/capability_bits.md` section 2 states the naming rule: the vocabulary
+// `docs/contract.md` states the naming rule: the vocabulary
 // name is the JSON string in `caps.json` and the C++ constant in
 // `include/nanochat/tensor.h` is `kFeature` + upper camel case of the same
 // name. The two lists are owned by different people and a one-character
@@ -46,7 +46,7 @@ namespace cpu_backend {
 // One row of the capability vocabulary this backend can spell.
 //
 //   `name`      the vocabulary spelling, verbatim from
-//               `docs/capability_bits.md` section 3 and from the JSON in
+//               the bits table of `docs/contract.md` and from the JSON in
 //               `backends/cpu/caps.json`. No alias, no abbreviation.
 //   `bit`       the `kFeature*` constant from `include/nanochat/tensor.h`.
 //   `constant`  the header's spelling of that constant, carried only so a
@@ -59,7 +59,7 @@ struct CapabilityNameEntry {
 };
 
 // The fourteen bits this backend can name today, in the order
-// `docs/capability_bits.md` section 3 lists them.
+// the bits table of `docs/contract.md` lists them.
 // BEGIN GENERATED (tools/contract_vocabulary.py --write)
 // clang-format off
 inline constexpr CapabilityNameEntry kCapabilityNames[] = {

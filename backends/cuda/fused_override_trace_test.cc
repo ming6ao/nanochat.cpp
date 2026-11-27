@@ -17,17 +17,17 @@
 // wrong:
 //
 //   * the forward outputs,
-//  * the saved slots the family's kind declares (`block_kinds.md` section 2:
-//     `rstd` for `rms_norm`; `q_pre`/`k_pre` plus the tables for `rope`;
-//     `ve_gate` for `value_gated_residual`; the pre-absence of a slot for
-//     `grad_norm`),
+//  * the saved slots the family's kind declares (`docs/contract.md`, the kinds
+//     table: `rstd` for `rms_norm`; `q_pre`/`k_pre` plus the tables for
+//     `rope`; `ve_gate` for `value_gated_residual`; the pre-absence of a slot
+//     for `grad_norm`),
 //   * the backward gradients.
 //
 // The composition side of each comparison is the reference implementation of
 // the composition's arithmetic, which is the same code the CPU oracle runs
 // (`backends/cuda/kernels/testing/row_ref.h`, `sequence_ref.h`); the value-gate
 // composition has no shared reference, so it is written out below from the kind
-// definition in `docs/block_kinds.md`.
+// definition in `docs/contract.md`.
 //
 // The second half of this file is the registration cross-check. It reads
 // `RegisteredFusedOverrides` and holds the table below and the registrations to
@@ -262,7 +262,7 @@ void TraceClassifier(const char* name) {
 // value_gate: the ResFormer gate on the value rows
 // ---------------------------------------------------------------------------
 //
-// Composition (docs/block_kinds.md, `value_gated_residual`): the dot of the
+// Composition (docs/contract.md, `value_gated_residual`): the dot of the
 // leading `G` channels of the hidden row with the gate weights, `kGateMul` for
 // the sigmoid, `kScale` for the gate factor `m`, and the per-head broadcast of
 // the gate over the value rows. Fused family:
@@ -400,9 +400,9 @@ void TraceValueGate(const char* name) {
 // ---------------------------------------------------------------------------
 //
 // Composition: `SpanReduce` across several spans. There is no fused *override*
-// bit for it in the capability vocabulary (`docs/capability_bits.md` section
-// 5), so nothing is registered -- but the trace comparison lives here all the
-// same, so that the day the family is removed the composition's answer is
+// bit for it in the capability vocabulary (`docs/contract.md`, what is not a
+// bit), so nothing is registered -- but the trace comparison lives here all
+// the same, so that the day the family is removed the composition's answer is
 // already the pinned one.
 void TraceGradNorm(const char* name) {
   Rng rng;
@@ -473,11 +473,11 @@ constexpr TraceCoverage kCoverage[] = {
     {"classifier", "classifier", true, "gated by override_classifier"},
     {"value_gate", "value_gate", false,
      "override_value_gate is deprecated and leaves the vocabulary after one "
-     "release (docs/capability_bits.md); value_gate stays unregistered"},
+     "release (docs/contract.md, changing this vocabulary); value_gate stays "
+     "unregistered"},
     {"grad_norm", "grad_norm", false,
      "the capability vocabulary has no override_grad_norm bit "
-     "(docs/capability_bits.md "
-     "section 5); no registration is legal"},
+     "(docs/contract.md, what is not a bit); no registration is legal"},
 };
 
 constexpr int kCoverageCount =

@@ -192,7 +192,7 @@ inline void QkPrepBackward(const QkPrepParams& p, const std::vector<float>& cos,
 
 // --- Pointwise ------------------------------------------------------------
 
-// The host reference for the twelve codes of docs/pointwise_ops.md, one arm per
+// The host reference for the twelve codes of docs/contract.md, one arm per
 // code and no `default`, matching backends/cpu/kernels.cc and the device. It
 // takes the same `PointwiseParams` block as the seam so the reference cannot
 // drift from the meaning of a field.
@@ -355,10 +355,10 @@ inline void PointwiseBackward(const PointwiseParams& p,
 }
 
 // The `kRotatePair` reference: the half-split pair rotation of
-// docs/pointwise_ops.md section 3.2, in double precision so the gate measures
-// the implementation and not the reference's rounding. `cos` and `sin` hold the
-// whole tables, `[seq, half]`, and `heads`/`seq` select the position of each
-// row. An invalid geometry leaves `out` alone, as the device does.
+// docs/contract.md, the `kRotatePair` row, in double precision so the gate
+// measures the implementation and not the reference's rounding. `cos` and `sin`
+// hold the whole tables, `[seq, half]`, and `heads`/`seq` select the position
+// of each row. An invalid geometry leaves `out` alone, as the device does.
 inline std::vector<float> RotatePairForward(const PointwiseParams& p,
                                             const std::vector<float>& a,
                                             const std::vector<float>& cos,

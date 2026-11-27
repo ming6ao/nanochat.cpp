@@ -1,4 +1,4 @@
-// CUDA Pointwise family: the twelve op codes of docs/pointwise_ops.md -- scale,
+// CUDA Pointwise family: the twelve op codes of docs/contract.md -- scale,
 // scale-add, gate-mul, relu^2, softcap, exp, rsqrt, log, the row broadcast, the
 // scalar affine, the sigmoid, and the half-split pair rotation.
 // Both entry points take the `PointwiseParams` block and one op code drives the
@@ -11,19 +11,19 @@
 // not `i`, so each gets its own kernel and a host-side dispatch arm.
 // `kRowScale` is the broadcast: `a` holds one scalar per row and `b`/`out` hold
 // `count` values, so `out[i] = a[i / row_width] * b[i]`
-// (docs/pointwise_ops.md section 3.1). Its backward is a per-row reduction
-// (`da[r] = sum_c dy[r,c] * b[r,c]`) beside an elementwise
+// (docs/contract.md, the `kRowScale` row). Its backward is a per-row
+// reduction (`da[r] = sum_c dy[r,c] * b[r,c]`) beside an elementwise
 // `db[i] = dy[i] * a[i / row_width]`, so it runs one block per row, the row
 // scanned by a block reduction. `kRotatePair` is the half-split pair rotation:
 // one thread owns both elements of a pair, so `out` may alias `a`, and the
 // rotation's multiplier comes from a table selected by the row's sequence
-// position (docs/pointwise_ops.md section 3.2). A `row_width` of 0, a width
-// larger than the count, or a count that is not a multiple of it is a declared
-// error for both codes, rejected on the host with a message that names the
-// count and the width -- a wrong width silently reads the wrong row and every
-// number downstream still looks plausible.
+// position (docs/contract.md, the `kRotatePair` row). A `row_width` of 0, a
+// width larger than the count, or a count that is not a multiple of it is a
+// declared error for both codes, rejected on the host with a message that names
+// the count and the width -- a wrong width silently reads the wrong row and
+// every number downstream still looks plausible.
 //
-// Accuracy (docs/pointwise_ops.md section 4). The transcendental codes
+// Accuracy (docs/contract.md, the accuracy bounds). The transcendental codes
 // (`kSoftcap`, `kExp`, `kRsqrt`, `kLog`, `kSigmoid`) carry a declared absolute
 // bound per element rather than a bit pattern: a device `expf`/`logf`/`sqrtf`
 // and a host libm are both correct and disagree in the last place. `kGateMul`
@@ -178,8 +178,8 @@ __device__ __forceinline__ BackwardPair BackwardValuesDev(PointwiseOp op,
   return pair;
 }
 
-// The `kRowScale` guard (docs/pointwise_ops.md section 3.1). A width of 0, a
-// width larger than the count, and a count that is not a multiple of it are
+// The `kRowScale` guard (docs/contract.md, the `kRowScale` row). A width of 0,
+// a width larger than the count, and a count that is not a multiple of it are
 // declared errors. The seam has no error return, so the rejection is a message
 // naming the count and the width plus no write at all: a loud no-op beats a
 // plausible wrong answer, and the caller-side rejection belongs to the
@@ -196,11 +196,11 @@ void RejectRowScaleWidth(const char* entry, int count, int row_width) {
                entry, count, row_width);
 }
 
-// The `kRotatePair` guard (docs/pointwise_ops.md section 3.2). The head width
-// must be even and must tile the count, and the head rows must tile the table
-// positions, because a wrong `heads` or `seq` reads the wrong table position
-// for every row and the activation still looks plausible. Mirrors the CPU
-// backend so the two devices agree.
+// The `kRotatePair` guard (docs/contract.md, the `kRotatePair` row). The head
+// width must be even and must tile the count, and the head rows must tile the
+// table positions, because a wrong `heads` or `seq` reads the wrong table
+// position for every row and the activation still looks plausible. Mirrors the
+// CPU backend so the two devices agree.
 bool ValidRotate(int count, const PointwiseParams& p) {
   if (p.row_width < 2 || p.row_width % 2 != 0 || p.row_width > count) {
     return false;
@@ -266,8 +266,8 @@ __global__ void PointwiseForwardVectorKernel(
 // The backward of the eight flat codes. It reads `a` and `b` only and never
 // `out`: a composition's saved slot for a pointwise leg is its input `a`, so a
 // fused override and a composition can share one workspace
-// (docs/pointwise_ops.md section 2). `da` and `db` may be null, which means
-// "this operand's gradient is not wanted".
+// (docs/contract.md, the parameter block). `da` and `db` may be null, which
+// means "this operand's gradient is not wanted".
 __global__ void PointwiseBackwardKernel(PointwiseParams p,
                                         const ComputeType* __restrict__ a,
                                         const ComputeType* __restrict__ b,
@@ -322,8 +322,8 @@ __global__ void PointwiseBackwardVectorKernel(
 // `out[i] = a[i / row_width] * b[i]`: one flat loop over the dense operand,
 // with the row scalar read through the index expression, so the broadcast needs
 // no materialized `rows x width` copy of `a` and no second pass. It reads
-// neither `alpha` nor `beta` (docs/pointwise_ops.md section 3). `out` may not
-// alias `a` here: `a` is the `count / row_width` row scalars, not the dense
+// neither `alpha` nor `beta` (docs/contract.md, the codes table). `out` may
+// not alias `a` here: `a` is the `count / row_width` row scalars, not the dense
 // operand, so an in-place call would overwrite the scalars of later rows. That
 // is the CPU reference's behavior too.
 __global__ void PointwiseRowScaleForwardKernel(
@@ -359,10 +359,10 @@ __global__ void PointwiseRowScaleForwardVectorKernel(
 
 // The `kRowScale` backward: one block per row. The block scans the row once,
 // writing `db` elementwise and reducing `dy * b` into `da[r]`, which is the
-// per-row reduction of docs/pointwise_ops.md section 3.1 (the same closed shape
-// the RowReduce primitive carries with a dot combine). A row is at most `count`
-// wide and the scan is coalesced, so consecutive threads read consecutive
-// elements.
+// per-row reduction of docs/contract.md, the `kRowScale` row (the same closed
+// shape the RowReduce primitive carries with a dot combine). A row is at most
+// `count` wide and the scan is coalesced, so consecutive threads read
+// consecutive elements.
 //
 // The empty-`da` case is a uniform branch across the block, as in
 // `row_reduce.cu`: every thread of the block takes it, so a block reduction is
@@ -390,10 +390,10 @@ inline int GridSize(int n, int block) {
   return n > 0 ? (n + block - 1) / block : 1;
 }
 
-// The table position of head row `r` (docs/pointwise_ops.md section 3.2): head
-// rows are grouped `heads` at a time and the group index repeats every `seq`
-// rows, so a batch dimension stacked on top of `seq` reads the same table
-// again.
+// The table position of head row `r` (docs/contract.md, the `kRotatePair`
+// row): head rows are grouped `heads` at a time and the group index repeats
+// every `seq` rows, so a batch dimension stacked on top of `seq` reads the same
+// table again.
 __device__ __forceinline__ int TablePosition(int row, int heads, int seq) {
   return (row / heads) % seq;
 }
@@ -447,8 +447,8 @@ __global__ void PointwiseRotatePairForwardKernel(
 }
 
 // The transposed rotation. The rotation is linear, so this reads `dy` and never
-// `a` (docs/pointwise_ops.md section 3.2). One thread per pair, so an in-place
-// call is safe here for the same reason the forward's is.
+// `a` (docs/contract.md, the `kRotatePair` row). One thread per pair, so an
+// in-place call is safe here for the same reason the forward's is.
 __global__ void PointwiseRotatePairBackwardKernel(
     PointwiseParams p, const ComputeType* __restrict__ dy,
     ComputeType* __restrict__ da) {

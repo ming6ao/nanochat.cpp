@@ -32,8 +32,9 @@ against. JSON holds no comments, so the reasoning lives here.
 **The format is shared.** The file carries `"format": "nanochat.caps/1"`, the
 capability vocabulary number (`docs/contract.md`, the current versions), and a
 `devices` array with one entry, so the same derivation in
-`src/device_profile.cc` reads every backend's file. The entry has the device facts and rates that `include/nanochat/device_profile.h`
-reads. Precision support comes from `features[]`. The rates are zero because the
+`src/device_profile.cc` reads every backend's file. The entry has the device
+facts and rates that `include/nanochat/device_profile.h` reads. Precision
+support comes from `features[]`. The rates are zero because the
 host has no launch cost, HBM rate, or tensor cores, and `is_device` is false.
 
 **What the entry declares.** Its `devices[]` row holds device facts, pointwise
@@ -122,8 +123,8 @@ against the code rather than against an argument:
 
 1. `caps.json` declares only bits that map to a constant in the frozen
    `include/nanochat/tensor.h`, spelled exactly as the bits table of
-   `docs/contract.md` spells them. The mapping is `caps_names.h`; an unmapped name is a hard failure
-   in `caps_test.cc`. `override_value_gate` is omitted because no constant exists
+   `docs/contract.md` spells them. The mapping is `caps_names.h`; an unmapped
+   name is a hard failure in `caps_test.cc`. `override_value_gate` is omitted because no constant exists
    for it, and no `override_grad_norm` exists to declare.
 2. The header's constant names win over the mechanical rule where they drift
    (`kFeatureAdamW`, `kFeatureMuon`, and the `kFeatureFused*` rows). No alias is

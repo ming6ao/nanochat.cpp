@@ -15,7 +15,7 @@
 // instead of being half-understood.
 //
 // Strictness, because both callers are closed field sets
-// (`docs/versions.md` section 3.1):
+// (`docs/contract.md`, additions are free):
 //
 //   * a duplicated key is an error, not a last-one-wins;
 //   * a trailing comma, a comment, an unquoted key, and a bare value are

@@ -54,10 +54,11 @@ namespace {
 
 // The fp8 path this backend ships: `QuantizeFp8` (kernels/fp8.cu) and
 // `GemmScaledFp8` (gemm.cu's cublasLt branch) are compiled into every CUDA
-// build, unconditionally. `docs/capability_bits.md` section 4: a device that
-// offers no fp8 path declares neither fp8 bit, so the pair below can only be
-// offered when this is true. It is a build fact and not a device fact, which is
-// why it lives here and not in `cudaDeviceProp`.
+// build, unconditionally. Precision is declared like anything else
+// (`docs/contract.md`): a device that offers no fp8 path declares neither fp8
+// bit, so the pair below can only be offered when this is true. It is a build
+// fact and not a device fact, which is why it lives here and not in
+// `cudaDeviceProp`.
 constexpr bool kFp8PathBuilt = true;
 
 // The four precision bits. They are the only bits whose truth the silicon
@@ -248,7 +249,7 @@ Caps GetCaps() {
   caps.total_memory_bytes = static_cast<std::size_t>(props.totalGlobalMem);
   // A fact about the part, not a promise the backend makes: tensor cores
   // arrive with Volta (sm_70) and the flag stays a boolean
-  // (docs/capability_bits.md section 5, "a boolean that is a fact stays a
+  // (docs/contract.md, what is not a bit: "a boolean that is a fact stays a
   // boolean").
   caps.has_tensor_cores = props.major >= 7;
 
@@ -269,10 +270,11 @@ Caps GetCaps() {
   // silicon reports)` rather than as a union of everything, because the two
   // sides have different authority. A declaration may not *grant* a precision
   // bit: a profile written for the fastest member of a family must not make a
-  // GPU without bf16 units claim bf16 (docs/capability_bits.md section 4). And
-  // a declaration may not *withhold* one either, because this backend's
-  // correctness does not depend on the caps.json derivation having run: the
-  // silicon's precision is a fact `cudaDeviceProp` answers on its own.
+  // GPU without bf16 units claim bf16 (docs/contract.md, precision is declared
+  // like anything else). And a declaration may not *withhold* one either,
+  // because this backend's correctness does not depend on the caps.json
+  // derivation having run: the silicon's precision is a fact `cudaDeviceProp`
+  // answers on its own.
   const std::uint64_t declared =
       cuda_backend::DeclaredFeatureMask(caps.device_name);
   const std::uint64_t silicon =
@@ -282,7 +284,7 @@ Caps GetCaps() {
 
   // Fail loudly at the first capability report when a bit arrives that no
   // vocabulary name maps to. A silent unknown bit is the run-time lie
-  // docs/capability_bits.md section 2 warns about: the planner would read a
+  // docs/contract.md, the naming rule, warns about: the planner would read a
   // promise nobody can look up, and the user would be told the wrong
   // implementation ran.
   cuda_backend::RequireNamedBits(mask, "caps.json / the device profile");

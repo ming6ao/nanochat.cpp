@@ -11,7 +11,7 @@
 // Three rules shape every decision below.
 //
 //   1. A composition is the definition and an override is an optimization
-//  (`docs/capability_bits.md` section 3, bits 12 to 15). So the composition
+//  (`docs/contract.md`, the bits table, bits 12 to 15). So the composition
 //      path is always placeable when the primitive tier is complete, and a
 //      fused family wins only when the device declares its `override_*` bit and
 //      the spec's policy allows one. The losing candidate is recorded, because
@@ -20,9 +20,9 @@
 //      succeeded or failed.
 //   2. A rejection names the missing bit by its vocabulary spelling and states
 //      the consequence in the model's own terms
-//  (`docs/capability_bits.md` section 4). It never says "unsupported
-//      device": a device that lacks one bit is conformant for every other bit,
-//      and that sentence hides which promise is missing.
+//  (`docs/contract.md`, precision is declared like anything else). It never
+//      says "unsupported device": a device that lacks one bit is conformant
+//      for every other bit, and that sentence hides which promise is missing.
 //   3. The plan never changes the graph. It chooses an implementation for
 //      pieces the graph already has, so a registration cannot add a block, an
 //      edge, or a composition.
@@ -162,9 +162,9 @@ const FusedOverride* FindRegistration(const FusedOverride* registrations,
   return nullptr;
 }
 
-// The four-line rejection block of `docs/capability_bits.md` section 4. One
-// consequence line per missing bit, so a reader learns every promise that is
-// missing in the model's own terms.
+// The four-line rejection block of `docs/contract.md`, precision is declared
+// like anything else. One consequence line per missing bit, so a reader learns
+// every promise that is missing in the model's own terms.
 std::string RejectionText(const ModelSpec& spec, const Caps& device,
                           std::uint64_t mask, std::uint64_t required,
                           std::uint64_t missing) {
