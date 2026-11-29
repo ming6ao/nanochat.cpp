@@ -48,7 +48,12 @@ cc_library(
         # beside it runs.
         "//backends/cuda/kernels:hopper_ops.cuh",
         "//backends/cuda/kernels:mma_ops.cuh",
+        # `muon.cu` includes the fused path's header for its workspace helpers,
+        # the batched product's header for its one library call, and the shape
+        # header for the two products' extents.
         "//backends/cuda/kernels:muon_fused.h",
+        "//backends/cuda/kernels:muon_gemm.h",
+        "//backends/cuda/kernels:muon_gemm_shape.h",
         "//backends/cuda/kernels:rms_norm.h",
         # The GEMM shapes and the judges of the two device paths.
         "//backends/cuda/gemm:gemm_shape.h",
@@ -94,6 +99,7 @@ genrule(
         ("classifier", "//backends/cuda/kernels:classifier.cu"),
         ("embedding", "//backends/cuda/kernels:embedding.cu"),
         ("grad_norm", "//backends/cuda/kernels:grad_norm.cu"),
+        ("muon", "//backends/cuda/kernels:muon.cu"),
         ("muon_fused", "//backends/cuda/kernels:muon_fused.cu"),
         ("pointwise", "//backends/cuda/kernels:pointwise.cu"),
         ("qk_prep", "//backends/cuda/kernels:qk_prep.cu"),
@@ -127,6 +133,19 @@ cc_library(
 )
 
 cc_library(
+    name = "muon_gemm_emu",
+    srcs = ["muon_gemm_emu.cc"],
+    copts = nanochat_copts() + ["-I."],
+    defines = precision_defines(),
+    deps = [
+        # The declaration of `MuonBatchedGemm`, and nothing of the cuBLAS body:
+        # the device source is not compiled in this build.
+        ":cuda_headers",
+        "//include/nanochat:nanochat",
+    ],
+)
+
+cc_library(
     name = "emulated_kernels",
     srcs = [
         ":adamw_emulated_source",
@@ -135,6 +154,7 @@ cc_library(
         ":embedding_emulated_source",
         ":fp8_emulated_source",
         ":grad_norm_emulated_source",
+        ":muon_emulated_source",
         ":muon_fused_emulated_source",
         ":pointwise_emulated_source",
         ":qk_prep_emulated_source",
@@ -157,6 +177,12 @@ cc_library(
         # changes a value, and the compile gate turns warnings into errors.
         "-Wno-unknown-pragmas",
         "-Wno-unused-function",
+        # A vector load is one `memcpy` of `kVectorBytes` out of a
+        # `ComputeVector`, which a bf16 build stores in `Bf16`. The device
+        # compiler warns about neither, and the copy is the device idiom: it is
+        # a 128-bit load there and a byte copy here. The move it warns about is
+        # exactly what the source means.
+        "-Wno-class-memaccess",
         # The repository root, so the kernel sources' own quoted includes
         # ("backends/cuda/device.h" and friends) resolve.
         "-I.",
@@ -175,6 +201,9 @@ cc_library(
         ":cuda_headers",
         # The scheduler and the runtime the launched kernel body runs on.
         ":emu_runtime",
+        # The Muon step's one library call. `muon_gemm.cu` is a cuBLAS call and no
+        # device code, so the engine supplies the seam's `Gemm` in its place.
+        ":muon_gemm_emu",
         # `attention.cu` asks the Hopper tile and the flash family's backward
         # whether they cover the shape and then launches one. The emulator maps
         # the tiled copy and the warpgroup product for addressing and not for a

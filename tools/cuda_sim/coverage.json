@@ -16,13 +16,66 @@
     "fields are documentation, and the checker reads none of them."
   ],
   "entries": {
+    "AdamWUpdate": {
+      "status": "compared",
+      "emulated": "EmuAdamWUpdate"
+    },
     "Alloc": {
       "status": "delegated",
       "reason": "the engine's host runtime serves the allocation in `emu_runtime.cc`; there is no arithmetic to compare"
     },
+    "AttentionBackward": {
+      "status": "partial",
+      "emulated": "EmuAttentionBackward",
+      "reason": "the emulated unit compiles `attention.cu`, so the comparison covers the plain backward and the windowed backward; the arm a bf16 Hopper run takes is the flash family in `attention_flash.cu`, which the engine does not compile",
+      "gate": "the flash family's device tests, and the two-step loss and gradient check of the hardware correctness gate"
+    },
+    "AttentionForward": {
+      "status": "partial",
+      "emulated": "EmuAttentionForward",
+      "reason": "the emulated unit links the two absent stand-ins, so the forward the seam reaches here is the cuBLAS arm and the fused windowed arm of `attention.cu`; the Hopper tile itself is compared on its own launcher by `attention_hopper_emu_test`, so its values are proven, and the seam's emulated forward still keeps the family because the stand-in answers that the tile covers no shape",
+      "gate": "//backends/cuda/kernels:attention_hopper_test on a device, and case 7 of the hardware correctness gate"
+    },
+    "ClassifierBackward": {
+      "status": "compared",
+      "emulated": "EmuClassifierBackward"
+    },
+    "ClassifierForward": {
+      "status": "compared",
+      "emulated": "EmuClassifierForward"
+    },
+    "EmbeddingBackward": {
+      "status": "compared",
+      "emulated": "EmuEmbeddingBackward"
+    },
+    "EmbeddingForward": {
+      "status": "compared",
+      "emulated": "EmuEmbeddingForward"
+    },
     "Free": {
       "status": "delegated",
       "reason": "the host runtime releases the allocation; there is no arithmetic to compare"
+    },
+    "Gemm": {
+      "status": "delegated",
+      "reason": "the library policy hands the seam's matrix multiply to the CPU backend, which sits in the same binary; the device tile body the CUDA backend adds is `LaunchGemmWgmma`, and its comparison is the `gemm_wgmma_emu_test` target"
+    },
+    "GemmScaledFp8": {
+      "status": "delegated",
+      "reason": "the library policy hands it to the CPU backend, which sits in the same binary: its one device body is `gemm.cu`'s `cublasLtMatmul` call, and a vendor library call is not device code, so there is nothing for the host compiler to build and nothing for a value comparison to judge. The call shape is the interposer's, and the fp8 tier is withdrawn"
+    },
+    "GemmWgrad": {
+      "status": "delegated",
+      "reason": "the same library policy as `Gemm`: the seam's weight-gradient multiply is the CPU backend, and the device tile body is compared by `gemm_wgmma_emu_test`"
+    },
+    "GetCaps": {
+      "status": "delegated",
+      "reason": "the emulated unit answers the declaration row through the resolver in `emu_caps.cc`; the gate is //tests:device_profile_test"
+    },
+    "GradNorm": {
+      "status": "compared",
+      "emulated": "EmuGradNorm",
+      "note": "a fixed block budget makes one call dispatch a few thousand blocks, so this entry point is checked in its own target and not in the inner loop"
     },
     "Memcpy": {
       "status": "delegated",
@@ -32,107 +85,43 @@
       "status": "delegated",
       "reason": "the host runtime fills; there is no arithmetic to compare"
     },
-    "Synchronize": {
-      "status": "delegated",
-      "reason": "the engine defers no step, so every asynchronous form completes where it is written and a synchronization has nothing to wait for"
+    "MuonUpdate": {
+      "status": "compared",
+      "emulated": "EmuMuonUpdate",
+      "note": "the seam's Muon entry, `muon.cu`: momentum, equilibration, three Polar Express products over the stack, renormalisation, the NorMuon moments, and the cautious weight decay. `MuonFusedSelected` thresholds at zero elements, so every group reaches the multi-launch path this comparison drives; the fused driver behind the same entry has its own case on its own launcher (`EmuMuonFusedUpdate`). The one library call of the path, `MuonBatchedGemm`, is the engine's stand-in `muon_gemm_emu.cc`, which forwards to the seam's `Gemm`"
     },
-    "GetCaps": {
-      "status": "delegated",
-      "reason": "the emulated unit answers the declaration row through the resolver in `emu_caps.cc`; the gate is //tests:device_profile_test"
+    "PointwiseBackward": {
+      "status": "compared",
+      "emulated": "EmuPointwiseBackward"
     },
-    "Gemm": {
-      "status": "delegated",
-      "reason": "the library policy hands the seam's matrix multiply to the CPU backend, which sits in the same binary; the device tile body the CUDA backend adds is `LaunchGemmWgmma`, and its comparison is the `gemm_wgmma_emu_test` target"
+    "PointwiseForward": {
+      "status": "compared",
+      "emulated": "EmuPointwiseForward"
     },
-    "GemmWgrad": {
-      "status": "delegated",
-      "reason": "the same library policy as `Gemm`: the seam's weight-gradient multiply is the CPU backend, and the device tile body is compared by `gemm_wgmma_emu_test`"
+    "QkPrepBackward": {
+      "status": "compared",
+      "emulated": "EmuQkPrepBackward"
     },
-    "GemmScaledFp8": {
-      "status": "absent",
-      "reason": "its one device body is in `gemm.cu`, which the emulated unit does not compile; the fp8 tier is withdrawn and a call reaches that arm only when a run names it through NANOCHAT_GEMM_FP8",
-      "gate": "//tests:cuda_sim_preload_test proves the call shape, and the hardware correctness gate proves the value on a device"
+    "QkPrepForward": {
+      "status": "compared",
+      "emulated": "EmuQkPrepForward"
     },
     "QuantizeFp8": {
       "status": "compared",
       "emulated": "EmuQuantizeFp8"
+    },
+    "RmsNormBackward": {
+      "status": "compared",
+      "emulated": "EmuRmsNormBackward"
     },
     "RmsNormForward": {
       "status": "compared",
       "emulated": "EmuRmsNormForward",
       "note": "the fused-residual export is compared in the same target through `EmuRmsNormForwardFusedResidual`, which is not a seam entry point"
     },
-    "RmsNormBackward": {
-      "status": "compared",
-      "emulated": "EmuRmsNormBackward"
-    },
-    "QkPrepForward": {
-      "status": "compared",
-      "emulated": "EmuQkPrepForward"
-    },
-    "QkPrepBackward": {
-      "status": "compared",
-      "emulated": "EmuQkPrepBackward"
-    },
-    "AttentionForward": {
-      "status": "partial",
-      "emulated": "EmuAttentionForward",
-      "reason": "the emulated unit links the two absent stand-ins, so the forward the seam reaches here is the cuBLAS arm and the fused windowed arm of `attention.cu`; the Hopper tile itself is compared on its own launcher by `attention_hopper_emu_test`, so its values are proven, and the seam's emulated forward still keeps the family because the stand-in answers that the tile covers no shape",
-      "gate": "//backends/cuda/kernels:attention_hopper_test on a device, and case 7 of the hardware correctness gate"
-    },
-    "AttentionBackward": {
-      "status": "partial",
-      "emulated": "EmuAttentionBackward",
-      "reason": "the emulated unit compiles `attention.cu`, so the comparison covers the plain backward and the windowed backward; the arm a bf16 Hopper run takes is the flash family in `attention_flash.cu`, which the engine does not compile",
-      "gate": "the flash family's device tests, and the two-step loss and gradient check of the hardware correctness gate"
-    },
-    "PointwiseForward": {
-      "status": "compared",
-      "emulated": "EmuPointwiseForward"
-    },
-    "PointwiseBackward": {
-      "status": "compared",
-      "emulated": "EmuPointwiseBackward"
-    },
-    "ClassifierForward": {
-      "status": "compared",
-      "emulated": "EmuClassifierForward"
-    },
-    "ClassifierBackward": {
-      "status": "compared",
-      "emulated": "EmuClassifierBackward"
-    },
-    "EmbeddingForward": {
-      "status": "compared",
-      "emulated": "EmuEmbeddingForward"
-    },
-    "EmbeddingBackward": {
-      "status": "compared",
-      "emulated": "EmuEmbeddingBackward"
-    },
-    "AdamWUpdate": {
-      "status": "compared",
-      "emulated": "EmuAdamWUpdate"
-    },
-    "MuonUpdate": {
-      "status": "partial",
-      "emulated": "EmuMuonFusedUpdate",
-      "reason": "the comparison covers the fused phase driver at the fp32 schedule; a bf16 build reports that the fused schedule is the fp32 one and skips the case, because the schedule loads quads of the compute type",
-      "gate": "//backends/cuda/kernels:muon_fused_gpu_test compares both drivers on one device body"
-    },
     "RowReduce": {
       "status": "compared",
       "emulated": "EmuRowReduce",
-      "note": "a fixed block budget makes one call dispatch a few thousand blocks, so this entry point is checked in its own target and not in the inner loop"
-    },
-    "SpanReduce": {
-      "status": "compared",
-      "emulated": "EmuSpanReduce",
-      "note": "a fixed block budget makes one call dispatch a few thousand blocks, so this entry point is checked in its own target and not in the inner loop"
-    },
-    "GradNorm": {
-      "status": "compared",
-      "emulated": "EmuGradNorm",
       "note": "a fixed block budget makes one call dispatch a few thousand blocks, so this entry point is checked in its own target and not in the inner loop"
     },
     "ScalarDot": {
@@ -140,39 +129,38 @@
       "emulated": "EmuScalarDot",
       "note": "a fixed block budget makes one call dispatch a few thousand blocks, so this entry point is checked in its own target and not in the inner loop"
     },
-    "SumFp32": {
+    "SmearBackward": {
       "status": "compared",
-      "emulated": "EmuSumFp32",
-      "note": "a fixed block budget makes one call dispatch a few thousand blocks, so this entry point is checked in its own target and not in the inner loop"
-    },
-    "ValueGateForward": {
-      "status": "compared",
-      "emulated": "EmuValueGateForward"
-    },
-    "ValueGateBackward": {
-      "status": "compared",
-      "emulated": "EmuValueGateBackward"
+      "emulated": "EmuSmearBackward"
     },
     "SmearForward": {
       "status": "compared",
       "emulated": "EmuSmearForward"
     },
-    "SmearBackward": {
+    "SpanReduce": {
       "status": "compared",
-      "emulated": "EmuSmearBackward"
+      "emulated": "EmuSpanReduce",
+      "note": "a fixed block budget makes one call dispatch a few thousand blocks, so this entry point is checked in its own target and not in the inner loop"
+    },
+    "SumFp32": {
+      "status": "compared",
+      "emulated": "EmuSumFp32",
+      "note": "a fixed block budget makes one call dispatch a few thousand blocks, so this entry point is checked in its own target and not in the inner loop"
+    },
+    "Synchronize": {
+      "status": "delegated",
+      "reason": "the engine defers no step, so every asynchronous form completes where it is written and a synchronization has nothing to wait for"
+    },
+    "ValueGateBackward": {
+      "status": "compared",
+      "emulated": "EmuValueGateBackward"
+    },
+    "ValueGateForward": {
+      "status": "compared",
+      "emulated": "EmuValueGateForward"
     }
   },
   "auxiliary_emulated": {
-    "EmuRmsNormForwardFusedResidual": {
-      "status": "compared",
-      "emulated": "EmuRmsNormForwardFusedResidual",
-      "note": "the fused-residual export of the RmsNorm family; private to the family and not a seam entry point, and compared in the same target as the seam's pair"
-    },
-    "EmuRmsNormBackwardFusedResidual": {
-      "status": "compared",
-      "emulated": "EmuRmsNormBackwardFusedResidual",
-      "note": "the backward of the fused-residual export, compared in the same target"
-    },
     "EmuLaunchGemmWgmma": {
       "status": "compared",
       "emulated": "EmuLaunchGemmWgmma",
@@ -187,6 +175,21 @@
       "status": "compared",
       "emulated": "EmuLaunchHopperAttention",
       "note": "the Hopper attention forward tile's launcher, private to the tile and not a seam entry point; compared against a naive softmax in double at bf16 by //tools/cuda_sim/emu:attention_hopper_emu_test over the causal and the unmasked mask, a window of zero, a sliding window, a window that skips its leading key tile, a key cache longer than the query stream, a second query block, the grouped-query mapping, and a head-major query with its own scale; the epilogue empty-row path is not a case because no shape the tile takes leaves a row with no visible key"
+    },
+    "EmuMuonFusedUpdate": {
+      "status": "compared",
+      "emulated": "EmuMuonFusedUpdate",
+      "note": "the fused Muon driver behind the seam's `MuonUpdate`, reached only by shape and private to the family; compared with the CPU reference by //tests:kernel_emu_test at the phase driver, which is the only driver a block-at-a-time engine can run. `MuonFusedSelected` thresholds at zero elements, so no shipped group takes it, and the seam entry itself is the `MuonUpdate` row's"
+    },
+    "EmuRmsNormBackwardFusedResidual": {
+      "status": "compared",
+      "emulated": "EmuRmsNormBackwardFusedResidual",
+      "note": "the backward of the fused-residual export, compared in the same target"
+    },
+    "EmuRmsNormForwardFusedResidual": {
+      "status": "compared",
+      "emulated": "EmuRmsNormForwardFusedResidual",
+      "note": "the fused-residual export of the RmsNorm family; private to the family and not a seam entry point, and compared in the same target as the seam's pair"
     }
   }
 }

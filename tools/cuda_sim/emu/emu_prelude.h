@@ -60,6 +60,11 @@
 // called with (`MuonFusedWorkspaceElements`, `MuonFusedScratchFloats`,
 // `MuonFusedPartialDoubles`) keep their names: no other backend defines them.
 #define MuonFusedUpdate EmuMuonFusedUpdate
+// The seam's own Muon entry (`backends/cuda/kernels/muon.cu`), which dispatches
+// between the multi-launch path and the fused one. Renamed like the seam
+// entries, so the emulated backend serves `MuonUpdate` from the device source
+// and a simulator suite can compare it with the reference in one binary.
+#define MuonUpdate EmuMuonUpdate
 // The warpgroup GEMM tile's launcher (`backends/cuda/gemm/gemm_wgmma.cu`). The
 // seam keeps its one `Gemm` entry point and this launcher is backend-internal,
 // so it is renamed like the seam entries: a simulator test calls

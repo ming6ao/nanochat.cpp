@@ -97,6 +97,15 @@ void EmuEmbeddingBackward(int tokens, int dim, const int* ids,
 void EmuAdamWUpdate(int n, const AdamWParams& params, float* master,
                     ComputeType* value, const float* g, float* m, float* v);
 
+// The seam's Muon entry (`backends/cuda/kernels/muon.cu`): the momentum, the
+// equilibration, the Polar Express products through the batched product, the
+// renormalisation, and the NorMuon moments, with the fused path behind the same
+// entry by shape. Its one library call, `MuonBatchedGemm`, is the engine's own
+// stand-in in `muon_gemm_emu.cc`, which forwards to the seam's `Gemm`.
+void EmuMuonUpdate(const MuonParams& params, const float* stacked_grads,
+                   float* stacked_master, ComputeType* stacked_values,
+                   float* buf1, float* buf2);
+
 void EmuRowReduce(const RowReduceParams& params, const ComputeType* a,
                   float* out);
 

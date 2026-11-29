@@ -62,6 +62,7 @@ using nanochat::PointwiseParams;
 using nanochat::RmsNormParams;
 using nanochat::cuda_kernels::EmuRmsNormBackwardFusedResidual;
 using nanochat::cuda_kernels::EmuRmsNormForwardFusedResidual;
+using nanochat::kernels::EmuMuonUpdate;
 using nanochat::kernels::EmuPointwiseBackward;
 using nanochat::kernels::EmuPointwiseForward;
 using nanochat::kernels::EmuRmsNormBackward;
@@ -608,6 +609,83 @@ void CheckMuonFusedPhaseDriver(int num_params, int rows, int cols, int red_dim,
   ExpectClose(buf2_emu, buf2_ref, what + " buf2");
 }
 
+// The seam's Muon entry: the multi-launch path, compared with the CPU
+// reference.
+//
+// `MuonUpdate` is the one seam entry the Muon stage keeps, and `muon.cu`
+// implements it: the momentum, the equilibration, three Polar Express products
+// over the stack through `MuonBatchedGemm`, the renormalisation, the NorMuon
+// moments, and the cautious weight decay. The fused driver is behind the same
+// entry by shape (`MuonFusedSelected`), and its threshold is zero, so every
+// group reaches the path this case drives. The fused driver has its own case
+// above, on its own launcher.
+//
+// The one library call the path makes is answered by the engine's stand-in
+// (`muon_gemm_emu.cc`), which forwards to the seam's `Gemm`: a cuBLAS call and
+// no device code, so there is nothing else to compile.
+void CheckMuonMultiLaunch(int num_params, int rows, int cols, int red_dim,
+                          bool nesterov, int ns_steps) {
+  using nanochat::MuonParams;
+
+  const int mat = rows * cols;
+  const int total = num_params * mat;
+  const bool reduce_cols = red_dim == -1 || (red_dim != -2 && rows >= cols);
+  const int red_index = reduce_cols ? rows : cols;
+
+  MuonParams params;
+  params.num_params = num_params;
+  params.rows = rows;
+  params.cols = cols;
+  params.lr = 0.02f;
+  params.momentum = 0.95f;
+  params.beta2 = 0.9f;
+  params.weight_decay = 0.01f;
+  params.ns_steps = ns_steps;
+  params.red_dim = red_dim;
+  params.nesterov = nesterov;
+
+  const int seed = 733 + 613 * num_params + 41 * rows + 23 * cols +
+                   11 * (ns_steps + 1) + 5 * static_cast<int>(nesterov) +
+                   (red_dim == -2 ? 1 : 0);
+  const std::vector<float> grads =
+      MakeInput(static_cast<std::size_t>(total), 1.0f, seed);
+  const std::vector<float> start =
+      MakeInput(static_cast<std::size_t>(total), 1.0f, seed + 1);
+
+  std::vector<float> master_ref = start;
+  std::vector<ComputeType> values_ref = ToStorage(start);
+  std::vector<float> buf1_ref(static_cast<std::size_t>(total), 0.0f);
+  std::vector<float> buf2_ref(static_cast<std::size_t>(num_params) * red_index,
+                              0.0f);
+  MuonUpdate(params, grads.data(), master_ref.data(), values_ref.data(),
+             buf1_ref.data(), buf2_ref.data());
+
+  std::vector<float> master_emu = start;
+  std::vector<ComputeType> values_emu = ToStorage(start);
+  std::vector<float> buf1_emu(static_cast<std::size_t>(total), 0.0f);
+  std::vector<float> buf2_emu(static_cast<std::size_t>(num_params) * red_index,
+                              0.0f);
+
+  const nanochat::emu::LaunchStats& stats = nanochat::emu::Stats();
+  const std::int64_t launches_before = stats.launches;
+  EmuMuonUpdate(params, grads.data(), master_emu.data(), values_emu.data(),
+                buf1_emu.data(), buf2_emu.data());
+
+  const std::string what = Format(
+      "muon multi-launch params=%d rows=%d cols=%d red_dim=%d nesterov=%d "
+      "ns_steps=%d",
+      num_params, rows, cols, red_dim, static_cast<int>(nesterov), ns_steps);
+  // The shape rule sends every group here, so the launch count is the
+  // multi-launch path's many launches and not the fused driver's handful.
+  ExpectTrue(stats.launches - launches_before > 8,
+             what + ": the multi-launch path issued its launches");
+
+  ExpectClose(master_emu, master_ref, what + " master");
+  ExpectClose(ToFloat(values_emu), ToFloat(values_ref), what + " values");
+  ExpectClose(buf1_emu, buf1_ref, what + " buf1");
+  ExpectClose(buf2_emu, buf2_ref, what + " buf2");
+}
+
 // Attention: the emulated kernels against the CPU reference. The fused windowed
 // forward uses `extern __shared__`, which the executed-source rewrite covers.
 void CheckAttention(const nanochat::AttentionParams& params) {
@@ -796,6 +874,16 @@ void RunCases() {
     CheckMuonFusedPhaseDriver(1, 3, 5, -1, true, 1);
     CheckMuonFusedPhaseDriver(1, 5, 3, -2, false, 1);
   }
+
+  // The seam's Muon entry at tiny shapes, which is the multi-launch path for
+  // every group (`MuonFusedSelected` thresholds at zero elements). Four shapes
+  // cover both orientations, both Nesterov settings, a group of more than one
+  // matrix, and a matrix whose element count is not a whole number of 16-byte
+  // vector groups.
+  CheckMuonMultiLaunch(1, 6, 4, -1, true, 1);
+  CheckMuonMultiLaunch(3, 4, 6, -1, false, 1);
+  CheckMuonMultiLaunch(1, 3, 5, -1, true, 1);
+  CheckMuonMultiLaunch(1, 5, 3, -2, false, 1);
 }
 
 int main() {
