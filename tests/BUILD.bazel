@@ -19,6 +19,9 @@ package(default_visibility = ["//visibility:public"])
 _BACKEND_COPTS = select({
     "//:backend_cuda": ["-DNANOCHAT_BACKEND_CUDA"],
     "//:backend_cpu": [],
+    # The emulated backend serves the seam and carries no fused-attention
+    # dispatch predicate of its own, so the oracle source keeps the CPU shape.
+    "//:backend_cudasim": [],
 })
 
 # Header-only reader for the binary oracle fixture, plus the shared parameter
@@ -1151,7 +1154,13 @@ test_suite(
 
 test_suite(
     name = "sim_kernel",
-    tests = [":kernel_emu_test"],
+    tests = [
+        # The seam, served by the emulated backend, under the reference's own
+        # identities and finite-difference checks. It links `//backends/cudasim:cudasim`
+        # by name, so it answers as the profile's device in any configuration.
+        "//backends/cudasim:seam_test",
+        ":kernel_emu_test",
+    ],
     tags = ["manual"],
 )
 

@@ -48,8 +48,14 @@ build:fp8 --define=precision=fp8
 # `--define=backend=cpu` is the default and needs no named config; the Python
 # API documents it for the host-only shared library: tools/nanochat build
 # //bindings:nanochat_shared.
+#
+# `--config=cudasim` links the emulated backend (`backends/cudasim/`), which serves the
+# seam from the device sources compiled by the host compiler. Add `--config=sim`
+# with it: the emulated backend answers as a declared device, and the simulator
+# define compiles the pointwise floor out, because the host is not a card.
 build --define=backend=cpu
 build:cuda --define=backend=cuda
+build:cudasim --define=backend=cudasim
 
 # --- Optimization -----------------------------------------------------------
 #

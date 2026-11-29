@@ -125,6 +125,7 @@ cc_library(
         # registrations, so the planner links the backend the workflow links.
         "//:backend_cuda": ["//backends/cuda:all_kernels"],
         "//:backend_cpu": ["//backends/cpu"],
+        "//:backend_cudasim": ["//backends/cudasim:cudasim"],
     }),
 )
 
@@ -367,6 +368,13 @@ cc_library(
         ],
         "//:backend_cpu": [
             "//backends/cpu",
+            ":distributed_host",
+        ],
+        # The emulated backend serves the seam and answers as a declared device.
+        # The collective has no emulated implementation, so a run takes the host
+        # ring (docs/emulation-engine.md, the three backends).
+        "//:backend_cudasim": [
+            "//backends/cudasim:cudasim",
             ":distributed_host",
         ],
     }) + [

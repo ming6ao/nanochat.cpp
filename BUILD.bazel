@@ -28,8 +28,10 @@ config_setting(
 )
 
 # Backend selection. `--backend=cpu` links the reference backend;
-# `--backend=cuda` links the CUDA backend. `src/**` selects between them, so the
-# shared workflow compiles once and links against either.
+# `--backend=cuda` links the CUDA backend; `--backend=emu` links the emulated
+# backend, which serves the seam from the device sources compiled by the host
+# compiler and delegates the library entries to the reference. `src/**`
+# selects among them, so the shared workflow compiles once and links any one.
 config_setting(
     name = "backend_cpu",
     define_values = {"backend": "cpu"},
@@ -38,6 +40,11 @@ config_setting(
 config_setting(
     name = "backend_cuda",
     define_values = {"backend": "cuda"},
+)
+
+config_setting(
+    name = "backend_cudasim",
+    define_values = {"backend": "cudasim"},
 )
 
 # Simulator selection. `--config=sim` sets `--define=simulator=1`; the reference

@@ -1,0 +1,73 @@
+# backends/cudasim/ -- the emulated backend.
+#
+# One implementation of the seam (`include/nanochat/kernels.h`) on a host: the
+# device sources of `backends/cuda/` compiled by the host compiler, the
+# reference loops beside them for the library policy, and the engine's host
+# runtime for the memory entry points. It needs no toolkit, no driver, and no
+# GPU, and it answers as the device a declaration row names.
+#
+# `docs/emulation-engine.md` states the design. The delegation rule is that a
+# library entry point this backend cannot serve goes to the reference in the
+# same binary (`docs/build.md`, dependency invariant 2, and the named exception
+# recorded there).
+
+load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
+load("//:nanochat.bzl", "nanochat_copts", "precision_defines")
+
+package(default_visibility = ["//visibility:public"])
+
+# The seam, served. Every entry point is one forward: an `Emu` symbol from the
+# engine's device sources, a `CpuRef` symbol for the three matrix multiplies, or
+# the engine's host runtime for the memory entry points. The capability answer
+# is `//tools/cuda_sim/emu:emulated_caps`.
+cc_library(
+    name = "cudasim",
+    srcs = ["kernels.cc"],
+    copts = nanochat_copts() + [
+        # The repository root, so the emulated entry points resolve by their
+        # quoted path and the reference header by its own.
+        "-I.",
+    ],
+    defines = precision_defines(),
+    deps = [
+        # The reference loops under their `CpuRef` names: the library policy's
+        # one delegate.
+        "//backends/cpu:reference",
+        # The declaration row and the resolver.
+        "//src:device_profile",
+        "//include/nanochat:nanochat",
+        # The emulated device code and the declarations of its entry points.
+        "//tools/cuda_sim/emu:cuda_headers",
+        "//tools/cuda_sim/emu:emulated_caps",
+        "//tools/cuda_sim/emu:emulated_kernels",
+        # The host runtime: the launcher, the memory entry points, and the two
+        # runtime helpers `backends/cuda/device.h` declares.
+        "//tools/cuda_sim/emu:emu_runtime",
+    ],
+)
+
+# The seam's own acceptance check, run against the emulated backend instead of
+# the reference. The source is `//backends/cpu:kernels_test.cc`: the analytic
+# identities and the finite-difference checks are the seam's, not the
+# reference's, so a device path that passes them is a device path that computes
+# the same function. `NANOCHAT_CUDASIM` tells the one caps assertion which answer to
+# expect: this backend reports a declared device, not the host.
+cc_test(
+    name = "seam_test",
+    srcs = ["//backends/cpu:kernels_test.cc"],
+    copts = nanochat_copts() + ["-I."],
+    defines = precision_defines() + ["NANOCHAT_CUDASIM"],
+    deps = [
+        ":cudasim",
+        "//include/nanochat:nanochat",
+    ],
+    # The engine runs one fiber per device thread, so the same identities cost
+    # more here than on the reference loops.
+    size = "medium",
+    tags = ["sim"],
+)
+
+test_suite(
+    name = "all",
+    tests = [":seam_test"],
+)
