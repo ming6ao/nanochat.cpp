@@ -60,6 +60,38 @@ cc_library(
     ],
 )
 
+# The reference loops under the `CpuRef` names, so a second backend can serve
+# the seam in the same binary. The same source, compiled again with the rename
+# prelude force-included: the body is byte-identical, and `reference.h` is the
+# declaration half (`docs/emulation-engine.md`, the three backends).
+# `//backends/cudasim:cudasim` is the one consumer, and the delegation rule of
+# `docs/build.md` rule 2 names this edge.
+cc_library(
+    name = "reference",
+    srcs = ["kernels.cc"],
+    hdrs = [
+        "reference.h",
+        "reference_prelude.h",
+    ],
+    copts = nanochat_copts() + [
+        "-fopenmp",
+        # The repository root, so the prelude's path resolves from the execroot.
+        "-I.",
+        "-include",
+        "backends/cpu/reference_prelude.h",
+    ],
+    linkopts = ["-fopenmp"],
+    defines = precision_defines(),
+    deps = [
+        "//include/nanochat:nanochat",
+        "//src:device_profile",
+    ],
+)
+
+# The reference test source, shared with `//backends/cudasim:seam_test`, which runs
+# the same analytic identities against the seam an emulated build serves.
+exports_files(["kernels_test.cc"])
+
 # Self-check for the reference kernels: analytic identities plus a
 # finite-difference gradient check for every family with a backward. The oracle
 # parity test lives in //tests.

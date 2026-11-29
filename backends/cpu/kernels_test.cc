@@ -1887,9 +1887,11 @@ void TestDeviceUtilities() {
   kernels::Free(p);
   kernels::Synchronize();
   Caps caps = kernels::GetCaps();
-#if defined(NANOCHAT_SIMULATOR)
+#if defined(NANOCHAT_SIMULATOR) || defined(NANOCHAT_CUDASIM)
   // Under `--config=sim` the reference backend answers from
-  // `NANOCHAT_PROFILE`, so the caps describe the simulated device.
+  // `NANOCHAT_PROFILE`, and the emulated backend
+  // (`//backends/cudasim:seam_test`) answers from the same row, so the caps
+  // describe a simulated device.
   Check(caps.is_device, "caps is_device true under --config=sim");
 #else
   Check(!caps.is_device, "caps is_device false");
