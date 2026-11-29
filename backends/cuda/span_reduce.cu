@@ -94,11 +94,19 @@ __global__ void SpanReduceFinalizeKernel(float* __restrict__ out, float scale,
 
 void SpanReduce(const SpanReduceParams& params, const ComputeType* const* spans,
                 const ComputeType* const* other, float* out) {
-  if (params.num_spans <= 0 || spans == nullptr || params.counts == nullptr ||
-      out == nullptr) {
+  constexpr int kThreads = 256;
+  if (out == nullptr) return;
+  // An empty list sums to zero, so it writes the identity instead of leaving
+  // the caller's scalar alone. The reference loops do the same, and a caller
+  // that folds a clip scale in reads the scalar the entry point wrote. The
+  // finalize kernel is the whole reduction here, and it resets the accumulator
+  // for the next call.
+  if (params.num_spans <= 0) {
+    cuda_backend::Launch(SpanReduceFinalizeKernel, dim3(1), dim3(1), 0, out,
+                         params.scale, params.accumulate);
     return;
   }
-  constexpr int kThreads = 256;
+  if (spans == nullptr || params.counts == nullptr) return;
   constexpr int kMaxBlocks = 512;
   // The reduction is memory-bound, so a handful of blocks per span already
   // saturates the device; a block count that tracked the span count would only
