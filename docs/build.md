@@ -113,12 +113,28 @@ configuration selects strictness and the log holds no warning that a reader
 learns to skip. A target that compiles against the vendor headers states its
 own options, because those headers emit warnings the tree does not own.
 
-One device diagnostic is suppressed by number, and it is the only one. `20012`
-reports a redundant `__host__ __device__` annotation on a function that is
-defaulted at its first declaration. `include/nanochat/tensor.h` states the
+The device pass suppresses one diagnostic by number, and it is the only one.
+`20012` reports a redundant `__host__ __device__` annotation on a function that
+is defaulted at its first declaration. `include/nanochat/tensor.h` states the
 pair on the defaulted `Bf16` constructor. The annotation records the intent,
 and the device pass ignores it. A newer toolkit reports that fact as a
 warning, and `nanochat.bzl` names the number and the reason.
+
+The host pass suppresses two. The deprecation warning for the legacy cuBLAS
+enums that `gemm.cu` still names carries no information, because the
+interposer reports those enums directly. `-Wno-psabi` removes the GCC 4.6
+note that a parameter with 64-byte alignment changed its passing rules. A
+kernel that takes a `CUtensorMap` by value passes such a parameter, and
+`__grid_constant__` requires that by-value form. One compiler builds both
+sides of every call, so the note states nothing.
+
+A device configuration also builds at `-c opt` (`.bazelrc`), because the nvcc
+`fastbuild` feature states `-O0` and the shared copts state `-O2`. One value
+reaches nvcc, so the device pass reports no conflicting redefinition. `sim`
+takes the same mode, because a simulated run compiles device code as well: the
+symbol gate holds a device test binary in its runfiles. The mode states
+`-DNDEBUG`, so a device build holds no debug parameter check at the kernel
+seam.
 
 `cuda` and `hopper` differ in scope, and not in kind. `cuda` selects the
 backend alone, so the architecture and the precision stay at their defaults

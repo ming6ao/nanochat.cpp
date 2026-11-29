@@ -51,6 +51,23 @@ build:fp8 --define=precision=fp8
 build --define=backend=cpu
 build:cuda --define=backend=cuda
 
+# --- Optimization -----------------------------------------------------------
+#
+# A device build uses `-c opt`. The nvcc `fastbuild` feature states `-O0`, and
+# the copts in `nanochat.bzl` state `-O2`, so nvcc reported a conflicting
+# redefinition of its optimization level for every device unit. The `opt`
+# feature states `-O2` too, so the two values agree.
+#
+# `opt` also states `-DNDEBUG`, which compiles out the debug parameter check at
+# the kernel seam (`src/kernel_params_check.h`).
+#
+# `sim` needs the mode too: `//tools/cuda_sim:check_symbols_e2e_test` builds
+# `//backends/cuda:cuda_runtime_gpu_test`, so a simulated run compiles device
+# code.
+build:cuda --compilation_mode=opt
+build:hopper --compilation_mode=opt
+build:sim --compilation_mode=opt
+
 # --- Collective -------------------------------------------------------------
 # The native ring collective is the one implementation. It is the default, so no
 # named config selects it and no configuration can choose another one.

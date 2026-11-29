@@ -37,9 +37,16 @@ NANOCHAT_COPTS = [
 # because nvcc does not recognise them directly. `-O2` optimises the device
 # code; `-Xcompiler -O2` optimises the host pass of each .cu translation unit.
 #
-# The deprecation warning for the legacy cuBLAS enums that `gemm.cu` still names
-# is the one exception: the interposer reports those enums directly, so the
-# warning carries no information here.
+# `-O2` is the level the nvcc `opt` feature states, and `.bazelrc` builds every
+# device configuration at `-c opt` for that reason. Under `fastbuild` it
+# overrode `-O0`, and nvcc reported the conflicting redefinition.
+#
+# Three warnings are suppressed. The deprecation warning for the legacy cuBLAS
+# enums that `gemm.cu` still names carries no information, because the
+# interposer reports those enums directly. `-Wno-psabi` removes the GCC 4.6
+# note about a parameter with 64-byte alignment: a kernel that takes a
+# `CUtensorMap` by value passes one, and `__grid_constant__` requires that
+# form (`gemm_wgmma.cu`, `attention_hopper.cu`).
 #
 # `20012` is the redundancy notice of a `__host__ __device__` annotation on a
 # function that is defaulted on its first declaration. `include/nanochat/tensor.h`
@@ -59,6 +66,8 @@ NANOCHAT_CUDA_COPTS = [
     "-Werror",
     "-Xcompiler",
     "-Wno-deprecated-declarations",
+    "-Xcompiler",
+    "-Wno-psabi",
     "-Werror",
     "all-warnings",
     "-diag-suppress",
