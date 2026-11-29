@@ -324,8 +324,10 @@ inline void ScoreAtom(MatrixDescriptor query, MatrixDescriptor key, float* d,
   }
 }
 
+template <Major kMajorB = Major::kK>
 inline void ValueAtom(const std::uint32_t (&a)[4], MatrixDescriptor value,
                       float* d) {
+  value.major = kMajorB;
   const int lane = static_cast<int>(threadIdx.x) % kWarpgroupThreads;
   const detail::QuadOperand quad = detail::GatherQuad(a, lane);
 #pragma unroll 1

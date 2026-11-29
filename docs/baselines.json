@@ -6103,6 +6103,220 @@
       "logit_max_absolute_difference": 0.5625,
       "logit_max_relative_difference": 0.303006,
       "origin": "docs/baselines.json"
+    },
+    "attention_tile_bwd": {
+      "note": "**The warpgroup backward of the Hopper path against the family's, in one document.** One run of `//backends/cuda/kernels:attention_benchmark` on an H100 80GB HBM3 at bf16, `--shapes production --paths tile,cublas,bwd_tile,bwd_family --iters 20 --rounds 5`, at the protocol of `backends/cuda/kernels/testing/bench_protocol.h`. Every production shape states four rows: the forward tile, the batched cuBLAS decomposition, the backward of the two warpgroup kernels of `attention_hopper_bwd.cu` (`*:bwd_tile`), and the flash family's backward (`*:bwd`), which was the shipped backward until this run. The four rows of one shape are one clock, so a ratio between them is a measurement and not a comparison of two runs. The warpgroup backward is ahead of the family by 2.93 times on d8_s512, 2.17 on the quarter-context window, 3.12 on the grouped-query shape, and 3.13 at b4_s2048_h8_win512, where it reaches 108.6 TFLOP/s. **The 150 TFLOP/s backward gate of docs/attention.md is still unmet**: the best row is 108.6 and the grouped-query row is 18.2. **The cost over the forward collapses.** Against the forward of the same run, the warpgroup backward costs 2.71 times on d8_s512, 2.59 on the window, 2.40 at b4_s2048_h8_win512, and 5.53 on the grouped-query shape; the family's backward costs 7.97, 5.64, 7.50, and 17.20 on the same four. The design's figure of 7.3 to 8.5 times was that family against the family's own forward, which left the tree, so it is not this comparison. The grouped-query row is the one shape where decision H5 (the cluster and its one multicast copy) is the answer, and it is not landed. `work_ratio` is the dense issued pairs over the necessary ones and is the same for both backward arms, because both issue the same products; `memory_share` is the row's traffic over the declared memory peak. The correctness gates are `//backends/cuda/kernels:attention_hopper_test` on the same leg, which compares dq, dk, and dv with `dev::seqref::AttentionBackward` one element at a time, and `//tools/cuda_sim/emu:attention_hopper_bwd_emu_test` off the device. The `*:bwd_tile` rows exist only from this revision: before it the report had one backward arm. The forward rows reproduce `attention_tile` to the digit the report prints, which is the statement that the two entries measured the same binary family on the same clock.",
+      "date": "2026-11-29",
+      "revision": "d54abe8",
+      "device": "NVIDIA H100 80GB HBM3 (sm_90)",
+      "validated_on": "NVIDIA H100 80GB HBM3 (sm_90)",
+      "precision": "bf16",
+      "sandbox_profile": "t1-gpu",
+      "host": "A Modal H100 80GB HBM3 container, built at sm_90 and bf16 by tools/modal/app.py",
+      "measurement": "modal run tools/modal/app.py::gpu_job --name attention_bench --argv '[\"--paths\",\"tile,cublas,bwd_tile,bwd_family\",\"--shapes\",\"production\",\"--iters\",\"20\",\"--rounds\",\"5\",\"--json\"]'",
+      "rows": [
+        {
+          "name": "attention:d8_s512:tile",
+          "shape": "B=8 T=512 H=4 KV=4 D=128 wl=-1",
+          "ms": 0.0218096,
+          "gflops": 98657.4,
+          "work_ratio": 1.9961,
+          "mfu": 0.0997547,
+          "bytes": 16908300.0,
+          "memory_share": 0.231423,
+          "iterations": 20
+        },
+        {
+          "name": "attention:d8_s512:cublas",
+          "shape": "B=8 T=512 H=4 KV=4 D=128 wl=-1",
+          "ms": 0.106106,
+          "gflops": 20278.6,
+          "work_ratio": 1.9961,
+          "mfu": 0.0205042,
+          "bytes": 16908300.0,
+          "memory_share": 0.0475682,
+          "iterations": 20
+        },
+        {
+          "name": "attention:d8_s512:bwd_tile",
+          "shape": "B=8 T=512 H=4 KV=4 D=128 wl=-1",
+          "ms": 0.059192,
+          "gflops": 72701.6,
+          "work_ratio": 1.9961,
+          "mfu": 0.0735103,
+          "bytes": 25296900.0,
+          "memory_share": 0.127573,
+          "iterations": 20
+        },
+        {
+          "name": "attention:d8_s512:bwd",
+          "shape": "B=8 T=512 H=4 KV=4 D=128 wl=-1",
+          "ms": 0.173746,
+          "gflops": 24768.1,
+          "work_ratio": 1.9961,
+          "mfu": 0.0250436,
+          "bytes": 25296900.0,
+          "memory_share": 0.0434619,
+          "iterations": 20
+        },
+        {
+          "name": "attention:d8_s512_win128:tile",
+          "shape": "B=8 T=512 H=4 KV=4 D=128 wl=128",
+          "ms": 0.019184,
+          "gflops": 49357,
+          "work_ratio": 4.53599,
+          "mfu": 0.0499059,
+          "bytes": 16908300.0,
+          "memory_share": 0.263097,
+          "iterations": 20
+        },
+        {
+          "name": "attention:d8_s512_win128:cublas",
+          "shape": "B=8 T=512 H=4 KV=4 D=128 wl=128",
+          "ms": 0.105738,
+          "gflops": 8954.85,
+          "work_ratio": 4.53599,
+          "mfu": 0.00905445,
+          "bytes": 16908300.0,
+          "memory_share": 0.0477337,
+          "iterations": 20
+        },
+        {
+          "name": "attention:d8_s512_win128:bwd_tile",
+          "shape": "B=8 T=512 H=4 KV=4 D=128 wl=128",
+          "ms": 0.0497648,
+          "gflops": 38053.6,
+          "work_ratio": 4.53599,
+          "mfu": 0.0384768,
+          "bytes": 25296900.0,
+          "memory_share": 0.15174,
+          "iterations": 20
+        },
+        {
+          "name": "attention:d8_s512_win128:bwd",
+          "shape": "B=8 T=512 H=4 KV=4 D=128 wl=128",
+          "ms": 0.108176,
+          "gflops": 17506,
+          "work_ratio": 4.53599,
+          "mfu": 0.0177007,
+          "bytes": 25296900.0,
+          "memory_share": 0.0698058,
+          "iterations": 20
+        },
+        {
+          "name": "attention:d8_s512_win128_head_major:tile",
+          "shape": "B=8 T=512 H=4 KV=4 D=128 wl=128",
+          "ms": 0.0190928,
+          "gflops": 49592.7,
+          "work_ratio": 4.53599,
+          "mfu": 0.0501443,
+          "bytes": 16908300.0,
+          "memory_share": 0.264354,
+          "iterations": 20
+        },
+        {
+          "name": "attention:d8_s512_win128_head_major:cublas",
+          "shape": "B=8 T=512 H=4 KV=4 D=128 wl=128",
+          "ms": 0.0990352,
+          "gflops": 9560.88,
+          "work_ratio": 4.53599,
+          "mfu": 0.00966722,
+          "bytes": 16908300.0,
+          "memory_share": 0.0509642,
+          "iterations": 20
+        },
+        {
+          "name": "attention:gqa_b2_t512_h8_kv2:tile",
+          "shape": "B=2 T=512 H=8 KV=2 D=128 wl=-1",
+          "ms": 0.0213888,
+          "gflops": 50299.2,
+          "work_ratio": 1.9961,
+          "mfu": 0.0508586,
+          "bytes": 5308420.0,
+          "memory_share": 0.0740856,
+          "iterations": 20
+        },
+        {
+          "name": "attention:gqa_b2_t512_h8_kv2:cublas",
+          "shape": "B=2 T=512 H=8 KV=2 D=128 wl=-1",
+          "ms": 0.0615808,
+          "gflops": 17470.4,
+          "work_ratio": 1.9961,
+          "mfu": 0.0176647,
+          "bytes": 5308420.0,
+          "memory_share": 0.0257321,
+          "iterations": 20
+        },
+        {
+          "name": "attention:gqa_b2_t512_h8_kv2:bwd_tile",
+          "shape": "B=2 T=512 H=8 KV=2 D=128 wl=-1",
+          "ms": 0.11819,
+          "gflops": 18205.2,
+          "work_ratio": 1.9961,
+          "mfu": 0.0184077,
+          "bytes": 6356990.0,
+          "memory_share": 0.0160555,
+          "iterations": 20
+        },
+        {
+          "name": "attention:gqa_b2_t512_h8_kv2:bwd",
+          "shape": "B=2 T=512 H=8 KV=2 D=128 wl=-1",
+          "ms": 0.368598,
+          "gflops": 5837.46,
+          "work_ratio": 1.9961,
+          "mfu": 0.00590239,
+          "bytes": 6356990.0,
+          "memory_share": 0.00514818,
+          "iterations": 20
+        },
+        {
+          "name": "attention:b4_s2048_h8_win512:tile",
+          "shape": "B=4 T=2048 H=8 KV=8 D=128 wl=512",
+          "ms": 0.115691,
+          "gflops": 130189,
+          "work_ratio": 4.56252,
+          "mfu": 0.131637,
+          "bytes": 67633200.0,
+          "memory_share": 0.174508,
+          "iterations": 20
+        },
+        {
+          "name": "attention:b4_s2048_h8_win512:cublas",
+          "shape": "B=4 T=2048 H=8 KV=8 D=128 wl=512",
+          "ms": 0.864512,
+          "gflops": 17422.3,
+          "work_ratio": 4.56252,
+          "mfu": 0.017616,
+          "bytes": 67633200.0,
+          "memory_share": 0.0233531,
+          "iterations": 20
+        },
+        {
+          "name": "attention:b4_s2048_h8_win512:bwd_tile",
+          "shape": "B=4 T=2048 H=8 KV=8 D=128 wl=512",
+          "ms": 0.277333,
+          "gflops": 108619,
+          "work_ratio": 4.56252,
+          "mfu": 0.109827,
+          "bytes": 101188000.0,
+          "memory_share": 0.108913,
+          "iterations": 20
+        },
+        {
+          "name": "attention:b4_s2048_h8_win512:bwd",
+          "shape": "B=4 T=2048 H=8 KV=8 D=128 wl=512",
+          "ms": 0.867688,
+          "gflops": 34717,
+          "work_ratio": 4.56252,
+          "mfu": 0.0351031,
+          "bytes": 101188000.0,
+          "memory_share": 0.0348112,
+          "iterations": 20
+        }
+      ],
+      "origin": "docs/baselines.json",
+      "flush_bytes": 104857600,
+      "flush_ms": 0.035104
     }
   }
 }

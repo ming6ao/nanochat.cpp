@@ -54,10 +54,11 @@ using nanochat::kernels::NamedAttentionArm;
 using nanochat::kernels::SelectAttentionArm;
 using nanochat::kernels::UseFusedAttentionBackward;
 using nanochat::kernels::UseHopperAttention;
+using nanochat::kernels::UseHopperAttentionBackward;
 
 constexpr char kUsage[] =
     "usage: attention_benchmark [--shapes production|ladder|all] "
-    "[--paths tile|cublas|all] [--twin]";
+    "[--paths tile|cublas|bwd_tile|bwd_family|all] [--twin]";
 
 // The tile's source is selected on the build's precision, so a build that names
 // none of the two can reach neither the tile nor this report of it.
@@ -161,11 +162,15 @@ struct Operands {
   }
 };
 
-// The paths a run names: the tile, and the batched decomposition that is the
-// baseline and the fallback.
+// The paths a run names: the tile and the batched decomposition for the
+// forward, and the warpgroup backward and the flash family's backward for the
+// gradients. The last pair is the comparison the backward work has to state,
+// and one run prices both on one clock.
 struct Paths {
   bool tile = true;
   bool cublas = true;
+  bool bwd_tile = true;
+  bool bwd_family = true;
 };
 
 // Reads a comma list of path names. Returns false on a name this benchmark does
@@ -174,6 +179,8 @@ bool ParsePaths(const std::string& value, Paths* paths) {
   Paths named;
   named.tile = false;
   named.cublas = false;
+  named.bwd_tile = false;
+  named.bwd_family = false;
   std::string current;
   const auto take = [&]() {
     if (current.empty()) return true;
@@ -181,9 +188,15 @@ bool ParsePaths(const std::string& value, Paths* paths) {
       named.tile = true;
     } else if (current == "cublas") {
       named.cublas = true;
+    } else if (current == "bwd_tile") {
+      named.bwd_tile = true;
+    } else if (current == "bwd_family") {
+      named.bwd_family = true;
     } else if (current == "all") {
       named.tile = true;
       named.cublas = true;
+      named.bwd_tile = true;
+      named.bwd_family = true;
     } else {
       return false;
     }
@@ -261,22 +274,35 @@ void MeasureForward(BenchReport* report, Harness* harness,
 // it, so one run times both forms on one clock over one set of operands.
 void MeasureBackward(BenchReport* report, Harness* harness,
                      const AttentionParams& p, const Operands& operands,
-                     const char* label, bool twin) {
-  SelectAttentionArm(AttentionArm::kAuto);
-  if (!UseFusedAttentionBackward(p)) {
+                     const char* label, AttentionArm arm, bool twin) {
+  // `kTile` is the warpgroup backward and `kFamily` the flash family's. The arm
+  // is selected for the whole call, so a row states one path and not the answer
+  // of the dispatch.
+  SelectAttentionArm(arm);
+  const bool tile = arm == AttentionArm::kTile;
+  if (tile && !UseHopperAttentionBackward(p, /*have_out=*/true)) {
+    std::fprintf(stderr,
+                 "attention_benchmark: the tile does not take the backward at "
+                 "%s, so the row is absent\n",
+                 ShapeOf(p).c_str());
+    SelectAttentionArm(AttentionArm::kAuto);
+    return;
+  }
+  if (!tile && !UseFusedAttentionBackward(p)) {
     std::fprintf(stderr,
                  "attention_benchmark: the family does not cover %s, so the "
                  "backward row is absent\n",
                  label);
+    SelectAttentionArm(AttentionArm::kAuto);
     return;
   }
   const Work work = WorkOf(p);
   const double flops = 8.0 * work.necessary * p.head_dim;
   BenchRow row;
-  row.name = std::string("attention:") + label + ":bwd";
+  row.name = std::string("attention:") + label + (tile ? ":bwd_tile" : ":bwd");
   row.shape = ShapeOf(p);
   row.family = "attention";
-  row.phase = "backward";
+  row.phase = tile ? "backward_tile" : "backward";
   row.work_ratio = work.necessary > 0.0 ? work.issued / work.necessary : 0.0;
   // The gradient buffers are read once and written once, and the stats and the
   // cache are read.
@@ -292,8 +318,11 @@ void MeasureBackward(BenchReport* report, Harness* harness,
         operands.dout.ptr, operands.out.ptr, operands.dq.ptr, operands.dk.ptr,
         operands.dv.ptr);
   });
+  SelectAttentionArm(AttentionArm::kAuto);
 
-  if (!twin) return;
+  // The twin states the family's two forms of the row dot. The tile reads the
+  // preprocess pass in every case, so it has no second form.
+  if (!twin || tile) return;
   row.name = std::string("attention:") + label + ":bwd_rowdot";
   row.phase = "backward_rowdot";
   setenv("NANOCHAT_ATTENTION_BWD", "rowdot", 1);
@@ -317,7 +346,14 @@ void BenchShape(BenchReport* report, Harness* harness, Rng* rng,
     MeasureForward(report, harness, p, operands, label, AttentionArm::kTile);
   if (paths.cublas)
     MeasureForward(report, harness, p, operands, label, AttentionArm::kCublas);
-  if (backward) MeasureBackward(report, harness, p, operands, label, twin);
+  if (backward && paths.bwd_tile) {
+    MeasureBackward(report, harness, p, operands, label, AttentionArm::kTile,
+                    twin);
+  }
+  if (backward && paths.bwd_family) {
+    MeasureBackward(report, harness, p, operands, label, AttentionArm::kFamily,
+                    twin);
+  }
 }
 
 // The base shape of the model: eight layers, batch 8, sequence 512, four query
@@ -519,6 +555,8 @@ int main(int argc, char** argv) {
   };
   add(paths.tile, "tile");
   add(paths.cublas, "cublas");
+  add(paths.bwd_tile, "bwd_tile");
+  add(paths.bwd_family, "bwd_family");
   report.SetExtraText("paths", named);
   report.Print(options);
   return 0;

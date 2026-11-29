@@ -43,6 +43,12 @@ cc_library(
         # `attention.cu` includes the flash tile's declarations, and the sandbox
         # shows this action only the inputs named here.
         "//backends/cuda/kernels:attention_flash.h",
+        # `attention.cu` now states the per-row dot product of the Hopper
+        # backward before it launches that backward, and the emulated tile's
+        # stand-in answers false and reaches neither call. The declarations are
+        # still inputs of this action, and the pass itself is emulated beside
+        # `attention.cu` for the same reason the forward tile is.
+        "//backends/cuda/kernels:attention_row_dot.h",
         "//backends/cuda/kernels:device_utils.cuh",
         # The four Hopper mechanisms. Its emulation arm is what the `sim` test
         # beside it runs.
@@ -69,6 +75,13 @@ genrule(
     srcs = ["//backends/cuda/kernels:value_gate.cu"],
     outs = ["value_gate_emu.cc"],
     cmd = "sed -E 's/extern __shared__ +([A-Za-z_][A-Za-z0-9_]*) +([A-Za-z_][A-Za-z0-9_]*)\\[\\];/\\1* \\2 = static_cast<\\1*>(::nanochat::emu::DynamicShared());/' $< > $@",
+)
+
+genrule(
+    name = "attention_row_dot_emulated_source",
+    srcs = ["//backends/cuda/kernels:attention_row_dot.cu"],
+    outs = ["attention_row_dot_emu.cc"],
+    cmd = "cp $< $@",
 )
 
 genrule(
@@ -150,6 +163,7 @@ cc_library(
     srcs = [
         ":adamw_emulated_source",
         ":attention_emulated_source",
+        ":attention_row_dot_emulated_source",
         ":classifier_emulated_source",
         ":embedding_emulated_source",
         ":fp8_emulated_source",
@@ -234,6 +248,30 @@ cc_library(
 #
 # CPU only, so it carries the `sim` tag and rides the default loop beside
 # `//tests:kernel_emu_test`.
+# The Hopper attention backward against `dev::seqref::AttentionBackward`, which
+# is the reference the device gate uses. CPU only, so it carries the `sim` tag.
+cc_test(
+    name = "attention_hopper_bwd_emu_test",
+    srcs = ["attention_hopper_bwd_emu_test.cc"],
+    copts = nanochat_copts() + [
+        "-I.",
+        "-Itools/cuda_sim/emu",
+        "-Wno-unknown-pragmas",
+    ],
+    local_defines = ["NANOCHAT_PRECISION=1"],
+    deps = [
+        ":cuda_headers",
+        ":emu_runtime",
+        ":emulated_attention_hopper_bwd",
+        ":emulated_caps",
+        "//backends/cuda/kernels:hopper_ops",
+        "//backends/cuda/kernels/testing:sequence_test_utils",
+        "//include/nanochat:nanochat",
+    ],
+    size = "small",
+    tags = ["sim"],
+)
+
 cc_test(
     name = "mma_emu_test",
     srcs = ["mma_test.cc"],
@@ -327,6 +365,7 @@ cc_library(
     srcs = [":attention_hopper_emulated_source"],
     hdrs = [
         "//backends/cuda/kernels:attention_hopper.h",
+        "//backends/cuda/kernels:attention_hopper_tile.cuh",
     ],
     copts = nanochat_copts() + [
         "-I.",
@@ -341,6 +380,44 @@ cc_library(
     deps = [
         ":cuda_headers",
         ":emu_runtime",
+        "//backends/cuda/kernels:hopper_ops",
+        "//include/nanochat:nanochat",
+    ],
+)
+
+# The Hopper attention backward. The same executed-source rewrite the forward
+# takes, because both kernels declare their window the same way. Its operands
+# are bf16 by construction, and its launcher is renamed by the prelude.
+genrule(
+    name = "attention_hopper_bwd_emulated_source",
+    srcs = ["//backends/cuda/kernels:attention_hopper_bwd.cu"],
+    outs = ["attention_hopper_bwd_emu.cc"],
+    cmd = "sed -E 's/extern __shared__ +(__align__\\([0-9]+\\) +)?([A-Za-z_][A-Za-z0-9_]*) +([A-Za-z_][A-Za-z0-9_]*)\\[\\];/\\2* \\3 = static_cast<\\2*>(::nanochat::emu::DynamicShared());/' $< > $@",
+)
+
+cc_library(
+    name = "emulated_attention_hopper_bwd",
+    srcs = [":attention_hopper_bwd_emulated_source"],
+    hdrs = [
+        "//backends/cuda/kernels:attention_hopper.h",
+        "//backends/cuda/kernels:attention_hopper_tile.cuh",
+    ],
+    copts = nanochat_copts() + [
+        "-I.",
+        "-Itools/cuda_sim/emu",
+        "-include",
+        "tools/cuda_sim/emu/emu_prelude.h",
+        "-Wno-unknown-pragmas",
+        "-Wno-unused-parameter",
+        "-Wno-unused-function",
+    ],
+    local_defines = ["NANOCHAT_PRECISION=1"],
+    deps = [
+        ":cuda_headers",
+        ":emu_runtime",
+        # The forward tile's answer to `UseHopperAttention`, which the backward's
+        # predicate is built on.
+        ":emulated_attention_hopper",
         "//backends/cuda/kernels:hopper_ops",
         "//include/nanochat:nanochat",
     ],

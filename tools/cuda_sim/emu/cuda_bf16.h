@@ -19,6 +19,18 @@ struct __nv_bfloat162 {
   __nv_bfloat16 y;
 };
 
+//: The pair forms the device's bit-cast conversions take and return, so a
+//: source that reads a packed word as two bf16 lanes compiles here unchanged.
+inline __nv_bfloat16 __ushort_as_bfloat16(unsigned short bits) {
+  __nv_bfloat16 value;
+  value.bits = bits;
+  return value;
+}
+
+inline unsigned short __bfloat16_as_ushort(__nv_bfloat16 value) {
+  return value.bits;
+}
+
 inline __nv_bfloat16 __float2bfloat16(float value) {
   return ::nanochat::Bf16FromFloat(value);
 }

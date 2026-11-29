@@ -52,6 +52,22 @@ void LaunchHopperAttention(const AttentionParams& params, const ComputeType* q,
                            const ComputeType* k, const ComputeType* v,
                            ComputeType* out, float* stats);
 
+// Whether this build and this device take the two backward kernels for this
+// shape. It is the forward's answer plus one condition: the row dot of
+// `attention_row_dot.cu` reads the forward output, so a caller that states none
+// keeps the family.
+bool UseHopperAttentionBackward(const AttentionParams& p, bool have_out);
+
+// Launches the two backward kernels. `row_dot` is the per-row dot product of
+// the forward output and its gradient, which the caller states with
+// `LaunchAttentionRowDot`; the stand-in returns without launching anything.
+void LaunchHopperAttentionBackward(const AttentionParams& params,
+                                   const ComputeType* q, const ComputeType* k,
+                                   const ComputeType* v, const float* stats,
+                                   const ComputeType* dout,
+                                   const float* row_dot, ComputeType* dq,
+                                   ComputeType* dk, ComputeType* dv);
+
 }  // namespace kernels
 }  // namespace nanochat
 

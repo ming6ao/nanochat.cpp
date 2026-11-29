@@ -315,6 +315,14 @@ __device__ __forceinline__ void ScoreAtom(MatrixDescriptor query,
 
 //: The value product with the probability tile in registers: `d(row, dim) +=
 //: sum over the keys of P(row,.) * V(., dim)`, one sixteen-key atom of it.
+//:
+//: The first operand is always registers, and a register operand is k-major by
+//: the instruction's own rule, so only the second operand's orientation is a
+//: parameter. The attention backward of `attention_hopper_bwd.cu` is the one
+//: caller that states `Major::kMN`: `dQ = dS K` contracts over the key index,
+//: and the staged key ring keeps the head width contiguous, so that operand is
+//: mn-major and the natural panel serves it with no transposition pass.
+template <Major kMajorB = Major::kK>
 __device__ __forceinline__ void ValueAtom(const std::uint32_t (&a)[4],
                                           MatrixDescriptor value, float* d) {
   asm volatile(
@@ -328,7 +336,7 @@ __device__ __forceinline__ void ValueAtom(const std::uint32_t (&a)[4],
       "   %40, %41, %42, %43, %44, %45, %46, %47, "
       "   %48, %49, %50, %51, %52, %53, %54, %55, "
       "   %56, %57, %58, %59, %60, %61, %62, %63}, "
-      "  {%64, %65, %66, %67}, %68, 1, 1, 1, 0;\n"
+      "  {%64, %65, %66, %67}, %68, 1, 1, 1, %69;\n"
       "}\n"
       : "+f"(d[0]), "+f"(d[1]), "+f"(d[2]), "+f"(d[3]), "+f"(d[4]), "+f"(d[5]),
         "+f"(d[6]), "+f"(d[7]), "+f"(d[8]), "+f"(d[9]), "+f"(d[10]),
@@ -343,7 +351,8 @@ __device__ __forceinline__ void ValueAtom(const std::uint32_t (&a)[4],
         "+f"(d[51]), "+f"(d[52]), "+f"(d[53]), "+f"(d[54]), "+f"(d[55]),
         "+f"(d[56]), "+f"(d[57]), "+f"(d[58]), "+f"(d[59]), "+f"(d[60]),
         "+f"(d[61]), "+f"(d[62]), "+f"(d[63])
-      : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "l"(value.bits));
+      : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "l"(value.bits),
+        "n"(static_cast<int>(kMajorB)));
 }
 
 //: The operand fence: it bounds the region the asynchronous instruction reads
@@ -581,6 +590,7 @@ inline void DeclareSharedOperand(const void* /*base*/, std::size_t /*bytes*/) {}
 template <int KeyWidth, Major kMajorA = Major::kK, Major kMajorB = Major::kK>
 inline void ScoreAtom(MatrixDescriptor /*query*/, MatrixDescriptor /*key*/,
                       float* /*d*/, bool /*accumulate*/) {}
+template <Major kMajorB = Major::kK>
 inline void ValueAtom(const std::uint32_t (& /*a*/)[4],
                       MatrixDescriptor /*value*/, float* /*d*/) {}
 inline void Fence() {}

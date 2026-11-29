@@ -79,6 +79,11 @@
 // stand-in by this name as well, so `:emulated_attention_hopper_absent`
 // compiles that stand-in with this prelude and the call still resolves.
 #define LaunchHopperAttention EmuLaunchHopperAttention
+// The Hopper attention backward's launcher (`attention_hopper_bwd.cu`), on the
+// same terms: the seam keeps its one `AttentionBackward` entry point, and this
+// backend-internal launcher is renamed so a simulator test can call the two
+// kernels beside the host reference in one binary.
+#define LaunchHopperAttentionBackward EmuLaunchHopperAttentionBackward
 
 namespace nanochat {
 namespace cuda_backend {

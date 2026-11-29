@@ -34,6 +34,15 @@ void EmuLaunchHopperAttention(const AttentionParams& params,
                               const ComputeType* v, ComputeType* out,
                               float* stats);
 
+// The Hopper attention backward's launcher. `row_dot` is the per-row dot
+// product of the forward output and its gradient, which the caller states: the
+// emulated unit takes it and never computes it, so a test can hand it the value
+// of a double-precision reference.
+void EmuLaunchHopperAttentionBackward(
+    const AttentionParams& params, const ComputeType* q, const ComputeType* k,
+    const ComputeType* v, const float* stats, const ComputeType* dout,
+    const float* row_dot, ComputeType* dq, ComputeType* dk, ComputeType* dv);
+
 void EmuRmsNormForward(const RmsNormParams& params, const ComputeType* x,
                        ComputeType* out, float* rstd);
 

@@ -176,6 +176,11 @@
       "emulated": "EmuLaunchHopperAttention",
       "note": "the Hopper attention forward tile's launcher, private to the tile and not a seam entry point; compared against a naive softmax in double at bf16 by //tools/cuda_sim/emu:attention_hopper_emu_test over the causal and the unmasked mask, a window of zero, a sliding window, a window that skips its leading key tile, a key cache longer than the query stream, a second query block, the grouped-query mapping, and a head-major query with its own scale; the epilogue empty-row path is not a case because no shape the tile takes leaves a row with no visible key"
     },
+    "EmuLaunchHopperAttentionBackward": {
+      "status": "compared",
+      "emulated": "EmuLaunchHopperAttentionBackward",
+      "note": "the Hopper attention backward's launcher, private to the two kernels and not a seam entry point; compared with dev::seqref::AttentionBackward at bf16 by //tools/cuda_sim/emu:attention_hopper_bwd_emu_test over the causal and the unmasked mask, a sliding window, a window of zero, a grouped-query fold, a second key block, a walk of four query blocks over one key block, a tail query block, and a head-major query with its own scale; the per-row dot product is stated by the test from a double reference, so the identity row_dot = dO . O is under test as well; the engine completes every asynchronous step at the point of issue, so a missing wait, fence, or transaction count is the device gate's"
+    },
     "EmuMuonFusedUpdate": {
       "status": "compared",
       "emulated": "EmuMuonFusedUpdate",

@@ -49,6 +49,7 @@
 #include "backends/cuda/kernels/attention_dispatch.h"
 #include "backends/cuda/kernels/attention_flash.h"
 #include "backends/cuda/kernels/attention_hopper.h"
+#include "backends/cuda/kernels/attention_row_dot.h"
 #include "backends/cuda/kernels/device_utils.cuh"
 #include "nanochat/kernels.h"
 
@@ -1186,9 +1187,24 @@ void AttentionBackward(const AttentionParams& params, const ComputeType* q,
                           : 1.0f / sqrtf(static_cast<float>(dim));
 
   // The banded backward never builds the dense `seq x seq` score matrix, so it
-  // dispatches before that scratch is requested. The flash family comes first:
-  // it is the fused partner of the flash forward and it needs no score,
-  // probability, or transposed head buffer at all.
+  // dispatches before that scratch is requested. The Hopper backward comes
+  // first: it is the warpgroup partner of the Hopper forward, and on the shapes
+  // it covers it measures `--paths bwd_tile` against the family's
+  // `--paths bwd_family` in one run of `attention_bench`.
+  //
+  // The two kernels read the per-row dot product of decision H6 instead of
+  // walking their key ring twice, so the caller states it with one pass over
+  // the forward output and its gradient. A caller that states no output keeps
+  // the family, which recovers the same value inside its own pass.
+  if (UseHopperAttentionBackward(params, out != nullptr)) {
+    float* row_dot = AttentionRowDotScratch(params);
+    LaunchAttentionRowDot(params, out, dout, row_dot);
+    LaunchHopperAttentionBackward(params, q, k, v, stats, dout, row_dot, dq, dk,
+                                  dv);
+    return;
+  }
+  // The flash family comes next: it is the fused partner of the flash forward
+  // and it needs no score, probability, or transposed head buffer at all.
   if (UseFusedAttentionBackward(params)) {
     LaunchFlashAttentionBackward(params, q, k, v, stats, dout, out, dq, dk, dv);
     return;
