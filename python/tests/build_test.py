@@ -531,8 +531,16 @@ class BazelConfigTest(unittest.TestCase):
         self.assertIn("build --local_resources=memory=3072", self.text)
 
     def test_the_simulator_stanza_names_the_engine_and_no_device(self) -> None:
-        """One define, so the stanza composes with any device configuration."""
-        self.assertEqual(["--define=simulator=1"], self.flags("build:sim"))
+        """One define and one mode, so the stanza composes with any device.
+
+        The mode is there because `sim` compiles device code: the symbol gate
+        holds a device test binary in its runfiles, and nvcc's `fastbuild`
+        feature states `-O0`, which conflicts with the shared `-O2` copts. The
+        mode states one value to both compiler passes (`.bazelrc`).
+        """
+        self.assertEqual(
+            ["--compilation_mode=opt", "--define=simulator=1"],
+            self.flags("build:sim"))
         composed = sorted(self.flags("build:hopper") + self.flags("build:sim"))
         self.assertIn("--define=simulator=1", composed)
         self.assertIn("--define=backend=cuda", composed)
