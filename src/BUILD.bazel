@@ -855,7 +855,13 @@ cc_library(
     name = "cli",
     srcs = ["cli.cc"],
     hdrs = ["cli.h"],
-    copts = nanochat_copts(),
+    # `stringop-overread` is a GCC 11 false positive on the `string_view::find`
+    # of `DefaultFor`: the diagnostic reasons about the count `substr` clamps
+    # and then reports a bound the standard library would never pass. GCC 12,
+    # which the workstation leg uses, does not report it, so the H100 image is
+    # the one leg that stops on it. The suppression is this one class and this
+    # one target, and it changes no value.
+    copts = nanochat_copts() + ["-Wno-stringop-overread"],
     deps = ["//include/nanochat:nanochat"],
 )
 
