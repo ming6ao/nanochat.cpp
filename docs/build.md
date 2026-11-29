@@ -55,7 +55,11 @@ The build graph enforces five rules.
    declares the local device list. A leaf depends on the tensor header alone
    and holds no arithmetic, so the reference backend still computes every
    value. A new edge of that shape needs the same review as any other change
-   to this rule.
+   to this rule. One backend-to-backend edge exists, and it is the emulated
+   backend's: `//backends/cudasim` depends on `//backends/cpu:reference`, which is
+   the same reference loops compiled a second time under `CpuRef` names. It
+   exists because the library policy of that backend delegates every matrix
+   multiply to the reference, and it is the only such edge.
 3. **The seam holds no vendor type.** A stream is opaque, a buffer is
    `ComputeType*`, and no vendor header is reachable from the seam.
 4. **No cross naming.** Nothing above the seam names a model or a device, and
@@ -93,6 +97,7 @@ from the tracked Bazel configuration, so no row drifts from the build.
 | `--config=bf16` | — | `bf16` | — | off |
 | `--config=fp8` | — | `fp8` | — | off |
 | `--config=cuda` | — | — | `cuda` | off |
+| `--config=cudasim` | — | — | `cudasim` | off |
 | `--config=sim` | — | — | — | reference |
 | `--config=hopper` | `sm_90` | `bf16` | `cuda` | off |
 <!-- END GENERATED: build-configurations -->
@@ -104,9 +109,12 @@ computed by the reference loops, so the engine changes capabilities and never
 numerics.
 
 `sim` belongs to the reference backend alone: the override lives in that
-backend, and a CUDA build links the GPU instead, so `--config=cuda
---config=sim` reaches no target and changes nothing. Device code runs under
-the emulator, which interposes the runtime.
+backend, and a CUDA build links the GPU instead. So `--config=cuda --config=sim`
+reaches no target and changes nothing. The emulated backend is the other case. It
+answers as a declared device without the override, so `--config=cudasim
+--config=sim` is one build, and there `sim` is what compiles the pointwise floor
+out. Device code otherwise runs under the emulator, which
+interposes the runtime.
 
 A warning is an error in both compiler passes of every build, so no
 configuration selects strictness and the log holds no warning that a reader
@@ -149,6 +157,7 @@ The commands a task usually wants are these.
 | the whole tree, to run the tests | `tools/nanochat build` |
 | a real Hopper GPU | `tools/nanochat build --config=hopper` |
 | a simulated device, with no GPU | `tools/nanochat test --profile h100` |
+| device code, with no GPU | `tools/nanochat test --config=cudasim --config=sim` |
 
 Two things about the table are easy to miss.
 
@@ -275,8 +284,12 @@ the silicon can do. A backend says how it serves the call.
 
 The emulation engine is a third implementation of the seam, and
 [emulation-engine.md](emulation-engine.md) [The three
-backends](emulation-engine.md#the-three-backends) states it as the `emu`
-backend. The engine document marks what the tree does not hold yet.
+backends](emulation-engine.md#the-three-backends) states it as the `cudasim`
+backend. `--config=cudasim` selects it: the device sources compiled by the host
+compiler, the reference loops beside them for the library policy, and the
+engine's host runtime for memory. It needs no toolkit and no GPU, and a run
+pairs it with `--config=sim`, because the host is not a card. The document
+states what a host can prove and what stays a device gate.
 
 ### Precision
 

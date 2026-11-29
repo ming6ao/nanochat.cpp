@@ -27,7 +27,7 @@ New here? Start with [../README.md](../README.md) for the quickstart, then
 |---|---|
 | [precision.md](precision.md) | The precision policy: fp32, bf16, and the fp8 tier, with the storage tags, the scale rule, the scaled GEMM, the layer set, and the fp8 backward pass |
 | [testing.md](testing.md) | The test tiers, the oracle harness, the finite-difference checks, the parity gates, the correctness gates, and the numerics integration test |
-| [emulation-engine.md](emulation-engine.md) | The emulation tier, and the layers it rests on: one device declaration, one resolver, the seam, and the library policy. The three backends, the engine's vocabulary and one rule, the status of each part, and the limits of what a host can prove. The bf16 and fp8 numerics rest on one shared rounding header |
+| [emulation-engine.md](emulation-engine.md) | The four device failures a host must answer, the design that answers them, and how to verify it. The four layers of a device answer, the three backends, the engine's vocabulary and its one rule, the coverage ledger, and the limits of what a host can prove. The bf16 and fp8 numerics rest on one shared rounding header |
 | [parity.md](parity.md) | Known differences from the PyTorch reference, with status, including supervised fine-tuning reference parity |
 
 ## Data, training, and the pipeline

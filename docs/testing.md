@@ -86,6 +86,10 @@ tools/nanochat test //tests:family_emu_test
 tools/nanochat test //tests:reduction_emu_test
 tools/nanochat test //tools/cuda_sim:coverage_test
 
+# The seam, served by the emulated backend, under the reference's own
+# identities and finite-difference checks.
+tools/nanochat test --config=cudasim --config=sim //backends/cudasim:seam_test
+
 # Compile the CUDA backend for the target architecture, and stop.
 tools/nanochat build --config=cuda --@rules_cuda//cuda:archs=sm_90 \
     --define=precision=bf16 //backends/cuda:device_compile
