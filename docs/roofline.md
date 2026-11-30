@@ -390,19 +390,19 @@ and by row, which is where that measurement belongs.
 ### The bound at the chain shapes
 
 The chain of [post-training.md](post-training.md) runs two shapes, `demo` (2
-layers, hidden 64) and `standard` (8 layers, hidden 512), on one H100 at bf16.
+layers, hidden 128) and `standard` (8 layers, hidden 512), on one H100 at bf16.
 `tools/nanochat roofline` prints the bound of each pair. The command for one row:
 
 ```
 tools/nanochat roofline --device h100 --precision bf16 \
-    --layers 8 --heads 8 --kv-heads 4 --hidden 512 --seq 64 \
+    --layers 8 --heads 4 --kv-heads 2 --hidden 512 --seq 64 \
     --vocab 487 --padded-vocab 512 --window-pattern L --batch 1 --json
 ```
 
 | Shape | GPU | Precision | Step bound | Binding row |
 |---|---|---|---:|---|
-| `demo` 2/64 | H100 | bf16 | 0.173 ms | `launch` |
-| `standard` 8/512 | H100 | bf16 | 0.764 ms | `launch` |
+| `demo` 2/128 | H100 | bf16 | 0.180 ms | `launch` |
+| `standard` 8/512 | H100 | bf16 | 1.041 ms | `launch` |
 
 Two results follow.
 
@@ -410,9 +410,10 @@ Two results follow.
    arithmetic.** A step at either shape moved 64 tokens: one row of sequence 64,
    because the recorded job's `batch` field is 1. The host program around those
    tokens costs tens of milliseconds. The largest device bound in the table is
-   0.764 ms, so most of the step time is not device time at all. Every family of
-   both rows reads `limit: launch` except the optimizer row, which reads
-   `memory`.
+   1.041 ms, so most of the step time is not device time at all. Every family of
+   the `demo` row reads `limit: launch`, and the `standard` row reads it for
+   every family but the optimizer, which reads `memory`, and the Muon
+   orthogonalisation, which reads `compute`.
 2. **A step time is recorded, and the chain does not claim a throughput.** The
    step is an order of magnitude below the host program, so the record is a step
    time and a roofline ratio, not a rate

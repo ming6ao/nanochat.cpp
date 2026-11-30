@@ -142,22 +142,30 @@ SFT_BATCH = 2
 
 #: The model shapes, the one home of a shape (design decision D5).
 #:
-#: ``demo`` is 2 layers, hidden 64, 4 heads, 2 key/value heads, sequence 64,
+#: **Every profile states a head width of 128, and no other.** The attention
+#: tile's value and gradient products are `m64n128k16`, whose `n` is the head
+#: width, and their accumulator is 64 rows by that width. A width of 128 is the
+#: widest whose two accumulators hold in the register file, and no other width
+#: is instantiated. So the width is a conformance rule of the chain and not a
+#: schedule choice, and ``the_chain_states_head_width_128`` in
+#: ``tests/pipeline_test.py`` pins it for every profile here.
+#:
+#: ``demo`` is 2 layers, hidden 128, 1 head, sequence 64,
 #: and vocabulary 487 padded to 512. The 487 is the committed fixture
 #: tokenizer's id count, so no id is out of range, and the cost is about four
 #: seconds of CPU for the whole chain. The default test loop keeps it.
 #:
-#: ``standard`` is 8 layers, hidden 512, 8 heads, 4 key/value heads, sequence
+#: ``standard`` is 8 layers, hidden 512, 4 heads, 2 key/value heads, sequence
 #: 64, and the same vocabulary 487 padded to 512
 #: (``docs/post-training.md`` Part 3, P1 and section 5). The sequence length and
 #: the base batch stay where they are, because the committed corpus fills
 #: exactly one 65-token row per epoch (P2). The window pattern is ``L`` -- one
 #: full-attention pass at this length -- at both shapes.
 PROFILES = {
-    "demo": api.Config(num_layers=2, num_heads=4, num_kv_heads=2,
-                       hidden_dim=64, seq_len=64, vocab_size=487,
+    "demo": api.Config(num_layers=2, num_heads=1, num_kv_heads=1,
+                       hidden_dim=128, seq_len=64, vocab_size=487,
                        padded_vocab_size=512, window_pattern="L"),
-    "standard": api.Config(num_layers=8, num_heads=8, num_kv_heads=4,
+    "standard": api.Config(num_layers=8, num_heads=4, num_kv_heads=2,
                            hidden_dim=512, seq_len=64, vocab_size=487,
                            padded_vocab_size=512, window_pattern="L"),
     # The throughput shape of the H100 leg (docs/post-training.md
@@ -167,13 +175,12 @@ PROFILES = {
     # smaller than a real tokenizer's, so the shape could not show a rate a
     # reader would believe. **A run on a GPU states batch 20 or more**: the
     # pointwise floor of `include/nanochat/pointwise_class.h` needs `rows *
-    # hidden` of 2.51 million, and this shape is 512 wide, so batch 16 is 16
-    # percent short and stops at its first elementwise pass. At batch 20,
+    # hidden` of 2.51 million, so a run on a GPU states batch 20 and more at
+    # this width. The rate the shape reaches is a measurement of the shape:
     # `tools/nanochat roofline --device h100 --precision bf16 --layers 8 --heads
-    # 8 --kv-heads 4 --hidden 512 --seq 256 --vocab 32768 --padded-vocab 32768
-    # --batch 20 --tokens 0` models 3.319 ms per step and 38.6 percent of the
-    # GPU's bf16 peak, where `standard` at batch 1 models 1.21 percent.
-    "h100": api.Config(num_layers=8, num_heads=8, num_kv_heads=4,
+    # 4 --kv-heads 2 --hidden 512 --seq 256 --vocab 32768 --padded-vocab 32768
+    # --batch 20 --tokens 0` models it for the head count this profile states.
+    "h100": api.Config(num_layers=8, num_heads=4, num_kv_heads=2,
                        hidden_dim=512, seq_len=256, vocab_size=32768,
                        padded_vocab_size=32768, window_pattern="L"),
     # The throughput shape a bigger model needs (section 4.2). The eight-layer
@@ -1363,12 +1370,16 @@ def deliver(job: "Job", stages: Sequence[Stage], *,
 
 
 def _check_profile(name: str, shape: api.Config) -> None:
-    """Reject a profile that ``Config::Validate`` would reject.
+    """Reject a profile that ``Config::Validate`` or the attention tile rejects.
 
-    The rules are the ones ``include/nanochat/config.h`` states, and a
+    The first rules are the ones ``include/nanochat/config.h`` states, and a
     profile that breaks one otherwise fails inside a stage executable, where
-    the message names the C flag and not the profile. Each message here names
-    the rule and the profile (``docs/post-training.md`` section 5).
+    the message names the C flag and not the profile. The last rule is the
+    attention tile's, which the C side states for a model package and the chain
+    states here: every profile runs one head width, because the tile's value and
+    gradient products state one ``n`` and no narrower width is instantiated.
+    Each message here names the rule and the profile
+    (``docs/post-training.md`` section 5).
     """
     heads = int(shape.num_heads)
     kv_heads = int(shape.num_kv_heads)
@@ -1394,6 +1405,14 @@ def _check_profile(name: str, shape: api.Config) -> None:
             f"vocab_size must not be above padded_vocab_size: vocab_size "
             f"{int(shape.vocab_size)} and padded_vocab_size "
             f"{int(shape.padded_vocab_size)}")
+    head_width = hidden // heads
+    if head_width != 128:
+        raise PipelineError(
+            f"the {name!r} profile states head width {head_width}, and the "
+            f"attention tile states 128 and no other: hidden_dim {hidden} over "
+            f"num_heads {heads}. The tile's value and gradient products are "
+            f"m64n128k16, so 128 is the widest width whose two accumulators "
+            f"hold in the register file")
 
 
 def _check(job: "Job") -> None:

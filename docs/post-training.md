@@ -534,7 +534,7 @@ records.
 | D2 | Every host builds the one stage binary, through the resolver of B6. A tree build is the only route until the dependency plan publishes a binary wheel. |
 | D3 | The pinned triple is one H100 GPU, `sm_90`, bf16, in its own image and under its own run id. A local GPU uses its own architecture through `NANOCHAT_CUDA_ARCH`. |
 | D4 | The corpus is the committed fixture. Base reads `src/parquet/testdata/text.parquet` with `tests/data/loader_tokenizer.nctoken`. SFT reads one shard that `nc.sft.pack` writes, and RL reads four of those conversations. No stage reads the Hub. |
-| D5 | The demo shape has 2 layers, hidden 64, 4 heads, 2 key/value heads, sequence 64, and vocabulary 487 padded to 512. It costs about 4 s of CPU for the whole chain. |
+| D5 | The demo shape has 2 layers, hidden 128, 1 head, sequence 64, and vocabulary 487 padded to 512. It costs about 4 s of CPU for the whole chain. Every profile states a head width of 128, because the attention tile instantiates one. |
 | D6 | `deliver/` is the artifact contract, below. |
 | D7 | No frozen header changes. B2 lands in `src/cli.h`, B4 stays inside `src/generate.cc`, and B1, B3, B5, and B6 are Python. |
 | D8 | Colab builds from source, not from the wheel. A wheel path lands when a binary wheel exists, and B6 makes that a one-line change. |
@@ -608,10 +608,10 @@ The module as it stands:
 # python/nanochat_cpp/pipeline.py
 
 PROFILES = {
-    "demo": Config(num_layers=2, num_heads=4, num_kv_heads=2,
-                   hidden_dim=64, seq_len=64, vocab_size=487,
+    "demo": Config(num_layers=2, num_heads=1, num_kv_heads=1,
+                   hidden_dim=128, seq_len=64, vocab_size=487,
                    padded_vocab_size=512, window_pattern="L"),
-    "standard": Config(num_layers=8, num_heads=8, num_kv_heads=4,
+    "standard": Config(num_layers=8, num_heads=4, num_kv_heads=2,
                        hidden_dim=512, seq_len=64, vocab_size=487,
                        padded_vocab_size=512, window_pattern="L"),
 }
@@ -673,7 +673,7 @@ def main(argv=None) -> int        # python -m nanochat_cpp.pipeline job.json
 
 `demo` is the shape of D5 and it stays, because the CPU test loop runs it in
 about five seconds. `standard` is the shape a throughput number is read at,
-and `Job()` defaults to it: 8 layers, hidden 512, 8 heads, 4 key/value heads,
+and `Job()` defaults to it: 8 layers, hidden 512, 4 heads, 2 key/value heads,
 sequence 64, the same vocabulary 487 padded to 512, and the `L` window
 pattern. The sequence length and the base batch stay where they are, because
 the committed corpus fills exactly one 65-token row per epoch

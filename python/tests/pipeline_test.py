@@ -106,7 +106,7 @@ def demo_job(run_id: str, out_root, **overrides) -> pipeline.Job:
     The profile is named because :class:`nanochat_cpp.pipeline.Job` defaults to
     ``standard``, the 8-layer shape the throughput facts are read at; a gate
     that inherited it would either cost minutes or, worse, assert the ``demo``
-    numbers against another shape. ``demo`` is 2 layers of hidden 64, which is
+    numbers against another shape. ``demo`` is 2 layers of hidden 128, which is
     about five seconds of CPU for the whole chain.
     """
     fields = {"run_id": run_id, "profile": "demo",
@@ -114,6 +114,35 @@ def demo_job(run_id: str, out_root, **overrides) -> pipeline.Job:
     fields.update(DEMO_SCHEDULE)
     fields.update(overrides)
     return pipeline.Job(**fields)
+
+
+class ProfileShapeTest(unittest.TestCase):
+    """Every profile states the head width the attention tile instantiates.
+
+    The tile's value and gradient products are `m64n128k16`, whose `n` is the
+    head width, so 128 is the widest width whose two accumulators hold in the
+    register file and no other width is instantiated. A profile that stated
+    another one would take the batched path at five times the cost, or stop in
+    the seam. The check lives here because the profiles are the shipped runs,
+    and `_check_profile` states the rule for a profile that breaks it.
+    """
+
+    def test_every_profile_states_head_width_128(self) -> None:
+        for name, shape in pipeline.PROFILES.items():
+            with self.subTest(profile=name):
+                self.assertEqual(int(shape.hidden_dim) % int(shape.num_heads), 0)
+                self.assertEqual(
+                    int(shape.hidden_dim) // int(shape.num_heads), 128,
+                    f"the {name!r} profile states one head width, and it is 128")
+
+    def test_a_profile_of_another_width_is_refused(self) -> None:
+        narrow = api.Config(num_layers=2, num_heads=8, num_kv_heads=4,
+                            hidden_dim=512, seq_len=64, vocab_size=487,
+                            padded_vocab_size=512, window_pattern="L")
+        with self.assertRaises(pipeline.PipelineError) as raised:
+            pipeline._check_profile("narrow", narrow)
+        self.assertIn("head width 64", str(raised.exception))
+        self.assertIn("128 and no other", str(raised.exception))
 
 
 class _ConstantReward:
@@ -779,7 +808,7 @@ class JobValidationTest(unittest.TestCase):
             (shape.num_layers, shape.hidden_dim, shape.num_heads,
              shape.num_kv_heads, shape.seq_len, shape.vocab_size,
              shape.padded_vocab_size, shape.window_pattern),
-            (8, 512, 8, 4, 64, 487, 512, "L"),
+            (8, 512, 4, 2, 64, 487, 512, "L"),
             f"the standard profile is {shape}")
         # The default job passes the gate, so a default that broke a rule would
         # fail here and not at the first stage (section 5).
@@ -792,7 +821,7 @@ class JobValidationTest(unittest.TestCase):
             (shape.num_layers, shape.hidden_dim, shape.num_heads,
              shape.num_kv_heads, shape.seq_len, shape.vocab_size,
              shape.padded_vocab_size, shape.window_pattern),
-            (2, 64, 4, 2, 64, 487, 512, "L"),
+            (2, 128, 1, 1, 64, 487, 512, "L"),
             f"the demo profile is {shape}")
         # The two batch counts stay at one row for the demo job: the committed
         # corpus fills one 65-token row per epoch (P2, section 6). The batch is

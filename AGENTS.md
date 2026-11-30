@@ -280,7 +280,7 @@ The integrator runs, for each change that lands on `main`:
   run whose narrowest pointwise pass moves less than one launch of traffic
   (`include/nanochat/pointwise_class.h`). The floor is a shape floor, `rows *
   hidden` of at least 2.51 million, and the `demo` profile is 4,096 rows of
-  hidden 64 over a corpus of 119 tokens, so no batch reaches it. A device chain
+  hidden 128 over a corpus of 119 tokens, so no batch reaches it. A device chain
   run states the floor itself, which is `h100` at batch 20.
 - `tools/nanochat test --profile h100` when the change touches a kernel, the
   backend seam, or the device profile (`docs/emulation-engine.md`). It is still
