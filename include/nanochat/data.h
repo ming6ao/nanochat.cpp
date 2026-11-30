@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/status/status.h"
 #include "nanochat/checkpoint_metadata.h"
 #include "nanochat/tensor.h"
 
@@ -85,10 +86,12 @@ class Checkpoint {
   // section is last, so the stop is cheap. A parameter-only read leaves
   // `optimizer_state` empty. Both container versions are accepted: a version 1
   // file also fills `metadata`, and a version 0 file leaves it at the defaults.
-  // A bad value anywhere in the file is a hard error, and then `error` names
-  // the field.
-  bool Load(const std::string& path, std::string* error = nullptr,
-            bool with_optimizer_state = true);
+  // A bad value anywhere in the file is a hard error, and the status names the
+  // field. No device source reaches this header, so it names Abseil and the
+  // reader returns the status itself (`docs/dependency-admission.md`, the
+  // boundary rule).
+  [[nodiscard]] absl::Status Load(const std::string& path,
+                                  bool with_optimizer_state = true);
   // Writes a version 1 container: the header, the metadata block, the parameter
   // records, and the optimizer records. The record framing stays byte identical
   // to version 0. A metadata value the format cannot carry is a hard error, so

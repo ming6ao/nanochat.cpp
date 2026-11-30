@@ -495,9 +495,9 @@ void CheckShard(const std::string& path, const Fixture& step_fixture) {
 // records at step 0, under the reference names the step fixture uses.
 void CheckBaseCheckpoint(const std::string& path, const Fixture& step_fixture) {
   Checkpoint checkpoint;
-  std::string error;
-  if (!checkpoint.Load(path, &error)) {
-    Fail("sft_base_fixture: " + error);
+  const absl::Status load = checkpoint.Load(path);
+  if (!load.ok()) {
+    Fail("sft_base_fixture: " + std::string(load.message()));
     return;
   }
   Check(static_cast<int>(checkpoint.tensors().size()) == 21,

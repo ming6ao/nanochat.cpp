@@ -12,6 +12,7 @@
 // in ops.cc; this file only wires them into the training graph and its
 // reverse-order backward.
 
+#include "absl/status/statusor.h"
 #include "src/model_factory.h"
 #include "src/model_impl.h"
 
@@ -408,13 +409,25 @@ int TrainModel::BlockWindowLeft(int layer) const {
 // owns the shared validation, the spec lookup, the plan, and the plan log line
 // (docs/model.md#public-api). This file keeps the graph.
 std::unique_ptr<Model> Model::Create(const Config& config, std::string* error) {
-  return CreateTrainModel(config, SpecSource::kConfigOnly, nullptr, error);
+  absl::StatusOr<std::unique_ptr<Model>> created =
+      CreateTrainModel(config, SpecSource::kConfigOnly, nullptr);
+  if (!created.ok()) {
+    if (error != nullptr) *error = std::string(created.status().message());
+    return nullptr;
+  }
+  return std::move(*created);
 }
 
 std::unique_ptr<Model> Model::Create(const Config& config,
                                      const char* spec_name,
                                      std::string* error) {
-  return CreateTrainModel(config, SpecSource::kByName, spec_name, error);
+  absl::StatusOr<std::unique_ptr<Model>> created =
+      CreateTrainModel(config, SpecSource::kByName, spec_name);
+  if (!created.ok()) {
+    if (error != nullptr) *error = std::string(created.status().message());
+    return nullptr;
+  }
+  return std::move(*created);
 }
 
 // ---------------------------------------------------------------------------

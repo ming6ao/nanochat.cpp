@@ -54,6 +54,7 @@
 #include <string>
 #include <vector>
 
+#include "absl/status/status.h"
 #include "nanochat/data.h"
 #include "nanochat/kernels.h"
 #include "nanochat/model.h"
@@ -308,9 +309,10 @@ void Run(const std::string& step_path, const std::string& base_path) {
   const Scheduler scheduler(sched);
 
   Checkpoint base;
-  std::string load_error;
-  if (!base.Load(base_path, &load_error)) {
-    throw std::runtime_error("cannot read the base checkpoint: " + load_error);
+  const absl::Status load = base.Load(base_path);
+  if (!load.ok()) {
+    throw std::runtime_error("cannot read the base checkpoint: " +
+                             std::string(load.message()));
   }
 
   std::unique_ptr<Model> model = Model::Create(config);

@@ -3,6 +3,7 @@
 
 #include <string>
 
+#include "absl/status/status.h"
 #include "nanochat/checkpoint_metadata.h"
 
 // The `Recipe` block of the checkpoint metadata (design decision D7), as the
@@ -39,7 +40,8 @@ namespace nanochat {
 //   two mixture weights are not negative.
 // - the four schedule fractions, `final_lr_frac`, and the three momentum values
 //   are in [0, 1], because each of them is a fraction of a rate or of the run.
-bool RecipeUsable(const Recipe& recipe, std::string* error);
+// The status names the first field the schedule cannot use.
+[[nodiscard]] absl::Status RecipeUsable(const Recipe& recipe);
 
 }  // namespace nanochat
 

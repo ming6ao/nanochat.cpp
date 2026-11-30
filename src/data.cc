@@ -1,8 +1,13 @@
 // The self-describing checkpoint container and the document-mode `DataLoader`.
 //
-// Everything here is host-side and vendor-free; it only reads and writes
-// little-endian bytes. The loader reads parquet documents and tokenizes them
-// during the run, so no pre-tokenized shard is needed.
+// Everything here is host-side; it only reads and writes little-endian bytes.
+// The loader reads parquet documents and tokenizes them during the run, so no
+// pre-tokenized shard is needed.
+//
+// A rejection is an `absl::Status`. The document sources are the one shape that
+// keeps `bool`, because `DocumentSource` in `include/nanochat/dataloader.h`
+// fixes it, and each one converts at its own edge
+// (`docs/dependency-admission.md`, the migration).
 //
 // `LoadTokenizer` lives in the `tokenizer` library
 // (src/tokenizer/tokenizer.cc); this file does not define it.
@@ -24,6 +29,8 @@
 #include <utility>
 #include <vector>
 
+#include "absl/status/status.h"
+#include "absl/status/statusor.h"
 #include "nanochat/dataloader.h"
 #include "nanochat/fields.h"
 #include "nanochat/tokenizer.h"
@@ -145,83 +152,86 @@ void WriteRecord(std::ostream& out, const TensorRecord& record) {
 
 // Reads a name, dtype, rank, and dimensions. An attribute and a record share
 // this prefix.
-bool ReadNameDTypeShape(std::istream& in, std::string* name, DType* dtype,
-                        std::vector<std::int64_t>* shape, std::string* error) {
-  auto bad = [&](const char* reason) {
-    if (error != nullptr) *error = reason;
-    return false;
-  };
+[[nodiscard]] absl::Status ReadNameDTypeShape(
+    std::istream& in, std::string* name, DType* dtype,
+    std::vector<std::int64_t>* shape) {
   std::uint16_t name_len = 0;
-  if (!ReadU16(in, &name_len)) return bad("truncated record name");
+  if (!ReadU16(in, &name_len)) {
+    return absl::InvalidArgumentError("truncated record name");
+  }
   name->resize(name_len);
   if (name_len > 0 && !ReadBytes(in, name->data(), name_len)) {
-    return bad("truncated record name");
+    return absl::InvalidArgumentError("truncated record name");
   }
   std::uint32_t raw_dtype = 0;
   std::uint32_t rank = 0;
   if (!ReadU32(in, &raw_dtype) || !ReadU32(in, &rank)) {
-    return bad("truncated record header");
+    return absl::InvalidArgumentError("truncated record header");
   }
   const DType read_dtype = static_cast<DType>(raw_dtype);
-  if (!IsStorageDType(read_dtype)) return bad("unknown checkpoint dtype");
-  if (rank > 8) return bad("checkpoint rank is too large");
+  if (!IsStorageDType(read_dtype)) {
+    return absl::InvalidArgumentError("unknown checkpoint dtype");
+  }
+  if (rank > 8) {
+    return absl::InvalidArgumentError("checkpoint rank is too large");
+  }
   *dtype = read_dtype;
   shape->resize(rank);
   for (std::uint32_t d = 0; d < rank; ++d) {
-    if (!ReadI64(in, &(*shape)[d])) return bad("truncated record shape");
-    if ((*shape)[d] < 0) return bad("negative checkpoint dimension");
+    if (!ReadI64(in, &(*shape)[d])) {
+      return absl::InvalidArgumentError("truncated record shape");
+    }
+    if ((*shape)[d] < 0) {
+      return absl::InvalidArgumentError("negative checkpoint dimension");
+    }
   }
-  return true;
+  return absl::Status();
 }
 
 // Reads the payload byte count and the payload.
-bool ReadPayload(std::istream& in, std::vector<std::byte>* data,
-                 std::string* error) {
-  auto bad = [&](const char* reason) {
-    if (error != nullptr) *error = reason;
-    return false;
-  };
+[[nodiscard]] absl::Status ReadPayload(std::istream& in,
+                                       std::vector<std::byte>* data) {
   std::uint64_t data_bytes = 0;
-  if (!ReadU64(in, &data_bytes)) return bad("truncated record payload size");
+  if (!ReadU64(in, &data_bytes)) {
+    return absl::InvalidArgumentError("truncated record payload size");
+  }
   data->resize(static_cast<std::size_t>(data_bytes));
   if (data_bytes > 0 && !ReadBytes(in, data->data(), data_bytes)) {
-    return bad("truncated record payload");
+    return absl::InvalidArgumentError("truncated record payload");
   }
-  return true;
+  return absl::Status();
 }
 
 // Reads one attribute record. An attribute has no attribute block.
-bool ReadAttribute(std::istream& in, TensorAttribute* attribute,
-                   std::string* error) {
-  if (!ReadNameDTypeShape(in, &attribute->name, &attribute->dtype,
-                          &attribute->shape, error)) {
-    return false;
-  }
-  return ReadPayload(in, &attribute->data, error);
+[[nodiscard]] absl::Status ReadAttribute(std::istream& in,
+                                         TensorAttribute* attribute) {
+  absl::Status status = ReadNameDTypeShape(
+      in, &attribute->name, &attribute->dtype, &attribute->shape);
+  if (!status.ok()) return status;
+  return ReadPayload(in, &attribute->data);
 }
 
-bool ReadRecord(std::istream& in, TensorRecord* record, std::string* error) {
-  if (!ReadNameDTypeShape(in, &record->name, &record->dtype, &record->shape,
-                          error)) {
-    return false;
-  }
+[[nodiscard]] absl::Status ReadRecord(std::istream& in, TensorRecord* record) {
+  absl::Status status =
+      ReadNameDTypeShape(in, &record->name, &record->dtype, &record->shape);
+  if (!status.ok()) return status;
   // The block is small in practice: an int8 record carries one attribute. Cap
   // the count so a malformed file cannot force a large allocation.
   constexpr std::uint32_t kMaxAttributes = 64;
   std::uint32_t attribute_count = 0;
   if (!ReadU32(in, &attribute_count)) {
-    if (error != nullptr) *error = "truncated record attribute count";
-    return false;
+    return absl::InvalidArgumentError("truncated record attribute count");
   }
   if (attribute_count > kMaxAttributes) {
-    if (error != nullptr) *error = "checkpoint attribute count is too large";
-    return false;
+    return absl::InvalidArgumentError(
+        "checkpoint attribute count is too large");
   }
   record->attributes.resize(attribute_count);
   for (TensorAttribute& attribute : record->attributes) {
-    if (!ReadAttribute(in, &attribute, error)) return false;
+    status = ReadAttribute(in, &attribute);
+    if (!status.ok()) return status;
   }
-  return ReadPayload(in, &record->data, error);
+  return ReadPayload(in, &record->data);
 }
 
 constexpr char kCheckpointMagic[8] = {'N', 'C', 'H', 'K', 'P', 'T', '0', '1'};
@@ -250,11 +260,11 @@ void Warn(const std::string& message) {
 // longer block reports the trailing words this build does not know. A bad value
 // inside the block is a hard error, and `metadata` is then unusable
 // (`Checkpoint::Load` drops it and fails).
-bool ReadMetadata(std::istream& in, CheckpointMetadata* metadata,
-                  std::string* error, const std::string& path) {
+[[nodiscard]] absl::Status ReadMetadata(std::istream& in,
+                                        CheckpointMetadata* metadata,
+                                        const std::string& path) {
   auto bad = [&](const std::string& reason) {
-    if (error != nullptr) *error = reason + ": " + path;
-    return false;
+    return absl::InvalidArgumentError(reason + ": " + path);
   };
   std::uint32_t num_words = 0;
   if (!ReadU32(in, &num_words)) {
@@ -286,7 +296,7 @@ bool ReadMetadata(std::istream& in, CheckpointMetadata* metadata,
   if (!metadata->config.Validate(&config_error)) {
     return bad("checkpoint metadata config is invalid (" + config_error + ")");
   }
-  return true;
+  return absl::Status();
 }
 
 }  // namespace
@@ -327,34 +337,41 @@ CheckpointFormat DetectFormat(const std::string& path) {
   return CheckpointFormat::kContainerV1;
 }
 
-bool Checkpoint::Load(const std::string& path, std::string* error,
-                      bool with_optimizer_state) {
-  auto fail = [&](const std::string& message) {
-    if (error != nullptr) *error = message;
-    return false;
-  };
+namespace {
 
+// The three sections of a container, read together so that a failure leaves the
+// caller's checkpoint untouched.
+struct ContainerContents {
+  CheckpointMetadata metadata;
+  std::vector<TensorRecord> tensors;
+  std::vector<TensorRecord> optimizer_state;
+};
+
+[[nodiscard]] absl::StatusOr<ContainerContents> ReadContainer(
+    const std::string& path, bool with_optimizer_state) {
   // The layout is chosen by one value, not by a bool.
   const CheckpointFormat format = DetectFormat(path);
   if (format == CheckpointFormat::kLegacyModel) {
-    return fail("bad checkpoint magic: " + path);
+    return absl::InvalidArgumentError("bad checkpoint magic: " + path);
   }
 
   std::ifstream in(path, std::ios::binary);
-  if (!in) return fail("cannot open checkpoint: " + path);
+  if (!in) {
+    return absl::FailedPreconditionError("cannot open checkpoint: " + path);
+  }
 
   char magic[8];
   if (!ReadBytes(in, magic, sizeof(magic)) ||
       std::memcmp(magic, kCheckpointMagic, sizeof(magic)) != 0) {
-    return fail("bad checkpoint magic: " + path);
+    return absl::InvalidArgumentError("bad checkpoint magic: " + path);
   }
   std::uint32_t version = 0;
   if (!ReadU32(in, &version)) {
-    return fail("truncated checkpoint header: " + path);
+    return absl::InvalidArgumentError("truncated checkpoint header: " + path);
   }
   if (version != kContainerVersion0 && version != kContainerVersion1) {
-    return fail("unsupported checkpoint version " + std::to_string(version) +
-                ": " + path);
+    return absl::InvalidArgumentError("unsupported checkpoint version " +
+                                      std::to_string(version) + ": " + path);
   }
   // The magic names the layout family and the version word names the layout
   // inside it, so a pair that disagrees is a hard error. Under
@@ -362,33 +379,34 @@ bool Checkpoint::Load(const std::string& path, std::string* error,
   // catches a file that changed between the two reads.
   if ((format == CheckpointFormat::kContainerV1) !=
       (version == kContainerVersion1)) {
-    return fail("checkpoint magic and version disagree: " + path);
+    return absl::InvalidArgumentError(
+        "checkpoint magic and version disagree: " + path);
   }
 
   // A version 0 file has no metadata section, so it reads as the member
   // initializers of `CheckpointMetadata` and every field stays defined
   // . A version 1 file carries the block between the header and
   // the parameter count.
-  CheckpointMetadata metadata;
-  if (format == CheckpointFormat::kContainerV1 &&
-      !ReadMetadata(in, &metadata, error, path)) {
-    return false;
+  ContainerContents contents;
+  if (format == CheckpointFormat::kContainerV1) {
+    absl::Status status = ReadMetadata(in, &contents.metadata, path);
+    if (!status.ok()) return status;
   }
 
   std::uint32_t count = 0;
   if (!ReadU32(in, &count)) {
-    return fail("truncated checkpoint header: " + path);
+    return absl::InvalidArgumentError("truncated checkpoint header: " + path);
   }
 
-  std::vector<TensorRecord> records;
-  records.reserve(count);
+  contents.tensors.reserve(count);
   for (std::uint32_t r = 0; r < count; ++r) {
     TensorRecord record;
-    std::string reason;
-    if (!ReadRecord(in, &record, &reason)) {
-      return fail("checkpoint " + reason + ": " + path);
+    const absl::Status status = ReadRecord(in, &record);
+    if (!status.ok()) {
+      return absl::InvalidArgumentError(
+          "checkpoint " + std::string(status.message()) + ": " + path);
     }
-    records.push_back(std::move(record));
+    contents.tensors.push_back(std::move(record));
   }
 
   // The optimizer-state section is optional. A parameter-only file ends after
@@ -396,27 +414,40 @@ bool Checkpoint::Load(const std::string& path, std::string* error,
   // and its records. This keeps every parameter-only file loadable. A
   // parameter-only read stops here, so it tolerates a truncated optimizer
   // section.
-  std::vector<TensorRecord> optimizer_state;
   if (with_optimizer_state && in.peek() != std::char_traits<char>::eof()) {
     std::uint32_t state_count = 0;
     if (!ReadU32(in, &state_count)) {
-      return fail("truncated checkpoint optimizer-state header: " + path);
+      return absl::InvalidArgumentError(
+          "truncated checkpoint optimizer-state header: " + path);
     }
-    optimizer_state.reserve(state_count);
+    contents.optimizer_state.reserve(state_count);
     for (std::uint32_t r = 0; r < state_count; ++r) {
       TensorRecord record;
-      std::string reason;
-      if (!ReadRecord(in, &record, &reason)) {
-        return fail("checkpoint optimizer state " + reason + ": " + path);
+      const absl::Status status = ReadRecord(in, &record);
+      if (!status.ok()) {
+        return absl::InvalidArgumentError("checkpoint optimizer state " +
+                                          std::string(status.message()) + ": " +
+                                          path);
       }
-      optimizer_state.push_back(std::move(record));
+      contents.optimizer_state.push_back(std::move(record));
     }
   }
+  return contents;
+}
 
-  tensors_ = std::move(records);
-  optimizer_state_ = std::move(optimizer_state);
-  metadata_ = std::move(metadata);
-  return true;
+}  // namespace
+
+absl::Status Checkpoint::Load(const std::string& path,
+                              bool with_optimizer_state) {
+  // The three sections are read into locals, so a failure leaves the checkpoint
+  // exactly as it was (design decision D7: no partial load).
+  absl::StatusOr<ContainerContents> contents =
+      ReadContainer(path, with_optimizer_state);
+  if (!contents.ok()) return contents.status();
+  tensors_ = std::move(contents->tensors);
+  optimizer_state_ = std::move(contents->optimizer_state);
+  metadata_ = std::move(contents->metadata);
+  return absl::Status();
 }
 
 bool Checkpoint::Save(const std::string& path) const {
@@ -640,11 +671,12 @@ struct DataLoader::Impl {
     pending_ready = false;
   }
 
-  bool NextDocuments(int batch, int seq, int* tokens, int* targets,
-                     std::string* error) {
+  [[nodiscard]] absl::StatusOr<bool> NextDocuments(int batch, int seq,
+                                                   int* tokens, int* targets) {
     if (source == nullptr) {
-      if (error != nullptr) *error = producer_error;
-      return false;
+      // The producer could not open the source. `producer_error` carries its
+      // reason, which is empty when the factory returned null silently.
+      return absl::UnknownError(producer_error);
     }
     const std::size_t capacity = static_cast<std::size_t>(seq) + 1;
     std::vector<int> row(capacity);
@@ -659,8 +691,10 @@ struct DataLoader::Impl {
           return documents.size() >= document_buffer || producer_done || stop;
         });
         if (documents.empty()) {
-          if (producer_done && error != nullptr && !producer_error.empty()) {
-            *error = producer_error;
+          // A clean end of input is `false` with an ok status; a producer
+          // failure carries its reason.
+          if (producer_done && !producer_error.empty()) {
+            return absl::UnknownError(producer_error);
           }
           return false;
         }
@@ -768,10 +802,11 @@ DataLoader::~DataLoader() = default;
 bool DataLoader::Next(int* tokens, int* targets) {
   if (tokens == nullptr || targets == nullptr || impl_ == nullptr) return false;
   if (batch_ <= 0 || seq_ <= 0) return false;
-  std::string error;
-  const bool ok = impl_->NextDocuments(batch_, seq_, tokens, targets, &error);
-  impl_->last_error = ok ? std::string() : error;
-  return ok;
+  const absl::StatusOr<bool> filled =
+      impl_->NextDocuments(batch_, seq_, tokens, targets);
+  impl_->last_error =
+      filled.ok() ? std::string() : std::string(filled.status().message());
+  return filled.ok() && *filled;
 }
 
 std::string DataLoader::LastError() const {

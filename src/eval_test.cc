@@ -16,6 +16,7 @@
 #include <string>
 #include <vector>
 
+#include "absl/status/statusor.h"
 #include "nanochat/kernels.h"
 #include "nanochat/model.h"
 #include "nanochat/tensor.h"
@@ -397,13 +398,14 @@ void CheckPackedRows() {
   const nanochat::SftShard shard = Flatten(rows, seq);
   const std::vector<int> token_bytes = TinyTokenBytes(config.vocab_size);
 
-  nanochat::PackedBpb result;
-  std::string error;
-  if (!nanochat::EvaluatePackedRows(model.get(), shard, token_bytes, 2, 2,
-                                    &result, &error)) {
-    Fail("packed rows: EvaluatePackedRows failed: " + error);
+  const absl::StatusOr<nanochat::PackedBpb> evaluated =
+      nanochat::EvaluatePackedRows(model.get(), shard, token_bytes, 2, 2);
+  if (!evaluated.ok()) {
+    Fail("packed rows: EvaluatePackedRows failed: " +
+         std::string(evaluated.status().message()));
     return;
   }
+  const nanochat::PackedBpb& result = *evaluated;
 
   const ExpectedBpb expected =
       ExpectedOverRows(model.get(), rows, seq, token_bytes);
@@ -461,29 +463,31 @@ void CheckPackedRowsTooShort() {
       Flatten(TinyShard(3, seq, config.vocab_size), seq);
   const std::vector<int> token_bytes = TinyTokenBytes(config.vocab_size);
 
-  nanochat::PackedBpb result;
-  std::string error;
-  if (nanochat::EvaluatePackedRows(model.get(), shard, token_bytes, 2, 2,
-                                   &result, &error)) {
+  // A failed pass returns no value at all, so the caller cannot read a partial
+  // result.
+  const absl::StatusOr<nanochat::PackedBpb> short_pass =
+      nanochat::EvaluatePackedRows(model.get(), shard, token_bytes, 2, 2);
+  if (short_pass.ok()) {
     Fail("packed rows: a shard shorter than one pass was accepted");
     return;
   }
-  if (error.empty()) Fail("packed rows: the short shard gave no message");
-  if (result.valid_targets != 0 || result.target_bytes != 0) {
-    Fail("packed rows: a failed pass did not clear the result");
+  if (short_pass.status().message().empty()) {
+    Fail("packed rows: the short shard gave no message");
   }
 
   // A table that does not cover a target is an error too: silently scoring the
   // target at zero bytes would change the metric.
   std::vector<int> short_table(static_cast<std::size_t>(seq), 1);
-  error.clear();
   const nanochat::SftShard full =
       Flatten(TinyShard(2, seq, config.vocab_size), seq);
-  if (nanochat::EvaluatePackedRows(model.get(), full, short_table, 2, 1,
-                                   &result, &error)) {
+  const absl::StatusOr<nanochat::PackedBpb> uncovered =
+      nanochat::EvaluatePackedRows(model.get(), full, short_table, 2, 1);
+  if (uncovered.ok()) {
     Fail("packed rows: an uncovered target was accepted");
   }
-  if (error.empty()) Fail("packed rows: the uncovered target gave no message");
+  if (uncovered.status().message().empty()) {
+    Fail("packed rows: the uncovered target gave no message");
+  }
 }
 
 }  // namespace

@@ -53,6 +53,7 @@
 
 #include <sys/wait.h>
 
+#include "absl/status/status.h"
 #include "nanochat/checkpoint_metadata.h"
 #include "nanochat/data.h"
 #include "src/sft_shard.h"
@@ -232,9 +233,10 @@ void WriteTokenBytes(const std::string& path, const Tensor& table) {
 void WriteWarmStart(const std::string& source, const std::string& target,
                     const Config& config) {
   Checkpoint base;
-  std::string error;
-  if (!base.Load(source, &error)) {
-    throw std::runtime_error("cannot read the base checkpoint: " + error);
+  const absl::Status load = base.Load(source);
+  if (!load.ok()) {
+    throw std::runtime_error("cannot read the base checkpoint: " +
+                             std::string(load.message()));
   }
   Checkpoint warm;
   for (const TensorRecord& record : base.tensors()) warm.Add(record);
@@ -491,9 +493,10 @@ void Run(const std::string& loop_path, const std::string& step_path,
   // The checkpoint the driver wrote: an SFT stage, the final step, the recipe
   // it ran (D7), and the reference's final parameters.
   Checkpoint written;
-  std::string error;
-  if (!written.Load(checkpoint_path, &error)) {
-    Fail("the driver wrote no readable checkpoint: " + error);
+  const absl::Status load = written.Load(checkpoint_path);
+  if (!load.ok()) {
+    Fail("the driver wrote no readable checkpoint: " +
+         std::string(load.message()));
     return;
   }
   const nanochat::CheckpointMetadata metadata = written.metadata();

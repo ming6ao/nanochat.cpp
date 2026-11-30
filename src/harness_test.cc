@@ -21,6 +21,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/status/status.h"
 #include "nanochat/data.h"
 #include "nanochat/dataloader.h"
 #include "nanochat/logger.h"
@@ -364,8 +365,9 @@ void TestTrainLoopMatchesHandRun() {
 
   // Checkpointer round-trip through the `Checkpoint` container.
   const std::string checkpoint = TempPath("harness.ckpt");
-  if (!Checkpointer::SaveModel(*hand, checkpoint)) {
-    Fail("Checkpointer::SaveModel failed");
+  if (const absl::Status saved = Checkpointer::SaveModel(*hand, checkpoint);
+      !saved.ok()) {
+    Fail("Checkpointer::SaveModel failed: " + std::string(saved.message()));
   }
   std::unique_ptr<Model> reloaded = Model::Create(config);
   reloaded->InitWeights(kSeed + 99);
@@ -393,9 +395,9 @@ void TestTrainLoopMatchesHandRun() {
   // element, and the writer stored the true tensor shape.
   {
     nanochat::Checkpoint stored;
-    std::string error;
-    if (!stored.Load(checkpoint, &error)) {
-      Fail("Checkpoint::Load failed: " + error);
+    const absl::Status load = stored.Load(checkpoint);
+    if (!load.ok()) {
+      Fail("Checkpoint::Load failed: " + std::string(load.message()));
     }
     bool saw_matrix_shape = false;
     for (nanochat::TensorRecord& record : stored.tensors()) {

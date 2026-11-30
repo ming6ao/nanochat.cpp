@@ -41,6 +41,8 @@
 #include <string>
 #include <vector>
 
+#include "absl/status/status.h"
+#include "absl/status/statusor.h"
 #include "nanochat/checkpoint_metadata.h"
 #include "nanochat/data.h"
 #include "nanochat/model.h"
@@ -80,24 +82,21 @@ constexpr int kSftEvalEvery = 200;
 constexpr int kSftEvalTokens = 40 * 524288;
 constexpr int kSftChatcoreEvery = 200;
 
-// Reads one little-endian `int32` per token id from `path`. Returns false with
-// a message on a missing, empty, or non-positive table.
-bool LoadTokenBytes(const std::string& path, std::vector<int>* out,
-                    std::string* error) {
+// Reads one little-endian `int32` per token id from `path`. A missing, empty,
+// or non-positive table is a rejection.
+[[nodiscard]] absl::Status LoadTokenBytes(const std::string& path,
+                                          std::vector<int>* out) {
   out->clear();
   std::ifstream in(path, std::ios::binary);
   if (!in) {
-    if (error != nullptr) *error = "cannot read the token-byte table: " + path;
-    return false;
+    return absl::FailedPreconditionError("cannot read the token-byte table: " +
+                                         path);
   }
   std::vector<unsigned char> raw((std::istreambuf_iterator<char>(in)),
                                  std::istreambuf_iterator<char>());
   if (raw.empty() || raw.size() % sizeof(std::int32_t) != 0) {
-    if (error != nullptr) {
-      *error =
-          "the token-byte table is not a whole number of int32 values: " + path;
-    }
-    return false;
+    return absl::InvalidArgumentError(
+        "the token-byte table is not a whole number of int32 values: " + path);
   }
   const std::size_t count = raw.size() / sizeof(std::int32_t);
   out->resize(count);
@@ -108,14 +107,12 @@ bool LoadTokenBytes(const std::string& path, std::vector<int>* out,
         (static_cast<std::uint32_t>(raw[i * 4 + 2]) << 16) |
         (static_cast<std::uint32_t>(raw[i * 4 + 3]) << 24));
     if (value < 0) {
-      if (error != nullptr) {
-        *error = "the token-byte table holds a negative length: " + path;
-      }
-      return false;
+      return absl::InvalidArgumentError(
+          "the token-byte table holds a negative length: " + path);
     }
     (*out)[i] = static_cast<int>(value);
   }
-  return true;
+  return absl::Status();
 }
 
 }  // namespace
@@ -297,20 +294,21 @@ int RunSft(int argc, char** argv) {
 
   if (!source_path.empty()) {
     nanochat::Checkpoint source;
-    std::string load_error;
     nanochat::CheckpointMetadata metadata;
     // A parameter-only read: this is only here for the metadata block. A legacy
     // `NCMDL001` file has no metadata at all, and `Checkpointer::LoadModel`
     // below still reads its parameters, so a failed read is a warning here and
     // the pinned recipe stays: no block is the same as an old block.
-    if (source.Load(source_path, &load_error, /*with_optimizer_state=*/false)) {
+    const absl::Status load =
+        source.Load(source_path, /*with_optimizer_state=*/false);
+    if (load.ok()) {
       metadata = source.metadata();
     } else {
       std::fprintf(
           stderr,
           "sft_main: %s carries no metadata block (%s); the pinned SFT "
           "settings apply\n",
-          source_path.c_str(), load_error.c_str());
+          source_path.c_str(), std::string(load.message()).c_str());
     }
     if (!config.resume_path.empty() &&
         metadata.stage != nanochat::Stage::kSft) {
@@ -331,10 +329,10 @@ int RunSft(int argc, char** argv) {
     // The header's sentinel: no recorded batch shape means no recorded recipe,
     // so this run keeps its own flags and the pinned settings.
     if (inherited.device_batch_size != 0 || inherited.total_batch_size != 0) {
-      std::string recipe_error;
-      if (!nanochat::RecipeUsable(inherited, &recipe_error)) {
+      const absl::Status usable = nanochat::RecipeUsable(inherited);
+      if (!usable.ok()) {
         std::fprintf(stderr, "sft_main: %s: %s\n", source_path.c_str(),
-                     recipe_error.c_str());
+                     std::string(usable.message()).c_str());
         return 2;
       }
       recipe = inherited;
@@ -481,9 +479,10 @@ int RunSft(int argc, char** argv) {
   std::vector<int> token_bytes;
   if (have_val) {
     if (!token_bytes_path.empty()) {
-      std::string table_error;
-      if (!LoadTokenBytes(token_bytes_path, &token_bytes, &table_error)) {
-        std::fprintf(stderr, "sft_main: %s\n", table_error.c_str());
+      const absl::Status table = LoadTokenBytes(token_bytes_path, &token_bytes);
+      if (!table.ok()) {
+        std::fprintf(stderr, "sft_main: %s\n",
+                     std::string(table.message()).c_str());
         return 2;
       }
     } else {
@@ -562,20 +561,19 @@ int RunSft(int argc, char** argv) {
         }
       }
       if (eval_steps < 1) eval_steps = 1;
-      nanochat::PackedBpb bpb;
-      std::string eval_error;
-      if (nanochat::EvaluatePackedRows(model.get(), val_shard, token_bytes,
-                                       config.batch, eval_steps, &bpb,
-                                       &eval_error)) {
+      const absl::StatusOr<nanochat::PackedBpb> bpb =
+          nanochat::EvaluatePackedRows(model.get(), val_shard, token_bytes,
+                                       config.batch, eval_steps);
+      if (bpb.ok()) {
         std::fprintf(stderr,
                      "sft: eval step %d bpb %.6f valid_targets %lld "
                      "target_bytes %lld\n",
-                     current, static_cast<double>(bpb.bpb),
-                     static_cast<long long>(bpb.valid_targets),
-                     static_cast<long long>(bpb.target_bytes));
+                     current, static_cast<double>(bpb->bpb),
+                     static_cast<long long>(bpb->valid_targets),
+                     static_cast<long long>(bpb->target_bytes));
       } else {
         std::fprintf(stderr, "sft: eval step %d failed: %s\n", current,
-                     eval_error.c_str());
+                     std::string(bpb.status().message()).c_str());
         return 2;
       }
     }
@@ -598,11 +596,11 @@ int RunSft(int argc, char** argv) {
     options.step = last_step > 0 ? static_cast<std::uint64_t>(last_step) : 0;
     options.world_size = world_size;
     options.recipe = recipe;
-    std::string save_error;
-    if (!nanochat::Checkpointer::SaveModel(*model, optimizer.get(), options,
-                                           config.checkpoint_path,
-                                           &save_error)) {
-      std::fprintf(stderr, "sft_main: %s\n", save_error.c_str());
+    const absl::Status saved = nanochat::Checkpointer::SaveModel(
+        *model, optimizer.get(), options, config.checkpoint_path);
+    if (!saved.ok()) {
+      std::fprintf(stderr, "sft_main: %s\n",
+                   std::string(saved.message()).c_str());
       return 2;
     }
     std::fprintf(stderr, "sft: wrote %s at step %d\n",

@@ -717,7 +717,7 @@ void CheckHarnessCheckpoint() {
 
   const std::string path = TempPath("bindings_harness.nchkpt01");
   Check("harness: save writes the container",
-        nanochat::Checkpointer::SaveModel(*writer, path));
+        nanochat::Checkpointer::SaveModel(*writer, path).ok());
 
   nanochat_model* same = nanochat_model_create(&c_config, /*seed=*/101);
   nanochat_model* reader = nanochat_model_create(&c_config, /*seed=*/202);

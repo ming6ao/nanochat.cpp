@@ -148,11 +148,13 @@ class LintTest(unittest.TestCase):
             "#endif\n"
             "bool Parse(const char* text, std::string* error);\n"
             '#include "gloop/base/fprint.h"\n')
-        # The Abseil include is legal in `src/`, so the run needs a file that may
-        # not carry one.
+        # The Abseil include is legal in `src/`, so the run needs a public header
+        # that a device source reaches.
         public_header = self.write_source(
-            "include/nanochat/data.h", '#include "absl/status/status.h"\n')
-        status, _, err = self.run_lint(source, public_header)
+            "include/nanochat/tensor.h", '#include "absl/status/status.h"\n')
+        kernel = self.write_source(
+            "backends/dev/k.cu", '#include "nanochat/tensor.h"\n')
+        status, _, err = self.run_lint(source, public_header, kernel)
         self.assertEqual(status, 1)
         for message, _ in lint.CHECKS:
             self.assertIn(message, err)
@@ -165,20 +167,45 @@ class LintTest(unittest.TestCase):
         status, _, err = self.run_lint(source)
         self.assertEqual(status, 0, err)
 
-    def test_a_public_header_may_not_include_abseil(self) -> None:
+    def test_a_file_outside_the_host_directories_may_not_include_abseil(
+            self) -> None:
         source = self.write_source(
-            "include/nanochat/data.h", '#include "absl/status/status.h"\n')
+            "bindings/binding.cc", '#include "absl/status/status.h"\n')
         status, _, err = self.run_lint(source)
         self.assertEqual(status, 1)
         self.assertIn("Abseil include outside the host sources", err)
         self.assertIn(f"{source}:1:", err)
 
-    def test_the_spec_header_may_include_abseil(self) -> None:
+    def test_a_header_no_device_source_reaches_may_include_abseil(self) -> None:
         source = self.write_source(
             "include/nanochat/model_spec.h",
             '#include "absl/status/statusor.h"\n')
-        status, _, err = self.run_lint(source)
+        # A host file includes the header, which is not a device pass.
+        backend = self.write_source(
+            "backends/dev/x.cc", '#include "nanochat/model_spec.h"\n')
+        status, _, err = self.run_lint(source, backend)
         self.assertEqual(status, 0, err)
+
+    def test_a_header_a_device_source_reaches_may_not_include_abseil(
+            self) -> None:
+        source = self.write_source(
+            "include/nanochat/tensor.h", '#include "absl/status/status.h"\n')
+        kernel = self.write_source(
+            "backends/dev/k.cu", '#include "nanochat/tensor.h"\n')
+        status, _, err = self.run_lint(source, kernel)
+        self.assertEqual(status, 1)
+        self.assertIn("Abseil include outside the host sources", err)
+
+    def test_a_transitive_device_include_reaches_a_header(self) -> None:
+        source = self.write_source(
+            "include/nanochat/config.h", '#include "absl/status/status.h"\n')
+        middle = self.write_source(
+            "backends/dev/class.h", '#include "nanochat/config.h"\n')
+        kernel = self.write_source(
+            "backends/dev/k.cu", '#include "backends/dev/class.h"\n')
+        status, _, err = self.run_lint(source, middle, kernel)
+        self.assertEqual(status, 1)
+        self.assertIn("Abseil include outside the host sources", err)
 
     def test_a_device_source_may_not_include_abseil(self) -> None:
         source = self.write_source(

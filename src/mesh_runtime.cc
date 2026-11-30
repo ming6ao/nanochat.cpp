@@ -280,9 +280,11 @@ void MeshRuntime::Save(const std::string& path) {
   CheckpointSaveOptions options;
   options.step = step_ > 0 ? static_cast<std::uint64_t>(step_) : 0;
   options.world_size = world_size();
-  if (!Checkpointer::SaveModel(*replica->model, replica->optimizer.get(),
-                               options, path)) {
-    throw std::runtime_error("cannot write the checkpoint: " + path);
+  const absl::Status saved = Checkpointer::SaveModel(
+      *replica->model, replica->optimizer.get(), options, path);
+  if (!saved.ok()) {
+    throw std::runtime_error("cannot write the checkpoint: " + path + ": " +
+                             std::string(saved.message()));
   }
 }
 

@@ -30,8 +30,9 @@
 // This header sits above the kernel seam: it includes `nanochat/config.h` and
 // `nanochat/tensor.h` and nothing from `backends/`.
 //
-// It is also the one public header that names Abseil: a rejection is a
-// `Status` and a read that produces a description is a `StatusOr<ModelSpec>`.
+// It is one of the two public headers that name Abseil, with
+// `nanochat/data.h`: a rejection here is a `Status` and a read that produces a
+// description is a `StatusOr<ModelSpec>`.
 // No device source reaches this header, directly or through another header, so
 // the device pass parses no Abseil header (`docs/dependency-admission.md`, the
 // boundary rule). A header that a `.cu` file reaches keeps the `bool` shape.

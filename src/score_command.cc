@@ -46,22 +46,22 @@ using nanochat::SaveRecordFile;
 constexpr std::uint32_t kVersion = nanochat::kRecordFileVersion;
 
 // Reads a required int32 vector from a record the caller already looked up.
-bool ReadRecordInt32(const Record* record, std::int64_t expected,
-                     std::vector<std::int32_t>* out, std::string* error) {
+[[nodiscard]] absl::Status ReadRecordInt32(const Record* record,
+                                           std::int64_t expected,
+                                           std::vector<std::int32_t>* out) {
   if (record == nullptr) {
-    *error = "missing required record";
-    return false;
+    return absl::InvalidArgumentError("missing required record");
   }
   if (record->dtype != RecordDType::kInt32 || record->numel() != expected) {
-    *error = "record " + record->name + " has the wrong dtype or shape";
-    return false;
+    return absl::InvalidArgumentError("record " + record->name +
+                                      " has the wrong dtype or shape");
   }
   out->resize(static_cast<std::size_t>(expected));
   for (std::int64_t i = 0; i < expected; ++i) {
     (*out)[static_cast<std::size_t>(i)] =
         RecordIntAt(*record, static_cast<std::size_t>(i));
   }
-  return true;
+  return absl::Status();
 }
 
 }  // namespace
@@ -93,7 +93,6 @@ int RunScore(int argc, char** argv) {
   }
 
   std::vector<Record> records;
-  std::string error;
   const absl::Status loaded =
       LoadRecordFile(fixture_path, {"NANOEVL1"}, &records);
   if (!loaded.ok()) {
@@ -131,15 +130,19 @@ int RunScore(int argc, char** argv) {
       static_cast<std::int64_t>(batch) * static_cast<std::int64_t>(seq);
 
   std::vector<std::int32_t> tokens_i32;
-  if (!ReadRecordInt32(FindRecord(records, "input/tokens"), rows, &tokens_i32,
-                       &error)) {
-    std::fprintf(stderr, "score_main: input/tokens: %s\n", error.c_str());
+  const absl::Status tokens_status =
+      ReadRecordInt32(FindRecord(records, "input/tokens"), rows, &tokens_i32);
+  if (!tokens_status.ok()) {
+    std::fprintf(stderr, "score_main: input/tokens: %s\n",
+                 std::string(tokens_status.message()).c_str());
     return 1;
   }
   std::vector<std::int32_t> lengths_i32;
-  if (!ReadRecordInt32(FindRecord(records, "input/lengths"), batch,
-                       &lengths_i32, &error)) {
-    std::fprintf(stderr, "score_main: input/lengths: %s\n", error.c_str());
+  const absl::Status lengths_status = ReadRecordInt32(
+      FindRecord(records, "input/lengths"), batch, &lengths_i32);
+  if (!lengths_status.ok()) {
+    std::fprintf(stderr, "score_main: input/lengths: %s\n",
+                 std::string(lengths_status.message()).c_str());
     return 1;
   }
 
@@ -165,12 +168,20 @@ int RunScore(int argc, char** argv) {
     std::vector<std::int32_t> positions;
     std::vector<std::int32_t> offsets;
     std::vector<std::int32_t> ids;
-    if (!ReadRecordInt32(positions_record, batch, &positions, &error) ||
-        !ReadRecordInt32(FindRecord(records, "input/focus_offsets"), batch + 1,
-                         &offsets, &error) ||
-        !ReadRecordInt32(FindRecord(records, "input/focus_ids"),
-                         offsets.empty() ? 0 : offsets.back(), &ids, &error)) {
-      std::fprintf(stderr, "score_main: focus records: %s\n", error.c_str());
+    absl::Status focus_status =
+        ReadRecordInt32(positions_record, batch, &positions);
+    if (focus_status.ok()) {
+      focus_status = ReadRecordInt32(FindRecord(records, "input/focus_offsets"),
+                                     batch + 1, &offsets);
+    }
+    if (focus_status.ok()) {
+      focus_status =
+          ReadRecordInt32(FindRecord(records, "input/focus_ids"),
+                          offsets.empty() ? 0 : offsets.back(), &ids);
+    }
+    if (!focus_status.ok()) {
+      std::fprintf(stderr, "score_main: focus records: %s\n",
+                   std::string(focus_status.message()).c_str());
       return 1;
     }
     if (offsets.front() != 0 ||

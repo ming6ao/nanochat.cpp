@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "absl/status/statusor.h"
 #include "nanochat/model.h"
 #include "nanochat/tokenizer.h"
 #include "src/sft_shard.h"
@@ -34,9 +35,9 @@ void DecodeGeneratedRows(const Tokenizer& tokenizer,
 
 // The result of one bits-per-byte pass over the packed validation rows.
 struct PackedBpb {
-  // `total_nats / (ln(2) * total_bytes)`, the reference metric. It stays at
-  // infinity when the pass found no target bytes, which the caller only sees
-  // when the evaluator returned false.
+  // `total_nats / (ln(2) * total_bytes)`, the reference metric. A pass that
+  // found no target bytes is a rejection, so the caller only reads this value
+  // from a successful call.
   float bpb = std::numeric_limits<float>::infinity();
   // How many targets the pass scored: every position whose target is not the
   // ignore index `-1`. It is the divisor `Model::ForwardLoss` uses, so the
@@ -67,9 +68,9 @@ struct PackedBpb {
 // `eval_steps * device_batch` rows. A shorter shard is an error rather than a
 // quiet partial pass, because a restart rule would report a number no reference
 // produces (section 5.4 and section 10 of the plan).
-bool EvaluatePackedRows(Model* model, const SftShard& shard,
-                        const std::vector<int>& token_bytes, int device_batch,
-                        int eval_steps, PackedBpb* out, std::string* error);
+[[nodiscard]] absl::StatusOr<PackedBpb> EvaluatePackedRows(
+    Model* model, const SftShard& shard, const std::vector<int>& token_bytes,
+    int device_batch, int eval_steps);
 
 }  // namespace nanochat
 

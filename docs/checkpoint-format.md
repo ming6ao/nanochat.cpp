@@ -248,7 +248,7 @@ is added, in both directions.
 | Trailing metadata words this build does not know (D5) | Accept and count | Reads the block, reports the `extra_u32` count it did not use, and prints one warning per load |
 | Metadata fields this build does not know (D6) | Accept and count | Stops at the end of the block and keeps the member initializers; `IFields::ReadResult::missing_fields` counts them for a caller that visits the block directly |
 | A version 0 file | Accept | Reads the record stream and reports the metadata defaults |
-| A bad value inside the block (D7) | Hard error | `Checkpoint::Load` returns false with the field in `error`, and no partial load |
+| A bad value inside the block (D7) | Hard error | `Checkpoint::Load` returns a status that names the field, and no partial load |
 | A metadata word count of zero, or above the cap (D7) | Hard error | The header is rejected before a word is visited |
 | A version word above 1 (D7) | Hard error | `unsupported checkpoint version` |
 | An invalid recorded config (D7) | Hard error | The config is validated at the load, so a mismatch fails there |
@@ -407,8 +407,8 @@ skip.
 
 ```cpp
 // include/nanochat/data.h
-bool Load(const std::string& path, std::string* error = nullptr,
-          bool with_optimizer_state = true);
+[[nodiscard]] absl::Status Load(const std::string& path,
+                               bool with_optimizer_state = true);
 ```
 
 When the flag is false, the reader parses the header and the parameter

@@ -459,9 +459,10 @@ int RunRlWorker(int argc, char** argv) {
   }
 
   if (status == 0 && !save_path.empty()) {
-    std::string error;
-    if (!worker.SaveCheckpoint(save_path, &error)) {
-      std::fprintf(stderr, "rl_worker: %s\n", error.c_str());
+    const absl::Status saved = worker.SaveCheckpoint(save_path);
+    if (!saved.ok()) {
+      std::fprintf(stderr, "rl_worker: %s\n",
+                   std::string(saved.message()).c_str());
       return 1;
     }
   }

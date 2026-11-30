@@ -22,6 +22,7 @@
 #include <string>
 #include <vector>
 
+#include "absl/status/status.h"
 #include "nanochat/data.h"
 #include "nanochat/model.h"
 #include "nanochat/optim.h"
@@ -116,13 +117,16 @@ float RunStep(Model* model, Optimizer* optimizer, int step,
 void ExpectSameOptimizerState(const std::string& a, const std::string& b) {
   Checkpoint ca;
   Checkpoint cb;
-  std::string error;
-  if (!ca.Load(a, &error)) {
-    Fail("optimizer state: cannot load " + a + ": " + error);
+  const absl::Status load_a = ca.Load(a);
+  if (!load_a.ok()) {
+    Fail("optimizer state: cannot load " + a + ": " +
+         std::string(load_a.message()));
     return;
   }
-  if (!cb.Load(b, &error)) {
-    Fail("optimizer state: cannot load " + b + ": " + error);
+  const absl::Status load_b = cb.Load(b);
+  if (!load_b.ok()) {
+    Fail("optimizer state: cannot load " + b + ": " +
+         std::string(load_b.message()));
     return;
   }
   const std::vector<TensorRecord>& sa = ca.optimizer_state();
@@ -186,12 +190,12 @@ void TestResumeContinuesRun() {
                   tokens[static_cast<std::size_t>(step - 1)],
                   targets[static_cast<std::size_t>(step - 1)], batch, seq);
       if (step == save_step &&
-          !Checkpointer::SaveModel(*model, *optimizer, resume_path)) {
+          !Checkpointer::SaveModel(*model, *optimizer, resume_path).ok()) {
         Fail("resume: save with optimizer state failed");
         return;
       }
     }
-    if (!Checkpointer::SaveModel(*model, *optimizer, reference_path)) {
+    if (!Checkpointer::SaveModel(*model, *optimizer, reference_path).ok()) {
       Fail("resume: final save failed");
       return;
     }
@@ -216,7 +220,7 @@ void TestResumeContinuesRun() {
                   tokens[static_cast<std::size_t>(step - 1)],
                   targets[static_cast<std::size_t>(step - 1)], batch, seq);
     }
-    if (!Checkpointer::SaveModel(*model, *optimizer, resumed_path)) {
+    if (!Checkpointer::SaveModel(*model, *optimizer, resumed_path).ok()) {
       Fail("resume: resumed final save failed");
       return;
     }
@@ -237,15 +241,16 @@ void TestParameterOnlyStaysLoadable() {
   const std::string path = TempPath("optimizer_state_params_only.ckpt");
   std::unique_ptr<Model> model = Model::Create(config);
   model->InitWeights(kSeed);
-  if (!Checkpointer::SaveModel(*model, path)) {
-    Fail("parameter-only: save failed");
+  if (const absl::Status saved = Checkpointer::SaveModel(*model, path);
+      !saved.ok()) {
+    Fail("parameter-only: save failed: " + std::string(saved.message()));
     return;
   }
 
   Checkpoint checkpoint;
-  std::string error;
-  if (!checkpoint.Load(path, &error)) {
-    Fail("parameter-only: load failed: " + error);
+  const absl::Status load = checkpoint.Load(path);
+  if (!load.ok()) {
+    Fail("parameter-only: load failed: " + std::string(load.message()));
     return;
   }
   if (!checkpoint.optimizer_state().empty()) {
@@ -273,8 +278,9 @@ void TestParameterOnlyStaysLoadable() {
   const std::string restored_path = TempPath("optimizer_state_zero_a.ckpt");
   const std::string reference_zero_path =
       TempPath("optimizer_state_zero_b.ckpt");
-  if (!Checkpointer::SaveModel(*reloaded, *restored, restored_path) ||
-      !Checkpointer::SaveModel(*reloaded, *reference, reference_zero_path)) {
+  if (!Checkpointer::SaveModel(*reloaded, *restored, restored_path).ok() ||
+      !Checkpointer::SaveModel(*reloaded, *reference, reference_zero_path)
+           .ok()) {
     Fail("parameter-only: zero-state save failed");
     return;
   }
@@ -307,11 +313,11 @@ void TestParameterOnlyReadSkipsOptimizerState() {
     std::unique_ptr<Optimizer> optimizer =
         nanochat::CreateOptimizer(model.get(), optimizer_config, scheduler);
     RunStep(model.get(), optimizer.get(), 1, tokens, targets, batch, seq);
-    if (!Checkpointer::SaveModel(*model, *optimizer, 1, full_path)) {
+    if (!Checkpointer::SaveModel(*model, *optimizer, 1, full_path).ok()) {
       Fail("parameter-only read: full save failed");
       return;
     }
-    if (!Checkpointer::SaveModel(*model, param_path)) {
+    if (!Checkpointer::SaveModel(*model, param_path).ok()) {
       Fail("parameter-only read: parameter-only save failed");
       return;
     }
@@ -321,13 +327,17 @@ void TestParameterOnlyReadSkipsOptimizerState() {
   // only the full read carries the optimizer-state records.
   Checkpoint full;
   Checkpoint params_only;
-  std::string error;
-  if (!full.Load(full_path, &error)) {
-    Fail("parameter-only read: full load failed: " + error);
+  const absl::Status full_load = full.Load(full_path);
+  if (!full_load.ok()) {
+    Fail("parameter-only read: full load failed: " +
+         std::string(full_load.message()));
     return;
   }
-  if (!params_only.Load(full_path, &error, /*with_optimizer_state=*/false)) {
-    Fail("parameter-only read: parameter-only load failed: " + error);
+  const absl::Status params_load =
+      params_only.Load(full_path, /*with_optimizer_state=*/false);
+  if (!params_load.ok()) {
+    Fail("parameter-only read: parameter-only load failed: " +
+         std::string(params_load.message()));
     return;
   }
   if (full.optimizer_state().empty()) {
@@ -381,15 +391,17 @@ void TestParameterOnlyReadSkipsOptimizerState() {
     out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
   }
   Checkpoint truncated_params;
-  if (!truncated_params.Load(trunc_path, &error,
-                             /*with_optimizer_state=*/false)) {
-    Fail("parameter-only read: a truncated section stopped the read: " + error);
+  const absl::Status truncated_load =
+      truncated_params.Load(trunc_path, /*with_optimizer_state=*/false);
+  if (!truncated_load.ok()) {
+    Fail("parameter-only read: a truncated section stopped the read: " +
+         std::string(truncated_load.message()));
   }
   if (truncated_params.tensors().empty()) {
     Fail("parameter-only read: the truncated file carries no parameters");
   }
   Checkpoint truncated_full;
-  if (truncated_full.Load(trunc_path, &error)) {
+  if (truncated_full.Load(trunc_path).ok()) {
     Fail("parameter-only read: the full read accepted a truncated section");
   }
 }
@@ -435,7 +447,8 @@ void TestOptimizerStepRoundTrip() {
                   tokens[static_cast<std::size_t>(step - 1)],
                   targets[static_cast<std::size_t>(step - 1)], batch, seq);
       if (step == save_step &&
-          !Checkpointer::SaveModel(*model, *optimizer, step, resume_path)) {
+          !Checkpointer::SaveModel(*model, *optimizer, step, resume_path)
+               .ok()) {
         Fail("step record: save failed");
         return;
       }
@@ -444,9 +457,10 @@ void TestOptimizerStepRoundTrip() {
 
   // The record carries the 1-based step under its stable name.
   Checkpoint checkpoint;
-  std::string error;
-  if (!checkpoint.Load(resume_path, &error)) {
-    Fail("step record: cannot load the checkpoint: " + error);
+  const absl::Status load = checkpoint.Load(resume_path);
+  if (!load.ok()) {
+    Fail("step record: cannot load the checkpoint: " +
+         std::string(load.message()));
     return;
   }
   const TensorRecord* record = checkpoint.FindOptimizerState("optimizer/step");
@@ -498,7 +512,7 @@ void TestOptimizerStepRoundTrip() {
   {
     std::unique_ptr<Model> model = Model::Create(config);
     model->InitWeights(kSeed);
-    if (!Checkpointer::SaveModel(*model, params_only)) {
+    if (!Checkpointer::SaveModel(*model, params_only).ok()) {
       Fail("step record: parameter-only save failed");
       return;
     }

@@ -185,6 +185,7 @@ cc_test(
     data = ["data/checkpoint_v0.ckpt"],
     args = ["$(rootpath data/checkpoint_v0.ckpt)"],
     deps = [
+        "@abseil-cpp//absl/status",
         "//include/nanochat:nanochat",
         # `Checkpoint` lives with the workflow (`src/data.cc`), and
         # `BuildComputePrecision`/`PrecisionName` live in
@@ -334,6 +335,7 @@ cc_test(
     ],
     deps = [
         ":oracle_fixture",
+        "@abseil-cpp//absl/status",
         "//include/nanochat:nanochat",
         # The optimizer-state records (`src/optim_state.h`) live with the
         # workflow, so the warm start restores the moments through the same two
@@ -445,6 +447,7 @@ cc_test(
     ],
     deps = [
         ":oracle_fixture",
+        "@abseil-cpp//absl/status",
         "//include/nanochat:nanochat",
         "//src:model",
     ],
@@ -582,6 +585,8 @@ cc_test(
     ],
     args = ["$(rootpath data/core_eval.bin)"],
     deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
         ":oracle_fixture",
         "//include/nanochat:nanochat",
         "//src:model",
@@ -653,12 +658,12 @@ cc_test(
     copts = nanochat_copts(),
     defines = precision_defines(),
     deps = [
-        "@abseil-cpp//absl/status",
         "//include/nanochat:nanochat",
         "//src:model_spec",
         # `src/plan_internal.h` is the fabricated-device seam: the test supplies
         # the device's answer and the registration table itself.
         "//src:plan",
+        "@abseil-cpp//absl/status",
     ],
     size = "small",
 )

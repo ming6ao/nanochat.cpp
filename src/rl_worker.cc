@@ -318,9 +318,9 @@ std::string HandleSave(RlWorker* worker, const Message& message) {
   if (!GetString(message, "path", &path)) {
     return Error(type, "missing_path");
   }
-  std::string error;
-  if (!worker->SaveCheckpoint(path, &error)) {
-    return Error(type, error);
+  const absl::Status saved = worker->SaveCheckpoint(path);
+  if (!saved.ok()) {
+    return Error(type, std::string(saved.message()));
   }
   return type + " ok=1";
 }
@@ -376,20 +376,19 @@ void RlWorker::Generate(const std::vector<int>& prompts, int num_prompts,
                       params, nullptr, out);
 }
 
-bool RlWorker::SaveCheckpoint(const std::string& path, std::string* error) {
+absl::Status RlWorker::SaveCheckpoint(const std::string& path) {
   // The worker records the stage and the step it knows, so an RL checkpoint
   // says what produced it and a resumed run continues the schedule
   // (open decision O3).
   CheckpointSaveOptions options;
   options.stage = Stage::kRl;
   options.step = step_ > 0 ? static_cast<std::uint64_t>(step_) : 0;
-  std::string reason;
-  if (!Checkpointer::SaveModel(*model_, optimizer_.get(), options, path,
-                               &reason)) {
-    *error = reason.empty() ? "cannot write checkpoint " + path : reason;
-    return false;
-  }
-  return true;
+  const absl::Status saved =
+      Checkpointer::SaveModel(*model_, optimizer_.get(), options, path);
+  if (saved.ok()) return absl::Status();
+  const std::string reason(saved.message());
+  return absl::InvalidArgumentError(
+      reason.empty() ? "cannot write checkpoint " + path : reason);
 }
 
 int RlWorker::Serve(std::istream& in, std::ostream& out) {

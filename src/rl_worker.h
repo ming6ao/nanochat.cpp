@@ -69,6 +69,7 @@
 #include <string>
 #include <vector>
 
+#include "absl/status/status.h"
 #include "nanochat/config.h"
 #include "nanochat/model.h"
 #include "nanochat/optim.h"
@@ -115,9 +116,8 @@ class RlWorker {
                 std::vector<GeneratedSequence>* out);
 
   // Writes the live model, the optimizer moments, and the step counter as a
-  // checkpoint container. Returns false with a message in `*error` on a write
-  // failure.
-  bool SaveCheckpoint(const std::string& path, std::string* error);
+  // checkpoint container. The status names the reason a write was refused.
+  [[nodiscard]] absl::Status SaveCheckpoint(const std::string& path);
 
   // Serves the pipe protocol on `in`/`out` until end of input or a `quit`.
   // Returns 0 on a clean shutdown and a nonzero process code on an I/O error.

@@ -4,6 +4,7 @@
 #include <memory>
 #include <string>
 
+#include "absl/status/statusor.h"
 #include "nanochat/config.h"
 #include "nanochat/model.h"
 
@@ -33,13 +34,12 @@ enum class SpecSource {
   kByName,
 };
 
-// Builds the training model for `config`. Returns null on any rejection and
-// writes the reason to `error` when it is not null: the `Config` validation
-// comes first and is the same for both sources, then the compute-dtype check,
-// then - for `kByName` - the spec lookup, the agreement check, and the plan.
-std::unique_ptr<Model> CreateTrainModel(const Config& config, SpecSource source,
-                                        const char* spec_name,
-                                        std::string* error);
+// Builds the training model for `config`. A rejection carries its reason: the
+// `Config` validation comes first and is the same for both sources, then the
+// compute-dtype check, then - for `kByName` - the spec lookup, the agreement
+// check, and the plan.
+[[nodiscard]] absl::StatusOr<std::unique_ptr<Model>> CreateTrainModel(
+    const Config& config, SpecSource source, const char* spec_name);
 
 }  // namespace nanochat
 

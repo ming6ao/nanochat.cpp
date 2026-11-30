@@ -7,6 +7,7 @@
 #include <string_view>
 #include <vector>
 
+#include "absl/status/status.h"
 #include "nanochat/checkpoint_metadata.h"
 #include "nanochat/config.h"
 #include "nanochat/dataloader.h"
@@ -157,27 +158,31 @@ struct CheckpointSaveOptions {
 class Checkpointer {
  public:
   // Collects `model.params()` into a `Checkpoint` and writes it to `path`.
-  static bool SaveModel(const Model& model, const std::string& path);
+  [[nodiscard]] static absl::Status SaveModel(const Model& model,
+                                              const std::string& path);
 
   // Also writes the optimizer's AdamW moments and Muon buffers beside the
   // parameters. The parameter-only file stays loadable.
-  static bool SaveModel(const Model& model, const Optimizer& optimizer,
-                        const std::string& path);
+  [[nodiscard]] static absl::Status SaveModel(const Model& model,
+                                              const Optimizer& optimizer,
+                                              const std::string& path);
 
   // Also writes the 1-based optimizer step beside the optimizer state, so a
   // resume continues the schedule instead of restarting the warmup.
-  static bool SaveModel(const Model& model, const Optimizer& optimizer,
-                        int step, const std::string& path);
+  [[nodiscard]] static absl::Status SaveModel(const Model& model,
+                                              const Optimizer& optimizer,
+                                              int step,
+                                              const std::string& path);
 
   // The full form, and what the three overloads above call. `optimizer` may be
   // null for a parameter-only file, and `options` carries the run facts only
   // the caller knows (open decision O1). `SaveModel` fills the step, the
   // precision, the world size, and the config, so the metadata block is
-  // complete without a second call. On failure `*error` names the
-  // reason when it is not null.
-  static bool SaveModel(const Model& model, const Optimizer* optimizer,
-                        const CheckpointSaveOptions& options,
-                        const std::string& path, std::string* error = nullptr);
+  // complete without a second call. The status names the reason a write was
+  // refused.
+  [[nodiscard]] static absl::Status SaveModel(
+      const Model& model, const Optimizer* optimizer,
+      const CheckpointSaveOptions& options, const std::string& path);
 
   // Loads `path` and copies every matching record into the model parameters.
   // Returns false when the file is missing or malformed, and when a version 1

@@ -32,6 +32,7 @@
 #include <string>
 #include <vector>
 
+#include "absl/status/status.h"
 #include "nanochat/kernels.h"
 #include "nanochat/model.h"
 #include "src/train.h"
@@ -338,8 +339,10 @@ void Run(const std::string& fixture_path) {
   LoadParameters(fixture, model.get());
 
   const std::string checkpoint = TempDir() + "/core_eval.ckpt";
-  if (!Checkpointer::SaveModel(*model, checkpoint)) {
-    throw std::runtime_error("cannot write the temporary checkpoint");
+  const absl::Status saved = Checkpointer::SaveModel(*model, checkpoint);
+  if (!saved.ok()) {
+    throw std::runtime_error("cannot write the temporary checkpoint: " +
+                             std::string(saved.message()));
   }
 
   const std::string out_path = TempDir() + "/core_eval_result.bin";

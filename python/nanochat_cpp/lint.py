@@ -55,14 +55,23 @@ ABSL_INCLUDE = re.compile(r'^\s*#\s*include\s*[<"](absl/)')
 ABSL_INCLUDE_PREFIXES = ("src/", "tests/")
 ABSL_INCLUDE_DEVICE = (".cu", ".cuh")
 
-#: The public headers that may include Abseil. A header qualifies when no
-#: `.cu`, `.cuh`, or `backends/` source reaches it, directly or through another
-#: header (docs/dependency-admission.md, the boundary rule). `model_spec.h`
-#: qualifies: a rejection there is a `Status` and a read is a `StatusOr`, and no
-#: device source reaches it. `config.h` and `mesh.h` do not qualify, because
-#: `backends/cuda/gemm.cu` and `backends/cuda/device.cu` reach them, so those two
-#: keep the `bool` shape.
-ABSL_INCLUDE_HEADERS = ("include/nanochat/model_spec.h",)
+#: The directory prefixes a tracked path may start with. A canonical spelling
+#: keeps the directory, so the include graph can resolve `nanochat/x.h` and
+#: `backends/.../y.h` from any working directory.
+GRAPH_PREFIXES = ("include/", "backends/", "src/", "tests/", "tools/", "dev/")
+
+#: A quoted project include. The `include` check keeps it repository-relative.
+PROJECT_INCLUDE = re.compile(r'^\s*#\s*include\s+"([^"]+)"')
+
+#: The public headers that no device source reaches. It is computed from the
+#: include graph on every run, so there is no list to maintain: a public header
+#: may name Abseil when no `.cu` or `.cuh` source reaches it, directly or through
+#: another header (docs/dependency-admission.md, the boundary rule).
+#:
+#: The device sources reach `config.h` (through the GEMM class) and `mesh.h`, so
+#: those two keep the `bool` shape. They reach neither `model_spec.h` nor
+#: `data.h`, so those two name a status. A `backends/` host file reaches
+#: `model_spec.h` through `plan.h`, and that is rule 2's business, not this one.
 
 
 def _under(path: str, prefixes: tuple[str, ...]) -> bool:
@@ -72,12 +81,69 @@ def _under(path: str, prefixes: tuple[str, ...]) -> bool:
                for prefix in prefixes)
 
 
-def _absl_allowed(path: str) -> bool:
-    """True when `path` may include an Abseil header."""
+def _canonical(path: str) -> str:
+    """The repository-relative spelling of `path`, for the include graph."""
+    normalized = path.replace("\\", "/")
+    for prefix in GRAPH_PREFIXES:
+        marker = f"/{prefix}"
+        if marker in normalized:
+            return normalized[normalized.index(marker) + 1:]
+        if normalized.startswith(prefix):
+            return normalized
+    return normalized
+
+
+def device_reached_headers(files: list[str]) -> frozenset[str]:
+    """The canonical paths a `.cu` or `.cuh` source among `files` reaches.
+
+    `files` is the set to walk: the tracked sources under the entry point, or the
+    files a test hands in. A header is reached when a device source includes it,
+    directly or through any chain of project headers.
+    """
+    edges: dict[str, set[str]] = {}
+    known: set[str] = set()
+    for path in files:
+        text = read_source(path)
+        if text is None:
+            continue
+        key = _canonical(path)
+        known.add(key)
+        targets: set[str] = set()
+        for line in text.splitlines():
+            match = PROJECT_INCLUDE.match(line)
+            if match is None:
+                continue
+            quoted = match.group(1)
+            target = ("include/" + quoted if quoted.startswith("nanochat/")
+                      else quoted)
+            targets.add(target)
+        edges[key] = targets
+    reached: set[str] = set()
+    pending = [key for key in edges if key.endswith(ABSL_INCLUDE_DEVICE)]
+    while pending:
+        for target in edges.get(pending.pop(), ()):
+            if target in known and target not in reached:
+                reached.add(target)
+                pending.append(target)
+    return frozenset(reached)
+
+
+def _absl_allowed(path: str, reached: frozenset[str]) -> bool:
+    """True when `path` may include an Abseil header.
+
+    Three rules, in order. A device source may not name one. No file a device
+    source parses may name one either, whatever directory holds it, because the
+    device pass parses the whole chain. A host file may name one under `src/` or
+    `tests/`, and a public header may when no device source reaches it. Every
+    other path keeps the directory rule.
+    """
     if path.endswith(ABSL_INCLUDE_DEVICE):
         return False
-    return (_under(path, ABSL_INCLUDE_PREFIXES) or
-            _under(path, ABSL_INCLUDE_HEADERS))
+    if _canonical(path) in reached:
+        return False
+    if _under(path, ABSL_INCLUDE_PREFIXES):
+        return True
+    return _under(path, ("include/nanochat/",))
 
 #: The files that have moved to the status vocabulary, and therefore hold no
 #: `std::string* error` parameter. The list grows with the migration; a file on
@@ -100,6 +166,18 @@ STATUS_MIGRATED = (
     "src/sft_shard.cc",
     "include/nanochat/model_spec.h",
     "src/model_spec.cc",
+    "include/nanochat/data.h",
+    "src/train.h",
+    "src/rl_worker.h",
+    "src/rl_worker.cc",
+    "src/recipe.h",
+    "src/checkpoint_metadata.cc",
+    "src/model_factory.h",
+    "src/model_factory.cc",
+    "src/eval.h",
+    "src/eval.cc",
+    "src/sft_command.cc",
+    "src/score_command.cc",
 )
 
 ERROR_PARAM = re.compile(r"std::string\s*\*\s*error\b")
@@ -129,7 +207,8 @@ CHECKS = (
     ("precision preprocessor guard; select the source in BUILD.bazel or use "
      "if constexpr (kComputeIsBf16)", "precision"),
     ("Abseil include outside the host sources; it belongs in src/ and tests/ "
-     "alone", "absl"),
+     "alone, and in a public header only when no device source reaches it",
+     "absl"),
     ("std::string* error in a migrated file; return absl::Status instead",
      "errorparam"),
     ("gloop include; the header stops a build under gcc (docs/dependency-"
@@ -157,10 +236,11 @@ def read_source(path: str) -> str | None:
         return None
 
 
-def scan(path: str) -> dict[str, list[str]]:
+def scan(path: str, reached: frozenset[str]) -> dict[str, list[str]]:
     """The violations of one file, keyed by check name.
 
-    Each hit is ``path:line:text``, the format that ``grep -nH`` prints.
+    `reached` is `device_reached_headers` over the same file set. Each hit is
+    ``path:line:text``, the format that ``grep -nH`` prints.
     """
     text = read_source(path)
     if text is None:
@@ -181,7 +261,7 @@ def scan(path: str) -> dict[str, list[str]]:
         if PRECISION_GUARD.search(line) and not path.endswith(
                 PRECISION_GUARD_OWNERS):
             hits["precision"].append(where)
-        if ABSL_INCLUDE.match(line) and not _absl_allowed(path):
+        if ABSL_INCLUDE.match(line) and not _absl_allowed(path, reached):
             hits["absl"].append(where)
         if ERROR_PARAM.search(line) and path.endswith(STATUS_MIGRATED):
             hits["errorparam"].append(where)
@@ -216,7 +296,8 @@ def main(argv: list[str] | None = None) -> int:
     if result.returncode != 0:
         print("lint: clang-format reported differences", file=sys.stderr)
         failed = True
-    scans = {path: scan(path) for path in files}
+    reached = device_reached_headers(files)
+    scans = {path: scan(path, reached) for path in files}
     for message, key in CHECKS:
         hits = [hit for path in files for hit in scans[path].get(key, [])]
         if report(message, hits):

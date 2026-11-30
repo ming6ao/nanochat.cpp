@@ -60,6 +60,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/status/status.h"
 #include "nanochat/checkpoint_metadata.h"
 #include "nanochat/data.h"
 #include "nanochat/fields.h"
@@ -393,12 +394,13 @@ struct OldMetadata : public IFields {
 void ExpectLoadFails(const std::string& path, const std::string& what,
                      const std::string& error_needle = "") {
   Checkpoint checkpoint;
-  std::string error;
-  if (checkpoint.Load(path, &error)) {
+  const absl::Status load = checkpoint.Load(path);
+  if (load.ok()) {
     Fail(what + ": Checkpoint::Load accepted a malformed file");
     return;
   }
-  Expect(!error.empty(), what + ": Load returned false with no error string");
+  const std::string error(load.message());
+  Expect(!error.empty(), what + ": Load failed with no message");
   if (!error_needle.empty()) {
     Expect(error.find(error_needle) != std::string::npos,
            what + ": the error does not mention \"" + error_needle +
@@ -419,9 +421,9 @@ void TestVersionZeroFixture(const std::string& path) {
              " != " + std::to_string(kFixtureSize) + ")");
 
   Checkpoint loaded;
-  std::string error;
-  if (!loaded.Load(path, &error)) {
-    Fail("fixture: Checkpoint::Load failed: " + error);
+  const absl::Status load = loaded.Load(path);
+  if (!load.ok()) {
+    Fail("fixture: Checkpoint::Load failed: " + std::string(load.message()));
     return;
   }
 
@@ -515,9 +517,9 @@ void TestVersionOneRoundTrip() {
          "round trip: DetectFormat did not report a version 1 container");
 
   Checkpoint loaded;
-  std::string error;
-  if (!loaded.Load(path, &error)) {
-    Fail("round trip: Checkpoint::Load failed: " + error);
+  const absl::Status load = loaded.Load(path);
+  if (!load.ok()) {
+    Fail("round trip: Checkpoint::Load failed: " + std::string(load.message()));
     return;
   }
   ExpectSameMetadata(loaded.metadata(), written.metadata(), "round trip");
@@ -578,9 +580,10 @@ void TestExtraTrailingWords() {
          "extra words: DetectFormat did not report a version 1 container");
 
   Checkpoint loaded;
-  std::string error;
-  if (!loaded.Load(path, &error)) {
-    Fail("extra words: Checkpoint::Load failed: " + error);
+  const absl::Status load = loaded.Load(path);
+  if (!load.ok()) {
+    Fail("extra words: Checkpoint::Load failed: " +
+         std::string(load.message()));
     return;
   }
   ExpectSameMetadata(loaded.metadata(), written.metadata(), "extra words");
@@ -659,9 +662,10 @@ void TestMissingTrailingFields() {
     return;
   }
   Checkpoint loaded;
-  std::string error;
-  if (!loaded.Load(path, &error)) {
-    Fail("missing fields: Checkpoint::Load failed: " + error);
+  const absl::Status load = loaded.Load(path);
+  if (!load.ok()) {
+    Fail("missing fields: Checkpoint::Load failed: " +
+         std::string(load.message()));
     return;
   }
   Expect(loaded.metadata().step == older.step,
@@ -778,9 +782,10 @@ void TestPrecisionGate(const std::string& fixture) {
   // the fixed `kFp32` initializer and not `BuildComputePrecision()`, and the
   // storage dtypes and payloads are the ones the file names.
   Checkpoint fixture_checkpoint;
-  std::string error;
-  if (!fixture_checkpoint.Load(fixture, &error)) {
-    Fail("precision: the fixture did not load: " + error);
+  const absl::Status fixture_load = fixture_checkpoint.Load(fixture);
+  if (!fixture_load.ok()) {
+    Fail("precision: the fixture did not load: " +
+         std::string(fixture_load.message()));
     return;
   }
   Expect(fixture_checkpoint.metadata().precision == ComputePrecision::kFp32,
@@ -818,10 +823,10 @@ void TestPrecisionGate(const std::string& fixture) {
       continue;
     }
     Checkpoint loaded;
-    std::string load_error;
-    if (!loaded.Load(path, &load_error)) {
+    const absl::Status load = loaded.Load(path);
+    if (!load.ok()) {
       Fail("precision: the recorded value \"" + name +
-           "\" changed the load decision: " + load_error);
+           "\" changed the load decision: " + std::string(load.message()));
       continue;
     }
     Expect(loaded.metadata().precision == precision,

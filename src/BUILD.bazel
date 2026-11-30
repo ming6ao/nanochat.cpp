@@ -239,6 +239,7 @@ cc_library(
     copts = nanochat_copts(),
     defines = precision_defines(),
     deps = [
+        "@abseil-cpp//absl/status",
         ":fields",
         "//include/nanochat:nanochat",
     ],
@@ -471,6 +472,7 @@ cc_library(
     copts = nanochat_copts(),
     defines = precision_defines(),
     deps = [
+        "@abseil-cpp//absl/status",
         ":model",
         ":rl",
         "//include/nanochat:nanochat",
@@ -629,6 +631,7 @@ cc_test(
     deps = [
         ":model",
         "//src/tokenizer:tokenizer",
+        "@abseil-cpp//absl/status",
         "//include/nanochat:nanochat",
     ],
     size = "small",
@@ -644,6 +647,7 @@ cc_test(
     copts = nanochat_copts(),
     defines = precision_defines(),
     deps = [
+        "@abseil-cpp//absl/status",
         ":checkpoint_metadata",
         ":fields",
         "//include/nanochat:nanochat",
@@ -662,6 +666,8 @@ cc_test(
     copts = nanochat_copts(),
     defines = precision_defines(),
     deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
         ":model",
         "//include/nanochat:nanochat",
     ],
@@ -711,6 +717,7 @@ cc_test(
     deps = [
         ":model",
         "//src/tokenizer:tokenizer",
+        "@abseil-cpp//absl/status",
         "//include/nanochat:nanochat",
     ],
     size = "small",
@@ -741,6 +748,7 @@ cc_test(
     copts = nanochat_copts(),
     defines = precision_defines(),
     deps = [
+        "@abseil-cpp//absl/status",
         ":model",
         "//include/nanochat:nanochat",
     ],
@@ -839,6 +847,7 @@ cc_test(
     defines = precision_defines(),
     deps = [
         ":model",
+        "@abseil-cpp//absl/status",
         "//include/nanochat:nanochat",
     ],
     size = "small",
@@ -945,6 +954,7 @@ cc_library(
     copts = nanochat_copts(),
     defines = precision_defines(),
     deps = [
+        "@abseil-cpp//absl/status",
         ":cli",
         ":command_hdr",
         ":model",
@@ -963,6 +973,7 @@ cc_library(
         ":cli",
         ":command_hdr",
         ":model",
+        "@abseil-cpp//absl/status",
         "//include/nanochat:nanochat",
     ],
 )

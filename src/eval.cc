@@ -6,6 +6,7 @@
 // skipped. When the loader has no byte table, every counted token contributes
 // one byte, so the result reduces to mean-nats / ln(2).
 
+#include "absl/status/statusor.h"
 #include "nanochat/model.h"
 
 #include <cmath>
@@ -203,25 +204,27 @@ void ScoreBatch(Model* model, const int* tokens, int batch, int seq,
 // the nats that batch contributes are `mean_loss * valid_targets`. The metric
 // then divides by the bytes those targets represent, exactly as the reference
 // `evaluate_bpb` does.
-bool EvaluatePackedRows(Model* model, const SftShard& shard,
-                        const std::vector<int>& token_bytes, int device_batch,
-                        int eval_steps, PackedBpb* out, std::string* error) {
-  auto fail = [error](const std::string& message) {
-    if (error != nullptr) *error = message;
-    return false;
-  };
-  if (out != nullptr) *out = PackedBpb();
-  if (model == nullptr) return fail("the evaluator has no model");
-  if (device_batch <= 0) {
-    return fail("the evaluation batch size is not positive");
+absl::StatusOr<PackedBpb> EvaluatePackedRows(
+    Model* model, const SftShard& shard, const std::vector<int>& token_bytes,
+    int device_batch, int eval_steps) {
+  if (model == nullptr) {
+    return absl::InvalidArgumentError("the evaluator has no model");
   }
-  if (eval_steps <= 0) return fail("the evaluation step count is not positive");
+  if (device_batch <= 0) {
+    return absl::InvalidArgumentError(
+        "the evaluation batch size is not positive");
+  }
+  if (eval_steps <= 0) {
+    return absl::InvalidArgumentError(
+        "the evaluation step count is not positive");
+  }
   if (shard.seq <= 0 || shard.rows <= 0) {
-    return fail("the validation shard is empty");
+    return absl::InvalidArgumentError("the validation shard is empty");
   }
   if (shard.tokens.size() < static_cast<std::size_t>(shard.rows) * shard.seq ||
       shard.targets.size() < static_cast<std::size_t>(shard.rows) * shard.seq) {
-    return fail("the validation shard holds fewer values than its shape says");
+    return absl::InvalidArgumentError(
+        "the validation shard holds fewer values than its shape says");
   }
 
   // One pass, never a restart: the pass reads `eval_steps` batches of
@@ -230,9 +233,10 @@ bool EvaluatePackedRows(Model* model, const SftShard& shard,
   const std::int64_t want_rows =
       static_cast<std::int64_t>(eval_steps) * device_batch;
   if (want_rows > shard.rows) {
-    return fail("the validation shard holds " + std::to_string(shard.rows) +
-                " rows, fewer than the " + std::to_string(want_rows) +
-                " that eval_steps * device_batch reads in one pass");
+    return absl::InvalidArgumentError(
+        "the validation shard holds " + std::to_string(shard.rows) +
+        " rows, fewer than the " + std::to_string(want_rows) +
+        " that eval_steps * device_batch reads in one pass");
   }
 
   // Forward-only path: this mirrors the reference `@torch.no_grad`. The guard
@@ -262,16 +266,18 @@ bool EvaluatePackedRows(Model* model, const SftShard& shard,
     const float mean_loss =
         model->ForwardLoss(tokens, targets, device_batch, shard.seq);
     if (!std::isfinite(mean_loss)) {
-      return fail("the model returned a non-finite loss for evaluation step " +
-                  std::to_string(step));
+      return absl::InvalidArgumentError(
+          "the model returned a non-finite loss for evaluation step " +
+          std::to_string(step));
     }
     total_nats += static_cast<double>(mean_loss) * static_cast<double>(valid);
     for (std::size_t i = 0; i < rows_per_batch; ++i) {
       const int target = targets[i];
       if (target < 0) continue;
       if (static_cast<std::size_t>(target) >= table_size) {
-        return fail("the shard targets token " + std::to_string(target) +
-                    ", which the token-byte table does not cover");
+        return absl::InvalidArgumentError(
+            "the shard targets token " + std::to_string(target) +
+            ", which the token-byte table does not cover");
       }
       const int bytes = token_bytes[static_cast<std::size_t>(target)];
       if (bytes > 0) total_bytes += bytes;
@@ -279,18 +285,16 @@ bool EvaluatePackedRows(Model* model, const SftShard& shard,
     total_valid += valid;
   }
 
-  if (out != nullptr) {
-    out->valid_targets = total_valid;
-    out->target_bytes = total_bytes;
-  }
   if (total_bytes <= 0) {
-    return fail("the packed validation rows hold no valid target bytes");
+    return absl::InvalidArgumentError(
+        "the packed validation rows hold no valid target bytes");
   }
-  if (out != nullptr) {
-    out->bpb = static_cast<float>(
-        total_nats / (std::log(2.0) * static_cast<double>(total_bytes)));
-  }
-  return true;
+  PackedBpb packed;
+  packed.valid_targets = total_valid;
+  packed.target_bytes = total_bytes;
+  packed.bpb = static_cast<float>(
+      total_nats / (std::log(2.0) * static_cast<double>(total_bytes)));
+  return packed;
 }
 
 std::string DecodeGeneratedRow(const Tokenizer& tokenizer,

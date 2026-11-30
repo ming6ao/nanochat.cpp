@@ -11,6 +11,7 @@
 // neither `Config` nor `ComputePrecision` reaches a kernel.
 
 #include "nanochat/checkpoint_metadata.h"
+#include "absl/status/status.h"
 
 #include <cmath>
 #include <cstdint>
@@ -88,22 +89,18 @@ bool EnumValid(ComputePrecision precision) {
 // function is the second half of "reject a malformed block" -- the half that
 // reads like the schedule -- and the SFT driver runs it on the recipe it
 // inherited before it uses any of it.
-bool RecipeUsable(const Recipe& recipe, std::string* error) {
-  auto fail = [error](const char* message) {
-    if (error != nullptr) *error = message;
-    return false;
-  };
-
+absl::Status RecipeUsable(const Recipe& recipe) {
   // 0 and 0 mean "no batch shape was recorded" (the header's sentinel, so a
   // reader keeps its own flags). One size without the other is a block that was
   // not written by this format: the accumulation of section 5.1 needs both.
   const bool has_device = recipe.device_batch_size > 0;
   const bool has_total = recipe.total_batch_size > 0;
   if (recipe.device_batch_size < 0 || recipe.total_batch_size < 0) {
-    return fail("the recipe records a negative batch size");
+    return absl::InvalidArgumentError(
+        "the recipe records a negative batch size");
   }
   if (has_device != has_total) {
-    return fail(
+    return absl::InvalidArgumentError(
         "the recipe records one of device_batch_size and total_batch_size, not "
         "both");
   }
@@ -121,14 +118,13 @@ bool RecipeUsable(const Recipe& recipe, std::string* error) {
   };
   for (const auto& field : kNonNegative) {
     if (field.value < 0.0f) {
-      if (error != nullptr) {
-        *error = std::string("the recipe records a negative ") + field.name;
-      }
-      return false;
+      return absl::InvalidArgumentError(
+          std::string("the recipe records a negative ") + field.name);
     }
   }
   if (recipe.mmlu_epochs < 0 || recipe.gsm8k_epochs < 0) {
-    return fail("the recipe records a negative mixture weight");
+    return absl::InvalidArgumentError(
+        "the recipe records a negative mixture weight");
   }
 
   const struct {
@@ -147,14 +143,11 @@ bool RecipeUsable(const Recipe& recipe, std::string* error) {
     // The visitor already rejected a NaN, so this is the plain range test; a
     // fraction outside [0, 1] is not something the schedule can use.
     if (!(field.value >= 0.0f && field.value <= 1.0f)) {
-      if (error != nullptr) {
-        *error = std::string("the recipe records a ") + field.name +
-                 " outside [0, 1]";
-      }
-      return false;
+      return absl::InvalidArgumentError(std::string("the recipe records a ") +
+                                        field.name + " outside [0, 1]");
     }
   }
-  return true;
+  return absl::Status();
 }
 
 }  // namespace nanochat

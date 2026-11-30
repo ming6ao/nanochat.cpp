@@ -17,6 +17,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/status/status.h"
 #include "nanochat/data.h"
 #include "nanochat/dataloader.h"
 #include "nanochat/tensor.h"
@@ -98,9 +99,9 @@ void TestCheckpoint() {
   if (!checkpoint.Save(path)) Fail("Checkpoint::Save failed");
 
   Checkpoint loaded;
-  std::string error;
-  if (!loaded.Load(path, &error)) {
-    Fail("Checkpoint::Load failed: " + error);
+  const absl::Status load = loaded.Load(path);
+  if (!load.ok()) {
+    Fail("Checkpoint::Load failed: " + std::string(load.message()));
     return;
   }
   if (loaded.tensors().size() != 3) Fail("checkpoint record count mismatch");
@@ -133,7 +134,7 @@ void TestCheckpoint() {
   if (loaded.Find("missing") != nullptr) Fail("Find returned a missing record");
 
   Checkpoint absent;
-  if (absent.Load(TempPath("does_not_exist.bin"), &error)) {
+  if (absent.Load(TempPath("does_not_exist.bin")).ok()) {
     Fail("Checkpoint::Load accepted a missing file");
   }
 }
@@ -203,9 +204,9 @@ void TestCheckpointMetadata() {
          "metadata: DetectFormat did not report a version 1 container");
 
   Checkpoint loaded;
-  std::string error;
-  if (!loaded.Load(path, &error)) {
-    Fail("metadata: Checkpoint::Load failed: " + error);
+  const absl::Status load = loaded.Load(path);
+  if (!load.ok()) {
+    Fail("metadata: Checkpoint::Load failed: " + std::string(load.message()));
     return;
   }
   const CheckpointMetadata read = loaded.metadata();
@@ -251,9 +252,10 @@ void TestEmptyMetadata() {
     return;
   }
   Checkpoint loaded;
-  std::string error;
-  if (!loaded.Load(path, &error)) {
-    Fail("empty metadata: Checkpoint::Load failed: " + error);
+  const absl::Status load = loaded.Load(path);
+  if (!load.ok()) {
+    Fail("empty metadata: Checkpoint::Load failed: " +
+         std::string(load.message()));
     return;
   }
   const CheckpointMetadata read = loaded.metadata();
@@ -286,9 +288,9 @@ void TestVersionZeroContainer() {
          "version 0: IsCheckpointContainer rejected the file");
 
   Checkpoint loaded;
-  std::string error;
-  if (!loaded.Load(path, &error)) {
-    Fail("version 0: Checkpoint::Load failed: " + error);
+  const absl::Status load = loaded.Load(path);
+  if (!load.ok()) {
+    Fail("version 0: Checkpoint::Load failed: " + std::string(load.message()));
     return;
   }
   Expect(loaded.tensors().empty(), "version 0: the file carries records");
@@ -311,7 +313,7 @@ void TestMalformedContainers() {
   Expect(nanochat::DetectFormat(legacy) == CheckpointFormat::kLegacyModel,
          "malformed: DetectFormat did not report the legacy layout");
   Checkpoint legacy_checkpoint;
-  Expect(!legacy_checkpoint.Load(legacy, nullptr),
+  Expect(!legacy_checkpoint.Load(legacy).ok(),
          "malformed: Load accepted a legacy file");
   Expect(nanochat::DetectFormat(TempPath("does_not_exist.bin")) ==
              CheckpointFormat::kLegacyModel,
@@ -332,8 +334,7 @@ void TestMalformedContainers() {
   }
   for (const char* name : names) {
     Checkpoint checkpoint;
-    std::string error;
-    Expect(!checkpoint.Load(TempPath(name), &error),
+    Expect(!checkpoint.Load(TempPath(name)).ok(),
            std::string("malformed: Load accepted ") + name);
   }
 }

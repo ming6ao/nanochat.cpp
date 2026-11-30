@@ -856,8 +856,11 @@ void nanochat_save(nanochat_model* model, const char* path) {
     }
     // Write the harness `NCHKPT01` container: one format for every writer. This
     // writes the parameters only, with no optimizer state and no step.
-    if (!nanochat::Checkpointer::SaveModel(*model->model, path)) {
-      throw std::runtime_error("cannot save checkpoint: " + std::string(path));
+    const absl::Status saved =
+        nanochat::Checkpointer::SaveModel(*model->model, path);
+    if (!saved.ok()) {
+      throw std::runtime_error("cannot save checkpoint: " + std::string(path) +
+                               ": " + std::string(saved.message()));
     }
   });
 }
@@ -1525,9 +1528,10 @@ nanochat_status nanochat_checkpoint_read(const char* path,
       throw std::invalid_argument("a read argument is null");
     }
     std::unique_ptr<nanochat_checkpoint> handle(new nanochat_checkpoint());
-    std::string error;
-    if (!handle->checkpoint.Load(path, &error)) {
-      throw std::runtime_error("cannot read checkpoint: " + error);
+    const absl::Status load = handle->checkpoint.Load(path);
+    if (!load.ok()) {
+      throw std::runtime_error("cannot read checkpoint: " +
+                               std::string(load.message()));
     }
     const std::vector<nanochat::TensorRecord>& parameters =
         handle->checkpoint.tensors();
@@ -1565,10 +1569,11 @@ nanochat_status nanochat_checkpoint_metadata_read(
           throw std::invalid_argument("path, owner, or out is null");
         }
         std::unique_ptr<nanochat_checkpoint> handle(new nanochat_checkpoint());
-        std::string error;
-        if (!handle->checkpoint.Load(path, &error,
-                                     /*with_optimizer_state=*/false)) {
-          throw std::runtime_error("cannot read checkpoint metadata: " + error);
+        const absl::Status load =
+            handle->checkpoint.Load(path, /*with_optimizer_state=*/false);
+        if (!load.ok()) {
+          throw std::runtime_error("cannot read checkpoint metadata: " +
+                                   std::string(load.message()));
         }
         // Both container versions are accepted. A version 1 file fills
         // the block from its metadata section; a version 0 file has

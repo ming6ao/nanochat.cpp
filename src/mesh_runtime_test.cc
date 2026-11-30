@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "absl/status/status.h"
 #include "nanochat/config.h"
 #include "nanochat/mesh.h"
 #include "nanochat/model.h"
@@ -266,7 +267,12 @@ void TestLoadWeightsKeepsOptimizerState() {
   MeshRuntime source(MeshSpec::Data(1), config);
   source.TrainStep(tokens.data(), targets.data());
   source.Save(full_path);
-  nanochat::Checkpointer::SaveModel(*source.model(0), params_path);
+  if (const absl::Status saved =
+          nanochat::Checkpointer::SaveModel(*source.model(0), params_path);
+      !saved.ok()) {
+    Fail("params-only: save failed: " + std::string(saved.message()));
+    return;
+  }
 
   // `LoadWeights` reads the full file but stops before the optimizer
   // section. The step stays at zero and the parameters arrive.

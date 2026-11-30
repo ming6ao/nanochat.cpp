@@ -10,8 +10,9 @@
 //   * `TrainLoop` -- the `ForwardLoss` -> `Backward` -> `Optimizer::Step` loop
 //     with evaluation and checkpointing.
 //
-// This translation unit is CPU-safe: no vendor headers, no CUDA calls. The
-// compute itself stays behind `Model`/`Optimizer`.
+// This translation unit is CPU-safe: no CUDA call, no device header. The
+// compute itself stays behind `Model`/`Optimizer`, and a rejection travels as
+// an `absl::Status`.
 
 #include "src/train.h"
 #include "src/train_step.h"
@@ -31,6 +32,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/status/status.h"
 #include "nanochat/checkpoint_metadata.h"
 #include "nanochat/data.h"
 #include "nanochat/dataloader.h"
@@ -264,28 +266,31 @@ bool SameConfig(Config left, Config right) {
 
 }  // namespace
 
-bool Checkpointer::SaveModel(const Model& model, const std::string& path) {
+absl::Status Checkpointer::SaveModel(const Model& model,
+                                     const std::string& path) {
   return SaveModel(model, nullptr, CheckpointSaveOptions(), path);
 }
 
-bool Checkpointer::SaveModel(const Model& model, const Optimizer& optimizer,
-                             const std::string& path) {
+absl::Status Checkpointer::SaveModel(const Model& model,
+                                     const Optimizer& optimizer,
+                                     const std::string& path) {
   return SaveModel(model, &optimizer, CheckpointSaveOptions(), path);
 }
 
-bool Checkpointer::SaveModel(const Model& model, const Optimizer& optimizer,
-                             int step, const std::string& path) {
+absl::Status Checkpointer::SaveModel(const Model& model,
+                                     const Optimizer& optimizer, int step,
+                                     const std::string& path) {
   CheckpointSaveOptions options;
   options.step = step > 0 ? static_cast<std::uint64_t>(step) : 0;
   return SaveModel(model, &optimizer, options, path);
 }
 
-bool Checkpointer::SaveModel(const Model& model, const Optimizer* optimizer,
-                             const CheckpointSaveOptions& options,
-                             const std::string& path, std::string* error) {
-  auto fail = [error](const std::string& message) {
-    if (error != nullptr) *error = message;
-    return false;
+absl::Status Checkpointer::SaveModel(const Model& model,
+                                     const Optimizer* optimizer,
+                                     const CheckpointSaveOptions& options,
+                                     const std::string& path) {
+  auto fail = [](const std::string& message) {
+    return absl::InvalidArgumentError(message);
   };
 
   Checkpoint checkpoint;
@@ -329,9 +334,10 @@ bool Checkpointer::SaveModel(const Model& model, const Optimizer* optimizer,
   }
   checkpoint.set_metadata(std::move(metadata));
   if (!checkpoint.Save(path)) {
-    return fail("cannot write the checkpoint container: " + path);
+    return absl::FailedPreconditionError(
+        "cannot write the checkpoint container: " + path);
   }
-  return true;
+  return absl::Status();
 }
 
 bool Checkpointer::LoadModel(Model* model, const std::string& path) {
@@ -353,12 +359,16 @@ bool Checkpointer::LoadModel(Model* model, Optimizer* optimizer, int* step,
     return LoadLegacyModel(model, path);
   }
   Checkpoint checkpoint;
-  std::string error;
   // A caller that passes no optimizer reads the parameters only. The step
   // record lives in the optimizer section, so a step-only caller reads the
   // section too.
   const bool with_optimizer_state = (optimizer != nullptr) || (step != nullptr);
-  if (!checkpoint.Load(path, &error, with_optimizer_state)) return false;
+  const absl::Status load = checkpoint.Load(path, with_optimizer_state);
+  if (!load.ok()) {
+    std::fprintf(stderr, "checkpoint: %s\n",
+                 std::string(load.message()).c_str());
+    return false;
+  }
   // A version 1 file records the run config it was written with, so a mismatch
   // with the runtime model fails here, before a kernel reads a wrong-shape
   // weight. A version 0 file carries no config, so it cannot be
@@ -608,7 +618,8 @@ void TrainLoop::Save(int step) {
   // replica on every rank, so a second file would be identical.
   if (config_.rank != 0) return;
   if (Checkpointer::SaveModel(*model_, *optimizer_, step,
-                              config_.checkpoint_path)) {
+                              config_.checkpoint_path)
+          .ok()) {
     const DataLoaderState state =
         train_loader_ ? train_loader_->State() : DataLoaderState();
     WriteDataCursor(config_.checkpoint_path, state);

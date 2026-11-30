@@ -87,15 +87,12 @@ ModelSpec SpecFromConfig(const Config& config) {
 // spec derives. The selector's contract is that the two describe one model: a
 // caller that passes a `Config` disagreeing with its spec is asking for two
 // different models, and the error names the first field that differs.
-bool ConfigsAgree(const Config& given, const Config& derived,
-                  std::string* error) {
-  const auto disagree = [error](const char* field, const std::string& a,
-                                const std::string& b) {
-    if (error != nullptr) {
-      *error = std::string("the spec derives a Config whose ") + field +
-               " is " + a + ", but the caller passed " + b;
-    }
-    return false;
+absl::Status ConfigsAgree(const Config& given, const Config& derived) {
+  const auto disagree = [](const char* field, const std::string& a,
+                           const std::string& b) {
+    return absl::InvalidArgumentError(
+        std::string("the spec derives a Config whose ") + field + " is " + a +
+        ", but the caller passed " + b);
   };
   if (given.num_layers != derived.num_layers) {
     return disagree("num_layers", std::to_string(derived.num_layers),
@@ -139,7 +136,7 @@ bool ConfigsAgree(const Config& given, const Config& derived,
                     derived.value_embedding ? "true" : "false",
                     given.value_embedding ? "true" : "false");
   }
-  return true;
+  return absl::Status();
 }
 
 // The one line the model logs for its plan. `tools/nanochat doctor` prints the
@@ -166,20 +163,20 @@ std::string DescribePlan(const Plan& plan) {
 
 }  // namespace
 
-std::unique_ptr<Model> CreateTrainModel(const Config& config, SpecSource source,
-                                        const char* spec_name,
-                                        std::string* error) {
+absl::StatusOr<std::unique_ptr<Model>> CreateTrainModel(const Config& config,
+                                                        SpecSource source,
+                                                        const char* spec_name) {
   // The validation both entry points share, and the compute type the linked
   // backend must actually support. These lines were duplicated in the two
   // public overloads; they are written once here.
-  if (!config.Validate(error)) return nullptr;
+  std::string config_error;
+  if (!config.Validate(&config_error)) {
+    return absl::InvalidArgumentError(config_error);
+  }
   const Caps caps = kernels::GetCaps();
   if (!caps.Supports(kComputeDType)) {
-    if (error != nullptr) {
-      *error =
-          std::string("compute dtype is not supported by ") + caps.device_name;
-    }
-    return nullptr;
+    return absl::InvalidArgumentError(
+        std::string("compute dtype is not supported by ") + caps.device_name);
   }
 
   if (source == SpecSource::kConfigOnly) {
@@ -193,32 +190,24 @@ std::unique_ptr<Model> CreateTrainModel(const Config& config, SpecSource source,
   // with no opinion about the model definition keeps the historical behaviour.
   // (`kByName` always reads a spec: a null name is the default one, not the
   // absence of a spec.)
-  ModelSpec spec;
-  std::string why;
   const absl::StatusOr<ModelSpec> looked_up = LookupModelSpec(spec_name);
-  if (!looked_up.ok()) {
-    if (error != nullptr) *error = std::string(looked_up.status().message());
-    return nullptr;
-  }
-  spec = *looked_up;
+  if (!looked_up.ok()) return looked_up.status();
+  const ModelSpec& spec = *looked_up;
 
   // 2. The derived struct, and the check that the caller and the spec describe
   // one model.
   const absl::StatusOr<Config> derived_or = ModelSpecToConfig(spec);
   if (!derived_or.ok()) {
-    if (error != nullptr) {
-      *error = "spec \"" + spec.name +
-               "\" is invalid: " + std::string(derived_or.status().message());
-    }
-    return nullptr;
+    return absl::InvalidArgumentError(
+        "spec \"" + spec.name +
+        "\" is invalid: " + std::string(derived_or.status().message()));
   }
   const Config& derived = *derived_or;
-  if (!ConfigsAgree(config, derived, &why)) {
-    if (error != nullptr) {
-      *error =
-          "spec \"" + spec.name + "\" disagrees with the given Config: " + why;
-    }
-    return nullptr;
+  const absl::Status agree = ConfigsAgree(config, derived);
+  if (!agree.ok()) {
+    return absl::InvalidArgumentError(
+        "spec \"" + spec.name +
+        "\" disagrees with the given Config: " + std::string(agree.message()));
   }
 
   // 3. The plan, built once: one caller at first, no entry point changes.
@@ -230,10 +219,7 @@ std::unique_ptr<Model> CreateTrainModel(const Config& config, SpecSource source,
   request.device_index = caps.device_index;
   std::string why_not;
   const Plan plan = BuildPlan(request, &why_not);
-  if (!plan.ok) {
-    if (error != nullptr) *error = why_not;
-    return nullptr;
-  }
+  if (!plan.ok) return absl::InvalidArgumentError(why_not);
 
   // 4. The choice is observable: one log line per plan, through the logger the
   // run already writes. (This Plan is unrelated to

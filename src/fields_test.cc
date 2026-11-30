@@ -18,6 +18,7 @@
 #include <string>
 #include <vector>
 
+#include "absl/status/status.h"
 #include "nanochat/checkpoint_metadata.h"
 #include "nanochat/fields.h"
 #include "src/recipe.h"
@@ -801,16 +802,19 @@ void TestRecipeBlockMalformed() {
 // carries the values; `RecipeUsable` is the half that reads like a schedule,
 // and the SFT driver refuses to inherit from a block it rejects.
 void TestRecipeUsable() {
-  std::string error;
   Recipe recipe;  // Every default is a recipe the build itself writes.
-  if (!nanochat::RecipeUsable(recipe, &error)) {
-    Fail("recipe usable: the defaults were rejected: " + error);
+  if (const absl::Status usable = nanochat::RecipeUsable(recipe);
+      !usable.ok()) {
+    Fail("recipe usable: the defaults were rejected: " +
+         std::string(usable.message()));
   }
   // A recorded batch shape is usable, and so is an absent one.
   recipe.device_batch_size = 2;
   recipe.total_batch_size = 2 * 32;
-  if (!nanochat::RecipeUsable(recipe, &error)) {
-    Fail("recipe usable: a recorded batch shape was rejected: " + error);
+  if (const absl::Status usable = nanochat::RecipeUsable(recipe);
+      !usable.ok()) {
+    Fail("recipe usable: a recorded batch shape was rejected: " +
+         std::string(usable.message()));
   }
 
   const struct {
@@ -845,11 +849,11 @@ void TestRecipeUsable() {
   for (const auto& tc : kRejected) {
     Recipe bad;
     tc.mutate(&bad);
-    error.clear();
-    if (nanochat::RecipeUsable(bad, &error)) {
+    const absl::Status usable = nanochat::RecipeUsable(bad);
+    if (usable.ok()) {
       Fail(std::string("recipe usable: ") + tc.what + " was accepted");
     }
-    if (error.empty()) {
+    if (usable.message().empty()) {
       Fail(std::string("recipe usable: ") + tc.what + " gave no message");
     }
   }

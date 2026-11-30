@@ -232,10 +232,10 @@ int main() {
 
   // The load side: a parameter-only read, then the metadata and the records.
   nanochat::Checkpoint loaded;
-  std::string error;
-  if (!loaded.Load(path, &error, /*with_optimizer_state=*/false)) {
+  const absl::Status load = loaded.Load(path, /*with_optimizer_state=*/false);
+  if (!load.ok()) {
     std::fprintf(stderr, "checkpoint_roundtrip: load failed: %s\n",
-                 error.c_str());
+                 std::string(load.message()).c_str());
     std::remove(path.c_str());
     return 1;
   }
