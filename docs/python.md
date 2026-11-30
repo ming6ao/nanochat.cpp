@@ -23,25 +23,48 @@ process entry point. `AGENTS.md` requires that.
 
 ```text
 python/nanochat_cpp/
-  __init__.py        public names
-  api.py             compute layer (unchanged)
-  plan.py            planning layer (new)
-  chat.py            chat evaluation (new)
-  sft_data.py        SFT mixture and packer (new)
-  sft.py             the SFT facade: pack then run a stage
+  __init__.py        public names, resolved on first access
+  cli.py             the tools/nanochat command line
+  _entry.py          the command table for cli
+  toolchain.py       orchestration layer
+
+  api.py             the compute layer
+  plan.py            the planning layer
+  chat.py            chat evaluation
+  sft_data.py        the SFT mixture and the packer
+  sft.py             the SFT facade: pack, then run a stage
   rl.py              the RL facade: rollouts, advantages, the worker
   pipeline.py        the base, SFT, and RL chain of one job file
-  toolchain.py       orchestration layer (new)
-  _entry.py          the command table for toolchain (new)
-  checkpoint.py      reference .pt to the container; metadata read
+  eval_fixture.py    the evaluation fixture wire format
+  tasks.py           ARC, MMLU, GSM8K, HumanEval task data (internal)
+  seam.py            the seam that registers the adapter callables
+
+  checkpoint.py      the checkpoint container and its metadata
   data.py            NCTOKEN1 reader and parquet listing (internal)
-  tasks.py           ARC, MMLU, GSM8K, HumanEval (internal)
-  eval_fixture.py    fixture wire format (test only)
-  reference.py       reference checkout lookup (test only)
+  mesh.py            the device mesh and the placement language
+  runtime.py         the single-client multi-device runtime client
+  distributed.py     the two-GPU data-parallel notebook launch
+  run.py             the single controller that runs a client script
+
+  gpu_queue.py       the GPU job queue
+  sandbox.py         the resource sandbox: launcher and limit verifier
+  session.py         the agent session record and its slice
+  supervisor.py      the session supervisor
+  lint.py            the style gate
+  prune.py           the orphan Bazel output base collection
+  pgo.py             profile-guided optimization
+  attain.py          the attainment record
+  reference.py       the reference PyTorch checkout lookup
+  paths.py           the two directory roots (internal)
   _core.py           ctypes declarations (internal)
   _lib.py            library search and load (internal)
-  _build.py          on-demand builder (internal)
+  _build.py          the on-demand builder (internal)
 ```
+
+No module in the list is a test helper. The package has no test-only module:
+`eval_fixture` writes the stage fixture in the SFT facade, and `reference`
+locates the checkout for the adapter producer. A test helper lives in
+`python/tests/`.
 
 ## Compute layer
 
