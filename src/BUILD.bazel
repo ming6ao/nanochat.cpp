@@ -473,6 +473,7 @@ cc_library(
     defines = precision_defines(),
     deps = [
         "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
         ":model",
         ":rl",
         "//include/nanochat:nanochat",
@@ -489,6 +490,8 @@ cc_test(
     data = ["//tests:data/debug_state.bin"],
     args = ["$(rootpath //tests:data/debug_state.bin)"],
     deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
         ":model",
         "//include/nanochat:nanochat",
         "//tests:oracle_fixture",
@@ -508,6 +511,8 @@ cc_test(
     data = ["//tests:data/debug_state.bin"],
     args = ["$(rootpath //tests:data/debug_state.bin)"],
     deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
         ":model",
         "//include/nanochat:nanochat",
         "//tests:oracle_fixture",
@@ -546,6 +551,8 @@ cc_test(
     copts = nanochat_copts(),
     defines = precision_defines(),
     deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
         ":model",
         "//include/nanochat:nanochat",
     ],
@@ -563,6 +570,8 @@ cc_test(
     copts = nanochat_copts(),
     defines = precision_defines(),
     deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
         ":model",
         "//include/nanochat:nanochat",
     ],
@@ -580,6 +589,8 @@ cc_test(
     copts = nanochat_copts(),
     defines = precision_defines(),
     deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
         ":model",
         "//include/nanochat:nanochat",
     ],
@@ -599,6 +610,8 @@ cc_test(
     copts = nanochat_copts(),
     defines = precision_defines(),
     deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
         ":model",
         "//include/nanochat:nanochat",
     ],
@@ -615,6 +628,8 @@ cc_test(
     copts = nanochat_copts(),
     defines = precision_defines(),
     deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
         ":model",
         "//include/nanochat:nanochat",
     ],
@@ -629,6 +644,7 @@ cc_test(
     copts = nanochat_copts(),
     defines = precision_defines(),
     deps = [
+        "@abseil-cpp//absl/status:statusor",
         ":model",
         "//src/tokenizer:tokenizer",
         "@abseil-cpp//absl/status",
@@ -683,6 +699,8 @@ cc_test(
     copts = nanochat_copts(),
     defines = precision_defines(),
     deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
         ":model",
         "//include/nanochat:nanochat",
     ],
@@ -700,6 +718,8 @@ cc_test(
     copts = nanochat_copts(),
     defines = precision_defines(),
     deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
         ":model",
         "//include/nanochat:nanochat",
     ],
@@ -715,6 +735,7 @@ cc_test(
     copts = nanochat_copts(),
     defines = precision_defines(),
     deps = [
+        "@abseil-cpp//absl/status:statusor",
         ":model",
         "//src/tokenizer:tokenizer",
         "@abseil-cpp//absl/status",
@@ -798,6 +819,8 @@ cc_test(
     copts = nanochat_copts(),
     defines = precision_defines(),
     deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
         ":model",
         "//include/nanochat:nanochat",
     ],
@@ -813,6 +836,8 @@ cc_test(
     copts = nanochat_copts(),
     defines = precision_defines(),
     deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
         ":model",
         "//src/tokenizer:tokenizer",
         "//include/nanochat:nanochat",
@@ -830,6 +855,8 @@ cc_test(
     copts = nanochat_copts(),
     defines = precision_defines(),
     deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
         ":model",
         "//include/nanochat:nanochat",
     ],
@@ -846,6 +873,7 @@ cc_test(
     copts = nanochat_copts(),
     defines = precision_defines(),
     deps = [
+        "@abseil-cpp//absl/status:statusor",
         ":model",
         "@abseil-cpp//absl/status",
         "//include/nanochat:nanochat",
@@ -926,6 +954,8 @@ cc_library(
     copts = nanochat_copts(),
     defines = precision_defines(),
     deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
         ":cli",
         ":command_hdr",
         ":model",
@@ -940,6 +970,8 @@ cc_library(
     copts = nanochat_copts(),
     defines = precision_defines(),
     deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
         ":cli",
         ":command_hdr",
         ":model",
@@ -955,6 +987,7 @@ cc_library(
     defines = precision_defines(),
     deps = [
         "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
         ":cli",
         ":command_hdr",
         ":model",
@@ -969,6 +1002,7 @@ cc_library(
     copts = nanochat_copts(),
     defines = precision_defines(),
     deps = [
+        "@abseil-cpp//absl/status:statusor",
         ":checkpoint_metadata",
         ":cli",
         ":command_hdr",
@@ -1031,6 +1065,8 @@ cc_library(
     copts = nanochat_copts(),
     defines = precision_defines(),
     deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
         ":cli",
         ":command_hdr",
         ":model",

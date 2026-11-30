@@ -591,11 +591,13 @@ struct DataLoader::Impl {
       // and the packing does not move.
       if (!pending_ready) {
         std::vector<std::string> batch;
-        std::string error;
-        const bool ok = source != nullptr && source->Next(&batch, &error);
-        if (!ok) {
+        absl::StatusOr<bool> filled(false);
+        if (source != nullptr) filled = source->Next(&batch);
+        if (!filled.ok() || !*filled) {
           std::lock_guard<std::mutex> lock(mutex);
-          if (!error.empty()) producer_error = error;
+          if (!filled.ok()) {
+            producer_error = std::string(filled.status().message());
+          }
           producer_done = true;
           data_available.notify_all();
           break;
@@ -639,14 +641,17 @@ struct DataLoader::Impl {
   }
 
   void StartProducer() {
-    std::string error;
-    source = source_factory != nullptr ? source_factory(&error) : nullptr;
-    if (source == nullptr) {
+    absl::StatusOr<std::unique_ptr<DocumentSource>> opened =
+        absl::FailedPreconditionError("cannot open the document source");
+    if (source_factory != nullptr) opened = source_factory();
+    if (!opened.ok()) {
       producer_done = true;
+      const std::string reason(opened.status().message());
       producer_error =
-          error.empty() ? "cannot open the document source" : error;
+          reason.empty() ? "cannot open the document source" : reason;
       return;
     }
+    source = std::move(*opened);
     producer_done = false;
     stop = false;
     producer_error.clear();
@@ -857,12 +862,20 @@ class ShardedDocumentSource final : public DocumentSource {
         world_size_(world_size),
         begin_(begin) {}
 
-  bool Next(std::vector<std::string>* documents, std::string* error) override {
+  absl::StatusOr<bool> Next(std::vector<std::string>* documents) override {
     documents->clear();
     std::vector<std::string> batch;
     while (true) {
       batch.clear();
-      if (!source_->Next(&batch, error)) return !documents->empty();
+      const absl::StatusOr<bool> filled = source_->Next(&batch);
+      if (!filled.ok()) {
+        // A source that fails after it handed back documents keeps them, which
+        // is what the boolean channel did.
+        if (!documents->empty()) return true;
+        return filled.status();
+      }
+      // The input ended.
+      if (!*filled) return !documents->empty();
       for (std::string& document : batch) {
         if (index_ < begin_) {
           ++index_;
@@ -895,16 +908,15 @@ DocumentSourceFactory ShardDocumentSourceFactory(DocumentSourceFactory factory,
   // source that a later `Reset` makes begins at 0, which is where a new epoch
   // starts.
   auto first_creation = std::make_shared<bool>(true);
-  return
-      [factory = std::move(factory), rank, world_size, start,
-       first_creation](std::string* error) -> std::unique_ptr<DocumentSource> {
-        std::unique_ptr<DocumentSource> source = factory(error);
-        if (source == nullptr) return nullptr;
-        const std::int64_t begin = *first_creation ? start : 0;
-        *first_creation = false;
-        return std::make_unique<ShardedDocumentSource>(std::move(source), rank,
-                                                       world_size, begin);
-      };
+  return [factory = std::move(factory), rank, world_size, start,
+          first_creation]() -> absl::StatusOr<std::unique_ptr<DocumentSource>> {
+    absl::StatusOr<std::unique_ptr<DocumentSource>> source = factory();
+    if (!source.ok()) return source;
+    const std::int64_t begin = *first_creation ? start : 0;
+    *first_creation = false;
+    return std::make_unique<ShardedDocumentSource>(std::move(*source), rank,
+                                                   world_size, begin);
+  };
 }
 
 }  // namespace nanochat

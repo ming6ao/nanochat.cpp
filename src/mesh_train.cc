@@ -8,6 +8,8 @@
 // This translation unit is CPU-safe: no vendor header and no CUDA call.
 
 #include "src/mesh_train.h"
+#include "absl/status/status.h"
+#include "absl/status/statusor.h"
 
 #include <algorithm>
 #include <chrono>
@@ -45,9 +47,9 @@ void OnInterrupt(int) { g_interrupted = 1; }
 // `DataLoader::Reset` can cycle epochs.
 DocumentSourceFactory MakeParquetFactory(std::vector<std::string> files,
                                          std::string column) {
-  return [files = std::move(files), column = std::move(column)](
-             std::string* error) -> std::unique_ptr<DocumentSource> {
-    return OpenParquetSource(files, column, 256, error);
+  return [files = std::move(files), column = std::move(column)]()
+             -> absl::StatusOr<std::unique_ptr<DocumentSource>> {
+    return OpenParquetSource(files, column, 256);
   };
 }
 

@@ -25,6 +25,7 @@
 #include <string>
 #include <vector>
 
+#include "absl/status/statusor.h"
 #include "nanochat/bench.h"
 #include "nanochat/kernels.h"
 #include "nanochat/model.h"
@@ -89,8 +90,14 @@ int RunEvalBench(int argc, char** argv) {
     return 2;
   }
 
-  std::unique_ptr<nanochat::Model> model =
+  absl::StatusOr<std::unique_ptr<nanochat::Model>> created =
       nanochat::Model::Create(model_config);
+  if (!created.ok()) {
+    std::fprintf(stderr, "eval_bench: %s\n",
+                 std::string(created.status().message()).c_str());
+    return 1;
+  }
+  std::unique_ptr<nanochat::Model> model = std::move(*created);
   model->InitWeights(seed);
 
   const std::int64_t rows =

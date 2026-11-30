@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "absl/status/status.h"
+#include "absl/status/statusor.h"
 #include "nanochat/config.h"
 #include "nanochat/dataloader.h"
 #include "nanochat/mesh.h"
@@ -69,8 +70,7 @@ class VectorSource : public DocumentSource {
   VectorSource(std::vector<std::string> documents, std::size_t source_batch)
       : documents_(std::move(documents)), source_batch_(source_batch) {}
 
-  bool Next(std::vector<std::string>* documents, std::string* error) override {
-    (void)error;
+  absl::StatusOr<bool> Next(std::vector<std::string>* documents) override {
     if (index_ >= documents_.size()) return false;
     documents->clear();
     const std::size_t end = index_ + source_batch_;
@@ -127,8 +127,7 @@ Fixture MakeFixture() {
       std::vector<std::string>{"alpha", "beta", "gamma", "delta", "epsilon",
                                "zeta", "eta", "theta", "iota", "kappa"});
   fixture.factory =
-      [documents](std::string* error) -> std::unique_ptr<DocumentSource> {
-    (void)error;
+      [documents]() -> absl::StatusOr<std::unique_ptr<DocumentSource>> {
     return std::make_unique<VectorSource>(*documents, 4);
   };
   return fixture;
@@ -190,8 +189,7 @@ CursorFixture MakeCursorFixture() {
     documents->push_back("word" + std::to_string(i) + " tail");
   }
   fixture.factory =
-      [documents](std::string* error) -> std::unique_ptr<DocumentSource> {
-    (void)error;
+      [documents]() -> absl::StatusOr<std::unique_ptr<DocumentSource>> {
     return std::make_unique<VectorSource>(*documents, 4);
   };
   return fixture;

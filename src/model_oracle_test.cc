@@ -23,6 +23,7 @@
 #include <string>
 #include <vector>
 
+#include "absl/status/statusor.h"
 #include "nanochat/kernels.h"
 #include "nanochat/model.h"
 #include "src/model_impl.h"
@@ -186,7 +187,13 @@ void RunChecks(const Fixture& fixture) {
   // authority, so the block list is derived from it and no plan is read or
   // built (a plan is the spec selector's property). The graph still runs the
   // composition tier for every piece.
-  std::unique_ptr<Model> model = Model::Create(config);
+  absl::StatusOr<std::unique_ptr<Model>> model_created = Model::Create(config);
+  if (!model_created.ok()) {
+    Fail("cannot create the model: " +
+         std::string(model_created.status().message()));
+  }
+  std::unique_ptr<Model> model =
+      model_created.ok() ? std::move(*model_created) : nullptr;
   auto* impl = static_cast<TrainModel*>(model.get());
 
   LoadParameters(fixture, model.get());

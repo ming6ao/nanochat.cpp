@@ -45,7 +45,11 @@ cc_test(
     name = "thrift_test",
     srcs = ["thrift_test.cc"],
     copts = nanochat_copts(),
-    deps = [":parquet"],
+    deps = [
+        ":parquet",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+    ],
     size = "small",
 )
 

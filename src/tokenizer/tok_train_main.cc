@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/status/statusor.h"
 #include "nanochat/bpe_trainer.h"
 #include "nanochat/sandbox.h"
 #include "src/cli.h"
@@ -156,7 +157,6 @@ int main(int argc, char** argv) {
     nanochat::ParquetReader::Options options;
     options.files = parquet_files;
     options.text_column = text_column;
-    std::string error;
     absl::StatusOr<std::unique_ptr<nanochat::ParquetReader>> opened =
         nanochat::ParquetReader::Open(options);
     if (!opened.ok()) {
@@ -166,7 +166,14 @@ int main(int argc, char** argv) {
     }
     std::unique_ptr<nanochat::ParquetReader> reader = std::move(opened).value();
     std::vector<std::string> batch;
-    while (!done && reader->Next(&batch, &error)) {
+    while (!done) {
+      const absl::StatusOr<bool> filled = reader->Next(&batch);
+      if (!filled.ok()) {
+        std::fprintf(stderr, "tok_train_main: %s\n",
+                     std::string(filled.status().message()).c_str());
+        return 1;
+      }
+      if (!*filled) break;
       for (const std::string& document : batch) {
         const std::string_view cropped =
             nanochat::Utf8Prefix(document, doc_cap);
@@ -178,10 +185,6 @@ int main(int argc, char** argv) {
           break;
         }
       }
-    }
-    if (!error.empty()) {
-      std::fprintf(stderr, "tok_train_main: %s\n", error.c_str());
-      return 1;
     }
   }
 

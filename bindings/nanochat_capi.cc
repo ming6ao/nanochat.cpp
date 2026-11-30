@@ -649,22 +649,26 @@ nanochat_status nanochat_params_get(const nanochat_config* config,
 
 nanochat_model* nanochat_model_create(const nanochat_config* config,
                                       std::uint64_t seed) {
-  return Guard("nanochat_model_create", static_cast<nanochat_model*>(nullptr),
-               [&]() -> nanochat_model* {
-                 if (config == nullptr) {
-                   throw std::invalid_argument("config is null");
-                 }
-                 const nanochat::Config cpp_config = ToConfig(*config);
-                 ValidateConfig(cpp_config);
-                 std::unique_ptr<nanochat_model> handle =
-                     std::make_unique<nanochat_model>();
-                 handle->model = nanochat::Model::Create(cpp_config);
-                 if (handle->model == nullptr) {
-                   throw std::runtime_error("Model::Create returned null");
-                 }
-                 handle->model->InitWeights(seed);
-                 return handle.release();
-               });
+  return Guard(
+      "nanochat_model_create", static_cast<nanochat_model*>(nullptr),
+      [&]() -> nanochat_model* {
+        if (config == nullptr) {
+          throw std::invalid_argument("config is null");
+        }
+        const nanochat::Config cpp_config = ToConfig(*config);
+        ValidateConfig(cpp_config);
+        std::unique_ptr<nanochat_model> handle =
+            std::make_unique<nanochat_model>();
+        absl::StatusOr<std::unique_ptr<nanochat::Model>> created =
+            nanochat::Model::Create(cpp_config);
+        if (!created.ok()) {
+          throw std::runtime_error("Model::Create: " +
+                                   std::string(created.status().message()));
+        }
+        handle->model = std::move(*created);
+        handle->model->InitWeights(seed);
+        return handle.release();
+      });
 }
 
 void nanochat_model_free(nanochat_model* model) { delete model; }
@@ -963,10 +967,9 @@ nanochat_loader* nanochat_loader_create(const char** parquet, int count,
             text_column != nullptr ? text_column : "text";
         // The factory opens the dataset again on every call, so the
         // loader can cycle epochs with `Reset`.
-        nanochat::DocumentSourceFactory factory = [files,
-                                                   column](std::string* error)
-            -> std::unique_ptr<nanochat::DocumentSource> {
-          return nanochat::OpenParquetSource(files, column, 256, error);
+        nanochat::DocumentSourceFactory factory = [files, column]()
+            -> absl::StatusOr<std::unique_ptr<nanochat::DocumentSource>> {
+          return nanochat::OpenParquetSource(files, column, 256);
         };
         std::unique_ptr<nanochat_loader> handle =
             std::make_unique<nanochat_loader>();

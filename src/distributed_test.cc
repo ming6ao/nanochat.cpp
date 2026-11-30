@@ -22,6 +22,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/status/statusor.h"
 #include "nanochat/dataloader.h"
 #include "nanochat/sandbox.h"
 #include "src/distributed.h"
@@ -138,8 +139,7 @@ class ListSource final : public DocumentSource {
   explicit ListSource(std::vector<std::string> documents)
       : documents_(std::move(documents)) {}
 
-  bool Next(std::vector<std::string>* documents, std::string* error) override {
-    (void)error;
+  absl::StatusOr<bool> Next(std::vector<std::string>* documents) override {
     if (index_ >= documents_.size()) return false;
     documents->clear();
     const std::size_t end = index_ + kBatch;
@@ -157,13 +157,19 @@ class ListSource final : public DocumentSource {
 
 std::vector<std::string> Collect(const DocumentSourceFactory& factory) {
   std::vector<std::string> out;
-  std::unique_ptr<DocumentSource> source = factory(nullptr);
-  if (source == nullptr) return out;
+  absl::StatusOr<std::unique_ptr<DocumentSource>> opened = factory();
+  if (!opened.ok()) return out;
+  std::unique_ptr<DocumentSource> source = std::move(*opened);
   std::vector<std::string> batch;
-  while (source->Next(&batch, nullptr)) {
+  while (true) {
+    const absl::StatusOr<bool> filled = source->Next(&batch);
+    if (!filled.ok()) {
+      Fail("sharding: " + std::string(filled.status().message()));
+      return out;
+    }
+    if (!*filled) return out;
     for (std::string& document : batch) out.push_back(std::move(document));
   }
-  return out;
 }
 
 int DocumentIndex(const std::string& name) { return std::stoi(name.substr(3)); }
@@ -174,7 +180,7 @@ void TestDocumentSharding() {
     documents.push_back("doc" + std::to_string(i));
   }
   const DocumentSourceFactory base =
-      [documents](std::string*) -> std::unique_ptr<DocumentSource> {
+      [documents]() -> absl::StatusOr<std::unique_ptr<DocumentSource>> {
     return std::make_unique<ListSource>(documents);
   };
 

@@ -27,6 +27,7 @@
 #include <string>
 #include <vector>
 
+#include "absl/status/statusor.h"
 #include "nanochat/kernels.h"
 #include "nanochat/model.h"
 #include "src/model_impl.h"
@@ -211,7 +212,13 @@ void CheckValidTokenNormalization() {
   const int vocab = config.vocab_size;
   const int padded = config.padded_vocab_size;
 
-  std::unique_ptr<Model> model = Model::Create(config);
+  absl::StatusOr<std::unique_ptr<Model>> model_created = Model::Create(config);
+  if (!model_created.ok()) {
+    Fail("cannot create the model: " +
+         std::string(model_created.status().message()));
+  }
+  std::unique_ptr<Model> model =
+      model_created.ok() ? std::move(*model_created) : nullptr;
   model->InitWeights(kSeed);
   auto* impl = static_cast<TrainModel*>(model.get());
 
@@ -279,9 +286,23 @@ void CheckWeightedMatchesBackward() {
     targets[i] = (i % 4 == 3) ? -1 : (i * 13 + 2) % vocab;
   }
 
-  std::unique_ptr<Model> uniform = Model::Create(config);
+  absl::StatusOr<std::unique_ptr<Model>> uniform_created =
+      Model::Create(config);
+  if (!uniform_created.ok()) {
+    Fail("cannot create the model: " +
+         std::string(uniform_created.status().message()));
+  }
+  std::unique_ptr<Model> uniform =
+      uniform_created.ok() ? std::move(*uniform_created) : nullptr;
   uniform->InitWeights(kSeed);
-  std::unique_ptr<Model> weighted = Model::Create(config);
+  absl::StatusOr<std::unique_ptr<Model>> weighted_created =
+      Model::Create(config);
+  if (!weighted_created.ok()) {
+    Fail("cannot create the model: " +
+         std::string(weighted_created.status().message()));
+  }
+  std::unique_ptr<Model> weighted =
+      weighted_created.ok() ? std::move(*weighted_created) : nullptr;
   weighted->InitWeights(kSeed);
 
   uniform->ForwardLoss(tokens.data(), targets.data(), batch, seq);
@@ -328,14 +349,26 @@ void CheckAccumulateMatchesConcatenated() {
   concat_targets.insert(concat_targets.end(), targets1.begin(), targets1.end());
 
   // One backward over the concatenated batch, divided by 2 * seq valid tokens.
-  std::unique_ptr<Model> single = Model::Create(config);
+  absl::StatusOr<std::unique_ptr<Model>> single_created = Model::Create(config);
+  if (!single_created.ok()) {
+    Fail("cannot create the model: " +
+         std::string(single_created.status().message()));
+  }
+  std::unique_ptr<Model> single =
+      single_created.ok() ? std::move(*single_created) : nullptr;
   single->InitWeights(kSeed);
   single->ForwardLoss(concat_tokens.data(), concat_targets.data(), 2, seq);
   single->Backward();
 
   // Two passes, each divided by `seq` valid tokens and scaled by 1/2, so the
   // accumulated gradient is `(g0 + g1) / (2 * seq)`.
-  std::unique_ptr<Model> accum = Model::Create(config);
+  absl::StatusOr<std::unique_ptr<Model>> accum_created = Model::Create(config);
+  if (!accum_created.ok()) {
+    Fail("cannot create the model: " +
+         std::string(accum_created.status().message()));
+  }
+  std::unique_ptr<Model> accum =
+      accum_created.ok() ? std::move(*accum_created) : nullptr;
   accum->InitWeights(kSeed);
   accum->ZeroGrad();
   accum->ForwardLoss(tokens0.data(), targets0.data(), micro, seq);

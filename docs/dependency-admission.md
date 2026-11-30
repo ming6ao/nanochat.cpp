@@ -207,24 +207,25 @@ and a rejected spec leaves no partial object behind.
 
 Step 5 moved the container reader's internals and took the public signature
 with it. `Checkpoint::Load` returns `absl::Status`, and the three sections are
-read into locals, so a failed read leaves the checkpoint unchanged. Two
-parameters stay at the edge: `ShardedDocumentSource::Next` overrides
-`DocumentSource::Next`, and the sharding factory answers
-`DocumentSourceFactory`. A source that still holds such a parameter stays off
-the migrated list, which is why `src/data.cc` is not on it.
+read into locals, so a failed read leaves the checkpoint unchanged.
 
 Step 7 keeps the same shape as step 5. A validator returns a `Status` and writes
-through a pointer, which costs one line per field. A source whose header keeps
-`bool` leaves its parameters in place and stays off the migrated list, exactly
-as `src/parquet/reader.cc`, `src/model.cc`, and `src/mesh.cc` do today.
+through a pointer, which costs one line per field. The private units of `src/`
+now return a status: the checkpointer, the evaluator, the model factory, the RL
+worker, the recipe rule, and the two command helpers.
 
-The private units of `src/` now return a status: the checkpointer, the
-evaluator, the model factory, the RL worker, the recipe rule, and the two
-command helpers. A
-factory that produces a model answers `StatusOr<std::unique_ptr<Model>>`, and a
-pass that produces a reading answers `StatusOr<PackedBpb>` instead of an
-out-parameter. What remains under step 7 is the model selector and the document
-source, and both wait on a public header.
+The two public headers that no device source reaches followed. `Model::Create`
+answers `StatusOr<std::unique_ptr<Model>>`, so a caller reads `ok()` before it
+reads the model. `DocumentSource::Next` answers `StatusOr<bool>`, where a
+`false` value with an ok status is the end of the input, and
+`DocumentSourceFactory` answers `StatusOr<std::unique_ptr<DocumentSource>>`, so
+a source that cannot open reports why instead of returning null.
+
+Three groups remain. `Config::Validate` and `MeshSpec::Validate` sit in a header
+a device source reaches, so each needs a host-side home before it can name a
+status. The schedule judge of the collective waits on the same reachability
+question for `backends/`. The test scaffolding keeps its own parameters, and no
+gate covers it.
 
 These decisions fix the shape of the host layer. A leaf returns `Status`. A
 factory that can fail returns `StatusOr<T>`. A validator returns `Status` and

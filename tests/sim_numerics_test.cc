@@ -29,6 +29,7 @@
 #include <string>
 #include <vector>
 
+#include "absl/status/statusor.h"
 #include "nanochat/device_profile.h"
 #include "nanochat/kernels.h"
 #include "nanochat/model.h"
@@ -117,7 +118,13 @@ Snapshot RunOnePass() {
   const int rows = kBatch * kSeq;
   const int vocab = config.vocab_size;
 
-  std::unique_ptr<Model> model = Model::Create(config);
+  absl::StatusOr<std::unique_ptr<Model>> model_created = Model::Create(config);
+  if (!model_created.ok()) {
+    Fail("cannot create the model: " +
+         std::string(model_created.status().message()));
+  }
+  std::unique_ptr<Model> model =
+      model_created.ok() ? std::move(*model_created) : nullptr;
   model->InitWeights(kSeed);
   auto* impl = static_cast<TrainModel*>(model.get());
 

@@ -154,8 +154,8 @@ defaults and the softcap the kernel defaults to.
 selects the built-in default, which is the spec that reproduces `Config`'s own
 defaults. The name resolves through `LookupModelSpec`, the spec is validated,
 and its derived `Config` must agree with the `Config` the caller passed; a
-mismatch returns null with the reason. The selector reads the host filesystem
-and nothing else.
+mismatch is a rejection that names the reason. The selector reads the host
+filesystem and nothing else.
 
 ### Block kinds and their saved slots
 
@@ -324,12 +324,11 @@ struct Config {
 
 class Model {
  public:
-  static std::unique_ptr<Model> Create(const Config& config,
-                                       std::string* error = nullptr);
+  [[nodiscard]] static absl::StatusOr<std::unique_ptr<Model>> Create(
+      const Config& config);
   // The spec selector: a null name selects the built-in default.
-  static std::unique_ptr<Model> Create(const Config& config,
-                                       const char* spec_name,
-                                       std::string* error = nullptr);
+  [[nodiscard]] static absl::StatusOr<std::unique_ptr<Model>> Create(
+      const Config& config, const char* spec_name);
   void InitWeights(uint64_t seed);
 
   float ForwardLoss(const int* tokens, const int* targets, int batch, int seq);
@@ -355,9 +354,8 @@ float EvalBpb(Model* model, DataLoader* loader, int steps);
 `Config` and `Model` are frozen headers; treat them as stable by default and
 prefer additive changes, under the evolution rules of
 model-bringup.md. The spec selector is
-such an addition: it is a sibling overload, so `Create(config)` and
-`Create(config, &error)` keep resolving to the original declaration and every
-existing call site compiles unchanged.
+such an addition: it is a sibling overload, so `Create(config)` keeps reading
+no spec at all and `Create(config, name)` reads one.
 
 The two overloads stay, and they do not merge. A defaulted name makes
 `Create(config)` ambiguous, so a request struct would move the ambiguity rather

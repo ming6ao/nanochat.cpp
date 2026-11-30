@@ -17,6 +17,7 @@
 #include <string_view>
 #include <vector>
 
+#include "absl/status/statusor.h"
 #include "nanochat/model.h"
 #include "nanochat/tokenizer.h"
 #include "src/cli.h"
@@ -175,7 +176,13 @@ int RunGenerate(int argc, char** argv) {
     return 2;
   }
 
-  std::unique_ptr<Model> model = Model::Create(model_config);
+  absl::StatusOr<std::unique_ptr<Model>> created = Model::Create(model_config);
+  if (!created.ok()) {
+    std::fprintf(stderr, "generate_main: %s\n",
+                 std::string(created.status().message()).c_str());
+    return 1;
+  }
+  std::unique_ptr<Model> model = std::move(*created);
   if (!model_path.empty()) {
     if (!Checkpointer::LoadModel(model.get(), model_path)) {
       std::fprintf(stderr, "generate_main: cannot load checkpoint %s\n",

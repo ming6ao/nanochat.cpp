@@ -161,6 +161,8 @@ cc_test(
         "$(rootpath data/loader_tokenizer.nctoken)",
     ],
     deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
         "//include/nanochat:nanochat",
         "//src:model",
         "//src/tokenizer:tokenizer",
@@ -207,6 +209,8 @@ cc_test(
     data = ["data/debug_state.bin"],
     args = ["$(rootpath data/debug_state.bin)"],
     deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
         ":oracle_fixture",
         "//backends/cuda/kernels/testing:sequence_test_utils",
         "//include/nanochat:nanochat",
@@ -227,6 +231,8 @@ cc_test(
     data = ["data/debug_state.bin"],
     args = ["$(rootpath data/debug_state.bin)"],
     deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
         ":oracle_fixture",
         "//backends/cuda/kernels/testing:sequence_test_utils",
         "//include/nanochat:nanochat",
@@ -249,6 +255,8 @@ cc_test(
     data = ["data/train_parity.bin"],
     args = ["$(rootpath data/train_parity.bin)"],
     deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
         ":oracle_fixture",
         "//include/nanochat:nanochat",
         "//src:model",
@@ -266,6 +274,8 @@ cc_test(
     data = ["data/train_parity.bin"],
     args = ["$(rootpath data/train_parity.bin)"],
     deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
         ":oracle_fixture",
         "//include/nanochat:nanochat",
         "//src:model",
@@ -334,6 +344,7 @@ cc_test(
         "$(rootpath data/sft_base_fixture.ckpt)",
     ],
     deps = [
+        "@abseil-cpp//absl/status:statusor",
         ":oracle_fixture",
         "@abseil-cpp//absl/status",
         "//include/nanochat:nanochat",
@@ -363,6 +374,8 @@ cc_test(
         "$(rootpath data/sft_base_fixture.ckpt)",
     ],
     deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
         ":oracle_fixture",
         "//include/nanochat:nanochat",
         "//src:model",
@@ -382,6 +395,8 @@ cc_binary(
     copts = nanochat_copts(),
     defines = precision_defines(),
     deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
         ":oracle_fixture",
         "//include/nanochat:nanochat",
         "//src:model",
@@ -466,6 +481,8 @@ cc_binary(
     copts = nanochat_copts(),
     defines = precision_defines(),
     deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
         ":oracle_fixture",
         "//include/nanochat:nanochat",
         "//src:model",
@@ -487,6 +504,8 @@ cc_test(
     data = ["data/generate_parity.bin"],
     args = ["$(rootpath data/generate_parity.bin)"],
     deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
         ":oracle_fixture",
         "//include/nanochat:nanochat",
         "//src:model",
@@ -504,6 +523,8 @@ cc_test(
     data = ["data/generate_parity.bin"],
     args = ["$(rootpath data/generate_parity.bin)"],
     deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
         ":oracle_fixture",
         "//include/nanochat:nanochat",
         "//src:model",
@@ -534,6 +555,8 @@ cc_test(
         "$(rootpath //src:nanochat_cli)",
     ],
     deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
         ":oracle_fixture",
         "//include/nanochat:nanochat",
         "//src:model",
@@ -558,6 +581,8 @@ cc_test(
         "$(rootpath //src:nanochat_cli)",
     ],
     deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
         ":oracle_fixture",
         "//include/nanochat:nanochat",
         "//src:model",
@@ -606,6 +631,8 @@ cc_test(
     copts = nanochat_copts(),
     defines = precision_defines(),
     deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
         "//include/nanochat:nanochat",
         "//src:model",
     ],
@@ -859,6 +886,8 @@ cc_test(
     copts = nanochat_copts(),
     defines = precision_defines(),
     deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
         "//include/nanochat:nanochat",
         "//src:device_profile",
         "//src:model",
@@ -1039,6 +1068,8 @@ cc_library(
     copts = _BACKEND_COPTS + nanochat_copts(),
     defines = precision_defines(),
     deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
         ":oracle_fixture",
         "//include/nanochat:nanochat",
         "//src:model",

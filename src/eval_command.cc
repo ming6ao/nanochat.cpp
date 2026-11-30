@@ -21,6 +21,7 @@
 #include <string_view>
 #include <vector>
 
+#include "absl/status/statusor.h"
 #include "nanochat/dataloader.h"
 #include "nanochat/model.h"
 #include "nanochat/tokenizer.h"
@@ -39,10 +40,9 @@ constexpr char kProgram[] = "eval_main";
 // Builds the document-mode loader factory.
 DocumentSourceFactory MakeParquetFactory(const std::vector<std::string>& files,
                                          const std::string& column) {
-  return
-      [files, column](std::string* error) -> std::unique_ptr<DocumentSource> {
-        return OpenParquetSource(files, column, 256, error);
-      };
+  return [files, column]() -> absl::StatusOr<std::unique_ptr<DocumentSource>> {
+    return OpenParquetSource(files, column, 256);
+  };
 }
 
 // Evaluates one split through `loader` and prints its bpb. Returns the result
@@ -119,7 +119,13 @@ int RunEval(int argc, char** argv) {
     return 2;
   }
 
-  std::unique_ptr<Model> model = Model::Create(model_config);
+  absl::StatusOr<std::unique_ptr<Model>> created = Model::Create(model_config);
+  if (!created.ok()) {
+    std::fprintf(stderr, "eval_main: %s\n",
+                 std::string(created.status().message()).c_str());
+    return 1;
+  }
+  std::unique_ptr<Model> model = std::move(*created);
   if (!model_path.empty()) {
     if (!Checkpointer::LoadModel(model.get(), model_path)) {
       std::fprintf(stderr, "eval_main: cannot load checkpoint %s\n",

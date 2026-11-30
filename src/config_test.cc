@@ -84,11 +84,14 @@ void CheckInvalidDimensions() {
 void CheckFactoryRejectsInvalidConfig() {
   nanochat::Config config = TinyConfig();
   config.num_heads = 0;
-  std::string error;
-  if (nanochat::Model::Create(config, &error) != nullptr) {
+  absl::StatusOr<std::unique_ptr<nanochat::Model>> created =
+      nanochat::Model::Create(config);
+  if (created.ok()) {
     Fail("model factory accepted invalid config");
   }
-  if (error.empty()) Fail("model factory returned no config error");
+  if (created.status().message().empty()) {
+    Fail("model factory returned no config error");
+  }
 }
 
 void CheckInvalidMetadata() {

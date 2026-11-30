@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/status/statusor.h"
 #include "nanochat/dataloader.h"
 #include "nanochat/kernels.h"
 #include "nanochat/model.h"
@@ -130,8 +131,7 @@ std::vector<int> SyntheticPrompt(Rand* rand, int length, int vocab) {
 // A finite, fixed document stream for the evaluation phase.
 class FixedDocumentSource final : public DocumentSource {
  public:
-  bool Next(std::vector<std::string>* documents, std::string* error) override {
-    (void)error;
+  absl::StatusOr<bool> Next(std::vector<std::string>* documents) override {
     documents->clear();
     for (int i = 0; i < kDocumentsPerFetch && index_ < kDocumentCount; ++i) {
       documents->push_back(Document(index_));
@@ -155,8 +155,7 @@ class FixedDocumentSource final : public DocumentSource {
 };
 
 DocumentSourceFactory FixedFactory() {
-  return [](std::string* error) -> std::unique_ptr<DocumentSource> {
-    (void)error;
+  return []() -> absl::StatusOr<std::unique_ptr<DocumentSource>> {
     return std::make_unique<FixedDocumentSource>();
   };
 }
@@ -406,7 +405,12 @@ std::vector<Record> RunTrace(const Config& config, const TraceShape& shape,
   const int vocab = config.vocab_size;
   const int padded_vocab = config.padded_vocab_size;
 
-  std::unique_ptr<Model> model = Model::Create(config);
+  absl::StatusOr<std::unique_ptr<Model>> created = Model::Create(config);
+  if (!created.ok()) {
+    throw std::runtime_error("cannot create the model: " +
+                             std::string(created.status().message()));
+  }
+  std::unique_ptr<Model> model = std::move(*created);
   model->InitWeights(shape.seed);
   std::unique_ptr<Optimizer> optimizer =
       CreateOptimizer(model.get(), opt, scheduler);

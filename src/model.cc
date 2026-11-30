@@ -408,26 +408,13 @@ int TrainModel::BlockWindowLeft(int layer) const {
 // Both public entry points delegate to the factory in `model_factory.cc`, which
 // owns the shared validation, the spec lookup, the plan, and the plan log line
 // (docs/model.md#public-api). This file keeps the graph.
-std::unique_ptr<Model> Model::Create(const Config& config, std::string* error) {
-  absl::StatusOr<std::unique_ptr<Model>> created =
-      CreateTrainModel(config, SpecSource::kConfigOnly, nullptr);
-  if (!created.ok()) {
-    if (error != nullptr) *error = std::string(created.status().message());
-    return nullptr;
-  }
-  return std::move(*created);
+absl::StatusOr<std::unique_ptr<Model>> Model::Create(const Config& config) {
+  return CreateTrainModel(config, SpecSource::kConfigOnly, nullptr);
 }
 
-std::unique_ptr<Model> Model::Create(const Config& config,
-                                     const char* spec_name,
-                                     std::string* error) {
-  absl::StatusOr<std::unique_ptr<Model>> created =
-      CreateTrainModel(config, SpecSource::kByName, spec_name);
-  if (!created.ok()) {
-    if (error != nullptr) *error = std::string(created.status().message());
-    return nullptr;
-  }
-  return std::move(*created);
+absl::StatusOr<std::unique_ptr<Model>> Model::Create(const Config& config,
+                                                     const char* spec_name) {
+  return CreateTrainModel(config, SpecSource::kByName, spec_name);
 }
 
 // ---------------------------------------------------------------------------

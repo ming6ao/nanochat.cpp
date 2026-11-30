@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "absl/status/status.h"
+#include "absl/status/statusor.h"
 #include "nanochat/data.h"
 #include "nanochat/dataloader.h"
 #include "nanochat/tensor.h"
@@ -391,8 +392,7 @@ class VectorSource : public nanochat::DocumentSource {
   explicit VectorSource(std::vector<std::string> documents)
       : documents_(std::move(documents)) {}
 
-  bool Next(std::vector<std::string>* documents, std::string* error) override {
-    (void)error;
+  absl::StatusOr<bool> Next(std::vector<std::string>* documents) override {
     if (index_ >= documents_.size()) return false;
     documents->clear();
     documents->push_back(documents_[index_++]);
@@ -423,10 +423,8 @@ void TestDocumentLoader() {
 
   auto documents = std::make_shared<std::vector<std::string>>(
       std::vector<std::string>{"a", "b", "cc", "dd", "ee", "ff"});
-  nanochat::DocumentSourceFactory factory =
-      [documents](
-          std::string* error) -> std::unique_ptr<nanochat::DocumentSource> {
-    (void)error;
+  nanochat::DocumentSourceFactory factory = [documents]()
+      -> absl::StatusOr<std::unique_ptr<nanochat::DocumentSource>> {
     return std::make_unique<VectorSource>(*documents);
   };
 
@@ -552,8 +550,8 @@ void TestShardedResume() {
   for (int i = 0; i < 40; ++i) {
     documents->push_back("doc" + std::to_string(i) + "x");
   }
-  nanochat::DocumentSourceFactory base =
-      [documents](std::string*) -> std::unique_ptr<nanochat::DocumentSource> {
+  nanochat::DocumentSourceFactory base = [documents]()
+      -> absl::StatusOr<std::unique_ptr<nanochat::DocumentSource>> {
     return std::make_unique<VectorSource>(*documents);
   };
 
@@ -621,9 +619,8 @@ void TestLoaderReportsTheSourceError() {
     return;
   }
   nanochat::DocumentSourceFactory factory =
-      [](std::string* error) -> std::unique_ptr<nanochat::DocumentSource> {
-    if (error != nullptr) *error = "the shard holds no text column";
-    return nullptr;
+      []() -> absl::StatusOr<std::unique_ptr<nanochat::DocumentSource>> {
+    return absl::InvalidArgumentError("the shard holds no text column");
   };
   DataLoader loader(factory, tokenizer.get(), /*batch=*/2, /*seq=*/4,
                     /*seed=*/7, /*tokenizer_threads=*/1,

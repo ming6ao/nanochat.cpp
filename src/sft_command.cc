@@ -414,8 +414,14 @@ int RunSft(int argc, char** argv) {
   recipe.device_batch_size = config.batch;
   recipe.total_batch_size = config.batch * shard_seq * grad_accum * world_size;
 
-  std::unique_ptr<nanochat::Model> model =
+  absl::StatusOr<std::unique_ptr<nanochat::Model>> created =
       nanochat::Model::Create(model_config);
+  if (!created.ok()) {
+    std::fprintf(stderr, "sft_main: %s\n",
+                 std::string(created.status().message()).c_str());
+    return 2;
+  }
+  std::unique_ptr<nanochat::Model> model = std::move(*created);
   nanochat::SchedulerConfig scheduler_config = config.scheduler;
   if (scheduler_config.num_iterations <= 0) {
     scheduler_config.num_iterations =

@@ -8,6 +8,8 @@
 #include <string>
 #include <vector>
 
+#include "absl/status/statusor.h"
+
 // Batched token loader over raw documents. The loader reads documents from a
 // `DocumentSource` and tokenizes them with the reference BOS-aligned best-fit
 // packing. Each row starts with BOS; the largest document that fits wins; when
@@ -23,10 +25,11 @@ class DocumentSource {
  public:
   virtual ~DocumentSource() = default;
 
-  // Fetches up to the batch size set at construction. Returns false at the end
-  // of the input or on an error. `error` stays empty at the end of the input.
-  virtual bool Next(std::vector<std::string>* documents,
-                    std::string* error) = 0;
+  // Fetches up to the batch size set at construction. A `false` value with an
+  // ok status is the end of the input, and a rejection names the reason, so a
+  // caller reads the status first and the value second.
+  [[nodiscard]] virtual absl::StatusOr<bool> Next(
+      std::vector<std::string>* documents) = 0;
 
   // The number of documents this source has read from the underlying stream,
   // counting the documents it filtered out. The value is a resumable cursor: a
@@ -36,10 +39,10 @@ class DocumentSource {
 };
 
 // Creates a fresh document source. The loader calls this at construction and
-// on every `Reset`, so a training run can cycle epochs. The factory sets
-// `*error` and returns null when the source cannot be opened.
+// on every `Reset`, so a training run can cycle epochs. A rejection names the
+// reason the source cannot be opened.
 using DocumentSourceFactory =
-    std::function<std::unique_ptr<DocumentSource>(std::string* error)>;
+    std::function<absl::StatusOr<std::unique_ptr<DocumentSource>>()>;
 
 // Wraps `factory` so that rank `rank` of `world_size` sees document `i` only
 // when `i % world_size == rank`, and drops the rest. The stride is

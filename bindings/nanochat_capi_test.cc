@@ -710,9 +710,11 @@ void CheckHarnessCheckpoint() {
   cpp_config.rope_base = c_config.rope_base;
   cpp_config.window_pattern = c_config.window_pattern;
   cpp_config.value_embedding = false;
-  std::unique_ptr<nanochat::Model> writer = nanochat::Model::Create(cpp_config);
-  Check("harness: writer creates", writer != nullptr);
-  if (writer == nullptr) return;
+  absl::StatusOr<std::unique_ptr<nanochat::Model>> writer_created =
+      nanochat::Model::Create(cpp_config);
+  Check("harness: writer creates", writer_created.ok());
+  if (!writer_created.ok()) return;
+  std::unique_ptr<nanochat::Model> writer = std::move(*writer_created);
   writer->InitWeights(101);
 
   const std::string path = TempPath("bindings_harness.nchkpt01");

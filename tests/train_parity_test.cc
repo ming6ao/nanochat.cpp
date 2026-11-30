@@ -35,6 +35,7 @@
 #include <string>
 #include <vector>
 
+#include "absl/status/statusor.h"
 #include "nanochat/kernels.h"
 #include "nanochat/model.h"
 #include "nanochat/optim.h"
@@ -265,7 +266,13 @@ void Run(const std::string& path) {
   const SchedulerConfig sched = SchedulerFromFixture(fixture);
   const Scheduler scheduler(sched);
 
-  std::unique_ptr<Model> model = Model::Create(config);
+  absl::StatusOr<std::unique_ptr<Model>> model_created = Model::Create(config);
+  if (!model_created.ok()) {
+    Fail("cannot create the model: " +
+         std::string(model_created.status().message()));
+  }
+  std::unique_ptr<Model> model =
+      model_created.ok() ? std::move(*model_created) : nullptr;
   LoadParameters(fixture, model.get());
   std::unique_ptr<Optimizer> optimizer =
       nanochat::CreateOptimizer(model.get(), opt, scheduler);

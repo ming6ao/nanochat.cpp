@@ -47,7 +47,9 @@ program, and it uses only public headers: `nanochat/config.h`,
 ```cpp
 RequireSandboxOrDie("example");
 Config config = TinyConfig();
-std::unique_ptr<Model> model = Model::Create(config, &error);
+absl::StatusOr<std::unique_ptr<Model>> created = Model::Create(config);
+if (!created.ok()) return 1;                 // created.status() names the reason
+std::unique_ptr<Model> model = std::move(*created);
 model->InitWeights(kSeed);
 GenerateParams params;                       // rows, tokens, temperature, top_k, seed
 GenerateBatch(model.get(), prompt, len, params, &rows);

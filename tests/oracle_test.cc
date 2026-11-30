@@ -43,6 +43,7 @@
 #include <string>
 #include <vector>
 
+#include "absl/status/statusor.h"
 #include "backends/cuda/kernels/testing/gpu_test_utils.h"
 #include "backends/cuda/kernels/testing/sequence_ref.h"
 #include "nanochat/kernels.h"
@@ -581,7 +582,13 @@ void RunModelParity(const Fixture& fixture) {
   const std::int64_t rows = static_cast<std::int64_t>(batch) * seq;
 
   const Config config = ConfigFromFixture(fixture);
-  std::unique_ptr<Model> model = Model::Create(config);
+  absl::StatusOr<std::unique_ptr<Model>> model_created = Model::Create(config);
+  if (!model_created.ok()) {
+    Fail("cannot create the model: " +
+         std::string(model_created.status().message()));
+  }
+  std::unique_ptr<Model> model =
+      model_created.ok() ? std::move(*model_created) : nullptr;
   auto* impl = static_cast<TrainModel*>(model.get());
   LoadParameters(fixture, model.get());
 
@@ -691,7 +698,14 @@ void RunModelParity(const Fixture& fixture) {
   const Scheduler scheduler(sched);
 
   auto make_model = [&]() -> std::unique_ptr<Model> {
-    std::unique_ptr<Model> fresh = Model::Create(config);
+    absl::StatusOr<std::unique_ptr<Model>> fresh_created =
+        Model::Create(config);
+    if (!fresh_created.ok()) {
+      Fail("cannot create the model: " +
+           std::string(fresh_created.status().message()));
+    }
+    std::unique_ptr<Model> fresh =
+        fresh_created.ok() ? std::move(*fresh_created) : nullptr;
     LoadParameters(fixture, fresh.get());
     return fresh;
   };
@@ -882,7 +896,13 @@ void CheckSsslFusedPath() {
     tokens[i] = static_cast<int>((i * 7 + 3) % 64);
     targets[i] = static_cast<int>((i * 11 + 5) % 64);
   }
-  std::unique_ptr<Model> model = Model::Create(config);
+  absl::StatusOr<std::unique_ptr<Model>> model_created = Model::Create(config);
+  if (!model_created.ok()) {
+    Fail("cannot create the model: " +
+         std::string(model_created.status().message()));
+  }
+  std::unique_ptr<Model> model =
+      model_created.ok() ? std::move(*model_created) : nullptr;
   model->InitWeights(20241003);
   const float loss =
       model->ForwardLoss(tokens.data(), targets.data(), batch, seq);

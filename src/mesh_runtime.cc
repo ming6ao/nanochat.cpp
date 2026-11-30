@@ -4,6 +4,8 @@
 // `SelectDevice` before it builds the replica.
 
 #include "src/mesh_runtime.h"
+#include "absl/status/status.h"
+#include "absl/status/statusor.h"
 
 #include <algorithm>
 #include <chrono>
@@ -112,7 +114,12 @@ void MeshRuntime::ReplicaLoop(Replica& replica) {
   // Bind the thread to its device before any backend call, so the model, the
   // workspace, and the kernels all land on the right GPU.
   SelectDevice(replica.device);
-  replica.model = Model::Create(config_.model);
+  absl::StatusOr<std::unique_ptr<Model>> created = Model::Create(config_.model);
+  if (!created.ok()) {
+    throw std::runtime_error("cannot build the model: " +
+                             std::string(created.status().message()));
+  }
+  replica.model = std::move(*created);
   replica.model->InitWeights(config_.seed);
   Scheduler scheduler(config_.scheduler);
   replica.optimizer =

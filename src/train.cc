@@ -15,6 +15,7 @@
 // an `absl::Status`.
 
 #include "src/train.h"
+#include "absl/status/statusor.h"
 #include "src/train_step.h"
 
 #include <algorithm>
@@ -490,9 +491,9 @@ namespace {
 // again, so `DataLoader::Reset` can cycle epochs.
 DocumentSourceFactory MakeParquetFactory(std::vector<std::string> files,
                                          std::string column) {
-  return [files = std::move(files), column = std::move(column)](
-             std::string* error) -> std::unique_ptr<DocumentSource> {
-    return OpenParquetSource(files, column, 256, error);
+  return [files = std::move(files), column = std::move(column)]()
+             -> absl::StatusOr<std::unique_ptr<DocumentSource>> {
+    return OpenParquetSource(files, column, 256);
   };
 }
 
@@ -510,7 +511,8 @@ TrainLoop::TrainLoop(TrainConfig config) : config_(std::move(config)) {
     config_.seq = std::max(1, seq);
   }
 
-  model_ = Model::Create(config_.model);
+  absl::StatusOr<std::unique_ptr<Model>> created = Model::Create(config_.model);
+  if (created.ok()) model_ = std::move(*created);
 
   // Build the optimizer before the optional resume, so `LoadModel` can restore
   // the AdamW moments and Muon buffers beside the parameters. The optimizer

@@ -16,6 +16,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/status/statusor.h"
 #include "nanochat/dataloader.h"
 #include "nanochat/tokenizer.h"
 
@@ -142,8 +143,7 @@ class VectorSource : public nanochat::DocumentSource {
   VectorSource(std::vector<std::string> documents, int source_batch)
       : documents_(std::move(documents)), source_batch_(source_batch) {}
 
-  bool Next(std::vector<std::string>* documents, std::string* error) override {
-    (void)error;
+  absl::StatusOr<bool> Next(std::vector<std::string>* documents) override {
     if (index_ >= documents_.size()) return false;
     documents->clear();
     const std::size_t end = index_ + static_cast<std::size_t>(source_batch_);
@@ -164,10 +164,8 @@ void CheckRows(const Fixture& fixture,
                nanochat::Tokenizer* tokenizer) {
   auto shared = std::make_shared<std::vector<std::string>>(documents);
   const int source_batch = fixture.source_batch;
-  nanochat::DocumentSourceFactory factory =
-      [shared, source_batch](
-          std::string* error) -> std::unique_ptr<nanochat::DocumentSource> {
-    (void)error;
+  nanochat::DocumentSourceFactory factory = [shared, source_batch]()
+      -> absl::StatusOr<std::unique_ptr<nanochat::DocumentSource>> {
     return std::make_unique<VectorSource>(*shared, source_batch);
   };
 

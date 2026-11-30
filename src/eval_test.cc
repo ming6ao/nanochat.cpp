@@ -122,7 +122,13 @@ void CheckClosed(double got, double want, const std::string& what) {
 // request at a valid position and at a row's masked final position.
 void CheckShapeMaskingAndFocus() {
   const Config config = TinyConfig();
-  std::unique_ptr<Model> model = Model::Create(config);
+  absl::StatusOr<std::unique_ptr<Model>> model_created = Model::Create(config);
+  if (!model_created.ok()) {
+    Fail("cannot create the model: " +
+         std::string(model_created.status().message()));
+  }
+  std::unique_ptr<Model> model =
+      model_created.ok() ? std::move(*model_created) : nullptr;
   model->InitWeights(1234);
 
   const int batch = 2;
@@ -220,7 +226,13 @@ void CheckShapeMaskingAndFocus() {
 // `focus_logits` empty.
 void CheckFullLengthNoFocus() {
   const Config config = TinyConfig();
-  std::unique_ptr<Model> model = Model::Create(config);
+  absl::StatusOr<std::unique_ptr<Model>> model_created = Model::Create(config);
+  if (!model_created.ok()) {
+    Fail("cannot create the model: " +
+         std::string(model_created.status().message()));
+  }
+  std::unique_ptr<Model> model =
+      model_created.ok() ? std::move(*model_created) : nullptr;
   model->InitWeights(7);
 
   const int batch = 2;
@@ -268,7 +280,13 @@ void CheckFullLengthNoFocus() {
 // A degenerate but legal input: every row length 0, every position masked.
 void CheckEmptyRows() {
   const Config config = TinyConfig();
-  std::unique_ptr<Model> model = Model::Create(config);
+  absl::StatusOr<std::unique_ptr<Model>> model_created = Model::Create(config);
+  if (!model_created.ok()) {
+    Fail("cannot create the model: " +
+         std::string(model_created.status().message()));
+  }
+  std::unique_ptr<Model> model =
+      model_created.ok() ? std::move(*model_created) : nullptr;
   model->InitWeights(3);
 
   const int batch = 1;
@@ -390,7 +408,13 @@ ExpectedBpb ExpectedOverRows(Model* model, const std::vector<PackedRow>& rows,
 // hand.
 void CheckPackedRows() {
   const Config config = TinyConfig();
-  std::unique_ptr<Model> model = Model::Create(config);
+  absl::StatusOr<std::unique_ptr<Model>> model_created = Model::Create(config);
+  if (!model_created.ok()) {
+    Fail("cannot create the model: " +
+         std::string(model_created.status().message()));
+  }
+  std::unique_ptr<Model> model =
+      model_created.ok() ? std::move(*model_created) : nullptr;
   model->InitWeights(4242);
 
   const int seq = 6;
@@ -455,7 +479,13 @@ void CheckPackedRows() {
 // validation-length rule).
 void CheckPackedRowsTooShort() {
   const Config config = TinyConfig();
-  std::unique_ptr<Model> model = Model::Create(config);
+  absl::StatusOr<std::unique_ptr<Model>> model_created = Model::Create(config);
+  if (!model_created.ok()) {
+    Fail("cannot create the model: " +
+         std::string(model_created.status().message()));
+  }
+  std::unique_ptr<Model> model =
+      model_created.ok() ? std::move(*model_created) : nullptr;
   model->InitWeights(99);
 
   const int seq = 5;

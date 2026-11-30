@@ -350,11 +350,9 @@ absl::StatusOr<std::unique_ptr<ParquetReader>> ParquetReader::Open(
   return reader;
 }
 
-bool ParquetReader::Next(std::vector<std::string>* documents,
-                         std::string* error) {
+absl::StatusOr<bool> ParquetReader::Next(std::vector<std::string>* documents) {
   if (documents == nullptr) return false;
   documents->clear();
-  if (error != nullptr) error->clear();
   if (impl_ == nullptr) return false;
 
   while (documents->size() < impl_->batch_size) {
@@ -362,8 +360,7 @@ bool ParquetReader::Next(std::vector<std::string>* documents,
       const absl::StatusOr<bool> filled = impl_->Fill();
       if (!filled.ok()) {
         // A read failed: discard the partial batch and report the reason.
-        if (error != nullptr) *error = filled.status().message();
-        return false;
+        return filled.status();
       }
       // The input ended.
       if (!*filled) break;
@@ -374,20 +371,17 @@ bool ParquetReader::Next(std::vector<std::string>* documents,
   return !documents->empty();
 }
 
-std::unique_ptr<DocumentSource> OpenParquetSource(
+absl::StatusOr<std::unique_ptr<DocumentSource>> OpenParquetSource(
     const std::vector<std::string>& files, const std::string& text_column,
-    std::size_t batch_size, std::string* error) {
+    std::size_t batch_size) {
   ParquetReader::Options options;
   options.files = files;
   options.text_column = text_column;
   options.batch_size = batch_size;
   absl::StatusOr<std::unique_ptr<ParquetReader>> opened =
       ParquetReader::Open(options);
-  if (!opened.ok()) {
-    if (error != nullptr) *error = opened.status().message();
-    return nullptr;
-  }
-  return std::move(opened).value();
+  if (!opened.ok()) return opened.status();
+  return std::unique_ptr<DocumentSource>(std::move(opened).value());
 }
 
 }  // namespace nanochat

@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "absl/status/statusor.h"
 #include "src/parquet/reader.h"
 
 namespace {
@@ -52,10 +53,15 @@ bool ReadAll(const std::string& path, std::size_t batch_size,
   // The reader is a `DocumentSource`, so the loader can consume it directly.
   nanochat::DocumentSource* source = reader.get();
   std::vector<std::string> batch;
-  while (source->Next(&batch, error)) {
+  while (true) {
+    const absl::StatusOr<bool> filled = source->Next(&batch);
+    if (!filled.ok()) {
+      if (error != nullptr) *error = filled.status().message();
+      return false;
+    }
+    if (!*filled) return true;
     for (const std::string& document : batch) documents->push_back(document);
   }
-  return error->empty();
 }
 
 void CheckBatching(const std::string& path, std::size_t batch_size) {

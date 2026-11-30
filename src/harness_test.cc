@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "absl/status/status.h"
+#include "absl/status/statusor.h"
 #include "nanochat/data.h"
 #include "nanochat/dataloader.h"
 #include "nanochat/logger.h"
@@ -275,8 +276,7 @@ class VectorSource : public nanochat::DocumentSource {
   VectorSource(std::vector<std::string> documents, std::size_t source_batch)
       : documents_(std::move(documents)), source_batch_(source_batch) {}
 
-  bool Next(std::vector<std::string>* documents, std::string* error) override {
-    (void)error;
+  absl::StatusOr<bool> Next(std::vector<std::string>* documents) override {
     if (index_ >= documents_.size()) return false;
     documents->clear();
     const std::size_t end = index_ + source_batch_;
@@ -316,10 +316,8 @@ void TestTrainLoopMatchesHandRun() {
   auto documents = std::make_shared<std::vector<std::string>>(
       std::vector<std::string>{"alpha", "beta", "gamma", "delta", "epsilon",
                                "zeta", "eta", "theta", "iota", "kappa"});
-  nanochat::DocumentSourceFactory factory =
-      [documents](
-          std::string* error) -> std::unique_ptr<nanochat::DocumentSource> {
-    (void)error;
+  nanochat::DocumentSourceFactory factory = [documents]()
+      -> absl::StatusOr<std::unique_ptr<nanochat::DocumentSource>> {
     return std::make_unique<VectorSource>(*documents, 4);
   };
 
@@ -335,7 +333,13 @@ void TestTrainLoopMatchesHandRun() {
   }
 
   // Hand-run: one TrainStep with the same weights and the same first batch.
-  std::unique_ptr<Model> hand = Model::Create(config);
+  absl::StatusOr<std::unique_ptr<Model>> hand_created = Model::Create(config);
+  if (!hand_created.ok()) {
+    Fail("cannot create the model: " +
+         std::string(hand_created.status().message()));
+  }
+  std::unique_ptr<Model> hand =
+      hand_created.ok() ? std::move(*hand_created) : nullptr;
   hand->InitWeights(kSeed);
   SchedulerConfig scheduler_config;
   scheduler_config.num_iterations = 1;
@@ -369,7 +373,14 @@ void TestTrainLoopMatchesHandRun() {
       !saved.ok()) {
     Fail("Checkpointer::SaveModel failed: " + std::string(saved.message()));
   }
-  std::unique_ptr<Model> reloaded = Model::Create(config);
+  absl::StatusOr<std::unique_ptr<Model>> reloaded_created =
+      Model::Create(config);
+  if (!reloaded_created.ok()) {
+    Fail("cannot create the model: " +
+         std::string(reloaded_created.status().message()));
+  }
+  std::unique_ptr<Model> reloaded =
+      reloaded_created.ok() ? std::move(*reloaded_created) : nullptr;
   reloaded->InitWeights(kSeed + 99);
   if (!Checkpointer::LoadModel(reloaded.get(), checkpoint)) {
     Fail("Checkpointer::LoadModel failed");
@@ -417,7 +428,14 @@ void TestTrainLoopMatchesHandRun() {
     if (!saw_matrix_shape) Fail("the writer did not store a matrix shape");
     const std::string narrow_path = TempPath("harness_bf16.ckpt");
     if (!stored.Save(narrow_path)) Fail("bf16 Checkpoint::Save failed");
-    std::unique_ptr<Model> narrow = Model::Create(config);
+    absl::StatusOr<std::unique_ptr<Model>> narrow_created =
+        Model::Create(config);
+    if (!narrow_created.ok()) {
+      Fail("cannot create the model: " +
+           std::string(narrow_created.status().message()));
+    }
+    std::unique_ptr<Model> narrow =
+        narrow_created.ok() ? std::move(*narrow_created) : nullptr;
     narrow->InitWeights(kSeed + 7);
     if (!Checkpointer::LoadModel(narrow.get(), narrow_path)) {
       Fail("bf16 Checkpointer::LoadModel failed");
@@ -467,7 +485,14 @@ void TestGradientAccumulation() {
   }
 
   // Reference: one backward over the concatenated batch.
-  std::unique_ptr<Model> reference = Model::Create(config);
+  absl::StatusOr<std::unique_ptr<Model>> reference_created =
+      Model::Create(config);
+  if (!reference_created.ok()) {
+    Fail("cannot create the model: " +
+         std::string(reference_created.status().message()));
+  }
+  std::unique_ptr<Model> reference =
+      reference_created.ok() ? std::move(*reference_created) : nullptr;
   reference->InitWeights(kSeed);
   std::vector<int> tokens(tokens_a);
   tokens.insert(tokens.end(), tokens_b.begin(), tokens_b.end());
@@ -477,7 +502,14 @@ void TestGradientAccumulation() {
   reference->Backward();
 
   // Accumulated: two micro-batches, each scaled by 1/2, summed.
-  std::unique_ptr<Model> accumulated = Model::Create(config);
+  absl::StatusOr<std::unique_ptr<Model>> accumulated_created =
+      Model::Create(config);
+  if (!accumulated_created.ok()) {
+    Fail("cannot create the model: " +
+         std::string(accumulated_created.status().message()));
+  }
+  std::unique_ptr<Model> accumulated =
+      accumulated_created.ok() ? std::move(*accumulated_created) : nullptr;
   accumulated->InitWeights(kSeed);
   accumulated->ZeroGrad();
   accumulated->ForwardLoss(tokens_a.data(), targets_a.data(), micro_batch, seq);
@@ -641,7 +673,13 @@ void TestTrackThreeBaseline() {
 // path.
 void TestLegacyCheckpoint() {
   const Config config = TinyConfig();
-  std::unique_ptr<Model> writer = Model::Create(config);
+  absl::StatusOr<std::unique_ptr<Model>> writer_created = Model::Create(config);
+  if (!writer_created.ok()) {
+    Fail("cannot create the model: " +
+         std::string(writer_created.status().message()));
+  }
+  std::unique_ptr<Model> writer =
+      writer_created.ok() ? std::move(*writer_created) : nullptr;
   writer->InitWeights(kSeed);
   const std::vector<nanochat::ParamView> views = writer->params();
   if (views.empty()) {
@@ -671,7 +709,13 @@ void TestLegacyCheckpoint() {
               static_cast<std::streamsize>(values.size() * sizeof(float)));
   }
 
-  std::unique_ptr<Model> reader = Model::Create(config);
+  absl::StatusOr<std::unique_ptr<Model>> reader_created = Model::Create(config);
+  if (!reader_created.ok()) {
+    Fail("cannot create the model: " +
+         std::string(reader_created.status().message()));
+  }
+  std::unique_ptr<Model> reader =
+      reader_created.ok() ? std::move(*reader_created) : nullptr;
   reader->InitWeights(kSeed + 13);
   if (!Checkpointer::LoadModel(reader.get(), path)) {
     Fail("legacy checkpoint: LoadModel failed");
@@ -697,7 +741,13 @@ void TestLegacyCheckpoint() {
     std::ofstream out(bad, std::ios::binary);
     out.write("NOTACHKP", 8);
   }
-  std::unique_ptr<Model> other = Model::Create(config);
+  absl::StatusOr<std::unique_ptr<Model>> other_created = Model::Create(config);
+  if (!other_created.ok()) {
+    Fail("cannot create the model: " +
+         std::string(other_created.status().message()));
+  }
+  std::unique_ptr<Model> other =
+      other_created.ok() ? std::move(*other_created) : nullptr;
   if (Checkpointer::LoadModel(other.get(), bad)) {
     Fail("legacy checkpoint: a bad file loaded");
   }

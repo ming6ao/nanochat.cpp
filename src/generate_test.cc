@@ -27,6 +27,7 @@
 #include <string>
 #include <vector>
 
+#include "absl/status/statusor.h"
 #include "nanochat/model.h"
 #include "nanochat/sampler.h"
 #include "src/generate.h"
@@ -561,7 +562,13 @@ void Run() {
   const int prefill_len = 4;
   const int total = prefill_len + 1;
 
-  std::unique_ptr<Model> model = Model::Create(config);
+  absl::StatusOr<std::unique_ptr<Model>> model_created = Model::Create(config);
+  if (!model_created.ok()) {
+    Fail("cannot create the model: " +
+         std::string(model_created.status().message()));
+  }
+  std::unique_ptr<Model> model =
+      model_created.ok() ? std::move(*model_created) : nullptr;
   model->InitWeights(20241001);
   auto* impl = static_cast<TrainModel*>(model.get());
 

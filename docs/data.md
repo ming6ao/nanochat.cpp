@@ -350,8 +350,9 @@ character budget.
 class DocumentSource {
  public:
   virtual ~DocumentSource() = default;
-  virtual bool Next(std::vector<std::string>* documents,
-                    std::string* error) = 0;
+  // A `false` value with an ok status is the end of the input.
+  [[nodiscard]] virtual absl::StatusOr<bool> Next(
+      std::vector<std::string>* documents) = 0;
 };
 ```
 
@@ -492,9 +493,9 @@ class ParquetReader {
     std::string text_column = "text";
     std::size_t batch_size = 256;
   };
-  static std::unique_ptr<ParquetReader> Open(const Options& options,
-                                             std::string* error);
-  bool Next(std::vector<std::string>* documents, std::string* error);
+  [[nodiscard]] static absl::StatusOr<std::unique_ptr<ParquetReader>> Open(
+      const Options& options);
+  [[nodiscard]] absl::StatusOr<bool> Next(std::vector<std::string>* documents);
 };
 ```
 

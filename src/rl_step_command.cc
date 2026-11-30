@@ -294,11 +294,13 @@ int RunRlStep(int argc, char** argv) {
     return 1;
   }
 
-  std::unique_ptr<Model> model = Model::Create(config);
-  if (model == nullptr) {
-    std::fprintf(stderr, "rl_step: cannot create the model\n");
+  absl::StatusOr<std::unique_ptr<Model>> created = Model::Create(config);
+  if (!created.ok()) {
+    std::fprintf(stderr, "rl_step: %s\n",
+                 std::string(created.status().message()).c_str());
     return 1;
   }
+  std::unique_ptr<Model> model = std::move(*created);
   const absl::Status loaded = LoadParameters(records, model.get());
   if (!loaded.ok()) {
     std::fprintf(stderr, "rl_step: %s\n",

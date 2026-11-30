@@ -7,6 +7,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/status/statusor.h"
 #include "nanochat/config.h"
 #include "nanochat/sampler.h"
 #include "nanochat/tensor.h"
@@ -42,28 +43,23 @@ class Model {
  public:
   virtual ~Model() = default;
 
-  // Builds a model with the given architecture. Returns null when config is
-  // invalid and writes the reason to `error` when it is not null.
-  static std::unique_ptr<Model> Create(const Config& config,
-                                       std::string* error = nullptr);
+  // Builds a model with the given architecture. A rejection names its reason,
+  // and an invalid `Config` is refused before a weight is allocated.
+  [[nodiscard]] static absl::StatusOr<std::unique_ptr<Model>> Create(
+      const Config& config);
 
   // The spec selector. `spec_name` names a `models/<name>/spec.json`; a null
   // name selects the built-in default, so a caller with no opinion about the
   // model definition gets the historical behaviour. The name resolves through
   // `LookupModelSpec` (nanochat/model_spec.h), the spec is validated, and its
   // derived `Config` must agree with `config`; a missing file, a rejected spec,
-  // or a disagreement writes `error` and returns null. The selector reads
-  // files, so it is host work: it never touches the device.
+  // or a disagreement is a rejection. The selector reads files, so it is host
+  // work: it never touches the device.
   //
-  // This is a sibling overload rather than a third defaulted argument, because
-  // `Create(config)` and `Create(config, &error)` must both keep resolving to
-  // the declaration above: a defaulted `const char*` would make the first call
-  // ambiguous and would take the second away from its `std::string*`. Both
-  // existing spellings therefore compile unchanged, and the new spelling is
-  // `Create(config, name)` or `Create(config, name, &error)`.
-  static std::unique_ptr<Model> Create(const Config& config,
-                                       const char* spec_name,
-                                       std::string* error = nullptr);
+  // Two overloads rather than one defaulted argument, because `Create(config)`
+  // reads no spec at all and `Create(config, nullptr)` reads the default one.
+  [[nodiscard]] static absl::StatusOr<std::unique_ptr<Model>> Create(
+      const Config& config, const char* spec_name);
 
   // Deterministically initializes every weight.
   virtual void InitWeights(std::uint64_t seed) = 0;

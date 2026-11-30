@@ -31,6 +31,7 @@
 #include <string>
 #include <vector>
 
+#include "absl/status/statusor.h"
 #include "nanochat/kernels.h"
 #include "nanochat/model.h"
 #include "tests/oracle_fixture.h"
@@ -176,7 +177,13 @@ void Run(const std::string& path) {
   const int bos_id =
       static_cast<int>(fixture.Get("config/bos_id").scalar_int());
 
-  std::unique_ptr<Model> model = Model::Create(config);
+  absl::StatusOr<std::unique_ptr<Model>> model_created = Model::Create(config);
+  if (!model_created.ok()) {
+    Fail("cannot create the model: " +
+         std::string(model_created.status().message()));
+  }
+  std::unique_ptr<Model> model =
+      model_created.ok() ? std::move(*model_created) : nullptr;
   LoadParameters(fixture, model.get());
 
   const std::vector<int> prompt = ReadInts(fixture.Get("prompt/tokens"));

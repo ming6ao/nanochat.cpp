@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "absl/status/status.h"
+#include "absl/status/statusor.h"
 #include "nanochat/data.h"
 #include "nanochat/model.h"
 #include "nanochat/optim.h"
@@ -180,7 +181,14 @@ void TestResumeContinuesRun() {
   std::vector<float> reference_losses(static_cast<std::size_t>(total_steps),
                                       0.0f);
   {
-    std::unique_ptr<Model> model = Model::Create(config);
+    absl::StatusOr<std::unique_ptr<Model>> model_created =
+        Model::Create(config);
+    if (!model_created.ok()) {
+      Fail("cannot create the model: " +
+           std::string(model_created.status().message()));
+    }
+    std::unique_ptr<Model> model =
+        model_created.ok() ? std::move(*model_created) : nullptr;
     model->InitWeights(kSeed);
     std::unique_ptr<Optimizer> optimizer =
         nanochat::CreateOptimizer(model.get(), optimizer_config, scheduler);
@@ -205,7 +213,14 @@ void TestResumeContinuesRun() {
   std::vector<float> resumed_losses(static_cast<std::size_t>(total_steps),
                                     0.0f);
   {
-    std::unique_ptr<Model> model = Model::Create(config);
+    absl::StatusOr<std::unique_ptr<Model>> model_created =
+        Model::Create(config);
+    if (!model_created.ok()) {
+      Fail("cannot create the model: " +
+           std::string(model_created.status().message()));
+    }
+    std::unique_ptr<Model> model =
+        model_created.ok() ? std::move(*model_created) : nullptr;
     // A different seed proves the parameter load overwrites the weights.
     model->InitWeights(kSeed + 777);
     std::unique_ptr<Optimizer> optimizer =
@@ -239,7 +254,13 @@ void TestResumeContinuesRun() {
 void TestParameterOnlyStaysLoadable() {
   const Config config = TinyConfig();
   const std::string path = TempPath("optimizer_state_params_only.ckpt");
-  std::unique_ptr<Model> model = Model::Create(config);
+  absl::StatusOr<std::unique_ptr<Model>> model_created = Model::Create(config);
+  if (!model_created.ok()) {
+    Fail("cannot create the model: " +
+         std::string(model_created.status().message()));
+  }
+  std::unique_ptr<Model> model =
+      model_created.ok() ? std::move(*model_created) : nullptr;
   model->InitWeights(kSeed);
   if (const absl::Status saved = Checkpointer::SaveModel(*model, path);
       !saved.ok()) {
@@ -265,7 +286,14 @@ void TestParameterOnlyStaysLoadable() {
   SchedulerConfig scheduler_config;
   Scheduler scheduler(scheduler_config);
   OptimizerConfig optimizer_config;
-  std::unique_ptr<Model> reloaded = Model::Create(config);
+  absl::StatusOr<std::unique_ptr<Model>> reloaded_created =
+      Model::Create(config);
+  if (!reloaded_created.ok()) {
+    Fail("cannot create the model: " +
+         std::string(reloaded_created.status().message()));
+  }
+  std::unique_ptr<Model> reloaded =
+      reloaded_created.ok() ? std::move(*reloaded_created) : nullptr;
   reloaded->InitWeights(kSeed + 31);
   std::unique_ptr<Optimizer> restored =
       nanochat::CreateOptimizer(reloaded.get(), optimizer_config, scheduler);
@@ -305,7 +333,14 @@ void TestParameterOnlyReadSkipsOptimizerState() {
   MakeBatch(&rng, rows, config.vocab_size, &tokens, &targets);
 
   {
-    std::unique_ptr<Model> model = Model::Create(config);
+    absl::StatusOr<std::unique_ptr<Model>> model_created =
+        Model::Create(config);
+    if (!model_created.ok()) {
+      Fail("cannot create the model: " +
+           std::string(model_created.status().message()));
+    }
+    std::unique_ptr<Model> model =
+        model_created.ok() ? std::move(*model_created) : nullptr;
     model->InitWeights(kSeed);
     SchedulerConfig scheduler_config;
     Scheduler scheduler(scheduler_config);
@@ -437,7 +472,14 @@ void TestOptimizerStepRoundTrip() {
   std::vector<float> reference_losses(static_cast<std::size_t>(total_steps),
                                       0.0f);
   {
-    std::unique_ptr<Model> model = Model::Create(config);
+    absl::StatusOr<std::unique_ptr<Model>> model_created =
+        Model::Create(config);
+    if (!model_created.ok()) {
+      Fail("cannot create the model: " +
+           std::string(model_created.status().message()));
+    }
+    std::unique_ptr<Model> model =
+        model_created.ok() ? std::move(*model_created) : nullptr;
     model->InitWeights(kSeed);
     std::unique_ptr<Optimizer> optimizer =
         nanochat::CreateOptimizer(model.get(), optimizer_config, scheduler);
@@ -480,7 +522,14 @@ void TestOptimizerStepRoundTrip() {
   std::vector<float> resumed_losses(static_cast<std::size_t>(total_steps),
                                     0.0f);
   {
-    std::unique_ptr<Model> model = Model::Create(config);
+    absl::StatusOr<std::unique_ptr<Model>> model_created =
+        Model::Create(config);
+    if (!model_created.ok()) {
+      Fail("cannot create the model: " +
+           std::string(model_created.status().message()));
+    }
+    std::unique_ptr<Model> model =
+        model_created.ok() ? std::move(*model_created) : nullptr;
     model->InitWeights(kSeed + 5);
     std::unique_ptr<Optimizer> optimizer =
         nanochat::CreateOptimizer(model.get(), optimizer_config, scheduler);
@@ -510,7 +559,14 @@ void TestOptimizerStepRoundTrip() {
   // A parameter-only file carries no step record and leaves the step alone.
   const std::string params_only = TempPath("optimizer_step_params_only.ckpt");
   {
-    std::unique_ptr<Model> model = Model::Create(config);
+    absl::StatusOr<std::unique_ptr<Model>> model_created =
+        Model::Create(config);
+    if (!model_created.ok()) {
+      Fail("cannot create the model: " +
+           std::string(model_created.status().message()));
+    }
+    std::unique_ptr<Model> model =
+        model_created.ok() ? std::move(*model_created) : nullptr;
     model->InitWeights(kSeed);
     if (!Checkpointer::SaveModel(*model, params_only).ok()) {
       Fail("step record: parameter-only save failed");
@@ -518,7 +574,14 @@ void TestOptimizerStepRoundTrip() {
     }
   }
   {
-    std::unique_ptr<Model> model = Model::Create(config);
+    absl::StatusOr<std::unique_ptr<Model>> model_created =
+        Model::Create(config);
+    if (!model_created.ok()) {
+      Fail("cannot create the model: " +
+           std::string(model_created.status().message()));
+    }
+    std::unique_ptr<Model> model =
+        model_created.ok() ? std::move(*model_created) : nullptr;
     int resume_step = 99;
     if (!Checkpointer::LoadModel(model.get(), nullptr, &resume_step,
                                  params_only)) {

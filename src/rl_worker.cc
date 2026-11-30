@@ -4,6 +4,8 @@
 // worker and the file-driven `rl_step` binary cannot drift apart.
 
 #include "src/rl_worker.h"
+#include "absl/status/status.h"
+#include "absl/status/statusor.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -333,8 +335,9 @@ RlWorker::RlWorker(const Config& model_config,
                    const OptimizerConfig& optimizer_config,
                    const SchedulerConfig& scheduler_config)
     : config_(model_config) {
-  model_ = Model::Create(config_);
-  if (model_ == nullptr) return;
+  absl::StatusOr<std::unique_ptr<Model>> created = Model::Create(config_);
+  if (!created.ok()) return;
+  model_ = std::move(*created);
   const Scheduler scheduler(scheduler_config);
   optimizer_ = CreateOptimizer(model_.get(), optimizer_config, scheduler);
 }

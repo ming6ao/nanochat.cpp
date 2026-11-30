@@ -23,6 +23,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/status/statusor.h"
 #include "nanochat/dataloader.h"
 #include "nanochat/model.h"
 #include "nanochat/optim.h"
@@ -136,7 +137,13 @@ std::unique_ptr<Model> RunFixedBatchRank(const Config& config, int rank,
       nanochat::CreateGradientSync(distributed);
   if (sync == nullptr) return nullptr;
 
-  std::unique_ptr<Model> model = Model::Create(config);
+  absl::StatusOr<std::unique_ptr<Model>> model_created = Model::Create(config);
+  if (!model_created.ok()) {
+    Fail("cannot create the model: " +
+         std::string(model_created.status().message()));
+  }
+  std::unique_ptr<Model> model =
+      model_created.ok() ? std::move(*model_created) : nullptr;
   model->InitWeights(kSeed);
   SchedulerConfig scheduler_config;
   scheduler_config.num_iterations = 1;
@@ -170,7 +177,14 @@ void TestTwoRanksEqualOneRank() {
   }
 
   // Reference: one rank over the full batch.
-  std::unique_ptr<Model> reference = Model::Create(config);
+  absl::StatusOr<std::unique_ptr<Model>> reference_created =
+      Model::Create(config);
+  if (!reference_created.ok()) {
+    Fail("cannot create the model: " +
+         std::string(reference_created.status().message()));
+  }
+  std::unique_ptr<Model> reference =
+      reference_created.ok() ? std::move(*reference_created) : nullptr;
   reference->InitWeights(kSeed);
   SchedulerConfig scheduler_config;
   scheduler_config.num_iterations = 1;
@@ -213,8 +227,7 @@ class VectorSource final : public DocumentSource {
   VectorSource(std::vector<std::string> documents, std::size_t source_batch)
       : documents_(std::move(documents)), source_batch_(source_batch) {}
 
-  bool Next(std::vector<std::string>* documents, std::string* error) override {
-    (void)error;
+  absl::StatusOr<bool> Next(std::vector<std::string>* documents) override {
     if (index_ >= documents_.size()) return false;
     documents->clear();
     const std::size_t end = index_ + source_batch_;
@@ -251,7 +264,7 @@ void TestTrainLoopRanksAgree() {
       std::vector<std::string>{"alpha", "beta", "gamma", "delta", "epsilon",
                                "zeta", "eta", "theta", "iota", "kappa"});
   DocumentSourceFactory factory =
-      [documents](std::string*) -> std::unique_ptr<DocumentSource> {
+      [documents]() -> absl::StatusOr<std::unique_ptr<DocumentSource>> {
     return std::make_unique<VectorSource>(*documents, 4);
   };
 
@@ -313,7 +326,7 @@ void TestTrainLoopResume() {
     documents->push_back("resume" + std::to_string(i));
   }
   DocumentSourceFactory factory =
-      [documents](std::string*) -> std::unique_ptr<DocumentSource> {
+      [documents]() -> absl::StatusOr<std::unique_ptr<DocumentSource>> {
     return std::make_unique<VectorSource>(*documents, 4);
   };
 
@@ -387,7 +400,7 @@ void TestResumeKeepsTheEpochAndTheBuffer() {
     documents->push_back(text);
   }
   DocumentSourceFactory factory =
-      [documents](std::string*) -> std::unique_ptr<DocumentSource> {
+      [documents]() -> absl::StatusOr<std::unique_ptr<DocumentSource>> {
     return std::make_unique<VectorSource>(*documents, 2);
   };
 

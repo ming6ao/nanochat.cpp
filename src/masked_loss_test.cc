@@ -20,6 +20,7 @@
 #include <string>
 #include <vector>
 
+#include "absl/status/statusor.h"
 #include "nanochat/kernels.h"
 #include "nanochat/model.h"
 #include "src/model_impl.h"
@@ -110,7 +111,13 @@ void TestValidCountDenominator() {
   const int seq = 8;
   const std::int64_t rows = static_cast<std::int64_t>(batch) * seq;
 
-  std::unique_ptr<Model> model = Model::Create(config);
+  absl::StatusOr<std::unique_ptr<Model>> model_created = Model::Create(config);
+  if (!model_created.ok()) {
+    Fail("cannot create the model: " +
+         std::string(model_created.status().message()));
+  }
+  std::unique_ptr<Model> model =
+      model_created.ok() ? std::move(*model_created) : nullptr;
   model->InitWeights(kSeed);
   TrainModel* impl = static_cast<TrainModel*>(model.get());
 
@@ -163,9 +170,23 @@ void TestWeightedMatchesUniformOnMaskedBatch() {
   const int seq = 8;
   const std::int64_t rows = static_cast<std::int64_t>(batch) * seq;
 
-  std::unique_ptr<Model> uniform = Model::Create(config);
+  absl::StatusOr<std::unique_ptr<Model>> uniform_created =
+      Model::Create(config);
+  if (!uniform_created.ok()) {
+    Fail("cannot create the model: " +
+         std::string(uniform_created.status().message()));
+  }
+  std::unique_ptr<Model> uniform =
+      uniform_created.ok() ? std::move(*uniform_created) : nullptr;
   uniform->InitWeights(kSeed);
-  std::unique_ptr<Model> weighted = Model::Create(config);
+  absl::StatusOr<std::unique_ptr<Model>> weighted_created =
+      Model::Create(config);
+  if (!weighted_created.ok()) {
+    Fail("cannot create the model: " +
+         std::string(weighted_created.status().message()));
+  }
+  std::unique_ptr<Model> weighted =
+      weighted_created.ok() ? std::move(*weighted_created) : nullptr;
   weighted->InitWeights(kSeed);
 
   std::vector<int> tokens(static_cast<std::size_t>(rows));
@@ -202,9 +223,22 @@ void TestZeroWeightMatchesMaskedTarget() {
   const int seq = 8;
   const std::int64_t rows = static_cast<std::int64_t>(batch) * seq;
 
-  std::unique_ptr<Model> masked = Model::Create(config);
+  absl::StatusOr<std::unique_ptr<Model>> masked_created = Model::Create(config);
+  if (!masked_created.ok()) {
+    Fail("cannot create the model: " +
+         std::string(masked_created.status().message()));
+  }
+  std::unique_ptr<Model> masked =
+      masked_created.ok() ? std::move(*masked_created) : nullptr;
   masked->InitWeights(kSeed);
-  std::unique_ptr<Model> weighted = Model::Create(config);
+  absl::StatusOr<std::unique_ptr<Model>> weighted_created =
+      Model::Create(config);
+  if (!weighted_created.ok()) {
+    Fail("cannot create the model: " +
+         std::string(weighted_created.status().message()));
+  }
+  std::unique_ptr<Model> weighted =
+      weighted_created.ok() ? std::move(*weighted_created) : nullptr;
   weighted->InitWeights(kSeed);
 
   std::vector<int> tokens(static_cast<std::size_t>(rows));

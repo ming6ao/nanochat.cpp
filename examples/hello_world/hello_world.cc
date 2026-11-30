@@ -54,13 +54,14 @@ constexpr int kRowLen = kPromptLen + kMaxTokens;
 int main() {
   nanochat::RequireSandboxOrDie("example");
 
-  std::string error;
-  std::unique_ptr<nanochat::Model> model =
-      nanochat::Model::Create(TinyConfig(), &error);
-  if (model == nullptr) {
-    std::fprintf(stderr, "hello_world: bad config: %s\n", error.c_str());
+  absl::StatusOr<std::unique_ptr<nanochat::Model>> created =
+      nanochat::Model::Create(TinyConfig());
+  if (!created.ok()) {
+    std::fprintf(stderr, "hello_world: bad config: %s\n",
+                 std::string(created.status().message()).c_str());
     return 1;
   }
+  std::unique_ptr<nanochat::Model> model = std::move(*created);
   model->InitWeights(kSeed);
 
   nanochat::GenerateParams params;

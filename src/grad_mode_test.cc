@@ -16,6 +16,7 @@
 #include <string>
 #include <vector>
 
+#include "absl/status/statusor.h"
 #include "nanochat/kernels.h"
 #include "nanochat/model.h"
 #include "nanochat/tensor.h"
@@ -101,7 +102,13 @@ void CompareRows(const std::vector<float>& want, const std::vector<float>& got,
 // The grad-mode forward reproduces the training forward on the same weights.
 void CheckEvalParity() {
   const Config config = TinyConfig();
-  std::unique_ptr<Model> model = Model::Create(config);
+  absl::StatusOr<std::unique_ptr<Model>> model_created = Model::Create(config);
+  if (!model_created.ok()) {
+    Fail("cannot create the model: " +
+         std::string(model_created.status().message()));
+  }
+  std::unique_ptr<Model> model =
+      model_created.ok() ? std::move(*model_created) : nullptr;
   model->InitWeights(2024);
 
   const int batch = 2;
@@ -138,7 +145,13 @@ void CheckEvalParity() {
 // A forced small classifier chunk must give the same rows as the full pass.
 void CheckEvalTiling() {
   const Config config = TinyConfig();
-  std::unique_ptr<Model> model = Model::Create(config);
+  absl::StatusOr<std::unique_ptr<Model>> model_created = Model::Create(config);
+  if (!model_created.ok()) {
+    Fail("cannot create the model: " +
+         std::string(model_created.status().message()));
+  }
+  std::unique_ptr<Model> model =
+      model_created.ok() ? std::move(*model_created) : nullptr;
   model->InitWeights(99);
   auto* impl = static_cast<TrainModel*>(model.get());
   // Two rows per chunk: per_row = padded_vocab * sizeof(ComputeType).
@@ -168,7 +181,13 @@ void CheckEvalTiling() {
 // The eval arena drops the layer saves and the backward scratch.
 void CheckEvalWorkspaceSmaller() {
   const Config config = TinyConfig();
-  std::unique_ptr<Model> model = Model::Create(config);
+  absl::StatusOr<std::unique_ptr<Model>> model_created = Model::Create(config);
+  if (!model_created.ok()) {
+    Fail("cannot create the model: " +
+         std::string(model_created.status().message()));
+  }
+  std::unique_ptr<Model> model =
+      model_created.ok() ? std::move(*model_created) : nullptr;
   model->InitWeights(11);
   auto* impl = static_cast<TrainModel*>(model.get());
 

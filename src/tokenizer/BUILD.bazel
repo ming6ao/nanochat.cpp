@@ -115,6 +115,8 @@ cc_binary(
     copts = nanochat_copts(),
     defines = precision_defines(),
     deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
         "//src/parquet:parquet",
         ":tokenizer",
         "//include/nanochat:nanochat",

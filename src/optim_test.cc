@@ -24,6 +24,7 @@
 #include <string>
 #include <vector>
 
+#include "absl/status/statusor.h"
 #include "nanochat/kernels.h"
 #include "nanochat/model.h"
 #include "nanochat/optim.h"
@@ -458,7 +459,13 @@ struct ParamState {
 
 void RunStepsTest(float clip, float init_lr_frac = 1.0f) {
   const Config config = MakeConfig();
-  std::unique_ptr<Model> model = Model::Create(config);
+  absl::StatusOr<std::unique_ptr<Model>> model_created = Model::Create(config);
+  if (!model_created.ok()) {
+    Fail("cannot create the model: " +
+         std::string(model_created.status().message()));
+  }
+  std::unique_ptr<Model> model =
+      model_created.ok() ? std::move(*model_created) : nullptr;
   model->InitWeights(0x5eed1234ull);
 
   OptimizerConfig oc = MakeOptimizerConfig();
@@ -542,7 +549,13 @@ void RunStepsTest(float clip, float init_lr_frac = 1.0f) {
 
 void RunZeroGradTest() {
   const Config config = MakeConfig();
-  std::unique_ptr<Model> model = Model::Create(config);
+  absl::StatusOr<std::unique_ptr<Model>> model_created = Model::Create(config);
+  if (!model_created.ok()) {
+    Fail("cannot create the model: " +
+         std::string(model_created.status().message()));
+  }
+  std::unique_ptr<Model> model =
+      model_created.ok() ? std::move(*model_created) : nullptr;
   model->InitWeights(0xfeedfaceull);
 
   OptimizerConfig oc = MakeOptimizerConfig();
@@ -596,8 +609,22 @@ void RunZeroGradTest() {
 void TestInitLrFrac() {
   constexpr float kFrac = 0.8f;
   const Config config = MakeConfig();
-  std::unique_ptr<Model> full_model = Model::Create(config);
-  std::unique_ptr<Model> scaled_model = Model::Create(config);
+  absl::StatusOr<std::unique_ptr<Model>> full_model_created =
+      Model::Create(config);
+  if (!full_model_created.ok()) {
+    Fail("cannot create the model: " +
+         std::string(full_model_created.status().message()));
+  }
+  std::unique_ptr<Model> full_model =
+      full_model_created.ok() ? std::move(*full_model_created) : nullptr;
+  absl::StatusOr<std::unique_ptr<Model>> scaled_model_created =
+      Model::Create(config);
+  if (!scaled_model_created.ok()) {
+    Fail("cannot create the model: " +
+         std::string(scaled_model_created.status().message()));
+  }
+  std::unique_ptr<Model> scaled_model =
+      scaled_model_created.ok() ? std::move(*scaled_model_created) : nullptr;
 
   OptimizerConfig full = MakeOptimizerConfig();
   OptimizerConfig scaled = MakeOptimizerConfig();
@@ -657,8 +684,24 @@ void TestInitLrFrac() {
   // into `- lr * sign(g)`, so the unembedding's closed form is
   // `p * (1 - lr * 0.01) - lr * sign(g)` and a rate scaled twice would move an
   // element about 0.64/0.8 as far as it should.
-  std::unique_ptr<Model> step_full_model = Model::Create(config);
-  std::unique_ptr<Model> step_scaled_model = Model::Create(config);
+  absl::StatusOr<std::unique_ptr<Model>> step_full_model_created =
+      Model::Create(config);
+  if (!step_full_model_created.ok()) {
+    Fail("cannot create the model: " +
+         std::string(step_full_model_created.status().message()));
+  }
+  std::unique_ptr<Model> step_full_model =
+      step_full_model_created.ok() ? std::move(*step_full_model_created)
+                                   : nullptr;
+  absl::StatusOr<std::unique_ptr<Model>> step_scaled_model_created =
+      Model::Create(config);
+  if (!step_scaled_model_created.ok()) {
+    Fail("cannot create the model: " +
+         std::string(step_scaled_model_created.status().message()));
+  }
+  std::unique_ptr<Model> step_scaled_model =
+      step_scaled_model_created.ok() ? std::move(*step_scaled_model_created)
+                                     : nullptr;
   step_full_model->InitWeights(0x1313ull);
   step_scaled_model->InitWeights(0x1313ull);
   std::unique_ptr<Optimizer> step_full =
@@ -744,7 +787,13 @@ void TestInitLrFrac() {
 
 void RunTrainStepTest() {
   const Config config = MakeConfig();
-  std::unique_ptr<Model> model = Model::Create(config);
+  absl::StatusOr<std::unique_ptr<Model>> model_created = Model::Create(config);
+  if (!model_created.ok()) {
+    Fail("cannot create the model: " +
+         std::string(model_created.status().message()));
+  }
+  std::unique_ptr<Model> model =
+      model_created.ok() ? std::move(*model_created) : nullptr;
   model->InitWeights(0xabcdef01ull);
 
   OptimizerConfig oc = MakeOptimizerConfig();
@@ -784,7 +833,13 @@ void RunTrainStepTest() {
 // correction at `t` = 1 and 2, driven through `kernels::AdamWUpdate`.
 void TestAdamWiring() {
   const Config config = MakeConfig();
-  std::unique_ptr<Model> model = Model::Create(config);
+  absl::StatusOr<std::unique_ptr<Model>> model_created = Model::Create(config);
+  if (!model_created.ok()) {
+    Fail("cannot create the model: " +
+         std::string(model_created.status().message()));
+  }
+  std::unique_ptr<Model> model =
+      model_created.ok() ? std::move(*model_created) : nullptr;
   model->InitWeights(0xcad4e001ull);
 
   OptimizerConfig oc = MakeOptimizerConfig();
@@ -883,7 +938,13 @@ void TestProgressMultiplierOverride() {
   std::vector<std::unique_ptr<Model>> models;
   std::vector<std::unique_ptr<Optimizer>> optimizers;
   for (int k = 0; k < 3; ++k) {
-    models.push_back(Model::Create(config));
+    absl::StatusOr<std::unique_ptr<Model>> created = Model::Create(config);
+    if (!created.ok()) {
+      Fail("cannot create the model: " +
+           std::string(created.status().message()));
+      return;
+    }
+    models.push_back(std::move(*created));
     models.back()->InitWeights(0x9977ull);
     optimizers.push_back(
         nanochat::CreateOptimizer(models.back().get(), oc, scheduler));

@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "absl/status/status.h"
+#include "absl/status/statusor.h"
 #include "nanochat/model.h"
 #include "src/cli.h"
 #include "src/command.h"
@@ -202,12 +203,14 @@ int RunScore(int argc, char** argv) {
     focus_ids.assign(ids.begin(), ids.end());
   }
 
-  std::unique_ptr<nanochat::Model> model =
+  absl::StatusOr<std::unique_ptr<nanochat::Model>> created =
       nanochat::Model::Create(model_config);
-  if (model == nullptr) {
-    std::fprintf(stderr, "score_main: cannot create the model\n");
+  if (!created.ok()) {
+    std::fprintf(stderr, "score_main: %s\n",
+                 std::string(created.status().message()).c_str());
     return 1;
   }
+  std::unique_ptr<nanochat::Model> model = std::move(*created);
   if (!model_path.empty()) {
     if (!nanochat::Checkpointer::LoadModel(model.get(), model_path)) {
       std::fprintf(stderr, "score_main: cannot load checkpoint %s\n",

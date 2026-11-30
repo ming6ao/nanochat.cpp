@@ -40,9 +40,9 @@ class ParquetReader : public DocumentSource {
   ParquetReader& operator=(const ParquetReader&) = delete;
 
   // Fetches up to `batch_size` documents into `documents`, in dataset order.
-  // Returns false at the end of the input or on an error. `error` stays empty
-  // at the end of the input.
-  bool Next(std::vector<std::string>* documents, std::string* error) override;
+  // A `false` value with an ok status is the end of the input.
+  [[nodiscard]] absl::StatusOr<bool> Next(
+      std::vector<std::string>* documents) override;
 
  private:
   ParquetReader();
@@ -51,15 +51,14 @@ class ParquetReader : public DocumentSource {
   std::unique_ptr<Impl> impl_;
 };
 
-// Opens the parquet dataset as a `DocumentSource`. Returns null and sets
-// `error` on failure. This is the factory body for `DataLoader` document mode,
-// so `train_main` and `eval_main` do not build the reader options themselves.
-// The signature is the `DocumentSourceFactory` shape of
-// `nanochat/dataloader.h`, so the status of `ParquetReader::Open` is bridged
-// here and nowhere else.
-std::unique_ptr<DocumentSource> OpenParquetSource(
+// Opens the parquet dataset as a `DocumentSource`. This is the factory body for
+// `DataLoader` document mode, so `train_main` and `eval_main` do not build the
+// reader options themselves. It returns the status `ParquetReader::Open`
+// answers, because the `DocumentSourceFactory` shape of
+// `nanochat/dataloader.h` carries one.
+[[nodiscard]] absl::StatusOr<std::unique_ptr<DocumentSource>> OpenParquetSource(
     const std::vector<std::string>& files, const std::string& text_column,
-    std::size_t batch_size, std::string* error);
+    std::size_t batch_size);
 
 }  // namespace nanochat
 

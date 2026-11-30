@@ -124,17 +124,17 @@ reference.
 
 ### The factory needs a selector
 
-`Model::Create(const Config&, std::string*)` in `include/nanochat/model.h`
-takes no selector, so a registry needs one additive argument:
+`Model::Create(const Config&)` in `include/nanochat/model.h` takes no selector,
+so a registry needs one additive sibling overload:
 
 ```cpp
-static std::unique_ptr<Model> Create(const Config& config,
-                                     const char* spec_name = nullptr,
-                                     std::string* error = nullptr);
+[[nodiscard]] static absl::StatusOr<std::unique_ptr<Model>> Create(
+    const Config& config, const char* spec_name);
 ```
 
-A null name selects the built-in default. The overload keeps every existing
-call site unchanged.
+A null name selects the built-in default. The two overloads stay apart, because
+`Create(config)` reads no spec and `Create(config, nullptr)` reads the default
+one.
 
 ## Isolation
 

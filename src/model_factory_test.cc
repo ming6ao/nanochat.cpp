@@ -21,6 +21,7 @@
 #include <memory>
 #include <string>
 
+#include "absl/status/statusor.h"
 #include "nanochat/model.h"
 #include "nanochat/plan.h"
 #include "src/model_impl.h"
@@ -76,12 +77,13 @@ Config TinyConfig() {
 // plan is plan-less - no choices, no spec name, and no log line.
 void CheckTheConfigOnlySourceIsPlanLess() {
   const Config config = TinyConfig();
-  std::string error;
-  const std::unique_ptr<Model> model = Model::Create(config, &error);
-  if (model == nullptr) {
-    Fail("the config-only source rejected a valid Config: " + error);
+  absl::StatusOr<std::unique_ptr<Model>> created = Model::Create(config);
+  if (!created.ok()) {
+    Fail("the config-only source rejected a valid Config: " +
+         std::string(created.status().message()));
     return;
   }
+  const std::unique_ptr<Model>& model = *created;
   const auto* train = dynamic_cast<const TrainModel*>(model.get());
   if (train == nullptr) {
     Fail("the config-only source did not build a TrainModel");
@@ -106,10 +108,10 @@ void CheckTheConfigOnlySourceIsPlanLess() {
 // disagreement, not accepted as the plan-less path would accept it.
 void CheckANullNameStillReadsTheDefaultSpec() {
   const Config config = TinyConfig();
-  std::string error;
-  const std::unique_ptr<Model> model = Model::Create(config, nullptr, &error);
-  Expect(model == nullptr,
-         "a null name did not select a spec to disagree with");
+  absl::StatusOr<std::unique_ptr<Model>> created =
+      Model::Create(config, nullptr);
+  Expect(!created.ok(), "a null name did not select a spec to disagree with");
+  const std::string error(created.status().message());
   ExpectContains(error, "spec \"default\" disagrees with the given Config",
                  "the null-name rejection names the default spec");
   ExpectContains(error, "the spec derives a Config whose num_layers is 12",
@@ -120,10 +122,10 @@ void CheckANullNameStillReadsTheDefaultSpec() {
 // name with no `models/<name>/spec.json` says so.
 void CheckAnUnknownNameReportsTheMissingSpec() {
   const Config config = TinyConfig();
-  std::string error;
-  const std::unique_ptr<Model> model =
-      Model::Create(config, "no-such-model-package", &error);
-  Expect(model == nullptr, "an unknown spec name built a model");
+  absl::StatusOr<std::unique_ptr<Model>> created =
+      Model::Create(config, "no-such-model-package");
+  Expect(!created.ok(), "an unknown spec name built a model");
+  const std::string error(created.status().message());
   ExpectContains(error, "models/no-such-model-package/spec.json",
                  "the unknown-name rejection names the path it read");
 }
@@ -137,18 +139,17 @@ void CheckBothSourcesShareTheValidation() {
   const std::string expected =
       "model dimensions and vocabulary sizes must be positive";
 
-  std::string config_only_error;
-  const std::unique_ptr<Model> config_only =
-      Model::Create(config, &config_only_error);
-  Expect(config_only == nullptr, "an invalid Config built a model");
+  absl::StatusOr<std::unique_ptr<Model>> config_only = Model::Create(config);
+  Expect(!config_only.ok(), "an invalid Config built a model");
+  const std::string config_only_error(config_only.status().message());
   Expect(config_only_error == expected,
          Format("the config-only rejection is \"%s\", not \"%s\"",
                 config_only_error.c_str(), expected.c_str()));
 
-  std::string by_name_error;
-  const std::unique_ptr<Model> by_name =
-      Model::Create(config, "no-such-model-package", &by_name_error);
-  Expect(by_name == nullptr, "an invalid Config built a by-name model");
+  absl::StatusOr<std::unique_ptr<Model>> by_name =
+      Model::Create(config, "no-such-model-package");
+  Expect(!by_name.ok(), "an invalid Config built a by-name model");
+  const std::string by_name_error(by_name.status().message());
   Expect(by_name_error == expected,
          Format("the by-name rejection is \"%s\", not \"%s\"",
                 by_name_error.c_str(), expected.c_str()));

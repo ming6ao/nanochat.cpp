@@ -178,6 +178,16 @@ STATUS_MIGRATED = (
     "src/eval.cc",
     "src/sft_command.cc",
     "src/score_command.cc",
+    "src/train.cc",
+    "src/mesh_train.cc",
+    "src/eval_command.cc",
+    "src/data.cc",
+    "src/parquet/reader.h",
+    "src/parquet/reader.cc",
+    "src/model.cc",
+    "include/nanochat/model.h",
+    "include/nanochat/dataloader.h",
+    "bindings/nanochat_capi.cc",
 )
 
 ERROR_PARAM = re.compile(r"std::string\s*\*\s*error\b")
