@@ -168,11 +168,16 @@ inline const char* WgmmaRefusalName(WgmmaRefusal refusal) {
 //
 //   nt, bf16 C  A stored m by k and B stored n by k. The forward.
 //   nn, bf16 C  A stored m by k and B stored k by n. The input gradient.
-//   tn, fp32 C  A stored k by m and B stored k by n. The weight gradient.
+//   tn, either  A stored k by m and B stored k by n. The weight gradient at
+//               fp32, and the attention backward's two gradients at bf16.
 inline bool WgmmaFormHolds(const ResolvedGemm& gemm) {
   if (!gemm.transpose_a && gemm.transpose_b) return !gemm.fp32_c;
   if (!gemm.transpose_a && !gemm.transpose_b) return !gemm.fp32_c;
-  if (gemm.transpose_a && !gemm.transpose_b) return gemm.fp32_c;
+  // The mn-major pair, with either store. The model's weight gradient is the
+  // fp32 one, and the attention backward's two gradient products are the bf16
+  // one: `dK = dS^T Q` and `dV = P^T dO` contract over the query index with the
+  // score matrix first, so the instruction transposes and no pass does.
+  if (gemm.transpose_a && !gemm.transpose_b) return true;
   return false;
 }
 

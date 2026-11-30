@@ -6,11 +6,12 @@
 // cannot: the tiled copy's coordinates, both descriptor orientations, the
 // pipeline's phase, the accumulator's lane map, and the epilogue's bounds.
 //
-// **Every form and both stores.** The three instantiations are the model's
-// three passes, so the cases are one of each: the forward's k-contiguous pair,
-// the input gradient's n-contiguous second operand, and the weight gradient's
-// mn-major pair with the fp32 store. A form the body does not state is not a
-// case, because the judge refuses it.
+// **Every form and both stores.** The three forms are the model's three passes,
+// so the cases are one of each: the forward's k-contiguous pair, the input
+// gradient's n-contiguous second operand, and the mn-major pair with either
+// store, which is the weight gradient at fp32 and the attention backward's two
+// gradients at bf16. A form the body does not state is not a case, because the
+// judge refuses it.
 //
 // What it does not cover is stated: the emulation completes every asynchronous
 // step at the point of issue, so a missing wait and a missing fence are
@@ -250,6 +251,12 @@ int main() {
            1.0f, 0.0f});
   RunCase({"nn ragged n 128x192x64", 128, 192, 64, false, false, false, 1.0f,
            0.0f});
+
+  // --- The mn-major pair, bf16 C: the attention backward's two gradients.
+  RunCase({"tn two slices 128x256x128", 128, 256, 128, true, false, false, 1.0f,
+           0.0f});
+  RunCase(
+      {"tn ragged n 128x192x64", 128, 192, 64, true, false, false, 1.0f, 0.0f});
 
   // --- The weight gradient: `A` stored k by m, `B` stored k by n, fp32 C.
   RunCase({"tn two slices fp32 128x256x128", 128, 256, 128, true, false, true,

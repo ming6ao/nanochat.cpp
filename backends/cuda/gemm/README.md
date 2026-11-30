@@ -75,13 +75,14 @@ raster than it gains from the wave, because a contiguous range puts a wave's
 blocks across the whole tile space. The group's panels then leave the cache
 (docs/kernels.md Part 3 section 6.5).
 
-**Three instantiations, and the pass each one serves.**
+**Three forms, four kernels, and the pass each one serves.**
 
 | The form | `A` stored | `B` stored | C | The pass |
 |---|---|---|---|---|
 | `nt` | m by k | n by k | bf16 | The Linear forward |
 | `nn` | m by k | k by n | bf16 | The Linear input gradient |
 | `tn` | k by m | k by n | fp32 | The Linear weight gradient |
+| `tn` | k by m | k by n | bf16 | The attention backward's `dK` and `dV` |
 
 The orientation is stated twice: the descriptor states the two offsets, and the
 instruction's last two immediates state the orientation. A body that states one
@@ -94,7 +95,7 @@ spells.
 
 | The condition | The refusal |
 |---|---|
-| One of the three forms, at the store type that form pairs with | `form` |
+| One of the four kernels, at the store type it pairs with | `form` |
 | A batch of exactly one | `batch` |
 | `m` a multiple of 128, and `k` a multiple of 16 | `tile` |
 | Every leading dimension on 16 bytes | `stride` |

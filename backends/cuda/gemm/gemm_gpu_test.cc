@@ -251,9 +251,9 @@ int main() {
   std::printf("gemm gpu test: device %s, compute capability %d.%d\n",
               caps.device_name, caps.compute_major, caps.compute_minor);
 
-  // The hand warpgroup tile, over its three instantiations and both stores.
-  // The body is compiled for `sm_90a` only, so a GPU below it reports the skip
-  // instead of failing a case it cannot hold.
+  // The hand warpgroup tile, over its forms and both stores. The body is
+  // compiled for `sm_90a` only, so a GPU below it reports the skip instead of
+  // failing a case it cannot hold.
   if (caps.compute_major == 9 && caps.compute_minor == 0) {
     const Case kWgmma[] = {
         // The forward: `A` m by k, `B` n by k, bf16 C.
@@ -281,12 +281,16 @@ int main() {
         // and every block of a row reads one range of the contraction axis.
         {"wgmma two rows forward split 512x512x512", 512, 512, 512, 1, false,
          true, 0.5f, 0.25f, false, -1},
+        // The mn-major pair at a bf16 store: the attention backward's `dK` and
+        // `dV`, which accumulate over query blocks, so beta is one.
+        {"wgmma attention gradient 128x256x128", 128, 256, 128, 1, true, false,
+         1.0f, 1.0f, false, -1},
     };
     RunCases<ComputeType, WgmmaRunner>(kWgmma,
                                        sizeof(kWgmma) / sizeof(kWgmma[0]));
-    // The weight gradient states its own store type, so it runs through the
-    // fp32 template: a case of this form at a bf16 store is one the judge
-    // refuses, which is the point of the pairing.
+    // The weight gradient states the fp32 store, so it runs through the fp32
+    // template. The bf16 store of the same orientation is the attention
+    // gradient, and it is a case of the group above.
     const Case kWgmmaWgrad[] = {
         {"wgmma wgrad 128x256x128", 128, 256, 128, 1, true, false, 1.0f, 1.0f,
          true, -1},

@@ -122,7 +122,7 @@ constexpr int kStageBytes = wt::StageBytes(kDefault);
 
 //: The kernels one build states: the forward, the input gradient, and the
 //: weight gradient, each in its walk form and its split form.
-constexpr int kInstantiations = 6;
+constexpr int kInstantiations = 8;
 
 //: The boundary the copy engine writes on, and the boundary every staged atom
 //: is read from.
@@ -203,11 +203,12 @@ static_assert(kAPanels * kMnPanelBytes == kABytes,
 static_assert(kBPanels * kMnPanelBytes == kBBytes,
               "the mn-major panels fill the stage of B");
 
-// --- The three instantiations ----------------------------------------------
+// --- The forms, and the stores -----------------------------------------------
 
 //: Which axis of each operand is the contiguous one. The three forms are the
 //: model's three passes, and `kForm` is the judge's refusal of any other pair
-//: of transpose flags.
+//: of transpose flags. The mn-major pair serves two stores: the weight gradient
+//: writes fp32, and the attention backward's two gradients write bf16.
 enum class OperandForm {
   //: `A` stored m by k and `B` stored n by k. The forward's pair.
   kNt = 0,
@@ -1139,11 +1140,21 @@ bool LaunchTyped(OperandForm form, const ResolvedGemm& gemm,
     return true;
   };
 
-  if (fp32_c) {
-    return run(GemmWgmmaKernel<OperandForm::kTn, float, false>,
-               GemmWgmmaKernel<OperandForm::kTn, float, true>,
-               WgmmaReduceKernel<float>, static_cast<float*>(c));
+  if (form == OperandForm::kTn) {
+    // The mn-major pair serves both stores. The weight gradient accumulates in
+    // fp32; the attention backward's `dK` and `dV` state one product per
+    // `(batch, head)` in the dense path, so one rounding is the whole of their
+    // error and the bf16 store halves the epilogue.
+    if (fp32_c) {
+      return run(GemmWgmmaKernel<OperandForm::kTn, float, false>,
+                 GemmWgmmaKernel<OperandForm::kTn, float, true>,
+                 WgmmaReduceKernel<float>, static_cast<float*>(c));
+    }
+    return run(GemmWgmmaKernel<OperandForm::kTn, ComputeType, false>,
+               GemmWgmmaKernel<OperandForm::kTn, ComputeType, true>,
+               WgmmaReduceKernel<ComputeType>, static_cast<ComputeType*>(c));
   }
+  if (fp32_c) return false;
   if (form == OperandForm::kNt) {
     return run(GemmWgmmaKernel<OperandForm::kNt, ComputeType, false>,
                GemmWgmmaKernel<OperandForm::kNt, ComputeType, true>,

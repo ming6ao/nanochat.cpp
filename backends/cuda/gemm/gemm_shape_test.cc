@@ -77,8 +77,8 @@ WgmmaRefusal Judge(const ResolvedGemm& gemm, bool device_ok) {
   return JudgeWgmma(gemm, AlignedA(), AlignedB(), AlignedC(), device_ok);
 }
 
-// The three forms the build instantiates, and the store type each one pairs
-// with. A call of one of them at its own store type is served.
+// The forms the build instantiates, and the store type each one pairs with. A
+// call of one of them at its own store type is served.
 void CheckTheThreeFormsHold() {
   const char* kCase = "the three forms hold";
   Expect(Judge(ResolveGemm(Forward(), /*fp32_c=*/false), true) ==
@@ -94,18 +94,19 @@ void CheckTheThreeFormsHold() {
   Expect(Judge(ResolveGemm(WeightGradient(), /*fp32_c=*/true), true) ==
              WgmmaRefusal::kNone,
          "the weight-gradient form is served", kCase);
+
+  // The same orientation at a bf16 store, which the attention backward's two
+  // gradient products state.
+  Expect(Judge(ResolveGemm(WeightGradient(), /*fp32_c=*/false), true) ==
+             WgmmaRefusal::kNone,
+         "the attention-gradient form is served", kCase);
 }
 
 // A form the build does not hold: the two flags and the store type state which
-// of the three bodies the call asks for, so a pair outside those three is a
+// of the four bodies the call asks for, so a pair outside those four is a
 // refusal and not a slow answer.
 void CheckTheFormIsRefused() {
-  const char* kCase = "a form outside the three";
-  // The weight-gradient orientation at a bf16 store: that body writes fp32.
-  Expect(Judge(ResolveGemm(WeightGradient(), /*fp32_c=*/false), true) ==
-             WgmmaRefusal::kForm,
-         "the tn orientation at bf16 C is refused", kCase);
-
+  const char* kCase = "a form outside the four";
   // The forward orientation at an fp32 store, which is the pair the benchmark's
   // `form:fp32-c` row used to state.
   Expect(Judge(ResolveGemm(Forward(), /*fp32_c=*/true), true) ==

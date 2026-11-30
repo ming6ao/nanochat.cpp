@@ -280,11 +280,12 @@ arm is not in the tree, so the body is the one device path.
    one pipeline depth. It takes no cluster, so the launch form stays the tree's
    one launch. No shape selects another schedule of the body, and the vendor
    registry that would have chosen one is gone.
-2. **One body, three instantiations.** The forward stores bf16 from a
+2. **One body, four kernels over three forms.** The forward stores bf16 from a
    transposed second operand, the input gradient stores bf16 from a plain one,
-   and the weight gradient stores fp32 from a transposed first operand. Each
-   instantiation serves five rows of the closed list, and the batch axis is not
-   one of them. Those 15 `linear` rows are the class.
+   the weight gradient stores fp32 from a transposed first operand, and the
+   attention backward's two gradients store bf16 from that same transposed
+   first operand. Each serves five rows of the closed list, and the batch axis
+   is not one of them. Those 15 `linear` rows are the class.
 3. **The Muon product is the benchmark's family, and not a GEMM row.** The
    benchmark states its own Muon shapes. It names the smallest square product
    whose rate is within the margin of the best rate of the set, and the model
@@ -329,7 +330,7 @@ mainloop](#the-hand-warpgroup-mainloop).
 | `backends/cuda/gemm/gemm_wgmma.cu` | The body: the tiled copy, the three-stage handoff, the `m64n256k16` product at three operand forms, the producer warpgroup, `setmaxnreg`, and the swizzled bulk store. One translation unit, 8.9 KB of object |
 | `backends/cuda/kernels/hopper_ops.cuh` | The atom at `m64n256k16`, `m64n128k16`, and `m64n64k16`, the tiled copy and its bulk store, the `mbarrier`, `setmaxnreg`, and the two orientations of a descriptor. The emulator links this header, so it serves two workstreams |
 | `//backends/cuda/gemm:gemm_wgmma` | Builds at bf16 and `sm_90a` in 19 seconds |
-| `tools/cuda_sim/emu:gemm_wgmma_emu_test` | The off-device gate, in the default loop: nine cases over the three forms, both stores, a k tail, a ragged column panel, and the alpha and beta terms |
+| `tools/cuda_sim/emu:gemm_wgmma_emu_test` | The off-device gate, in the default loop: eleven cases over the three forms, both stores, a k tail, a ragged column panel, and the alpha and beta terms |
 | The pipeline, the tiled copy, the shared layout, and the bulk store | Present. The pipeline is three deep, the copy is the tiled copy and its bulk store, and the body states each one |
 | The cluster, its multicast copy, and the tail | Absent. The launch form states no cluster dimension, the emulation states that the multicast forms of the bulk copy are outside its first cut, and one block holds a multiprocessor at 214,016 B |
 
