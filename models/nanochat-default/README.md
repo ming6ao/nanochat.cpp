@@ -191,14 +191,16 @@ second copy anywhere fails `//tests:model_isolation_test`, step 2.
 | File | Records | Bytes | sha256 | FNV-1a 64 |
 |---|---|---:|---|---|
 | `debug_state.bin` | 156 | 652387 | `06a4959cd83b8b4efe89a170c641ee66754d3f840e1396a634e7ff38f25b5407` | `0x4d43417f1969b020` |
+| `debug_state_bf16.bin` | 156 | 652387 | `419d4bea5b5b74a026fe38450c114f114e44c2cbbad3e5ce10244aa2c89a3b63` | `0xc3049520f06e73c1` |
 | `core_eval.bin` | 43 | 107247 | `28f6f8f174a471fd6772c0ab947bde02a282ce307acf7687d27a6f9bbf7d4e6e` | `0xf06b593b962f2f2a` |
 | `train_parity.bin` | 993 | 161760 | `006d6aaa62393cb95e641765d954e45950653f45082a644a62c5b75cf8caca23` | `0xbaee7504867988fb` |
 | `generate_parity.bin` | 39 | 106368 | `65af290d95eeaeefcc60fbb7ec8c75b3fa274a22cd8808d1c5199354bf092db3` | `0x6089b933917d2abb` |
 | `rl_parity.bin` | 69 | 108062 | `42735fc17fcea63ac6335ef78b952ba8ed83ee30fabf59335f39406debed12f2` | `0xfbc260e97c743092` |
-| `numerics_golden_10l.bin` | 189 | 58519 | `e1b9fd957c81164af5382cf5bbddf5dca1d9d19fd5bf877d78e65081ce9e4498` | `0x9be078e335167836` |
+| `numerics_golden_10l.bin` | 234 | 86284 | `188d1766959c10e67354eb94ead68216edb6bd3a0d0b5ee743a6ffbc2f2017d8` | `0x602ec3a5fbd4848d` |
 
 These are the model-dependent reference fixtures the tree already uses: the
-PyTorch oracle (`debug_state.bin`), the evaluation/score reference
+PyTorch oracle in fp32 (`debug_state.bin`) and in bf16
+(`debug_state_bf16.bin`), the evaluation/score reference
 (`core_eval.bin`), the training trajectory (`train_parity.bin`), the greedy
 generation fixture (`generate_parity.bin`), the RL rollout fixture
 (`rl_parity.bin`), and the staged numeric trace (`numerics_golden_10l.bin`).
@@ -216,7 +218,7 @@ reproduce the bytes above exactly.
 ### `tolerances.json`
 
 `tolerances.json` gives one bound per fixture record, for every one of the
-six files above. For the parity fixtures the file states the bounds as ordered
+seven files above. For the parity fixtures the file states the bounds as ordered
 record-name selectors: the first selector that matches a record name is that
 record's bound, and the file's `coverage` note says every record in the model's
 `manifest.json` resolves to exactly one selector. The selectors cover
@@ -236,12 +238,15 @@ parity tests of `docs/testing.md`, not this fixture.
 The parity fixtures carry the bounds their existing tests already enforce:
 `tests/oracle_test.cc` for `debug_state.bin` (forward and backward `1e-5`
 absolute, the tight optimizer step `1e-5`, the trajectory loss `1e-5` and
-parameters `1e-4`), `tests/train_parity_test.cc` for `train_parity.bin` (loss
-atol/rtol `2e-3`, gradient norm `1e-3`/`1e-2`, parameter and gradient L2
-`1e-3`/`5e-3`), `tests/score_parity_test.cc` for `core_eval.bin` (NLL and
-focused logits `1e-4` absolute plus `1e-4` relative, argmax and offsets exact),
-and exact input/reference comparisons for `generate_parity.bin` and
-`rl_parity.bin`.
+parameters `1e-4`). The bf16 file carries the measured bounds of the same test:
+a forward of `2.5e-4`, a backward of `3.5e-3`, an optimizer step of `1.6e-2`, a
+first-step loss of `1e-3`, and a first-step parameter set of `1e-1`, each at
+least twice the maximum that run printed. `tests/train_parity_test.cc` for
+`train_parity.bin` (loss atol/rtol `2e-3`, gradient norm `1e-3`/`1e-2`,
+parameter and gradient L2 `1e-3`/`5e-3`), `tests/score_parity_test.cc` for
+`core_eval.bin` (NLL and focused logits `1e-4` absolute plus `1e-4` relative,
+argmax and offsets exact), and exact input/reference comparisons for
+`generate_parity.bin` and `rl_parity.bin`.
 
 A tolerance change is a **contract-owner review**, not a model-owner decision.
 A loosened tolerance turns the isolation gate into self-certification

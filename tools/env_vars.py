@@ -52,6 +52,8 @@ ENV_VARS = (
             "a prebuilt shared library"),
     EnvVar("NANOCHAT_DEST", "paths", "setting", '/kaggle/working/nanochat.cpp',
             "the clone destination on a free host"),
+    EnvVar("NANOCHAT_DTYPE", "harness", "harness", '',
+            "the compute type the fixture generator asks the reference for"),
     EnvVar("NANOCHAT_EXPECT_PRECISION", "harness", "harness", '',
             "the precision a test compares its section under"),
     EnvVar("NANOCHAT_GEMM_FP8", "knob", "knob", '',

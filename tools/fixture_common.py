@@ -27,6 +27,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -34,10 +35,15 @@ __all__ = [
     "COMMANDS",
     "USAGE",
     "DEFAULT_MODEL",
+    "FP8_MIN_DIMENSION",
     "MODEL_FIXTURES",
+    "PRECISIONS",
+    "REFERENCE_DTYPE",
     "REPO_ROOT",
     "add_check_argument",
     "add_model_argument",
+    "add_precision_argument",
+    "apply_precision",
     "as_f32",
     "as_i32",
     "build_config",
@@ -47,6 +53,8 @@ __all__ = [
     "model_fixtures_dir",
     "model_from_argv",
     "model_spec_path",
+    "precision_filename",
+    "precision_from_argv",
     "read_model_spec",
     "resolve_out",
     "scalar",
@@ -95,13 +103,27 @@ DEFAULT_MODEL = "nanochat-default"
 #: checkpoint fixtures are harness data, not model definitions, so they stay
 #: directly in ``tests/data/`` (``models/nanochat-default/README.md``).
 MODEL_FIXTURES = {
-    "oracle": ("debug_state.bin",),
+    "oracle": ("debug_state.bin", "debug_state_bf16.bin"),
     "train": ("train_parity.bin",),
     "rl": ("rl_parity.bin",),
     "generate": ("generate_parity.bin",),
     "eval": ("core_eval.bin",),
     "numerics": ("numerics_golden_10l.bin",),
 }
+
+#: The precisions a model-scoped reference generator can compute in.
+PRECISIONS = ("fp32", "bf16", "fp8")
+
+#: The compute type each precision asks the reference for. The reference reads
+#: ``NANOCHAT_DTYPE`` when ``nanochat.common`` is imported, so a generator kind
+#: states the type before that import. fp8 is not a compute type of the
+#: reference: it keeps bf16 compute and converts the eligible multiplies.
+REFERENCE_DTYPE = {"fp32": "float32", "bf16": "bfloat16", "fp8": "bfloat16"}
+
+#: The smallest matrix dimension ``src/fp8_policy.h`` converts, and the size of
+#: the fixture model's hidden dimension. The second number is what keeps fp8 out
+#: of reach for the committed fixture family.
+FP8_MIN_DIMENSION = 128
 
 
 def selected_command(argv: list[str]) -> str:
@@ -245,6 +267,75 @@ def resolve_out(args, filename: str) -> Path:
     if explicit:
         return Path(explicit)
     return fixtures_dir / filename
+
+
+def precision_from_argv(argv) -> str:
+    """Read ``--precision`` from raw arguments before a kind imports torch.
+
+    The reference reads ``NANOCHAT_DTYPE`` when ``nanochat.common`` is imported,
+    so the type must be known before that import and not when ``argparse``
+    finally runs.
+    """
+    index = 0
+    while index < len(argv):
+        argument = argv[index]
+        if argument == "--precision":
+            if index + 1 >= len(argv):
+                raise SystemExit("--precision needs a value (" +
+                                 ", ".join(PRECISIONS) + ")")
+            return argv[index + 1]
+        if argument.startswith("--precision="):
+            return argument.split("=", 1)[1]
+        index += 1
+    return "fp32"
+
+
+def apply_precision(precision: str) -> str:
+    """State the compute type of one reference run, and settle the fp8 gate.
+
+    ``fp8`` is refused rather than approximated. The reference path is
+    ``nanochat/fp8.py``, which calls ``torch._scaled_mm`` and so needs a device
+    of compute capability 8.9 or 9.0. ``src/fp8_policy.h`` also converts a
+    matrix multiply only when both dimensions are divisible by 16 with the
+    smaller at least ``FP8_MIN_DIMENSION``, and the fixture model is hidden 32
+    with vocabulary 64, so no multiply would convert even on a capable device.
+    """
+    if precision not in PRECISIONS:
+        raise SystemExit(f"--precision {precision!r} is not one of " +
+                         ", ".join(PRECISIONS))
+    if precision == "fp8":
+        raise SystemExit(
+            "--precision fp8 is not available, and this generator does not "
+            "approximate it. The reference path (nanochat/fp8.py) calls "
+            "torch._scaled_mm, which needs a device of compute capability 8.9 "
+            "or 9.0. src/fp8_policy.h converts a matrix multiply only when "
+            "both dimensions are divisible by 16 with the smaller at least "
+            f"{FP8_MIN_DIMENSION}, and the fixture model is hidden 32 with "
+            "vocabulary 64, so no multiply would convert. Record the eligible "
+            "set first (docs/precision.md).")
+    os.environ["NANOCHAT_DTYPE"] = REFERENCE_DTYPE[precision]
+    return precision
+
+
+def add_precision_argument(parser) -> None:
+    """Add ``--precision``: the compute type of one reference run."""
+    parser.add_argument(
+        "--precision",
+        choices=PRECISIONS,
+        default="fp32",
+        help=("the compute type of the reference run. A value other than fp32 "
+              "writes <name>_<precision>.bin, because a low-precision golden is "
+              "a different artifact (docs/precision.md)"))
+
+
+def precision_filename(filename: str, precision: str = "fp32") -> str:
+    """The default output name of one precision: ``x.bin`` becomes ``x_bf16.bin``."""
+    if precision == "fp32":
+        return filename
+    stem, dot, suffix = filename.rpartition(".")
+    if not dot:
+        return filename + "_" + precision
+    return stem + "_" + precision + "." + suffix
 
 
 # --- --check: byte identity against the committed fixture -------------------

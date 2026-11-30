@@ -991,13 +991,21 @@ side.
 
 A parity fixture is a *trajectory*: each step trains from the previous step's
 parameters. A bf16 or fp8 build compares step 0 and the first step of
-`//tests:train_parity_test` and `//tests:sft_step_parity_test`, because the
-first step starts from the fixture's own parameters and is a perturbation of
-the same arithmetic. The measured bf16 first-step errors are a loss of
-`2.98e-4`, a parameter L2 of `4.99e-3`, and a gradient norm of `1.1e-3`, and the
-bounds are twice the largest. `tests/param_stage.h` states the rule and
-`//tests:precision_bf16` and `//tests:precision_fp8` run the legs. The whole
-trajectory in every precision is the numeric trace.
+`//tests:oracle_test`, `//tests:train_parity_test`, and
+`//tests:sft_step_parity_test`, because the first step starts from the fixture's
+own parameters and is a perturbation of the same arithmetic. The measured bf16
+first-step errors are a loss of `2.98e-4`, a parameter L2 of `4.99e-3`, and a
+gradient norm of `1.1e-3` on the training parity, and a forward of `1.22e-4`, a
+backward of `1.71e-3`, an optimizer step of `7.76e-3`, a first-step loss of
+`4.68e-4`, and a first-step parameter set of `4.55e-2` on the oracle.
+`tests/param_stage.h` states the rule, each test states its own bound at twice
+its measurement, and `//tests:precision_bf16` and `//tests:precision_fp8` run the
+legs. The whole trajectory in every precision is the numeric trace.
+
+`//tests:oracle_test` compares a golden per precision: `debug_state.bin` in an
+fp32 build and `debug_state_bf16.bin` in a bf16 build, which
+`tools/dump_fixtures.py oracle --precision bf16` writes from the reference's own
+bf16 path. A missing golden is a named failure, not a skip.
 
 | Artifact | Test | Bound |
 |---|---|---|

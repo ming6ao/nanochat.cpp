@@ -59,6 +59,7 @@ def tracked_files():
 #: C library exports or the build sets, and it appears as a string because a
 #: wrapper table names it. None of them can be set by a session.
 NOT_VARIABLES = (
+    "NANOCHAT_CUDASIM",
     "NANOCHAT_PRECISION",
     "NANOCHAT_PRECISION_BF16",
     "NANOCHAT_PRECISION_FP32",

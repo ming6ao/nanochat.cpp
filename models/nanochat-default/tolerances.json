@@ -89,6 +89,91 @@
       ]
     },
     {
+      "file": "debug_state_bf16.bin",
+      "source": "tests/data/models/nanochat-default/debug_state_bf16.bin",
+      "sha256": "419d4bea5b5b74a026fe38450c114f114e44c2cbbad3e5ce10244aa2c89a3b63",
+      "precision": "bf16",
+      "record_count": 156,
+      "coverage": "every record name in manifest.json resolves to exactly one bound; the first matching entry wins. The bounds are the measured maxima of the reference run that wrote this file, and each one is at least twice its measurement",
+      "records": [
+        {
+          "match": "config/*",
+          "bound": {
+            "mode": "exact",
+            "source": "tests/oracle_test.cc: fixture configuration"
+          }
+        },
+        {
+          "match": "input/*",
+          "bound": {
+            "mode": "exact",
+            "source": "tests/oracle_test.cc: fixture inputs"
+          }
+        },
+        {
+          "match": "param/*",
+          "bound": {
+            "mode": "exact",
+            "source": "tests/oracle_test.cc: the initial parameters are inputs, and the reference stores them in fp32 even in a bf16 run"
+          }
+        },
+        {
+          "match": "forward/*",
+          "bound": {
+            "mode": "absolute",
+            "atol": 0.00025,
+            "rtol": 0.0,
+            "source": "tests/oracle_test.cc kBf16ForwardTolerance; the measured bf16 maximum is 1.22e-4"
+          }
+        },
+        {
+          "match": "grad/*",
+          "bound": {
+            "mode": "absolute",
+            "atol": 0.0035,
+            "rtol": 0.0,
+            "source": "tests/oracle_test.cc kBf16BackwardTolerance; the measured bf16 maximum is 1.71e-3"
+          }
+        },
+        {
+          "match": "step/0/param/*",
+          "bound": {
+            "mode": "absolute",
+            "atol": 0.016,
+            "rtol": 0.0,
+            "source": "tests/oracle_test.cc kBf16OptimizerTolerance at step 0; the recorded parameter set is an input, and the measured error is 0"
+          }
+        },
+        {
+          "match": "step/1/param/*",
+          "bound": {
+            "mode": "absolute",
+            "atol": 0.016,
+            "rtol": 0.0,
+            "source": "tests/oracle_test.cc kBf16OptimizerTolerance and kBf16TrajectoryParamTolerance; the first step is the only one a low-precision build compares, and the measured maximum is 4.55e-2"
+          }
+        },
+        {
+          "match": "step/*/loss",
+          "bound": {
+            "mode": "absolute",
+            "atol": 0.001,
+            "rtol": 0.0,
+            "source": "tests/oracle_test.cc kBf16TrajectoryLossTolerance; the measured bf16 maximum is 4.68e-4"
+          }
+        },
+        {
+          "match": "step/*/param/*",
+          "bound": {
+            "mode": "absolute",
+            "atol": 0.1,
+            "rtol": 0.0,
+            "source": "tests/oracle_test.cc kBf16TrajectoryParamTolerance; the measured bf16 first-step maximum is 4.55e-2, and the steps after the first are recorded and not compared"
+          }
+        }
+      ]
+    },
+    {
       "file": "core_eval.bin",
       "source": "tests/data/models/nanochat-default/core_eval.bin",
       "sha256": "28f6f8f174a471fd6772c0ab947bde02a282ce307acf7687d27a6f9bbf7d4e6e",

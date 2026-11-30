@@ -71,6 +71,7 @@ MODEL_FIXTURES_ROOT = REPO_ROOT / "tests" / "data" / "models"
 #: model-scoped fixture file.
 GENERATOR_FOR = {
     "debug_state.bin": ("oracle", None),
+    "debug_state_bf16.bin": ("oracle", "bf16"),
     "core_eval.bin": ("eval", None),
     "train_parity.bin": ("train", None),
     "generate_parity.bin": ("generate", None),

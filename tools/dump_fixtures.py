@@ -42,11 +42,13 @@ import textwrap
 
 from fixture_common import (COMMANDS, MODEL_FIXTURES, USAGE,
                             add_check_argument, add_model_argument,
+                            add_precision_argument, apply_precision,
                             as_f32 as _as_f32, as_i32 as _as_i32,
                             check_committed_manifest, check_generated,
                             build_config, compare_fixture_bytes,
                             model_fixtures_dir,
-                            model_from_argv, resolve_out,
+                            model_from_argv, precision_filename,
+                            precision_from_argv, resolve_out,
                             scalar as _scalar, selected_command,
                             torch_available)
 
@@ -120,6 +122,23 @@ if _command == 'oracle':
         The script forces the CPU and disables ``torch.compile`` so the output is
         deterministic and never touches the local GPU.
 
+        The precision of the run
+        ------------------------
+        ``--precision bf16`` records the same quantities computed by the
+        reference's own bf16 path. The reference keeps the master weights in
+        fp32 and casts the matrix multiplies, so the ``param/*`` and
+        ``grad/<name>`` records stay fp32 values and the forward, the loss, and
+        the trajectory carry bf16 rounding. The output is
+        ``debug_state_bf16.bin``, beside this file: a low-precision golden is a
+        different artifact, and the fp32 file stays byte for byte what it was.
+        ``tests/oracle_test.cc`` compares the golden of its own build precision.
+
+        ``--precision fp8`` is refused, and says why. Generate from the
+        reference virtual environment, which holds torch and numpy::
+
+            CUDA_VISIBLE_DEVICES= python3 tools/dump_fixtures.py oracle
+            CUDA_VISIBLE_DEVICES= python3 tools/dump_fixtures.py oracle --precision bf16
+
     """)
     from fixture_format import FixtureWriter
     import argparse
@@ -127,6 +146,11 @@ if _command == 'oracle':
     import struct
     import sys
     from pathlib import Path
+
+    # The compute type of this run, stated before the reference is imported,
+    # because the reference reads `NANOCHAT_DTYPE` at import
+    # (`nanochat/common.py`).
+    PRECISION = apply_precision(precision_from_argv(_argv))
 
     # Force CPU *before* importing torch: the fixture is the CPU oracle and the
     # host has one shared GPU that must not be touched here.
@@ -145,6 +169,7 @@ if _command == 'oracle':
     from nanochat_cpp.reference import ensure_reference_on_path  # noqa: E402
 
     ensure_reference_on_path()
+    from nanochat.common import COMPUTE_DTYPE  # noqa: E402
     from nanochat.gpt import GPT, GPTConfig  # noqa: E402
 
     # Tiny but structurally complete: two blocks, grouped-query attention, value
@@ -190,6 +215,13 @@ if _command == 'oracle':
         model = GPT(config, pad_vocab_size_to=args.pad_to)
         model.init_weights()
         model.to(torch.float32)
+        # The reference keeps the master weights in fp32 and computes in
+        # `COMPUTE_DTYPE`, but `model.to` casts the rotary cache too, and the
+        # forward asserts that the cache holds the compute type
+        # (`nanochat/gpt.py`). Restore the cache and leave the masters in fp32.
+        if model.cos.dtype != COMPUTE_DTYPE:
+            model.cos = model.cos.to(COMPUTE_DTYPE)
+            model.sin = model.sin.to(COMPUTE_DTYPE)
         model.eval()
 
         padded_vocab = model.lm_head.weight.shape[0]
@@ -218,19 +250,27 @@ if _command == 'oracle':
         loss.backward()
         handle.remove()
 
-        raw = raw_holder["raw"][..., : args.vocab]
+        # The softcap reconstruction is a consistency check on the formula and
+        # not on the compute type, so it reads both sides in fp32. A bf16 run
+        # would otherwise compare an fp32 logits tensor with a bf16
+        # reconstruction.
+        raw = raw_holder["raw"][..., : args.vocab].float()
         with torch.no_grad():
             recapped = SOFTCAP * torch.tanh(raw / SOFTCAP)
-        if not torch.allclose(capped.detach(), recapped, atol=1e-6, rtol=1e-5):
+        if not torch.allclose(capped.detach().float(), recapped, atol=1e-6,
+                              rtol=1e-5):
             raise AssertionError("softcap reconstruction does not match gpt.py forward")
 
         # Analytic classifier gradients: softmax cross-entropy through the softcap.
+        # Both intermediate products are computed in fp32, so a bf16 run records
+        # the rounding of the forward and not the rounding of this arithmetic.
         with torch.no_grad():
-            probs = F.softmax(capped.detach(), dim=-1)
+            capped_f32 = capped.detach().float()
+            probs = F.softmax(capped_f32, dim=-1)
             one_hot = F.one_hot(targets, num_classes=args.vocab).to(probs.dtype)
             count = float(args.batch * args.seq)
             grad_capped = (probs - one_hot) / count
-            softcap_derivative = 1.0 - (capped.detach() / SOFTCAP).square()
+            softcap_derivative = 1.0 - (capped_f32 / SOFTCAP).square()
             grad_raw = grad_capped * softcap_derivative
 
         writer = FixtureWriter(Path(args.out))
@@ -326,8 +366,10 @@ if _command == 'oracle':
         parser.add_argument("--window", default=DEFAULT_WINDOW)
         parser.add_argument("--pad-to", type=int, default=DEFAULT_PAD_TO)
         parser.add_argument("--adam-eps", type=float, default=1e-4)
+        add_precision_argument(parser)
         args = parser.parse_args(argv)
-        args.out = str(resolve_out(args, "debug_state.bin"))
+        args.out = str(resolve_out(
+            args, precision_filename("debug_state.bin", args.precision)))
         return args
 
 

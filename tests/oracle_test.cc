@@ -86,22 +86,66 @@ using nanochat::TrainModel;
 using nanochat::oracle::Fixture;
 using nanochat::oracle::Tensor;
 
-// Tolerances. Both the CPU and the fp32 CUDA backend are expected to agree with
-// the PyTorch fixture to single-precision roundoff for the forward and the
-// backward.
-constexpr double kForwardTolerance = 1e-5;
-constexpr double kBackwardTolerance = 1e-5;
+// Tolerances. The fp32 bounds are the reference's single-precision roundoff:
+// both the CPU and the fp32 CUDA backend are expected to agree with the
+// PyTorch fixture that closely.
+//
+// A bf16 build cannot use them. It rounds every stored activation, so a
+// computed quantity carries one bf16 step of the value's magnitude, which is
+// four orders of magnitude wider than the fp32 unit. Every run prints its
+// maxima, and each bf16 bound is at least twice the measurement of the
+// committed `debug_state_bf16.bin`.
+constexpr double kFp32ForwardTolerance = 1e-5;
+constexpr double kFp32BackwardTolerance = 1e-5;
 // A single optimizer step driven by the fixture's recorded gradients isolates
 // the optimizer from backward roundoff and must match to fp32 roundoff.
-constexpr double kOptimizerTolerance = 1e-5;
+constexpr double kFp32OptimizerTolerance = 1e-5;
 // The full `TrainStep` loop is a strict gate. The fixture records an AdamW
 // `eps` of 1e-4 (`config/opt/adam_eps`): several fixture parameters have a true
 // gradient of exactly zero at this initialization, so at nanochat's default
 // `eps=1e-10` their fp32 backward roundoff is amplified into large spurious
 // updates. The larger `eps` freezes those directions and the trajectory
-// becomes reproducible to fp32 roundoff. The measured maximum is printed.
-constexpr double kTrajectoryLossTolerance = 1e-5;
-constexpr double kTrajectoryParamTolerance = 1e-4;
+// becomes reproducible to fp32 roundoff.
+constexpr double kFp32TrajectoryLossTolerance = 1e-5;
+constexpr double kFp32TrajectoryParamTolerance = 1e-4;
+
+// The measured bf16 maxima: a forward of `1.22e-4`, a backward of `1.71e-3`, an
+// optimizer step of `7.76e-3`, a first-step loss of `4.68e-4`, and a first-step
+// parameter set of `4.55e-2`.
+constexpr double kBf16ForwardTolerance = 2.5e-4;
+constexpr double kBf16BackwardTolerance = 3.5e-3;
+constexpr double kBf16OptimizerTolerance = 1.6e-2;
+constexpr double kBf16TrajectoryLossTolerance = 1e-3;
+constexpr double kBf16TrajectoryParamTolerance = 1e-1;
+
+// The internal consistency of one fixture, compared with itself: the softcap,
+// the cross-entropy, the analytic classifier gradients, and the AdamW update.
+// These checks hold in every precision, because the generator computes those
+// records in fp32 beside the run. The measured bf16 maxima are `9.85e-10`,
+// `3.05e-7`, `3.15e-9`, and `1.74e-7`, so the bounds are the fp32 ones and they
+// keep 30 times the worst measurement.
+constexpr double kFixtureRoundoff = 1e-6;
+constexpr double kFixtureLossRoundoff = 1e-5;
+
+inline bool Fp32Build() { return nanochat::testutil::kFp32Compute; }
+
+inline double ForwardTolerance() {
+  return Fp32Build() ? kFp32ForwardTolerance : kBf16ForwardTolerance;
+}
+inline double BackwardTolerance() {
+  return Fp32Build() ? kFp32BackwardTolerance : kBf16BackwardTolerance;
+}
+inline double OptimizerTolerance() {
+  return Fp32Build() ? kFp32OptimizerTolerance : kBf16OptimizerTolerance;
+}
+inline double TrajectoryLossTolerance() {
+  return Fp32Build() ? kFp32TrajectoryLossTolerance
+                     : kBf16TrajectoryLossTolerance;
+}
+inline double TrajectoryParamTolerance() {
+  return Fp32Build() ? kFp32TrajectoryParamTolerance
+                     : kBf16TrajectoryParamTolerance;
+}
 constexpr float kSoftcap = 15.0f;
 
 double g_max_forward_error = 0.0;
@@ -109,6 +153,23 @@ double g_max_backward_error = 0.0;
 double g_max_optimizer_error = 0.0;
 double g_max_trajectory_loss_error = 0.0;
 double g_max_trajectory_param_error = 0.0;
+// The fixture against itself: the softcap reconstruction, the cross-entropy,
+// the analytic classifier gradients, and the AdamW update the fixture records.
+// These print, because a low-precision golden needs its own bound and a reader
+// takes it from this line.
+double g_max_softcap_error = 0.0;
+double g_max_softcap_grad_error = 0.0;
+double g_max_adamw_error = 0.0;
+double g_max_fixture_loss_error = 0.0;
+
+// The fused-path checks compare a kernel against a host reference computed in
+// double, so in fp32 the deviation is single-precision roundoff. A bf16 build
+// rounds the kernel itself, and the band below keeps at least twice the
+// measurement of the committed run: the measured deviations are `3.2e-3` on an
+// output near `0.62`, `0.106` on a statistic near `57`, and `2e-3`, `1.6e-2`,
+// and `7.6e-2` on the three gradients. `oracle_test` prints each one.
+inline double FusedPathAtol() { return Fp32Build() ? 1e-4 : 2e-2; }
+inline double FusedPathRtol() { return Fp32Build() ? 1e-3 : 1e-1; }
 
 std::string Format(const char* fmt, ...) {
   char buffer[512];
@@ -170,6 +231,22 @@ std::string LocateFixture() {
                            Join(candidates));
 }
 
+// The golden of this build's precision. A low-precision build reads
+// `debug_state_<precision>.bin` beside the fp32 file, because a bf16 golden is
+// a different artifact with its own bound (`docs/precision.md`).
+std::string PrecisionGoldenPath(const std::string& fp32_path) {
+  const std::string precision = nanochat::testutil::BuildPrecisionName();
+  if (precision == "fp32") return fp32_path;
+  const std::string suffix = ".bin";
+  if (fp32_path.size() <= suffix.size() ||
+      fp32_path.compare(fp32_path.size() - suffix.size(), suffix.size(),
+                        suffix) != 0) {
+    return fp32_path;
+  }
+  return fp32_path.substr(0, fp32_path.size() - suffix.size()) + "_" +
+         precision + suffix;
+}
+
 double CrossEntropy(const float* logits, const std::int32_t* targets, int batch,
                     int seq, int vocab) {
   const int count = batch * seq;
@@ -217,7 +294,8 @@ void CheckAdamWStep1(const Fixture& fixture, const std::string& name, double lr,
     max_diff = std::max(max_diff,
                         std::fabs(updated - static_cast<double>(p1_data[i])));
   }
-  EXPECT_TRUE(max_diff < 1e-6)
+  g_max_adamw_error = std::max(g_max_adamw_error, max_diff);
+  EXPECT_TRUE(max_diff < kFixtureRoundoff)
       << Format("AdamW step-1 mismatch for %s: max |diff| = %.3g", name.c_str(),
                 max_diff);
 }
@@ -397,14 +475,18 @@ void RunChecks(const Fixture& fixture) {
         std::max(softcap_error,
                  std::fabs(expected - static_cast<double>(logits_data[i])));
   }
-  EXPECT_TRUE(softcap_error < 1e-6)
+  g_max_softcap_error = softcap_error;
+  EXPECT_TRUE(softcap_error < kFixtureRoundoff)
       << Format("softcap mismatch: max |diff| = %.3g", softcap_error);
 
   // --- 2. cross-entropy loss ----------------------------------------------
   const double recomputed_loss =
       CrossEntropy(logits_data, target_data, static_cast<int>(batch),
                    static_cast<int>(seq), static_cast<int>(vocab));
-  ExpectNear(recomputed_loss, loss.scalar_f32(), 1e-5, "cross-entropy loss");
+  g_max_fixture_loss_error =
+      std::fabs(recomputed_loss - static_cast<double>(loss.scalar_f32()));
+  ExpectNear(recomputed_loss, loss.scalar_f32(), kFixtureLossRoundoff,
+             "cross-entropy loss");
 
   // --- 3. d(loss)/d(logits) ------------------------------------------------
   double grad_logits_error = 0.0;
@@ -440,9 +522,10 @@ void RunChecks(const Fixture& fixture) {
                     static_cast<double>(grad_raw_data[i * vocab + v])));
     }
   }
-  EXPECT_TRUE(grad_logits_error < 1e-6)
+  g_max_softcap_grad_error = std::max(grad_logits_error, grad_raw_error);
+  EXPECT_TRUE(grad_logits_error < kFixtureRoundoff)
       << Format("grad/logits mismatch: max |diff| = %.3g", grad_logits_error);
-  EXPECT_TRUE(grad_raw_error < 1e-6)
+  EXPECT_TRUE(grad_raw_error < kFixtureRoundoff)
       << Format("grad/raw_logits mismatch: max |diff| = %.3g", grad_raw_error);
 
   // --- 4. parameters and gradients ----------------------------------------
@@ -591,7 +674,7 @@ void RunModelParity(const Fixture& fixture) {
     const double diff = std::fabs(static_cast<double>(loss) -
                                   static_cast<double>(want.scalar_f32()));
     g_max_forward_error = std::max(g_max_forward_error, diff);
-    EXPECT_LE(diff, kForwardTolerance)
+    EXPECT_LE(diff, ForwardTolerance())
         << Format("forward/loss: got %.9g want %.9g (|diff|=%.3g)", loss,
                   want.scalar_f32(), diff);
   }
@@ -615,7 +698,7 @@ void RunModelParity(const Fixture& fixture) {
       }
     }
     g_max_forward_error = std::max(g_max_forward_error, max_diff);
-    EXPECT_LE(max_diff, kForwardTolerance)
+    EXPECT_LE(max_diff, ForwardTolerance())
         << Format("forward/raw_logits: max |diff| = %.3g", max_diff);
   }
 
@@ -634,7 +717,7 @@ void RunModelParity(const Fixture& fixture) {
       }
     }
     g_max_forward_error = std::max(g_max_forward_error, max_diff);
-    EXPECT_LE(max_diff, kForwardTolerance)
+    EXPECT_LE(max_diff, ForwardTolerance())
         << Format("forward/logits: max |diff| = %.3g", max_diff);
   }
 
@@ -645,7 +728,7 @@ void RunModelParity(const Fixture& fixture) {
     ASSERT_TRUE(fixture.Has(record))
         << "fixture is missing gradient record '" + record + "'";
     CompareToFixture(view.grad, view.count, fixture.Get(record), record,
-                     kBackwardTolerance, &g_max_backward_error);
+                     BackwardTolerance(), &g_max_backward_error);
   }
 
   // --- 3. optimizer trajectory ---------------------------------------------
@@ -719,7 +802,7 @@ void RunModelParity(const Fixture& fixture) {
           << "fixture is missing trajectory record '" + record + "'";
       CompareToFixture(view.value, view.count, fixture.Get(record),
                        "optimizer step/1 " + std::string(view.name),
-                       kOptimizerTolerance, &g_max_optimizer_error);
+                       OptimizerTolerance(), &g_max_optimizer_error);
     }
   }
 
@@ -740,10 +823,10 @@ void RunModelParity(const Fixture& fixture) {
     ASSERT_TRUE(fixture.Has(record))
         << "fixture is missing trajectory record '" + record + "'";
     CompareToFixture(view.value, view.count, fixture.Get(record), record,
-                     kOptimizerTolerance, &g_max_trajectory_param_error);
+                     OptimizerTolerance(), &g_max_trajectory_param_error);
   }
 
-  for (int k = 1; k <= steps; ++k) {
+  for (int k = 1; k <= nanochat::testutil::ComparedSteps(steps); ++k) {
     model->TrainStep(token_data, target_data, batch, seq, optimizer.get());
     // The fixture records the loss *after* the step, so recompute it on the
     // updated parameters to compare `step/<k>/loss` directly.
@@ -755,7 +838,7 @@ void RunModelParity(const Fixture& fixture) {
                   static_cast<double>(fixture.Get(loss_record).scalar_f32()));
     g_max_trajectory_loss_error =
         std::max(g_max_trajectory_loss_error, loss_diff);
-    EXPECT_LE(loss_diff, kTrajectoryLossTolerance)
+    EXPECT_LE(loss_diff, TrajectoryLossTolerance())
         << Format("%s: got %.9g want %.9g (|diff|=%.3g)", loss_record.c_str(),
                   step_loss, fixture.Get(loss_record).scalar_f32(), loss_diff);
     for (const nanochat::ParamView& view : model->params()) {
@@ -764,9 +847,18 @@ void RunModelParity(const Fixture& fixture) {
       ASSERT_TRUE(fixture.Has(record))
           << "fixture is missing trajectory record '" + record + "'";
       CompareToFixture(view.value, view.count, fixture.Get(record), record,
-                       kTrajectoryParamTolerance,
+                       TrajectoryParamTolerance(),
                        &g_max_trajectory_param_error);
     }
+  }
+  if (!nanochat::testutil::ComparesTrajectory()) {
+    std::printf(
+        "oracle_test: %s\n",
+        ("steps after " +
+         std::to_string(nanochat::testutil::ComparedSteps(steps)) +
+         " are not compared in a low-precision build (they are the end of an "
+         "fp32 trajectory)")
+            .c_str());
   }
 }
 
@@ -921,9 +1013,11 @@ TEST(OracleTest, FusedAttentionParity) {
   std::vector<float> ref_stats;
   const std::vector<float> ref_out =
       nanochat::dev::seqref::AttentionForward(params, q0, k0, v0, &ref_stats);
-  CompareHostVectors(nanochat::dev::FromStorage(out.Download()), ref_out, 1e-4,
-                     1e-3, "fused forward out (head_dim 128 window 128)");
-  CompareHostVectors(stats.Download(), ref_stats, 1e-4, 1e-3,
+  CompareHostVectors(nanochat::dev::FromStorage(out.Download()), ref_out,
+                     FusedPathAtol(), FusedPathRtol(),
+                     "fused forward out (head_dim 128 window 128)");
+  CompareHostVectors(stats.Download(), ref_stats, FusedPathAtol(),
+                     FusedPathRtol(),
                      "fused forward stats (head_dim 128 window 128)");
 
   // Feed the reference statistics to the device backward so the comparison
@@ -943,23 +1037,33 @@ TEST(OracleTest, FusedAttentionParity) {
   std::vector<float> ref_dv;
   nanochat::dev::seqref::AttentionBackward(params, q0, k0, v0, ref_stats, w0,
                                            ref_out, &ref_dq, &ref_dk, &ref_dv);
-  CompareHostVectors(nanochat::dev::FromStorage(dq.Download()), ref_dq, 1e-4,
-                     1e-3, "cuBLAS backward dq (head_dim 128 window 128)");
-  CompareHostVectors(nanochat::dev::FromStorage(dk.Download()), ref_dk, 1e-4,
-                     1e-3, "cuBLAS backward dk (head_dim 128 window 128)");
-  CompareHostVectors(nanochat::dev::FromStorage(dv.Download()), ref_dv, 1e-4,
-                     1e-3, "cuBLAS backward dv (head_dim 128 window 128)");
+  CompareHostVectors(nanochat::dev::FromStorage(dq.Download()), ref_dq,
+                     FusedPathAtol(), FusedPathRtol(),
+                     "cuBLAS backward dq (head_dim 128 window 128)");
+  CompareHostVectors(nanochat::dev::FromStorage(dk.Download()), ref_dk,
+                     FusedPathAtol(), FusedPathRtol(),
+                     "cuBLAS backward dk (head_dim 128 window 128)");
+  CompareHostVectors(nanochat::dev::FromStorage(dv.Download()), ref_dv,
+                     FusedPathAtol(), FusedPathRtol(),
+                     "cuBLAS backward dv (head_dim 128 window 128)");
 }
 
 }  // namespace
 
 TEST(OracleTest, Harness) {
-  if (nanochat::testutil::SkipFp32Golden("golden")) {
-    GTEST_SKIP() << "the golden is an fp32 artifact";
-  }
   std::string path;
-  const absl::Status gate1 =
-      nanochat::RunCatching([&] { path = LocateFixture(); });
+  const absl::Status gate1 = nanochat::RunCatching([&] {
+    path = PrecisionGoldenPath(LocateFixture());
+    // A missing low-precision golden is a named failure and not a skip: the
+    // generator writes it from the reference environment.
+    std::ifstream in(path, std::ios::binary);
+    if (!in.good()) {
+      throw std::runtime_error(
+          "missing precision golden '" + path +
+          "'; generate it with 'tools/dump_fixtures.py oracle --precision " +
+          nanochat::testutil::BuildPrecisionName() + "'");
+    }
+  });
   ASSERT_THAT(gate1, IsOk());
 
   Fixture fixture;
@@ -978,6 +1082,11 @@ TEST(OracleTest, Harness) {
       "max trajectory parameter error %.3g\n",
       g_max_forward_error, g_max_backward_error, g_max_optimizer_error,
       g_max_trajectory_loss_error, g_max_trajectory_param_error);
+  std::printf(
+      "oracle_test: fixture self-consistency: softcap %.3g, cross-entropy "
+      "%.3g, classifier gradients %.3g, AdamW step-1 %.3g\n",
+      g_max_softcap_error, g_max_fixture_loss_error, g_max_softcap_grad_error,
+      g_max_adamw_error);
   std::printf("oracle_test: all checks passed\n");
 }
 

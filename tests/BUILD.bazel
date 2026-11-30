@@ -237,7 +237,13 @@ cc_test(
     srcs = ["oracle_test.cc"],
     copts = _BACKEND_COPTS + nanochat_copts(),
     defines = precision_defines(),
-    data = ["data/models/nanochat-default/debug_state.bin"],
+    # The bf16 golden is declared here because a bf16 build reads it
+    # (`PrecisionGoldenPath`). The device leg below keeps the fp32 file: its bf16
+    # bound needs its own measurement, and no device leg has run on this host.
+    data = [
+        "data/models/nanochat-default/debug_state.bin",
+        "data/models/nanochat-default/debug_state_bf16.bin",
+    ],
     args = ["$(rootpath data/models/nanochat-default/debug_state.bin)"],
     deps = [
         "@abseil-cpp//absl/status",
@@ -1254,16 +1260,19 @@ test_suite(
 # They are `manual` and stay out of `all_tests`, because a wildcard run would
 # build them at the default precision and compare the wrong section. The
 # members are the targets whose own fixture carries a low-precision answer: the
-# numeric trace compares its own section, and the model isolation gate and the
-# RL parity fixture hold integers. A PyTorch parity golden is not a member: it is
-# an fp32 trajectory, and no useful low-precision bound exists against it
-# (`tests/param_stage.h`), so those tests state their skip instead of passing.
+# numeric trace compares its own section, the model isolation gate and the RL
+# parity fixture hold integers, and the oracle compares a reference bf16 golden
+# of its own (`debug_state_bf16.bin`). A PyTorch parity golden without a golden
+# of the matching precision is not a member: an fp32 trajectory carries no useful
+# low-precision bound (`tests/param_stage.h`), so those tests state their skip
+# instead of passing.
 #
 test_suite(
     name = "precision_bf16",
     tests = [
         ":model_isolation_test",
         ":numerics_trace_test",
+        ":oracle_test",
         ":rl_parity_test",
         ":sft_step_parity_test",
         ":train_parity_test",

@@ -168,15 +168,27 @@ twice the measured first-step error, and it states that it does not compare the
 final-parameter record. `tests/param_stage.h` states the rule and
 `//tests:precision_bf16` runs the legs.
 
-The numeric trace carries its own bf16 and fp8 sections, and a low-precision
-build compares its own section through the near-tie rule of
-`//tests:numerics_trace_test` (`docs/testing.md`, [greedy tie
-rule](testing.md#greedy-tie-rule)). That gate compares the discrete records.
-The whole-trajectory gate is the bounded-mean class of the same fixture: the
-training loss of each step, the evaluation bits per byte, the SFT loss, and the
-RL loss. A mean averages the independent rounding errors of its terms, so it
-survives the rounding that an argmax cannot, and the fixture states one
-relative bound per record for it.
+Two gates cover a low precision. The numeric trace carries a bf16 and an fp8
+section, and it compares each through the record classes of
+[testing.md](testing.md#record-classes-and-where-the-bounds-live). The second
+gate is a reference bf16 golden, which the next paragraph states.
+
+The oracle phase has a bf16 golden beside the fp32 one: `debug_state_bf16.bin`
+is written by `tools/dump_fixtures.py oracle --precision bf16`, from the
+reference's own bf16 path on the CPU. It records the same forward, backward, and
+optimizer trajectory, and `//tests:oracle_test` compares the golden of its own
+build precision, so a bf16 build now carries a reference verdict on this phase
+instead of a skip. The measured bf16 maxima are a forward of `1.22e-4`, a
+backward of `1.71e-3`, an optimizer step of `7.76e-3`, a first-step loss of
+`4.68e-4`, and a first-step parameter set of `4.55e-2`. Each bound is at least
+twice its measurement, and the test prints every maximum on every run.
+
+A low-precision build compares step 0 and the first step of that trajectory, as
+it does for the training parity, and it prints that the later steps are recorded
+and not compared. The remaining five phases still compare an fp32 golden and
+state their skip. `--precision fp8` is refused by the generator, and it says
+why: the reference path needs compute capability 8.9 or 9.0, and the fixture
+model has no matrix multiply that `src/fp8_policy.h` would convert.
 
 `//tests:sft_parity_test` is a whole-loop fixture, and it states its skip. It
 needs no GPU, it costs about 40 ms, and it carries no tag, so the T0 loop runs
