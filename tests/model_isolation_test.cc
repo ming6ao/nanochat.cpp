@@ -57,6 +57,7 @@
 #include <vector>
 
 #include "absl/status/status.h"
+#include "absl/status/statusor.h"
 #include "nanochat/model_spec.h"
 #include "src/json.h"
 #include "tests/oracle_fixture.h"
@@ -624,26 +625,36 @@ void CheckSecondModelIsIsolated(const std::string& model_dir,
         "the fabricated spec is written into the test's scratch directory, not "
         "into a model package: the second model is not committed (section 2)");
 
-  nanochat::ModelSpec probe;
-  std::string error;
-  Check(nanochat::ParseModelSpec(probe_path, &probe, &error),
-        "the fabricated spec parses through the real reader: " + error);
+  const absl::StatusOr<nanochat::ModelSpec> parsed =
+      nanochat::ParseModelSpec(probe_path);
+  Check(parsed.ok(), "the fabricated spec parses through the real reader: " +
+                         std::string(parsed.status().message()));
+  if (!parsed.ok()) return;
+  const nanochat::ModelSpec& probe = *parsed;
   Check(probe.name == kProbeModel,
         "the fabricated spec names its own model: " + probe.name);
-  Check(nanochat::ValidateModelSpec(probe, &error),
-        "the fabricated spec passes the closed-field-set validation: " + error);
+  const absl::Status probe_valid = nanochat::ValidateModelSpec(probe);
+  Check(probe_valid.ok(),
+        "the fabricated spec passes the closed-field-set validation: " +
+            std::string(probe_valid.message()));
 
   // The two models are different models: same mechanisms, different derived
   // dimensions. A rename would prove nothing.
   const nanochat::ModelSpec& flagship = nanochat::DefaultModelSpec();
   Check(probe.requires_features == flagship.requires_features,
         "the fabricated model requires the same mechanisms as the flagship");
-  nanochat::Config probe_config;
-  nanochat::Config flagship_config;
-  Check(nanochat::ModelSpecToConfig(probe, &probe_config, &error),
-        "the fabricated spec derives a Config: " + error);
-  Check(nanochat::ModelSpecToConfig(flagship, &flagship_config, &error),
-        "the flagship spec derives a Config: " + error);
+  const absl::StatusOr<nanochat::Config> probe_derived =
+      nanochat::ModelSpecToConfig(probe);
+  const absl::StatusOr<nanochat::Config> flagship_derived =
+      nanochat::ModelSpecToConfig(flagship);
+  Check(probe_derived.ok(), "the fabricated spec derives a Config: " +
+                                std::string(probe_derived.status().message()));
+  Check(flagship_derived.ok(),
+        "the flagship spec derives a Config: " +
+            std::string(flagship_derived.status().message()));
+  if (!probe_derived.ok() || !flagship_derived.ok()) return;
+  const nanochat::Config& probe_config = *probe_derived;
+  const nanochat::Config& flagship_config = *flagship_derived;
   Check(probe_config.seq_len == kProbeSeqLen,
         Format("the fabricated model keeps its own context (%d)",
                probe_config.seq_len));
@@ -694,12 +705,13 @@ void CheckSecondModelIsIsolated(const std::string& model_dir,
 
   // And the flagship's own spec still parses as the flagship: building a second
   // model rewrote nothing on the first model's axis.
-  nanochat::ModelSpec reread;
-  Check(nanochat::ParseModelSpec(model_dir + "/spec.json", &reread, &error),
-        "models/nanochat-default/spec.json still parses: " + error);
-  Check(reread.name == kModel,
+  const absl::StatusOr<nanochat::ModelSpec> reread =
+      nanochat::ParseModelSpec(model_dir + "/spec.json");
+  Check(reread.ok(), "models/nanochat-default/spec.json still parses: " +
+                         std::string(reread.status().message()));
+  Check(reread.ok() && reread->name == kModel,
         "models/nanochat-default/spec.json still names the flagship");
-  Check(reread.dimensions.seq_len == flagship_config.seq_len,
+  Check(reread.ok() && reread->dimensions.seq_len == flagship_config.seq_len,
         "the flagship spec's dimensions are unchanged");
 }
 

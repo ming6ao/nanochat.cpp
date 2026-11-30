@@ -129,32 +129,44 @@ directly.
 ```
 
 A function returns a status, or `absl::StatusOr<T>` when it also produces a
-value. The caller reads `ok()`. The three places that keep `bool` write the
-two-line conversion once, where the boundary is. No helper hides it.
+value. The caller reads `ok()`. A place that keeps `bool` writes the two-line
+conversion once, where its boundary is. No helper hides it.
 
 Four rules follow, and [the gates](#the-gates) gates all four.
 
-1. No header under `include/nanochat/` includes an Abseil header. The public
-   surface stays vendor-free, and so does every example.
-2. No file under `backends/` includes one.
+1. A public header names Abseil only when it is on the one list this section
+   records. The list holds `include/nanochat/model_spec.h`, and it is the whole
+   exception. `include/nanochat/config.h` and `include/nanochat/mesh.h` stay
+   vendor-free, because `backends/cuda/gemm.cu` and `backends/cuda/device.cu`
+   reach them.
+2. No file under `backends/` includes one. This record holds one transitive
+   edge:
+   `backends/cuda/fused_overrides.cc` includes `nanochat/plan.h`, and `plan.h`
+   includes `nanochat/model_spec.h`. That file is a host source, so the device
+   pass parses no Abseil header.
 3. No `.cu` or `.cuh` file includes one, because the device pass parses no
-   Abseil header.
+   Abseil header. No device header reaches `model_spec.h`, so rule 1 and this
+   rule agree.
 4. A caller checks `ok()` first. With exceptions off, `value()` on a not-ok
    status stops the process.
+
+A header earns a place on the rule 1 list in one way: no `.cu`, `.cuh`, or
+`backends/` source reaches it, directly or through another header. Run the
+graph walk before you add a name.
 
 ### The migration
 
 The tree held 140 functions that return `bool` and can fill a `std::string*`
-`error`. Rule 1 keeps a vendor name out of a frozen header, so a frozen or
-public header keeps the `bool` signature and the source converts at that
-boundary. The migration set is therefore the sources under `src/`.
+`error`. A header that a device source reaches keeps the `bool` signature, and
+its source converts at that boundary. The migration set is therefore the
+sources under `src/` and the public headers rule 1 admits.
 
 | Step | Package | Sites | State |
 |---|---|---|---|
 | 1 | `src/json.{h,cc}` | 6 | done |
 | 2 | `src/record_file.{h,cc}` | 14 | done |
 | 3 | `src/parquet/format.{h,cc}`, `src/parquet/levels.{h,cc}` | 6 | done |
-| 4 | `src/model_spec.cc` internals | 26 | open |
+| 4 | `include/nanochat/model_spec.h`, `src/model_spec.cc` | 26 | done |
 | 5 | `src/data.cc` internals | 9 | open |
 | 6 | `src/rl_fixture.h`, `src/rl_{worker,step}_command.cc` | 14 | done |
 | 7 | the tail under `src/`, and the handlers of `src/command.h` | about 20 | open |
@@ -162,12 +174,13 @@ boundary. The migration set is therefore the sources under `src/`.
 Three signatures keep the `bool` shape, and each one converts the status at
 its own boundary.
 
-- A frozen header, because rule 1 applies to it. `ParseModelSpec` is the
-  example: it returns `false` and copies `status.message()` into `*error`.
+- A header that a device source reaches, because rule 3 applies to it. Today
+  the list is `nanochat/config.h` and `nanochat/mesh.h`.
 - A command handler, because `int Run*(int, char**)` is the shape `main` fixes.
   A failure prints `status.message()` and returns the exit code.
 - The `DocumentSource` factory shape of `include/nanochat/dataloader.h`, which
-  `OpenParquetSource` implements.
+  `OpenParquetSource` implements. `ParquetReader::Next` overrides it, so the two
+  keep one signature.
 
 Everything else under `src/` returns `Status`, or `StatusOr<T>` when it also
 produces a value.
@@ -180,15 +193,22 @@ the two RL commands held four factories that returned a value and filled
 `error`, so a failure returned a partial configuration. Each one now returns
 `StatusOr<T>`, and the callers read `status()` before they read the value.
 
-Steps 4, 5, and 7 keep the boolean channel, for the reason that follows. There
-the parameter is a chain of validators, as in
-`WantString(value, where, &out, error)`. A status return there needs three
-lines for each of some sixty call sites, and the public signature keeps the
-`bool` shape in any case. The stages bridge at that boundary instead.
+Step 4 took the public signature with it. `ParseModelSpec` and `LookupModelSpec`
+return `StatusOr<ModelSpec>`, `ValidateModelSpec` returns `Status`, and
+`ModelSpecToConfig` returns `StatusOr<Config>`. The out-parameter and its
+`std::string* error` are gone, so a caller reads `ok()` before it reads a value,
+and a rejected spec leaves no partial object behind.
 
-So the shape of the host layer is settled. A leaf returns `Status`. A factory
-that can fail returns `StatusOr<T>`. A chain of validators stays on `bool`
-plus the message.
+Steps 5 and 7 keep the same shape as step 4. A validator returns a `Status` and
+writes through a pointer, which costs one line per field. The boundary is the
+header, not the source, so a source under `src/` joins the migrated list even
+when its header keeps `bool`.
+
+These decisions fix the shape of the host layer. A leaf returns `Status`. A
+factory that can fail returns `StatusOr<T>`. A validator returns `Status` and
+writes through a pointer. A header a device source reaches keeps `bool` and
+converts
+the status at its own edge.
 
 A step lands as one commit that runs the gates of [the gates](#the-gates), and
 it adds its files to the migrated list.
@@ -200,15 +220,16 @@ loop.
 
 | Gate | Rule | Where |
 |---|---|---|
-| `absl` | an `#include "absl/..."` line outside `src/` and `tests/`, or in a `.cu` file | `lint.py` |
+| `absl` | an `#include "absl/..."` line outside `src/` and `tests/`, in a `.cu` file, or in a public header off the rule 1 list | `lint.py` |
 | `errorparam` | a `std::string* error` parameter in a file on the migrated list | `lint.py` |
 | `gloop` | an include of `gloop/**`, whose header stops a build under gcc | `lint.py` |
 | `//src:parquet:levels_test` | an ok status, a failure status, and the message a caller reads | already covered |
 
 The migrated list starts with `src/json` and grows with each step of section
 4.5. It is a list of files that may not go back, so it is a gate from the first
-step instead of the last. `python/tests/lint_test.py` holds one case per
-check, so a check that stops working is itself a failure.
+step instead of the last. The rule 1 list is `ABSL_INCLUDE_HEADERS` in
+`lint.py`, and it names one header. `python/tests/lint_test.py` holds one case
+per check, so a check that stops working is itself a failure.
 
 ### Verification
 
@@ -252,7 +273,11 @@ Three edits remove the dependency.
 2. Remove the `@abseil-cpp` deps from the host targets.
 3. Regenerate `MODULE.bazel.lock`.
 
-No file outside `src/` names an Abseil type, so the migration holds no trap.
+Only `include/nanochat/model_spec.h` names an Abseil type outside `src/`
+today, and no file under `backends/` and no device source names one, so the
+rollback holds no trap there. Steps 5 and 7 add `include/nanochat/data.h` and
+`include/nanochat/model.h` to the rule 1 list. Each header goes back to `bool`
+and a message in the same edit that removes its dep.
 When only `gloop` causes a problem, a `single_version_override` on
 `abseil-cpp` down to `20260526.0` is the narrow move.
 

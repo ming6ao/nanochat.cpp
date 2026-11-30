@@ -41,6 +41,7 @@
 #include <string>
 #include <vector>
 
+#include "absl/status/status.h"
 #include "nanochat/kernels.h"
 #include "src/capability_names.h"
 #include "src/plan_internal.h"
@@ -251,10 +252,11 @@ Plan BuildPlanWithDevice(const PlanRequest& request, const Caps& device,
   const ModelSpec& spec = *request.model;
   plan.spec_name = spec.name;
 
-  std::string spec_error;
-  if (!ValidateModelSpec(spec, &spec_error)) {
+  const absl::Status spec_status = ValidateModelSpec(spec);
+  if (!spec_status.ok()) {
     if (why_not != nullptr) {
-      *why_not = "the model spec is invalid: " + spec_error;
+      *why_not =
+          "the model spec is invalid: " + std::string(spec_status.message());
     }
     return plan;
   }

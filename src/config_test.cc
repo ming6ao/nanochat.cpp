@@ -5,6 +5,8 @@
 #include <string>
 #include <vector>
 
+#include "absl/status/status.h"
+#include "absl/status/statusor.h"
 #include "nanochat/config.h"
 #include "nanochat/model.h"
 #include "nanochat/model_spec.h"
@@ -157,17 +159,23 @@ void CheckSpecDerivesTodaysConfig() {
     return;
   }
   nanochat::ModelSpec spec;
-  std::string error;
-  if (!nanochat::ParseModelSpec(path, &spec, &error)) {
-    Fail("the flagship spec does not parse: " + error);
+  const absl::StatusOr<nanochat::ModelSpec> parsed =
+      nanochat::ParseModelSpec(path);
+  if (!parsed.ok()) {
+    Fail("the flagship spec does not parse: " +
+         std::string(parsed.status().message()));
     return;
   }
+  spec = *parsed;
 
-  nanochat::Config derived;
-  if (!nanochat::ModelSpecToConfig(spec, &derived, &error)) {
-    Fail("the flagship spec does not derive a Config: " + error);
+  const absl::StatusOr<nanochat::Config> derived_or =
+      nanochat::ModelSpecToConfig(spec);
+  if (!derived_or.ok()) {
+    Fail("the flagship spec does not derive a Config: " +
+         std::string(derived_or.status().message()));
     return;
   }
+  const nanochat::Config& derived = *derived_or;
   // Field by field, against the struct `Config`'s own defaults: this is the
   // equality the migration cost is measured in, so it is spelled as a field
   // comparison rather than as a struct comparison - a new field must be added
@@ -212,17 +220,16 @@ void CheckReaderRefusesWhatItDoesNotImplement() {
     Fail("models/nanochat-default/spec.json is not reachable");
     return;
   }
-  nanochat::ModelSpec spec;
-  std::string error;
-
   // A spec format this reader does not implement is refused by number.
   const std::string versioned =
       SpecWithEdit(path, "\"spec_version\": 1", "\"spec_version\": 2");
   WriteTemp("/tmp/nanochat_spec_version.json", versioned);
-  if (nanochat::ParseModelSpec("/tmp/nanochat_spec_version.json", &spec,
-                               &error)) {
+  const absl::StatusOr<nanochat::ModelSpec> version_rejected =
+      nanochat::ParseModelSpec("/tmp/nanochat_spec_version.json");
+  if (version_rejected.ok()) {
     Fail("the reader accepted an unknown spec_version");
-  } else if (error.find("spec_version") == std::string::npos ||
+  } else if (const std::string error(version_rejected.status().message());
+             error.find("spec_version") == std::string::npos ||
              error.find("2") == std::string::npos) {
     Fail("the spec_version rejection does not name the version: " + error);
   }
@@ -231,9 +238,12 @@ void CheckReaderRefusesWhatItDoesNotImplement() {
   const std::string kinded =
       SpecWithEdit(path, "\"mlp\": \"relu_square\"", "\"mlp\": \"geglu\"");
   WriteTemp("/tmp/nanochat_spec_kind.json", kinded);
-  if (nanochat::ParseModelSpec("/tmp/nanochat_spec_kind.json", &spec, &error)) {
+  const absl::StatusOr<nanochat::ModelSpec> kind_rejected =
+      nanochat::ParseModelSpec("/tmp/nanochat_spec_kind.json");
+  if (kind_rejected.ok()) {
     Fail("the reader accepted an unknown block kind");
-  } else if (error.find("geglu") == std::string::npos) {
+  } else if (const std::string error(kind_rejected.status().message());
+             error.find("geglu") == std::string::npos) {
     Fail("the block-kind rejection does not name the kind: " + error);
   }
 
@@ -242,17 +252,23 @@ void CheckReaderRefusesWhatItDoesNotImplement() {
       SpecWithEdit(path, "\"name\": \"nanochat-default\"",
                    "\"name\": \"nanochat-default\", \"hidden_states\": 4");
   WriteTemp("/tmp/nanochat_spec_key.json", keyed);
-  if (nanochat::ParseModelSpec("/tmp/nanochat_spec_key.json", &spec, &error)) {
+  const absl::StatusOr<nanochat::ModelSpec> key_rejected =
+      nanochat::ParseModelSpec("/tmp/nanochat_spec_key.json");
+  if (key_rejected.ok()) {
     Fail("the reader accepted an unknown field");
-  } else if (error.find("hidden_states") == std::string::npos) {
+  } else if (const std::string error(key_rejected.status().message());
+             error.find("hidden_states") == std::string::npos) {
     Fail("the unknown-field rejection does not name the field: " + error);
   }
 
   // A null spec name selects the built-in default, which is the spec that
   // reproduces `Config`'s defaults, so the historical `Create(config)` meaning
   // is intact.
-  if (!nanochat::LookupModelSpec(nullptr, &spec, &error)) {
-    Fail("a null spec name did not resolve: " + error);
+  const absl::StatusOr<nanochat::ModelSpec> fallback =
+      nanochat::LookupModelSpec(nullptr);
+  if (!fallback.ok()) {
+    Fail("a null spec name did not resolve: " +
+         std::string(fallback.status().message()));
   }
 }
 
@@ -270,11 +286,14 @@ void CheckPlanRunsTheCompositionPath() {
     return;
   }
   nanochat::ModelSpec spec;
-  std::string error;
-  if (!nanochat::ParseModelSpec(path, &spec, &error)) {
-    Fail("the flagship spec does not parse: " + error);
+  const absl::StatusOr<nanochat::ModelSpec> parsed =
+      nanochat::ParseModelSpec(path);
+  if (!parsed.ok()) {
+    Fail("the flagship spec does not parse: " +
+         std::string(parsed.status().message()));
     return;
   }
+  spec = *parsed;
   nanochat::PlanRequest request;
   request.model = &spec;
   request.graph = nanochat::GraphKind::kTrain;

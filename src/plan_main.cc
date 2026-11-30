@@ -29,6 +29,7 @@
 #include <string>
 #include <vector>
 
+#include "absl/status/statusor.h"
 #include "nanochat/kernels.h"
 #include "nanochat/model_spec.h"
 #include "nanochat/plan.h"
@@ -218,13 +219,16 @@ int main(int argc, char** argv) {
   }
 
   // The probe spec: a path, a package name, or the built-in default.
-  nanochat::ModelSpec spec;
-  std::string why;
+  nanochat::ModelSpec spec = nanochat::DefaultModelSpec();
   if (!spec_path.empty()) {
-    if (!nanochat::ParseModelSpec(spec_path, &spec, &why)) {
-      std::fprintf(stderr, "plan_main: %s\n", why.c_str());
+    const absl::StatusOr<nanochat::ModelSpec> parsed =
+        nanochat::ParseModelSpec(spec_path);
+    if (!parsed.ok()) {
+      std::fprintf(stderr, "plan_main: %s\n",
+                   std::string(parsed.status().message()).c_str());
       return 1;
     }
+    spec = *parsed;
   } else if (!spec_name.empty()) {
     const std::string located = Locate(nanochat::ModelSpecPath(spec_name));
     if (located.empty()) {
@@ -235,18 +239,23 @@ int main(int argc, char** argv) {
                    nanochat::ModelSpecPath(spec_name).c_str());
       return 1;
     }
-    if (!nanochat::ParseModelSpec(located, &spec, &why)) {
-      std::fprintf(stderr, "plan_main: %s\n", why.c_str());
+    const absl::StatusOr<nanochat::ModelSpec> parsed =
+        nanochat::ParseModelSpec(located);
+    if (!parsed.ok()) {
+      std::fprintf(stderr, "plan_main: %s\n",
+                   std::string(parsed.status().message()).c_str());
       return 1;
     }
+    spec = *parsed;
   } else {
+    // The flagship package's own description, which is the one this tree
+    // ships. A package that is not readable keeps the built-in default.
     const std::string located =
         Locate(nanochat::ModelSpecPath("nanochat-default"));
-    if (!located.empty() && nanochat::ParseModelSpec(located, &spec, &why)) {
-      // The flagship package's own description, which is the one this tree
-      // ships.
-    } else {
-      spec = nanochat::DefaultModelSpec();
+    if (!located.empty()) {
+      const absl::StatusOr<nanochat::ModelSpec> parsed =
+          nanochat::ParseModelSpec(located);
+      if (parsed.ok()) spec = *parsed;
     }
   }
 

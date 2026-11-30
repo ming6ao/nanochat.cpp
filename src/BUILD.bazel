@@ -119,6 +119,7 @@ cc_library(
     deps = [
         ":capability_names",
         ":model_spec",
+        "@abseil-cpp//absl/status",
         "//include/nanochat:nanochat",
     ] + select({
         # `BuildPlan` reads `kernels::GetCaps()` and the backend's fused-override
@@ -141,6 +142,7 @@ cc_binary(
     deps = [
         ":model_spec",
         ":plan",
+        "@abseil-cpp//absl/status:statusor",
         "//include/nanochat:nanochat",
     ],
 )
@@ -400,6 +402,10 @@ cc_library(
         # `mesh_train.cc` and `sft_shard.cc` read the `NCSFT001` shard through
         # the shared record file.
         ":record_file",
+        # `model_factory.cc` reads the selector's status before it reads the
+        # spec, and the derived `Config` the same way.
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
         "//include/nanochat:nanochat",
     ],
 )
@@ -521,6 +527,8 @@ cc_test(
     data = ["//models/nanochat-default:files"],
     deps = [
         ":model",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
         "//include/nanochat:nanochat",
     ],
     size = "small",

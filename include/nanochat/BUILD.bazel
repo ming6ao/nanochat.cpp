@@ -24,4 +24,13 @@ cc_library(
     # `include/` goes on the compile line; headers resolve as
     # "nanochat/<name>.h" from any package.
     includes = [".."],
+    # `model_spec.h` is the one public header that names Abseil: a rejection is
+    # a `Status` and a read that produces a description is a `StatusOr`. No
+    # `.cu` or `backends/` source reaches it, so this dependency puts no Abseil
+    # header in the device pass (`docs/dependency-admission.md`, the boundary
+    # rule).
+    deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+    ],
 )

@@ -16,6 +16,8 @@
 #include <string>
 #include <vector>
 
+#include "absl/status/status.h"
+#include "absl/status/statusor.h"
 #include "nanochat/kernels.h"
 #include "nanochat/logger.h"
 #include "nanochat/model_spec.h"
@@ -193,20 +195,24 @@ std::unique_ptr<Model> CreateTrainModel(const Config& config, SpecSource source,
   // absence of a spec.)
   ModelSpec spec;
   std::string why;
-  if (!LookupModelSpec(spec_name, &spec, &why)) {
-    if (error != nullptr) *error = why;
+  const absl::StatusOr<ModelSpec> looked_up = LookupModelSpec(spec_name);
+  if (!looked_up.ok()) {
+    if (error != nullptr) *error = std::string(looked_up.status().message());
     return nullptr;
   }
+  spec = *looked_up;
 
   // 2. The derived struct, and the check that the caller and the spec describe
   // one model.
-  Config derived;
-  if (!ModelSpecToConfig(spec, &derived, &why)) {
+  const absl::StatusOr<Config> derived_or = ModelSpecToConfig(spec);
+  if (!derived_or.ok()) {
     if (error != nullptr) {
-      *error = "spec \"" + spec.name + "\" is invalid: " + why;
+      *error = "spec \"" + spec.name +
+               "\" is invalid: " + std::string(derived_or.status().message());
     }
     return nullptr;
   }
+  const Config& derived = *derived_or;
   if (!ConfigsAgree(config, derived, &why)) {
     if (error != nullptr) {
       *error =

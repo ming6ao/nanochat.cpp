@@ -55,12 +55,29 @@ ABSL_INCLUDE = re.compile(r'^\s*#\s*include\s*[<"](absl/)')
 ABSL_INCLUDE_PREFIXES = ("src/", "tests/")
 ABSL_INCLUDE_DEVICE = (".cu", ".cuh")
 
+#: The public headers that may include Abseil. A header qualifies when no
+#: `.cu`, `.cuh`, or `backends/` source reaches it, directly or through another
+#: header (docs/dependency-admission.md, the boundary rule). `model_spec.h`
+#: qualifies: a rejection there is a `Status` and a read is a `StatusOr`, and no
+#: device source reaches it. `config.h` and `mesh.h` do not qualify, because
+#: `backends/cuda/gemm.cu` and `backends/cuda/device.cu` reach them, so those two
+#: keep the `bool` shape.
+ABSL_INCLUDE_HEADERS = ("include/nanochat/model_spec.h",)
+
 
 def _under(path: str, prefixes: tuple[str, ...]) -> bool:
     """True when `path` sits under one of `prefixes`."""
     normalized = path.replace("\\", "/")
     return any(normalized.startswith(prefix) or f"/{prefix}" in normalized
                for prefix in prefixes)
+
+
+def _absl_allowed(path: str) -> bool:
+    """True when `path` may include an Abseil header."""
+    if path.endswith(ABSL_INCLUDE_DEVICE):
+        return False
+    return (_under(path, ABSL_INCLUDE_PREFIXES) or
+            _under(path, ABSL_INCLUDE_HEADERS))
 
 #: The files that have moved to the status vocabulary, and therefore hold no
 #: `std::string* error` parameter. The list grows with the migration; a file on
@@ -81,6 +98,8 @@ STATUS_MIGRATED = (
     "src/rl_step_command.cc",
     "src/sft_shard.h",
     "src/sft_shard.cc",
+    "include/nanochat/model_spec.h",
+    "src/model_spec.cc",
 )
 
 ERROR_PARAM = re.compile(r"std::string\s*\*\s*error\b")
@@ -162,9 +181,7 @@ def scan(path: str) -> dict[str, list[str]]:
         if PRECISION_GUARD.search(line) and not path.endswith(
                 PRECISION_GUARD_OWNERS):
             hits["precision"].append(where)
-        if ABSL_INCLUDE.match(line) and not (
-                _under(path, ABSL_INCLUDE_PREFIXES) and
-                not path.endswith(ABSL_INCLUDE_DEVICE)):
+        if ABSL_INCLUDE.match(line) and not _absl_allowed(path):
             hits["absl"].append(where)
         if ERROR_PARAM.search(line) and path.endswith(STATUS_MIGRATED):
             hits["errorparam"].append(where)

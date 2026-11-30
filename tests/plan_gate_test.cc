@@ -41,6 +41,7 @@
 #include <string>
 #include <vector>
 
+#include "absl/status/status.h"
 #include "nanochat/model_spec.h"
 #include "nanochat/plan.h"
 #include "nanochat/tensor.h"
@@ -189,8 +190,9 @@ void CheckHeadWidthIsRejected() {
   spec.dimensions.num_kv_heads = 12;
   spec.dimensions.hidden_dim = 768;  // head width 64
   std::string error;
-  Check(!nanochat::ValidateModelSpec(spec, &error),
-        "a model with head width 64 is refused");
+  const absl::Status refusal = nanochat::ValidateModelSpec(spec);
+  Check(!refusal.ok(), "a model with head width 64 is refused");
+  error = std::string(refusal.message());
   Check(Contains(error, "head_dim must be 128"),
         "the refusal names the one width the tile states: " + error);
 }

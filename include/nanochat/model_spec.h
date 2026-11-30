@@ -5,6 +5,8 @@
 #include <string>
 #include <vector>
 
+#include "absl/status/status.h"
+#include "absl/status/statusor.h"
 #include "nanochat/config.h"
 #include "nanochat/tensor.h"
 
@@ -27,6 +29,12 @@
 //
 // This header sits above the kernel seam: it includes `nanochat/config.h` and
 // `nanochat/tensor.h` and nothing from `backends/`.
+//
+// It is also the one public header that names Abseil: a rejection is a
+// `Status` and a read that produces a description is a `StatusOr<ModelSpec>`.
+// No device source reaches this header, directly or through another header, so
+// the device pass parses no Abseil header (`docs/dependency-admission.md`, the
+// boundary rule). A header that a `.cu` file reaches keeps the `bool` shape.
 
 namespace nanochat {
 
@@ -188,34 +196,32 @@ const ModelSpec& DefaultModelSpec();
 // The file a name refers to: "models/<name>/spec.json".
 std::string ModelSpecPath(const std::string& name);
 
-// Parses a spec file into `*out`. Returns false and writes a one-line reason to
-// `error` when it is not null. Unknown keys are an error, because the field set
-// is closed; so is a `spec_version` this header does not define, a duplicated
-// key, and a value outside its closed vocabulary.
-bool ParseModelSpec(const std::string& path, ModelSpec* out,
-                    std::string* error = nullptr);
+// Parses a spec file. A rejection is the one-line reason the reader refused
+// it, and an unreadable file keeps the status the JSON reader answers. Unknown
+// keys are an error, because the field set is closed; so is a `spec_version`
+// this header does not define, a duplicated key, and a value outside its closed
+// vocabulary.
+[[nodiscard]] absl::StatusOr<ModelSpec> ParseModelSpec(const std::string& path);
 
 // Resolves a name to a spec: a null name yields `DefaultModelSpec()`, any other
 // name is parsed from `ModelSpecPath(name)`. This is the lookup behind
 // `Model::Create`'s selector; it reads the host filesystem and nothing else.
-bool LookupModelSpec(const char* name, ModelSpec* out,
-                     std::string* error = nullptr);
+[[nodiscard]] absl::StatusOr<ModelSpec> LookupModelSpec(const char* name);
 
 // Checks the closed field set and the cross-field rules: a nonempty block list,
 // a positive hidden width, heads that divide it, an even head width for rotary
 // positions, padding at least the vocabulary, `kMha` only when the two head
 // counts are equal, a sliding-window block only inside a positive context, and
 // `requires_features` inside the defined feature bits.
-bool ValidateModelSpec(const ModelSpec& spec, std::string* error = nullptr);
+[[nodiscard]] absl::Status ValidateModelSpec(const ModelSpec& spec);
 
 // Derives the runtime `Config`. `Config` stays the derived struct: it keeps
 // `head_dim()`, `mlp_dim()`, `window_left()` and `Validate()`, and the spec
 // never duplicates them. `window_pattern` is built from the block order ('S'
 // for a sliding-window block, 'L' for a full-context one), so the block list
-// cannot disagree with the window the graph runs. Returns false and writes
-// `error` when a declared fact has no representation in `Config`.
-bool ModelSpecToConfig(const ModelSpec& spec, Config* config,
-                       std::string* error = nullptr);
+// cannot disagree with the window the graph runs. A declared fact that has no
+// representation in `Config` is a rejection.
+[[nodiscard]] absl::StatusOr<Config> ModelSpecToConfig(const ModelSpec& spec);
 
 }  // namespace nanochat
 
