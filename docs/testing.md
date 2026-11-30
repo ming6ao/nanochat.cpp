@@ -78,10 +78,11 @@ tools/nanochat test --profile h100 --suite kernel        # emulated kernels
 tools/nanochat test --profile h100 --suite gemm          # emulated tensor-core GEMM
 tools/nanochat test --profile h100 --suite profile       # device table
 
-# The families beside the kernel suite: the optimizer, the classifier, the
-# embedding, the smear, and the query and key preparation; then the four
-# reduction entry points, which are slower because each dispatches a few
-# thousand blocks; then the coverage ledger of the seam.
+# The other emulation targets. The first compares what
+# `//tests:kernel_emu_test` leaves: AdamW, the embedding lookup, the
+# classifier, the smear, and the query and key preparation. The second
+# compares the reduction entries, which are slower because each dispatches
+# a few thousand blocks. The third is the coverage ledger of the seam.
 tools/nanochat test //tests:family_emu_test
 tools/nanochat test //tests:reduction_emu_test
 tools/nanochat test //tools/cuda_sim:coverage_test
@@ -473,7 +474,7 @@ committed fixtures offline.
 
 ## Finite-difference checks
 
-Kernel families with a backward are checked with a finite-difference gradient
+A kernel entry with a backward is checked with a finite-difference gradient
 test next to the kernel in `backends/cuda/kernels/`. The fused backward is
 derived and tested as a unit; see model.md § No autograd engine.
 `backends/cuda/kernels/README.md` describes the per-kernel test and benchmark
@@ -642,7 +643,7 @@ The fp8 path calls `cublasLtMatmul`. Add the 15 symbols of
 `tools/cuda_sim/cuda_sim.map` under the `libcublasLt.so.12` node. Add the
 eight validation rules in [the speed measures](#the-speed-measures).
 
-The map exports the family, the mock implements it in
+The map exports the `cublasLt` symbols, the mock implements them in
 `tools/cuda_sim/interposer.cc`, and the ABI lives in
 `tools/cuda_sim/cuda_sim_abi.h`. `//tests:cuda_sim_preload_test` issues a
 scaled GEMM through the real `gemm.cu` and asserts the recorded call shape.
@@ -1172,8 +1173,15 @@ per-merge GPU budget in the merge-gate section of [AGENTS.md](../AGENTS.md).
 
 ## Proposed: per-composition replay
 
-**Status: proposed. Awaiting a decision.** No file named in this section exists
-yet. Implement nothing here before the decision.
+**Status: approved for implementation. No file named here exists yet.** The
+change lands as four parts. The first two contain no behaviour change, the third
+deletes one test target and moves its cases, and the fourth is the replay. The
+retirement rule of
+[README.md](README.md#how-to-add-a-document-and-to-retire-one) applies when the
+replay lands: the durable sections move into
+[the emulation tier](#emulation-the-cpu-only-tier) and
+[the numerics integration test](#the-numerics-integration-test), and this
+heading is removed.
 
 ### The gap
 
@@ -1182,127 +1190,281 @@ unit.
 
 | Gate | Names on failure |
 |---|---|
-| `//tests:kernel_emu_test`, `//tests:family_emu_test` | The family and the first offending element of one argument |
+| `//tests:kernel_emu_test`, `//tests:reduction_emu_test` | The seam entry and the first offending element of one argument |
 | The parity gates | The stage: a loss, a gradient norm, a count of bits per byte |
 | The numeric trace | The record: `fp32/gen/ids`, `eval/argmax/<b>` |
 
 A stage is wider than one seam entry. `QkPrepForward` of `src/ops.cc` composes
-a rotation, a row reduction, and a pointwise pass, so it reaches the seam three
-or more times. A wrong span reduction and a wrong rotation order therefore
-report as one stage. The risk list above states the same limit from the other
-side. A floating-point drift can flip no identifier, and only a parity gate sees
-it, and that gate names a stage.
+one reduction and four pointwise calls for the norm of the query, then one more
+pointwise call for its rotation. It composes the same six for the key. So one
+stage reaches the seam twelve times, and the fused path reaches it once. A wrong
+span reduction and a wrong rotation order therefore report as one stage. The
+risk list above states the same limit from the other side. A floating-point
+drift can flip no identifier, and only a parity gate sees it, and that gate
+names a stage.
 
-The family tests do name one seam entry, but the test file picks the shape and
-the parameters. They do not show what a real step calls, in what order, or with
-which parameter values. A divergence that needs a shape the test does not build
-stays invisible.
+The kernel tests do name one seam entry. But the test file picks the shape and
+the parameters, so the tests do not show what a real step calls, in what order,
+or with which parameter values. A divergence that needs a shape the test does
+not build stays invisible.
 
-One seam entry can also carry two arithmetic paths. `QkPrepForward` has a fused
-override and a primitive composition, selected by `kFeatureOverrideQkPrep`. No
-gate compares the two paths against each other on the same input. A replay
-compares them, because both paths are seam calls.
+One composition also carries two arithmetic paths. `src/ops.cc` reads one
+override bit per composition, and each bit swaps a whole composition for one
+fused entry. Three compositions carry a bit today:
+`kFeatureOverrideRmsNorm`, `kFeatureOverrideQkPrep`, and
+`kFeatureOverrideClassifier`. No gate compares a fused path against the
+composition it replaces on the same input. A replay compares them, because both
+paths are seam calls, and the record states which path ran.
 
 This host pays for the ambiguity. The local device is below the compute
 capability the tree supports ([hosts.md](hosts.md)), so the emulated kernels are
 the device instrument, and their verdict is the one an operator reads.
 
-### What llama.cpp proves
+### The precedent, and what it does not give
 
 llama.cpp compares a graph between two backends by running it **one node at a
 time**. `ggml_backend_compare_graph_backend` copies the graph into the second
 backend, then walks the node list. `ggml_graph_view(graph, i, i + 1)` builds a
 one-node subgraph, both backends compute it, and a callback compares the two
-results. The walk is the ordinary forward pass cut into steps, so each comparison
-reads correct inputs. The first mismatch names a node index and an operation.
-
-The reference costs no fixture, because both backends compute one description.
-Two properties transfer. A verdict per node keeps attribution inside the gate.
-A verdict per node keeps the bound tight, because a node does not absorb the
-arithmetic of every node above it.
-
-### What does not transfer
+results. The walk is the ordinary forward pass cut into steps, so each
+comparison reads correct inputs, and the first mismatch names a node index and
+an operation. The reference costs no fixture, because both backends compute one
+description.
 
 This tree has no node list. [architecture.md](architecture.md) states the rule:
 the five graphs are code, so a backward pass is a written program. The replay
-therefore needs a list of **calls** instead of a list of nodes. The seam supplies
-it. `include/nanochat/kernels.h` is closed and versioned, and every device
-kernel reaches the model through it.
+therefore needs a list of **calls** instead of a list of nodes, and the seam
+supplies it. `include/nanochat/kernels.h` is closed and versioned, and every
+device kernel reaches the model through it.
+
+The seam is at version 4 (`kKernelSeamVersion`) and holds 33 entries. A replay
+records the seam and not the graph, so it attributes a divergence to a seam
+entry. A wrong composition order stays the parity gates' business.
+
+### What the seam offers today
+
+The two implementations already exist in the tree, and neither defines the
+seam's own names. That is what makes one binary possible.
+
+- `//backends/cpu:reference` compiles `backends/cpu/kernels.cc` a second time
+  through `backends/cpu/reference_prelude.h`, so every entry answers under a
+  `CpuRef` name.
+- `//tools/cuda_sim/emu:emulated_kernels` compiles the real device sources
+  through `tools/cuda_sim/emu/emu_prelude.h`, so every emulated entry answers
+  under an `Emu` name, declared in `tools/cuda_sim/emu/emu_kernels.h`.
+
+The coverage is not the whole seam, and the plan states it.
+
+| Group | Entries | Verdict the replay can give |
+|---|---|---|
+| Arithmetic entries | 24 | Emulated device code against the reference, and judged |
+| Memory and device | 6 | Recorded as the allocation map, and not judged |
+| Matrix multiply | 3 | Recorded, and no device leg |
+
+The three matrix-multiply entries have no device leg because the emulated
+backend hands them to `CpuRefGemm` (`backends/cudasim/BUILD.bazel`, the
+delegation rule). A comparison there would compare the reference with itself.
+The hand GEMM of `backends/cuda/gemm/` is not emulated at all, so the replay
+does not judge it.
 
 ### The design
 
-Three parts, all under `tests/`. No part changes `src/`, an interface, or a
-build configuration.
+Three parts, all under `tests/`, plus the preparatory landings below that
+unblock them.
 
-**The recording interposer.** One translation unit defines every entry of
-`kernels.h`. It forwards each call to a wrapped backend, then appends one
-record: the entry name, the parameter bytes, every pointer argument with its
-byte count, and the destination. The tree already uses this shape.
-`tools/cuda_sim/interposer.cc` is a seam implementation that a link selects, so
-a test can link a recording implementation instead of a backend.
+**The record and the recorder.** `tests/replay.h` and
+`tests/replay_recorder.cc`. The recorder defines every entry of the seam, so it
+*is* the seam of the replay binary. A seam entry that the recorder misses is a
+link error at `//src:ops`, so the list cannot drift, and no ledger or count
+guards it. The recorder forwards each call to the `CpuRef` name and appends one
+record:
 
-**The replay driver.** It replays the records in order on both implementations,
-the CPU reference and the emulated device kernels. It gives two verdicts per
-record. The **propagated** verdict compares after each call, so the result of
-call *n* feeds call *n+1*, and the first divergence names the call that started
-the drift. The **isolated** verdict restores the recorded inputs and judges the
-call alone, so one run names every wrong call. The first verdict answers
-"where did this start". The second answers "what is broken".
+- the step, the ordinal, and the entry name;
+- the parameter block, by value, as bytes;
+- one descriptor per pointer argument: the allocation identifier, the byte
+  offset, the byte count, and the direction;
+- the fields that select a code path, such as `PointwiseParams::op` and
+  `GemmMode`;
+- a snapshot of every input, taken at call time, and a snapshot of every output,
+  taken after the call returns.
 
-**The bounds table.** One row per family and precision tier, in the place
-`tests/emu_compare.h` already holds the two-value pair: `1e-5` and `1e-4` for
-fp32, `0.02` and `0.03` for bf16. The default row keeps that pair unchanged, so
-the replay agrees with the existing kit on day one.
+The snapshot is not optional. `src/ops.cc` passes a stack buffer to
+`kernels::Memcpy` from inside the non-fused `RmsNormForward`, and that buffer
+lives only for the call.
+
+The recorder serves the five memory entries itself. It numbers each block from
+`Alloc`, so a recorded address becomes an identifier, and a block keeps its
+number for the life of the run. `Free`, `Memcpy`, `Memset`, and `Synchronize`
+become records like the rest. The recorder reads a destination back through
+`CpuRefMemcpy` and never through `kernels::Memcpy`, because that name would
+re-enter the recorder.
+
+`GetCaps` needs one decision. It answers `CpuRefGetCaps()` with two changes.
+`is_device` stays false, and the recorder sets the override bits that
+`NANOCHAT_REPLAY_FEATURES` names. `is_device` false keeps the pointwise floor of
+`src/ops.cc` out of a tiny step, and the override bits choose the fused path or
+the composition. `Fused()` caches the answer in a function-local static, so one
+process states one feature set. The runner supplies the variable, and one
+process runs one feature set.
+
+**The driver.** `tests/replay_driver.cc`. It replays the records in order on the
+emulated implementation and gives two verdicts for each record.
+
+- The **propagated** verdict compares after each call, so the result of call *n*
+  feeds call *n+1*, and the first divergence names the call that started the
+  drift.
+- The **isolated** verdict allocates fresh buffers, restores the recorded
+  inputs, and judges the call alone, so one run names every wrong call.
+
+The first verdict answers "where did this start". The second answers "what is
+broken". The driver skips a record whose entry has no device leg, and the
+summary reports the count of skipped calls.
+
+**The bounds.** The two-value pair lives in `tests/emu_compare.h` today, as
+`Atol()` and `Rtol()`, keyed on the build precision alone. The pair gains an
+argument that names the seam entry, and the default row keeps the present
+values, so the three existing tests of the tier do not change.
+
+The two pointwise entries do not get a new number. `docs/contract.md`
+[the accuracy bounds](contract.md#the-accuracy-bounds) already declares one
+absolute bound per pointwise code, over a stated operand envelope, and it states
+the gate form as `abs(got - ref) <= the declared bound`. The replay reads that
+table for the two pointwise entries. Every other entry keeps the pair.
+
+### The step
+
+`tests/replay_step.cc` builds one step at the smallest shape that reaches every
+seam entry. The shape is one `ops::BlockShape` of batch 2, sequence 8, hidden
+64, 4 heads, 2 key-value heads, and head width 16, with `has_ve` true and
+causal masking.
+
+The calls are one `ops::BlockForward` and one `ops::BlockBackward`, then one
+call each of the entries a block does not reach: `ops::SmearForward` and
+`ops::SmearBackward`, `ops::ClassifierForward` and `ops::ClassifierBackward`,
+`ops::LossSumForward`, `ops::GradNormForward`, and one update each of
+`kernels::AdamWUpdate` and `kernels::MuonUpdate`. `kernels::QuantizeFp8` runs
+once so the fp8 quantizer keeps a leg. Every buffer comes from
+`kernels::Alloc`, which is the recorder, so every buffer carries an identifier.
 
 ### The report
 
-One line per divergence, with the step, the ordinal, the entry, the shape, the
-fields that select the code path, the worst relative error, and the bound. A
-summary follows: the first divergent call, the count of divergent calls, and
-the total. A line reads as
-`step 1, call 7 of 41, PointwiseForward(kRsqrt), 4096x64, rel 3.1e-2 > 1e-4`.
+One line per divergence, and one summary.
 
-### What it is not
+```
+step 1, call 7 of 41, PointwiseForward(kRsqrt), 4096x64, rel 3.1e-2 > 1e-4
+```
 
-- It does not replace a committed fixture. A fixture finds a wrong **reference**.
-  The replay finds a wrong **device kernel**.
-- It does not cover a whole model. It runs one step at the smallest shape that
-  reaches every family.
-- It is not a seam change, a backends change, or a runtime facility in `src/`.
+The line carries the step, the ordinal and the count, the entry with the code
+that selected the path, the shape, the worst relative error, and the bound.
+The summary carries the first divergent call, the count of divergent calls, the
+count of skipped calls, and the feature set of the run.
 
 ### The gate
 
-One CPU-only target, `//tests:replay_test`, in the `sim` tag set and under
-`t0-cpu` beside `//tests:kernel_emu_test`. Acceptance has four clauses.
+One payload, one runner, and the runner joins the `all` and `sim_kernel`
+suites. The payload is `//tests:replay_payload`, a `cc_binary` of `small` size
+with the `sim` tag, so it rides the default loop beside
+`//tests:kernel_emu_test`. The runner is `//tests:replay_test`, a `sh_test` in
+the shape `//tests:cuda_sim_preload_test` already uses: it runs the payload once
+per feature set.
 
-1. Both schedule orders of `RunBothOrders` run, so a missing barrier still
-   fails.
-2. On the reference shape and the fp32 tier, the replay reports no divergence.
-3. A test-only shim with one wrong constant in one emulated kernel names its
-   entry and its ordinal on one line, and the run exits non-zero.
-4. The wall clock stays under 5 seconds, which the replay of one step at a tiny
-   shape meets.
+Acceptance has five clauses.
+
+1. Both schedule orders of `RunBothOrders` run the whole record list, so a
+   missing barrier still fails.
+2. On the reference shape and the fp32 tier, both verdicts report no
+   divergence.
+3. One corrupted record makes exactly one divergence. The line names that
+   record's step, ordinal, and entry, and the process exits non-zero. The fault
+   goes into the record store, not into an emulated kernel, because the
+   emulator has no injection hook and the device sources belong to another
+   workstream.
+4. A run with an override bit set records that composition's fused entry. A run
+   with the bit clear records the composition and no fused entry. Clause 4 runs
+   for the three override bits of `src/ops.cc`, so the two arithmetic paths of
+   one composition are compared on one input. `kFeatureFusedAttention` carries
+   no branch in `src/ops.cc`, so it changes no record.
+5. The wall clock of one run stays under 5 seconds.
+
+### The landings
+
+- **The graph split.** The Workflow workstream owns `src/ops.cc`, and the
+  Build workstream owns `src/BUILD.bazel`. A new `//src:ops` library compiles
+  `src/ops.cc` alone. It keeps the `NANOCHAT_SIMULATOR` select that
+  `//src:model` states today, and `//src:model` takes `":ops"` in its
+  dependencies. The
+  include list of `src/ops.cc` is `src/ops.h`, `nanochat/kernels.h`,
+  `nanochat/pointwise_class.h`, and `src/kernel_params_check.h`, so the library
+  is a leaf. The split is needed because `//src:model` links the backend the
+  build selects, and that backend defines the seam names the recorder must own.
+- **The declarations.** The Runtime workstream owns
+  `backends/cpu/reference.h`. The header declares three of the 33 `CpuRef`
+  names today. It gains the other 30, which
+  `backends/cpu/reference_prelude.h` already defines. The header states its own
+  purpose as the declaration half of that pair, so the gap is a defect and not a
+  feature. A test-local copy of those declarations would state a second
+  signature for a symbol the linker binds without a check, so the header is the
+  only sound place.
+- **The `family_emu_test` target.** The Oracle workstream owns `tests/`.
+  The target `//tests:family_emu_test` and the file `tests/family_emu_test.cc`
+  go.
+
+  - Its ten cases move into `RunCases` of `tests/kernel_emu_test.cc`. They are
+    AdamW, the embedding lookup and its scatter-add, the classifier and its
+    backward, the smear and its backwards, and the query and key preparation in
+    both destinations. The three targets call no emulated entry in common
+    today, so the union loses nothing and no case runs twice. After the merge
+    the kernel target compares 19 seam entries and three private exports, and
+    the reduction target compares five, which together are the 24 entries with
+    a device leg.
+  - The reduction entries stay in `//tests:reduction_emu_test`:
+    `RowReduce`, `SpanReduce`, `GradNorm`, `ScalarDot`, and `SumFp32`. Their
+    cost is the launch geometry and not the arithmetic.
+  - The two targets record 0.8 seconds and 21.0 seconds, so the merged target
+    keeps the `small` size class. Both files link the same dependency set, so
+    the change is source-only and one build entry goes. `tests/emu_compare.h`
+    states one tolerance pair for every entry, so the kit does not change.
+  - The label leaves the two command lists that name it:
+    [the emulation tier](#emulation-the-cpu-only-tier) of this document, and
+    [emulation-engine.md](emulation-engine.md). The comment above
+    `:emu_compare` in `tests/BUILD.bazel` lists the cases that arrive from
+    `tests/family_emu_test.cc`, so it moves with them. All four edits land
+    together.
+- **The replay.** The Oracle workstream owns `tests/`. It adds
+  `tests/replay.h`, `tests/replay_recorder.cc`, `tests/replay_driver.cc`,
+  `tests/replay_step.cc`, `tests/replay_main.cc`, `tests/replay_test.sh`, and
+  the build entries above. It adds `:replay_test` to the `all` and `sim_kernel`
+  suites.
+
+### What it is not
+
+- It does not replace a committed fixture. A fixture finds a wrong
+  **reference**. The replay finds a wrong **device kernel**.
+- It does not cover a whole model. It runs one step at the smallest shape that
+  reaches every seam entry.
+- It is not a seam change, a backends change, or a runtime facility in `src/`.
+  The first three parts are a library split, a declaration list, and one deleted
+  test target, and none of them moves a symbol a caller sees.
 
 ### Risks
 
 - The recorder is test code with its own bug surface. A wrong record makes a
-  false failure or a false pass. Clause 3 is the check on that.
-- A recorded pointer may address device memory. The recorder must read it
-  through `kernels::Memcpy`, so one recorder serves both backends.
+  false failure or a false pass. Clause 3 checks the finder and the report, and
+  clause 2 checks the clean run, and neither one proves a snapshot is faithful.
+  Keep the size rule of one entry beside that entry in the recorder.
+- A recorded pointer may address a block the recorder did not allocate, if a
+  caller passes a stack buffer, which `src/ops.cc` does. The recorder stores the
+  bytes and not the address, so the replay reads the snapshot. A pointer the
+  replay cannot resolve is a recorded error and not a silent zero.
 - The replay judges the seam, not the graphs. A wrong composition order is
   caught by the parity gates, not here.
-- One step of records is host memory. Keep the shape at the tiny tier.
-
-### The decision
-
-The decision asked for is one of three.
-
-1. Approve all three parts.
-2. Approve the recording interposer and the driver only, and fold the bounds
-   table into a later change.
-3. Reject, and record the reason here.
-
-On approval, the durable sections of this proposal move into
-[the emulation tier](#emulation-the-cpu-only-tier) and
-[the numerics integration test](#the-numerics-integration-test), and this
-heading is removed.
+- One step of records is host memory. The snapshots of one block step at the
+  tiny shape stay under a few mebibytes, and a larger shape breaks the 5 second
+  budget of clause 5.
+- The tier runs fp32 only, so a bf16 row of the bounds has no measurement
+  behind it. Do not add one without a bf16 run.
+- Three entries have no device leg, and the replay reports them as skipped. A
+  change to the hand GEMM needs `//tests:kernel_emu_test` or a device gate, and
+  this replay cannot replace either.
+- The recorder pins `kKernelSeamVersion` 4. A seam bump is a link error in the
+  recorder, which is the intended prompt to review the record of the new entry.
