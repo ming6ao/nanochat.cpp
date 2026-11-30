@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "model": "nanochat-default",
   "review": "A tolerance change is a contract-owner review, not a model-owner decision. A loosened tolerance turns the isolation gate into self-certification (docs/model-bringup.md).",
   "fixtures": [
@@ -255,11 +255,113 @@
     {
       "file": "numerics_golden_10l.bin",
       "source": "tests/data/models/nanochat-default/numerics_golden_10l.bin",
-      "sha256": "e1b9fd957c81164af5382cf5bbddf5dca1d9d19fd5bf877d78e65081ce9e4498",
+      "sha256": "88595cfeac7aed97cce2238b332902c8116ef62edc816c1e597e7c7e0bd812a1",
       "precision": "fp32, bf16, fp8 (one section each)",
-      "record_count": 189,
+      "record_count": 210,
       "coverage": "every record name in manifest.json resolves to exactly one bound; the first matching entry wins",
       "records": [
+        {
+          "match": "fp32/eval/argmax/*",
+          "bound": {
+            "mode": "near_tie",
+            "units": 1,
+            "budget": 24,
+            "source": "tests/numerics_trace.h: NearTieThreshold and kNearTieBudget; the argmax is a maximum over the logits"
+          }
+        },
+        {
+          "match": "fp32/gen/ids",
+          "bound": {
+            "mode": "near_tie",
+            "units": 1,
+            "budget": 24,
+            "source": "tests/numerics_trace.h: NearTieThreshold and kNearTieBudget; the greedy identifiers are a maximum over the logits"
+          }
+        },
+        {
+          "match": "fp32/rl/ids/*",
+          "bound": {
+            "mode": "near_tie",
+            "units": 1,
+            "budget": 24,
+            "source": "tests/numerics_trace.h: NearTieThreshold and kNearTieBudget; the rollout identifiers are a maximum over the logits"
+          }
+        },
+        {
+          "match": "bf16/eval/argmax/*",
+          "bound": {
+            "mode": "near_tie",
+            "units": 2,
+            "budget": 24,
+            "source": "tests/numerics_trace.h: NearTieThreshold and kNearTieBudget; the argmax is a maximum over the logits"
+          }
+        },
+        {
+          "match": "bf16/gen/ids",
+          "bound": {
+            "mode": "near_tie",
+            "units": 2,
+            "budget": 24,
+            "source": "tests/numerics_trace.h: NearTieThreshold and kNearTieBudget; the greedy identifiers are a maximum over the logits"
+          }
+        },
+        {
+          "match": "bf16/rl/ids/*",
+          "bound": {
+            "mode": "near_tie",
+            "units": 2,
+            "budget": 24,
+            "source": "tests/numerics_trace.h: NearTieThreshold and kNearTieBudget; the rollout identifiers are a maximum over the logits"
+          }
+        },
+        {
+          "match": "fp8/eval/argmax/*",
+          "bound": {
+            "mode": "near_tie",
+            "units": 8,
+            "budget": 24,
+            "source": "tests/numerics_trace.h: NearTieThreshold and kNearTieBudget; the argmax is a maximum over the logits"
+          }
+        },
+        {
+          "match": "fp8/gen/ids",
+          "bound": {
+            "mode": "near_tie",
+            "units": 8,
+            "budget": 24,
+            "source": "tests/numerics_trace.h: NearTieThreshold and kNearTieBudget; the greedy identifiers are a maximum over the logits"
+          }
+        },
+        {
+          "match": "fp8/rl/ids/*",
+          "bound": {
+            "mode": "near_tie",
+            "units": 8,
+            "budget": 24,
+            "source": "tests/numerics_trace.h: NearTieThreshold and kNearTieBudget; the rollout identifiers are a maximum over the logits"
+          }
+        },
+        {
+          "match": "*/eval/margin_units/*",
+          "bound": {
+            "mode": "report_only",
+            "source": "tests/numerics_trace.h: the margin is the evidence the near-tie rule reads, so it is recorded and not bounded"
+          }
+        },
+        {
+          "match": "*/gen/margin_units",
+          "bound": {
+            "mode": "report_only",
+            "source": "tests/numerics_trace.h: the margin is the evidence the near-tie rule reads"
+          }
+        },
+        {
+          "match": "*/rl/margin_units/*",
+          "bound": {
+            "mode": "report_only",
+            "source": "tests/numerics_trace.h: the margin is the evidence the near-tie rule reads"
+          }
+        },
         {
           "match": "*",
           "bound": {

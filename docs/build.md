@@ -94,6 +94,7 @@ from the tracked Bazel configuration, so no row drifts from the build.
 | Configuration | Architecture | Precision | Backend | Simulator |
 |---|---|---|---|---|
 | _the default build_ | `sm_90` | `fp32` | `cpu` | off |
+| `--config=fp32` | — | `fp32` | — | off |
 | `--config=bf16` | — | `bf16` | — | off |
 | `--config=fp8` | — | `fp8` | — | off |
 | `--config=cuda` | — | — | `cuda` | off |

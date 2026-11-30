@@ -5,13 +5,18 @@
 // one section of the committed fixture
 // `tests/data/models/nanochat-default/numerics_golden_10l.bin`:
 //
-//   * the fixture holds the exact class only -- configuration, inputs, token
-//     ids, masks, greedy identifiers, argmax, and valid-target counts -- so the
-//     comparison is byte for byte on every backend and every precision;
+//   * the fixture holds three record classes: the exact class (configuration,
+//     inputs, token ids, masks, and counts), the near-tie class (the greedy
+//     identifiers and the argmax), and the margin records that support it;
+//   * the exact class compares byte for byte on every backend and every
+//     precision;
+//   * a near-tie record compares exactly where its recorded margin exceeds the
+//     tie threshold, and otherwise requires the run to resolve a near tie at
+//     the same position (`tests/numerics_trace.h`);
 //  * the fixture carries one section per precision (`fp32/`, `bf16/`, `fp8/`),
 //     and this build compares the section that names its own precision;
 //   * the floating-point contract is the per-stage parity tests, not this one.
-//     This gate never applies a tolerance.
+//     This gate applies no tolerance to a value.
 //
 // This source builds as `//tests:numerics_trace_test`, and the simulator leg
 // runs that target under `--config=sim`. Its device leg is retired: the
@@ -33,6 +38,7 @@
 #include "gtest/gtest.h"
 #include "nanochat/tensor.h"
 #include "tests/numerics_trace.h"
+#include "tests/param_stage.h"
 #include "tests/test_main.h"
 
 namespace {
@@ -45,6 +51,8 @@ using nanochat::numerics::BuildName;
 using nanochat::numerics::CompareTraces;
 using nanochat::numerics::DefaultShape;
 using nanochat::numerics::kMinMargin;
+using nanochat::numerics::MarginRecordOf;
+using nanochat::numerics::NearTieHolds;
 using nanochat::numerics::PrecisionName;
 using nanochat::numerics::Record;
 using nanochat::numerics::ReferenceConfig;
@@ -79,11 +87,11 @@ std::string LocateFile(int index, const char* relative) {
 // The tie rule: one unit of roundoff must not be able to flip a greedy
 // identifier, so every recorded logit margin must clear a threshold.
 //
-// The margin is a diagnostic, not a fixture record. The rule guards the fp32
+// The margin is a record, and the near-tie rule reads it. The rule guards every
 // leg. A bf16 or fp8 build resolves the logits at 8 mantissa bits, so the top
 // two logits can tie, and the margin is a multiple of the bf16 unit at the
-// logit magnitude. The test still prints the margin, and it still compares the
-// identifiers exactly against the section of its own build.
+// logit magnitude. The test still prints the section minima, and it compares
+// the identifiers through the near-tie rule of its own section.
 void CheckMargin(const std::string& what, double margin) {
   const bool peaked = nanochat::kComputeIsBf16 || margin > kMinMargin;
   ASSERT_TRUE(peaked) << what + ": the logit margin " + std::to_string(margin) +
@@ -176,7 +184,70 @@ void RunTrace() {
 
 }  // namespace
 
+TEST(NumericsTraceTest, NearTieRule) {
+  // The rule the fixture's identifier records use. A peaked position compares
+  // exactly; a tied position may move when the run also sees a tie; a masked
+  // position compares exactly.
+  std::string detail;
+  const double peaked = nanochat::numerics::NearTieThreshold() + 50.0;
+  const std::vector<std::int32_t> want_ids = {415, 84, -1, 253};
+  const std::vector<float> want_margins = {static_cast<float>(peaked), 0.0f,
+                                           0.0f, 1.0f};
+
+  // The same run passes.
+  EXPECT_TRUE(
+      NearTieHolds(want_ids, want_ids, want_margins, want_margins, &detail))
+      << detail;
+
+  // A move at a peaked position fails and names the position.
+  detail.clear();
+  EXPECT_FALSE(NearTieHolds({374, 84, -1, 253}, want_ids, want_margins,
+                            want_margins, &detail));
+  EXPECT_NE(detail.find("element 0"), std::string::npos) << detail;
+
+  // A move at a tied position passes when the run also sees a tie.
+  detail.clear();
+  EXPECT_TRUE(NearTieHolds({415, 84, -1, 374}, want_ids,
+                           {static_cast<float>(peaked), 0.0f, 0.0f, 1.0f},
+                           want_margins, &detail))
+      << detail;
+
+  // The same move fails when the run resolves a peaked position there.
+  detail.clear();
+  EXPECT_FALSE(NearTieHolds(
+      {415, 84, -1, 374}, want_ids,
+      {static_cast<float>(peaked), 0.0f, 0.0f, static_cast<float>(peaked)},
+      want_margins, &detail));
+  EXPECT_NE(detail.find("without a near tie"), std::string::npos) << detail;
+
+  // A masked position carries no identifier, so it compares exactly.
+  detail.clear();
+  EXPECT_FALSE(NearTieHolds({415, 84, 7, 253}, want_ids, want_margins,
+                            want_margins, &detail));
+  EXPECT_NE(detail.find("element 2"), std::string::npos) << detail;
+
+  // A broad drift fails even where every position is a near tie.
+  {
+    std::vector<std::int32_t> many_ids(64, 7);
+    std::vector<std::int32_t> many_want(64, 3);
+    std::vector<float> tied(64, 0.0f);
+    detail.clear();
+    EXPECT_FALSE(NearTieHolds(many_ids, many_want, tied, tied, &detail));
+    EXPECT_NE(detail.find("above the budget"), std::string::npos) << detail;
+  }
+
+  // The companion naming rule.
+  EXPECT_EQ(MarginRecordOf("fp8/eval/argmax/0"), "fp8/eval/margin_units/0");
+  EXPECT_EQ(MarginRecordOf("bf16/gen/ids"), "bf16/gen/margin_units");
+  EXPECT_EQ(MarginRecordOf("fp32/rl/ids/3"), "fp32/rl/margin_units/3");
+  EXPECT_TRUE(MarginRecordOf("fp8/eval/tokens/0").empty());
+  EXPECT_TRUE(MarginRecordOf("fp8/sft/valid_targets").empty());
+}
+
 TEST(NumericsTraceTest, Harness) {
+  const std::string precision_mismatch =
+      nanochat::testutil::ExpectedPrecisionMismatch();
+  ASSERT_TRUE(precision_mismatch.empty()) << precision_mismatch;
   nanochat::numerics::PinSingleThreaded();
   const absl::Status gate1 = nanochat::RunCatching([&] { RunTrace(); });
   ASSERT_THAT(gate1, IsOk());

@@ -33,7 +33,10 @@ build --@rules_cuda//cuda:archs=sm_90
 # --- Precision --------------------------------------------------------------
 #
 # The selector is a build-time define; there is no runtime dtype dispatch.
+# Every precision is a named config, so a leg can state the one it asks for and a
+# typo stops instead of falling back to the default.
 build --define=precision=fp32
+build:fp32 --define=precision=fp32
 build:bf16 --define=precision=bf16
 # The fp8 tier computes in bf16 and quantizes the eligible matmuls. Put it after
 # a device config so the later `--define` wins: `--config=hopper --config=fp8`.

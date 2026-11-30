@@ -7,7 +7,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <map>
 #include <memory>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -195,9 +197,14 @@ SchedulerConfig TraceSchedulerConfig() {
   return sched;
 }
 
-// The top-1 minus top-2 gap of one logits row, and its argmax.
+// The top-1 minus top-2 gap of one logits row, its argmax, and the gap in units
+// of the compute type at the row's largest magnitude. The unit count is what
+// the near-tie rule compares, because one representable step grows with the
+// magnitude: a margin of `0.0078` is one bf16 step near a magnitude of one, and
+// `0.03125` is one step near four.
 struct Margin {
   float value = 0.0f;
+  float units = 0.0f;
   int argmax = -1;
 };
 
@@ -205,9 +212,11 @@ Margin MarginOf(const float* row, int vocab) {
   Margin margin;
   float best = row[0];
   float second = -std::numeric_limits<float>::infinity();
+  float magnitude = std::fabs(row[0]);
   int best_index = 0;
   for (int j = 1; j < vocab; ++j) {
     const float value = row[j];
+    magnitude = std::max(magnitude, std::fabs(value));
     if (value > best) {
       second = best;
       best = value;
@@ -218,6 +227,14 @@ Margin MarginOf(const float* row, int vocab) {
   }
   margin.value = best - second;
   margin.argmax = best_index;
+  // One step of the compute type at the row's largest magnitude. The build's
+  // compute type carries a 7-bit mantissa in bf16 and fp8 and a 23-bit mantissa
+  // in fp32, so the step is a power of two below the leading bit.
+  constexpr int kMantissaBits = nanochat::kComputeIsBf16 ? 7 : 23;
+  if (magnitude > 0.0f) {
+    const float step = std::ldexp(1.0f, std::ilogb(magnitude) - kMantissaBits);
+    margin.units = step > 0.0f ? margin.value / step : 0.0f;
+  }
   return margin;
 }
 
@@ -319,6 +336,19 @@ Record Int64Record(const std::string& name, std::int64_t value) {
   std::vector<std::uint8_t> payload(8);
   std::memcpy(payload.data(), &value, 8);
   return MakeRecord(name, DType::kInt64, {1}, std::move(payload));
+}
+
+// A float vector. The margins use it, so a reader can see where the run
+// resolved a near tie without recomputing the logits.
+Record Fp32VectorRecord(const std::string& name, const float* values,
+                        std::int64_t count) {
+  std::vector<std::uint8_t> payload(static_cast<std::size_t>(count) *
+                                    sizeof(float));
+  if (count > 0) {
+    std::memcpy(payload.data(), values,
+                static_cast<std::size_t>(count) * sizeof(float));
+  }
+  return MakeRecord(name, DType::kFp32, {count}, std::move(payload));
 }
 
 Record BytesRecord(const std::string& name, const std::string& text) {
@@ -560,13 +590,20 @@ std::vector<Record> RunTrace(const Config& config, const TraceShape& shape,
         static_cast<std::int64_t>(rows) * padded_vocab;
     const std::vector<float> logits =
         ReadFloats(impl->raw_logits(), logits_count);
+    // The margin of every position, beside the identifier it decided. A masked
+    // position carries no identifier, so it records a zero and the comparison
+    // reads it as exact.
+    std::vector<float> margins(static_cast<std::size_t>(rows), 0.0f);
     for (int p = 0; p < rows; ++p) {
       if (argmax[static_cast<std::size_t>(p)] < 0) continue;
       const Margin margin = MarginOf(
           logits.data() + static_cast<std::size_t>(p) * padded_vocab, vocab);
+      margins[static_cast<std::size_t>(p)] = margin.units;
       min_eval_margin =
           std::min(min_eval_margin, static_cast<double>(margin.value));
     }
+    records.push_back(Fp32VectorRecord("eval/margin_units/" + std::to_string(b),
+                                       margins.data(), rows));
   }
   out->min_eval_margin = min_eval_margin;
 
@@ -613,6 +650,8 @@ std::vector<Record> RunTrace(const Config& config, const TraceShape& shape,
     const std::vector<float> logits = ReadFloats(
         impl->raw_logits(), static_cast<std::int64_t>(length) * padded_vocab);
     double min_margin = std::numeric_limits<double>::infinity();
+    std::vector<float> gen_margins(static_cast<std::size_t>(shape.gen_tokens),
+                                   0.0f);
     for (int i = 0; i < shape.gen_tokens; ++i) {
       const std::int64_t position = shape.gen_prompt - 1 + i;
       const Margin margin = MarginOf(
@@ -621,8 +660,11 @@ std::vector<Record> RunTrace(const Config& config, const TraceShape& shape,
       if (margin.argmax != gen_ids[static_cast<std::size_t>(i)]) {
         ++out->gen_path_mismatch;
       }
+      gen_margins[static_cast<std::size_t>(i)] = margin.units;
       min_margin = std::min(min_margin, static_cast<double>(margin.value));
     }
+    records.push_back(Fp32VectorRecord("gen/margin_units", gen_margins.data(),
+                                       shape.gen_tokens));
     out->min_gen_margin = min_margin;
   }
 
@@ -777,6 +819,8 @@ std::vector<Record> RunTrace(const Config& config, const TraceShape& shape,
     double min_margin = std::numeric_limits<double>::infinity();
     for (int r = 0; r < shape.rl_samples; ++r) {
       const std::vector<int>& row = rollout[static_cast<std::size_t>(r)];
+      std::vector<float> rl_margins(static_cast<std::size_t>(shape.rl_tokens),
+                                    0.0f);
       for (int i = 0; i < shape.rl_tokens; ++i) {
         const std::int64_t position = shape.rl_prompt - 1 + i;
         const std::size_t base = (static_cast<std::size_t>(r) * rl_len +
@@ -786,8 +830,11 @@ std::vector<Record> RunTrace(const Config& config, const TraceShape& shape,
         if (margin.argmax != row[static_cast<std::size_t>(position + 1)]) {
           ++out->rl_path_mismatch;
         }
+        rl_margins[static_cast<std::size_t>(i)] = margin.units;
         min_margin = std::min(min_margin, static_cast<double>(margin.value));
       }
+      records.push_back(Fp32VectorRecord("rl/margin_units/" + std::to_string(r),
+                                         rl_margins.data(), shape.rl_tokens));
     }
     out->min_rl_margin = min_margin;
   }
@@ -796,6 +843,54 @@ std::vector<Record> RunTrace(const Config& config, const TraceShape& shape,
   out->parameters = static_cast<int>(params.size());
   return records;
 }
+
+std::string MarginRecordOf(const std::string& record_name) {
+  // The two identifier shapes: a per-batch vector (`eval/argmax/0`,
+  // `rl/ids/0`) and a single row (`gen/ids`). The margin record replaces the
+  // identifier component and keeps everything else, including the section
+  // prefix, so one name resolves inside one section only.
+  for (const char* marker : {"/argmax/", "/ids/"}) {
+    const std::size_t at = record_name.find(marker);
+    if (at != std::string::npos) {
+      const std::size_t after = at + std::strlen(marker);
+      return record_name.substr(0, at) + "/margin_units/" +
+             record_name.substr(after);
+    }
+  }
+  const std::string suffix = "/ids";
+  if (record_name.size() > suffix.size() &&
+      record_name.compare(record_name.size() - suffix.size(), suffix.size(),
+                          suffix) == 0) {
+    return record_name.substr(0, record_name.size() - suffix.size()) +
+           "/margin_units";
+  }
+  return std::string();
+}
+
+namespace {
+
+// The payload of a record as floats.
+std::vector<float> FloatsOf(const std::uint8_t* data, std::size_t bytes) {
+  std::vector<float> values(bytes / sizeof(float));
+  if (!values.empty()) {
+    std::memcpy(values.data(), data, values.size() * sizeof(float));
+  }
+  return values;
+}
+
+// The payload of a record as 32-bit integers.
+std::vector<std::int32_t> IntsOf(const std::uint8_t* data, std::size_t bytes) {
+  std::vector<std::int32_t> values(bytes / sizeof(std::int32_t));
+  if (!values.empty()) {
+    std::memcpy(values.data(), data, values.size() * sizeof(std::int32_t));
+  }
+  return values;
+}
+
+// The near-tie rule lives in the header, so the test can exercise it without a
+// model. This file only reads the payloads.
+
+}  // namespace
 
 TraceComparison CompareTraces(const std::vector<Record>& got,
                               const oracle::Fixture& golden,
@@ -806,15 +901,70 @@ TraceComparison CompareTraces(const std::vector<Record>& got,
     return comparison;
   }
   const std::string prefix = SectionPrefix();
+
+  // The run's records, keyed by the name they carry in the fixture.
+  std::map<std::string, const Record*> run_by_name;
+  for (const Record& record : got) {
+    run_by_name[prefix + record.name] = &record;
+  }
+
+  // A margin record is evidence for the identifier beside it, so the gate
+  // checks that it is finite and does not compare its value. The margin is a
+  // diagnostic: it moves whenever a logit moves, and a logit moves below the
+  // resolution of every recorded mean.
+  std::set<std::string> margin_names;
+  for (const Record& record : got) {
+    const std::string companion = MarginRecordOf(prefix + record.name);
+    if (!companion.empty()) margin_names.insert(companion);
+  }
+
   for (const Record& record : got) {
     const std::string name = prefix + record.name;
     const oracle::Tensor& want = golden.Get(name);
+    ++comparison.compared;
+
+    if (margin_names.count(name) != 0) {
+      const std::vector<float> margins =
+          FloatsOf(record.payload.data(), record.payload.size());
+      for (std::size_t i = 0; i < margins.size(); ++i) {
+        if (!std::isfinite(margins[i])) {
+          Report(label, "record '" + name + "' element " + std::to_string(i) +
+                            " is not a finite margin");
+          ++comparison.failures;
+          break;
+        }
+      }
+      continue;
+    }
+
+    const std::string companion = MarginRecordOf(name);
+    if (!companion.empty()) {
+      const auto margin_it = run_by_name.find(companion);
+      if (margin_it == run_by_name.end()) {
+        Report(label, "record '" + name + "' has no margin record '" +
+                          companion + "'");
+        ++comparison.failures;
+        continue;
+      }
+      const oracle::Tensor& want_margin = golden.Get(companion);
+      const Record& got_margin = *margin_it->second;
+      std::string detail;
+      if (!NearTieHolds(
+              IntsOf(record.payload.data(), record.payload.size()),
+              IntsOf(want.data, want.bytes),
+              FloatsOf(got_margin.payload.data(), got_margin.payload.size()),
+              FloatsOf(want_margin.data, want_margin.bytes), &detail)) {
+        Report(label, "record '" + name + "': " + detail);
+        ++comparison.failures;
+      }
+      continue;
+    }
+
     if (record.payload.size() != want.bytes ||
         std::memcmp(record.payload.data(), want.data, want.bytes) != 0) {
       Report(label, "record '" + name + "' differs from the fixture");
       ++comparison.failures;
     }
-    ++comparison.compared;
   }
   return comparison;
 }

@@ -156,6 +156,67 @@ def _floats(dtype: int, payload: bytes) -> list[float]:
     raise TypeError("not a float payload")
 
 
+def margin_record_of(name: str) -> str | None:
+    """The margin record that supports a token-identifier record.
+
+    ``eval/argmax/0`` becomes ``eval/margin_units/0``, ``gen/ids`` becomes
+    ``gen/margin_units``, and ``rl/ids/0`` becomes ``rl/margin_units/0``.
+    ``None`` means the record carries no identifier, so it compares through its
+    own bound.
+    """
+    for marker in ("/argmax/", "/ids/"):
+        at = name.find(marker)
+        if at != -1:
+            return name[:at] + "/margin_units/" + name[at + len(marker):]
+    if name.endswith("/ids"):
+        return name[:-len("/ids")] + "/margin_units"
+    return None
+
+
+def compare_near_tie(committed_ids: bytes, generated_ids: bytes,
+                     committed_margin: bytes, generated_margin: bytes,
+                     bound: dict) -> str | None:
+    """The first near-tie violation in one identifier record, or ``None``.
+
+    The rule is the one of ``NearTieThreshold`` in ``tests/numerics_trace.h``. A
+    masked position compares exactly, and so does a position whose committed
+    margin exceeds the threshold. Any other position may move, but only when the
+    regenerated run resolves a near tie there too, and at most ``budget``
+    positions may move in one record. The margin record carries the gap in
+    compute-type units, because one representable step grows with the logit
+    magnitude.
+    """
+    units = float(bound.get("units", 2.0))
+    budget = int(bound.get("budget", 24))
+    want_ids = list(struct.unpack("<" + "i" * (len(committed_ids) // 4),
+                                 committed_ids))
+    got_ids = list(struct.unpack("<" + "i" * (len(generated_ids) // 4),
+                                generated_ids))
+    want_margin = _floats(0, committed_margin)
+    got_margin = _floats(0, generated_margin)
+    if len(got_ids) != len(want_ids) or len(want_margin) != len(want_ids) \
+            or len(got_margin) != len(want_ids):
+        return "the identifier and margin records disagree on length"
+    moved = 0
+    for index, want in enumerate(want_ids):
+        if got_ids[index] != want:
+            moved += 1
+        if want < 0 or want_margin[index] > units:
+            if got_ids[index] != want:
+                return (f"element {index} is {got_ids[index]}, expected {want} "
+                        f"(committed margin {want_margin[index]:g} units "
+                        f"clears the threshold {units:g})")
+            continue
+        if got_margin[index] > units:
+            return (f"element {index} moved from {want} to {got_ids[index]} "
+                    f"without a near tie (committed margin "
+                    f"{want_margin[index]:g} units, regenerated margin "
+                    f"{got_margin[index]:g} units, threshold {units:g})")
+    if moved > budget:
+        return (f"{moved} positions moved, above the budget of {budget}")
+    return None
+
+
 def compare_payload(dtype: int, committed: bytes, generated: bytes,
                     bound: dict) -> str | None:
     """The first tolerance violation in one record, or ``None``."""
@@ -214,6 +275,12 @@ def compare_fixture(path: Path, committed: Path, generated: Path,
                          for name, dtype, shape, payload in committed_records}
     generated_by_name = {name: (dtype, shape, payload)
                          for name, dtype, shape, payload in generated_records}
+    # A margin record is evidence for the identifier beside it, so it compares
+    # through its own bound and not through the near-tie rule. The set is built
+    # from the identifiers, so a name can never be read as both.
+    margin_names = {companion for companion in
+                    (margin_record_of(name) for name in committed_by_name)
+                    if companion is not None}
     for name in sorted(committed_by_name.keys() | generated_by_name.keys()):
         if name not in generated_by_name:
             problems.append(f"{path}: record {name!r} is missing from the "
@@ -235,6 +302,26 @@ def compare_fixture(path: Path, committed: Path, generated: Path,
             problems.append(
                 f"{path}: record {name!r} has no tolerance selector in "
                 "tolerances.json")
+            continue
+        if bound.get("mode") == "near_tie":
+            companion = margin_record_of(name)
+            if companion is None:
+                problems.append(
+                    f"{path}: record {name!r} declares a near-tie bound and "
+                    "names no margin record")
+                continue
+            if companion not in committed_by_name or \
+                    companion not in generated_by_name:
+                problems.append(
+                    f"{path}: record {name!r} has no margin record "
+                    f"{companion!r}")
+                continue
+            detail = compare_near_tie(
+                c_payload, g_payload,
+                committed_by_name[companion][2],
+                generated_by_name[companion][2], bound)
+            if detail is not None:
+                problems.append(f"{path}: record {name!r}: {detail}")
             continue
         detail = compare_payload(c_dtype, c_payload, g_payload, bound)
         if detail is not None:

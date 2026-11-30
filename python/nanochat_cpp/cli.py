@@ -465,9 +465,20 @@ def _test_argv(argv: list[str]) -> list[str]:
     else:
         profile, tag_filter = "t0-cpu", "-gpu"
         run_under = f"{SANDBOX} --profile={profile} --"
+    # The three precisions share one Bazel output tree, so a build of one
+    # replaces the other legs' artifacts. State the precision the caller asked
+    # for, so a stale artifact fails with a named message instead of comparing
+    # the wrong section and passing.
+    precision_names = [name for name in config_names
+                       if name in ("fp32", "bf16", "fp8")]
+    if len(precision_names) > 1:
+        die("test: name one precision config, not " + ", ".join(precision_names))
     arguments = [*targets, f"--test_tag_filters={tag_filter}",
                  f"--run_under={run_under}", "--spawn_strategy=local",
                  *configs]
+    if precision_names:
+        arguments.append(
+            f"--test_env=NANOCHAT_EXPECT_PRECISION={precision_names[0]}")
     if device is not None:
         arguments.append(f"--test_env=NANOCHAT_PROFILE={device}")
     if gpu:

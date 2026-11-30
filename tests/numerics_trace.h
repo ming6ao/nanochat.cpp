@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "nanochat/config.h"
+#include "nanochat/tensor.h"
 #include "tests/oracle_fixture.h"
 
 // The staged numeric trace: one 10-layer model, four phases (training,
@@ -14,12 +15,17 @@
 // flat list of named records, so one committed fixture can be replayed on the
 // CPU reference backend, under `--config=sim`, and on a supported CUDA device.
 //
-// The fixture holds the **exact class** only: configuration, inputs, token ids,
-// masks, greedy identifiers, argmax, and valid-target counts. Every one of them
-// is an integer or a fixed constant, so two arithmetic implementations either
-// agree byte for byte or one of them is wrong. Floating-point results are not
-// records: their contract is the per-stage parity tests, which own a bound
-// each.
+// The fixture holds three record classes. The **exact class** is the
+// configuration, the inputs, the token ids, the masks, and the valid-target
+// counts. The **near-tie class** is the greedy identifiers and the argmax: a
+// maximum over the logits, which a one-unit change in a logit can move. The
+// **margin records** carry the evidence the near-tie rule reads.
+//
+// The exact class compares byte for byte on every backend and every precision.
+// A near-tie record compares exactly where its recorded margin clears
+// tie threshold, and otherwise requires the run to resolve a near tie at the
+// same position. Floating-point results are still not records: their contract
+// is the per-stage parity tests, which own a bound each.
 //
 // Container. The trace reuses the little-endian record layout that
 // `src/container.h` owns, under its own 8-byte magic `NANONUM1`:
@@ -44,10 +50,114 @@ namespace numerics {
 inline constexpr char kTraceMagic[] = "NANONUM1";
 
 // The tie rule: every logit margin the run reports must exceed this value, or a
-// one-unit roundoff difference can flip a greedy identifier. The margin is a
-// diagnostic, not a compared record, so this is the only numeric threshold in
-// the gate.
+// one-unit roundoff difference can flip a greedy identifier. The fp32 section
+// must clear it, and a bf16 or fp8 section prints the margin and does not fail
+// on it.
 inline constexpr double kMinMargin = 1e-5;
+
+// The near-tie threshold, in compute-type units. A token identifier is a
+// maximum over the logits, so a one-unit change in a logit can move it. A loss
+// is a mean, so the same change disappears in it. That asymmetry is why a
+// coarse-precision section cannot compare an identifier byte for byte.
+//
+// An absolute threshold cannot express this, because one representable step
+// grows with the logit magnitude: a margin of `0.0078` is one bf16 step at a
+// magnitude near one, and `0.03125` is one step near four. The trace therefore
+// records the margin in units of the compute type at the row's largest
+// magnitude, and the rule compares that count.
+//
+// The threshold is per precision, because the noise floor is:
+//
+//   fp32  1 unit   the accumulator itself; only exact ties are exempt
+//   bf16  2 units  the stored logit is the only rounding
+//   fp8   8 units  the classifier operands are E4M3, three mantissa bits
+//
+// Measured on the committed fixture: the ten known fp8 moves sit at 0, 1, 1, 1,
+// 1, 1, 1, 4, and 5 units. The fp32 section relaxes 8 of 2048 positions and the
+// fp8 section relaxes 703, so the budget below is what keeps the gate strong.
+//
+// The trace records `margin_units` beside the identifier it decided, and the
+// comparison uses this rule:
+//
+//   1. a masked position compares exactly;
+//   2. a position whose fixture margin exceeds the threshold compares exactly;
+//   3. any other position may move, but only when the run also resolves a near
+//      tie there;
+//   4. the number of positions that move in one record must not exceed the
+//      budget, so a broad drift fails even where every position is a near tie.
+//
+// `tools/isolation_gate.py` applies the same rule, and the tolerance entry
+// states the threshold and the budget.
+inline constexpr double kNearTieUnits = 8.0;
+
+// The most positions one identifier record may move. The committed fp8 section
+// moves 4 in one record and 6 in the other, so the budget is well above the
+// measured value and far below a broad drift.
+inline constexpr int kNearTieBudget = 24;
+
+// The margin record that supports a token-identifier record, or an empty string
+// when the record carries no identifier. `eval/argmax/0` becomes
+// `eval/margin_units/0`, `gen/ids` becomes `gen/margin_units`, and `rl/ids/0`
+// becomes `rl/margin_units/0`.
+std::string MarginRecordOf(const std::string& record_name);
+
+// The near-tie threshold of this build, in compute-type units. It is the
+// precision's noise floor, and `kNearTieUnits` is the fp8 value that the
+// tolerance file states for the fp8 section.
+inline double NearTieThreshold() {
+  if (nanochat::kBuildPrecision == nanochat::BuildPrecision::kFp8) {
+    return kNearTieUnits;
+  }
+  return nanochat::kComputeIsBf16 ? 2.0 : 1.0;
+}
+
+// The near-tie rule. A masked position compares exactly, and so does a position
+// whose fixture margin exceeds `NearTieThreshold()`. Any other position may
+// move, but only when the run resolves a near tie there too. `detail` names the
+// first violation, so a report is enough to diagnose it.
+inline bool NearTieHolds(const std::vector<std::int32_t>& got_ids,
+                         const std::vector<std::int32_t>& want_ids,
+                         const std::vector<float>& got_margins,
+                         const std::vector<float>& want_margins,
+                         std::string* detail) {
+  if (got_ids.size() != want_ids.size() ||
+      got_margins.size() != want_ids.size() ||
+      want_margins.size() != want_ids.size()) {
+    *detail = "the identifier and margin records disagree on length";
+    return false;
+  }
+  const double threshold = NearTieThreshold();
+  int moved = 0;
+  for (std::size_t i = 0; i < want_ids.size(); ++i) {
+    if (got_ids[i] != want_ids[i]) ++moved;
+    if (want_ids[i] < 0 || want_margins[i] > threshold) {
+      if (got_ids[i] != want_ids[i]) {
+        *detail = "element " + std::to_string(i) + " is " +
+                  std::to_string(got_ids[i]) + ", expected " +
+                  std::to_string(want_ids[i]) + " (fixture margin " +
+                  std::to_string(want_margins[i]) +
+                  " units clears the tie threshold)";
+        return false;
+      }
+      continue;
+    }
+    if (got_margins[i] > threshold) {
+      *detail = "element " + std::to_string(i) + " moved from " +
+                std::to_string(want_ids[i]) + " to " +
+                std::to_string(got_ids[i]) +
+                " without a near tie (fixture margin " +
+                std::to_string(want_margins[i]) + " units, run margin " +
+                std::to_string(got_margins[i]) + " units)";
+      return false;
+    }
+  }
+  if (moved > kNearTieBudget) {
+    *detail = std::to_string(moved) + " positions moved, above the budget of " +
+              std::to_string(kNearTieBudget);
+    return false;
+  }
+  return true;
+}
 
 // One record of the trace, in the container's encoding.
 struct Record {

@@ -697,9 +697,8 @@ CPU reference. All three hold today.
 #### The fp8 trace leg
 
 The fixture carries an fp8 section beside the fp32 and bf16 sections, so the
-fp8 build compares the discrete records byte for byte. The section is produced
-by the CPU emitter under `--config=fp8`, through `tools/dump_fixtures.py
-numerics`.
+fp8 build compares its own section. The section is produced by the CPU emitter
+under `--config=fp8`, through `tools/dump_fixtures.py numerics`.
 
 The fixture is the **CPU emitter's output**, not a PyTorch fixture. The trace
 compares the discrete results across targets; the PyTorch parity gates are the
@@ -707,13 +706,14 @@ oracle and the training parity. The floating-point fp8 bound is
 [emulation-engine.md](emulation-engine.md#the-numeric-trace), applied by the
 fp8 parity tests, and not by this gate.
 
-The tie rule of testing.md [the numerics integration
-test](#the-numerics-integration-test), [trace inputs](#trace-inputs) guards
-the fp32 leg. A bf16 or fp8 build has ties at the bf16 resolution. The test
-prints the margin and does not fail on it for a bf16 or fp8 build. The greedy
-identifiers are still compared exactly against the fp8 section.
+A bf16 or fp8 build resolves the logits at 8 mantissa bits, so the top two
+logits can tie. The tie rule of [greedy tie rule](#greedy-tie-rule) governs
+the identifiers of every section: a record compares exactly where its margin
+exceeds the tie threshold, and otherwise requires the run to resolve a near tie
+at the same position. The `margin_units` records carry that evidence.
 
-Gate: every leg compares its own section byte for byte.
+Gate: every leg compares its own section, byte for byte on the exact class and
+through the tie rule on the identifiers.
 
 ### The Hopper startup gate
 
@@ -947,24 +947,25 @@ The contract has four clauses.
 1. Each leg equals its fixture section, byte for byte.
 2. A device run reproduces its section across two runs. No target runs one
 today ([the target list](#test-architecture-fixture-replay)).
-3. The greedy token identifiers and the argmax equal the section on every
-   target.
+3. The greedy token identifiers and the argmax hold the section on every
+   target: exactly where the recorded margin clears the tie threshold, and
+   through the tie rule everywhere else.
 4. The caps invariant is exact: a simulated profile changes no value.
 
 Clause 3 uses the sampled evaluation entry of [parity.md](parity.md#e1-sampled-evaluation-rng). parity.md records greedy
-generation as bit-identical. Clause 3 holds only for a peaked model head, and
-a 10-layer model agrees on all three targets. [greedy tie rule](#greedy-tie-rule)
-defines the tie rule.
+generation as bit-identical. [greedy tie rule](#greedy-tie-rule) defines the
+tie rule.
 
 ### Record classes and where the bounds live
 
-The fixture has one class of record, and two kinds of value that are not
+The fixture has three classes of record, and two kinds of value that are not
 records.
 
 | Value | Where it lives | Comparison |
 |---|---|---|
-| Configuration, inputs, token ids, masks, greedy identifiers, argmax, valid-target counts | The fixture | Byte for byte, on every backend and every precision |
-| Logit margins | The run, printed | The tie rule of [greedy tie rule](#greedy-tie-rule). The fp32 leg fails below `1e-5` |
+| Configuration, inputs, token ids, masks, valid-target counts | The fixture | Byte for byte, on every backend and every precision |
+| Greedy identifiers and argmax | The fixture | The tie rule of [greedy tie rule](#greedy-tie-rule): exact where the margin clears the threshold, otherwise a near tie in must be a near tie out |
+| Logit margins | The fixture, beside the identifier they decided | `report_only`: the evidence the tie rule reads. The run must produce a finite value |
 | Loss, gradient norm, parameter L2, bits per byte, reward, advantage | The parity fixtures | One bound per test, below |
 
 | Artifact | Test | Bound |
@@ -1097,13 +1098,44 @@ speed.
 #### Greedy tie rule
 
 A random 10-layer model can produce near-ties at the argmax. One unit of
-roundoff can flip the result. The test records the logit margin and requires
-the margin to exceed a threshold.
+roundoff can flip the result. The trace therefore records the logit margin of
+every position beside the identifier it decided, and compares the identifiers
+through one rule.
+
+A maximum over the logits amplifies a one-unit change; a loss is a mean, so the
+same change disappears in it. That asymmetry is why a coarse-precision section
+cannot compare an identifier byte for byte. The rule is:
+
+1. a masked position compares exactly;
+2. a position whose fixture margin exceeds the tie threshold compares exactly;
+3. any other position may move, but only when the run also resolves a near tie
+   there;
+4. at most 24 positions may move in one record, so a broad drift fails even
+   where every position is a near tie.
+
+The margin is recorded in units of the compute type at the row's largest
+magnitude, not in logits. An absolute threshold cannot work, because one
+representable step grows with the magnitude: a margin of `0.0078` is one bf16
+step near a magnitude of one, and `0.03125` is one step near four. The
+threshold is therefore the precision's noise floor:
+
+| Section | Threshold | Positions exempt, measured |
+|---|---|---|
+| fp32 | 1 unit | 8 of 2048 |
+| bf16 | 2 units | 31 of 2048 |
+| fp8 | 8 units | 703 of 2048 |
+
+The fp8 threshold is eight units because the classifier operands are E4M3, three
+mantissa bits. `tests/numerics_trace.h` states the rule,
+`tools/isolation_gate.py` applies the same rule, and
+`models/nanochat-default/tolerances.json` states the threshold and the budget
+per section.
 
 The implementation measures the margin at the position that predicts each
 sampled token. It reads the logits from the training graph over the whole row,
-so one forward covers every step of a rollout. The threshold is `1e-5`. The
-measured minima of the committed fixture are:
+so one forward covers every step of a rollout. The separate diagnostic
+threshold `kMinMargin` is `1e-5`: the fp32 leg fails below it, and a bf16 or fp8
+leg prints the value. The measured minima of the committed fixture are:
 
 | Section | Evaluation | Generation | RL |
 |---|---|---|---|
@@ -1111,11 +1143,11 @@ measured minima of the committed fixture are:
 | bf16 | `0` | `4.69e-2` | `1.56e-2` |
 | fp8 | `0` | `6.25e-2` | `0` |
 
-The fp32 head is peaked, so the rule passes. A bf16 or fp8 build rounds the
-logits to 7 mantissa bits, so the top two logits can be exactly equal and the
-margin is exactly zero. The test prints the margin for those builds and does
-not fail on it. The discrete records still compare byte for byte, and the
-committed sections are stable.
+A bf16 or fp8 build rounds the logits to 7 mantissa bits, so the top two logits
+can be exactly equal and the margin is exactly zero. Those positions are the
+ones the rule relaxes, and only those. The margin records are evidence, not a
+bound: a margin moves whenever a logit moves, and a logit moves below the
+resolution of every recorded mean.
 
 #### Trace inputs
 
@@ -1161,11 +1193,14 @@ per-merge GPU budget in the merge-gate section of [AGENTS.md](../AGENTS.md).
 ### Risks
 
 - The discrete results are derived from floats, so a change that flips one
-  argmax changes the fixture. That is a real change and a re-emission, not a
-  host difference.
-- A low-precision build can tie at the argmax. [greedy tie rule](#greedy-tie-rule) records the measured
-  margins. If a tie becomes unstable, the fixture is not usable for that
-  section.
+  argmax changes the fixture. A flip at a peaked position is a real change and a
+  re-emission. A flip at a tied position is accepted by
+  [greedy tie rule](#greedy-tie-rule), because no test can tell two tied
+  candidates apart.
+- A low-precision build can tie at the argmax. The margin records make that a
+  measured fact and not a guess, and the tie rule bounds what a tied position
+  may do. A section whose margins are mostly ties still compares every peaked
+  position exactly.
 - A cuBLAS version change can change the device floating-point results. The
   device floating-point contract is `//tests:train_parity_cuda_test`, and the
   tolerance record pins the CUDA and cuBLAS versions.

@@ -1245,6 +1245,44 @@ test_suite(
     tags = ["manual"],
 )
 
+# The precision suites. A target builds at one precision, so each suite runs
+# under one `--config`, and the suite is named as a target because `--suite`
+# resolves the simulator prefix `sim_`:
+#
+#   tools/nanochat test //tests:precision_bf16 --config bf16
+#   tools/nanochat test //tests:precision_fp8  --config fp8
+#
+# They are `manual` and stay out of `all_tests`, because a wildcard run would
+# build them at the default precision and compare the wrong section. The
+# members are the targets whose own fixture carries a low-precision answer: the
+# numeric trace compares its own section, and the model isolation gate and the
+# RL parity fixture hold integers. A PyTorch parity golden is not a member: it is
+# an fp32 trajectory, and no useful low-precision bound exists against it
+# (`tests/param_stage.h`), so those tests state their skip instead of passing.
+#
+test_suite(
+    name = "precision_bf16",
+    tests = [
+        ":model_isolation_test",
+        ":numerics_trace_test",
+        ":rl_parity_test",
+    ],
+    tags = ["manual"],
+)
+
+test_suite(
+    name = "precision_fp8",
+    tests = [
+        ":fp8_gemm_test",
+        ":fp8_graph_test",
+        ":fp8_rounding_test",
+        ":model_isolation_test",
+        ":numerics_trace_test",
+        ":rl_parity_test",
+    ],
+    tags = ["manual"],
+)
+
 # Every simulator suite. It nests the six above, so one label covers the
 # simulator and a new suite joins by one line.
 test_suite(
