@@ -155,11 +155,18 @@ The mechanism:
 
 ## Testing a bf16 build
 
-A bf16 build cannot reproduce a committed fp32 golden, so a test that compares
-against one prints a skip. Those tests keep full strength in the fp32 build.
-The skipped legs are the numeric trace, the oracle, the training parity, the
-scoring parity, the model oracle, the model gradient, and the two Python
-fixtures.
+A bf16 build cannot reproduce a committed fp32 *trajectory*: each step of a
+parity fixture trains from the previous step's parameters, so a build that
+rounds differently separates from the record and never returns. The measured
+bf16 error is a parameter L2 of `0.552` after five steps against a bound of
+`1e-3`.
+
+The first step is different in kind, because it starts from the fixture's own
+parameters. A bf16 build therefore compares step 0 and the first step of
+`//tests:train_parity_test` and `//tests:sft_step_parity_test`, with a bound
+twice the measured first-step error, and it states that it does not compare the
+final-parameter record. `tests/param_stage.h` states the rule and
+`//tests:precision_bf16` runs the legs.
 
 A bf16 build still runs every one of those code paths through the tests that
 do not compare against a golden. The in-build two-path checks run in both

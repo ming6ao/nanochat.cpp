@@ -27,20 +27,35 @@ namespace testutil {
 
 // True when this build stores compute tensors as fp32.
 //
-// A test that compares against a committed fp32 PyTorch golden stops in a
-// low-precision build, and says why.
+// A test that compares against a committed fp32 PyTorch golden states what it
+// compares per precision.
 //
 // The goldens are fp32 artifacts of a *trajectory*: each step trains from the
-// previous step's parameters, and a bf16 or fp8 build follows a different
-// trajectory. The measured bf16 error after five steps is a parameter L2 of
-// `0.55` against a bound of `1e-3`, and a final parameter value of `4.96`, so
-// no useful width exists against an fp32 golden. A low-precision gate needs a
-// bf16 golden of its own, and that is a separate record.
+// previous step's parameters. A bf16 or fp8 build rounds every stored
+// activation, so it separates from the recorded trajectory and never returns.
+// The measured bf16 error is a parameter L2 of `0.552` after five steps against
+// a bound of `1e-3`, and a final parameter value that differs by `4.96`.
 //
-// The low-precision gate that does exist is the numeric trace: its fixture
-// carries a bf16 and an fp8 section, and `//tests:numerics_trace_test` compares
-// its own section through the near-tie rule of `tests/numerics_trace.h`.
+// The first step is different in kind. It starts from the fixture's own
+// parameters, so a low-precision build is a perturbation of the same arithmetic
+// and not a different trajectory. That step is where a kernel, a gradient, or
+// an optimizer fault shows. A low-precision build therefore compares step 0,
+// the first step, and no final-parameter record, and each bound beside a
+// constant carries the value it was measured at.
+//
+// The gate that covers the whole trajectory in every precision is the numeric
+// trace: its fixture carries a bf16 and an fp8 section, and
+// `//tests:numerics_trace_test` compares its own section through the near-tie
+// rule of `tests/numerics_trace.h`.
 inline constexpr bool kFp32Compute = !nanochat::kComputeIsBf16;
+
+// The optimizer steps this build compares against the fixture. A low-precision
+// build compares the first step only, for the reason above.
+inline int ComparedSteps(int steps) { return kFp32Compute ? steps : 1; }
+
+// True when this build compares the whole trajectory, including its final
+// parameter record. A low-precision build does not.
+inline bool ComparesTrajectory() { return kFp32Compute; }
 
 // The precision name of this build: `fp32`, `bf16`, or `fp8`.
 inline std::string BuildPrecisionName() {

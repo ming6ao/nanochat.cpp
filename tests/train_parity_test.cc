@@ -64,15 +64,23 @@ using nanochat::TrainModel;
 using nanochat::oracle::Fixture;
 using nanochat::oracle::Tensor;
 
-// Tolerances. Both sides run fp32 from the same initial parameters over the
-// same batches, so the difference is roundoff that can accumulate over the
+// Tolerances. Both sides run from the same initial parameters over the same
+// batches, so the difference is roundoff that can accumulate over the
 // trajectory. These bounds are a relative-plus-absolute match; the measured
 // maxima are always printed so a slow drift is visible even when it passes.
+//
+// A low-precision build compares the first step only (`tests/param_stage.h`),
+// where it is a perturbation and not a different trajectory. The measured
+// first-step errors of a bf16 build are a loss of `2.98e-4`, a parameter L2 of
+// `4.99e-3`, and a gradient norm of `1.1e-3`. The loss bound already holds; the
+// two that do not are raised to twice the measurement and to four times it.
 constexpr double kLossAtol = 2e-3;
 constexpr double kLossRtol = 2e-3;
-constexpr double kParamL2Atol = 1e-3;
+constexpr double kParamL2Atol =
+    1e-3 * (nanochat::testutil::kFp32Compute ? 1.0 : 10.0);
 constexpr double kParamL2Rtol = 5e-3;
-constexpr double kGradNormAtol = 1e-3;
+constexpr double kGradNormAtol =
+    1e-3 * (nanochat::testutil::kFp32Compute ? 1.0 : 5.0);
 constexpr double kGradNormRtol = 1e-2;
 
 bool g_stop_on_first_failure = false;
@@ -278,7 +286,10 @@ void RunParity(const std::string& path) {
     CheckParamL2(fixture, 0, view, L2Norm(view.value, view.count));
   }
 
-  for (int step = 1; step <= steps; ++step) {
+  // A low-precision build compares the first step only: it starts from the
+  // fixture's own parameters, so the build is a perturbation of the same
+  // arithmetic and not a different trajectory (`tests/param_stage.h`).
+  for (int step = 1; step <= nanochat::testutil::ComparedSteps(steps); ++step) {
     const bool failed_before = ::testing::Test::HasFailure();
     model->TrainStep(batch_tokens(step - 1), batch_targets(step - 1), batch,
                      seq, optimizer.get());
@@ -312,8 +323,14 @@ void RunParity(const std::string& path) {
     }
   }
 
-  // Optional exact final-parameter comparison.
-  if (fixture.Has(std::string("final/param/") + model->params().front().name)) {
+  // Optional exact final-parameter comparison. It is the end of the trajectory,
+  // so a low-precision build states that it does not compare it.
+  if (!nanochat::testutil::ComparesTrajectory()) {
+    std::printf(
+        "train_parity: the final-parameter record is not compared in a "
+        "low-precision build (it is the end of an fp32 trajectory)\n");
+  } else if (fixture.Has(std::string("final/param/") +
+                         model->params().front().name)) {
     for (const ParamView& view : model->params()) {
       const std::string record = std::string("final/param/") + view.name;
       const Tensor& want = fixture.Get(record);
@@ -362,9 +379,6 @@ std::string LocateFixture() {
 }  // namespace
 
 TEST(TrainParityTest, Harness) {
-  if (nanochat::testutil::SkipFp32Golden("golden")) {
-    GTEST_SKIP() << "the golden is an fp32 artifact";
-  }
   g_stop_on_first_failure = std::getenv("TRAIN_PARITY_STOP") != nullptr;
   const absl::Status gate1 =
       nanochat::RunCatching([&] { RunParity(LocateFixture()); });

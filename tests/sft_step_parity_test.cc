@@ -326,7 +326,10 @@ void RunParity(const std::string& step_path, const std::string& base_path) {
   std::vector<float> row_weights(
       static_cast<std::size_t>(batch) * static_cast<std::size_t>(seq), 1.0f);
 
-  for (int step = 1; step <= steps; ++step) {
+  // A low-precision build compares the first step only: it starts from the
+  // fixture's own parameters, so the build is a perturbation of the same
+  // arithmetic and not a different trajectory (`tests/param_stage.h`).
+  for (int step = 1; step <= nanochat::testutil::ComparedSteps(steps); ++step) {
     const bool failed_before = ::testing::Test::HasFailure();
     const std::string data = "data/step/" + std::to_string(step);
     const Tensor& token_record = fixture.Get(data + "/tokens");
@@ -406,6 +409,15 @@ void RunParity(const std::string& step_path, const std::string& base_path) {
   // against 0.488. Every matrix and every table agrees to well under one
   // percent. The header comment records the bound the plan names as not
   // attainable here.
+  // The per-parameter table below reads the last step's record, so a
+  // low-precision build states that it does not compare it. The loop above
+  // already compares the first step's total norm, which is the gate.
+  if (!nanochat::testutil::ComparesTrajectory()) {
+    std::printf(
+        "sft_step_parity: the last step's per-parameter table is not compared "
+        "in a low-precision build (it is the end of an fp32 trajectory)\n");
+    return;
+  }
   const std::string prefix = "step/" + std::to_string(steps) + "/param/";
   double total_got = 0.0;
   double total_want = 0.0;
@@ -449,9 +461,6 @@ void RunParity(const std::string& step_path, const std::string& base_path) {
 }  // namespace
 
 TEST(SftStepParityTest, Harness) {
-  if (nanochat::testutil::SkipFp32Golden("golden")) {
-    GTEST_SKIP() << "the golden is an fp32 artifact";
-  }
   g_stop_on_first_failure = std::getenv("SFT_STEP_PARITY_STOP") != nullptr;
   const absl::Status gate1 = nanochat::RunCatching([&] {
     const std::string step_path =
