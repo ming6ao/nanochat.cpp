@@ -38,37 +38,32 @@ const std::vector<std::string>& Expected() {
 }
 
 // Reads the whole dataset and returns every document, in order.
-bool ReadAll(const std::string& path, std::size_t batch_size,
-             std::vector<std::string>* documents, std::string* error) {
+[[nodiscard]] absl::Status ReadAll(const std::string& path,
+                                   std::size_t batch_size,
+                                   std::vector<std::string>* documents) {
   nanochat::ParquetReader::Options options;
   options.files = {path};
   options.batch_size = batch_size;
   absl::StatusOr<std::unique_ptr<nanochat::ParquetReader>> opened =
       nanochat::ParquetReader::Open(options);
-  if (!opened.ok()) {
-    if (error != nullptr) *error = opened.status().message();
-    return false;
-  }
+  if (!opened.ok()) return opened.status();
   std::unique_ptr<nanochat::ParquetReader> reader = std::move(opened).value();
   // The reader is a `DocumentSource`, so the loader can consume it directly.
   nanochat::DocumentSource* source = reader.get();
   std::vector<std::string> batch;
   while (true) {
     const absl::StatusOr<bool> filled = source->Next(&batch);
-    if (!filled.ok()) {
-      if (error != nullptr) *error = filled.status().message();
-      return false;
-    }
-    if (!*filled) return true;
+    if (!filled.ok()) return filled.status();
+    if (!*filled) return absl::Status();
     for (const std::string& document : batch) documents->push_back(document);
   }
 }
 
 void CheckBatching(const std::string& path, std::size_t batch_size) {
   std::vector<std::string> documents;
-  std::string error;
-  if (!ReadAll(path, batch_size, &documents, &error)) {
-    Fail("batching: " + error);
+  const absl::Status read = ReadAll(path, batch_size, &documents);
+  if (!read.ok()) {
+    Fail("batching: " + std::string(read.message()));
     return;
   }
   if (documents != Expected()) {
@@ -84,9 +79,8 @@ void CheckGlob(const std::string& path) {
   }
   const std::string pattern = path.substr(0, slash + 1) + "*.parquet";
   std::vector<std::string> documents;
-  std::string error;
-  if (!ReadAll(pattern, 4, &documents, &error)) {
-    Fail("glob: " + error);
+  if (const absl::Status read = ReadAll(pattern, 4, &documents); !read.ok()) {
+    Fail("glob: " + std::string(read.message()));
     return;
   }
   if (documents != Expected()) {

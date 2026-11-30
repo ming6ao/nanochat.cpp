@@ -33,11 +33,17 @@ cc_library(
 cc_library(
     name = "ring_schedule",
     srcs = ["ring_schedule.cc"],
-    hdrs = ["ring_schedule.h"],
+    hdrs = [
+        "ring_schedule.h",
+        # The trace judge is host work: `ring_schedule.h` is a header a device
+        # source parses, so the judge sits beside it with the status vocabulary.
+        "ring_schedule_judge.h",
+    ],
     copts = nanochat_copts(),
     defines = precision_defines(),
     deps = [
         ":transport",
+        "@abseil-cpp//absl/status",
         "//include/nanochat:nanochat",
     ],
 )

@@ -10,6 +10,7 @@
 #include "src/mesh_train.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "nanochat/mesh_validate.h"
 
 #include <algorithm>
 #include <chrono>
@@ -189,9 +190,9 @@ std::string MeshTrainConfig::summary() const {
 
 MeshTrainDriver::MeshTrainDriver(MeshTrainConfig config)
     : config_(std::move(config)) {
-  std::string error;
-  if (!config_.mesh.Validate(&error)) {
-    throw std::invalid_argument(error);
+  const absl::Status valid = ValidateMeshSpec(config_.mesh);
+  if (!valid.ok()) {
+    throw std::invalid_argument(std::string(valid.message()));
   }
   if (config_.mesh.size() < 1) {
     throw std::invalid_argument("the mesh must have at least one device");

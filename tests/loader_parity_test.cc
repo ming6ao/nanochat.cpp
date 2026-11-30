@@ -54,17 +54,15 @@ struct Fixture {
   std::vector<std::vector<int>> targets;
 };
 
-bool ReadFixture(const std::string& path, Fixture* out, std::string* error) {
+[[nodiscard]] absl::Status ReadFixture(const std::string& path, Fixture* out) {
   std::ifstream in(path, std::ios::binary);
   if (!in) {
-    *error = "cannot open fixture: " + path;
-    return false;
+    return absl::FailedPreconditionError("cannot open fixture: " + path);
   }
   char magic[8];
   if (!ReadBytes(in, magic, sizeof(magic)) ||
       std::string(magic, sizeof(magic)) != "NCLDRP01") {
-    *error = "bad fixture magic";
-    return false;
+    return absl::InvalidArgumentError("bad fixture magic");
   }
   std::uint32_t version = 0;
   std::uint32_t batch = 0;
@@ -73,12 +71,10 @@ bool ReadFixture(const std::string& path, Fixture* out, std::string* error) {
   std::uint32_t source_batch = 0;
   if (!ReadU32(in, &version) || !ReadU32(in, &batch) || !ReadU32(in, &seq) ||
       !ReadU32(in, &buffer) || !ReadU32(in, &source_batch)) {
-    *error = "truncated fixture header";
-    return false;
+    return absl::InvalidArgumentError("truncated fixture header");
   }
   if (version != 1) {
-    *error = "unsupported fixture version";
-    return false;
+    return absl::InvalidArgumentError("unsupported fixture version");
   }
   out->batch = static_cast<int>(batch);
   out->seq = static_cast<int>(seq);
@@ -87,27 +83,23 @@ bool ReadFixture(const std::string& path, Fixture* out, std::string* error) {
 
   std::uint32_t doc_count = 0;
   if (!ReadU32(in, &doc_count)) {
-    *error = "truncated document count";
-    return false;
+    return absl::InvalidArgumentError("truncated document count");
   }
   out->documents.resize(doc_count);
   for (std::uint32_t i = 0; i < doc_count; ++i) {
     std::uint32_t length = 0;
     if (!ReadU32(in, &length)) {
-      *error = "truncated document length";
-      return false;
+      return absl::InvalidArgumentError("truncated document length");
     }
     out->documents[i].resize(length);
     if (length > 0 && !ReadBytes(in, out->documents[i].data(), length)) {
-      *error = "truncated document";
-      return false;
+      return absl::InvalidArgumentError("truncated document");
     }
   }
 
   std::uint32_t steps = 0;
   if (!ReadU32(in, &steps)) {
-    *error = "truncated step count";
-    return false;
+    return absl::InvalidArgumentError("truncated step count");
   }
   const std::size_t row =
       static_cast<std::size_t>(out->batch) * static_cast<std::size_t>(out->seq);
@@ -119,21 +111,19 @@ bool ReadFixture(const std::string& path, Fixture* out, std::string* error) {
     for (std::size_t i = 0; i < row; ++i) {
       std::uint32_t value = 0;
       if (!ReadU32(in, &value)) {
-        *error = "truncated tokens";
-        return false;
+        return absl::InvalidArgumentError("truncated tokens");
       }
       out->tokens[s][i] = static_cast<int>(value);
     }
     for (std::size_t i = 0; i < row; ++i) {
       std::uint32_t value = 0;
       if (!ReadU32(in, &value)) {
-        *error = "truncated targets";
-        return false;
+        return absl::InvalidArgumentError("truncated targets");
       }
       out->targets[s][i] = static_cast<int>(value);
     }
   }
-  return true;
+  return absl::Status();
 }
 
 // A fixed document source that yields `source_batch` documents per call, the
@@ -212,9 +202,10 @@ int main(int argc, char** argv) {
     return 2;
   }
   Fixture fixture;
-  std::string error;
-  if (!ReadFixture(argv[1], &fixture, &error)) {
-    std::fprintf(stderr, "loader_parity_test: %s\n", error.c_str());
+  const absl::Status read = ReadFixture(argv[1], &fixture);
+  if (!read.ok()) {
+    std::fprintf(stderr, "loader_parity_test: %s\n",
+                 std::string(read.message()).c_str());
     return 2;
   }
   std::unique_ptr<nanochat::Tokenizer> tokenizer =

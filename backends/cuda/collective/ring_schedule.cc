@@ -7,6 +7,8 @@
 #include <cstddef>
 #include <string>
 
+#include "backends/cuda/collective/ring_schedule_judge.h"
+
 namespace nanochat {
 namespace cuda_backend {
 
@@ -157,11 +159,7 @@ bool RingAllReduceSum(Transport* next, Transport* prev, int rank,
   return true;
 }
 
-bool JudgeScheduleTrace(const ScheduleTrace& trace, std::string* error) {
-  auto fail = [&](const std::string& message) {
-    if (error != nullptr) *error = message;
-    return false;
-  };
+absl::Status JudgeScheduleTrace(const ScheduleTrace& trace) {
   int last_step[4096];
   int last_recv_slot[4096];
   int last_send_slot[4096];
@@ -170,25 +168,27 @@ bool JudgeScheduleTrace(const ScheduleTrace& trace, std::string* error) {
   for (int& v : last_send_slot) v = -2;
   for (const ScheduleEvent& event : trace) {
     if (event.rank < 0 || event.rank >= 4096) {
-      return fail("trace: rank out of range");
+      return absl::InvalidArgumentError("trace: rank out of range");
     }
     if (event.op != ScheduleOp::kAdd && (event.slot < 0 || event.slot > 1)) {
-      return fail("trace: invalid slot");
+      return absl::InvalidArgumentError("trace: invalid slot");
     }
     if (event.step < last_step[event.rank]) {
-      return fail("trace: step order regressed");
+      return absl::InvalidArgumentError("trace: step order regressed");
     }
     last_step[event.rank] = event.step;
     if (event.op == ScheduleOp::kRecv) {
       const int expected = (event.step % 2);
       if (event.slot != expected) {
-        return fail("trace: receive slot does not alternate");
+        return absl::InvalidArgumentError(
+            "trace: receive slot does not alternate");
       }
       last_recv_slot[event.rank] = event.slot;
     } else if (event.op == ScheduleOp::kSend) {
       const int expected = (event.step % 2);
       if (event.slot != expected) {
-        return fail("trace: send slot does not alternate");
+        return absl::InvalidArgumentError(
+            "trace: send slot does not alternate");
       }
       last_send_slot[event.rank] = event.slot;
     }
@@ -207,10 +207,12 @@ bool JudgeScheduleTrace(const ScheduleTrace& trace, std::string* error) {
         break;
       }
     }
-    if (!matched) return fail("trace: a send has no matching receive");
+    if (!matched) {
+      return absl::InvalidArgumentError(
+          "trace: a send has no matching receive");
+    }
   }
-  if (error != nullptr) error->clear();
-  return true;
+  return absl::Status();
 }
 
 }  // namespace cuda_backend

@@ -97,28 +97,24 @@ static_assert(kFixtureFormatVersion == nanochat::kRecordFileVersion,
               "the fixture-format reader accepts the record-file writer's "
               "current version (docs/contract.md, current versions)");
 
-// True when `version` is in the acceptance set. Writes a refusal that names the
-// version and the set this reader is written against, so an unknown number is
-// refused by number rather than rounded to the current one
-// (`docs/contract.md`, additions are free). `*error` is cleared on success.
-inline bool AcceptFixtureVersion(std::uint32_t version,
-                                 std::string* error = nullptr) {
-  if (error != nullptr) error->clear();
+// Ok when `version` is in the acceptance set. A refusal names the version and
+// the set this reader is written against, so an unknown number is refused by
+// number rather than rounded to the current one (`docs/contract.md`, additions
+// are free).
+[[nodiscard]] inline absl::Status AcceptFixtureVersion(std::uint32_t version) {
   for (std::uint32_t accepted : AcceptedFixtureFormatVersions()) {
-    if (version == accepted) return true;
+    if (version == accepted) return absl::Status();
   }
-  if (error != nullptr) {
-    std::string set;
-    for (std::uint32_t accepted : AcceptedFixtureFormatVersions()) {
-      if (!set.empty()) set += ", ";
-      set += std::to_string(accepted);
-    }
-    *error = "fixture format version " + std::to_string(version) +
-             " is not in this reader's acceptance set {" + set +
-             "}; a reader accepts the current version and the previous one "
-             "(docs/contract.md, current versions)";
+  std::string set;
+  for (std::uint32_t accepted : AcceptedFixtureFormatVersions()) {
+    if (!set.empty()) set += ", ";
+    set += std::to_string(accepted);
   }
-  return false;
+  return absl::InvalidArgumentError(
+      "fixture format version " + std::to_string(version) +
+      " is not in this reader's acceptance set {" + set +
+      "}; a reader accepts the current version and the previous one "
+      "(docs/contract.md, current versions)");
 }
 
 // Where a fixture came from: the model package that owns the bytes and the file
@@ -269,10 +265,10 @@ class Fixture {
     }
     if (bytes.size() >= 12) {
       const std::uint32_t version = detail::ReadU32(bytes.data() + 8);
-      std::string version_error;
-      if (!AcceptFixtureVersion(version, &version_error)) {
-        throw std::runtime_error("oracle: " + version_error + " (" +
-                                 origin.Describe() + ")");
+      const absl::Status accepted = AcceptFixtureVersion(version);
+      if (!accepted.ok()) {
+        throw std::runtime_error("oracle: " + std::string(accepted.message()) +
+                                 " (" + origin.Describe() + ")");
       }
       fixture.format_version_ = version;
     }

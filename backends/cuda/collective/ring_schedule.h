@@ -43,14 +43,6 @@ struct ScheduleEvent {
 
 using ScheduleTrace = std::vector<ScheduleEvent>;
 
-// Checks the trace against the four rules of section 10:
-//   1. every slot is used by one operation at a time;
-//   2. the step order is monotonic (the dependency graph has no cycle);
-//   3. every receive has a matching send of the same chunk;
-//   4. no event names an invalid slot.
-// Returns true and leaves `error` empty when the trace is consistent.
-bool JudgeScheduleTrace(const ScheduleTrace& trace, std::string* error);
-
 // The ring all-reduce of `buffer` (length `count`) across `world_size` ranks.
 // `next` is the send direction and `prev` the receive direction. `rank` is this
 // rank's index. `scratch` holds at least `2 * chunk` elements, where `chunk` is

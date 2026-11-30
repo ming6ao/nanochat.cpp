@@ -18,7 +18,7 @@
 //
 // `ModelSpecToConfig` then derives the runtime struct. `Config` stays the
 // derived struct: it keeps `head_dim()`, `mlp_dim()`, `window_left()` and
-// `Validate()`, and the spec never duplicates them. The one field the spec
+// `ValidateConfig`, and the spec never duplicates them. The one field the spec
 // *does* drive is `window_pattern`, built from the ordered block list, so the
 // block list and the mask the graph runs cannot disagree.
 //
@@ -29,6 +29,7 @@
 // never reworded here (`docs/dependency-admission.md`, the migration).
 
 #include "nanochat/model_spec.h"
+#include "nanochat/config_validate.h"
 
 #include <cmath>
 #include <string>
@@ -756,10 +757,8 @@ absl::StatusOr<Config> ModelSpecToConfig(const ModelSpec& spec) {
     }
   }
 
-  // `Config::Validate` is a `bool` and a message because `config.h` is a
-  // header a device source reaches. It is the one inner boundary here.
-  std::string why;
-  if (!derived.Validate(&why)) return absl::InvalidArgumentError(why);
+  const absl::Status config_valid = ValidateConfig(derived);
+  if (!config_valid.ok()) return config_valid;
   return derived;
 }
 

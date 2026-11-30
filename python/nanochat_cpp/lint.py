@@ -63,10 +63,11 @@ GRAPH_PREFIXES = ("include/", "backends/", "src/", "tests/", "tools/", "dev/")
 #: A quoted project include. The `include` check keeps it repository-relative.
 PROJECT_INCLUDE = re.compile(r'^\s*#\s*include\s+"([^"]+)"')
 
-#: The public headers that no device source reaches. It is computed from the
-#: include graph on every run, so there is no list to maintain: a public header
-#: may name Abseil when no `.cu` or `.cuh` source reaches it, directly or through
-#: another header (docs/dependency-admission.md, the boundary rule).
+#: The reachability set that rules 1 and 2 share. It is computed from the
+#: include graph on every run, so there is no list to maintain: a header or a
+#: `backends/` source may name Abseil when no `.cu` or `.cuh` source reaches it,
+#: directly or through another header (docs/dependency-admission.md, the
+#: boundary rule).
 #:
 #: The device sources reach `config.h` (through the GEMM class) and `mesh.h`, so
 #: those two keep the `bool` shape. They reach neither `model_spec.h` nor
@@ -133,63 +134,21 @@ def _absl_allowed(path: str, reached: frozenset[str]) -> bool:
 
     Three rules, in order. A device source may not name one. No file a device
     source parses may name one either, whatever directory holds it, because the
-    device pass parses the whole chain. A host file may name one under `src/` or
-    `tests/`, and a public header may when no device source reaches it. Every
-    other path keeps the directory rule.
+    device pass parses the whole chain. A host file may name one under `src/`,
+    under `tests/`, in `include/nanochat/`, or in `backends/`, because those are
+    host directories and the first two rules already closed the device sources.
+    Every other path keeps the directory rule.
     """
     if path.endswith(ABSL_INCLUDE_DEVICE):
         return False
     if _canonical(path) in reached:
         return False
-    if _under(path, ABSL_INCLUDE_PREFIXES):
-        return True
-    return _under(path, ("include/nanochat/",))
+    return _under(path, ABSL_INCLUDE_PREFIXES + ("include/nanochat/",
+                                                 "backends/"))
 
-#: The files that have moved to the status vocabulary, and therefore hold no
-#: `std::string* error` parameter. The list grows with the migration; a file on
-#: it may not go back. `docs/dependency-admission.md` section 4.5 states the
-#: order. A file leaves the boolean channel only when its last such parameter
-#: goes.
-STATUS_MIGRATED = (
-    "src/json.h",
-    "src/json.cc",
-    "src/record_file.h",
-    "src/record_file.cc",
-    "src/parquet/format.h",
-    "src/parquet/format.cc",
-    "src/parquet/levels.h",
-    "src/parquet/levels.cc",
-    "src/rl_fixture.h",
-    "src/rl_worker_command.cc",
-    "src/rl_step_command.cc",
-    "src/sft_shard.h",
-    "src/sft_shard.cc",
-    "include/nanochat/model_spec.h",
-    "src/model_spec.cc",
-    "include/nanochat/data.h",
-    "src/train.h",
-    "src/rl_worker.h",
-    "src/rl_worker.cc",
-    "src/recipe.h",
-    "src/checkpoint_metadata.cc",
-    "src/model_factory.h",
-    "src/model_factory.cc",
-    "src/eval.h",
-    "src/eval.cc",
-    "src/sft_command.cc",
-    "src/score_command.cc",
-    "src/train.cc",
-    "src/mesh_train.cc",
-    "src/eval_command.cc",
-    "src/data.cc",
-    "src/parquet/reader.h",
-    "src/parquet/reader.cc",
-    "src/model.cc",
-    "include/nanochat/model.h",
-    "include/nanochat/dataloader.h",
-    "bindings/nanochat_capi.cc",
-)
-
+#: The boolean channel the tree no longer uses. Every rejection is an
+#: `absl::Status` or an `absl::StatusOr`, so a `std::string* error` parameter is
+#: an error wherever it appears (`docs/dependency-admission.md`, the migration).
 ERROR_PARAM = re.compile(r"std::string\s*\*\s*error\b")
 
 #: A header of the library that stops a build with `#error` unless the compiler
@@ -219,7 +178,7 @@ CHECKS = (
     ("Abseil include outside the host sources; it belongs in src/ and tests/ "
      "alone, and in a public header only when no device source reaches it",
      "absl"),
-    ("std::string* error in a migrated file; return absl::Status instead",
+    ("std::string* error; return absl::Status or absl::StatusOr instead",
      "errorparam"),
     ("gloop include; the header stops a build under gcc (docs/dependency-"
      "admission.md section 4.3)", "gloop"),
@@ -273,7 +232,7 @@ def scan(path: str, reached: frozenset[str]) -> dict[str, list[str]]:
             hits["precision"].append(where)
         if ABSL_INCLUDE.match(line) and not _absl_allowed(path, reached):
             hits["absl"].append(where)
-        if ERROR_PARAM.search(line) and path.endswith(STATUS_MIGRATED):
+        if ERROR_PARAM.search(line):
             hits["errorparam"].append(where)
         if GLOOP_INCLUDE.match(line):
             hits["gloop"].append(where)

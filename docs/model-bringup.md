@@ -82,7 +82,8 @@ owners editing one of them.
 
 `Config` is the wrong place for model identity, because it is one struct. It
 stays the right place for derived dimensions, because `head_dim()`,
-`mlp_dim()`, `window_left()`, and `Validate()` are used everywhere.
+`mlp_dim()` and `window_left()` are used everywhere, and `ValidateConfig` in
+`nanochat/config_validate.h` is the one check of a `Config`.
 
 The split:
 

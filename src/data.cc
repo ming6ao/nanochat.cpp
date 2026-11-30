@@ -13,6 +13,7 @@
 // (src/tokenizer/tokenizer.cc); this file does not define it.
 
 #include "nanochat/data.h"
+#include "nanochat/config_validate.h"
 
 #include <algorithm>
 #include <atomic>
@@ -292,9 +293,10 @@ void Warn(const std::string& message) {
   }
   // The recorded config is the run config, so an impossible one is a hard
   // error at the load and not a surprise at the first GEMM.
-  std::string config_error;
-  if (!metadata->config.Validate(&config_error)) {
-    return bad("checkpoint metadata config is invalid (" + config_error + ")");
+  const absl::Status valid = ValidateConfig(metadata->config);
+  if (!valid.ok()) {
+    return bad("checkpoint metadata config is invalid (" +
+               std::string(valid.message()) + ")");
   }
   return absl::Status();
 }
@@ -460,8 +462,7 @@ bool Checkpoint::Save(const std::string& path) const {
   }
   // The recorded config is the run config, so an impossible one fails before
   // the write and not at the first GEMM after a load.
-  std::string config_error;
-  if (!metadata_.config.Validate(&config_error)) return false;
+  if (!ValidateConfig(metadata_.config).ok()) return false;
 
   std::ofstream out(path, std::ios::binary | std::ios::trunc);
   if (!out) return false;

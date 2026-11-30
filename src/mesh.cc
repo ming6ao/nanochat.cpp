@@ -43,33 +43,4 @@ int MeshSpec::size() const {
   return total;
 }
 
-bool MeshSpec::Validate(std::string* error) const {
-  const auto fail = [error](const std::string& message) {
-    if (error != nullptr) *error = message;
-    return false;
-  };
-  if (shape.empty()) {
-    return fail("the mesh has no axes");
-  }
-  if (shape.size() != axis_names.size()) {
-    return fail("the mesh shape and the axis names differ in length");
-  }
-  if (shape.size() != 1) {
-    return fail("the runtime supports a rank-1 mesh only; this mesh has " +
-                std::to_string(shape.size()) + " axes");
-  }
-  if (shape[0] < 1) {
-    return fail("the mesh axis size must be positive");
-  }
-  if (axis_names[0] != kDataAxis) {
-    return fail("the one mesh axis must be named \"" + std::string(kDataAxis) +
-                "\"; this mesh names it \"" + axis_names[0] + "\"");
-  }
-  if (!device_indices.empty() &&
-      device_indices.size() != static_cast<std::size_t>(size())) {
-    return fail("the device index list does not match the mesh size");
-  }
-  return true;
-}
-
 }  // namespace nanochat

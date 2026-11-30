@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "nanochat/mesh.h"
+#include "nanochat/mesh_validate.h"
 #include "nanochat/sandbox.h"
 
 namespace {
@@ -22,9 +23,9 @@ void Fail(const std::string& message) {
 
 void TestDataMesh() {
   const nanochat::MeshSpec mesh = nanochat::MeshSpec::Data(4);
-  std::string error;
-  if (!mesh.Validate(&error)) {
-    Fail("a data mesh failed validation: " + error);
+  if (const absl::Status valid = nanochat::ValidateMeshSpec(mesh);
+      !valid.ok()) {
+    Fail("a data mesh failed validation: " + std::string(valid.message()));
   }
   if (mesh.size() != 4) Fail("a data mesh of 4 has the wrong size");
   if (mesh.axes() != 1) Fail("a data mesh must have one axis");
@@ -36,8 +37,9 @@ void TestDataMesh() {
 
 void TestDataMeshClampsSize() {
   const nanochat::MeshSpec mesh = nanochat::MeshSpec::Data(0);
-  std::string error;
-  if (!mesh.Validate(&error)) Fail("a data mesh of 0 failed validation");
+  if (!nanochat::ValidateMeshSpec(mesh).ok()) {
+    Fail("a data mesh of 0 failed validation");
+  }
   if (mesh.size() != 1) Fail("a data mesh of 0 must clamp to 1");
 }
 
@@ -47,8 +49,9 @@ void TestDeviceIndices() {
   if (mesh.device_indices != std::vector<int>({3, 1})) {
     Fail("the device indices are wrong");
   }
-  std::string error;
-  if (!mesh.Validate(&error)) Fail("a device-index mesh failed validation");
+  if (!nanochat::ValidateMeshSpec(mesh).ok()) {
+    Fail("a device-index mesh failed validation");
+  }
   // The reference backend binds every thread to the one host device.
   nanochat::SelectDevice(0);
 }
@@ -57,24 +60,27 @@ void TestRejectsRankTwo() {
   nanochat::MeshSpec mesh;
   mesh.shape = {2, 2};
   mesh.axis_names = {"data", "model"};
-  std::string error;
-  if (mesh.Validate(&error)) Fail("a rank-2 mesh passed validation");
-  if (error.empty()) Fail("the rank-2 rejection carries no reason");
+  const absl::Status valid = nanochat::ValidateMeshSpec(mesh);
+  if (valid.ok()) Fail("a rank-2 mesh passed validation");
+  if (valid.message().empty()) Fail("the rank-2 rejection carries no reason");
 }
 
 void TestRejectsUnknownAxis() {
   nanochat::MeshSpec mesh;
   mesh.shape = {2};
   mesh.axis_names = {"model"};
-  std::string error;
-  if (mesh.Validate(&error)) Fail("an unknown axis name passed validation");
-  if (error.empty()) Fail("the axis-name rejection carries no reason");
+  const absl::Status valid = nanochat::ValidateMeshSpec(mesh);
+  if (valid.ok()) Fail("an unknown axis name passed validation");
+  if (valid.message().empty()) {
+    Fail("the axis-name rejection carries no reason");
+  }
 }
 
 void TestRejectsEmptyMesh() {
   nanochat::MeshSpec mesh;
-  std::string error;
-  if (mesh.Validate(&error)) Fail("an empty mesh passed validation");
+  if (nanochat::ValidateMeshSpec(mesh).ok()) {
+    Fail("an empty mesh passed validation");
+  }
 }
 
 void TestEnumerateDevices() {

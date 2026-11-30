@@ -135,8 +135,10 @@ device cases and `//tests:plan_gate_test` for the gate.
 The architecture is data. `models/<name>/spec.json` is the description, parsed
 by `include/nanochat/model_spec.h` into a `ModelSpec`, and `ModelSpecToConfig`
 derives the runtime `Config` from it. `Config` therefore stays the *derived*
-struct: it keeps `head_dim()`, `mlp_dim()`, `window_left()`, and `Validate()`,
-and the spec never duplicates them. The one field the spec drives is
+struct: it keeps `head_dim()`, `mlp_dim()`, and `window_left()`, and the spec
+never duplicates them. Its check is `ValidateConfig` in
+`nanochat/config_validate.h`, beside the struct rather than inside it, because a
+device source reaches `config.h` and that header names no Abseil type. The one field the spec drives is
 `window_pattern`, built from the ordered block list — `'S'` for a
 sliding-window block, `'L'` for a full-context one — and reduced to its
 shortest repeating unit, so the twelve-block list of

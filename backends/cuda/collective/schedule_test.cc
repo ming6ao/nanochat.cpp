@@ -16,6 +16,7 @@
 
 #include "backends/cuda/collective/memory_transport.h"
 #include "backends/cuda/collective/ring_schedule.h"
+#include "backends/cuda/collective/ring_schedule_judge.h"
 #include "backends/cuda/collective/transport.h"
 #include "nanochat/sandbox.h"
 #include "nanochat/tensor.h"
@@ -121,9 +122,10 @@ void RunWorld(int world, int count) {
     for (const ScheduleTrace& trace : traces) {
       merged.insert(merged.end(), trace.begin(), trace.end());
     }
-    std::string error;
-    if (!JudgeScheduleTrace(merged, &error)) {
-      Fail("world " + std::to_string(world) + ": trace rejected: " + error);
+    const absl::Status verdict = JudgeScheduleTrace(merged);
+    if (!verdict.ok()) {
+      Fail("world " + std::to_string(world) +
+           ": trace rejected: " + std::string(verdict.message()));
     }
   }
 }

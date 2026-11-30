@@ -78,10 +78,6 @@ struct MeshSpec {
 
   // The number of axes.
   int axes() const { return static_cast<int>(shape.size()); }
-
-  // Validates the mesh against the supported set. On failure, writes a reason
-  // to `*error` when `error` is not null and returns false.
-  bool Validate(std::string* error = nullptr) const;
 };
 
 }  // namespace nanochat

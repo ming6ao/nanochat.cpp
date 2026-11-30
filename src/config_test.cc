@@ -8,6 +8,7 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "nanochat/config.h"
+#include "nanochat/config_validate.h"
 #include "nanochat/model.h"
 #include "nanochat/model_spec.h"
 #include "nanochat/plan.h"
@@ -35,11 +36,12 @@ nanochat::Config TinyConfig() {
 }
 
 void ExpectInvalid(const nanochat::Config& config, const char* expected) {
-  std::string error = "stale error";
-  if (config.Validate(&error)) {
+  const absl::Status valid = nanochat::ValidateConfig(config);
+  if (valid.ok()) {
     Fail("invalid config passed validation");
     return;
   }
+  const std::string error(valid.message());
   if (error.find(expected) == std::string::npos) {
     Fail("unexpected config error: " + error);
   }
@@ -47,13 +49,15 @@ void ExpectInvalid(const nanochat::Config& config, const char* expected) {
 
 void CheckValidConfig() {
   nanochat::Config config = TinyConfig();
-  std::string error = "stale error";
-  if (!config.Validate(&error)) Fail("valid config failed: " + error);
-  if (!error.empty()) Fail("successful validation did not clear the error");
+  if (const absl::Status valid = nanochat::ValidateConfig(config);
+      !valid.ok()) {
+    Fail("valid config failed: " + std::string(valid.message()));
+  }
 
   config.window_pattern.clear();
-  if (!config.Validate(&error)) {
-    Fail("empty window pattern failed: " + error);
+  if (const absl::Status valid = nanochat::ValidateConfig(config);
+      !valid.ok()) {
+    Fail("empty window pattern failed: " + std::string(valid.message()));
   }
 }
 

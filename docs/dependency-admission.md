@@ -135,18 +135,21 @@ conversion once, where its boundary is. No helper hides it.
 Four rules follow, and [the gates](#the-gates) gates all four.
 
 1. A public header names Abseil only when no device source reaches it.
-   `include/nanochat/model_spec.h` and `include/nanochat/data.h` do, and no
-   `.cu` or `.cuh` source reaches either one.
+   `include/nanochat/model_spec.h`, `include/nanochat/data.h`,
+   `include/nanochat/config_validate.h`, and `include/nanochat/mesh_validate.h`
+   do, and no `.cu` or `.cuh` source reaches any of them.
    `include/nanochat/config.h` and `include/nanochat/mesh.h` stay vendor-free,
    because `backends/cuda/gemm.cu` and `backends/cuda/device.cu` reach them.
-2. No file under `backends/` includes one. This record holds one transitive
-   edge:
-   `backends/cuda/fused_overrides.cc` includes `nanochat/plan.h`, and `plan.h`
-   includes `nanochat/model_spec.h`. That file is a host source, so the device
-   pass parses no Abseil header.
+2. No file under `backends/` that a device source reaches includes one. The
+   schedule's judge sits in `ring_schedule_judge.h`, which no device source
+   reaches, so it names a status; `native_sync.cu` reaches `ring_schedule.h`, so
+   that header stays vendor-free. This record also holds one
+   transitive edge: `backends/cuda/fused_overrides.cc` includes
+   `nanochat/plan.h`, and `plan.h` includes `nanochat/model_spec.h`. That file
+   is a host source, so the device pass parses no Abseil header.
 3. No `.cu` or `.cuh` file includes one, because the device pass parses no
-   Abseil header. No device header reaches `model_spec.h` or `data.h`, so rule
-   1 and this rule agree.
+   Abseil header. The gate closes every file a device source reaches, whatever
+   directory holds it, so rules 1 and 2 and this rule agree by construction.
 4. A caller checks `ok()` first. With exceptions off, `value()` on a not-ok
    status stops the process.
 
@@ -175,21 +178,25 @@ sources under `src/` and the public headers rule 1 admits.
 | 4 | `include/nanochat/model_spec.h`, `src/model_spec.cc` | 26 | done |
 | 5 | `include/nanochat/data.h`, `src/data.cc` | 10 | done |
 | 6 | `src/rl_fixture.h`, `src/rl_{worker,step}_command.cc` | 14 | done |
-| 7 | the tail under `src/`, and the handlers of `src/command.h` | about 20 | in progress |
+| 7 | the tail under `src/`, and the handlers of `src/command.h` | about 20 | done |
 
-Three signatures keep the `bool` shape, and each one converts the status at
-its own boundary.
+No function in the tree takes a `std::string* error` any more. A check needs no
+file set: the parameter is an error wherever it appears.
 
-- A header that a device source reaches, because rule 3 applies to it. Today
-  the list is `nanochat/config.h` and `nanochat/mesh.h`.
+Two shapes keep a `bool` or an integer, and neither carries a message pointer.
+
 - A command handler, because `int Run*(int, char**)` is the shape `main` fixes.
   A failure prints `status.message()` and returns the exit code.
-- The `DocumentSource` factory shape of `include/nanochat/dataloader.h`, which
-  `OpenParquetSource` implements. `ParquetReader::Next` overrides it, so the two
-  keep one signature.
+- The C ABI, because `include/nanochat/capi.h` reports an integer code and a
+  thread-local message. That is its own shape, and it converts once.
 
-Everything else under `src/` returns `Status`, or `StatusOr<T>` when it also
-produces a value.
+The two checks that a device source would otherwise see are free functions in
+host headers: `ValidateConfig` in `nanochat/config_validate.h` and
+`ValidateMeshSpec` in `nanochat/mesh_validate.h`. No device source reaches either
+header, so both name a status.
+
+Every step keeps each message string unchanged, because a fixture and a log
+pattern read those strings.
 
 Every step keeps each message string unchanged, because a fixture and a log
 pattern read those strings.
@@ -221,11 +228,12 @@ reads the model. `DocumentSource::Next` answers `StatusOr<bool>`, where a
 `DocumentSourceFactory` answers `StatusOr<std::unique_ptr<DocumentSource>>`, so
 a source that cannot open reports why instead of returning null.
 
-Three groups remain. `Config::Validate` and `MeshSpec::Validate` sit in a header
-a device source reaches, so each needs a host-side home before it can name a
-status. The schedule judge of the collective waits on the same reachability
-question for `backends/`. The test scaffolding keeps its own parameters, and no
-gate covers it.
+Step 7 took the last groups with it. `Config::Validate` and
+`MeshSpec::Validate` left their device-reachable headers for host-side ones, so
+a `Config` and a `MeshSpec` are still checked by one function each. The schedule
+judge of the collective moved to `ring_schedule_judge.h`, which no device source
+reaches. The test scaffolding followed, so `AcceptFixtureVersion`, `ReadFixture`,
+and `ReadAll` answer a status too.
 
 These decisions fix the shape of the host layer. A leaf returns `Status`. A
 factory that can fail returns `StatusOr<T>`. A validator returns `Status` and
@@ -243,17 +251,15 @@ loop.
 | Gate | Rule | Where |
 |---|---|---|
 | `absl` | an `#include "absl/..."` line in a `.cu` file, in any file a device source reaches, outside `src/` and `tests/`, or outside `include/nanochat/` | `lint.py` |
-| `errorparam` | a `std::string* error` parameter in a file on the migrated list | `lint.py` |
+| `errorparam` | a `std::string* error` parameter anywhere in a tracked source | `lint.py` |
 | `gloop` | an include of `gloop/**`, whose header stops a build under gcc | `lint.py` |
 | `//src:parquet:levels_test` | an ok status, a failure status, and the message a caller reads | already covered |
 
-The migrated list starts with `src/json` and grows with each step of section
-4.5. It is a list of files that may not go back, so it is a gate from the first
-step instead of the last. A file earns a place on it when its last
-`std::string* error` parameter is gone, so the gate needs no per-file count. The
-`absl` gate walks the include graph instead of holding a list of headers.
-`python/tests/lint_test.py` holds one case per check, so a check that stops
-working is itself a failure.
+The `errorparam` gate held a list while the migration ran. That list is gone.
+The parameter is an error in every tracked source, so the check needs no file set
+and no count. The `absl` gate walks the include graph for the same reason, so it
+holds no list of headers either. `python/tests/lint_test.py` holds one case per
+check, so a check that stops working is itself a failure.
 
 ### Verification
 

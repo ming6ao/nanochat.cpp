@@ -214,27 +214,28 @@ class LintTest(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertIn("Abseil include outside the host sources", err)
 
-    def test_an_error_parameter_in_a_migrated_file_fails(self) -> None:
+    def test_an_error_parameter_fails_in_a_host_source(self) -> None:
         source = self.write_source(
             "src/json.h", "bool Parse(const char* text, std::string* error);\n")
         status, _, err = self.run_lint(source)
         self.assertEqual(status, 1)
-        self.assertIn("migrated file", err)
+        self.assertIn("return absl::Status", err)
 
-    def test_an_error_parameter_in_the_spec_header_fails(self) -> None:
+    def test_an_error_parameter_fails_in_a_public_header(self) -> None:
         source = self.write_source(
             "include/nanochat/model_spec.h",
             "bool Parse(const char* text, std::string* error);\n")
         status, _, err = self.run_lint(source)
         self.assertEqual(status, 1)
-        self.assertIn("migrated file", err)
+        self.assertIn("return absl::Status", err)
 
-    def test_an_error_parameter_elsewhere_passes(self) -> None:
+    def test_an_error_parameter_fails_in_a_test(self) -> None:
         source = self.write_source(
-            "src/legacy.cc",
-            "bool Parse(const char* text, std::string* error);\n")
+            "tests/helper.h",
+            "inline bool Load(const char* path, std::string* error);\n")
         status, _, err = self.run_lint(source)
-        self.assertEqual(status, 0, err)
+        self.assertEqual(status, 1)
+        self.assertIn("return absl::Status", err)
 
     def test_a_gloop_include_fails(self) -> None:
         source = self.write_source(

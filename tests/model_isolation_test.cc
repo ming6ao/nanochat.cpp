@@ -375,7 +375,8 @@ void CheckFixtureIsSelfDescribing(const std::string& model_dir,
             static_cast<int>(ReadU32(bytes.data() + 8)) == declared_version,
         where + ": the bytes carry the manifest's format version");
   Check(nanochat::oracle::AcceptFixtureVersion(
-            static_cast<std::uint32_t>(declared_version)),
+            static_cast<std::uint32_t>(declared_version))
+            .ok(),
         where +
             ": the declared format version is in the reader's acceptance "
             "set");

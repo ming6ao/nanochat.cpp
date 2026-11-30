@@ -6,6 +6,7 @@
 #include "src/mesh_runtime.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "nanochat/mesh_validate.h"
 
 #include <algorithm>
 #include <chrono>
@@ -54,9 +55,9 @@ struct MeshRuntime::Replica {
 
 MeshRuntime::MeshRuntime(const MeshSpec& mesh, MeshRuntimeConfig config)
     : mesh_(mesh), config_(std::move(config)) {
-  std::string error;
-  if (!mesh_.Validate(&error)) {
-    throw std::invalid_argument(error);
+  const absl::Status valid = ValidateMeshSpec(mesh_);
+  if (!valid.ok()) {
+    throw std::invalid_argument(std::string(valid.message()));
   }
   const int world = mesh_.size();
   seq_ = config_.seq > 0 ? config_.seq : config_.model.seq_len;

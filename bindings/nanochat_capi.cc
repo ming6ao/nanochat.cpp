@@ -19,6 +19,7 @@
 // backend (chosen by the build configuration of `//src:model`).
 
 #include "nanochat/capi.h"
+#include "nanochat/config_validate.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -124,9 +125,9 @@ nanochat::Config ToConfig(const nanochat_config& source) {
 }
 
 // Rejects a config that cannot build a model graph.
-void ValidateConfig(const nanochat::Config& config) {
-  std::string error;
-  if (!config.Validate(&error)) throw std::invalid_argument(error);
+void RequireValidConfig(const nanochat::Config& config) {
+  const absl::Status valid = nanochat::ValidateConfig(config);
+  if (!valid.ok()) throw std::invalid_argument(std::string(valid.message()));
 }
 
 // Converts the flat C optimizer config to the `OptimizerConfig` and
@@ -272,7 +273,7 @@ nanochat::MeshTrainConfig ToMeshTrainConfig(
     const nanochat_mesh_train_config& source) {
   nanochat::MeshTrainConfig config;
   config.model = ToConfig(source.model);
-  ValidateConfig(config.model);
+  RequireValidConfig(config.model);
   if (source.mesh == nullptr) {
     throw std::invalid_argument("mesh must not be null");
   }
@@ -441,7 +442,7 @@ nanochat_runtime* nanochat_runtime_create(const nanochat_mesh* mesh,
         }
         nanochat::MeshRuntimeConfig runtime_config;
         runtime_config.model = ToConfig(*config);
-        ValidateConfig(runtime_config.model);
+        RequireValidConfig(runtime_config.model);
         if (optim != nullptr) {
           ToOptimizerConfig(*optim, &runtime_config.optimizer,
                             &runtime_config.scheduler);
@@ -656,7 +657,7 @@ nanochat_model* nanochat_model_create(const nanochat_config* config,
           throw std::invalid_argument("config is null");
         }
         const nanochat::Config cpp_config = ToConfig(*config);
-        ValidateConfig(cpp_config);
+        RequireValidConfig(cpp_config);
         std::unique_ptr<nanochat_model> handle =
             std::make_unique<nanochat_model>();
         absl::StatusOr<std::unique_ptr<nanochat::Model>> created =

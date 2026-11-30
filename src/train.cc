@@ -16,6 +16,7 @@
 
 #include "src/train.h"
 #include "absl/status/statusor.h"
+#include "nanochat/config_validate.h"
 #include "src/train_step.h"
 
 #include <algorithm>
@@ -329,9 +330,10 @@ absl::Status Checkpointer::SaveModel(const Model& model,
   // `created_utc` stays empty: a save has to be reproducible, and rule 4 of
   // `nanochat/checkpoint_metadata.h` makes the field informational, so a tool
   // that wants a stamp writes one instead of the trainer inventing one here.
-  std::string config_error;
-  if (!metadata.config.Validate(&config_error)) {
-    return fail("the model config is invalid (" + config_error + "): " + path);
+  const absl::Status valid = ValidateConfig(metadata.config);
+  if (!valid.ok()) {
+    return fail("the model config is invalid (" + std::string(valid.message()) +
+                "): " + path);
   }
   checkpoint.set_metadata(std::move(metadata));
   if (!checkpoint.Save(path)) {

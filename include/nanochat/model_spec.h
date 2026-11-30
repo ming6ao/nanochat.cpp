@@ -217,7 +217,7 @@ std::string ModelSpecPath(const std::string& name);
 [[nodiscard]] absl::Status ValidateModelSpec(const ModelSpec& spec);
 
 // Derives the runtime `Config`. `Config` stays the derived struct: it keeps
-// `head_dim()`, `mlp_dim()`, `window_left()` and `Validate()`, and the spec
+// `head_dim()`, `mlp_dim()`, `window_left()` and `ValidateConfig`, and the spec
 // never duplicates them. `window_pattern` is built from the block order ('S'
 // for a sliding-window block, 'L' for a full-context one), so the block list
 // cannot disagree with the window the graph runs. A declared fact that has no

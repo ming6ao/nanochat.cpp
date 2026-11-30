@@ -11,6 +11,7 @@
 // plan, and the same null return on a bad config.
 
 #include "src/model_factory.h"
+#include "nanochat/config_validate.h"
 
 #include <memory>
 #include <string>
@@ -169,10 +170,8 @@ absl::StatusOr<std::unique_ptr<Model>> CreateTrainModel(const Config& config,
   // The validation both entry points share, and the compute type the linked
   // backend must actually support. These lines were duplicated in the two
   // public overloads; they are written once here.
-  std::string config_error;
-  if (!config.Validate(&config_error)) {
-    return absl::InvalidArgumentError(config_error);
-  }
+  const absl::Status valid = ValidateConfig(config);
+  if (!valid.ok()) return valid;
   const Caps caps = kernels::GetCaps();
   if (!caps.Supports(kComputeDType)) {
     return absl::InvalidArgumentError(
