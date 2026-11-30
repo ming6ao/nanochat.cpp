@@ -18,9 +18,8 @@ namespace nanochat {
 namespace kernels {
 
 // The forward arm a run takes. A shipped run leaves `kAuto` unset, so the arm
-// is the tile on a GPU and a shape that take it. `kFamily` and `kCublas` are
-// measurement arms: the flash family ofand the batched decomposition that is
-// the baseline and the fallback.
+// is the tile on a GPU and a shape that take it. `kCublas` is the measurement
+// arm of the batched decomposition, which is the baseline and the fallback.
 //
 // `NANOCHAT_ATTENTION_LIB` names an arm for a process, and `SelectAttentionArm`
 // names one for a part of a run. A benchmark needs the second, because one
@@ -28,8 +27,7 @@ namespace kernels {
 enum class AttentionArm {
   kAuto = 0,
   kTile = 1,
-  kFamily = 2,
-  kCublas = 3,
+  kCublas = 2,
 };
 
 // The arm this program takes: the selector's value when a measurement set one,

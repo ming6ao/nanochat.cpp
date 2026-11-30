@@ -690,7 +690,7 @@ constexpr bool kPromoted = true;
 
 //: The measured arms, spelled the way `NANOCHAT_GEMM_LIB` spells the GEMM's.
 //: `kAuto` is what a shipped run leaves unset, so a build never changes which
-//: tile a step takes; the other three are what a measurement names.
+//: tile a step takes; the other two are what a measurement names.
 AttentionArm ArmFromEnv() {
   static const AttentionArm arm = [] {
     const char* setting = std::getenv("NANOCHAT_ATTENTION_LIB");
@@ -746,8 +746,8 @@ bool UseHopperAttention(const AttentionParams& p) {
       return false;
     }
     // The target compiles `sm_90a` and no other architecture, so a GPU of
-    // another generation keeps the family: the cubin of this build would not
-    // load there, and the family is the answer that cannot fail.
+    // another generation keeps the batched decomposition: the cubin of this
+    // build would not load there, and that path is the answer that cannot fail.
     if (major != 9 || minor != 0) return false;
     int optin = 0;
     if (cudaDeviceGetAttribute(&optin, cudaDevAttrMaxSharedMemoryPerBlockOptin,
@@ -758,8 +758,7 @@ bool UseHopperAttention(const AttentionParams& p) {
            static_cast<std::size_t>(kSharedBytes);
   }();
   const AttentionArm arm = NamedAttentionArm();
-  if (arm == AttentionArm::kFamily || arm == AttentionArm::kCublas)
-    return false;
+  if (arm == AttentionArm::kCublas) return false;
   if (arm == AttentionArm::kAuto && !kPromoted) return false;
   return ready && FusedAttentionHopperCovers(p, /*tensor_cores=*/true);
 }

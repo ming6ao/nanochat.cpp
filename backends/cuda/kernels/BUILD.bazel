@@ -173,10 +173,10 @@ cuda_library(
 # runtime, the cuBLAS gemm seam, and the frozen interface, so the dependency
 # set below is unchanged and stays minimal.
 #
-# The flash family (docs/attention.md Part 7) joins the select for its two
-# backward kernels. Its forward and the bf16 `wmma` tile of Part 6 left the tree
-# when the Hopper tile was promoted, so this select carries the tile and no third
-# fused forward.
+# This select carries the one fused forward and the one fused backward the tree
+# has: the Hopper forward tile and the warpgroup backward pair. The flash kernel
+# of `docs/attention.md` Part 7 and the bf16 `wmma` tile of Part 6 left the tree,
+# so no third fused arm exists and the batched decomposition is the fallback.
 #
 # The Hopper forward tile (docs/attention.md Part 8) joins them on a third
 # condition: its own target states `archs = ["sm_90a"]`, so only a build of that
