@@ -465,12 +465,12 @@ cc_test(
     size = "small",
 )
 
-# The R3/R4 driver gate (phase F): the real `src/sft_main` binary over the
+# The R3/R4 driver gate (phase F): the real `nanochat_cli sft` driver over the
 # committed shard from the committed base checkpoint with the pinned settings,
 # compared against the loop fixture's loss curve, bits-per-byte, ChatCORE
-# sentinel, and final parameters. `gpu` keeps it out of the T0 loop and `manual`
-# out of the wildcard GPU sweep; the plan runs it at a wave boundary:
-# `tools/nanochat test --gpu //tests:sft_parity_test`.
+# sentinel, and final parameters. It needs no GPU, no torch, and no reference
+# checkout, and it costs about 40 ms, so it carries no tag at all: the T0 loop
+# runs it, and `tools/nanochat test //tests:sft_parity_test` is the named run.
 cc_test(
     name = "sft_parity_test",
     srcs = ["sft_parity_test.cc"],
@@ -491,6 +491,7 @@ cc_test(
         "$(rootpath data/sft_step_fixture.bin)",
         "$(rootpath data/sft_rows_fixture.nchsft)",
         "$(rootpath data/sft_base_fixture.ckpt)",
+        "$(rootpath //src:nanochat_cli)",
     ],
     deps = [
         ":oracle_fixture",
@@ -499,10 +500,6 @@ cc_test(
         "//src:model",
     ] + gtest_deps(),
     size = "medium",
-    tags = [
-        "gpu",
-        "manual",
-    ],
 )
 
 # Standalone runner for arbitrary (for example production, d8_s512) fixtures.
@@ -1125,8 +1122,9 @@ cc_binary(
     ],
 )
 
-# The numeric-trace replay gate: the trace must equal its fixture section byte
-# for byte on every backend and every precision, and
+# The numeric-trace replay gate: the trace must match its fixture section on
+# every backend and every precision, through the comparison rule of its record
+# class, and
 # `tools/nanochat test --suite correctness` runs this same target under
 # `--config=sim` as the regression guard. A 10-layer run with double GEMM over
 # five steps is the slow part, so the target carries `manual` and stays out of
@@ -1136,8 +1134,9 @@ cc_binary(
 cc_test(
     name = "numerics_trace_test",
     srcs = ["numerics_trace_test.cc"],
-    # One comparison mode: byte for byte. The fixture holds the exact class
-    # only, so no backend and no precision needs a tolerance.
+    # Four record classes: the exact class and the near-tie class compare
+    # through their own rules, and the bounded means compare through the one
+    # relative bound `tests/numerics_trace.h` states.
     copts = nanochat_copts(),
     defines = precision_defines(),
     # One fixture carries one section per precision (`fp32/`, `bf16/`, `fp8/`),
@@ -1266,6 +1265,8 @@ test_suite(
         ":model_isolation_test",
         ":numerics_trace_test",
         ":rl_parity_test",
+        ":sft_step_parity_test",
+        ":train_parity_test",
     ],
     tags = ["manual"],
 )
@@ -1279,6 +1280,8 @@ test_suite(
         ":model_isolation_test",
         ":numerics_trace_test",
         ":rl_parity_test",
+        ":sft_step_parity_test",
+        ":train_parity_test",
     ],
     tags = ["manual"],
 )

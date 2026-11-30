@@ -168,13 +168,23 @@ twice the measured first-step error, and it states that it does not compare the
 final-parameter record. `tests/param_stage.h` states the rule and
 `//tests:precision_bf16` runs the legs.
 
+The numeric trace carries its own bf16 and fp8 sections, and a low-precision
+build compares its own section through the near-tie rule of
+`//tests:numerics_trace_test` (`docs/testing.md`, [greedy tie
+rule](testing.md#greedy-tie-rule)). That gate compares the discrete records.
+The whole-trajectory gate is the bounded-mean class of the same fixture: the
+training loss of each step, the evaluation bits per byte, the SFT loss, and the
+RL loss. A mean averages the independent rounding errors of its terms, so it
+survives the rounding that an argmax cannot, and the fixture states one
+relative bound per record for it.
+
+`//tests:sft_parity_test` is a whole-loop fixture, and it states its skip. It
+needs no GPU, it costs about 40 ms, and it carries no tag, so the T0 loop runs
+`tools/nanochat test //tests:sft_parity_test` at every precision.
+
 A bf16 build still runs every one of those code paths through the tests that
 do not compare against a golden. The in-build two-path checks run in both
 builds with a precision-aware bound.
-
-The numeric trace has its own bf16 leg. The fixture carries an fp32, a bf16,
-and an fp8 section, and a bf16 build compares its own section byte for byte
-through `tools/dump_fixtures.py numerics`.
 
 The integration leg is the chain:
 `python/nanochat_cpp/pipeline.py` runs base, SFT, RL, and eval on a bf16

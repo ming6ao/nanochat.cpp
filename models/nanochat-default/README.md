@@ -222,12 +222,16 @@ record's bound, and the file's `coverage` note says every record in the model's
 `manifest.json` resolves to exactly one selector. The selectors cover
 every record; none falls through.
 
-The numeric trace has one bound for every record: `exact`. The fixture holds the
-exact class only, so every record compares byte for byte on every backend and
-every precision. There is no tolerance mode and no skipped record. The fixture
-carries one section per precision (`fp32/`, `bf16/`, `fp8/`), and each build
-compares its own section. The floating-point contract is the per-stage parity
-tests of `docs/testing.md`, not this fixture.
+The numeric trace states one bound per record class. The exact class and the
+near-tie class carry the identifiers and the inputs, and the bounded-mean class
+carries four computed means of each section. Every exact-class record compares
+byte for byte on every backend and every precision, every near-tie record
+compares through the tie rule, and every bounded-mean record compares through
+the one relative bound `tests/numerics_trace.h` states. No record is skipped.
+The fixture carries one section per precision (`fp32/`, `bf16/`, `fp8/`), and
+each build compares its own section. Those four means are the gate a whole bf16
+or fp8 trajectory has, and every other floating-point contract is the per-stage
+parity tests of `docs/testing.md`, not this fixture.
 
 The parity fixtures carry the bounds their existing tests already enforce:
 `tests/oracle_test.cc` for `debug_state.bin` (forward and backward `1e-5`

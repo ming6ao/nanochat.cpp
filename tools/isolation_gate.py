@@ -219,10 +219,19 @@ def compare_near_tie(committed_ids: bytes, generated_ids: bytes,
 
 def compare_payload(dtype: int, committed: bytes, generated: bytes,
                     bound: dict) -> str | None:
-    """The first tolerance violation in one record, or ``None``."""
+    """The first tolerance violation in one record, or ``None``.
+
+    ``bounded_mean`` is the fourth record class of ``tests/numerics_trace.h``:
+    the comparison is ``atol + rtol * |want|``, which is the arithmetic of
+    ``relative`` under the name the class carries. The class name is what a
+    reader of ``tolerances.json`` needs, because the header states one bound per
+    mean and this script applies the same table.
+    """
     mode = bound.get("mode")
     if mode == "report_only":
         return None
+    if mode == "bounded_mean" and dtype not in (0, 2):
+        return "the bounded-mean class applies to a float payload only"
     if dtype != 0 and dtype != 2:
         # Integer and byte records are identifiers, masks, or inputs: exact.
         if committed != generated:
@@ -232,7 +241,7 @@ def compare_payload(dtype: int, committed: bytes, generated: bytes,
         if committed != generated:
             return f"record differs (exact); {mode}"
         return None
-    if mode not in ("absolute", "relative"):
+    if mode not in ("absolute", "relative", "bounded_mean"):
         return f"unknown tolerance mode {mode!r}"
     atol = float(bound.get("atol", 0.0))
     rtol = float(bound.get("rtol", 0.0))

@@ -39,8 +39,8 @@ Status values:
 | P3 | `equivalent` | post-training | SFT starts from a converted reference base checkpoint |
 | P4 | `closed` | post-training | SFT data: the render ids, the mask, the mixture order, and the packed rows match the reference |
 | P5 | `equivalent` | post-training | SFT arithmetic: the loss, gradient, and optimizer trajectory match on the CPU backend, in the floating-point-order sense |
-| P6 | `open` | post-training | SFT loop: the driver gate has not run; the progress schedule, the rate, and the momentum it computes are pinned at T0 |
-| P7 | `open` | post-training | SFT validation: the packed bits-per-byte is pinned; ChatCORE is not measured, and the driver gate has not run |
+| P6 | `equivalent` | post-training | SFT loop: the driver gate passes at T0 on the CPU backend, and the progress schedule, the rate, and the momentum it computes are pinned |
+| P7 | `open` | post-training | SFT validation: the packed bits-per-byte is pinned, and the driver gate reproduces it; ChatCORE is not measured |
 | T1 | `equivalent` | tokenizer | native byte pair encoding trainer and encoder vs `rustbpe` + `tiktoken` |
 | T2 | `equivalent` | tokenizer | portable `NCTOKEN1` artifact and `int64` pair counts vs the reference pickle and `int32` |
 | T3 | `open` | tokenizer | stream decode buffers an incomplete UTF-8 suffix instead of one U+FFFD per token |
@@ -88,12 +88,13 @@ loss curve of the same eight steps). The gates are:
 
 ```bash
 tools/nanochat test //python:sft_data_parity_test //tests:sft_fixture_load_test \
-    //tests:sft_step_parity_test //tests:sft_loop_parity_test
-tools/nanochat test --gpu //tests:sft_parity_test
+    //tests:sft_step_parity_test //tests:sft_loop_parity_test \
+    //tests:sft_parity_test
 ```
 
-The first line is T0 and needs no GPU, no torch, and no reference checkout.
-The second line is T2 and runs at a wave boundary.
+The line is the T0 loop, and it needs no GPU, no torch, and no reference
+checkout. `//tests:sft_parity_test` is the whole-driver gate: it runs the real
+binary on the CPU reference backend and compares the lines it printed.
 
 ## The staged numeric-trace contract (Path A)
 
@@ -109,17 +110,23 @@ to the shape of the fixture, so a device run would need a new golden.
 test](testing.md#the-numerics-integration-test), [Commands and wall-clock
 budget](testing.md#commands-and-wall-clock-budget) states it.
 
-The fixture holds the exact class only: configuration, inputs, token ids,
-masks, greedy identifiers, argmax, and valid-target counts. It carries one
+The fixture holds four classes of record. The discrete classes are the exact
+class (configuration, inputs, token ids, masks, and valid-target counts) and the
+near-tie class (greedy identifiers and argmax). The bounded-mean class is the
+training loss of each step, the evaluation bits per byte, the SFT loss, and the
+RL loss, and each compares through one relative bound. The fixture carries one
 section per precision, and each build compares its own section. The gate
 applies the plan as follows:
 
-1. Every leg compares byte for byte. There is no tolerance mode.
+1. Every leg compares the discrete classes byte for byte, and the near-tie
+   class through the tie rule.
 2. The GPU leg repeats across two runs and compares the discrete records again,
    because the atomic scatter-adds make the byte order a non-contract.
-3. The floating-point contract is not here. It is the per-stage parity tests of
+3. The bounded-mean class is the one place the fixture carries a bound, and
+   `tests/numerics_trace.h` states it per record.
+4. Every other floating-point contract is a per-stage parity test of
    [testing.md](testing.md), each with one bound and one fixture.
-4. Every reported margin must clear the tie rule of [`tests/data/sft_loop_fixture.bin`](#testsdatasft_loop_fixturebin), or the run
+5. Every reported margin must clear the tie rule of [`tests/data/sft_loop_fixture.bin`](#testsdatasft_loop_fixturebin), or the run
    fails and says the fixture is not usable for that section.
 
 The contract does not cover the SFT loop or the RL loop. It covers the SFT
@@ -472,31 +479,31 @@ claims the CPU backend only.
 
 ### P6 — SFT loop parity
 
-**Status:** `open`. Run R3 compares the full loss curve and the checkpoints of
-the driver against the reference loop. The driver now has what it needs: the
-native packed-row reader, `nanochat_cli sft` with a progress schedule and a
-warm start, the accumulation of [data and shape](#data-and-shape), and the
+**Status:** `equivalent`. Run R3 compares the full loss curve and the
+checkpoints of the driver against the reference loop. The driver now has what it
+needs: the native packed-row reader, `nanochat_cli sft` with a progress schedule
+and a warm start, the accumulation of [data and shape](#data-and-shape), and the
 evaluation cadence of [evaluation](#evaluation).
 
-What is pinned: the progress stream, the rate multiplier, the Muon momentum,
-the epoch counter, and the shape of the loss curve. Those are numbers the
-schedule computes, not numbers a full driver run produced. The gate that runs
-the real binary is `//tests:sft_parity_test` at T2, and it has not run on this
-host. A gate that did not run is not evidence.
+What is pinned: the progress stream, the rate multiplier, the Muon momentum, the
+epoch counter, and the shape of the loss curve. The gate that runs the real
+driver is `//tests:sft_parity_test`, and it runs at T0 on the CPU reference
+backend.
 
 **Impact:** an untested driver can apply the right schedule to the wrong step,
 epoch, or accumulation count, and the loss curve then diverges from the
 reference while every schedule value still matches.
 
-**Evidence:** `//tests:sft_loop_parity_test` at T0 (the R3 schedule half)
-passed against `tests/data/sft_loop_fixture.bin`; the maximum schedule
-difference is `5.96e-08`. The driver half is `//tests:sft_parity_test`, which
-is built and not yet run. `tests/data/sft_fixtures.txt` [pinned
-settings](#pinned-settings) records the trace it will compare against.
+**Evidence:** `//tests:sft_parity_test` passed at T0 against the loop fixture,
+with measured maxima of `1.03e-3` for the loss, `3.58e-7` for the schedule,
+`1.48e-4` for the bits-per-byte, and `1.51e-1` absolute for the final parameter
+L2. `//tests:sft_loop_parity_test` at T0 (the R3 schedule half) passed against
+`tests/data/sft_loop_fixture.bin`; the maximum schedule difference is `5.96e-08`.
+`tests/data/sft_fixtures.txt` [pinned settings](#pinned-settings) records the
+trace both compare against.
 
-**Missing run:** `tools/nanochat test --gpu //tests:sft_parity_test` at a wave
-boundary, and the phase G comparison of
-[parity.md](parity.md).
+**Remaining gap:** the progress tail beyond the eight pinned steps, and the
+phase G comparison of [parity.md](parity.md).
 
 ### P7 — SFT validation parity
 
@@ -546,8 +553,8 @@ next to the rows they qualify.
   requires `eval_steps * device_batch <= validation rows`. [evaluation](#evaluation) of the
   plan forbids the condition for the pinned run; a new shard size needs its own
   pin.
-- **GPU budget.** `P5` and `P6` have T1 and T2 legs, and `P7` needs the T2 run
-  for ChatCORE. Schedule them at a wave boundary, not for every commit.
+- **GPU budget.** `P5` has a T1 leg, and `P7` needs the T2 run for ChatCORE.
+  Schedule them at a wave boundary, not for every commit.
 - **The base fixture's metadata block.** `tests/data/sft_base_fixture.ckpt`
   records the container writer's default run config (12 layers) while its
   tensors are the two-layer fixture model, so `Checkpointer::LoadModel` refuses

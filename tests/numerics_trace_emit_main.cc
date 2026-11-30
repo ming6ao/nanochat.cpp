@@ -90,6 +90,13 @@ int main(int argc, char** argv) {
         static_cast<unsigned long long>(HashBytes(bytes.data(), bytes.size())));
     std::printf("numerics_trace_emit: steps %d, loss %.6f -> %.6f\n",
                 shape.steps, first_loss, last_loss);
+    // The recorded means, in record order. These are the bounded-mean class of
+    // the fixture, so a reviewer reads here what the gate will compare.
+    std::printf("numerics_trace_emit: train loss records");
+    for (std::size_t i = 1; i < stats.train_loss.size(); ++i) {
+      std::printf(" %.6f", stats.train_loss[i]);
+    }
+    std::printf("\n");
     std::printf("numerics_trace_emit: eval bpb %.6f\n", stats.eval_bpb);
     std::printf(
         "numerics_trace_emit: min logit margins gen %.6g eval %.6g "

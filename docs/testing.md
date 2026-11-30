@@ -323,7 +323,7 @@ committed fixture, as `docs/parity.md` requires.
 | `//tests:sft_step_parity_gpu_test` | T1 GPU | The same two files | The same eight-step trajectory on the CUDA backend |
 | `//tests:sft_step_parity` | T2 | A fixture named on the command line | A larger trajectory through the standalone binary |
 | `//tests:sft_loop_parity_test` | T0 CPU | `sft_loop_fixture.bin`, `sft_step_fixture.bin` | `LrMultiplierForProgress`, the momentum, the epoch, and the packed bits-per-byte |
-| `//tests:sft_parity_test` | T2 GPU | The loop, step, rows, and base fixtures | The real `nanochat_cli sft` output lines and the checkpoint it writes |
+| `//tests:sft_parity_test` | T0 CPU | The loop, step, rows, and base fixtures | The real `nanochat_cli sft` output lines and the checkpoint it writes |
 
 Every fixture name above is under `tests/data/`. The gates compare against the
 recorded values, not against each other:
@@ -342,9 +342,9 @@ recorded values, not against each other:
   accumulation, the progress stream, the evaluation cadence, and the `Recipe`
   block of the checkpoint it writes.
 
-`//tests:sft_parity_test` carries the `gpu` and `manual` tags, so the default
-T0 loop and the wildcard GPU sweep both skip it. Run it by name at a wave
-boundary. `//tests:sft_step_parity_gpu_test` carries the same two tags.
+`//tests:sft_parity_test` carries no tag. It needs no GPU, because it runs the
+real binary on the CPU reference backend, and it costs about 40 ms, so the T0
+loop runs it. `//tests:sft_step_parity_gpu_test` carries `gpu` and `manual`.
 
 State of the gates, as of the last recorded run in this tree:
 
@@ -355,7 +355,7 @@ State of the gates, as of the last recorded run in this tree:
 | `//tests:sft_step_parity_test` | Passed at T0; the measured maxima are printed per run |
 | `//tests:sft_loop_parity_test` | Passed at T0; the maximum schedule difference is `5.96e-08` |
 | `//tests:sft_step_parity_gpu_test` | Not run on this host |
-| `//tests:sft_parity_test` | Not run on this host |
+| `//tests:sft_parity_test` | Passed at T0 CPU; the measured maxima are a loss of `1.03e-3`, a schedule of `3.58e-7`, a bits-per-byte of `1.48e-4`, and a parameter L2 of `1.51e-1` |
 | `//tests:sft_step_parity` | Not run on this host |
 
 A GPU tier that did not run is not evidence. `docs/parity.md` records the SFT acceptance row for
@@ -712,8 +712,10 @@ the identifiers of every section: a record compares exactly where its margin
 exceeds the tie threshold, and otherwise requires the run to resolve a near tie
 at the same position. The `margin_units` records carry that evidence.
 
-Gate: every leg compares its own section, byte for byte on the exact class and
-through the tie rule on the identifiers.
+Gate: every leg compares its own section, byte for byte on the exact class,
+through the tie rule on the identifiers, and within one relative bound on the
+bounded-mean class. Those four means are what holds a whole bf16 or fp8
+trajectory.
 
 ### The Hopper startup gate
 
@@ -845,8 +847,9 @@ work by cost.
    trace config in testing.md section
    6.2 is 10 layers, hidden 384, sequence 256, and batch 4. That config is too
    slow for the inner loop, so it stays `manual`.
-3. **Committed, exact goldens.** Compare the discrete results byte for byte.
-   The trace holds the exact class only, so it needs no hash and no tolerance.
+3. **Committed goldens.** Compare the discrete results byte for byte. The
+   trace holds the discrete classes byte for byte and one bounded-mean class
+   against the bound `tests/numerics_trace.h` states, so no run needs a hash.
 4. **No torch at run time.** The fixtures are data.
 5. **Pin the reference thread count to one.** The CPU reductions depend on the
    thread count. The pin also removes contention.
@@ -889,19 +892,24 @@ Path A does not compare floating-point results across targets. It compares the
 results that two arithmetic implementations can agree on. State them before
 the design.
 
-1. Every leg compares the fixture byte for byte. There is one comparison mode,
-   and a difference is a failure.
-2. The fixture holds the **exact class** only: configuration, inputs, token ids,
-   masks, greedy identifiers, argmax, and valid-target counts. Every one of them
-   is an integer or a fixed constant.
-3. The fixture carries one section per precision (`fp32/`, `bf16/`, `fp8/`), and
+1. Every leg compares the fixture's discrete classes byte for byte. A
+   difference there is a failure.
+2. The discrete classes are the **exact class** (configuration, inputs, token
+   ids, masks, and valid-target counts) and the **near-tie class** (the greedy
+   identifiers and the argmax, which [greedy tie rule](#greedy-tie-rule)
+   compares). Every one of them is an integer or a fixed constant.
+3. The **bounded-mean class** is the four computed means of each section, and
+   each compares through one relative bound that `tests/numerics_trace.h`
+   states. A mean averages the rounding errors of its terms, so it survives a
+   precision that a maximum cannot.
+4. The fixture carries one section per precision (`fp32/`, `bf16/`, `fp8/`), and
    each build compares the section that names its own precision.
-4. The caps invariant is exact, and `//tests:sim_numerics_test` proves it in one
+5. The caps invariant is exact, and `//tests:sim_numerics_test` proves it in one
    process. That test changes `NANOCHAT_PROFILE` and requires every recorded
    value to be bit-identical. It is the guard that no numeric path reads
    `GetCaps()`.
-5. Floating-point results are not records. Their contract is the per-stage
-   parity tests of testing.md, each with one bound and one
+6. Every other floating-point result is not a record. Its contract is the
+   per-stage parity tests of testing.md, each with one bound and one
    committed fixture.
 6. A device run would repeat across two runs and compare the discrete records
    again, because a byte order is not a contract but a discrete result is. No
@@ -944,7 +952,9 @@ compares its own section of one committed fixture.
 
 The contract has four clauses.
 
-1. Each leg equals its fixture section, byte for byte.
+1. Each leg equals its fixture section: byte for byte in the exact class,
+   through the tie rule in the near-tie class, and within the stated bound in
+   the bounded-mean class.
 2. A device run reproduces its section across two runs. No target runs one
 today ([the target list](#test-architecture-fixture-replay)).
 3. The greedy token identifiers and the argmax hold the section on every
@@ -958,7 +968,7 @@ tie rule.
 
 ### Record classes and where the bounds live
 
-The fixture has three classes of record, and two kinds of value that are not
+The fixture has four classes of record, and two kinds of value that are not
 records.
 
 | Value | Where it lives | Comparison |
@@ -966,7 +976,28 @@ records.
 | Configuration, inputs, token ids, masks, valid-target counts | The fixture | Byte for byte, on every backend and every precision |
 | Greedy identifiers and argmax | The fixture | The tie rule of [greedy tie rule](#greedy-tie-rule): exact where the margin clears the threshold, otherwise a near tie in must be a near tie out |
 | Logit margins | The fixture, beside the identifier they decided | `report_only`: the evidence the tie rule reads. The run must produce a finite value |
-| Loss, gradient norm, parameter L2, bits per byte, reward, advantage | The parity fixtures | One bound per test, below |
+| The training loss of each step, the evaluation bits per byte, the SFT loss, and the RL loss | The fixture | `atol + rtol * |want|`, one bound per record in `tests/numerics_trace.h` |
+| Gradient norm, parameter L2, reward, advantage | The parity fixtures | One bound per test, below |
+
+The bounded-mean class is what gives a bf16 or fp8 build a gate over a whole
+trajectory. A mean averages the independent rounding errors of its terms, so it
+survives the rounding that a maximum does not, and it grows slowly along a
+trajectory. The measured worst deltas are `1.1e-4` on a training loss of `6.29`,
+`9.7e-4` on a bits per byte of `6.95`, `1.4e-3` on an SFT loss of `3.22`, and
+`3e-6` on an RL loss of `3.1e-5`. Each bound keeps a factor of at least two on
+its measurement, and the SFT loss is the tightest at `2.3`. A broken kernel
+moves a loss by `O(1)`, so the gate keeps two orders of magnitude on the other
+side.
+
+A parity fixture is a *trajectory*: each step trains from the previous step's
+parameters. A bf16 or fp8 build compares step 0 and the first step of
+`//tests:train_parity_test` and `//tests:sft_step_parity_test`, because the
+first step starts from the fixture's own parameters and is a perturbation of
+the same arithmetic. The measured bf16 first-step errors are a loss of
+`2.98e-4`, a parameter L2 of `4.99e-3`, and a gradient norm of `1.1e-3`, and the
+bounds are twice the largest. `tests/param_stage.h` states the rule and
+`//tests:precision_bf16` and `//tests:precision_fp8` run the legs. The whole
+trajectory in every precision is the numeric trace.
 
 | Artifact | Test | Bound |
 |---|---|---|
@@ -998,10 +1029,12 @@ two Bazel targets. One committed fixture is the reference.
   committed golden, so a device run needs a new fixture, not a new flag.
 - The **comparison runs in process**, by record name.
 
-The fixture is portable by construction. Every record is an integer or a fixed
-constant, so the same bytes come out of any host. A re-emission that differs
-is a real change, not a host difference. The generator checks this: a
-re-emission on this host reproduced the committed sha256 byte for byte.
+The discrete records are portable by construction. Each one is an integer or a
+fixed constant, so the same bytes come out of any host. A re-emission that
+changes one of them is a real change, not a host difference. The generator
+checks this: a re-emission on this host reproduced the committed sha256 byte for
+byte, and the bounded means reproduced to the last bit as well, because the
+emitter pins the thread count to one.
 
 #### Fixture format
 
@@ -1012,7 +1045,7 @@ dtype][u8 width][u64 shape...][payload]`.
 
 Every record name carries its section as a prefix. The fixture holds the
 sections in the order `fp32`, `bf16`, `fp8`, and each section carries the same
-63 names in the same order.
+78 names in the same order.
 
 | Record group | Names |
 |---|---|

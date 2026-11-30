@@ -364,11 +364,14 @@ The GPU leg is retired with the chain's, and for the same reason. The pointwise
 floor ends a run whose narrowest pointwise pass moves less than one launch of
 traffic, and this trace is pinned to the shape of its committed golden.
 
-The fp8 results compare byte for byte, so the trace carries no numeric row. The
+The fp8 discrete results compare byte for byte. The trace also records the four
+computed means of each section — the training loss of each step, the evaluation
+bits per byte, the SFT loss, and the RL loss — and those compare through the one
+relative bound that `tests/numerics_trace.h` states. The rest of the
 floating-point bounds are the fp8 parity bounds of [testing.md](testing.md). The
-tolerance is wide, and it must be: fp8 carries three mantissa bits. The greedy
-identifiers stay exact, because a greedy step is a comparison and not an
-accumulation.
+bounded-mean bound is wide, and it must be: fp8 carries three mantissa bits. The
+greedy identifiers stay exact, because a greedy step is a comparison and not an
+accumulation, and the loss is the quantity that a mean hides the rounding in.
 
 ## Coverage
 

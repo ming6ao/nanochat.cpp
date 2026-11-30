@@ -5,18 +5,21 @@
 // one section of the committed fixture
 // `tests/data/models/nanochat-default/numerics_golden_10l.bin`:
 //
-//   * the fixture holds three record classes: the exact class (configuration,
+//   * the fixture holds four record classes: the exact class (configuration,
 //     inputs, token ids, masks, and counts), the near-tie class (the greedy
-//     identifiers and the argmax), and the margin records that support it;
+//     identifiers and the argmax), the margin records that support it, and the
+//     bounded-mean class (the four computed means of each section);
 //   * the exact class compares byte for byte on every backend and every
 //     precision;
 //   * a near-tie record compares exactly where its recorded margin exceeds the
 //     tie threshold, and otherwise requires the run to resolve a near tie at
 //     the same position (`tests/numerics_trace.h`);
+//   * a bounded-mean record compares through the one relative bound the header
+//     states for it, which is the gate that a whole bf16 or fp8 trajectory has;
 //  * the fixture carries one section per precision (`fp32/`, `bf16/`, `fp8/`),
 //     and this build compares the section that names its own precision;
-//   * the floating-point contract is the per-stage parity tests, not this one.
-//     This gate applies no tolerance to a value.
+//   * every other floating-point contract is a per-stage parity test. This gate
+//     applies one bound, and only to the bounded-mean class.
 //
 // This source builds as `//tests:numerics_trace_test`, and the simulator leg
 // runs that target under `--config=sim`. Its device leg is retired: the
@@ -29,6 +32,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -47,11 +51,14 @@ using ::absl_testing::IsOk;
 
 using nanochat::Config;
 using nanochat::numerics::BackendName;
+using nanochat::numerics::BoundedMeanHolds;
 using nanochat::numerics::BuildName;
 using nanochat::numerics::CompareTraces;
 using nanochat::numerics::DefaultShape;
 using nanochat::numerics::kMinMargin;
 using nanochat::numerics::MarginRecordOf;
+using nanochat::numerics::MeanBound;
+using nanochat::numerics::MeanBoundOf;
 using nanochat::numerics::NearTieHolds;
 using nanochat::numerics::PrecisionName;
 using nanochat::numerics::Record;
@@ -242,6 +249,57 @@ TEST(NumericsTraceTest, NearTieRule) {
   EXPECT_EQ(MarginRecordOf("fp32/rl/ids/3"), "fp32/rl/margin_units/3");
   EXPECT_TRUE(MarginRecordOf("fp8/eval/tokens/0").empty());
   EXPECT_TRUE(MarginRecordOf("fp8/sft/valid_targets").empty());
+}
+
+TEST(NumericsTraceTest, BoundedMeanRule) {
+  // The fourth class. A mean survives a coarse precision, so one relative bound
+  // with a small absolute floor carries it. The table is the header's.
+  MeanBound bound;
+
+  // A training loss, an evaluation bits-per-byte, and an SFT loss each hold a
+  // relative bound of `1e-3`.
+  for (const char* name : {"train/loss/5", "eval/bpb", "sft/loss"}) {
+    ASSERT_TRUE(MeanBoundOf(name, &bound)) << name;
+    EXPECT_DOUBLE_EQ(bound.atol, 0.0) << name;
+    EXPECT_DOUBLE_EQ(bound.rtol, 1e-3) << name;
+  }
+
+  // The RL loss is six orders of magnitude smaller, so it carries an absolute
+  // floor beside a wider relative bound.
+  ASSERT_TRUE(MeanBoundOf("rl/loss", &bound));
+  EXPECT_DOUBLE_EQ(bound.atol, 1e-5);
+  EXPECT_DOUBLE_EQ(bound.rtol, 5e-2);
+
+  // A section prefix reads the same rule as the unprefixed name it carries in
+  // a run.
+  MeanBound prefixed;
+  ASSERT_TRUE(MeanBoundOf("fp8/train/loss/3", &prefixed));
+  ASSERT_TRUE(MeanBoundOf("train/loss/3", &bound));
+  EXPECT_DOUBLE_EQ(prefixed.atol, bound.atol);
+  EXPECT_DOUBLE_EQ(prefixed.rtol, bound.rtol);
+
+  // A record outside the class is not a bounded mean.
+  EXPECT_FALSE(MeanBoundOf("config/parameters", &bound));
+  EXPECT_FALSE(MeanBoundOf("fp32/gen/ids", &bound));
+  EXPECT_FALSE(MeanBoundOf("eval/margin_units/0", &bound));
+
+  // A loss at the measured worst delta passes, and a broken kernel's offset
+  // does not.
+  ASSERT_TRUE(MeanBoundOf("eval/bpb", &bound));
+  EXPECT_TRUE(BoundedMeanHolds(6.953186f, 6.954154f, bound));
+  EXPECT_FALSE(BoundedMeanHolds(6.964154f, 6.954154f, bound));
+
+  // The RL loss passes on its absolute floor, because the value itself is
+  // smaller than the floor.
+  ASSERT_TRUE(MeanBoundOf("rl/loss", &bound));
+  EXPECT_TRUE(BoundedMeanHolds(2.8e-5f, 3.1e-5f, bound));
+  EXPECT_FALSE(BoundedMeanHolds(1.5e-5f, 3.1e-5f, bound));
+
+  // A non-finite value cannot pass, whatever the bound.
+  const float nan = std::numeric_limits<float>::quiet_NaN();
+  EXPECT_FALSE(BoundedMeanHolds(nan, 6.954154f, bound));
+  const float inf = std::numeric_limits<float>::infinity();
+  EXPECT_FALSE(BoundedMeanHolds(inf, 6.954154f, bound));
 }
 
 TEST(NumericsTraceTest, Harness) {

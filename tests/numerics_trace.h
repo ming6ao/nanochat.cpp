@@ -1,6 +1,7 @@
 #ifndef NANOCHAT_TESTS_NUMERICS_TRACE_H_
 #define NANOCHAT_TESTS_NUMERICS_TRACE_H_
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -15,17 +16,21 @@
 // flat list of named records, so one committed fixture can be replayed on the
 // CPU reference backend, under `--config=sim`, and on a supported CUDA device.
 //
-// The fixture holds three record classes. The **exact class** is the
+// The fixture holds four record classes. The **exact class** is the
 // configuration, the inputs, the token ids, the masks, and the valid-target
 // counts. The **near-tie class** is the greedy identifiers and the argmax: a
 // maximum over the logits, which a one-unit change in a logit can move. The
-// **margin records** carry the evidence the near-tie rule reads.
+// **margin records** carry the evidence the near-tie rule reads. The
+// **bounded-mean class** is the four computed means of each section: a mean
+// averages the independent rounding errors of its terms, so it survives a
+// coarse precision where a maximum does not.
 //
 // The exact class compares byte for byte on every backend and every precision.
-// A near-tie record compares exactly where its recorded margin clears
+// A near-tie record compares exactly where its recorded margin clears the
 // tie threshold, and otherwise requires the run to resolve a near tie at the
-// same position. Floating-point results are still not records: their contract
-// is the per-stage parity tests, which own a bound each.
+// same position. A bounded-mean record compares through the one bound that
+// `BoundedMeanHolds` states. Every other floating-point result is still not a
+// record: its contract is the per-stage parity tests, which own a bound each.
 //
 // Container. The trace reuses the little-endian record layout that
 // `src/container.h` owns, under its own 8-byte magic `NANONUM1`:
@@ -245,11 +250,103 @@ const std::vector<std::string>& TraceSections();
 // The prefix a record name carries in the fixture: "<precision>/".
 std::string SectionPrefix();
 
+// --- the bounded-mean class ------------------------------------------------
+//
+// The fourth record class. A mean averages the independent rounding errors of
+// its terms, so it survives a coarse precision where a maximum does not, and a
+// trajectory multiplies it only slowly. The trace records four means in every
+// section:
+//
+//   train/loss/<step>  the loss the model computes at that optimizer step
+//   eval/bpb           the evaluation bits per byte
+//   sft/loss           the masked weighted mean of the SFT arithmetic
+//   rl/loss            the weighted objective of the RL arithmetic
+//
+// The bound is relative with a small absolute floor, per record, because the
+// values span six orders of magnitude. The measured worst deltas are the
+// distances between the fp32 section of the committed fixture and its bf16 and
+// fp8 sections, which is what a coarse precision costs the recorded mean:
+//
+//   record           measured worst delta   bound
+//   train/loss/<k>   1.1e-4 (value 6.29)    rtol 1e-3
+//   eval/bpb         9.7e-4 (value 6.95)    rtol 1e-3
+//   sft/loss         1.4e-3 (value 3.22)    rtol 1e-3
+//   rl/loss          3e-6   (value 3.1e-5)  rtol 5e-2, atol 1e-5
+//
+// Each bound keeps a factor of at least two on its measured value: 56 times on
+// the training loss, 7 times on the bits per byte, 2.3 times on the SFT loss,
+// and 3.8 times on the RL loss. The SFT loss is therefore the tightest record,
+// and a broken kernel moves a loss by `O(1)`, so the gate keeps two orders of
+// magnitude on the other side.
+//
+// The table lives here and nowhere else. `CompareTraces` applies it to a run,
+// and `models/<name>/tolerances.json` cites it through one selector per record
+// pattern, as the near-tie rule already does.
+inline constexpr double kMeanTrainLossRtol = 1e-3;
+inline constexpr double kMeanEvalBpbRtol = 1e-3;
+inline constexpr double kMeanSftLossRtol = 1e-3;
+inline constexpr double kMeanRlLossRtol = 5e-2;
+inline constexpr double kMeanRlLossAtol = 1e-5;
+
+// The bound of one record.
+struct MeanBound {
+  double atol = 0.0;
+  double rtol = 0.0;
+};
+
+// The bound of one record, or `false` when the record is not a bounded mean. A
+// section prefix (`fp32/`, `bf16/`, `fp8/`) is accepted and ignored, so this
+// rule reads a run's record and a fixture record alike.
+inline bool MeanBoundOf(const std::string& record_name, MeanBound* bound) {
+  std::string name = record_name;
+  for (const std::string& section : TraceSections()) {
+    const std::string prefix = section + "/";
+    if (name.compare(0, prefix.size(), prefix) == 0) {
+      name = name.substr(prefix.size());
+      break;
+    }
+  }
+  if (name.rfind("train/loss/", 0) == 0) {
+    bound->atol = 0.0;
+    bound->rtol = kMeanTrainLossRtol;
+    return true;
+  }
+  if (name == "eval/bpb") {
+    bound->atol = 0.0;
+    bound->rtol = kMeanEvalBpbRtol;
+    return true;
+  }
+  if (name == "sft/loss") {
+    bound->atol = 0.0;
+    bound->rtol = kMeanSftLossRtol;
+    return true;
+  }
+  if (name == "rl/loss") {
+    bound->atol = kMeanRlLossAtol;
+    bound->rtol = kMeanRlLossRtol;
+    return true;
+  }
+  return false;
+}
+
+// The bounded-mean comparison of one element, `|got - want| <= atol + rtol *
+// |want|`. A non-finite value fails, so a kernel that produces a NaN or an
+// infinity cannot pass through the relative term.
+inline bool BoundedMeanHolds(float got, float want, const MeanBound& bound) {
+  if (!std::isfinite(got)) return false;
+  const double difference =
+      std::fabs(static_cast<double>(got) - static_cast<double>(want));
+  return difference <=
+         bound.atol + bound.rtol * std::fabs(static_cast<double>(want));
+}
+
 // Compares `got` (unprefixed names) against the section of the golden that
-// belongs to the running build. The comparison is byte for byte: a difference
-// is a failure, and there is no tolerance mode. The schema check requires all
-// three sections to exist and to carry the same record names in the same order,
-// so a section cannot silently lose a record.
+// belongs to the running build. The exact class compares byte for byte, the
+// near-tie class compares through `NearTieHolds`, and the bounded-mean class
+// compares through `MeanBoundOf` and `BoundedMeanHolds`; there is no other
+// tolerance mode. The schema check requires all three sections to exist and to
+// carry the same record names in the same order, so a section cannot silently
+// lose a record.
 TraceComparison CompareTraces(const std::vector<Record>& got,
                               const oracle::Fixture& golden,
                               const std::string& label);

@@ -1,8 +1,9 @@
-// tests/sft_parity_test.cc -- the R3 reader and driver gate of(phase F).
+// tests/sft_parity_test.cc -- the R3 reader and driver gate (phase F).
 //
-// Runs the real `src/sft_main` binary over the committed packed shard
-// (`tests/data/sft_rows_fixture.nchsft`) from the committed base checkpoint
-// (`tests/data/sft_base_fixture.ckpt`) with the pinned settings of sections 5.1
+// Runs the real `nanochat_cli sft` driver of `src/sft_command.cc` over the
+// committed packed shard (`tests/data/sft_rows_fixture.nchsft`) from the
+// committed base checkpoint (`tests/data/sft_base_fixture.ckpt`) with the
+// pinned settings of sections 5.1
 // to 5.4, then compares what the driver printed and what it wrote against the
 // loop fixture (`tests/data/sft_loop_fixture.bin`):
 //
@@ -34,10 +35,10 @@
 //     no recipe block, so the driver applies the pinned section 5 settings.
 //     No committed byte changes.
 //
-// The test is T2 work at a wave boundary, so it carries `gpu` and `manual`:
-// `tools/nanochat test --gpu //tests:sft_parity_test` runs it, the T0 loop and
-// the wildcard GPU sweep skip it. It is fp32-only and needs no torch, no
-// network, and no reference checkout.
+// The test is a whole-driver gate on the CPU reference backend, so it carries
+// no tag at all: it costs about 40 ms, the T0 loop runs it, and
+// `tools/nanochat test //tests:sft_parity_test` is the named run. It is
+// fp32-only and needs no torch, no network, and no reference checkout.
 
 #include <algorithm>
 #include <cmath>
@@ -134,29 +135,36 @@ std::string LocateFile(int index, const char* relative) {
                            "; pass it as argument " + std::to_string(index));
 }
 
-// The `//src:sft_main` binary, from the runfiles tree. The `//src:sft_main`
-// data dependency is what puts it there.
-std::string LocateSftMain() {
+// The `nanochat_cli` driver, from the runfiles tree, whose `sft` subcommand is
+// the supervised stage. The `//src:nanochat_cli` data dependency is what puts
+// it there. The first choice is the path the build passes as argument 5, which
+// is a runfiles path and survives a wrapper that drops the test environment;
+// the `NANOCHAT_SFT_MAIN` override and the guesses stay for a hand run.
+std::string LocateCli() {
   std::vector<std::string> candidates;
+  const std::vector<std::string>& arguments = nanochat::TestArguments();
+  if (arguments.size() >= 5) {
+    candidates.emplace_back(arguments[static_cast<std::size_t>(4)]);
+  }
   const std::string override = Getenv("NANOCHAT_SFT_MAIN");
   if (!override.empty()) candidates.push_back(override);
   const std::string src_dir = Getenv("TEST_SRCDIR");
   const std::string workspace = Getenv("TEST_WORKSPACE");
   if (!src_dir.empty()) {
     if (!workspace.empty()) {
-      candidates.push_back(src_dir + "/" + workspace + "/src/sft_main");
+      candidates.push_back(src_dir + "/" + workspace + "/src/nanochat_cli");
     }
-    candidates.push_back(src_dir + "/_main/src/sft_main");
+    candidates.push_back(src_dir + "/_main/src/nanochat_cli");
   }
-  candidates.emplace_back("bazel-bin/src/sft_main");
-  candidates.emplace_back("../bazel-bin/src/sft_main");
+  candidates.emplace_back("bazel-bin/src/nanochat_cli");
+  candidates.emplace_back("../bazel-bin/src/nanochat_cli");
   for (const std::string& candidate : candidates) {
-    std::ifstream in(candidate);
+    std::ifstream in(candidate, std::ios::binary);
     if (in.good()) return candidate;
   }
   throw std::runtime_error(
-      "sft_main not found in the runfiles tree; add //src:sft_main to the test "
-      "data or set NANOCHAT_SFT_MAIN");
+      "nanochat_cli not found in the runfiles tree; add //src:nanochat_cli to "
+      "the test data or set NANOCHAT_SFT_MAIN");
 }
 
 std::string TempDir() {
@@ -353,9 +361,9 @@ void RunParity(const std::string& loop_path, const std::string& step_path,
   WriteTokenBytes(token_bytes_path, loop.Get("config/token_bytes"));
   WriteWarmStart(base_path, warm_path, config);
 
-  const std::string binary = LocateSftMain();
+  const std::string binary = LocateCli();
   const std::string command =
-      ShellQuote(binary) + " --rows " + ShellQuote(rows_path) +
+      ShellQuote(binary) + " sft --rows " + ShellQuote(rows_path) +
       " --warm-start " + ShellQuote(warm_path) + " --val-rows " +
       ShellQuote(rows_path) + " --token-bytes " + ShellQuote(token_bytes_path) +
       " --num-iterations " + std::to_string(num_iterations) + " --batch " +
@@ -381,7 +389,7 @@ void RunParity(const std::string& loop_path, const std::string& step_path,
     while (std::getline(in, line))
       std::fprintf(stderr, "driver: %s\n", line.c_str());
   }
-  ASSERT_TRUE(ran) << "sft_main did not run successfully (exit " +
+  ASSERT_TRUE(ran) << "nanochat_cli sft did not run successfully (exit " +
                           std::to_string(status) + ")";
 
   std::vector<StepLine> lines;
@@ -521,8 +529,13 @@ void RunParity(const std::string& loop_path, const std::string& step_path,
 }  // namespace
 
 TEST(SftParityTest, Harness) {
+  // This fixture is a whole loop: it drives every iteration and compares the
+  // end of the run, its bits per byte, and its log. A low-precision build
+  // separates from that trajectory, so this leg states that it did not run. The
+  // per-step gate is `//tests:sft_step_parity_test`, which compares the first
+  // step in every precision.
   if (nanochat::testutil::SkipFp32Golden("golden")) {
-    GTEST_SKIP() << "the golden is an fp32 artifact";
+    GTEST_SKIP() << "the golden is an fp32 loop trajectory";
   }
   const absl::Status gate1 = nanochat::RunCatching([&] {
     RunParity(LocateFile(1, "tests/data/sft_loop_fixture.bin"),

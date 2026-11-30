@@ -1,5 +1,5 @@
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "model": "nanochat-default",
   "review": "A tolerance change is a contract-owner review, not a model-owner decision. A loosened tolerance turns the isolation gate into self-certification (docs/model-bringup.md).",
   "fixtures": [
@@ -255,9 +255,9 @@
     {
       "file": "numerics_golden_10l.bin",
       "source": "tests/data/models/nanochat-default/numerics_golden_10l.bin",
-      "sha256": "88595cfeac7aed97cce2238b332902c8116ef62edc816c1e597e7c7e0bd812a1",
+      "sha256": "188d1766959c10e67354eb94ead68216edb6bd3a0d0b5ee743a6ffbc2f2017d8",
       "precision": "fp32, bf16, fp8 (one section each)",
-      "record_count": 210,
+      "record_count": 234,
       "coverage": "every record name in manifest.json resolves to exactly one bound; the first matching entry wins",
       "records": [
         {
@@ -363,10 +363,46 @@
           }
         },
         {
+          "match": "*/train/loss/*",
+          "bound": {
+            "mode": "bounded_mean",
+            "atol": 0.0,
+            "rtol": 0.001,
+            "source": "tests/numerics_trace.h: kMeanTrainLossRtol and the bounded-mean class table; the loss is a mean, so it survives a coarse precision (measured worst delta 1.1e-4 at a value of 6.29)"
+          }
+        },
+        {
+          "match": "*/eval/bpb",
+          "bound": {
+            "mode": "bounded_mean",
+            "atol": 0.0,
+            "rtol": 0.001,
+            "source": "tests/numerics_trace.h: kMeanEvalBpbRtol and the bounded-mean class table (measured worst delta 9.7e-4 at a value of 6.95)"
+          }
+        },
+        {
+          "match": "*/sft/loss",
+          "bound": {
+            "mode": "bounded_mean",
+            "atol": 0.0,
+            "rtol": 0.001,
+            "source": "tests/numerics_trace.h: kMeanSftLossRtol and the bounded-mean class table (measured worst delta 1.4e-3 at a value of 3.22)"
+          }
+        },
+        {
+          "match": "*/rl/loss",
+          "bound": {
+            "mode": "bounded_mean",
+            "atol": 1e-05,
+            "rtol": 0.05,
+            "source": "tests/numerics_trace.h: kMeanRlLossRtol and kMeanRlLossAtol; the objective is six orders of magnitude smaller, so it carries an absolute floor (measured worst delta 3e-6 at a value of 3.1e-5)"
+          }
+        },
+        {
           "match": "*",
           "bound": {
             "mode": "exact",
-            "source": "docs/testing.md Part 2, section 4: the fixture holds the exact class only, so every record compares byte for byte on every backend and every precision"
+            "source": "docs/testing.md Part 2, section 4: every record outside the near-tie and bounded-mean classes compares byte for byte on every backend and every precision"
           }
         }
       ]

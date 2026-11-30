@@ -534,6 +534,15 @@ std::vector<Record> RunTrace(const Config& config, const TraceShape& shape,
     model->BackwardAccumulate(1.0f);
     out->train_loss.push_back(static_cast<double>(loss));
   }
+  // The loss of each optimizer step, beside the counts that describe the
+  // phase. Step 0 is the initial state and no update produced it, so the five
+  // records are the losses the five updates led to. The loss is a mean, so it
+  // is a bounded-mean record and not an exact one.
+  for (int step = 1; step <= shape.steps; ++step) {
+    records.push_back(Fp32Record(
+        "train/loss/" + std::to_string(step),
+        static_cast<float>(out->train_loss[static_cast<std::size_t>(step)])));
+  }
 
   // --- evaluation phase --------------------------------------------------
   std::unique_ptr<Tokenizer> tokenizer = LoadTokenizer(tokenizer_path);
@@ -563,6 +572,7 @@ std::vector<Record> RunTrace(const Config& config, const TraceShape& shape,
     throw std::runtime_error("the evaluation produced no bits-per-byte");
   }
   out->eval_bpb = static_cast<double>(bpb);
+  records.push_back(Fp32Record("eval/bpb", bpb));
 
   double min_eval_margin = std::numeric_limits<double>::infinity();
   for (int b = 0; b < shape.eval_steps; ++b) {
@@ -707,6 +717,7 @@ std::vector<Record> RunTrace(const Config& config, const TraceShape& shape,
         Int32Record("sft/valid_targets", static_cast<std::int32_t>(valid)));
     records.push_back(Int32Record("sft/zero_weights",
                                   static_cast<std::int32_t>(zero_weights)));
+    records.push_back(Fp32Record("sft/loss", static_cast<float>(masked_loss)));
     out->sft_loss = masked_loss;
   }
 
@@ -803,6 +814,7 @@ std::vector<Record> RunTrace(const Config& config, const TraceShape& shape,
     model->BackwardWeighted(weights.data(), static_cast<float>(1.0 / passes));
     records.push_back(
         Int32Record("rl/valid_targets", static_cast<std::int32_t>(valid)));
+    records.push_back(Fp32Record("rl/loss", static_cast<float>(objective)));
     out->rl_loss = objective;
 
     // The logit margin of every sampled step, from the full-row forward over
@@ -890,6 +902,14 @@ std::vector<std::int32_t> IntsOf(const std::uint8_t* data, std::size_t bytes) {
 // The near-tie rule lives in the header, so the test can exercise it without a
 // model. This file only reads the payloads.
 
+// A float in the shortest form a failure report needs. Six digits hold the
+// difference the bounded-mean class resolves without burying the value.
+std::string FormatFloat(float value) {
+  char buffer[32];
+  std::snprintf(buffer, sizeof(buffer), "%.6g", static_cast<double>(value));
+  return std::string(buffer);
+}
+
 }  // namespace
 
 TraceComparison CompareTraces(const std::vector<Record>& got,
@@ -933,6 +953,38 @@ TraceComparison CompareTraces(const std::vector<Record>& got,
           ++comparison.failures;
           break;
         }
+      }
+      continue;
+    }
+
+    // The bounded-mean class: a mean survives a coarse precision, so it
+    // compares through the one bound the header states for its record.
+    MeanBound mean_bound;
+    if (MeanBoundOf(name, &mean_bound)) {
+      const std::vector<float> got_values =
+          FloatsOf(record.payload.data(), record.payload.size());
+      const std::vector<float> want_values = FloatsOf(want.data, want.bytes);
+      if (got_values.size() != want_values.size()) {
+        Report(label, "record '" + name + "' carries " +
+                          std::to_string(got_values.size()) +
+                          " elements and the fixture carries " +
+                          std::to_string(want_values.size()));
+        ++comparison.failures;
+        continue;
+      }
+      for (std::size_t i = 0; i < want_values.size(); ++i) {
+        if (BoundedMeanHolds(got_values[i], want_values[i], mean_bound)) {
+          continue;
+        }
+        Report(label,
+               "record '" + name + "' element " + std::to_string(i) + " is " +
+                   FormatFloat(got_values[i]) + ", expected " +
+                   FormatFloat(want_values[i]) + " (bounded mean: atol " +
+                   FormatFloat(static_cast<float>(mean_bound.atol)) +
+                   ", rtol " +
+                   FormatFloat(static_cast<float>(mean_bound.rtol)) + ")");
+        ++comparison.failures;
+        break;
       }
       continue;
     }

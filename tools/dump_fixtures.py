@@ -3245,12 +3245,17 @@ if _command == 'numerics':
         thread count to one, so the file does not depend on the sandbox thread
         budget.
 
-        The fixture holds the exact class only: the configuration, the phase
-        inputs, the token ids, the masks, the greedy identifiers, the argmax, and
-        the valid-target counts. Every one of them is an integer or a fixed
-        constant, so the replay gate compares byte for byte on every backend and
-        every precision. Floating-point results are not records; their contract
-        is the per-stage parity tests of ``docs/testing.md``.
+        The fixture holds four record classes. The **exact class** is the
+        configuration, the phase inputs, the token ids, the masks, and the
+        valid-target counts. The **near-tie class** is the greedy identifiers
+        and the argmax, beside the margin records that support them. The
+        **bounded-mean class** is the training loss of each step, the evaluation
+        bits per byte, the SFT loss, and the RL loss. Every exact-class record
+        is an integer or a fixed constant, so it compares byte for byte on every
+        backend and every precision. A bounded-mean record compares through the
+        one relative bound of ``tests/numerics_trace.h``, which is the gate a
+        whole bf16 or fp8 trajectory has. Every other floating-point contract is
+        a per-stage parity test of ``docs/testing.md``.
 
         The fixture is the fp32 CPU reference of section 6.2: 10 layers, 6 heads,
         3 KV heads, hidden dimension 384, sequence length 256, batch 4,
