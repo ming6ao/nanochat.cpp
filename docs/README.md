@@ -46,7 +46,7 @@ New here? Start with [../README.md](../README.md) for the quickstart, then
 |---|---|
 | [profiling.md](profiling.md) | The measurement protocol, the benchmark registry and the report schema, the step record and the run record it writes, the profile-guided optimization loop, and the CPU backend procedure |
 | [roofline.md](roofline.md) | The analytic bound: the operation counters, the device rates, the roofline report, and the attainment record |
-| [attention.md](attention.md) | The attention family: the forward paths and the backward, the window saving, the tensor-core decision, the bf16 tile, the flash kernel, and the Hopper path with its measured reason, decisions, geometry, seam change, forward tile, dispatch, and risks |
+| [attention.md](attention.md) | The attention paths: the forward and the backward, the window saving, the tensor-core decision, the retired bf16 tile and flash kernel, and the Hopper path with its measured reason, decisions, geometry, seam change, forward tile, dispatch, and risks |
 
 `profiling.md` answers what a run measured and how to measure it again.
 `roofline.md` answers what the step could reach without a device, and how far a

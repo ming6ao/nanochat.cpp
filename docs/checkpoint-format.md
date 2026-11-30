@@ -123,7 +123,7 @@ nothing below them moves.
 
 | Offset | Size | Field | Notes |
 |---|---|---|---|
-| 0 | 8 | magic | the ASCII bytes `NCHKPT01`, the same family word in both versions |
+| 0 | 8 | magic | the ASCII bytes `NCHKPT01`, the same magic word in both versions |
 | 8 | 4 | version | `uint32`, the value 1 |
 | 12 | 4 | metadata word count | `uint32`, above zero and at most `kMaxBlockWords` (64 KiB) |
 | 16 | `4 * count` | the metadata words | `uint32` each, see [the metadata section](#the-metadata-section) |
@@ -458,7 +458,7 @@ tree, so the current value is `0.13.0`.
 
 ## Versioning
 
-The `version` word names the layout inside the magic's layout family. A reader
+The `version` word names the layout that follows the magic. A reader
 accepts the values 0 and 1, and rejects any other value with `unsupported
 checkpoint version`, so an old build fails on a new file with a clear message
 instead of a misparse.
@@ -487,7 +487,7 @@ counters ([compatibility rules](#compatibility-rules)). A new dtype code needs
 a reader branch. A change to the header, to the record layout, or to the
 meaning of a metadata field needs a version change.
 
-The magic names the layout family and `version` names the layout inside it, so
+The magic names the format and `version` names the layout inside it, so
 a pair that disagrees is a hard error. This tree writes one magic for both
 versions (open decision O5), so the check only catches a file that changed
 between the two reads. A second magic word protects no in-tree reader, and an

@@ -64,7 +64,7 @@ Do not switch the host compiler to clang. The reasons follow.
 - `nvcc` calls the host compiler through `-ccbin`. NVIDIA tests this path with gcc.
 - The WSL2 host has no clang. A switch adds a dependency to that host.
 - Kaggle already has a gcc that the image CUDA supports.
-- The defect is the hard-coded path, not the compiler family.
+- The defect is the hard-coded path, not the compiler.
 
 A clang migration is later work. It pays off for compile speed and for
 `clangd`. It does not change device code correctness. Do it only when a
@@ -255,7 +255,7 @@ stage, so the two steps after it are unchanged. `colab_pipeline.ipynb` replaces
 all three steps on a free Colab T4: one job file, `pipeline_job.json`, runs
 base training, then SFT, then RL.
 
-One repository holds the model family, `<namespace>/nanochat-<run_name>`, with
+One repository holds the model set, `<namespace>/nanochat-<run_name>`, with
 one folder per stage and a `reports/` folder for the review artifacts. The
 tokenizer lives in `<namespace>/nanochat-tokenizer`, one root file per
 vocabulary size. The namespace is derived from `HfApi.whoami()`, and

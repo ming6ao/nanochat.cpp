@@ -34,8 +34,8 @@ Use one of these three forms, and no other:
 | `if constexpr (kComputeIsBf16)` | A branch in a source that compiles in every precision | `TryGemmTile` in `backends/cuda/gemm.cu` |
 | `#if` on a compiler fact | `__CUDACC__`, `__CUDA_ARCH__`, or an include guard | `backends/cuda/kernels/attention.cu` |
 
-A precision set is not a boolean. Each package names the precisions its family
-serves in its own `BUILD.bazel`, so a fourth precision changes the packages
+A precision set is not a boolean. Each package names the precisions its sources
+serve in its own `BUILD.bazel`, so a fourth precision changes the packages
 that serve it and no other file. `//backends/cuda/kernels:attention` shows the
 shape: one key per precision in the `select()`, plus a stand-in source for the
 builds where the caller must still link a symbol.

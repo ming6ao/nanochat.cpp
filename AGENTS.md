@@ -37,7 +37,7 @@ through the integrator.
 | **Model owners** (one per model) | `models/<name>/**` | `docs/**`, the frozen headers |
 | **Runtime** | `include/nanochat/tensor.h`, `src/tensor.cc`, `backends/cpu/` (`caps.json` is the device's single declaration; no header row is added per device) | frozen `kernels.h` |
 | **Oracle** | `tools/dump_*.py`, `tests/`, `tests/data/*.bin` | frozen `tensor.h` |
-| **Kernel agents** (one per family) | `backends/cuda/kernels/<family>.cu` + `<family>_test.cc` + `<family>_benchmark.cc` in the same directory | frozen `kernels.h` |
+| **Kernel agents** (one per kernel file) | `backends/cuda/kernels/<kernel>.cu` + `<kernel>_test.cc` + `<kernel>_benchmark.cc` in the same directory | frozen `kernels.h` |
 | **Kernel agents** (shared) | `backends/cuda/kernels/testing/**` (host test scaffolding), `dev/kernels/**` (unpromoted prototypes) | — |
 | **Kernel agents** (the hand GEMM) | `backends/cuda/gemm/**` and `backends/cuda/gemm.cu` | frozen `kernels.h`, frozen `tensor.h` |
 | **Collective** | `backends/cuda/collective/**` | frozen `kernels.h`, `src/rendezvous.h` |
@@ -124,7 +124,7 @@ Parallelism is gated on interface readiness, not on agent availability.
 4. `tools/dump_fixtures.py oracle` + `tests/data/debug_state.bin` fixtures.
 5. `Model` skeleton on the CPU backend (forward + backward end to end).
 
-**Wave 1 (parallel).** Kernel agents each own one family: the implementation,
+**Wave 1 (parallel).** Kernel agents each own one kernel file: the implementation,
 its finite-difference test in the same directory, and the oracle fixture test.
 
 **Wave 2 (parallel).** Workflow, optimizer, harness — unblocked because the CPU
@@ -294,7 +294,7 @@ The integrator runs, for each change that lands on `main`:
   `kernel` suite carries `//backends/cudasim:seam_test`, which runs the seam the
   emulated backend serves through the reference's own identities, so a change
   to that backend fails here and not on a GPU.
-- A single T1 GPU smoke test covering the changed family (`t1-gpu`).
+- A single T1 GPU smoke test covering the changed kernel (`t1-gpu`).
 - T2 parity only at Wave boundaries, not per commit (`t2-parity`). The numeric
   trace at that tier is `//tests:numerics_trace_test` under `--config=sim`; its
   device leg was retired with the chain's, for the same pointwise floor, because

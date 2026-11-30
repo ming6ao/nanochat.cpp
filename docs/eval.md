@@ -13,9 +13,9 @@ known divergences are in [parity.md](parity.md).
 
 ## Scope
 
-Three families of measurement:
+Three kinds of measurement:
 
-| Family | Reference | Metric |
+| Kind | Reference | Metric |
 |---|---|---|
 | Bits per byte | `nanochat.loss_eval.evaluate_bpb` | tokenization-invariant cross-entropy on the train/val parquet splits |
 | CORE | `nanochat.core_eval` + `eval_bundle.zip` | mean centered ICL accuracy over 22 tasks |

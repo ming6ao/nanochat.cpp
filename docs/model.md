@@ -42,7 +42,7 @@ How the tree works without an engine:
 - **Save-for-backward workspace.** Each forward kernel writes exactly the
   tensors that its backward reads into a named workspace slot: `rstd` for the
   norm, the softmax statistics `(m, l)` for attention, and the pre-activation
-  for the pointwise family. The slot set is static. The slots are in
+  for the pointwise entries. The slot set is static. The slots are in
   [Workspace and memory](#workspace-and-memory) and the
   [kinds table](contract.md#the-kinds).
 - **`Model::Backward()`** is a hand-written sequence of kernel backward calls in
@@ -83,17 +83,18 @@ add an edge.
 Ten, closed, and the names travel: `embedding`, `rms_norm`, `qk_prep`,
 `attention`, `mlp`, `classifier`, `value_gate`, `grad_norm`, `adam_w`, and
 `muon`. A composition is not a kernel name. It is the piece of the graph that
-one family implements whole, so a capability declaration and a registration
+one fused kernel implements whole, so a capability declaration and a registration
 spell it exactly as `CompositionName` does.
 
 ### The registration
 
-A backend offers a fused family by returning a static array of `FusedOverride`
-entries. An entry names a composition, a family, and one capability bit. It
-names no graph, no block, and no kernel symbol.
+A backend offers a fused override by returning a static array of `FusedOverride`
+entries. An entry names a composition, a kernel (the `family` field of
+`nanochat/plan.h`), and one capability bit. It names no graph, no block, and no
+kernel symbol.
 
 A registration whose bit is clear is ignored, not rejected, so a backend lands
-the entry before the family passes its gate. The bit is the switch. Four
+the entry before that kernel passes its gate. The bit is the switch. Four
 compositions have a legal fusion under the boundary rule: `rms_norm`,
 `qk_prep`, `attention`, and `classifier`.
 
@@ -101,7 +102,7 @@ compositions have a legal fusion under the boundary rule: `rms_norm`,
 
 `Plan` holds `ok`, the graph, the device, and the identity of the description it
 was built for. `choices` holds one entry per composition the graph runs, and
-each entry names the implementation, states whether a fused family won, and
+each entry names the implementation, states whether a fused override won, and
 lists every candidate it declined with the reason. `gaps` lists the
 compositions that could not be placed, and it is empty exactly when `ok` is
 true.
@@ -203,7 +204,7 @@ The rule from model-bringup.md:
 
 > One definition of semantics. N implementations. One golden trace.
 
-The composition in `src/ops.cc` defines what a kind computes. A fused family
+The composition in `src/ops.cc` defines what a kind computes. A fused kernel
 in a backend is an optimization of that definition and must match its trace
 within the committed tolerance, so a fast path is always an optimization of a
 known reference and never a second definition. Two implementations of one
@@ -510,7 +511,7 @@ Polar Express iteration adds 4.19 ms, of which 3.04 ms is its products and
 | D2 | Keep `kernels::Gemm`, on every device and in every build | The seam already reaches a tuned batched plan, and the measured hand GEMM reached 0.68 to 0.72 of the cuBLAS rate ([the seam and its tiers](kernels.md#the-seam-and-its-four-tiers)) |
 | D3 | Keep `kMuonFusedMaxElements` at 0 | The fused schedule is fp32 and loads `float4` quads, so it cannot run on the bf16 leg |
 | D4 | Remove the launch gaps with one CUDA Graph per `(group, ns_steps)` | It keeps cuBLAS and removes 0.70 ms of launch cost with no arithmetic change |
-| D5 | Merge stages inside a family, never across a whole-matrix statistic | One block size for sixteen phases costs 6 to 10 percent |
+| D5 | Merge stages inside one kernel, never across a whole-matrix statistic | One block size for sixteen phases costs 6 to 10 percent |
 | D6 | Move bytes, not arithmetic: every merge stays bit exact | The seam tolerance is 1e-5 against `testing/optim_ref.h` |
 | D9 | fp32 master and fp32 momentum, with `ComputeType` parameters | A merge never changes a stored value |
 

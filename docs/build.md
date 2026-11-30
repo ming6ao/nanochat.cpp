@@ -336,8 +336,8 @@ every function of the seam, a declaration file for each device it serves, and
 the tests that compare its kernels against the reference backend on small
 shapes.
 
-A new kernel family reaches below the replacement boundary of the seam. It
-therefore touches a frozen header, under the evolution rules in
+A new kernel reaches below the replacement boundary of the seam. It therefore
+touches a frozen header, under the evolution rules in
 [model-bringup.md](model-bringup.md#evolution-rules).
 
 ## The Python distribution

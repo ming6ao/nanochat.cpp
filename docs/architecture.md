@@ -46,7 +46,7 @@ The build edges that hold this shape are
 | Component | Responsibility | Authority |
 |---|---|---|
 | Contract headers | The names both axes declare against: dtypes, precision tags, capability bits, the seam, the graphs | [The contract versions](contract.md#the-four-contracts) |
-| Backend seam | One declaration per kernel, in families, with no vendor type | [kernels.md](kernels.md#the-seam-and-its-four-tiers) |
+| Backend seam | One declaration per kernel entry, with no vendor type | [kernels.md](kernels.md#the-seam-and-its-four-tiers) |
 | CPU backend | The reference loops that compute every value | [emulation-engine.md](emulation-engine.md#the-three-backends) |
 | CUDA backend | The device bodies, the hand GEMM, cuBLAS, the collectives | [kernels.md](kernels.md#the-gemm-the-warpgroup-body-and-cublas) |
 | Capability data | One declaration per device, and the bits a model requires | [The capability bits](contract.md#the-four-places-a-bit-name-appears) |

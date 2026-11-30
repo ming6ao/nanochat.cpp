@@ -288,7 +288,7 @@ include/nanochat/   public headers and the frozen kernel seam
 src/                model, workflow, optimizer, training harness, tokenizer,
                     parquet reader, and the stage binaries
 backends/cpu/       reference implementation of every kernel
-backends/cuda/      CUDA kernels, cuBLAS GEMM, per-family tests, benchmarks
+backends/cuda/      CUDA kernels, cuBLAS GEMM, per-kernel tests, benchmarks
 models/             one package per model
 docs/               the contract vocabulary
 tests/              oracle fixtures, parity tests, and the numeric trace

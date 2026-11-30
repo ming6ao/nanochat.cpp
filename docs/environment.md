@@ -1,6 +1,6 @@
 # The environment surface
 
-A process in this tree reads one family of variables: `NANOCHAT_*`. This
+A process in this tree reads one prefix of variables: `NANOCHAT_*`. This
 document is the table of them, and the three kinds they come in.
 
 The subject is the environment, and not the build. A `NANOCHAT_` name that the
@@ -23,7 +23,7 @@ A variable is one of three kinds.
   process. A person does not set it, and a run that shows one in its
   environment took it from the entry point, the queue, the launcher, or the
   test wrapper above it.
-- A **knob** selects one arm of one family for a measurement. Each knob is its
+- A **knob** selects one arm of one axis for a measurement. Each knob is its
   own name on purpose: a single `NANOCHAT_EXPERIMENT` string would hide a typo
   and make every reader parse.
 
@@ -39,7 +39,7 @@ only ordering rule and a new variable is appended once.
 
 The `Default` column is the value the tree uses when the variable is unset. An
 em dash means the module stores no default, so an unset variable leaves the
-choice to the reader's own rule: the family picks its arm, the launcher fills
+choice to the reader's own rule: the axis picks its arm, the launcher fills
 the path, or the run has no such record at all.
 
 <!-- BEGIN GENERATED: environment-vars -->
