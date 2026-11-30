@@ -453,7 +453,13 @@ struct ParamState {
   }
 }
 
-void RunStepsTest(float clip, float init_lr_frac = 1.0f) {
+// The step loop runs the same trajectory under three pinned settings, so the
+// settings are the parameter of one case rather than three copies of a helper.
+class StepsTest : public ::testing::TestWithParam<std::tuple<float, float>> {};
+
+TEST_P(StepsTest, MatchesReference) {
+  const float clip = std::get<0>(GetParam());
+  const float init_lr_frac = std::get<1>(GetParam());
   const Config config = MakeConfig();
   absl::StatusOr<std::unique_ptr<Model>> model_created = Model::Create(config);
   ASSERT_THAT(model_created, IsOk());
@@ -478,12 +484,9 @@ void RunStepsTest(float clip, float init_lr_frac = 1.0f) {
     int rows = -1;
     int cols = -1;
     float lr = 0.0f;
-    if (!nanochat::OptimizerParamGroupForTest(optimizer.get(), state.view->name,
-                                              &kind, &rows, &cols, &lr)) {
-      ADD_FAILURE() << "unclassified parameter " +
-                           std::string(state.view->name);
-      continue;
-    }
+    ASSERT_TRUE(nanochat::OptimizerParamGroupForTest(
+        optimizer.get(), state.view->name, &kind, &rows, &cols, &lr))
+        << "unclassified parameter " << state.view->name;
     EXPECT_FALSE(kind != state.spec.kind || rows != state.rows ||
                  cols != state.cols)
         << "group mismatch for " + std::string(state.view->name);
@@ -516,18 +519,10 @@ void RunStepsTest(float clip, float init_lr_frac = 1.0f) {
                   optimizer->GradNorm(), expected_norm);
 
     for (const ParamState& state : states) {
-      bool reported = false;
       for (std::size_t i = 0; i < state.ref_master.size(); ++i) {
-        const float got = state.view->master[i];
-        const float want = state.ref_master[i];
-        if (std::fabs(got - want) > kTolerance) {
-          ADD_FAILURE() << Format("%s[%zu] step %d: got %.8g want %.8g",
-                                  state.view->name, i, step, got, want);
-          reported = true;
-          break;
-        }
+        ASSERT_NEAR(state.view->master[i], state.ref_master[i], kTolerance)
+            << Format("%s[%zu] step %d", state.view->name, i, step);
       }
-      (void)reported;
     }
   }
   std::printf(
@@ -540,7 +535,7 @@ void RunStepsTest(float clip, float init_lr_frac = 1.0f) {
 //   4. Zero gradient: both optimizers reduce to `p <- p * (1 - lr * wd)`.
 // ---------------------------------------------------------------------------
 
-void RunZeroGradTest() {
+TEST(OptimTest, ZeroGradDecays) {
   const Config config = MakeConfig();
   absl::StatusOr<std::unique_ptr<Model>> model_created = Model::Create(config);
   ASSERT_THAT(model_created, IsOk());
@@ -579,12 +574,8 @@ void RunZeroGradTest() {
       const float got = AsF32(state.view->value[i]);
       const float want = nanochat::ComputeToFloat(nanochat::ComputeFromFloat(
           initial[k][static_cast<std::size_t>(i)] * factor));
-      if (std::fabs(got - want) > 2e-5f) {
-        ADD_FAILURE() << Format("zero-grad %s[%lld]: got %.8g want %.8g",
-                                state.view->name, static_cast<long long>(i),
-                                got, want);
-        break;
-      }
+      ASSERT_NEAR(got, want, 2e-5f) << Format(
+          "zero-grad %s[%lld]", state.view->name, static_cast<long long>(i));
     }
   }
   std::printf("optim_test: zero-gradient decay ok\n");
@@ -634,9 +625,7 @@ TEST(OptimTest, InitLrFrac) {
         !nanochat::OptimizerParamGroupForTest(scaled_optimizer.get(), view.name,
                                               &scaled_kind, nullptr, nullptr,
                                               &scaled_lr)) {
-      ADD_FAILURE() << "init_lr_frac: unclassified parameter " +
-                           std::string(view.name);
-      continue;
+      FAIL() << "init_lr_frac: unclassified parameter " << view.name;
     }
     EXPECT_EQ(full_kind, scaled_kind)
         << "init_lr_frac: the grouping changed with the scale: " +
@@ -731,11 +720,7 @@ TEST(OptimTest, InitLrFrac) {
       const float sign = g > 0.0f ? 1.0f : (g < 0.0f ? -1.0f : 0.0f);
       const float want = initial_full[index] * (1.0f - lr * 0.01f) - lr * sign;
       const float got = view.master[i];
-      if (std::fabs(got - want) > 2e-5f) {
-        ADD_FAILURE() << Format("init_lr_frac step[%zu]: got %.8g want %.8g",
-                                index, got, want);
-        break;
-      }
+      ASSERT_NEAR(got, want, 2e-5f) << Format("init_lr_frac step[%zu]", index);
     }
   }
   for (const ParamView& view : step_scaled_model->params()) {
@@ -748,12 +733,8 @@ TEST(OptimTest, InitLrFrac) {
       const float want =
           initial_scaled[index] * (1.0f - lr * 0.01f) - lr * sign;
       const float got = view.master[i];
-      if (std::fabs(got - want) > 2e-5f) {
-        ADD_FAILURE() << Format(
-            "init_lr_frac scaled step[%zu]: got %.8g want %.8g", index, got,
-            want);
-        break;
-      }
+      ASSERT_NEAR(got, want, 2e-5f)
+          << Format("init_lr_frac scaled step[%zu]", index);
     }
   }
   std::printf("optim_test: init_lr_frac ok\n");
@@ -764,7 +745,7 @@ TEST(OptimTest, InitLrFrac) {
 // optimizer and advances its own 1-based step counter.
 // ---------------------------------------------------------------------------
 
-void RunTrainStepTest() {
+TEST(OptimTest, TrainStepMatchesReference) {
   const Config config = MakeConfig();
   absl::StatusOr<std::unique_ptr<Model>> model_created = Model::Create(config);
   ASSERT_THAT(model_created, IsOk());
@@ -961,30 +942,21 @@ TEST(OptimTest, ProgressMultiplierOverride) {
             grad[i] > 0.0f ? 1.0f : (grad[i] < 0.0f ? -1.0f : 0.0f);
         const float want = initial[i] * (1.0f - lr * 0.01f) - lr * sign;
         const float got = view.master[static_cast<std::int64_t>(i)];
-        if (std::fabs(got - want) > 2e-5f) {
-          ADD_FAILURE() << Format(
-              "override optimizer %zu value %zu: got %.8g want %.8g", k, i, got,
-              want);
-          break;
-        }
+        ASSERT_NEAR(got, want, 2e-5f)
+            << Format("override optimizer %zu value %zu", k, i);
       }
     }
   }
   std::printf("optim_test: progress multiplier override ok\n");
 }
 
-}  // namespace
+// The three pinned step runs: no clipping, the SFT clip, and the pinned SFT run
+// whose group rates carry the `init_lr_frac` scale (design decision D3).
+INSTANTIATE_TEST_SUITE_P(Pinned, StepsTest,
+                         ::testing::Values(std::make_tuple(1e9f, 1.0f),
+                                           std::make_tuple(0.05f, 1.0f),
+                                           std::make_tuple(1e9f, 0.8f)));
 
-TEST(OptimTest, Harness) {
-  RunStepsTest(1e9f);
-  RunStepsTest(0.05f);
-  // The pinned SFT run: every group rate carries the `init_lr_frac` scale, and
-  // the three steps must still match a reference that applies it once
-  // (design decision D3).
-  RunStepsTest(1e9f, 0.8f);
-  RunZeroGradTest();
-  RunTrainStepTest();
-  std::printf("optim_test: all checks passed\n");
-}
+}  // namespace
 
 int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }
