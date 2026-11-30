@@ -18,7 +18,6 @@ New here? Start with [../README.md](../README.md) for the quickstart, then
 | [kernels.md](kernels.md) | The backend seam: the kernel inventory, the tier column and the bring-up cost, the fusion boundary rule, the API, `ScalarArg`, and the two kernel designs the tree does not implement. The GEMM section holds the warpgroup body and the record of the vendor mainloop that left the tree |
 | [model.md](model.md) | The five graphs, the no-autograd policy, the model description and its block kinds, the device-and-graph plan with its ten compositions, the workspace and recompute, the public API, and the Muon step with its cuBLAS seam |
 | [model-bringup.md](model-bringup.md) | The model slot: its directory, its description format, isolation, the checklist, the evolution rules, and the model/device/tier/graph matrix that `tools/gen_matrix.py` generates in place. The device axis is closed |
-| [examples.md](examples.md) | The two smallest examples of the public API: what each one shows, how to run it, the six design decisions, and its line budget |
 | [checkpoint-format.md](checkpoint-format.md) | The checkpoint container: the version 1 and version 0 layouts, the run-metadata decisions, the compatibility rules, and the schema in machine-readable form |
 
 ## Precision and numerics

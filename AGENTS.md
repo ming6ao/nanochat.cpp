@@ -47,7 +47,6 @@ through the integrator.
 | **Python surface** | `python/**` except `cli.py` and `_entry.py` (`pipeline.py` and `tests/pipeline_test.py` are here), `bindings/**`, `tools/modal/app.py`, `tools/modal/modal_app_test.py` | C ABI `capi.h`, Model API |
 | **Data pipeline** | `src/tokenizer/**`, `src/parquet/**`, `include/nanochat/{tokenizer,bpe_trainer}.h` | frozen `data.h` |
 | **Notebooks** | `notebooks/**` | `docs/hosts.md` |
-| **Examples** | `examples/**`, one package per directory: `examples/hello_world/**` (inference) and `examples/checkpoint_roundtrip/**` (the container) | public `include/nanochat/**` and `//src:model`; no vendor header, no `backends/` include (`docs/examples.md`) |
 | **Simulator** | `tools/cuda_sim/**` (the API interposer, the emulation engine, `cuda_sim.map`, `check_symbols.py`), and `backends/cudasim/**` (the emulated backend: it serves the seam from the device sources, and it consumes `//backends/cpu:reference` and `//tools/cuda_sim/emu`) | `docs/emulation-engine.md`, frozen `tensor.h` |
 | **Build** | `MODULE.bazel`, `.bazelrc`, `BUILD.bazel` (setup only) | Architect |
 
@@ -315,11 +314,6 @@ This keeps GPU time bounded and predictable.
   file.
 - `BUILD.bazel` files are owned per directory; only the build agent edits the
   root ones.
-- The two example packages aggregate through `test_suite(name = "all_tests")`
-  in the root `BUILD.bazel`. An example edits its own directory and never the
-  root file: the build agent adds the label, so the two examples cannot fight
-  each other or the build agent over one shared file. The include rule for an
-  example is in §1 and in `docs/examples.md`.
 - Shared docs (`README.md`, `AGENTS.md`, `CONTRIBUTING.md`, `docs/**`) are
   architect-owned.
 - One document covers one subject. A campaign plan is not a document: its

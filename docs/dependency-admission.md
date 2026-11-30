@@ -27,8 +27,8 @@ Three limits apply to every dependency, and no record can waive them.
 1. No dependency reaches a frozen header, the kernel seam, or a device pass.
    The reason is dependency invariant 3 in [build.md](build.md).
 2. No dependency type crosses the C ABI in `include/nanochat/capi.h`.
-3. No example package includes its headers, because an example includes
-   `include/nanochat/**` alone ([examples.md](examples.md)).
+3. A program that uses `include/nanochat/**` alone does not need the
+   dependency.
 
 ## The admitted set
 

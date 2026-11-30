@@ -224,14 +224,6 @@ rows = model.generate(prompt, max_tokens=64, temperature=0.8, top_k=50)
 print(tokenizer.decode(rows[0].tokens))
 ```
 
-The two smallest complete programs are in `examples/`:
-
-```bash
-tools/nanochat run t0-cpu -- bazel-bin/examples/hello_world/hello_world
-tools/nanochat run t0-cpu -- \
-    bazel-bin/examples/checkpoint_roundtrip/checkpoint_roundtrip
-```
-
 ### Deployment hosts
 
 The tree has no HTTP server. It exposes a batch binary, a Python API, and a
@@ -300,7 +292,6 @@ backends/cuda/      CUDA kernels, cuBLAS GEMM, per-family tests, benchmarks
 models/             one package per model
 docs/               the contract vocabulary
 tests/              oracle fixtures, parity tests, and the numeric trace
-examples/           the two smallest programs that use the public API
 bindings/           the C ABI for the Python surface
 python/             compute, planning, chat evaluation, and orchestration
 notebooks/          Kaggle setup, the pipeline job, and host helpers

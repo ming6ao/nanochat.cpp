@@ -67,10 +67,9 @@ config_setting(
 # are wired into `//src:all` and `//tests:all` by their owning packages, so they
 # are aggregated here without the root graph referencing a target that does not
 # exist yet. A genuinely new package (a new directory with its own BUILD file)
-# is the only case that would add a label to this list. The two example packages
-# and the model package are that case: each is a new directory, so each
-# `//examples/<x>:all` and `//models/<name>:all` rides here next to the package
-# suites below.
+# is the only case that would add a label to this list. The model package is
+# that case: it is a new directory, so each `//models/<name>:all` rides here
+# next to the package suites below.
 test_suite(
     name = "all_tests",
     tests = [
@@ -80,8 +79,6 @@ test_suite(
         "//backends/cuda/kernels:all",
         "//bindings:all",
         "//dev/kernels:all",
-        "//examples/checkpoint_roundtrip:all",
-        "//examples/hello_world:all",
         "//models/nanochat-default:all",
         "//notebooks:all",
         "//python:all",
