@@ -22,7 +22,7 @@ so importing this package imports no producer and needs no extra. One kind
 exists today:
 
 ``train_parity``
-    ``models/<name>/fixtures/train_parity.bin``, the training trajectory
+    ``tests/data/models/<name>/train_parity.bin``, the training trajectory
     fixture of :mod:`nanochat_cpp_bridge.fixtures.train_parity`.
 
 :data:`ALIASES` maps the shorter name a host's generator already uses

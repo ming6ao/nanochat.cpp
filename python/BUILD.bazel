@@ -531,12 +531,12 @@ py_test(
 )
 
 # T0: G4 reads every model manifest and fails on a record with no producer (the
-# parity seam). The model's `files` label is the data, so the gate sees the same
-# bytes the model package publishes.
+# parity seam). The fixture bytes travel as `//tests:model_fixtures`, so the gate
+# sees the same manifests the isolation gate reads.
 py_test(
     name = "gate_provenance_test",
     srcs = ["tests/gate_provenance_test.py"],
-    data = ["//models/nanochat-default:files"],
+    data = ["//tests:model_fixtures"],
     size = "small",
 )
 

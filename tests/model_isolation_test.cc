@@ -1,22 +1,23 @@
-// tests/model_isolation_test.cc -- the cross-package non-interference gate ofin
+// tests/model_isolation_test.cc -- the cross-package non-interference gate in
 // code.
 //
-// The gate answers one question: *did building this model change another
-// model's golden bytes?* For the flagship model it has three steps, and all
-// three run on the CPU with no GPU, no broker, and no torch.
+// The gate answers two questions: *do a model's committed fixtures still say
+// what the model declares about them?* and *did building this model change
+// another model's golden bytes?* All the steps run on the CPU, with no GPU, no
+// broker, and no torch.
 //
-//   1. **Re-derive.** Every committed fixture under `models/nanochat-default/
-//      fixtures` is re-read from its bytes, and the metadata the model package
-//      declares about it - magic, format version, record count, record names
-//      and their order, size, and `fnv1a64` - must be exactly what those bytes
-//      say. The manifest is the derivation, not a second opinion.
-//   2. **Diff within the model's tolerance contract.** The same fixture is
-//      compared record by record against the source it was copied from
-//  (`tests/data/<file>`, the generator's home for this release) using the
-//      record-name selectors of `models/nanochat-default/tolerances.json`. That
-//      is `tools/isolation_gate.py`'s step 1 and 2 with the C++ reader, and the
-//      comparison applies the bound the model declares: it never loosens one
-//  and never compares a record with no selector.
+//   1. **Re-derive.** Every committed fixture under
+//      `tests/data/models/nanochat-default/` is re-read from its bytes, and the
+//      metadata the model declares about it - magic, format version, record
+//      count, record names and their order, size, and `fnv1a64` - must be
+//      exactly what those bytes say. The manifest is the derivation, not a
+//      second opinion.
+//   2. **Prove there is one copy.** The payload lives in one place: the model's
+//      directory under `tests/data/models/`, and the model package carries no
+//      `fixtures/` directory. A second copy of a fixture, under `models/` or
+//      flat in `tests/data/`, fails here. The byte-level regeneration diff is
+//      `tools/isolation_gate.py`, which needs the reference environment; this
+//      gate stays hermetic and torch-free.
 //   3. **Prove isolation.** A *second* fabricated model spec is built in a
 //      temporary directory. Section 2 keeps the second model out of scope, so
 //      it is not committed: the spec is written to the test's scratch
@@ -27,15 +28,18 @@
 //      and it needs no GPU.
 //
 // Two things this gate refuses to do. It never rewrites a committed fixture
-// byte: a changed byte is a different fixture and belongs to a model package,
-// not to a test run. And it never hand-maintains what the generator derives:
-// the record list and the `fnv1a64` digests are re-derived here, so a manifest
-// edited to match a mutated file is a failure in step 1 rather than a pass.
+// byte: a changed byte is a different fixture and belongs to a model, not to a
+// test run. And it never hand-maintains what the generator derives: the record
+// list and the `fnv1a64` digests are re-derived here, so a manifest edited to
+// match a mutated file is a failure in step 1 rather than a pass.
 //
-// A fixture is keyed by its model package (`FixtureSet`): its records are
-// reached as `(model, file, record)` and never by shape alone, because two
-// models may share every shape and mean different arithmetic
-// (`docs/contract.md`, a meaning change needs a new name).
+// A fixture is keyed by its model (`FixtureSet`): its records are reached as
+// `(model, file, record)` and never by shape alone, because two models may
+// share every shape and mean different arithmetic (`docs/contract.md`, a
+// meaning change needs a new name). The payload lives under
+// `tests/data/models/<name>/` and the definition and the tolerance contract
+// stay in `models/<name>/`, so `FindModelPackageDirectory` and
+// `FindModelFixturesDirectory` answer two different questions.
 //
 // Run with `tools/nanochat test //tests:model_isolation_test`.
 
@@ -77,8 +81,14 @@ using nanochat::oracle::FixtureOrigin;
 using nanochat::oracle::FixtureSet;
 using nanochat::oracle::Tensor;
 
-//: The model whose package this gate owns. Every path below starts here.
+//: The model whose definition and numeric contract this gate owns. Every path
+//: below starts here.
 constexpr const char* kModel = "nanochat-default";
+
+//: The fixture directory of the flagship, repository-relative. The payload
+//: lives beside the harness data, keyed by the model name, because the Oracle
+//: owns the generator and the bytes.
+constexpr const char* kModelFixtures = "tests/data/models/nanochat-default";
 
 //: The fabricated second model. It is a *name*, not a package: section 2 keeps
 //: the second model out of scope, so no `models/isolation-probe` exists and
@@ -119,9 +129,9 @@ bool FileExists(const std::string& path) {
   return in.good();
 }
 
-// FNV-1a 64, the digest `models/<name>/fixtures/manifest.json` pins beside the
-// sha256. It is cheap enough to re-derive in a test and it is order sensitive,
-// so a mutated byte always moves it.
+// FNV-1a 64, the digest the model's `manifest.json` pins beside the sha256. It
+// is cheap enough to re-derive in a test and it is order sensitive, so a
+// mutated byte always moves it.
 std::string Fnv1a64(const std::vector<std::uint8_t>& bytes) {
   std::uint64_t value = 0xCBF29CE484222325ULL;
   for (std::uint8_t byte : bytes) {
@@ -168,18 +178,6 @@ int WantInt(const Value& object, const char* key, const std::string& where,
   EXPECT_TRUE(ok) << where << ": \"" << key
                   << "\" is missing or is not an integer";
   return ok ? out : fallback;
-}
-
-// Answers a status when the value decides a branch: the miss and the value are
-// two different facts, so a status carries the first and the result the second.
-absl::StatusOr<bool> WantBool(const Value& object, const char* key,
-                              const std::string& where) {
-  const Value* value = Member(object, key, where);
-  if (value == nullptr || !value->is_bool()) {
-    return absl::InvalidArgumentError(where + ": \"" + key +
-                                      "\" is not a boolean");
-  }
-  return value->boolean();
 }
 
 const std::vector<Value>& WantArray(const Value& object, const char* key,
@@ -247,91 +245,20 @@ std::string SelectorPattern(const Value& selector) {
   return WantString(selector, "match", "selector");
 }
 
-// ---------------------------------------------------------------------------
-// Payload comparison (`tools/isolation_gate.py::compare_payload`, in C++)
-// ---------------------------------------------------------------------------
-
-std::vector<double> Floats(int dtype, const Tensor& tensor) {
-  std::vector<double> values;
-  if (dtype == static_cast<int>(DType::kFp32)) {
-    const std::size_t count = tensor.bytes / sizeof(float);
-    values.reserve(count);
-    for (std::size_t i = 0; i < count; ++i) {
-      float value = 0.0f;
-      std::memcpy(&value, tensor.data + i * sizeof(float), sizeof(float));
-      values.push_back(static_cast<double>(value));
-    }
-  } else if (dtype == static_cast<int>(DType::kFp64)) {
-    const std::size_t count = tensor.bytes / sizeof(double);
-    values.reserve(count);
-    for (std::size_t i = 0; i < count; ++i) {
-      double value = 0.0;
-      std::memcpy(&value, tensor.data + i * sizeof(double), sizeof(double));
-      values.push_back(value);
-    }
-  }
-  return values;
-}
-
-// The first tolerance violation in one record, or an empty string. The modes
-// are the ones `tolerances.json` declares and `tools/isolation_gate.py`
-// implements; an unknown mode is a failure, never a pass, because "the bound
-// did not parse" must not read as "within tolerance".
-std::string ComparePayload(const Tensor& committed, const Tensor& generated,
-                           const Value& bound, const std::string& where) {
-  const std::string mode = WantString(bound, "mode", where);
-  if (mode == "report_only") return std::string();
-  const int dtype = static_cast<int>(committed.dtype);
-  const bool is_float = dtype == static_cast<int>(DType::kFp32) ||
-                        dtype == static_cast<int>(DType::kFp64);
-  if (!is_float || mode == "exact" || mode == "producer_identity" ||
-      mode == "exact_or_skip_device") {
-    if (committed.bytes != generated.bytes ||
-        std::memcmp(committed.data, generated.data, committed.bytes) != 0) {
-      return mode == "exact" || mode == "producer_identity" ||
-                     mode == "exact_or_skip_device"
-                 ? "record differs (exact)"
-                 : "integer/byte record differs (exact)";
-    }
-    return std::string();
-  }
-  if (mode != "absolute" && mode != "relative") {
-    return "unknown tolerance mode \"" + mode + "\"";
-  }
-  double atol = 0.0;
-  double rtol = 0.0;
-  if (const Value* value = bound.Find("atol")) {
-    if (value->is_number()) atol = value->number();
-  }
-  if (const Value* value = bound.Find("rtol")) {
-    if (value->is_number()) rtol = value->number();
-  }
-  const std::vector<double> expected = Floats(dtype, committed);
-  const std::vector<double> actual = Floats(dtype, generated);
-  if (expected.size() != actual.size()) return "element count differs";
-  for (std::size_t i = 0; i < expected.size(); ++i) {
-    const double want = expected[i];
-    const double got = actual[i];
-    if (want == got) continue;
-    if (std::isnan(want) && std::isnan(got)) continue;
-    if (std::fabs(got - want) <= atol + rtol * std::fabs(want)) continue;
-    return Format("element %zu is %.9g, expected %.9g (atol=%g, rtol=%g)", i,
-                  got, want, atol, rtol);
-  }
-  return std::string();
-}
+// Declared here because Step 2 reads a sibling directory and Step 3 defines it.
+std::string ParentDirectory(const std::string& path);
 
 // ---------------------------------------------------------------------------
 // Step 1: re-derive each fixture's metadata from its own bytes
 // ---------------------------------------------------------------------------
 
-void CheckFixtureIsSelfDescribing(const std::string& model_dir,
+void CheckFixtureIsSelfDescribing(const std::string& fixtures_dir,
                                   const Value& manifest_entry,
                                   const Value& tolerance_entry,
                                   const FixtureOrigin& origin) {
   const std::string file = WantString(manifest_entry, "file", "manifest");
   const std::string where = kModel + std::string("/") + file;
-  const std::string path = model_dir + "/" + file;
+  const std::string path = fixtures_dir + "/" + file;
   EXPECT_TRUE(FileExists(path)) << where + ": the committed fixture exists";
   if (!FileExists(path)) return;
 
@@ -417,67 +344,55 @@ void CheckFixtureIsSelfDescribing(const std::string& model_dir,
                "false";
   }
 
-  // The source the package was copied from, and the copy's identity. This
-  // release keeps both directories (`models/<name>/fixtures` and `tests/data`)
-  // and pins them equal, so a divergence is a failure rather than a preference.
+  // The one copy. The payload lives in this model's directory and nowhere else:
+  // the declared source is this file, and a second copy under `models/` or flat
+  // in `tests/data/` is a failure. Step 2 checks the whole directory, so this
+  // comparison warns early and names the file.
   const std::string source = WantString(tolerance_entry, "source", where);
   EXPECT_TRUE(source == WantString(manifest_entry, "source", where))
       << where + ": the manifest and tolerances.json name the same source";
-  const absl::StatusOr<bool> identical =
-      WantBool(manifest_entry, "byte_identical_to_source", where);
-  ASSERT_THAT(identical, IsOk());
-  if (*identical) {
-    const std::string source_path = model_dir + "/../../" + source;
-    const bool exists = FileExists(source_path);
-    EXPECT_TRUE(exists) << where + ": the source " + source + " still exists";
-    if (exists) {
-      EXPECT_TRUE(ReadBytes(source_path) == bytes)
-          << where + ": the model package's copy is byte-identical to " +
-                 source;
-    }
-  }
+  EXPECT_TRUE(source == std::string(kModelFixtures) + "/" + file)
+      << where + ": the declared source is this file, " + kModelFixtures + "/" +
+             file + ", not " + source;
 }
 
 // ---------------------------------------------------------------------------
-// Step 2: diff the re-derived bytes within the model's tolerance contract
+// Step 2: the payload has exactly one copy
 // ---------------------------------------------------------------------------
 
-void CheckFixtureWithinTolerances(const std::string& model_dir,
-                                  const Value& tolerance_entry,
-                                  const FixtureOrigin& origin) {
-  const std::string file = WantString(tolerance_entry, "file", "tolerances");
-  const std::string where = kModel + std::string("/") + file;
-  const std::string committed_path = model_dir + "/" + file;
-  const std::string source = WantString(tolerance_entry, "source", where);
-  const std::string generated_path = model_dir + "/../../" + source;
-  if (!FileExists(committed_path) || !FileExists(generated_path)) return;
+// A fixture that exists twice is two answers to one question. The payload moved
+// into the model's directory under `tests/data/models/`, so the model package
+// must carry no `fixtures/` directory and the flat `tests/data/` directory must
+// carry no second copy of any of these files.
+void CheckOneCopyOfEachFixture(const std::string& package_dir,
+                               const std::string& fixtures_dir,
+                               const Value& manifest) {
+  EXPECT_TRUE(!FileExists(package_dir + "/fixtures"))
+      << package_dir + "/fixtures still exists; the payload lives in " +
+             kModelFixtures + " only";
 
-  const Fixture committed = Fixture::Load(origin, committed_path);
-  const Fixture generated = Fixture::Load(
-      FixtureOrigin{std::string("regenerated"), source}, generated_path);
-  EXPECT_TRUE(committed.magic() == generated.magic())
-      << where + ": the regenerated container carries the same magic";
-  EXPECT_TRUE(committed.format_version() == generated.format_version())
-      << where + ": the regenerated container carries the same format version";
-  ASSERT_EQ(committed.names(), generated.names())
-      << where +
-             ": the regenerated record names or their order differ from "
-             "the committed fixture";
-  for (const std::string& name : committed.names()) {
-    const Tensor& want = committed.Get(name);
-    const Tensor& got = generated.Get(name);
-    ASSERT_TRUE(want.dtype == got.dtype && want.shape == got.shape)
-        << where + ": record \"" + name + "\" changed dtype or shape";
-    const Value* selector = SelectBound(tolerance_entry, name);
-    ASSERT_NE(selector, nullptr)
-        << where + ": record \"" + name + "\" has no tolerance selector";
-    const Value* bound = selector->Find("bound");
-    ASSERT_TRUE(bound != nullptr && bound->is_object())
-        << where + ": record \"" + name + "\" names a selector with no bound";
-    const std::string detail =
-        ComparePayload(want, got, *bound, where + ": record \"" + name + "\"");
-    EXPECT_TRUE(detail.empty())
-        << where + ": record \"" + name + "\": " + detail;
+  // The directory that holds the model fixture directories.
+  std::string models_root = fixtures_dir;
+  const std::size_t slash = models_root.find_last_of('/');
+  if (slash != std::string::npos) models_root = models_root.substr(0, slash);
+  const std::string harness_dir = ParentDirectory(models_root);
+
+  for (const Value& entry : WantArray(manifest, "fixtures", "manifest")) {
+    const std::string file = WantString(entry, "file", "manifest");
+    const std::string where = std::string(kModel) + "/" + file;
+    const std::string committed = fixtures_dir + "/" + file;
+    if (!FileExists(committed)) continue;
+    const std::vector<std::uint8_t> bytes = ReadBytes(committed);
+
+    const std::string flat = harness_dir + "/" + file;
+    EXPECT_TRUE(!FileExists(flat))
+        << where + ": a second copy is flat in tests/data: " + flat +
+               ". The model directory is the one home for a fixture";
+    if (FileExists(flat)) {
+      EXPECT_TRUE(ReadBytes(flat) != bytes)
+          << where + ": the duplicate " + flat +
+                 " carries the same bytes, so one of the two is dead weight";
+    }
   }
 }
 
@@ -580,7 +495,8 @@ std::vector<std::string> ModelPackages(const std::string& models_dir) {
   return packages;
 }
 
-void CheckSecondModelIsIsolated(const std::string& model_dir,
+void CheckSecondModelIsIsolated(const std::string& package_dir,
+                                const std::string& fixtures_dir,
                                 const Value& manifest) {
   // The digest of every committed fixture, taken *before* the second model
   // exists. Step 3 compares against this snapshot, so "unchanged" is a
@@ -589,7 +505,7 @@ void CheckSecondModelIsIsolated(const std::string& model_dir,
   std::map<std::string, std::size_t> before_size;
   for (const Value& entry : WantArray(manifest, "fixtures", "manifest")) {
     const std::string file = WantString(entry, "file", "manifest");
-    const std::string path = model_dir + "/" + file;
+    const std::string path = fixtures_dir + "/" + file;
     if (!FileExists(path)) continue;
     const std::vector<std::uint8_t> bytes = ReadBytes(path);
     before[file] = Fnv1a64(bytes);
@@ -603,7 +519,7 @@ void CheckSecondModelIsIsolated(const std::string& model_dir,
   const std::string probe_path = scratch + "/spec.json";
   WriteFile(probe_path, ProbeSpecJson());
   EXPECT_TRUE(Contains(scratch, "nanochat-isolation-") &&
-              !Contains(probe_path, model_dir))
+              !Contains(probe_path, package_dir))
       << "the fabricated spec is written into the test's scratch directory, "
          "not "
          "into a model package: the second model is not committed (section 2)";
@@ -652,14 +568,14 @@ void CheckSecondModelIsIsolated(const std::string& model_dir,
   // Nothing about the second model is committed, and its fixtures are
   // unreachable: a fixture is resolved from a model package, so a model with no
   // package can never hand back another model's bytes.
-  const std::string probe_models = ParentDirectory(model_dir);
+  const std::string probe_models = ParentDirectory(package_dir);
   const std::vector<std::string> packages = ModelPackages(probe_models);
   EXPECT_TRUE(packages.size() == 1 && packages[0] == kModel)
       << "the tree holds exactly one model package, the flagship";
   EXPECT_TRUE(nanochat::oracle::FindModelPackageDirectory(kProbeModel).empty())
       << "no models/isolation-probe/spec.json was committed";
   EXPECT_TRUE(nanochat::oracle::FindModelFixturesDirectory(kProbeModel).empty())
-      << "no models/isolation-probe/fixtures directory was committed";
+      << "no tests/data/models/isolation-probe directory was committed";
   bool threw = false;
   try {
     FixtureSet::ForModel(kProbeModel);
@@ -672,7 +588,7 @@ void CheckSecondModelIsIsolated(const std::string& model_dir,
 
   // The default model's fixtures are unchanged, byte for byte.
   for (const std::pair<const std::string, std::string>& entry : before) {
-    const std::string path = model_dir + "/" + entry.first;
+    const std::string path = fixtures_dir + "/" + entry.first;
     EXPECT_TRUE(FileExists(path))
         << entry.first + ": the committed fixture is still there";
     if (!FileExists(path)) continue;
@@ -689,7 +605,7 @@ void CheckSecondModelIsIsolated(const std::string& model_dir,
   // And the flagship's own spec still parses as the flagship: building a second
   // model rewrote nothing on the first model's axis.
   const absl::StatusOr<nanochat::ModelSpec> reread =
-      nanochat::ParseModelSpec(model_dir + "/spec.json");
+      nanochat::ParseModelSpec(package_dir + "/spec.json");
   EXPECT_TRUE(reread.ok())
       << "models/nanochat-default/spec.json still parses: " +
              std::string(reread.status().message());
@@ -701,14 +617,16 @@ void CheckSecondModelIsIsolated(const std::string& model_dir,
 }
 
 // The fixture set of the flagship resolves through the model package and
-// carries the model in every fixture's origin, which is what makes a fixture
-// keyed by its model rather than by its shape.
-void CheckFixtureSetIsKeyedByModel(const std::string& model_dir) {
+// The fixture set of the flagship resolves from its model name and carries the
+// model in every fixture's origin, which is what makes a fixture keyed by its
+// model rather than by its shape.
+void CheckFixtureSetIsKeyedByModel(const std::string& fixtures_dir) {
   FixtureSet set = FixtureSet::ForModel(kModel);
   EXPECT_TRUE(set.model() == kModel)
       << "the fixture set names the model it was built for";
-  EXPECT_TRUE(set.directory() == model_dir || Contains(set.directory(), kModel))
-      << "the fixture set resolved models/nanochat-default/fixtures: " +
+  EXPECT_TRUE(set.directory() == fixtures_dir ||
+              Contains(set.directory(), kModel))
+      << "the fixture set resolved " + std::string(kModelFixtures) + ": " +
              set.directory();
   EXPECT_TRUE(set.Has("debug_state.bin"))
       << "the fixture set finds the oracle fixture";
@@ -725,20 +643,25 @@ void CheckFixtureSetIsKeyedByModel(const std::string& model_dir) {
   } catch (const std::runtime_error&) {
     threw = true;
   }
-  EXPECT_TRUE(threw) << "a fixture path may not escape its model package";
+  EXPECT_TRUE(threw) << "a fixture path may not escape its model directory";
 }
 
 }  // namespace
 
 TEST(ModelIsolationTest, Harness) {
   const absl::Status gate = nanochat::RunCatching([&] {
-    const std::string model_dir =
+    const std::string package_dir =
         nanochat::oracle::FindModelPackageDirectory(kModel);
-    ASSERT_FALSE(model_dir.empty())
+    ASSERT_FALSE(package_dir.empty())
         << "models/" << kModel
         << " is not in the runfiles; the gate cannot read a model package";
-    const Value manifest = ParseJsonFile(model_dir + "/fixtures/manifest.json");
-    const Value tolerances = ParseJsonFile(model_dir + "/tolerances.json");
+    const std::string fixtures_dir =
+        nanochat::oracle::FindModelFixturesDirectory(kModel);
+    ASSERT_FALSE(fixtures_dir.empty())
+        << kModelFixtures
+        << " is not in the runfiles; the gate cannot read a model's fixtures";
+    const Value manifest = ParseJsonFile(fixtures_dir + "/manifest.json");
+    const Value tolerances = ParseJsonFile(package_dir + "/tolerances.json");
     EXPECT_TRUE(WantString(manifest, "model", "manifest") == kModel)
         << "the manifest names the model it belongs to";
     EXPECT_TRUE(WantString(tolerances, "model", "tolerances") == kModel)
@@ -762,15 +685,15 @@ TEST(ModelIsolationTest, Harness) {
           << file + ": tolerances.json names a fixture the manifest does not";
       if (found == manifest_by_file.end()) continue;
       const FixtureOrigin origin{kModel, file};
-      CheckFixtureIsSelfDescribing(model_dir, *found->second, entry, origin);
-      CheckFixtureWithinTolerances(model_dir, entry, origin);
+      CheckFixtureIsSelfDescribing(fixtures_dir, *found->second, entry, origin);
     }
     EXPECT_TRUE(tolerance_entries == manifest_by_file.size())
         << Format("every committed fixture has a tolerance entry (%zu of %zu)",
                   tolerance_entries, manifest_by_file.size());
 
-    CheckFixtureSetIsKeyedByModel(model_dir);
-    CheckSecondModelIsIsolated(model_dir, manifest);
+    CheckOneCopyOfEachFixture(package_dir, fixtures_dir, manifest);
+    CheckFixtureSetIsKeyedByModel(fixtures_dir);
+    CheckSecondModelIsIsolated(package_dir, fixtures_dir, manifest);
   });
   ASSERT_THAT(gate, IsOk());
   std::printf("model_isolation_test: %s is isolated\n", kModel);

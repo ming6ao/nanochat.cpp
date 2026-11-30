@@ -726,8 +726,8 @@ cc_test(
     srcs = ["sequence_oracle_test.cc"],
     copts = nanochat_copts(),
     defines = precision_defines(),
-    data = ["//tests:data/debug_state.bin"],
-    args = ["$(rootpath //tests:data/debug_state.bin)"],
+    data = ["//tests:data/models/nanochat-default/debug_state.bin"],
+    args = ["$(rootpath //tests:data/models/nanochat-default/debug_state.bin)"],
     deps = [
         ":sequence_kernels",
         "//backends/cuda/kernels/testing:sequence_test_utils",

@@ -1,6 +1,6 @@
 """The training-parity producer of the parity seam.
 
-This module writes ``models/<name>/fixtures/train_parity.bin``: a fixed
+This module writes ``tests/data/models/<name>/train_parity.bin``: a fixed
 training trajectory of ``N`` steps. It records the initial parameters, the
 exact token/target batch used at every step, and, after every step, the loss,
 the global gradient norm, and the L2 norm of every parameter. Pass
@@ -19,7 +19,7 @@ Because the weights and the data are shared, the two runs are comparable step
 by step, and the per-step parameter L2 norm is a compact trajectory checksum
 that catches divergence without storing hundreds of megabytes of weights.
 
-The manifest of ``models/<name>/fixtures/manifest.json`` names this module in
+The manifest of ``tests/data/models/<name>/manifest.json`` names this module in
 ``generated_by``::
 
     "generated_by": "nanochat_cpp_bridge.fixtures.train_parity"
@@ -153,14 +153,14 @@ def _repository_root() -> Path:
 
 
 def _default_out(model: str) -> Path:
-    """The committed path of the fixture, ``models/<model>/fixtures/``."""
+    """The committed path of the fixture, ``tests/data/models/<model>/``."""
     root = _repository_root()
     spec = root / "models" / model / "spec.json"
     if not spec.is_file():
         raise FileNotFoundError(
             f"unknown model {model!r}: {spec} is missing (the model axis names "
             "a directory under models/); pass out= to write elsewhere")
-    return spec.parent / "fixtures" / FILENAME
+    return root / "tests" / "data" / "models" / model / FILENAME
 
 
 def build_config(args: argparse.Namespace, config_class):
@@ -447,7 +447,7 @@ def build_parser() -> argparse.ArgumentParser:
                     f"({FILENAME}).")
     parser.add_argument("--out", default=None,
                         help="output .bin path (default: "
-                             f"models/<model>/fixtures/{FILENAME})")
+                             f"tests/data/models/<model>/{FILENAME})")
     parser.add_argument("--model", default=DEFAULT_MODEL,
                         help=f"model package under models/ (default: "
                              f"{DEFAULT_MODEL})")
@@ -545,7 +545,7 @@ def check(out: str | os.PathLike[str] | None = None, *,
     The comparison is the fixture hash of the manifest, computed from the two
     files rather than read from a table, so a drift between this producer and
     the committed bytes fails here with both digests named. Nothing is written
-    into ``models/``.
+    into ``models/`` or ``tests/data/models/``.
     """
     committed = Path(out) if out is not None else _default_out(model)
     if not committed.is_file():

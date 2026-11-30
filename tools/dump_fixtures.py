@@ -11,11 +11,11 @@ section 7, P4). The kinds are ``oracle``, ``train``, ``rl``, ``generate``,
 Model-scoped kinds (``oracle``, ``train``, ``rl``, ``generate``, ``eval``, and
 ``numerics``) take ``--model NAME`` (default ``nanochat-default``), read
 ``models/<name>/spec.json``, and default their output to
-``models/<name>/fixtures/<fixture>``. A caller can still pass an explicit
+``tests/data/models/<name>/<fixture>``. A caller can still pass an explicit
 ``--out``. ``--check`` regenerates into a temporary directory and compares the
 bytes with the committed model fixture; in a tree without torch/numpy it
 falls back to verifying the committed bytes against
-``models/<name>/fixtures/manifest.json`` and says which proof ran.
+``tests/data/models/<name>/manifest.json`` and says which proof ran.
 
 The two supervised fine-tuning kinds (``sft`` and ``sft_loop``) are harness
 data, not model definitions, so they always write into ``tests/data/``. Both
@@ -59,7 +59,7 @@ else:
 
 # A model-scoped ``--check`` can prove its own bytes only when the reference
 # torch/numpy pair is importable. Without it, verify the committed fixture
-# against models/<name>/fixtures/manifest.json before any kind imports torch;
+# against tests/data/models/<name>/manifest.json before any kind imports torch;
 # this keeps the check useful in the CPU-only sandbox and says which proof ran.
 if (_command is not None and _command in MODEL_FIXTURES
         and _command != "numerics" and "--check" in _argv[1:]
@@ -69,7 +69,7 @@ if (_command is not None and _command in MODEL_FIXTURES
 
 if _command == 'oracle':
     __doc__ = textwrap.dedent("""\
-        Generate the CPU oracle fixture, ``models/<name>/fixtures/debug_state.bin``.
+        Generate the CPU oracle fixture, ``tests/data/models/<name>/debug_state.bin``.
 
         The fixture is *data*: it is produced once, offline, from nanochat's reference
         ``gpt.py`` (PyTorch) and committed to the tree. Runtime tests never import
@@ -115,7 +115,7 @@ if _command == 'oracle':
         Run it from anywhere; it locates the repository root from ``__file__``::
 
             python3 tools/dump_fixtures.py oracle
-            python3 tools/dump_fixtures.py oracle --seed 1234 --steps 3 --out tests/data/debug_state.bin
+            python3 tools/dump_fixtures.py oracle --seed 1234 --steps 3 --out tests/data/models/nanochat-default/debug_state.bin
 
         The script forces the CPU and disables ``torch.compile`` so the output is
         deterministic and never touches the local GPU.
@@ -313,7 +313,7 @@ if _command == 'oracle':
         add_check_argument(parser)
         parser.add_argument("--out", default=None,
                             help="output .bin path (default: "
-                                 "models/<model>/fixtures/debug_state.bin)")
+                                 "tests/data/models/<model>/debug_state.bin)")
         parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
         parser.add_argument("--layers", type=int, default=DEFAULT_LAYERS)
         parser.add_argument("--heads", type=int, default=DEFAULT_HEADS)
@@ -354,7 +354,7 @@ if _command == 'oracle':
 if _command == 'train':
     __doc__ = textwrap.dedent("""\
         Generate a multi-step *training-parity* fixture,
-        ``models/<name>/fixtures/train_parity.bin``.
+        ``tests/data/models/<name>/train_parity.bin``.
 
         This is the scaled-up cousin of ``tools/dump_fixtures.py oracle``. Where the oracle
         fixture records one forward/backward and a couple of optimizer steps, this
@@ -688,7 +688,7 @@ if _command == 'train':
         add_check_argument(parser)
         parser.add_argument("--out", default=None,
                             help="output .bin path (default: "
-                                 "models/<model>/fixtures/train_parity.bin)")
+                                 "tests/data/models/<model>/train_parity.bin)")
         parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
         parser.add_argument("--layers", type=int, default=DEFAULT_LAYERS)
         parser.add_argument("--heads", type=int, default=DEFAULT_HEADS)
@@ -751,7 +751,7 @@ if _command == 'train':
 if _command == 'rl':
     __doc__ = textwrap.dedent("""\
         Generate the reinforcement-learning parity fixture,
-        ``models/<name>/fixtures/rl_parity.bin``.
+        ``tests/data/models/<name>/rl_parity.bin``.
 
         This is the RL cousin of ``tools/dump_fixtures.py train``. It records the inputs
         of one short RL run so the file-driven ``rl_step`` binary and
@@ -784,7 +784,7 @@ if _command == 'rl':
 
         Run it from anywhere::
 
-            python3 tools/dump_fixtures.py rl --out tests/data/rl_parity.bin
+            python3 tools/dump_fixtures.py rl --out tests/data/models/nanochat-default/rl_parity.bin
 
     """)
     from fixture_format import FixtureWriter
@@ -1057,7 +1057,7 @@ if _command == 'rl':
         add_check_argument(parser)
         parser.add_argument("--out", default=None,
                             help="output .bin path (default: "
-                                 "models/<model>/fixtures/rl_parity.bin)")
+                                 "tests/data/models/<model>/rl_parity.bin)")
         parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
         parser.add_argument("--layers", type=int, default=DEFAULT_LAYERS)
         parser.add_argument("--heads", type=int, default=DEFAULT_HEADS)
@@ -1114,7 +1114,7 @@ if _command == 'rl':
 
 if _command == 'generate':
     __doc__ = textwrap.dedent("""\
-        Generate the *generation-parity* fixture, ``models/<name>/fixtures/generate_parity.bin``.
+        Generate the *generation-parity* fixture, ``tests/data/models/<name>/generate_parity.bin``.
 
         This is the inference analogue of ``tools/dump_fixtures.py oracle`` (one forward/backward)
         and ``tools/dump_fixtures.py train`` (a training trajectory). It records a fixed
@@ -1148,7 +1148,7 @@ if _command == 'generate':
         The fixture is generated on the CPU and deterministically. Run it from
         anywhere::
 
-            python3 tools/dump_fixtures.py generate --out tests/data/generate_parity.bin
+            python3 tools/dump_fixtures.py generate --out tests/data/models/nanochat-default/generate_parity.bin
 
     """)
     from fixture_format import FixtureWriter
@@ -1330,7 +1330,7 @@ if _command == 'generate':
         add_check_argument(parser)
         parser.add_argument("--out", default=None,
                             help="output .bin path (default: "
-                                 "models/<model>/fixtures/generate_parity.bin)")
+                                 "tests/data/models/<model>/generate_parity.bin)")
         parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
         parser.add_argument("--layers", type=int, default=DEFAULT_LAYERS)
         parser.add_argument("--heads", type=int, default=DEFAULT_HEADS)
@@ -1369,7 +1369,7 @@ if _command == 'generate':
 
 if _command == 'eval':
     __doc__ = textwrap.dedent("""\
-        Generate the *score-parity* fixture, ``models/<name>/fixtures/core_eval.bin``.
+        Generate the *score-parity* fixture, ``tests/data/models/<name>/core_eval.bin``.
 
         This is the evaluation analogue of ``tools/dump_fixtures.py generate``. It
         records a tiny, fully synthetic CORE-shaped scoring problem and the PyTorch
@@ -1403,7 +1403,7 @@ if _command == 'eval':
 
         Output is little-endian and deterministic, and the generation is CPU-only:
 
-            python3 tools/dump_fixtures.py eval --out tests/data/core_eval.bin
+            python3 tools/dump_fixtures.py eval --out tests/data/models/nanochat-default/core_eval.bin
 
     """)
     from fixture_format import FixtureWriter
@@ -1759,7 +1759,7 @@ if _command == 'eval':
         add_check_argument(parser)
         parser.add_argument("--out", default=None,
                             help="output .bin path (default: "
-                                 "models/<model>/fixtures/core_eval.bin)")
+                                 "tests/data/models/<model>/core_eval.bin)")
         parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
         parser.add_argument("--layers", type=int, default=DEFAULT_LAYERS)
         parser.add_argument("--heads", type=int, default=DEFAULT_HEADS)
@@ -2826,7 +2826,7 @@ if _command == 'api':
         run-to-run variation. Two runs give the same file.
 
         The parameter trajectory and the synthetic optimizer check already live in
-        ``tests/data/train_parity.bin``. This fixture records only the document-mode
+        ``tests/data/models/nanochat-default/train_parity.bin``. This fixture records only the document-mode
         values, and it names that file in the ``api/data/train_parity`` record. The
         optimizer and scheduler values below copy the committed train-parity fixture,
         so the two files describe the same update rule.
@@ -2882,7 +2882,7 @@ if _command == 'api':
     DEFAULT_DOCUMENT_BUFFER = 1000
 
     # The optimizer and scheduler values of the committed train-parity fixture.
-    # tests/data/train_parity.bin already covers these values.
+    # tests/data/models/nanochat-default/train_parity.bin already covers these values.
     OPTIMIZER = {
         "unembedding_lr": 0.004,
         "embedding_lr": 0.2,
@@ -2906,7 +2906,7 @@ if _command == 'api':
     }
 
     # The recorded reference for the parameter trajectory.
-    TRAIN_PARITY_PATH = "tests/data/train_parity.bin"
+    TRAIN_PARITY_PATH = "tests/data/models/nanochat-default/train_parity.bin"
 
     #: One ``step NNNNNN | loss X | ...`` line from the training log.
     _STEP_LOSS = re.compile(
@@ -3134,14 +3134,14 @@ if _command == 'api':
                                    args.tokenizer_threads))
         records.append(_int_record("api/config/document_buffer",
                                    args.document_buffer))
-        # Optimizer config (the values of tests/data/train_parity.bin).
+        # Optimizer config (the values of the committed train_parity fixture).
         for key in ("unembedding_lr", "embedding_lr", "matrix_lr", "scalar_lr",
                     "weight_decay", "clip", "adam_eps", "muon_beta2"):
             records.append(_float_record(f"api/config/opt/{key}",
                                          OPTIMIZER[key]))
         records.append(_int_record("api/config/opt/muon_ns_steps",
                                    OPTIMIZER["muon_ns_steps"]))
-        # Scheduler config (the values of tests/data/train_parity.bin).
+        # Scheduler config (the values of the committed train_parity fixture).
         records.append(_int_record("api/config/sched/warmup_steps",
                                    SCHEDULER["warmup_steps"]))
         for key in ("warmdown_ratio", "final_lr_frac", "weight_decay_base",
@@ -3237,7 +3237,7 @@ if _command == 'api':
 if _command == 'numerics':
     __doc__ = textwrap.dedent("""\
         Generate the staged numeric trace. The output is one fixture,
-        ``models/<name>/fixtures/numerics_golden_10l.bin``, which carries one
+        ``tests/data/models/<name>/numerics_golden_10l.bin``, which carries one
         section per precision (``fp32/``, ``bf16/``, ``fp8/``). The script builds
         the emitter under each precision, runs it once through ``tools/nanochat``
         under the ``t0-cpu`` sandbox profile, prefixes every record name with the
@@ -3391,7 +3391,7 @@ if _command == 'numerics':
         add_check_argument(parser)
         parser.add_argument("--out", default=None,
                             help="output fixture path (default: "
-                                 "models/<model>/fixtures/" + OUTPUT_NAME + ")")
+                                 "tests/data/models/<model>/" + OUTPUT_NAME + ")")
         parser.add_argument("--tokenizer", default=DEFAULT_TOKENIZER,
                             help="the committed NCTOKEN1 artifact of the eval phase")
         parser.add_argument("--no-build", action="store_true",

@@ -23,7 +23,7 @@ reads. A package must not import a host (rule 4 of
 copy of that writer: the same header, the same record framing, and the same
 dtype table, so a producer here writes the bytes a host writes. A change to
 the container belongs in both files in the same commit; the fixture hashes of
-``models/<name>/fixtures/manifest.json`` fail the isolation gate when they
+``tests/data/models/<name>/manifest.json`` fail the isolation gate when they
 drift apart.
 
 Extras: none. The writer takes NumPy arrays but never imports NumPy.

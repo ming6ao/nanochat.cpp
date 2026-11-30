@@ -55,8 +55,10 @@ rule does not produce, a duplicate row, and a passing row that skips the train
 step or decode all fail, with the offending label named.
 `//tests:matrix_gate_test` runs the check in the T0 loop, so a hand-edited row
 breaks a gate instead of drifting, and `tools/isolation_gate.py` is the
-companion gate of [cross-package non-interference](model-bringup.md#cross-package-non-interference): it regenerates a model's fixtures, diffs them against
-the committed bytes, and confirms every other model is unchanged.
+companion gate of [cross-package
+non-interference](model-bringup.md#cross-package-non-interference): it
+regenerates a model's fixtures, diffs them against the committed bytes under
+`tests/data/models/<name>/`, and confirms every other model is unchanged.
 
 ### Emulation: the CPU-only tier
 
@@ -223,9 +225,11 @@ the script name.
 | `tools/dump_fixtures.py` | `oracle`, `train`, `rl`, `generate`, `eval`, `plan`, `tokenizer`, `loader`, `chat`, `api`, `numerics`, `checkpoint`, `sft`, `sft_loop` |
 
 For example, run `python3 tools/dump_fixtures.py oracle --out
-tests/data/debug_state.bin`. The shared `tools/fixture_format.py` writer keeps
-the common record layouts stable, and `tools/fixture_common.py` holds the
-shared helpers. Each fixture kind keeps its own format and runtime
+tests/data/models/nanochat-default/debug_state.bin`. A model-scoped kind
+defaults its output to `tests/data/models/<name>/`, so the `--out` flag is
+needed only for a file in another place. The shared `tools/fixture_format.py`
+writer keeps the common record layouts stable, and `tools/fixture_common.py`
+holds the shared helpers. Each fixture kind keeps its own format and runtime
 requirements.
 
 Two of the kinds are the SFT pair. `tools/dump_fixtures.py sft` writes four
@@ -249,10 +253,10 @@ instead of derived a second time.
 
 ## Oracle fixtures
 
-`tests/data/debug_state.bin` is produced offline by nanochat's `gpt.py` (see
-model.md). `tests/oracle_test.cc` compares logits, loss, and
-gradients, then runs a few optimizer steps and matches losses. Tolerances are
-per backend: fp32 CUDA ~1e-5.
+`tests/data/models/nanochat-default/debug_state.bin` is produced offline by
+nanochat's `gpt.py` (see [model.md](model.md)). `tests/oracle_test.cc` compares
+logits, loss, and gradients, then runs a few optimizer steps and matches
+losses. Tolerances are per backend: fp32 CUDA ~1e-5.
 
 The multi-step trajectory is a strict gate (loss `1e-5`, parameter `1e-4`).
 `tools/dump_fixtures.py oracle` records the AdamW `eps` it used as
@@ -278,7 +282,8 @@ trajectories. This is the scaled-up version of the oracle trajectory gate. It
 catches a bug that only appears after the first update, when the
 zero-initialized output projections activate the attention and MLP backward.
 
-The committed fixture `tests/data/train_parity.bin` is the compact CPU case,
+The committed fixture
+`tests/data/models/nanochat-default/train_parity.bin` is the compact CPU case,
 with `--nonzero-projections`, so the whole graph is active at step 0. It runs
 as `//tests:train_parity_test` (CPU) and `//tests:train_parity_cuda_test`
 (GPU). Because the fixture shares the exact batches, this gate covers the
@@ -968,7 +973,7 @@ records.
 | The same on the device | `//tests:train_parity_cuda_test` | testing.md |
 | Evaluation bits per byte and per-batch loss | `//tests:score_parity_test` | testing.md |
 | SFT loss, gradient norm, parameter L2, learning rate, momentum | `//tests:sft_step_parity_test` | testing.md |
-| RL reward, advantage, loss, gradient norm | `//tests:rl_parity_test` | Exact against `tests/data/rl_parity.bin` |
+| RL reward, advantage, loss, gradient norm | `//tests:rl_parity_test` | Exact against `tests/data/models/nanochat-default/rl_parity.bin` |
 | The fp8 floating-point bounds | The fp8 parity tests | [emulation-engine.md](emulation-engine.md#the-numeric-trace) |
 
 This gate applies no numeric tolerance. It has no per-group table, no skip, no
@@ -979,7 +984,7 @@ warning path, and no host pin. A record mismatch is a failure.
 The test follows the existing `oracle_test` pattern. One source file builds as
 two Bazel targets. One committed fixture is the reference.
 
-- The **fixture** `tests/data/numerics_golden_10l.bin` comes from the CPU
+- The **fixture** `tests/data/models/nanochat-default/numerics_golden_10l.bin` comes from the CPU
   emitter. A reviewer checks the file. A developer commits the file. The file
   does not need PyTorch at runtime.
 - The **CPU target** `//tests:numerics_trace_test` runs the model, then

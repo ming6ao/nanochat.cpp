@@ -9,7 +9,7 @@
 // without the Python bridge:
 //
 //   tools/nanochat verify -- ./bazel-bin/src/rl_worker
-//       --fixture tests/data/rl_parity.bin --steps 2
+//       --fixture tests/data/models/nanochat-default/rl_parity.bin --steps 2
 //
 // The smoke run replays the recorded rollouts through the same shared
 // `nanochat::RlStep` the bridge would reach, so a passing run proves the worker

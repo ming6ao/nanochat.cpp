@@ -1,5 +1,5 @@
 // Model oracle test: proves the train graph in `src/model.cc` against the
-// committed CPU fixture `tests/data/debug_state.bin`.
+// committed CPU fixture `tests/data/models/nanochat-default/debug_state.bin`.
 //
 //   1. build a Config from the fixture's `config/*` records;
 //   2. load every `param/<name>` into the model's parameter views;
@@ -78,17 +78,22 @@ std::string LocateFixture() {
   }
   if (const char* src_dir = std::getenv("TEST_SRCDIR")) {
     if (const char* workspace = std::getenv("TEST_WORKSPACE")) {
-      candidates.emplace_back(std::string(src_dir) + "/" + workspace +
-                              "/tests/data/debug_state.bin");
+      candidates.emplace_back(
+          std::string(src_dir) + "/" + workspace +
+          "/tests/data/models/nanochat-default/debug_state.bin");
     }
-    candidates.emplace_back(std::string(src_dir) +
-                            "/_main/tests/data/debug_state.bin");
-    candidates.emplace_back(std::string(src_dir) +
-                            "/nanochat_cpp/tests/data/debug_state.bin");
+    candidates.emplace_back(
+        std::string(src_dir) +
+        "/_main/tests/data/models/nanochat-default/debug_state.bin");
+    candidates.emplace_back(
+        std::string(src_dir) +
+        "/nanochat_cpp/tests/data/models/nanochat-default/debug_state.bin");
   }
-  candidates.emplace_back("tests/data/debug_state.bin");
-  candidates.emplace_back("nanochat.cpp/tests/data/debug_state.bin");
-  candidates.emplace_back("../tests/data/debug_state.bin");
+  candidates.emplace_back("tests/data/models/nanochat-default/debug_state.bin");
+  candidates.emplace_back(
+      "nanochat.cpp/tests/data/models/nanochat-default/debug_state.bin");
+  candidates.emplace_back(
+      "../tests/data/models/nanochat-default/debug_state.bin");
 
   for (const std::string& candidate : candidates) {
     std::ifstream in(candidate, std::ios::binary);

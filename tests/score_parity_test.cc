@@ -126,8 +126,8 @@ std::string Getenv(const char* name) {
   return value != nullptr ? value : std::string();
 }
 
-// Locates `tests/data/core_eval.bin` in the runfiles tree, then relative to the
-// source tree for a manual run.
+// Locates `tests/data/models/nanochat-default/core_eval.bin` in the runfiles
+// tree, then relative to the source tree for a manual run.
 std::string LocateFixture() {
   std::vector<std::string> candidates;
   const std::vector<std::string>& arguments = nanochat::TestArguments();
@@ -137,18 +137,21 @@ std::string LocateFixture() {
   if (!src_dir.empty()) {
     if (!workspace.empty()) {
       candidates.push_back(src_dir + "/" + workspace +
-                           "/tests/data/core_eval.bin");
+                           "/tests/data/models/nanochat-default/core_eval.bin");
     }
-    candidates.push_back(src_dir + "/_main/tests/data/core_eval.bin");
+    candidates.push_back(
+        src_dir + "/_main/tests/data/models/nanochat-default/core_eval.bin");
   }
-  candidates.emplace_back("tests/data/core_eval.bin");
-  candidates.emplace_back("../tests/data/core_eval.bin");
+  candidates.emplace_back("tests/data/models/nanochat-default/core_eval.bin");
+  candidates.emplace_back(
+      "../tests/data/models/nanochat-default/core_eval.bin");
   for (const std::string& candidate : candidates) {
     std::ifstream in(candidate, std::ios::binary);
     if (in.good()) return candidate;
   }
   throw std::runtime_error(
-      "score fixture not found; pass tests/data/core_eval.bin as argv[1]");
+      "score fixture not found; pass "
+      "tests/data/models/nanochat-default/core_eval.bin as argv[1]");
 }
 
 // Locates the stage binary next to the test in the runfiles tree. The

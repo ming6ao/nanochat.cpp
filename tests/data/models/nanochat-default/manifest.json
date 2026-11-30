@@ -1,11 +1,11 @@
 {
   "schema_version": 1,
   "model": "nanochat-default",
-  "note": "Copied, not regenerated. Every record carries the section 7.2 provenance pair: `producer`, the environment that produced or verified the bytes, and `generated_by`, the module or generator that makes them. The versions of debug_state.bin, core_eval.bin, train_parity.bin and generate_parity.bin come from one verification run in the reference virtual environment (python 3.10.21, torch 2.7.1+cu118, numpy 2.2.6, reference checkout HEAD 010ecf81915f3a368f5138857945d82dc9a5614b). That run reproduced each of those four files byte for byte, but the bytes themselves were copied from tests/data, so every record says so: producer.source names the run and regenerated is false, because the recorded environment is the verification run, not the historical producer. train_parity.bin additionally needs --nonzero-projections, an option the NANOORC1 container does not record. Two records are unverified and say why in producer.source: rl_parity.bin, because the current rl generator writes 67 records and 107998 bytes and no config/seed or config/prompt_len record while the committed file has 69 records and 108062 bytes. A generator revision that writes both config records, or a Model owner's answer, settles rl_parity.bin. The numeric fixture is verified: tools/dump_fixtures.py numerics reproduced its sha256 byte for byte on 2026-11-04. docs/hosts.md cites the leaderboard entry a825e63; the commit recorded here is the checkout HEAD the verification run imported, not a substitute for that entry. The tools node --model selector becomes the generating authority after this release and must reproduce these bytes exactly. tests/data was not moved, rewritten, or deleted.",
+  "note": "Moved, not regenerated. Every record carries the section 7.2 provenance pair: `producer`, the environment that produced or verified the bytes, and `generated_by`, the module or generator that makes them. The versions of debug_state.bin, core_eval.bin, train_parity.bin and generate_parity.bin come from one verification run in the reference virtual environment (python 3.10.21, torch 2.7.1+cu118, numpy 2.2.6, reference checkout HEAD 010ecf81915f3a368f5138857945d82dc9a5614b). That run reproduced each of those four files byte for byte. The bytes are the one committed copy, and no second copy exists under models/: producer.source names the run and regenerated is false, because the recorded environment is the verification run, not the historical producer. train_parity.bin additionally needs --nonzero-projections, an option the NANOORC1 container does not record. Two records are unverified and say why in producer.source: rl_parity.bin, because the current rl generator writes 67 records and 107998 bytes and no config/seed or config/prompt_len record while the committed file has 69 records and 108062 bytes. A generator revision that writes both config records, or a Model owner's answer, settles rl_parity.bin. The numeric fixture is verified: tools/dump_fixtures.py numerics reproduced its sha256 byte for byte on 2026-11-04. docs/hosts.md cites the leaderboard entry a825e63; the commit recorded here is the checkout HEAD the verification run imported, not a substitute for that entry. The tools node --model selector is the generating authority and must reproduce these bytes exactly. The payload moved from models/nanochat-default/fixtures and the flat tests/data directory into this model-keyed directory, so the (model, file, record) key survives and no byte was rewritten.",
   "fixtures": [
     {
-      "file": "fixtures/debug_state.bin",
-      "source": "tests/data/debug_state.bin",
+      "file": "debug_state.bin",
+      "source": "tests/data/models/nanochat-default/debug_state.bin",
       "magic": "NANOORC1",
       "format_version": 1,
       "producer": {
@@ -13,7 +13,7 @@
         "numpy": "2.2.6",
         "nanochat_commit": "010ecf81915f3a368f5138857945d82dc9a5614b",
         "python": "3.10.21",
-        "source": "verified by a run: tools/dump_fixtures.py oracle --check reproduced this file's sha256 byte for byte in the reference virtual environment on 2026-10-30. The bytes are a copy of tests/data/debug_state.bin, so the recorded environment is the verification run, not the historical producer.",
+        "source": "verified by a run: tools/dump_fixtures.py oracle --check reproduced this file's sha256 byte for byte in the reference virtual environment on 2026-10-30. The bytes are the one committed copy, at tests/data/models/nanochat-default/debug_state.bin, so the recorded environment is the verification run, not the historical producer.",
         "regenerated": false
       },
       "generated_by": "tools/dump_fixtures.py oracle",
@@ -21,7 +21,6 @@
       "size_bytes": 652387,
       "sha256": "06a4959cd83b8b4efe89a170c641ee66754d3f840e1396a634e7ff38f25b5407",
       "fnv1a64": "0x4d43417f1969b020",
-      "byte_identical_to_source": true,
       "record_names": [
         "config/version",
         "config/seed",
@@ -182,8 +181,8 @@
       ]
     },
     {
-      "file": "fixtures/core_eval.bin",
-      "source": "tests/data/core_eval.bin",
+      "file": "core_eval.bin",
+      "source": "tests/data/models/nanochat-default/core_eval.bin",
       "magic": "NANOEVL1",
       "format_version": 1,
       "producer": {
@@ -191,7 +190,7 @@
         "numpy": "2.2.6",
         "nanochat_commit": "010ecf81915f3a368f5138857945d82dc9a5614b",
         "python": "3.10.21",
-        "source": "verified by a run: tools/dump_fixtures.py eval --check reproduced this file's sha256 byte for byte in the reference virtual environment on 2026-10-30. The bytes are a copy of tests/data/core_eval.bin, so the recorded environment is the verification run, not the historical producer.",
+        "source": "verified by a run: tools/dump_fixtures.py eval --check reproduced this file's sha256 byte for byte in the reference virtual environment on 2026-10-30. The bytes are the one committed copy, at tests/data/models/nanochat-default/core_eval.bin, so the recorded environment is the verification run, not the historical producer.",
         "regenerated": false
       },
       "generated_by": "tools/dump_fixtures.py eval",
@@ -199,7 +198,6 @@
       "size_bytes": 107247,
       "sha256": "28f6f8f174a471fd6772c0ab947bde02a282ce307acf7687d27a6f9bbf7d4e6e",
       "fnv1a64": "0xf06b593b962f2f2a",
-      "byte_identical_to_source": true,
       "record_names": [
         "config/version",
         "config/batch",
@@ -247,8 +245,8 @@
       ]
     },
     {
-      "file": "fixtures/train_parity.bin",
-      "source": "tests/data/train_parity.bin",
+      "file": "train_parity.bin",
+      "source": "tests/data/models/nanochat-default/train_parity.bin",
       "magic": "NANOORC1",
       "format_version": 1,
       "producer": {
@@ -256,7 +254,7 @@
         "numpy": "2.2.6",
         "nanochat_commit": "010ecf81915f3a368f5138857945d82dc9a5614b",
         "python": "3.10.21",
-        "source": "verified by a run: nanochat_cpp_bridge.fixtures.train_parity --nonzero-projections reproduced this file's sha256 byte for byte in the reference virtual environment on 2026-10-30. The bytes are a copy of tests/data/train_parity.bin, so the recorded environment is the verification run, not the historical producer.",
+        "source": "verified by a run: nanochat_cpp_bridge.fixtures.train_parity --nonzero-projections reproduced this file's sha256 byte for byte in the reference virtual environment on 2026-10-30. The bytes are the one committed copy, at tests/data/models/nanochat-default/train_parity.bin, so the recorded environment is the verification run, not the historical producer.",
         "regenerated": false
       },
       "generated_by": "nanochat_cpp_bridge.fixtures.train_parity",
@@ -264,7 +262,6 @@
       "size_bytes": 161760,
       "sha256": "006d6aaa62393cb95e641765d954e45950653f45082a644a62c5b75cf8caca23",
       "fnv1a64": "0xbaee7504867988fb",
-      "byte_identical_to_source": true,
       "record_names": [
         "config/version",
         "config/seed",
@@ -1262,8 +1259,8 @@
       ]
     },
     {
-      "file": "fixtures/generate_parity.bin",
-      "source": "tests/data/generate_parity.bin",
+      "file": "generate_parity.bin",
+      "source": "tests/data/models/nanochat-default/generate_parity.bin",
       "magic": "NANOORC1",
       "format_version": 1,
       "producer": {
@@ -1271,7 +1268,7 @@
         "numpy": "2.2.6",
         "nanochat_commit": "010ecf81915f3a368f5138857945d82dc9a5614b",
         "python": "3.10.21",
-        "source": "verified by a run: tools/dump_fixtures.py generate --check reproduced this file's sha256 byte for byte in the reference virtual environment on 2026-10-30. The bytes are a copy of tests/data/generate_parity.bin, so the recorded environment is the verification run, not the historical producer.",
+        "source": "verified by a run: tools/dump_fixtures.py generate --check reproduced this file's sha256 byte for byte in the reference virtual environment on 2026-10-30. The bytes are the one committed copy, at tests/data/models/nanochat-default/generate_parity.bin, so the recorded environment is the verification run, not the historical producer.",
         "regenerated": false
       },
       "generated_by": "tools/dump_fixtures.py generate",
@@ -1279,7 +1276,6 @@
       "size_bytes": 106368,
       "sha256": "65af290d95eeaeefcc60fbb7ec8c75b3fa274a22cd8808d1c5199354bf092db3",
       "fnv1a64": "0x6089b933917d2abb",
-      "byte_identical_to_source": true,
       "record_names": [
         "config/version",
         "config/seed",
@@ -1323,12 +1319,12 @@
       ]
     },
     {
-      "file": "fixtures/rl_parity.bin",
-      "source": "tests/data/rl_parity.bin",
+      "file": "rl_parity.bin",
+      "source": "tests/data/models/nanochat-default/rl_parity.bin",
       "magic": "NANOORC1",
       "format_version": 1,
       "producer": {
-        "source": "unverified: no run in this tree reproduces these bytes. tools/dump_fixtures.py rl writes 67 records and 107998 bytes and no config/seed or config/prompt_len record, while this file has 69 records and 108062 bytes, so the producer that wrote it is a revision of the rl generator from before those two config records were dropped. A generator revision that writes both config records, or a Model owner's answer, settles it. The bytes are a copy of tests/data/rl_parity.bin.",
+        "source": "unverified: no run in this tree reproduces these bytes. tools/dump_fixtures.py rl writes 67 records and 107998 bytes and no config/seed or config/prompt_len record, while this file has 69 records and 108062 bytes, so the producer that wrote it is a revision of the rl generator from before those two config records were dropped. A generator revision that writes both config records, or a Model owner's answer, settles it. The bytes are the one committed copy, at tests/data/models/nanochat-default/rl_parity.bin.",
         "regenerated": false
       },
       "generated_by": "tools/dump_fixtures.py rl",
@@ -1336,7 +1332,6 @@
       "size_bytes": 108062,
       "sha256": "42735fc17fcea63ac6335ef78b952ba8ed83ee30fabf59335f39406debed12f2",
       "fnv1a64": "0xfbc260e97c743092",
-      "byte_identical_to_source": true,
       "record_names": [
         "config/version",
         "config/seed",
@@ -1410,8 +1405,8 @@
       ]
     },
     {
-      "file": "fixtures/numerics_golden_10l.bin",
-      "source": "tests/data/numerics_golden_10l.bin",
+      "file": "numerics_golden_10l.bin",
+      "source": "tests/data/models/nanochat-default/numerics_golden_10l.bin",
       "magic": "NANONUM1",
       "format_version": 1,
       "producer": {
@@ -1432,7 +1427,6 @@
       "size_bytes": 58519,
       "sha256": "e1b9fd957c81164af5382cf5bbddf5dca1d9d19fd5bf877d78e65081ce9e4498",
       "fnv1a64": "0x9be078e335167836",
-      "byte_identical_to_source": true,
       "record_names": [
         "fp32/header/version",
         "fp32/header/magic",

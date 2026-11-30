@@ -34,9 +34,9 @@ through the integrator.
 |---|---|---|
 | **Architect / Integrator** | `include/nanochat/*.h`, `MODULE.bazel`, `.bazelrc`, top-level `BUILD` files, `tools/nanochat`, `python/nanochat_cpp/cli.py`, `python/nanochat_cpp/_entry.py`, `README.md`, `AGENTS.md`, `CONTRIBUTING.md`, `docs/**` | — |
 | **Contract** (the architect) | `docs/contract.md`, the frozen headers below, and this document | — |
-| **Model owners** (one per model) | `models/<name>/**` | `docs/**`, the frozen headers |
+| **Model owners** (one per model) | `models/<name>/**`: the definition and `tolerances.json`, never a fixture payload | `docs/**`, the frozen headers |
 | **Runtime** | `include/nanochat/tensor.h`, `src/tensor.cc`, `backends/cpu/` (`caps.json` is the device's single declaration; no header row is added per device) | frozen `kernels.h` |
-| **Oracle** | `tools/dump_*.py`, `tests/`, `tests/data/*.bin` | frozen `tensor.h` |
+| **Oracle** | `tools/dump_*.py`, `tests/`, `tests/data/*.bin`, `tests/data/models/**` | frozen `tensor.h` |
 | **Kernel agents** (one per kernel file) | `backends/cuda/kernels/<kernel>.cu` + `<kernel>_test.cc` + `<kernel>_benchmark.cc` in the same directory | frozen `kernels.h` |
 | **Kernel agents** (shared) | `backends/cuda/kernels/testing/**` (host test scaffolding), `dev/kernels/**` (unpromoted prototypes) | — |
 | **Kernel agents** (the hand GEMM) | `backends/cuda/gemm/**` and `backends/cuda/gemm.cu` | frozen `kernels.h`, frozen `tensor.h` |
@@ -121,7 +121,8 @@ Parallelism is gated on interface readiness, not on agent availability.
    `gpu` test).
 2. Freeze `kernels.h`, `tensor.h`, `config.h`, `model.h`.
 3. CPU reference backend: every kernel as a naive loop.
-4. `tools/dump_fixtures.py oracle` + `tests/data/debug_state.bin` fixtures.
+4. `tools/dump_fixtures.py oracle` +
+   `tests/data/models/nanochat-default/debug_state.bin` fixtures.
 5. `Model` skeleton on the CPU backend (forward + backward end to end).
 
 **Wave 1 (parallel).** Kernel agents each own one kernel file: the implementation,

@@ -1,7 +1,9 @@
 # tests/ — the oracle fixture and the end-to-end oracle harness. The fixture
-# itself is data (`data/debug_state.bin`), produced offline by
-# `tools/dump_fixtures.py oracle`; `oracle_fixture.h` is a torch-free reader
-# that any backend or the model skeleton can reuse.
+# itself is data (`data/models/nanochat-default/debug_state.bin`), produced
+# offline by `tools/dump_fixtures.py oracle`; `oracle_fixture.h` is a torch-free
+# reader that any backend or the model skeleton can reuse. The model-dependent
+# payloads live under `data/models/<name>/`, keyed by the model, so a fixture is
+# never resolved by shape or by file name alone.
 
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 load("@rules_python//python:defs.bzl", "py_test")
@@ -57,6 +59,20 @@ cc_library(
     ],
 )
 
+# The committed model-dependent fixture payloads, one directory per model.
+#
+# A model's golden trace lives here, beside the harness data, because the
+# Oracle owns the generator and the bytes and the model directory keeps the
+# definition (`spec.json`) and the numeric contract (`tolerances.json`). The
+# directory name is the model name, so `(model, file, record)` stays the lookup
+# key and two models may share every shape (tests/oracle_fixture.h). The
+# `manifest.json` inside each directory is the model's derivation record. This
+# label is the one a reader takes: `//tests:model_fixtures`.
+filegroup(
+    name = "model_fixtures",
+    srcs = glob(["data/models/**"]),
+)
+
 # The reference tokenizer fixture, `NANOTOK1`, produced by
 # `tools/dump_fixtures.py tokenizer`. The tokenizer parity test in `//src` reads
 # it with `//tests:oracle_fixture`.
@@ -69,7 +85,8 @@ filegroup(
 # `tools/dump_fixtures.py api`. The in-process Python tests read it as data and
 # compare the `Trainer` loss curve and the `Evaluator` bits-per-byte result
 # against the committed C++ run. The parameter trajectory stays in
-# `tests/data/train_parity.bin`; the `api/data/train_parity` record names it.
+# `tests/data/models/nanochat-default/train_parity.bin`; the
+# `api/data/train_parity` record names it.
 filegroup(
     name = "api_fixture",
     srcs = ["data/api_fixture.bin"],
@@ -220,8 +237,8 @@ cc_test(
     srcs = ["oracle_test.cc"],
     copts = _BACKEND_COPTS + nanochat_copts(),
     defines = precision_defines(),
-    data = ["data/debug_state.bin"],
-    args = ["$(rootpath data/debug_state.bin)"],
+    data = ["data/models/nanochat-default/debug_state.bin"],
+    args = ["$(rootpath data/models/nanochat-default/debug_state.bin)"],
     deps = [
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
@@ -242,8 +259,8 @@ cc_test(
     srcs = ["oracle_test.cc"],
     copts = _BACKEND_COPTS + nanochat_copts(),
     defines = precision_defines(),
-    data = ["data/debug_state.bin"],
-    args = ["$(rootpath data/debug_state.bin)"],
+    data = ["data/models/nanochat-default/debug_state.bin"],
+    args = ["$(rootpath data/models/nanochat-default/debug_state.bin)"],
     deps = [
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
@@ -266,8 +283,8 @@ cc_test(
     srcs = ["train_parity_test.cc"],
     copts = nanochat_copts(),
     defines = precision_defines(),
-    data = ["data/train_parity.bin"],
-    args = ["$(rootpath data/train_parity.bin)"],
+    data = ["data/models/nanochat-default/train_parity.bin"],
+    args = ["$(rootpath data/models/nanochat-default/train_parity.bin)"],
     deps = [
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
@@ -285,8 +302,8 @@ cc_test(
     srcs = ["train_parity_test.cc"],
     copts = nanochat_copts(),
     defines = precision_defines(),
-    data = ["data/train_parity.bin"],
-    args = ["$(rootpath data/train_parity.bin)"],
+    data = ["data/models/nanochat-default/train_parity.bin"],
+    args = ["$(rootpath data/models/nanochat-default/train_parity.bin)"],
     deps = [
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
@@ -517,8 +534,8 @@ cc_test(
     srcs = ["generate_parity_test.cc"],
     copts = nanochat_copts(),
     defines = precision_defines(),
-    data = ["data/generate_parity.bin"],
-    args = ["$(rootpath data/generate_parity.bin)"],
+    data = ["data/models/nanochat-default/generate_parity.bin"],
+    args = ["$(rootpath data/models/nanochat-default/generate_parity.bin)"],
     deps = [
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
@@ -536,8 +553,8 @@ cc_test(
     srcs = ["generate_parity_test.cc"],
     copts = nanochat_copts(),
     defines = precision_defines(),
-    data = ["data/generate_parity.bin"],
-    args = ["$(rootpath data/generate_parity.bin)"],
+    data = ["data/models/nanochat-default/generate_parity.bin"],
+    args = ["$(rootpath data/models/nanochat-default/generate_parity.bin)"],
     deps = [
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
@@ -563,11 +580,11 @@ cc_test(
     copts = nanochat_copts(),
     defines = precision_defines(),
     data = [
-        "data/rl_parity.bin",
+        "data/models/nanochat-default/rl_parity.bin",
         "//src:nanochat_cli",
     ],
     args = [
-        "$(rootpath data/rl_parity.bin)",
+        "$(rootpath data/models/nanochat-default/rl_parity.bin)",
         "$(rootpath //src:nanochat_cli)",
     ],
     deps = [
@@ -589,11 +606,11 @@ cc_test(
     copts = nanochat_copts(),
     defines = precision_defines(),
     data = [
-        "data/rl_parity.bin",
+        "data/models/nanochat-default/rl_parity.bin",
         "//src:nanochat_cli",
     ],
     args = [
-        "$(rootpath data/rl_parity.bin)",
+        "$(rootpath data/models/nanochat-default/rl_parity.bin)",
         "$(rootpath //src:nanochat_cli)",
     ],
     deps = [
@@ -621,10 +638,10 @@ cc_test(
     copts = nanochat_copts(),
     defines = precision_defines(),
     data = [
-        "data/core_eval.bin",
+        "data/models/nanochat-default/core_eval.bin",
         "//src:nanochat_cli",
     ],
-    args = ["$(rootpath data/core_eval.bin)"],
+    args = ["$(rootpath data/models/nanochat-default/core_eval.bin)"],
     deps = [
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
@@ -712,27 +729,23 @@ cc_test(
 )
 
 # The section 10.4 gate in code: the flagship model's fixtures re-derive from
-# their own bytes, diff against their source within
-# `models/nanochat-default/tolerances.json`, and stay unchanged when a second
-# fabricated model spec is built in a temporary directory (the second model is
-# not committed: section 2 keeps it out of scope). Step 3 is the isolation
-# proof, and it needs no GPU: the CPU-only path is the whole gate.
+# their own bytes, stay covered by `models/nanochat-default/tolerances.json`, and
+# stay unchanged when a second fabricated model spec is built in a temporary
+# directory (the second model is not committed: section 2 keeps it out of
+# scope). The gate also fails when a second copy of a fixture appears. Step 3 is
+# the isolation proof, and it needs no GPU: the CPU-only path is the whole gate.
+# The byte-level regeneration diff is `tools/isolation_gate.py`, which needs the
+# reference environment; this test is hermetic and torch-free.
 cc_test(
     name = "model_isolation_test",
     srcs = ["model_isolation_test.cc"],
     copts = nanochat_copts(),
     defines = precision_defines(),
     data = [
-        # The model package: its spec, its tolerance contract, and its fixtures.
+        # The model package: its definition and its tolerance contract.
         "//models/nanochat-default:files",
-        # The generator's home for the same bytes this release. The two
-        # directories coexist; neither is moved and neither is rewritten.
-        "data/core_eval.bin",
-        "data/debug_state.bin",
-        "data/generate_parity.bin",
-        "data/numerics_golden_10l.bin",
-        "data/rl_parity.bin",
-        "data/train_parity.bin",
+        # The fixture bytes, keyed by model, plus each model's manifest.
+        ":model_fixtures",
     ],
     deps = [
         ":oracle_fixture",
@@ -765,6 +778,8 @@ py_test(
         # The document the matrix region lives in, and the one the check reads.
         "//docs:markdown",
         "//models/nanochat-default:files",
+        # The committed fixtures the isolation gate diffs against.
+        ":model_fixtures",
         # The isolation gate script and the fixture generator it drives.
         "//tools:isolation_gate",
         # The matrix generator's filegroup.
@@ -1093,8 +1108,9 @@ cc_library(
 )
 
 # The golden-trace emitter, driven by `tools/dump_fixtures.py numerics`. It
-# writes one precision section of `tests/data/numerics_golden_10l.bin` from the
-# CPU reference build of that precision; the generator builds it once per
+# writes one precision section of
+# `tests/data/models/nanochat-default/numerics_golden_10l.bin` from the CPU
+# reference build of that precision; the generator builds it once per
 # precision and prefixes the record names. Run it through
 # `tools/nanochat run t0-cpu --`, never directly.
 cc_binary(
@@ -1128,10 +1144,10 @@ cc_test(
     # and the test compares the section that names its own precision.
     data = [
         "data/loader_tokenizer.nctoken",
-        "data/numerics_golden_10l.bin",
+        "data/models/nanochat-default/numerics_golden_10l.bin",
     ],
     args = [
-        "$(rootpath data/numerics_golden_10l.bin)",
+        "$(rootpath data/models/nanochat-default/numerics_golden_10l.bin)",
         "$(rootpath data/loader_tokenizer.nctoken)",
     ],
     deps = [

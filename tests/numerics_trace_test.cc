@@ -2,7 +2,8 @@
 //
 // The test computes the whole trace (training, evaluation, greedy generation,
 // the SFT arithmetic, and the RL arithmetic) in process and compares it against
-// one section of the committed fixture `tests/data/numerics_golden_10l.bin`:
+// one section of the committed fixture
+// `tests/data/models/nanochat-default/numerics_golden_10l.bin`:
 //
 //   * the fixture holds the exact class only -- configuration, inputs, token
 //     ids, masks, greedy identifiers, argmax, and valid-target counts -- so the
@@ -125,8 +126,8 @@ void CheckMargin(const std::string& what, double margin) {
 }
 
 void RunTrace() {
-  const std::string golden_path =
-      LocateFile(1, "tests/data/numerics_golden_10l.bin");
+  const std::string golden_path = LocateFile(
+      1, "tests/data/models/nanochat-default/numerics_golden_10l.bin");
   const std::string tokenizer_path =
       LocateFile(2, "tests/data/loader_tokenizer.nctoken");
 

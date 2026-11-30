@@ -50,6 +50,13 @@ outside its directory, the contract is incomplete, and the contract owner
 extends it once. That extension is additive, under the version rules of
 [Contract versioning](#contract-versioning).
 
+One exception is recorded. A bring-up also causes
+`tests/data/models/<name>/` to be written, because the Oracle owns the fixture
+generator and the payload. The model owner does not edit that directory by
+hand: the generator writes it and `tools/isolation_gate.py` diffs it within the
+model's `tolerances.json`. The review boundary is unchanged, because the numeric
+contract still belongs to the model.
+
 ## Why a second model touches the first
 
 | Coupling point | Evidence | Effect on the second model |
@@ -67,11 +74,28 @@ model.
 ```text
 models/<name>/
   spec.json                       the architecture description (see [the model description](#the-model-description))
-  fixtures/                       numeric fixtures for this model
   tolerances.json                 per-fixture tolerances (see [the conformance matrix](#the-conformance-matrix))
   block_kinds/                    optional; a block kind only this model needs
   BUILD.bazel                     exports the package label
 ```
+
+The fixture payload does not live in this directory. It lives in
+`tests/data/models/<name>/`, beside the harness data, with the model name as
+the directory name:
+
+```text
+tests/data/models/<name>/
+  manifest.json                   the derivation record: size, sha256, fnv1a64,
+                                  record names, producer, generated_by
+  <fixture>.bin                   the committed golden-trace bytes
+```
+
+Two reasons fix that home. The Oracle owns the fixture generator and
+`tests/data/**`, so the bytes sit with the program that writes them. And the
+model owner keeps `tolerances.json`, which is the numeric contract, so the
+review that matters, a loosened bound, stays with the model. The directory name
+keeps the `(model, file, record)` key, so two models may share every shape and
+still mean different arithmetic (`tests/oracle_fixture.h`).
 
 `block_kinds/` is per model by default. A kind shared by two models moves to a
 shared package only as a contract change, because
@@ -176,7 +200,7 @@ write the current version and readers accept the current and the previous one.
 ### Cross-package non-interference
 
 The gate is a regenerate-and-diff check. For a diff that touches
-`models/<name>/**`:
+`models/<name>/**` or `tests/data/models/<name>/**`:
 
 1. Regenerate that model's fixtures.
 2. Diff them against the committed fixtures within tolerance.
@@ -204,8 +228,9 @@ Four things belong to a model rather than to this document:
   declared has a row.
 - **Its graph coverage.** A complete row proves all five graphs of
   [model.md](model.md).
-- **Its fixtures and tolerances.** They live under `models/<name>/fixtures/`
-  and `tolerances.json`, so a model owns its numeric contract. A tolerance
+- **Its fixtures and tolerances.** The bytes live under
+  `tests/data/models/<name>/` and the bounds live in `tolerances.json`, so the
+  numeric contract is the model's and the payload is the Oracle's. A tolerance
   change is a contract-owner review, because a loosened tolerance turns the
   isolation gate into self-certification.
 - **Its rendering.** The committed matrix is the generated region below,
@@ -236,14 +261,20 @@ A passing row covers at least `train step` and `decode`; a row that skips a grap
    `docs/contract.md`. A missing kind is a contract addition, not a private
    implementation.
 3. Generate fixtures through the fixture generator. The generator is
-   Oracle-owned, so it gains a `--model` selector once, and a model owner then
+   Oracle-owned, and it writes `tests/data/models/<name>/`, so a model owner
    adds no code to it.
-4. Record tolerances in `tolerances.json`.
+4. Record the bounds in `tolerances.json`.
 5. Run the matrix rows for `T0 CPU` and one device tier.
 6. Add a fast path only after the composition path agrees.
 
 Definition of done: the new model passes its own matrix rows, and every other
 model's fixtures are unchanged.
+
+Step 3 writes outside `models/<name>/`, and that is the one stated exception to
+Rule 2. The exception is narrow: the model owner never edits a byte by hand.
+The Oracle-owned generator writes the payload and the manifest, and
+`tools/isolation_gate.py` diffs the result within the model's own tolerance
+contract.
 
 ## What a model bring-up may not change
 

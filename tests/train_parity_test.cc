@@ -339,14 +339,18 @@ std::string LocateFixture() {
   if (!arguments.empty()) candidates.emplace_back(arguments[0]);
   if (const char* src_dir = std::getenv("TEST_SRCDIR")) {
     if (const char* workspace = std::getenv("TEST_WORKSPACE")) {
-      candidates.emplace_back(std::string(src_dir) + "/" + workspace +
-                              "/tests/data/train_parity.bin");
+      candidates.emplace_back(
+          std::string(src_dir) + "/" + workspace +
+          "/tests/data/models/nanochat-default/train_parity.bin");
     }
-    candidates.emplace_back(std::string(src_dir) +
-                            "/_main/tests/data/train_parity.bin");
+    candidates.emplace_back(
+        std::string(src_dir) +
+        "/_main/tests/data/models/nanochat-default/train_parity.bin");
   }
-  candidates.emplace_back("tests/data/train_parity.bin");
-  candidates.emplace_back("../tests/data/train_parity.bin");
+  candidates.emplace_back(
+      "tests/data/models/nanochat-default/train_parity.bin");
+  candidates.emplace_back(
+      "../tests/data/models/nanochat-default/train_parity.bin");
   for (const std::string& candidate : candidates) {
     std::ifstream in(candidate, std::ios::binary);
     if (in.good()) return candidate;

@@ -12,9 +12,14 @@ header declares, and every value below is traceable to a default in
 ```
 spec.json        the definition of the flagship model's semantics
 tolerances.json  one bound per fixture record, by record-name selector
-fixtures/        the committed golden-trace bytes and their manifest
 BUILD.bazel      the package's filegroup and its (empty) test_suite
 ```
+
+The fixture payload is not in this package. The committed golden-trace bytes and
+their manifest live under `tests/data/models/nanochat-default/`, keyed by this
+model's name. The Oracle owns that directory and the generator that writes it,
+and this package keeps the numeric contract: `tolerances.json`. A loosened
+tolerance is still a contract-owner review, so the review boundary is unchanged.
 
 `block_kinds/` is deliberately absent; see "Where a block kind lives" below.
 
@@ -177,41 +182,44 @@ value in this package is a tuning constant.
 
 ## Fixtures and the numeric contract
 
-`fixtures/` holds the model release's committed reference bytes. They are
-copied, not regenerated: no torch-dependent command was run here, and
-`tests/data/*.bin` was not moved, rewritten, or deleted.
+`tests/data/models/nanochat-default/` holds the model release's committed
+reference bytes: the one copy, moved there from this package and from the flat
+`tests/data/` directory. No byte was rewritten by that move. The directory sits
+under `tests/data/models/` so the model name stays part of the path, and a
+second copy anywhere fails `//tests:model_isolation_test`, step 2.
 
-| File | Source | Records | Bytes | sha256 | FNV-1a 64 |
-|---|---|---:|---:|---|---|
-| `fixtures/debug_state.bin` | `tests/data/debug_state.bin` | 156 | 652387 | `06a4959cd83b8b4efe89a170c641ee66754d3f840e1396a634e7ff38f25b5407` | `0x4d43417f1969b020` |
-| `fixtures/core_eval.bin` | `tests/data/core_eval.bin` | 43 | 107247 | `28f6f8f174a471fd6772c0ab947bde02a282ce307acf7687d27a6f9bbf7d4e6e` | `0xf06b593b962f2f2a` |
-| `fixtures/train_parity.bin` | `tests/data/train_parity.bin` | 993 | 161760 | `006d6aaa62393cb95e641765d954e45950653f45082a644a62c5b75cf8caca23` | `0xbaee7504867988fb` |
-| `fixtures/generate_parity.bin` | `tests/data/generate_parity.bin` | 39 | 106368 | `65af290d95eeaeefcc60fbb7ec8c75b3fa274a22cd8808d1c5199354bf092db3` | `0x6089b933917d2abb` |
-| `fixtures/rl_parity.bin` | `tests/data/rl_parity.bin` | 69 | 108062 | `42735fc17fcea63ac6335ef78b952ba8ed83ee30fabf59335f39406debed12f2` | `0xfbc260e97c743092` |
-| `fixtures/numerics_golden_10l.bin` | `tests/data/numerics_golden_10l.bin` | 189 | 58519 | `e1b9fd957c81164af5382cf5bbddf5dca1d9d19fd5bf877d78e65081ce9e4498` | `0x9be078e335167836` |
+| File | Records | Bytes | sha256 | FNV-1a 64 |
+|---|---|---:|---|---|
+| `debug_state.bin` | 156 | 652387 | `06a4959cd83b8b4efe89a170c641ee66754d3f840e1396a634e7ff38f25b5407` | `0x4d43417f1969b020` |
+| `core_eval.bin` | 43 | 107247 | `28f6f8f174a471fd6772c0ab947bde02a282ce307acf7687d27a6f9bbf7d4e6e` | `0xf06b593b962f2f2a` |
+| `train_parity.bin` | 993 | 161760 | `006d6aaa62393cb95e641765d954e45950653f45082a644a62c5b75cf8caca23` | `0xbaee7504867988fb` |
+| `generate_parity.bin` | 39 | 106368 | `65af290d95eeaeefcc60fbb7ec8c75b3fa274a22cd8808d1c5199354bf092db3` | `0x6089b933917d2abb` |
+| `rl_parity.bin` | 69 | 108062 | `42735fc17fcea63ac6335ef78b952ba8ed83ee30fabf59335f39406debed12f2` | `0xfbc260e97c743092` |
+| `numerics_golden_10l.bin` | 189 | 58519 | `e1b9fd957c81164af5382cf5bbddf5dca1d9d19fd5bf877d78e65081ce9e4498` | `0x9be078e335167836` |
 
 These are the model-dependent reference fixtures the tree already uses: the
 PyTorch oracle (`debug_state.bin`), the evaluation/score reference
 (`core_eval.bin`), the training trajectory (`train_parity.bin`), the greedy
 generation fixture (`generate_parity.bin`), the RL rollout fixture
 (`rl_parity.bin`), and the staged numeric trace (`numerics_golden_10l.bin`).
-The tokenizer, loader, chat, plan, API, and checkpoint fixtures are not model
-definitions and stay in `tests/data/` with their owning harnesses.
+The tokenizer, loader, chat, plan, API, checkpoint, and SFT fixtures are not
+model definitions and stay flat in `tests/data/` with their owning harnesses.
 
-`fixtures/manifest.json` records, per file, every record name in container
-order, the source path it was copied from, the magic and format version, the
-size, the SHA-256, and the FNV-1a 64 checksum. The checksums prove each copy is
-byte-identical to the source. When the tools node's `--model` selector lands it
-becomes the generating authority for `fixtures/` and must reproduce the bytes
-above exactly.
+`tests/data/models/nanochat-default/manifest.json` records, per file, every
+record name in container order, the file's path, the magic and format version,
+the size, the SHA-256, the FNV-1a 64 checksum, and the provenance pair
+`producer` and `generated_by`. The model name is the directory name, so the
+`(model, file, record)` key survives a second model. The
+`tools/dump_fixtures.py --model` selector is the generating authority and must
+reproduce the bytes above exactly.
 
 ### `tolerances.json`
 
 `tolerances.json` gives one bound per fixture record, for every one of the
 six files above. For the parity fixtures the file states the bounds as ordered
 record-name selectors: the first selector that matches a record name is that
-record's bound, and the file's `coverage` note says every record in
-`fixtures/manifest.json` resolves to exactly one selector. The selectors cover
+record's bound, and the file's `coverage` note says every record in the model's
+`manifest.json` resolves to exactly one selector. The selectors cover
 every record; none falls through.
 
 The numeric trace has one bound for every record: `exact`. The fixture holds the
@@ -239,9 +247,10 @@ package's owner may make alone.
 ## Build
 
 `BUILD.bazel` exports the package as section 6 requires: a `filegroup` naming
-`spec.json`, `tolerances.json`, and `fixtures/`, and an `all` `test_suite` that
-is present even while empty, so the matrix generator and `//:all_tests` can
-enumerate the package without a special case. The common options are loaded
+`spec.json` and `tolerances.json`, and an `all` `test_suite` that is present even
+while empty, so the matrix generator and `//:all_tests` can enumerate the package
+without a special case. The fixture payload travels as
+`//tests:model_fixtures`, which is the Oracle's label, not this package's. The common options are loaded
 from `//:nanochat.bzl` like the other packages. The root aggregation label is
 owned by the root build file and is not edited here.
 

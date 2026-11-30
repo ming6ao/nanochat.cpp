@@ -487,8 +487,8 @@ cc_test(
     srcs = ["model_oracle_test.cc"],
     copts = nanochat_copts(),
     defines = precision_defines(),
-    data = ["//tests:data/debug_state.bin"],
-    args = ["$(rootpath //tests:data/debug_state.bin)"],
+    data = ["//tests:data/models/nanochat-default/debug_state.bin"],
+    args = ["$(rootpath //tests:data/models/nanochat-default/debug_state.bin)"],
     deps = [
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
@@ -508,8 +508,8 @@ cc_test(
     srcs = ["model_oracle_test.cc"],
     copts = nanochat_copts(),
     defines = precision_defines(),
-    data = ["//tests:data/debug_state.bin"],
-    args = ["$(rootpath //tests:data/debug_state.bin)"],
+    data = ["//tests:data/models/nanochat-default/debug_state.bin"],
+    args = ["$(rootpath //tests:data/models/nanochat-default/debug_state.bin)"],
     deps = [
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",

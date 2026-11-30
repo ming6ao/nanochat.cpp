@@ -49,11 +49,12 @@ Status values:
 
 Two data fixtures pin the model and optimizer against the reference:
 
-- `tests/data/debug_state.bin` (forward, backward, and a few optimizer steps)
-  via `tools/dump_fixtures.py oracle`.
-- `tests/data/train_parity.bin` (a full training trajectory: initial
-  parameters, the exact token/target batch at every step, and the per-step
-  loss, gradient norm, and parameter norms) via `tools/dump_fixtures.py train`.
+- `tests/data/models/nanochat-default/debug_state.bin` (forward, backward, and
+  a few optimizer steps) via `tools/dump_fixtures.py oracle`.
+- `tests/data/models/nanochat-default/train_parity.bin` (a full training
+  trajectory: initial parameters, the exact token/target batch at every step,
+  and the per-step loss, gradient norm, and parameter norms) via
+  `tools/dump_fixtures.py train`.
 
 Both fixtures **share the initial parameters and the exact batches** with the
 C++ side. They isolate the model, backward pass, optimizer, and schedules from
@@ -99,8 +100,8 @@ The second line is T2 and runs at a wave boundary.
 [testing.md](testing.md) defines the staged precision
 contract of the numeric integration test. That document calls the design Path
 A. `//tests:numerics_trace_test` gates the contract against one committed
-fixture, `tests/data/numerics_golden_10l.bin`, and its CPU leg runs the same
-target under `--config=sim`. The trace's device leg is retired: the pointwise
+fixture, `tests/data/models/nanochat-default/numerics_golden_10l.bin`, and its
+CPU leg runs the same target under `--config=sim`. The trace's device leg is retired: the pointwise
 floor of `include/nanochat/pointwise_class.h` ends a run whose narrowest
 pointwise pass moves less than one launch of traffic, and this trace is pinned
 to the shape of the fixture, so a device run would need a new golden.
@@ -175,7 +176,8 @@ draw from the xorshift64\* source tracked in D4 rather than from the PyTorch
 global RNG the reference uses.
 
 Greedy decoding is bit-identical: it is an argmax with no random
-draw, and the generation parity fixture (`tests/data/generate_parity.bin`,
+draw, and the generation parity fixture
+(`tests/data/models/nanochat-default/generate_parity.bin`,
 `//tests:generate_parity_test`) pins it on the CPU and CUDA backends. The
 sampled paths are:
 
@@ -195,11 +197,13 @@ of a batch draws the same quantile as row `r` of a one-row run at that seed
 and no two rows draw the same one. Every recorded sampled evaluation number
 therefore moved once, at that change.
 
-No fixture moved with it. `tests/data/generate_parity.bin` records greedy
-output at temperature 0, which draws no random value, and
-`tests/data/rl_parity.bin` replays recorded rows instead of generating them,
-so `//tests:generate_parity_test` and `//tests:rl_parity_test` hold the same
-bytes they held before the seed mix landed.
+No fixture moved with it.
+`tests/data/models/nanochat-default/generate_parity.bin` records greedy output
+at temperature 0, which draws no random value, and
+`tests/data/models/nanochat-default/rl_parity.bin` replays recorded rows instead
+of generating them, so `//tests:generate_parity_test` and
+`//tests:rl_parity_test` hold the same bytes they held before the seed mix
+landed.
 
 **Evidence:** the generation parity fixture covers greedy decoding only. The
 sampled outputs depend on the torch RNG state, so there is no committed

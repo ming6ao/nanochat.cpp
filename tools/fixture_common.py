@@ -90,10 +90,10 @@ DEFAULT_MODEL = "nanochat-default"
 
 #: The fixture files owned by a model package, by the generator kind that
 #: produces them. A kind in this mapping is *model-scoped*: its default output
-#: is ``models/<name>/fixtures/<file>`` and ``--check`` can compare its bytes
+#: is ``tests/data/models/<name>/<file>`` and ``--check`` can compare its bytes
 #: with the committed fixture. The tokenizer, loader, chat, plan, API, and
 #: checkpoint fixtures are harness data, not model definitions, so they stay
-#: in ``tests/data/`` (``models/nanochat-default/README.md``).
+#: directly in ``tests/data/`` (``models/nanochat-default/README.md``).
 MODEL_FIXTURES = {
     "oracle": ("debug_state.bin",),
     "train": ("train_parity.bin",),
@@ -182,9 +182,16 @@ def read_model_spec(name: str) -> dict:
 
 
 def model_fixtures_dir(name: str) -> Path:
-    """The committed fixture directory of ``name``, after validating its spec."""
+    """The committed fixture directory of ``name``, after validating its spec.
+
+    The bytes live under ``tests/data/models/<name>``, beside the harness data,
+    because the Oracle owns them and the fixture generator writes them. The
+    model directory keeps the definition, ``spec.json``, and the numeric
+    contract, ``tolerances.json``. The model name stays the directory name, so
+    ``(model, file, record)`` is still the fixture key.
+    """
     read_model_spec(name)
-    return REPO_ROOT / "models" / name / "fixtures"
+    return REPO_ROOT / "tests" / "data" / "models" / name
 
 
 def add_model_argument(parser) -> None:
@@ -230,7 +237,7 @@ def resolve_out(args, filename: str) -> Path:
     """The output path for a model-scoped kind.
 
     An explicit ``--out`` wins. Otherwise the output is
-    ``models/<args.model>/fixtures/<filename>``. Reading the spec here is the
+    ``tests/data/models/<args.model>/<filename>``. Reading the spec here is the
     validation: a model that does not exist fails before any generation runs.
     """
     explicit = getattr(args, "out", None)
@@ -279,7 +286,7 @@ def _manifest_entries(manifest: dict) -> dict[str, dict]:
 def check_committed_manifest(kind: str, model: str) -> int:
     """Verify a committed model fixture against its manifest, without torch.
 
-    ``models/<name>/fixtures/manifest.json`` records the size, SHA-256, and
+    ``tests/data/models/<name>/manifest.json`` records the size, SHA-256, and
     FNV-1a 64 of every committed fixture. This is the honest fallback for a
     tree with no torch: the generator cannot re-derive the bytes here, so the
     check proves the committed file still matches the manifest that pins it,

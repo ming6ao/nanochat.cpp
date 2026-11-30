@@ -1,13 +1,19 @@
 #!/usr/bin/env python3
 """The cross-package non-interference gate (bring-up section 10.4).
 
-For a diff that touches ``models/<name>/**`` the gate:
+For a diff that touches ``models/<name>/**`` or
+``tests/data/models/<name>/**`` the gate:
 
 1. regenerates that model's fixtures into a temporary directory;
-2. diffs them against the committed ``models/<name>/fixtures`` using the
+2. diffs them against the committed ``tests/data/models/<name>`` using the
    record-name selectors in ``models/<name>/tolerances.json``; and
 3. confirms every *other* model's committed fixtures still match their
    manifests.
+
+The bytes live in ``tests/data/models/<name>/`` and stay keyed by the model
+directory, so ``(model, file, record)`` is still the lookup key. The definition
+and the numeric contract, ``spec.json`` and ``tolerances.json``, stay in
+``models/<name>/``.
 
 Step 3 is the isolation proof (``docs/model-bringup.md`` section
 10.4), and it costs nothing: the fixture comparison runs on the CPU.  A failure
@@ -54,6 +60,12 @@ import fixture_common  # noqa: E402
 
 REPO_ROOT = fixture_common.REPO_ROOT
 DEFAULT_MODEL = fixture_common.DEFAULT_MODEL
+
+#: The committed fixture payloads, keyed by model directory. The bytes live
+#: beside the harness data because the Oracle owns them and the generator
+#: writes them; the model package keeps the definition and the tolerance
+#: contract.
+MODEL_FIXTURES_ROOT = REPO_ROOT / "tests" / "data" / "models"
 
 #: The generator kind (and, for numerics, the precision) that produces each
 #: model-scoped fixture file.
@@ -241,9 +253,14 @@ def _fnv1a64(data: bytes) -> str:
     return "0x%016x" % value
 
 
-def verify_manifest(model_dir: Path) -> list[str]:
-    """Check every committed fixture against the model's manifest."""
-    manifest_path = model_dir / "fixtures" / "manifest.json"
+def committed_fixtures_dir(model: str) -> Path:
+    """The committed fixtures of ``model``: ``tests/data/models/<model>``."""
+    return MODEL_FIXTURES_ROOT / model
+
+
+def verify_manifest(fixtures_dir: Path) -> list[str]:
+    """Check every committed fixture against its model's manifest."""
+    manifest_path = fixtures_dir / "manifest.json"
     print(f"read  {manifest_path}", file=sys.stderr)
     if not manifest_path.is_file():
         return [f"{manifest_path}: missing manifest"]
@@ -253,7 +270,7 @@ def verify_manifest(model_dir: Path) -> list[str]:
         return [f"{manifest_path}: cannot read manifest: {error}"]
     problems: list[str] = []
     for entry in manifest.get("fixtures", []):
-        path = model_dir / entry["file"]
+        path = fixtures_dir / entry["file"]
         print(f"read  {path}", file=sys.stderr)
         if not path.is_file():
             problems.append(f"{path}: missing committed fixture")
@@ -370,6 +387,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     model = args.model
     model_dir = REPO_ROOT / "models" / model
+    fixtures_dir = committed_fixtures_dir(model)
     tolerances_path = model_dir / "tolerances.json"
     print(f"read  {tolerances_path}", file=sys.stderr)
     if not tolerances_path.is_file():
@@ -409,7 +427,7 @@ def main(argv: list[str] | None = None) -> int:
     fallback_used = False
     for entry in tolerances.get("fixtures", []):
         name = Path(entry["file"]).name
-        committed = model_dir / entry["file"]
+        committed = fixtures_dir / entry["file"]
         if not committed.is_file():
             problems.append(f"{committed}: missing committed fixture")
             continue
@@ -419,8 +437,8 @@ def main(argv: list[str] | None = None) -> int:
                 f"{committed}: sha256 {digest} != tolerances.json "
                 f"{entry['sha256']}")
         if name in produced:
-            mismatches = compare_fixture(model_dir / entry["file"], committed,
-                                         produced[name], entry)
+            mismatches = compare_fixture(committed, committed, produced[name],
+                                         entry)
             problems.extend(mismatches)
         elif args.generated_dir:
             problems.append(
@@ -438,7 +456,7 @@ def main(argv: list[str] | None = None) -> int:
             fallback_used = True
 
     if fallback_used:
-        problems.extend(verify_manifest(model_dir))
+        problems.extend(verify_manifest(fixtures_dir))
 
     # Step 3: every other model's committed fixtures are unchanged.  The
     # manifest pins each file's size, checksum, record count, and record order,
@@ -449,8 +467,8 @@ def main(argv: list[str] | None = None) -> int:
         if other == model:
             continue
         other_models.append(other)
-        other_dir = REPO_ROOT / "models" / other
-        if not (other_dir / "fixtures").is_dir():
+        other_dir = committed_fixtures_dir(other)
+        if not other_dir.is_dir():
             print(f"check: model {other!r} has no fixtures directory; "
                   "nothing to compare", file=sys.stderr)
             continue

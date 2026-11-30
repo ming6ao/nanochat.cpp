@@ -16,10 +16,11 @@
 #include "absl/status/status.h"
 #include "src/record_file.h"
 
-// Reader for the CPU oracle fixture, `tests/data/debug_state.bin`, produced
-// offline by `tools/dump_fixtures.py oracle`. The fixture is data, so
-// this reader has no torch dependency and no dependency on the model: any test
-// (CPU, CUDA, or the model skeleton) can parse the same reference tensors.
+// Reader for the CPU oracle fixture,
+// `tests/data/models/nanochat-default/debug_state.bin`, produced offline by
+// `tools/dump_fixtures.py oracle`. The fixture is data, so this reader has no
+// torch dependency and no dependency on the model: any test (CPU, CUDA, or the
+// model skeleton) can parse the same reference tensors.
 //
 // The same little-endian record encoding backs the evaluation fixture
 // (`NANOEVL1`, written by `python/nanochat_cpp/eval_fixture.py` and
@@ -49,13 +50,16 @@
 //     previous number is the `0` sentinel ("no earlier number was ever
 //     written"). The first bump makes 1 the previous version and the set
 //     `{2, 1}` with no reader change.
-//   * the **origin** of a fixture: the model package that owns it and the file
-//     inside that package. A model's fixtures live in
-//     `models/<name>/fixtures/` and the harness data stays in `tests/data/`;
-//     the two coexist. `FixtureSet` below is the lookup that starts from the
-//     model package, so no caller can resolve a fixture from a shape, a
-//     record count, or a dtype: two models may share every shape and declare
-//     different arithmetic, so a shape is not an identity
+//   * the **origin** of a fixture: the model that owns it and the file inside
+//     that model's fixture directory. A model's fixture payload lives in
+//     `tests/data/models/<name>/`, beside the harness data, because the Oracle
+//     owns the generator and the bytes; the model directory keeps the
+//     definition (`spec.json`) and the numeric contract
+//     (`tolerances.json`). The model name is the directory name, so a fixture
+//     stays keyed by `(model, file, record)`. `FixtureSet` below is the lookup
+//     that starts from the model name, so no caller can resolve a fixture from
+//     a shape, a record count, or a dtype: two models may share every shape and
+//     declare different arithmetic, so a shape is not an identity
 //  (`docs/contract.md`, a meaning change needs a new name).
 
 namespace nanochat {
@@ -117,17 +121,17 @@ static_assert(kFixtureFormatVersion == nanochat::kRecordFileVersion,
       "(docs/contract.md, current versions)");
 }
 
-// Where a fixture came from: the model package that owns the bytes and the file
-// inside it.
+// Where a fixture came from: the model that owns the bytes and the file inside
+// its fixture directory.
 //
 // An empty `model` means "harness data": a file under `tests/data/` that no
-// model package owns (a tokenizer, a checkpoint, a plan fixture). The origin is
-// printed with every read error, so a failing comparison names the model and
-// the file instead of a bare path.
+// model owns (a tokenizer, a checkpoint, a plan fixture). The origin is printed
+// with every read error, so a failing comparison names the model and the file
+// instead of a bare path.
 struct FixtureOrigin {
   std::string
       model;         // "nanochat-default", or empty for tests/data harness data
-  std::string file;  // "fixtures/debug_state.bin", or the path as given
+  std::string file;  // "debug_state.bin", or the path as given
 
   std::string Describe() const {
     if (model.empty()) return file.empty() ? std::string("(unkeyed)") : file;
@@ -383,21 +387,24 @@ inline std::string FindModelPackageDirectory(const std::string& model) {
   return std::string();
 }
 
-// The directory `models/<model>/fixtures`, resolved the same way. The marker
+// The directory `tests/data/models/<model>`, resolved the same way. The marker
 // file is the manifest, because a fixture directory without one cannot prove
-// which bytes belong to the model.
+// which bytes belong to the model. The directory name is the model name, so the
+// `(model, file, record)` key survives the payload living beside the harness
+// data; `FindModelPackageDirectory` above still resolves the definition.
 inline std::string FindModelFixturesDirectory(const std::string& model) {
-  const std::string package = FindModelPackageDirectory(model);
-  if (package.empty()) return std::string();
-  const std::string fixtures = package + "/fixtures";
-  if (!FixtureFileExists(fixtures + "/manifest.json")) return std::string();
-  return fixtures;
+  if (model.empty()) return std::string();
+  const std::string relative = "tests/data/models/" + model;
+  for (const std::string& candidate : FixturePathCandidates(relative)) {
+    if (FixtureFileExists(candidate + "/manifest.json")) return candidate;
+  }
+  return std::string();
 }
 
-// One model package's fixture set, resolved from the model directory.
+// One model's fixture set, resolved from the model's name.
 //
 // The key of a lookup is `(model, file, record)`: the model that owns the
-// bytes, the file inside its `fixtures/` directory, and the record name inside
+// bytes, the file inside its fixture directory, and the record name inside
 // that file. There is deliberately no overload that takes a shape, a dtype, a
 // record count, or a lone record name: a fixture is never keyed by shape alone,
 // because two models can share every shape and mean different arithmetic
@@ -417,10 +424,10 @@ class FixtureSet {
     const std::string directory = FindModelFixturesDirectory(model);
     if (directory.empty()) {
       throw std::runtime_error(
-          "oracle: model package '" + model +
-          "' has no fixtures directory (models/" + model +
-          "/fixtures with a manifest.json); a fixture is resolved from its "
-          "model package, never from a shape");
+          "oracle: model '" + model +
+          "' has no fixtures directory (tests/data/models/" + model +
+          "/manifest.json); a fixture is resolved from its model, never from a "
+          "shape");
     }
     return FixtureSet(model, directory);
   }

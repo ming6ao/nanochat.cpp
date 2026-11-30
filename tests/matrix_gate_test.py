@@ -13,6 +13,10 @@ suite is the gate that keeps them generated:
   are verified against its manifest, and a mutated fixture fails with the
   offending record named, so a log is enough to diagnose the break.
 
+The fixture payload lives in ``tests/data/models/<name>/`` and the definition
+and tolerance contract live in ``models/<name>/``. The check therefore copies
+both directories into its scratch tree, so a failure names the real path.
+
 Both scripts run in *check* mode and neither writes into ``models/`` or
 ``tests/``: the matrix region is rendered into the test's temporary directory,
 and the mutated model package is a copy. The suite is hermetic and CPU-only -
@@ -63,6 +67,9 @@ GATE_SCRIPTS = (
 
 #: The one model package in this release.
 MODEL = "nanochat-default"
+
+#: Where the fixture payload of a model lives, relative to the repository root.
+FIXTURES = Path("tests") / "data" / "models"
 
 #: The fixture the mutation case edits, and a record near the end of it: the
 #: last record's payload byte is an fp32 exponent byte, so flipping it moves the
@@ -382,10 +389,12 @@ class IsolationCheckTest(ScriptTest):
                              root / "tools" / name)
             package = root / "models" / MODEL
             shutil.copytree(self.root / "models" / MODEL, package)
+            fixtures = root / FIXTURES / MODEL
+            shutil.copytree(self.root / FIXTURES / MODEL, fixtures)
             # The pristine bytes stand in for a regeneration, which is what the
             # gate diffs in its steps 1 and 2.
             regenerated = root / "regenerated"
-            shutil.copytree(package / "fixtures", regenerated)
+            shutil.copytree(fixtures, regenerated)
 
             script = root / ISOLATION_GATE
             clean = self.run_isolation_gate(
@@ -395,7 +404,7 @@ class IsolationCheckTest(ScriptTest):
                 clean.returncode, 0,
                 "the unmodified copy of the package must pass: " + clean.stderr)
 
-            target = package / "fixtures" / MUTATED_FIXTURE
+            target = fixtures / MUTATED_FIXTURE
             data = bytearray(target.read_bytes())
             # The last two payload bytes are the exponent byte of the final
             # float record, so this is a value change, not a framing change:
@@ -424,7 +433,7 @@ class IsolationCheckTest(ScriptTest):
         # The gate writes only into a temporary directory. Re-running it on the
         # real package leaves the committed bytes alone: the digests the model
         # package pins still hold afterwards.
-        fixture = self.root / "models" / MODEL / "fixtures" / MUTATED_FIXTURE
+        fixture = self.root / FIXTURES / MODEL / MUTATED_FIXTURE
         before = fixture.read_bytes()
         result = self.run_isolation_gate(
             self.root / ISOLATION_GATE, "--model", MODEL, "--manifest-only",

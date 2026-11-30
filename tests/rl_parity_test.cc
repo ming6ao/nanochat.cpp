@@ -212,18 +212,21 @@ std::string LocateFixture() {
   if (!src_dir.empty()) {
     if (!workspace.empty()) {
       candidates.push_back(src_dir + "/" + workspace +
-                           "/tests/data/rl_parity.bin");
+                           "/tests/data/models/nanochat-default/rl_parity.bin");
     }
-    candidates.push_back(src_dir + "/_main/tests/data/rl_parity.bin");
+    candidates.push_back(
+        src_dir + "/_main/tests/data/models/nanochat-default/rl_parity.bin");
   }
-  candidates.emplace_back("tests/data/rl_parity.bin");
-  candidates.emplace_back("../tests/data/rl_parity.bin");
+  candidates.emplace_back("tests/data/models/nanochat-default/rl_parity.bin");
+  candidates.emplace_back(
+      "../tests/data/models/nanochat-default/rl_parity.bin");
   for (const std::string& candidate : candidates) {
     std::ifstream in(candidate, std::ios::binary);
     if (in.good()) return candidate;
   }
   throw std::runtime_error(
-      "RL parity fixture not found; pass tests/data/rl_parity.bin as argv[1]");
+      "RL parity fixture not found; pass "
+      "tests/data/models/nanochat-default/rl_parity.bin as argv[1]");
 }
 
 // Locates the `rl_step` binary. The first choice is the path the build passes

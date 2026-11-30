@@ -1,7 +1,7 @@
 # models/nanochat-default — the flagship model package.
 #
-# This is a data package: the spec, its tolerance contract, and the committed
-# golden-trace fixtures. It builds no code. The common options are loaded from
+# This is a data package: the spec and its tolerance contract. It builds no code
+# and holds no fixture payload. The common options are loaded from
 # //:nanochat.bzl like the other packages so a future target in this package
 # picks up the same toolchain settings, and so the package follows one import
 # convention (docs/build.md).
@@ -9,17 +9,20 @@ load("//:nanochat.bzl", "nanochat_copts")
 
 package(default_visibility = ["//visibility:public"])
 
-# The package's data, in one label: spec.json is the model definition,
-# tolerances.json is its numeric contract, and fixtures/ carries the golden
-# trace bytes plus the manifest that proves they match tests/data byte for
-# byte. The matrix generator and the model/device plan read this label instead
-# of reaching into the directory.
+# The package's data, in one label: spec.json is the model definition and
+# tolerances.json is its numeric contract. The golden-trace bytes live under
+# `tests/data/models/nanochat-default/`, keyed by this model's name, and travel
+# as `//tests:model_fixtures`; the Oracle owns that directory and the generator
+# that writes it (docs/model-bringup.md). The model owner keeps the numeric
+# contract, because a loosened tolerance is a contract-owner review. The matrix
+# generator and the model/device plan read this label instead of reaching into
+# the directory.
 filegroup(
     name = "files",
     srcs = [
         "spec.json",
         "tolerances.json",
-    ] + glob(["fixtures/**"]),
+    ],
 )
 
 # The same data under the model-axis name, so a caller that asks for "the

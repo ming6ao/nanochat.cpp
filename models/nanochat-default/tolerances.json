@@ -4,12 +4,12 @@
   "review": "A tolerance change is a contract-owner review, not a model-owner decision. A loosened tolerance turns the isolation gate into self-certification (docs/model-bringup.md).",
   "fixtures": [
     {
-      "file": "fixtures/debug_state.bin",
-      "source": "tests/data/debug_state.bin",
+      "file": "debug_state.bin",
+      "source": "tests/data/models/nanochat-default/debug_state.bin",
       "sha256": "06a4959cd83b8b4efe89a170c641ee66754d3f840e1396a634e7ff38f25b5407",
       "precision": "fp32",
       "record_count": 156,
-      "coverage": "every record name in fixtures/manifest.json resolves to exactly one bound; the first matching entry wins",
+      "coverage": "every record name in manifest.json resolves to exactly one bound; the first matching entry wins",
       "records": [
         {
           "match": "config/*",
@@ -89,12 +89,12 @@
       ]
     },
     {
-      "file": "fixtures/core_eval.bin",
-      "source": "tests/data/core_eval.bin",
+      "file": "core_eval.bin",
+      "source": "tests/data/models/nanochat-default/core_eval.bin",
       "sha256": "28f6f8f174a471fd6772c0ab947bde02a282ce307acf7687d27a6f9bbf7d4e6e",
       "precision": "fp32",
       "record_count": 43,
-      "coverage": "every record name in fixtures/manifest.json resolves to exactly one bound; the first matching entry wins",
+      "coverage": "every record name in manifest.json resolves to exactly one bound; the first matching entry wins",
       "records": [
         {
           "match": "config/*",
@@ -152,12 +152,12 @@
       ]
     },
     {
-      "file": "fixtures/train_parity.bin",
-      "source": "tests/data/train_parity.bin",
+      "file": "train_parity.bin",
+      "source": "tests/data/models/nanochat-default/train_parity.bin",
       "sha256": "006d6aaa62393cb95e641765d954e45950653f45082a644a62c5b75cf8caca23",
       "precision": "fp32",
       "record_count": 993,
-      "coverage": "every record name in fixtures/manifest.json resolves to exactly one bound; the first matching entry wins",
+      "coverage": "every record name in manifest.json resolves to exactly one bound; the first matching entry wins",
       "records": [
         {
           "match": "config/*",
@@ -219,12 +219,12 @@
       ]
     },
     {
-      "file": "fixtures/generate_parity.bin",
-      "source": "tests/data/generate_parity.bin",
+      "file": "generate_parity.bin",
+      "source": "tests/data/models/nanochat-default/generate_parity.bin",
       "sha256": "65af290d95eeaeefcc60fbb7ec8c75b3fa274a22cd8808d1c5199354bf092db3",
       "precision": "fp32",
       "record_count": 39,
-      "coverage": "every record name in fixtures/manifest.json resolves to exactly one bound; the first matching entry wins",
+      "coverage": "every record name in manifest.json resolves to exactly one bound; the first matching entry wins",
       "records": [
         {
           "match": "*",
@@ -236,12 +236,12 @@
       ]
     },
     {
-      "file": "fixtures/rl_parity.bin",
-      "source": "tests/data/rl_parity.bin",
+      "file": "rl_parity.bin",
+      "source": "tests/data/models/nanochat-default/rl_parity.bin",
       "sha256": "42735fc17fcea63ac6335ef78b952ba8ed83ee30fabf59335f39406debed12f2",
       "precision": "fp32",
       "record_count": 69,
-      "coverage": "every record name in fixtures/manifest.json resolves to exactly one bound; the first matching entry wins",
+      "coverage": "every record name in manifest.json resolves to exactly one bound; the first matching entry wins",
       "records": [
         {
           "match": "*",
@@ -253,12 +253,12 @@
       ]
     },
     {
-      "file": "fixtures/numerics_golden_10l.bin",
-      "source": "tests/data/numerics_golden_10l.bin",
+      "file": "numerics_golden_10l.bin",
+      "source": "tests/data/models/nanochat-default/numerics_golden_10l.bin",
       "sha256": "e1b9fd957c81164af5382cf5bbddf5dca1d9d19fd5bf877d78e65081ce9e4498",
       "precision": "fp32, bf16, fp8 (one section each)",
       "record_count": 189,
-      "coverage": "every record name in fixtures/manifest.json resolves to exactly one bound; the first matching entry wins",
+      "coverage": "every record name in manifest.json resolves to exactly one bound; the first matching entry wins",
       "records": [
         {
           "match": "*",

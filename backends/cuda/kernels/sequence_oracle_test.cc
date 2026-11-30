@@ -1,5 +1,6 @@
 // Oracle fixture test for the sequence families. It reads the committed
-// `tests/data/debug_state.bin` (produced offline from nanochat's gpt.py) and:
+// `tests/data/models/nanochat-default/debug_state.bin` (produced offline from
+// nanochat's gpt.py) and:
 //
 //   1. runs ClassifierForward on the fixture's raw logits and compares the
 //      per-row losses to the fixture's post-softcap logits and the batch-mean
@@ -58,14 +59,17 @@ std::string LocateFixture(int argc, char** argv) {
   }
   if (const char* src_dir = std::getenv("TEST_SRCDIR")) {
     if (const char* workspace = std::getenv("TEST_WORKSPACE")) {
-      candidates.emplace_back(std::string(src_dir) + "/" + workspace +
-                              "/tests/data/debug_state.bin");
+      candidates.emplace_back(
+          std::string(src_dir) + "/" + workspace +
+          "/tests/data/models/nanochat-default/debug_state.bin");
     }
-    candidates.emplace_back(std::string(src_dir) +
-                            "/_main/tests/data/debug_state.bin");
+    candidates.emplace_back(
+        std::string(src_dir) +
+        "/_main/tests/data/models/nanochat-default/debug_state.bin");
   }
-  candidates.emplace_back("tests/data/debug_state.bin");
-  candidates.emplace_back("../tests/data/debug_state.bin");
+  candidates.emplace_back("tests/data/models/nanochat-default/debug_state.bin");
+  candidates.emplace_back(
+      "../tests/data/models/nanochat-default/debug_state.bin");
   for (const std::string& candidate : candidates) {
     std::ifstream in(candidate, std::ios::binary);
     if (in.good()) return candidate;
