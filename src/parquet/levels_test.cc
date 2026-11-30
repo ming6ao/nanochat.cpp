@@ -7,6 +7,7 @@
 
 #include "absl/status/status.h"
 #include "absl/status/status_matchers.h"
+#include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "src/parquet/levels.h"
 #include "tests/test_main.h"
@@ -14,6 +15,7 @@
 namespace {
 
 using ::absl_testing::IsOk;
+using ::testing::Not;
 
 bool Expect(const std::vector<std::uint32_t>& got,
             const std::vector<std::uint32_t>& want, const std::string& name) {
@@ -76,10 +78,9 @@ TEST(LevelsTest, Truncation) {
   std::vector<std::uint32_t> out;
   const absl::Status decoded6 =
       nanochat::parquet::DecodeRleBitPacked(bytes, sizeof(bytes), 1, 8, &out);
-  if (decoded6.ok()) {
-    ADD_FAILURE() << "truncation: decoder accepted a short buffer";
-  } else
-    EXPECT_FALSE(decoded6.message().empty()) << "truncation: no error message";
+  ASSERT_THAT(decoded6, Not(IsOk()))
+      << "truncation: decoder accepted a short buffer";
+  EXPECT_FALSE(decoded6.message().empty()) << "truncation: no error message";
 }
 
 }  // namespace

@@ -345,10 +345,8 @@ TEST(HarnessTest, TrainLoopMatchesHandRun) {
 
   // Checkpointer round-trip through the `Checkpoint` container.
   const std::string checkpoint = TempPath("harness.ckpt");
-  if (const absl::Status saved = Checkpointer::SaveModel(*hand, checkpoint);
-      !saved.ok()) {
-    FAIL() << "Checkpointer::SaveModel failed: " + std::string(saved.message());
-  }
+  ASSERT_THAT(Checkpointer::SaveModel(*hand, checkpoint), IsOk())
+      << "Checkpointer::SaveModel failed";
   absl::StatusOr<std::unique_ptr<Model>> reloaded_created =
       Model::Create(config);
   ASSERT_THAT(reloaded_created, IsOk());
@@ -359,9 +357,8 @@ TEST(HarnessTest, TrainLoopMatchesHandRun) {
       << "Checkpointer::LoadModel failed";
   const std::vector<nanochat::ParamView> a = hand->params();
   const std::vector<nanochat::ParamView> b = reloaded->params();
-  if (a.size() != b.size()) {
-    FAIL() << "Checkpointer parameter count mismatch";
-  } else {
+  ASSERT_EQ(a.size(), b.size()) << "Checkpointer parameter count mismatch";
+  {
     double worst = 0.0;
     for (std::size_t i = 0; i < a.size(); ++i) {
       for (std::int64_t j = 0; j < a[i].count; ++j) {
@@ -408,9 +405,8 @@ TEST(HarnessTest, TrainLoopMatchesHandRun) {
     EXPECT_TRUE(Checkpointer::LoadModel(narrow.get(), narrow_path))
         << "bf16 Checkpointer::LoadModel failed";
     const std::vector<nanochat::ParamView> c = narrow->params();
-    if (c.size() != a.size()) {
-      FAIL() << "bf16 load parameter count mismatch";
-    } else {
+    ASSERT_EQ(c.size(), a.size()) << "bf16 load parameter count mismatch";
+    {
       double worst_relative = 0.0;
       for (std::size_t i = 0; i < a.size(); ++i) {
         for (std::int64_t j = 0; j < a[i].count; ++j) {

@@ -152,21 +152,24 @@ constexpr double kPathRtol = nanochat::kComputeIsBf16 ? 5e-2 : 1e-4;
 
 // Compares every parameter gradient of two identically initialized models.
 // Returns true when all gradients agree within `atol + rtol * max(|a|, |b|)`.
-bool CompareGradients(Model* a, Model* b, double atol, double rtol,
-                      const std::string& what) {
+// Answers an `AssertionResult`, so a caller writes
+// `EXPECT_TRUE(CompareGradients(...))` and the mismatches print on the false
+// path. The first four mismatches reach the message, which is enough to name a
+// defect without printing a whole model.
+::testing::AssertionResult CompareGradients(Model* a, Model* b, double atol,
+                                            double rtol,
+                                            const std::string& what) {
   const std::vector<ParamView> pa = a->params();
   const std::vector<ParamView> pb = b->params();
   if (pa.size() != pb.size()) {
-    ADD_FAILURE() << what + ": parameter count differs";
-    return false;
+    return ::testing::AssertionFailure() << what << ": parameter count differs";
   }
-  bool ok = true;
+  std::vector<std::string> issues;
   double max_relative = 0.0;
   for (std::size_t i = 0; i < pa.size(); ++i) {
     if (std::string(pa[i].name) != pb[i].name) {
-      ADD_FAILURE() << what + ": parameter order differs at index " +
-                           std::to_string(i);
-      ok = false;
+      issues.push_back(what + ": parameter order differs at index " +
+                       std::to_string(i));
       continue;
     }
     const std::vector<float> ga = ReadCompute(pa[i].grad, pa[i].count);
@@ -183,16 +186,21 @@ bool CompareGradients(Model* a, Model* b, double atol, double rtol,
                      diff / std::max({std::fabs(da), std::fabs(db), 1e-12}));
       }
       if (diff > limit) {
-        ADD_FAILURE() << Format("%s: grad/%s[%zu] %.9g vs %.9g (|diff|=%.3g)",
-                                what.c_str(), pa[i].name, j, da, db, diff);
-        ok = false;
+        issues.push_back(Format("%s: grad/%s[%zu] %.9g vs %.9g (|diff|=%.3g)",
+                                what.c_str(), pa[i].name, j, da, db, diff));
         break;
       }
     }
   }
   std::printf("  %-42s max relative grad diff %.3g\n", what.c_str(),
               max_relative);
-  return ok;
+  if (issues.empty()) return ::testing::AssertionSuccess();
+  ::testing::AssertionResult failure = ::testing::AssertionFailure();
+  for (std::size_t i = 0; i < issues.size() && i < 4; ++i) {
+    failure << (i == 0 ? "" : "; ") << issues[i];
+  }
+  if (issues.size() > 4) failure << "; and " << issues.size() - 4 << " more";
+  return failure;
 }
 
 // Property 1: the valid-token normalization. The divisor is the number of
@@ -298,8 +306,8 @@ TEST(PostTrainingCoreTest, WeightedMatchesBackward) {
   weighted->ZeroGrad();
   weighted->BackwardWeighted(ones.data(), 1.0f);
 
-  CompareGradients(uniform.get(), weighted.get(), kPathAtol, kPathRtol,
-                   "ones-weighted == Backward");
+  EXPECT_TRUE(CompareGradients(uniform.get(), weighted.get(), kPathAtol,
+                               kPathRtol, "ones-weighted == Backward"));
 }
 
 // Property 3: gradient accumulation over micro-batches. Two micro-batches that
@@ -355,8 +363,8 @@ TEST(PostTrainingCoreTest, AccumulateMatchesConcatenated) {
   accum->ForwardLoss(tokens1.data(), targets1.data(), micro, seq);
   accum->BackwardAccumulate(0.5f);
 
-  CompareGradients(single.get(), accum.get(), kPathAtol, kPathRtol,
-                   "micro-batch accumulation == concatenated");
+  EXPECT_TRUE(CompareGradients(single.get(), accum.get(), kPathAtol, kPathRtol,
+                               "micro-batch accumulation == concatenated"));
 
   // The shared embedding row must be nonzero in the accumulated model. This is
   // the embedding accumulation the micro-batch path exists for.

@@ -313,21 +313,19 @@ TEST(GemmGpuTest, Harness) {
     refused.batch_count = 2;
     refused.transpose_b = true;
     const ResolvedGemm batched = ResolveGemm(refused, false);
-    if (JudgeWgmma(batched, reinterpret_cast<const void*>(1),
-                   reinterpret_cast<const void*>(1),
-                   reinterpret_cast<const void*>(1),
-                   true) != WgmmaRefusal::kBatch) {
-      FAIL() << "the judge accepted a batch of two";
-    }
+    ASSERT_EQ(JudgeWgmma(batched, reinterpret_cast<const void*>(1),
+                         reinterpret_cast<const void*>(1),
+                         reinterpret_cast<const void*>(1), true),
+              WgmmaRefusal::kBatch)
+        << "the judge accepted a batch of two";
     refused.batch_count = 1;
     refused.k = 40;
     const ResolvedGemm ragged = ResolveGemm(refused, false);
-    if (JudgeWgmma(ragged, reinterpret_cast<const void*>(1),
-                   reinterpret_cast<const void*>(1),
-                   reinterpret_cast<const void*>(1),
-                   true) != WgmmaRefusal::kTile) {
-      FAIL() << "the judge accepted a k of forty";
-    }
+    ASSERT_EQ(JudgeWgmma(ragged, reinterpret_cast<const void*>(1),
+                         reinterpret_cast<const void*>(1),
+                         reinterpret_cast<const void*>(1), true),
+              WgmmaRefusal::kTile)
+        << "the judge accepted a k of forty";
     std::printf("gemm gpu test: wgmma arm ran (%s)\n",
                 WgmmaRefusalName(WgmmaRefusal::kNone));
   } else {

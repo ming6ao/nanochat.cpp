@@ -355,77 +355,85 @@ struct DeclaredEntry {
   double launch_us = 0.0;
 };
 
-bool NeedNumber(const nanochat::json::Value& entry, const char* key,
-                const std::string& where, double* out) {
+// The `Need` readers answer an `AssertionResult`, so a caller writes
+// `if (!NeedX(...)) continue;`, gets the failure reported on the false path,
+// and reads the value on the true path.
+::testing::AssertionResult NeedNumber(const nanochat::json::Value& entry,
+                                      const char* key, const std::string& where,
+                                      double* out) {
   const nanochat::json::Value* value = entry.Find(key);
   if (value == nullptr || !value->is_number()) {
-    ADD_FAILURE() << where + " declares no numeric \"" + key + "\"";
-    return false;
+    return ::testing::AssertionFailure()
+           << where << " declares no numeric \"" << key << "\"";
   }
   *out = value->number();
-  return true;
+  return ::testing::AssertionSuccess();
 }
 
-bool NeedInt(const nanochat::json::Value& entry, const char* key,
-             const std::string& where, int* out) {
+::testing::AssertionResult NeedInt(const nanochat::json::Value& entry,
+                                   const char* key, const std::string& where,
+                                   int* out) {
   const nanochat::json::Value* value = entry.Find(key);
   if (value == nullptr || !value->Integer(out)) {
-    ADD_FAILURE() << where + " declares no integral \"" + key + "\"";
-    return false;
+    return ::testing::AssertionFailure()
+           << where << " declares no integral \"" << key << "\"";
   }
-  return true;
+  return ::testing::AssertionSuccess();
 }
 
-bool NeedBool(const nanochat::json::Value& entry, const char* key,
-              const std::string& where, bool* out) {
+::testing::AssertionResult NeedBool(const nanochat::json::Value& entry,
+                                    const char* key, const std::string& where,
+                                    bool* out) {
   const nanochat::json::Value* value = entry.Find(key);
   if (value == nullptr || !value->is_bool()) {
-    ADD_FAILURE() << where + " declares no boolean \"" + key + "\"";
-    return false;
+    return ::testing::AssertionFailure()
+           << where << " declares no boolean \"" << key << "\"";
   }
   *out = value->boolean();
-  return true;
+  return ::testing::AssertionSuccess();
 }
 
-bool NeedFeature(const nanochat::json::Value& entry, const char* name,
-                 const std::string& where, bool* out) {
+::testing::AssertionResult NeedFeature(const nanochat::json::Value& entry,
+                                       const char* name,
+                                       const std::string& where, bool* out) {
   const nanochat::json::Value* features = entry.Find("features");
   if (features == nullptr || !features->is_array()) {
-    ADD_FAILURE() << where + " declares no features array";
-    return false;
+    return ::testing::AssertionFailure()
+           << where << " declares no features array";
   }
   *out = false;
   for (const nanochat::json::Value& feature : features->array()) {
     if (feature.is_string() && feature.string() == name) *out = true;
   }
-  return true;
+  return ::testing::AssertionSuccess();
 }
 
-// Reads one declaration into `out`. Returns false when the file is absent or
-// unparsable; the caller reports that by name.
-bool ReadDeclaredEntries(const char* backend, std::vector<DeclaredEntry>* out) {
+// Reads one declaration into `out`. Answers an `AssertionResult`, so the caller
+// writes `EXPECT_TRUE(...)` and every rejection prints on the false path.
+::testing::AssertionResult ReadDeclaredEntries(
+    const char* backend, std::vector<DeclaredEntry>* out) {
   const std::string path = LocateCaps(backend);
   if (path.empty()) {
-    ADD_FAILURE() << Format(
-        "backends/%s/caps.json is not in the runfiles: the derivation "
-        "has no declaration to read",
-        backend);
-    return false;
+    return ::testing::AssertionFailure() << Format(
+               "backends/%s/caps.json is not in the runfiles: the derivation "
+               "has no declaration to read",
+               backend);
   }
   nanochat::json::Value root;
   const absl::Status status = nanochat::json::ParseFile(path, &root);
-  EXPECT_THAT(status, IsOk());
-  if (!status.ok()) return false;
+  if (!status.ok()) {
+    return ::testing::AssertionFailure() << status;
+  }
   const nanochat::json::Value* devices = root.Find("devices");
   if (devices == nullptr || !devices->is_array()) {
-    ADD_FAILURE() << path + " declares no devices array";
-    return false;
+    return ::testing::AssertionFailure()
+           << path << " declares no devices array";
   }
   for (const nanochat::json::Value& entry : devices->array()) {
     const nanochat::json::Value* name = entry.Find("name");
     if (name == nullptr || !name->is_string() || name->string().empty()) {
-      ADD_FAILURE() << path + " has a devices[] entry with no name";
-      continue;
+      return ::testing::AssertionFailure()
+             << path << " has a devices[] entry with no name";
     }
     DeclaredEntry declared;
     declared.name = name->string();
@@ -492,7 +500,7 @@ bool ReadDeclaredEntries(const char* backend, std::vector<DeclaredEntry>* out) {
     if (!NeedNumber(entry, "launch_us", where, &declared.launch_us)) continue;
     out->push_back(declared);
   }
-  return true;
+  return ::testing::AssertionSuccess();
 }
 
 // The join key the derivation uses: lowercased, whitespace removed.
@@ -509,8 +517,10 @@ std::string NormalizeName(const std::string& value) {
 
 TEST(DeviceProfileTest, DeclarationsDeriveTheTable) {
   std::vector<DeclaredEntry> declared;
-  const bool read_cpu = ReadDeclaredEntries("cpu", &declared);
-  const bool read_cuda = ReadDeclaredEntries("cuda", &declared);
+  const ::testing::AssertionResult read_cpu =
+      ReadDeclaredEntries("cpu", &declared);
+  const ::testing::AssertionResult read_cuda =
+      ReadDeclaredEntries("cuda", &declared);
   EXPECT_TRUE(read_cpu) << "the reference backend declares its devices";
   EXPECT_TRUE(read_cuda) << "the CUDA backend declares its devices";
   if (!read_cpu || !read_cuda) return;

@@ -1,4 +1,5 @@
-// tests/test_main.cc -- the shared GoogleTest entry point (`tests/test_main.h`).
+// tests/test_main.cc -- the shared GoogleTest entry point
+// (`tests/test_main.h`).
 
 #include "tests/test_main.h"
 

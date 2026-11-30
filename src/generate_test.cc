@@ -699,14 +699,12 @@ TEST(GenerateTest, MatchesNaive) {
                           batched_prompt_len, sampled_batch, &sampled_a);
   nanochat::GenerateBatch(model.get(), batched_prompt.data(),
                           batched_prompt_len, sampled_batch, &sampled_b);
-  if (sampled_a.size() != sampled_b.size()) {
-    FAIL() << "sampled batch is not reproducible: row count changed";
-  } else {
-    for (std::size_t r = 0; r < sampled_a.size(); ++r) {
-      EXPECT_FALSE(sampled_a[r].tokens != sampled_b[r].tokens ||
-                   sampled_a[r].mask != sampled_b[r].mask)
-          << "sampled batch is not reproducible at row " + std::to_string(r);
-    }
+  ASSERT_EQ(sampled_a.size(), sampled_b.size())
+      << "sampled batch is not reproducible: row count changed";
+  for (std::size_t r = 0; r < sampled_a.size(); ++r) {
+    EXPECT_FALSE(sampled_a[r].tokens != sampled_b[r].tokens ||
+                 sampled_a[r].mask != sampled_b[r].mask)
+        << "sampled batch is not reproducible at row " + std::to_string(r);
   }
 
   // --- The seed mix. ---

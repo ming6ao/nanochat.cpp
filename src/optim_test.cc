@@ -228,10 +228,10 @@ TEST(OptimTest, LrMultiplierForProgress) {
   };
   for (const auto& tc : kPinned) {
     const float got = sft.LrMultiplierForProgress(tc.progress);
-    if (!std::isfinite(got)) {
-      FAIL() << Format("pinned warmup_ratio 0: progress %.3f is not finite",
-                       static_cast<double>(tc.progress));
-      continue;
+    ASSERT_TRUE(std::isfinite(got))
+        << Format("pinned warmup_ratio 0: progress %.3f is not finite",
+                  static_cast<double>(tc.progress));
+    {
     }
     ExpectNear(got, tc.lr, 1e-6f,
                Format("pinned LrMultiplierForProgress(%.3f)",
@@ -872,11 +872,7 @@ TEST(OptimTest, AdamWiring) {
     const float got = AsF32(target->value[i]);
     const float expected =
         nanochat::ComputeToFloat(nanochat::ComputeFromFloat(want[i]));
-    if (std::fabs(got - expected) > 2e-5f) {
-      ADD_FAILURE() << Format("AdamW wiring[%zu]: got %.8g want %.8g", i, got,
-                              expected);
-      break;
-    }
+    ASSERT_NEAR(got, expected, 2e-5f) << Format("AdamW wiring[%zu]", i);
   }
   std::printf("optim_test: AdamW wiring ok\n");
 }

@@ -322,10 +322,8 @@ TEST(OptimizerStateTest, ParameterOnlyReadSkipsOptimizerState) {
       << "parameter-only read: parameter count mismatch";
   for (const TensorRecord& record : full.tensors()) {
     const TensorRecord* other = params_only.Find(record.name);
-    if (other == nullptr) {
-      ADD_FAILURE() << "parameter-only read: missing parameter " + record.name;
-      continue;
-    }
+    ASSERT_NE(other, nullptr)
+        << "parameter-only read: missing parameter " + record.name;
     EXPECT_FALSE(record.dtype != other->dtype || record.shape != other->shape ||
                  record.data != other->data)
         << "parameter-only read: parameter mismatch " + record.name;

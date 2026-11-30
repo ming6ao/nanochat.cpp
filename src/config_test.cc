@@ -8,6 +8,7 @@
 #include "absl/status/status.h"
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
+#include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "nanochat/config.h"
 #include "nanochat/config_validate.h"
@@ -19,6 +20,7 @@
 namespace {
 
 using ::absl_testing::IsOk;
+using ::testing::Not;
 
 nanochat::Config TinyConfig() {
   nanochat::Config config;
@@ -43,17 +45,12 @@ void ExpectInvalid(const nanochat::Config& config, const char* expected) {
 
 TEST(ConfigTest, ValidConfig) {
   nanochat::Config config = TinyConfig();
-  if (const absl::Status valid = nanochat::ValidateConfig(config);
-      !valid.ok()) {
-    ADD_FAILURE() << "valid config failed: " + std::string(valid.message());
-  }
+  EXPECT_THAT(nanochat::ValidateConfig(config), IsOk())
+      << "valid config failed";
 
   config.window_pattern.clear();
-  if (const absl::Status valid = nanochat::ValidateConfig(config);
-      !valid.ok()) {
-    ADD_FAILURE() << "empty window pattern failed: " +
-                         std::string(valid.message());
-  }
+  EXPECT_THAT(nanochat::ValidateConfig(config), IsOk())
+      << "empty window pattern failed";
 }
 
 TEST(ConfigTest, InvalidDimensions) {
@@ -213,11 +210,11 @@ TEST(ConfigTest, ReaderRefusesWhatItDoesNotImplement) {
   WriteTemp("/tmp/nanochat_spec_version.json", versioned);
   const absl::StatusOr<nanochat::ModelSpec> version_rejected =
       nanochat::ParseModelSpec("/tmp/nanochat_spec_version.json");
-  if (version_rejected.ok()) {
-    ADD_FAILURE() << "the reader accepted an unknown spec_version";
-  } else if (const std::string error(version_rejected.status().message());
-             error.find("spec_version") == std::string::npos ||
-             error.find("2") == std::string::npos) {
+  ASSERT_THAT(version_rejected, Not(IsOk()))
+      << "the reader accepted an unknown spec_version";
+  if (const std::string error(version_rejected.status().message());
+      error.find("spec_version") == std::string::npos ||
+      error.find("2") == std::string::npos) {
     ADD_FAILURE() << "the spec_version rejection does not name the version: " +
                          error;
   }
@@ -228,10 +225,10 @@ TEST(ConfigTest, ReaderRefusesWhatItDoesNotImplement) {
   WriteTemp("/tmp/nanochat_spec_kind.json", kinded);
   const absl::StatusOr<nanochat::ModelSpec> kind_rejected =
       nanochat::ParseModelSpec("/tmp/nanochat_spec_kind.json");
-  if (kind_rejected.ok()) {
-    ADD_FAILURE() << "the reader accepted an unknown block kind";
-  } else if (const std::string error(kind_rejected.status().message());
-             error.find("geglu") == std::string::npos) {
+  ASSERT_THAT(kind_rejected, Not(IsOk()))
+      << "the reader accepted an unknown block kind";
+  if (const std::string error(kind_rejected.status().message());
+      error.find("geglu") == std::string::npos) {
     ADD_FAILURE() << "the block-kind rejection does not name the kind: " +
                          error;
   }
@@ -243,10 +240,10 @@ TEST(ConfigTest, ReaderRefusesWhatItDoesNotImplement) {
   WriteTemp("/tmp/nanochat_spec_key.json", keyed);
   const absl::StatusOr<nanochat::ModelSpec> key_rejected =
       nanochat::ParseModelSpec("/tmp/nanochat_spec_key.json");
-  if (key_rejected.ok()) {
-    ADD_FAILURE() << "the reader accepted an unknown field";
-  } else if (const std::string error(key_rejected.status().message());
-             error.find("hidden_states") == std::string::npos) {
+  ASSERT_THAT(key_rejected, Not(IsOk()))
+      << "the reader accepted an unknown field";
+  if (const std::string error(key_rejected.status().message());
+      error.find("hidden_states") == std::string::npos) {
     ADD_FAILURE() << "the unknown-field rejection does not name the field: " +
                          error;
   }

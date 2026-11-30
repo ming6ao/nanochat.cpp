@@ -458,9 +458,9 @@ TEST(CudaSimPreloadTest, Harness) {
   DriveTheFusedLaunchSurface();
 
   const std::string log = ReadFile(log_path);
-  if (log.empty()) {
-    FAIL() << "the mock wrote no log; is LD_PRELOAD set to the interposer?";
-  } else {
+  ASSERT_FALSE(log.empty())
+      << "the mock wrote no log; is LD_PRELOAD set to the interposer?";
+  {
     const nanochat::DeviceProfile* expected =
         nanochat::FindDeviceProfile(wanted);
     CheckLog(log, wanted, expected != nullptr && expected->has_tensor_cores);

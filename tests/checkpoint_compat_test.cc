@@ -647,12 +647,10 @@ TEST(CheckpointCompatTest, HardErrors) {
   // A version 1 header that ends before the metadata word count.
   {
     const std::string path = TempPath("compat_no_metadata_count.ckpt");
-    if (!WriteFileBytes(path, HeaderBytes(kContainerVersion1))) {
-      FAIL() << "hard error: cannot write the header-only fixture";
-    } else {
-      ExpectLoadFails(path, "a version 1 header with no metadata section",
-                      "metadata");
-    }
+    ASSERT_TRUE(WriteFileBytes(path, HeaderBytes(kContainerVersion1)))
+        << "hard error: cannot write the header-only fixture";
+    ExpectLoadFails(path, "a version 1 header with no metadata section",
+                    "metadata");
   }
 
   // A version 1 header whose metadata section is empty. A version 1 writer
@@ -662,11 +660,9 @@ TEST(CheckpointCompatTest, HardErrors) {
     std::vector<char> bytes = HeaderBytes(kContainerVersion1);
     AppendU32(&bytes, 0);
     const std::string path = TempPath("compat_empty_metadata.ckpt");
-    if (!WriteFileBytes(path, bytes)) {
-      FAIL() << "hard error: cannot write the empty-metadata fixture";
-    } else {
-      ExpectLoadFails(path, "an empty metadata section", "metadata");
-    }
+    ASSERT_TRUE(WriteFileBytes(path, bytes))
+        << "hard error: cannot write the empty-metadata fixture";
+    ExpectLoadFails(path, "an empty metadata section", "metadata");
   }
 
   // A metadata word count above the 64 KiB cap. The cap is checked before any
@@ -675,11 +671,9 @@ TEST(CheckpointCompatTest, HardErrors) {
     std::vector<char> bytes = HeaderBytes(kContainerVersion1);
     AppendU32(&bytes, static_cast<std::uint32_t>(nanochat::kMaxBlockWords) + 1);
     const std::string path = TempPath("compat_huge_metadata.ckpt");
-    if (!WriteFileBytes(path, bytes)) {
-      FAIL() << "hard error: cannot write the huge-metadata fixture";
-    } else {
-      ExpectLoadFails(path, "a metadata word count above the cap", "too large");
-    }
+    ASSERT_TRUE(WriteFileBytes(path, bytes))
+        << "hard error: cannot write the huge-metadata fixture";
+    ExpectLoadFails(path, "a metadata word count above the cap", "too large");
   }
 
   // A metadata word count that promises more words than the file holds.
@@ -689,12 +683,9 @@ TEST(CheckpointCompatTest, HardErrors) {
     AppendU32(&bytes, 1);
     AppendU32(&bytes, 2);
     const std::string path = TempPath("compat_truncated_metadata.ckpt");
-    if (!WriteFileBytes(path, bytes)) {
-      ADD_FAILURE()
-          << "hard error: cannot write the truncated-metadata fixture";
-    } else {
-      ExpectLoadFails(path, "a truncated metadata section", "truncated");
-    }
+    ASSERT_TRUE(WriteFileBytes(path, bytes))
+        << "hard error: cannot write the truncated-metadata fixture";
+    ExpectLoadFails(path, "a truncated metadata section", "truncated");
   }
 
   // A version 0 header followed by metadata words. A version 0 file has no
@@ -709,11 +700,9 @@ TEST(CheckpointCompatTest, HardErrors) {
     AppendU32(&bytes, static_cast<std::uint32_t>(words.size()));
     for (std::uint32_t word : words) AppendU32(&bytes, word);
     const std::string path = TempPath("compat_v0_with_metadata.ckpt");
-    if (!WriteFileBytes(path, bytes)) {
-      FAIL() << "hard error: cannot write the version 0 fixture";
-    } else {
-      ExpectLoadFails(path, "a version 0 header followed by metadata words");
-    }
+    ASSERT_TRUE(WriteFileBytes(path, bytes))
+        << "hard error: cannot write the version 0 fixture";
+    ExpectLoadFails(path, "a version 0 header followed by metadata words");
   }
 
   // The release gate open decision O5 leaves: the container magic beside a
@@ -725,13 +714,10 @@ TEST(CheckpointCompatTest, HardErrors) {
     std::vector<char> bytes = HeaderBytes(kContainerVersion1 + 1);
     AppendU32(&bytes, 0);
     const std::string path = TempPath("compat_unsupported_version.ckpt");
-    if (!WriteFileBytes(path, bytes)) {
-      ADD_FAILURE()
-          << "hard error: cannot write the unsupported-version fixture";
-    } else {
-      ExpectLoadFails(path, "an unsupported container version",
-                      "unsupported checkpoint version");
-    }
+    ASSERT_TRUE(WriteFileBytes(path, bytes))
+        << "hard error: cannot write the unsupported-version fixture";
+    ExpectLoadFails(path, "an unsupported container version",
+                    "unsupported checkpoint version");
   }
 }
 

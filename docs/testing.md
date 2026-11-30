@@ -1169,3 +1169,140 @@ per-merge GPU budget in the merge-gate section of [AGENTS.md](../AGENTS.md).
   flips no identifier is caught by the parity tests, not here.
 - The GPU's memory and the 5 GiB sandbox cap bound the sequence length and the
   vocabulary. Keep `seq_len` at or below 256.
+
+## Proposed: per-composition replay
+
+**Status: proposed. Awaiting a decision.** No file named in this section exists
+yet. Implement nothing here before the decision.
+
+### The gap
+
+Three gates can fail on the emulation tier, and each one names a different
+unit.
+
+| Gate | Names on failure |
+|---|---|
+| `//tests:kernel_emu_test`, `//tests:family_emu_test` | The family and the first offending element of one argument |
+| The parity gates | The stage: a loss, a gradient norm, a count of bits per byte |
+| The numeric trace | The record: `fp32/gen/ids`, `eval/argmax/<b>` |
+
+A stage is wider than one seam entry. `QkPrepForward` of `src/ops.cc` composes
+a rotation, a row reduction, and a pointwise pass, so it reaches the seam three
+or more times. A wrong span reduction and a wrong rotation order therefore
+report as one stage. The risk list above states the same limit from the other
+side. A floating-point drift can flip no identifier, and only a parity gate sees
+it, and that gate names a stage.
+
+The family tests do name one seam entry, but the test file picks the shape and
+the parameters. They do not show what a real step calls, in what order, or with
+which parameter values. A divergence that needs a shape the test does not build
+stays invisible.
+
+One seam entry can also carry two arithmetic paths. `QkPrepForward` has a fused
+override and a primitive composition, selected by `kFeatureOverrideQkPrep`. No
+gate compares the two paths against each other on the same input. A replay
+compares them, because both paths are seam calls.
+
+This host pays for the ambiguity. The local device is below the compute
+capability the tree supports ([hosts.md](hosts.md)), so the emulated kernels are
+the device instrument, and their verdict is the one an operator reads.
+
+### What llama.cpp proves
+
+llama.cpp compares a graph between two backends by running it **one node at a
+time**. `ggml_backend_compare_graph_backend` copies the graph into the second
+backend, then walks the node list. `ggml_graph_view(graph, i, i + 1)` builds a
+one-node subgraph, both backends compute it, and a callback compares the two
+results. The walk is the ordinary forward pass cut into steps, so each comparison
+reads correct inputs. The first mismatch names a node index and an operation.
+
+The reference costs no fixture, because both backends compute one description.
+Two properties transfer. A verdict per node keeps attribution inside the gate.
+A verdict per node keeps the bound tight, because a node does not absorb the
+arithmetic of every node above it.
+
+### What does not transfer
+
+This tree has no node list. [architecture.md](architecture.md) states the rule:
+the five graphs are code, so a backward pass is a written program. The replay
+therefore needs a list of **calls** instead of a list of nodes. The seam supplies
+it. `include/nanochat/kernels.h` is closed and versioned, and every device
+kernel reaches the model through it.
+
+### The design
+
+Three parts, all under `tests/`. No part changes `src/`, an interface, or a
+build configuration.
+
+**The recording interposer.** One translation unit defines every entry of
+`kernels.h`. It forwards each call to a wrapped backend, then appends one
+record: the entry name, the parameter bytes, every pointer argument with its
+byte count, and the destination. The tree already uses this shape.
+`tools/cuda_sim/interposer.cc` is a seam implementation that a link selects, so
+a test can link a recording implementation instead of a backend.
+
+**The replay driver.** It replays the records in order on both implementations,
+the CPU reference and the emulated device kernels. It gives two verdicts per
+record. The **propagated** verdict compares after each call, so the result of
+call *n* feeds call *n+1*, and the first divergence names the call that started
+the drift. The **isolated** verdict restores the recorded inputs and judges the
+call alone, so one run names every wrong call. The first verdict answers
+"where did this start". The second answers "what is broken".
+
+**The bounds table.** One row per family and precision tier, in the place
+`tests/emu_compare.h` already holds the two-value pair: `1e-5` and `1e-4` for
+fp32, `0.02` and `0.03` for bf16. The default row keeps that pair unchanged, so
+the replay agrees with the existing kit on day one.
+
+### The report
+
+One line per divergence, with the step, the ordinal, the entry, the shape, the
+fields that select the code path, the worst relative error, and the bound. A
+summary follows: the first divergent call, the count of divergent calls, and
+the total. A line reads as
+`step 1, call 7 of 41, PointwiseForward(kRsqrt), 4096x64, rel 3.1e-2 > 1e-4`.
+
+### What it is not
+
+- It does not replace a committed fixture. A fixture finds a wrong **reference**.
+  The replay finds a wrong **device kernel**.
+- It does not cover a whole model. It runs one step at the smallest shape that
+  reaches every family.
+- It is not a seam change, a backends change, or a runtime facility in `src/`.
+
+### The gate
+
+One CPU-only target, `//tests:replay_test`, in the `sim` tag set and under
+`t0-cpu` beside `//tests:kernel_emu_test`. Acceptance has four clauses.
+
+1. Both schedule orders of `RunBothOrders` run, so a missing barrier still
+   fails.
+2. On the reference shape and the fp32 tier, the replay reports no divergence.
+3. A test-only shim with one wrong constant in one emulated kernel names its
+   entry and its ordinal on one line, and the run exits non-zero.
+4. The wall clock stays under 5 seconds, which the replay of one step at a tiny
+   shape meets.
+
+### Risks
+
+- The recorder is test code with its own bug surface. A wrong record makes a
+  false failure or a false pass. Clause 3 is the check on that.
+- A recorded pointer may address device memory. The recorder must read it
+  through `kernels::Memcpy`, so one recorder serves both backends.
+- The replay judges the seam, not the graphs. A wrong composition order is
+  caught by the parity gates, not here.
+- One step of records is host memory. Keep the shape at the tiny tier.
+
+### The decision
+
+The decision asked for is one of three.
+
+1. Approve all three parts.
+2. Approve the recording interposer and the driver only, and fold the bounds
+   table into a later change.
+3. Reject, and record the reason here.
+
+On approval, the durable sections of this proposal move into
+[the emulation tier](#emulation-the-cpu-only-tier) and
+[the numerics integration test](#the-numerics-integration-test), and this
+heading is removed.

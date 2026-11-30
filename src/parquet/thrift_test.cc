@@ -22,10 +22,10 @@ TEST(ThriftTest, ScalarFields) {
   CompactReader reader(bytes, sizeof(bytes));
   int id = 0;
   CompactType type = CompactType::kStop;
-  if (!reader.NextField(&id, &type) || id != 1 || type != CompactType::kI32) {
-    ADD_FAILURE() << "scalar: bad field 1 header";
-  } else
-    EXPECT_EQ(reader.ReadInt(), 7) << "scalar: field 1 value";
+  ASSERT_TRUE(reader.NextField(&id, &type) && id == 1 &&
+              type == CompactType::kI32)
+      << "scalar: bad field 1 header";
+  EXPECT_EQ(reader.ReadInt(), 7) << "scalar: field 1 value";
   if (!reader.NextField(&id, &type) || id != 2 ||
       type != CompactType::kBinary) {
     ADD_FAILURE() << "scalar: bad field 2 header";
@@ -42,10 +42,10 @@ TEST(ThriftTest, ExplicitFieldId) {
   CompactReader reader(bytes, sizeof(bytes));
   int id = 0;
   CompactType type = CompactType::kStop;
-  if (!reader.NextField(&id, &type) || id != 20 || type != CompactType::kI32) {
-    ADD_FAILURE() << "explicit id: bad header";
-  } else
-    EXPECT_EQ(reader.ReadInt(), -3) << "explicit id: value";
+  ASSERT_TRUE(reader.NextField(&id, &type) && id == 20 &&
+              type == CompactType::kI32)
+      << "explicit id: bad header";
+  EXPECT_EQ(reader.ReadInt(), -3) << "explicit id: value";
   EXPECT_FALSE(reader.NextField(&id, &type)) << "explicit id: expected STOP";
   EXPECT_TRUE(reader.ok()) << "explicit id: reader error: " +
                                   std::string(reader.status().message());

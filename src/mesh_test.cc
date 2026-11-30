@@ -8,6 +8,8 @@
 #include <string>
 #include <vector>
 
+#include "absl/status/status_matchers.h"
+#include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "nanochat/mesh.h"
 #include "nanochat/mesh_validate.h"
@@ -16,13 +18,13 @@
 
 namespace {
 
+using ::absl_testing::IsOk;
+using ::testing::Not;
+
 TEST(MeshTest, DataMesh) {
   const nanochat::MeshSpec mesh = nanochat::MeshSpec::Data(4);
-  if (const absl::Status valid = nanochat::ValidateMeshSpec(mesh);
-      !valid.ok()) {
-    ADD_FAILURE() << "a data mesh failed validation: " +
-                         std::string(valid.message());
-  }
+  EXPECT_THAT(nanochat::ValidateMeshSpec(mesh), IsOk())
+      << "a data mesh failed validation";
   EXPECT_EQ(mesh.size(), 4) << "a data mesh of 4 has the wrong size";
   EXPECT_EQ(mesh.axes(), 1) << "a data mesh must have one axis";
   EXPECT_FALSE(mesh.axis_names.size() != 1 ||

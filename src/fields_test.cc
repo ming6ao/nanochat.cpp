@@ -19,6 +19,8 @@
 #include <vector>
 
 #include "absl/status/status.h"
+#include "absl/status/status_matchers.h"
+#include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "nanochat/checkpoint_metadata.h"
 #include "nanochat/fields.h"
@@ -26,6 +28,9 @@
 #include "tests/test_main.h"
 
 namespace {
+
+using ::absl_testing::IsOk;
+using ::testing::Not;
 
 using nanochat::CheckpointMetadata;
 using nanochat::ComputePrecision;
@@ -773,19 +778,13 @@ TEST(FieldsTest, RecipeBlockMalformed) {
 // and the SFT driver refuses to inherit from a block it rejects.
 TEST(FieldsTest, RecipeUsable) {
   Recipe recipe;  // Every default is a recipe the build itself writes.
-  if (const absl::Status usable = nanochat::RecipeUsable(recipe);
-      !usable.ok()) {
-    ADD_FAILURE() << "recipe usable: the defaults were rejected: " +
-                         std::string(usable.message());
-  }
+  EXPECT_THAT(nanochat::RecipeUsable(recipe), IsOk())
+      << "recipe usable: the defaults were rejected";
   // A recorded batch shape is usable, and so is an absent one.
   recipe.device_batch_size = 2;
   recipe.total_batch_size = 2 * 32;
-  if (const absl::Status usable = nanochat::RecipeUsable(recipe);
-      !usable.ok()) {
-    ADD_FAILURE() << "recipe usable: a recorded batch shape was rejected: " +
-                         std::string(usable.message());
-  }
+  EXPECT_THAT(nanochat::RecipeUsable(recipe), IsOk())
+      << "recipe usable: a recorded batch shape was rejected";
 
   const struct {
     const char* what;

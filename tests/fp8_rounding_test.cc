@@ -229,12 +229,9 @@ TEST(Fp8RoundingTest, Monotonic) {
       const double raw =
           format.max_value * 1.2 * static_cast<double>(i) / kSteps;
       const int code = format.encode(static_cast<float>(raw)) & 0x7F;
-      if (code < previous) {
-        ADD_FAILURE() << Format(
-            "%s encode decreases at %.9g: 0x%02X after 0x%02X", format.name,
-            raw, code, previous);
-        break;
-      }
+      ASSERT_GE(code, previous)
+          << Format("%s encode decreases at %.9g: 0x%02X after 0x%02X",
+                    format.name, raw, code, previous);
       previous = code;
     }
   }

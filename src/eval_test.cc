@@ -237,11 +237,10 @@ TEST(EvalTest, FullLengthNoFocus) {
     const ScoreResult& result = results[static_cast<std::size_t>(b)];
     EXPECT_TRUE(result.focus_logits.empty())
         << "null focus produced focused logits";
-    if (result.nll.size() != static_cast<std::size_t>(seq) ||
-        result.argmax.size() != static_cast<std::size_t>(seq)) {
-      FAIL() << "full-length row does not have seq entries";
-      continue;
-    }
+    ASSERT_EQ(result.nll.size(), static_cast<std::size_t>(seq))
+        << "full-length row does not have seq entries";
+    ASSERT_EQ(result.argmax.size(), static_cast<std::size_t>(seq))
+        << "full-length row does not have seq entries";
     for (int p = 0; p < seq; ++p) {
       const std::size_t index =
           static_cast<std::size_t>(b) * seq + static_cast<std::size_t>(p);

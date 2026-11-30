@@ -98,9 +98,8 @@ TEST(DataTest, Checkpoint) {
   ASSERT_THAT(load, IsOk());
   EXPECT_EQ(loaded.tensors().size(), 3u) << "checkpoint record count mismatch";
   const TensorRecord* weight = loaded.Find("weight");
-  if (weight == nullptr) {
-    FAIL() << "checkpoint is missing 'weight'";
-  } else {
+  ASSERT_NE(weight, nullptr) << "checkpoint is missing 'weight'";
+  {
     EXPECT_FALSE(weight->dtype != DType::kFp32 ||
                  weight->shape != std::vector<std::int64_t>({2, 3}))
         << "checkpoint 'weight' metadata mismatch";
@@ -212,12 +211,9 @@ TEST(DataTest, CheckpointMetadata) {
   EXPECT_TRUE(read.notes == metadata.notes) << "metadata: notes changed";
   // The record stream is unchanged by the metadata section.
   const TensorRecord* weight = loaded.Find("weight");
-  if (weight == nullptr) {
-    FAIL() << "metadata: the parameter record is missing";
-  } else {
-    EXPECT_TRUE(weight->shape == std::vector<std::int64_t>({2, 2}))
-        << "metadata: the parameter record changed";
-  }
+  ASSERT_NE(weight, nullptr) << "metadata: the parameter record is missing";
+  EXPECT_TRUE(weight->shape == std::vector<std::int64_t>({2, 2}))
+      << "metadata: the parameter record changed";
 }
 
 // An all-default metadata block is written and read back unchanged: it is what
@@ -342,11 +338,10 @@ TEST(DataTest, Tokenizer) {
       << "SaveTokenizer could not write the valid artifact";
   std::unique_ptr<nanochat::Tokenizer> tokenizer =
       nanochat::LoadTokenizer(valid);
-  if (tokenizer == nullptr) {
-    ADD_FAILURE() << "LoadTokenizer returned null for a valid artifact";
-  } else
-    EXPECT_FALSE(tokenizer->vocab_size() != 261 || tokenizer->bos_id() != 260)
-        << "LoadTokenizer returned the wrong metadata";
+  ASSERT_NE(tokenizer, nullptr)
+      << "LoadTokenizer returned null for a valid artifact";
+  EXPECT_FALSE(tokenizer->vocab_size() != 261 || tokenizer->bos_id() != 260)
+      << "LoadTokenizer returned the wrong metadata";
 
   const std::string bad = TempPath("data_tokenizer_bad.nctoken");
   {
