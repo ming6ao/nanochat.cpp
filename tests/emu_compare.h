@@ -64,13 +64,8 @@ inline void ExpectClose(const std::vector<float>& got,
     const double limit =
         Atol() +
         Rtol() * std::max<double>({std::fabs(got[i]), std::fabs(want[i])});
-    if (!(std::fabs(static_cast<double>(got[i]) -
-                    static_cast<double>(want[i])) <= limit)) {
-      ADD_FAILURE() << what << "[" << i << "]: emulated " << got[i]
-                    << " vs reference " << want[i]
-                    << " [schedule=" << ScheduleName() << "]";
-      return;
-    }
+    ASSERT_NEAR(got[i], want[i], limit)
+        << what << "[" << i << "] [schedule=" << ScheduleName() << "]";
   }
 }
 

@@ -336,7 +336,7 @@ void CompareToFixture(const T* got_dev, std::int64_t count, const Tensor& want,
                    : 0.0;
     const double want_worst =
         worst >= 0 ? static_cast<double>(want.f32()[worst]) : 0.0;
-    ADD_FAILURE() << Format(
+    EXPECT_LE(max_diff, tolerance) << Format(
         "%s: max |diff| = %.3g at %lld (got %.9g want %.9g)", what.c_str(),
         max_diff, static_cast<long long>(worst), got_worst, want_worst);
   }
@@ -452,27 +452,19 @@ void RunChecks(const Fixture& fixture) {
   for (const std::string& name : parameter_names) {
     const Tensor& parameter = fixture.Get("param/" + name);
     const std::string grad_name = "grad/" + name;
-    if (!fixture.Has(grad_name)) {
-      ADD_FAILURE() << "missing gradient for parameter " + name;
-      continue;
-    }
+    ASSERT_TRUE(fixture.Has(grad_name))
+        << "missing gradient for parameter " + name;
     const Tensor& gradient = fixture.Get(grad_name);
-    if (gradient.shape != parameter.shape) {
-      ADD_FAILURE() << "gradient shape mismatch for parameter " + name;
-      continue;
-    }
+    ASSERT_EQ(gradient.shape, parameter.shape)
+        << "gradient shape mismatch for parameter " + name;
     for (std::int64_t i = 0; i < parameter.numel(); ++i) {
-      if (!std::isfinite(parameter.f32()[i])) {
-        ADD_FAILURE() << "non-finite parameter value in " + name;
-        break;
-      }
+      ASSERT_TRUE(std::isfinite(parameter.f32()[i]))
+          << "non-finite parameter value in " + name;
     }
     for (std::int64_t i = 0; i < gradient.numel(); ++i) {
       const float value = gradient.f32()[i];
-      if (!std::isfinite(value)) {
-        ADD_FAILURE() << "non-finite gradient value in " + name;
-        break;
-      }
+      ASSERT_TRUE(std::isfinite(value))
+          << "non-finite gradient value in " + name;
       grad_magnitude += std::fabs(static_cast<double>(value));
     }
   }
@@ -482,10 +474,7 @@ void RunChecks(const Fixture& fixture) {
   std::vector<double> losses(static_cast<std::size_t>(steps) + 1);
   for (std::int64_t step = 0; step <= steps; ++step) {
     const std::string name = "step/" + std::to_string(step) + "/loss";
-    if (!fixture.Has(name)) {
-      ADD_FAILURE() << "missing loss record " + name;
-      continue;
-    }
+    ASSERT_TRUE(fixture.Has(name)) << "missing loss record " + name;
     losses[static_cast<std::size_t>(step)] = fixture.Get(name).scalar_f32();
     EXPECT_TRUE(std::isfinite(losses[static_cast<std::size_t>(step)]))
         << "non-finite loss in " + name;
@@ -501,17 +490,12 @@ void RunChecks(const Fixture& fixture) {
     const std::string initial_name = "step/0/param/" + name;
     const std::string final_name =
         "step/" + std::to_string(steps) + "/param/" + name;
-    if (!fixture.Has(initial_name) || !fixture.Has(final_name)) {
-      ADD_FAILURE() << "missing optimizer trajectory for parameter " + name;
-      continue;
-    }
+    ASSERT_TRUE(fixture.Has(initial_name) && fixture.Has(final_name))
+        << "missing optimizer trajectory for parameter " + name;
     const Tensor& initial = fixture.Get(initial_name);
     const Tensor& updated = fixture.Get(final_name);
-    if (initial.shape != updated.shape) {
-      ADD_FAILURE() << "optimizer trajectory shape mismatch for parameter " +
-                           name;
-      continue;
-    }
+    ASSERT_EQ(initial.shape, updated.shape)
+        << "optimizer trajectory shape mismatch for parameter " + name;
     for (std::int64_t i = 0; i < initial.numel(); ++i) {
       parameter_change += std::fabs(static_cast<double>(updated.f32()[i]) -
                                     static_cast<double>(initial.f32()[i]));
@@ -652,10 +636,8 @@ void RunModelParity(const Fixture& fixture) {
   model->Backward();
   for (const nanochat::ParamView& view : model->params()) {
     const std::string record = std::string("grad/") + view.name;
-    if (!fixture.Has(record)) {
-      ADD_FAILURE() << "fixture is missing gradient record '" + record + "'";
-      continue;
-    }
+    ASSERT_TRUE(fixture.Has(record))
+        << "fixture is missing gradient record '" + record + "'";
     CompareToFixture(view.grad, view.count, fixture.Get(record), record,
                      kBackwardTolerance, &g_max_backward_error);
   }
@@ -727,11 +709,8 @@ void RunModelParity(const Fixture& fixture) {
     step1->Step(1);
     for (const nanochat::ParamView& view : model->params()) {
       const std::string record = std::string("step/1/param/") + view.name;
-      if (!fixture.Has(record)) {
-        ADD_FAILURE() << "fixture is missing trajectory record '" + record +
-                             "'";
-        continue;
-      }
+      ASSERT_TRUE(fixture.Has(record))
+          << "fixture is missing trajectory record '" + record + "'";
       CompareToFixture(view.value, view.count, fixture.Get(record),
                        "optimizer step/1 " + std::string(view.name),
                        kOptimizerTolerance, &g_max_optimizer_error);
@@ -752,10 +731,8 @@ void RunModelParity(const Fixture& fixture) {
   // step/0 is the initial parameter set (recorded before any optimizer step).
   for (const nanochat::ParamView& view : model->params()) {
     const std::string record = std::string("step/0/param/") + view.name;
-    if (!fixture.Has(record)) {
-      ADD_FAILURE() << "fixture is missing trajectory record '" + record + "'";
-      continue;
-    }
+    ASSERT_TRUE(fixture.Has(record))
+        << "fixture is missing trajectory record '" + record + "'";
     CompareToFixture(view.value, view.count, fixture.Get(record), record,
                      kOptimizerTolerance, &g_max_trajectory_param_error);
   }
@@ -778,11 +755,8 @@ void RunModelParity(const Fixture& fixture) {
     for (const nanochat::ParamView& view : model->params()) {
       const std::string record =
           "step/" + std::to_string(k) + "/param/" + view.name;
-      if (!fixture.Has(record)) {
-        ADD_FAILURE() << "fixture is missing trajectory record '" + record +
-                             "'";
-        continue;
-      }
+      ASSERT_TRUE(fixture.Has(record))
+          << "fixture is missing trajectory record '" + record + "'";
       CompareToFixture(view.value, view.count, fixture.Get(record), record,
                        kTrajectoryParamTolerance,
                        &g_max_trajectory_param_error);
@@ -978,18 +952,14 @@ TEST(OracleTest, Harness) {
     GTEST_SKIP() << "the golden is an fp32 artifact";
   }
   std::string path;
-  try {
-    path = LocateFixture();
-  } catch (const std::exception& error) {
-    FAIL() << error.what();
-  }
+  const absl::Status gate1 =
+      nanochat::RunCatching([&] { path = LocateFixture(); });
+  ASSERT_THAT(gate1, IsOk());
 
   Fixture fixture;
-  try {
-    fixture = Fixture::Load(path);
-  } catch (const std::exception& error) {
-    FAIL() << error.what();
-  }
+  const absl::Status gate2 =
+      nanochat::RunCatching([&] { fixture = Fixture::Load(path); });
+  ASSERT_THAT(gate2, IsOk());
 
   std::printf("oracle_test: loaded %s (%zu records)\n", path.c_str(),
               fixture.size());

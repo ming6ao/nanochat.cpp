@@ -12,12 +12,16 @@
 #include <limits>
 #include <vector>
 
+#include "absl/status/status_matchers.h"
+#include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "nanochat/kernels.h"
 #include "nanochat/sandbox.h"
 #include "tests/test_main.h"
 
 namespace {
+
+using ::absl_testing::IsOk;
 
 using nanochat::AdamWParams;
 using nanochat::AttentionParams;
@@ -87,10 +91,14 @@ std::vector<float> FromStorage(const std::vector<ComputeType>& v) {
 
 // Central finite difference of a scalar loss over x, compared against an
 // analytic gradient.
+// Answers a status: the first element whose numeric gradient disagrees with the
+// analytic one names the element and both values. The caller states one
+// expectation, so the helper holds no assertion of its own.
 template <typename LossFn>
-void CheckFiniteDifference(const std::vector<float>& x0,
-                           const std::vector<float>& analytic, LossFn loss_at,
-                           double tol, const char* what) {
+absl::Status CompareFiniteDifference(const std::vector<float>& x0,
+                                     const std::vector<float>& analytic,
+                                     LossFn loss_at, double tol,
+                                     const char* what) {
   const float h = 1e-2f;
   for (std::size_t i = 0; i < x0.size(); ++i) {
     std::vector<float> xp = x0;
@@ -99,11 +107,12 @@ void CheckFiniteDifference(const std::vector<float>& x0,
     xm[i] -= h;
     const double num = (loss_at(xp) - loss_at(xm)) / (2.0 * h);
     if (std::fabs(num - analytic[i]) > tol * (1.0 + std::fabs(num))) {
-      ADD_FAILURE() << what << "[" << i << "] analytic " << analytic[i]
-                    << " numeric " << num;
-      return;
+      return absl::InternalError(std::string(what) + "[" + std::to_string(i) +
+                                 "] analytic " + std::to_string(analytic[i]) +
+                                 " numeric " + std::to_string(num));
     }
   }
+  return absl::OkStatus();
 }
 
 TEST(KernelsTest, Gemm) {
@@ -209,7 +218,8 @@ TEST(KernelsTest, RmsNorm) {
     for (int i = 0; i < 6; ++i) loss += U(out2[i]) * w[i];
     return loss;
   };
-  CheckFiniteDifference(x0, dx, loss_at, 1e-3, "rms backward");
+  ASSERT_THAT(CompareFiniteDifference(x0, dx, loss_at, 1e-3, "rms backward"),
+              IsOk());
 }
 
 TEST(KernelsTest, QkPrep) {
@@ -266,12 +276,16 @@ TEST(KernelsTest, QkPrep) {
     return loss;
   };
   std::vector<float> qtmp = q0;
-  CheckFiniteDifference(
-      q0, dq_an, [&](const std::vector<float>& xv) { return loss_at(xv, k0); },
-      2e-3, "qkprep dq");
-  CheckFiniteDifference(
-      k0, dk_an, [&](const std::vector<float>& xv) { return loss_at(q0, xv); },
-      2e-3, "qkprep dk");
+  ASSERT_THAT(CompareFiniteDifference(
+                  q0, dq_an,
+                  [&](const std::vector<float>& xv) { return loss_at(xv, k0); },
+                  2e-3, "qkprep dq"),
+              IsOk());
+  ASSERT_THAT(CompareFiniteDifference(
+                  k0, dk_an,
+                  [&](const std::vector<float>& xv) { return loss_at(q0, xv); },
+                  2e-3, "qkprep dk"),
+              IsOk());
 }
 
 // The head-major query stream: `q` and `dq` in `[batch, heads, seq, dim]`.
@@ -521,18 +535,24 @@ TEST(KernelsTest, Attention) {
     for (int i = 0; i < qn; ++i) loss += U(ob[i]) * w[i];
     return loss;
   };
-  CheckFiniteDifference(
-      q0, dqa,
-      [&](const std::vector<float>& xv) { return loss_at(xv, k0, v0); }, 2e-3,
-      "attention dq");
-  CheckFiniteDifference(
-      k0, dka,
-      [&](const std::vector<float>& xv) { return loss_at(q0, xv, v0); }, 2e-3,
-      "attention dk");
-  CheckFiniteDifference(
-      v0, dva,
-      [&](const std::vector<float>& xv) { return loss_at(q0, k0, xv); }, 2e-3,
-      "attention dv");
+  ASSERT_THAT(
+      CompareFiniteDifference(
+          q0, dqa,
+          [&](const std::vector<float>& xv) { return loss_at(xv, k0, v0); },
+          2e-3, "attention dq"),
+      IsOk());
+  ASSERT_THAT(
+      CompareFiniteDifference(
+          k0, dka,
+          [&](const std::vector<float>& xv) { return loss_at(q0, xv, v0); },
+          2e-3, "attention dk"),
+      IsOk());
+  ASSERT_THAT(
+      CompareFiniteDifference(
+          v0, dva,
+          [&](const std::vector<float>& xv) { return loss_at(q0, k0, xv); },
+          2e-3, "attention dv"),
+      IsOk());
   // Causal: the first query row only sees key 0.
   EXPECT_TRUE(stats[0] == stats[0]) << "attention stats finite";
 }
@@ -584,18 +604,24 @@ TEST(KernelsTest, AttentionWindow) {
     for (int i = 0; i < qn; ++i) loss += U(ob[i]) * w[i];
     return loss;
   };
-  CheckFiniteDifference(
-      q0, dqa,
-      [&](const std::vector<float>& xv) { return loss_at(xv, k0, v0); }, 2e-3,
-      "window dq");
-  CheckFiniteDifference(
-      k0, dka,
-      [&](const std::vector<float>& xv) { return loss_at(q0, xv, v0); }, 2e-3,
-      "window dk");
-  CheckFiniteDifference(
-      v0, dva,
-      [&](const std::vector<float>& xv) { return loss_at(q0, k0, xv); }, 2e-3,
-      "window dv");
+  ASSERT_THAT(
+      CompareFiniteDifference(
+          q0, dqa,
+          [&](const std::vector<float>& xv) { return loss_at(xv, k0, v0); },
+          2e-3, "window dq"),
+      IsOk());
+  ASSERT_THAT(
+      CompareFiniteDifference(
+          k0, dka,
+          [&](const std::vector<float>& xv) { return loss_at(q0, xv, v0); },
+          2e-3, "window dk"),
+      IsOk());
+  ASSERT_THAT(
+      CompareFiniteDifference(
+          v0, dva,
+          [&](const std::vector<float>& xv) { return loss_at(q0, k0, xv); },
+          2e-3, "window dv"),
+      IsOk());
 }
 
 TEST(KernelsTest, Pointwise) {
@@ -635,12 +661,18 @@ TEST(KernelsTest, Pointwise) {
       for (int i = 0; i < n; ++i) loss += U(o2[i]) * w[i];
       return loss;
     };
-    CheckFiniteDifference(
-        a0, daa, [&](const std::vector<float>& av) { return loss_at(av, b0); },
-        2e-3, "pointwise da");
-    CheckFiniteDifference(
-        b0, dba, [&](const std::vector<float>& bv) { return loss_at(a0, bv); },
-        2e-3, "pointwise db");
+    ASSERT_THAT(
+        CompareFiniteDifference(
+            a0, daa,
+            [&](const std::vector<float>& av) { return loss_at(av, b0); }, 2e-3,
+            "pointwise da"),
+        IsOk());
+    ASSERT_THAT(
+        CompareFiniteDifference(
+            b0, dba,
+            [&](const std::vector<float>& bv) { return loss_at(a0, bv); }, 2e-3,
+            "pointwise db"),
+        IsOk());
   }
 }
 
@@ -1085,7 +1117,9 @@ TEST(KernelsTest, PointwiseRotatePair) {
   };
   std::vector<float> analytic(n);
   for (int i = 0; i < n; ++i) analytic[i] = U(da[i]);
-  CheckFiniteDifference(values, analytic, loss_at, 2e-3, "kRotatePair adjoint");
+  ASSERT_THAT(CompareFiniteDifference(values, analytic, loss_at, 2e-3,
+                                      "kRotatePair adjoint"),
+              IsOk());
 
   // A width that is odd, too large, or does not tile the count, a non-positive
   // `heads` or `seq`, head rows that do not tile the positions, and a null
@@ -1167,7 +1201,8 @@ TEST(KernelsTest, PointwiseTranscendentalBackward) {
       for (int i = 0; i < n; ++i) loss += U(o2[i]) * w[i];
       return loss;
     };
-    CheckFiniteDifference(a0, daf, loss_at, 2e-3, c.name);
+    ASSERT_THAT(CompareFiniteDifference(a0, daf, loss_at, 2e-3, c.name),
+                IsOk());
   }
 }
 
@@ -1605,7 +1640,9 @@ TEST(KernelsTest, Classifier) {
     for (int r = 0; r < 3; ++r) loss += ls[r];
     return loss;
   };
-  CheckFiniteDifference(logits0, dl, loss_at, 5e-3, "classifier backward");
+  ASSERT_THAT(CompareFiniteDifference(logits0, dl, loss_at, 5e-3,
+                                      "classifier backward"),
+              IsOk());
 }
 
 // Weighted, masked classifier backward. The loss is `sum_r row_scale[r] *
@@ -1651,8 +1688,9 @@ TEST(KernelsTest, ClassifierRowScale) {
     for (int r = 0; r < 3; ++r) loss += row_scale[r] * ls[r];
     return loss;
   };
-  CheckFiniteDifference(logits0, dl, loss_at, 5e-3,
-                        "classifier row_scale backward");
+  ASSERT_THAT(CompareFiniteDifference(logits0, dl, loss_at, 5e-3,
+                                      "classifier row_scale backward"),
+              IsOk());
 }
 
 // The fused classifier's statistics hand-off and its folded loss normalization.

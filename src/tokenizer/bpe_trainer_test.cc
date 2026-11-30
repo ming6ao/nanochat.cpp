@@ -18,6 +18,8 @@
 #include <utility>
 #include <vector>
 
+#include "absl/status/status_matchers.h"
+#include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "nanochat/bpe_trainer.h"
 #include "src/tokenizer/tokenizer_internal.h"
@@ -25,6 +27,8 @@
 #include "tests/test_main.h"
 
 namespace {
+
+using ::absl_testing::IsOk;
 
 using nanochat::oracle::Fixture;
 using nanochat::oracle::Tensor;
@@ -132,17 +136,13 @@ std::string Slice(const std::string& bytes, const std::vector<int>& offsets,
 
 TEST(BpeTrainerTest, Harness) {
   std::string path;
-  try {
-    path = LocateFixture();
-  } catch (const std::exception& error) {
-    FAIL() << error.what();
-  }
+  const absl::Status gate1 =
+      nanochat::RunCatching([&] { path = LocateFixture(); });
+  ASSERT_THAT(gate1, IsOk());
   Fixture fixture;
-  try {
-    fixture = Fixture::Load(path);
-  } catch (const std::exception& error) {
-    FAIL() << error.what();
-  }
+  const absl::Status gate2 =
+      nanochat::RunCatching([&] { fixture = Fixture::Load(path); });
+  ASSERT_THAT(gate2, IsOk());
 
   const std::vector<int> config_base = Ints(fixture, "config/base_vocab_size");
   const std::vector<int> config_merges = Ints(fixture, "config/merge_count");

@@ -426,12 +426,9 @@ void CheckQuantizeFp8() {
     ExpectClose({reference_dequant}, {emulated_dequant}, "fp8 dequantization");
     for (int i = 0; i < kCount; ++i) {
       const std::size_t index = static_cast<std::size_t>(i);
-      if (reference[index] != emulated[index]) {
-        ADD_FAILURE() << Format(
-            "fp8 byte %d differs: emulated 0x%02X vs reference 0x%02X", i,
-            emulated[index], reference[index]);
-        return;
-      }
+      ASSERT_EQ(emulated[index], reference[index])
+          << Format("fp8 byte %d differs: emulated 0x%02X vs reference 0x%02X",
+                    i, emulated[index], reference[index]);
     }
   }
 }
@@ -846,9 +843,8 @@ void RunCases() {
   }
 
   // The `extern __shared__` path ran: the dynamic shared buffer was sized.
-  if (nanochat::emu::Stats().max_dynamic_shared_bytes == 0) {
-    ADD_FAILURE() << "the dynamic shared-memory path was exercised";
-  }
+  EXPECT_GT(nanochat::emu::Stats().max_dynamic_shared_bytes, 0u)
+      << "the dynamic shared-memory path was exercised";
 
   // The fused Muon path, through the phase driver: the same update as the CPU
   // reference at tiny shapes, both orientations, both Nesterov settings, and

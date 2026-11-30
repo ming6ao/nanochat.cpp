@@ -26,11 +26,15 @@
 #include <string>
 #include <vector>
 
+#include "absl/status/status_matchers.h"
 #include "backends/cuda/gemm/gemm_shape.h"
+#include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "tests/test_main.h"
 
 namespace {
+
+using ::absl_testing::IsOk;
 
 using nanochat::kernels::BenchDeviceBudget;
 using nanochat::kernels::BenchIterationsFor;
@@ -83,12 +87,13 @@ bool SameWork(double value, double expected) {
 
 // The index of the row with this name. A check that names a row keeps its
 // meaning when the list is pruned, which an index does not.
-int Index(const char* name) {
+// Answers a status, so a caller states the expectation before it indexes.
+absl::StatusOr<int> Index(const char* name) {
   for (int index = 0; index < BenchShapeCount(); ++index) {
     if (std::string(BenchShapeAt(index).name) == name) return index;
   }
-  ADD_FAILURE() << "the list holds no row named " << name;
-  return 0;
+  return absl::NotFoundError(std::string("the list holds no row named ") +
+                             name);
 }
 
 // The row family's name: the part of the row name before the colon.
@@ -129,7 +134,9 @@ TEST(BenchShapesTest, Work) {
   }
   // The derived count is exactly the definition, at one row that states both
   // factors plainly.
-  const BenchShape& square = BenchShapeAt(Index("scale:2048"));
+  const absl::StatusOr<int> square_index = Index("scale:2048");
+  ASSERT_THAT(square_index, IsOk());
+  const BenchShape& square = BenchShapeAt(*square_index);
   EXPECT_TRUE(BenchShapeFlops(square) == 2.0 * 2048.0 * 2048.0 * 2048.0)
       << "the operation count is two for each element of the product";
 }
@@ -205,15 +212,18 @@ TEST(BenchShapesTest, Derived) {
   }
 
   // The tile count of a square probe is the coarse tile grid of one slice.
-  const BenchShape& tile_grid = BenchShapeAt(Index("scale:4096"));
+  const absl::StatusOr<int> tile_index = Index("scale:4096");
+  ASSERT_THAT(tile_index, IsOk());
+  const BenchShape& tile_grid = BenchShapeAt(*tile_index);
   EXPECT_TRUE(BenchShapeTileCount(tile_grid) ==
               static_cast<long long>((4096 + 127) / 128) *
                   static_cast<long long>((4096 + 255) / 256))
       << "the tile count is the coarse grid of one slice";
   // A narrow column count is one whole tile: 16384 by 256 is 128 tiles in M and
   // one in N, so the row fills the GPU on the row axis alone.
-  EXPECT_TRUE(BenchShapeTileCount(BenchShapeAt(Index("aspect:tall"))) ==
-              128 * 1)
+  const absl::StatusOr<int> tall_index = Index("aspect:tall");
+  ASSERT_THAT(tall_index, IsOk());
+  EXPECT_TRUE(BenchShapeTileCount(BenchShapeAt(*tall_index)) == 128 * 1)
       << "a narrow column count rounds up to whole tiles";
 }
 
@@ -236,7 +246,9 @@ TEST(BenchShapesTest, EveryRowIsServed) {
 
 TEST(BenchShapesTest, Budget) {
   // The largest row is 8 GiB.
-  const BenchShape& largest = BenchShapeAt(Index("scale:32768"));
+  const absl::StatusOr<int> largest_index = Index("scale:32768");
+  ASSERT_THAT(largest_index, IsOk());
+  const BenchShape& largest = BenchShapeAt(*largest_index);
   EXPECT_TRUE(BenchShapeBytes(largest) >=
               std::size_t{8} * 1024 * 1024 * 1024 - 2)
       << "the largest row needs at least 8 GiB: it needs " +

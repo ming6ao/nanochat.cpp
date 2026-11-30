@@ -123,22 +123,15 @@ void LoadParameters(const Fixture& fixture, Model* model) {
   std::vector<nanochat::ParamView> views = model->params();
   for (const nanochat::ParamView& view : views) {
     const std::string record = std::string("param/") + view.name;
-    if (!fixture.Has(record)) {
-      ADD_FAILURE() << "fixture is missing parameter record '" + record + "'";
-      continue;
-    }
+    ASSERT_TRUE(fixture.Has(record))
+        << "fixture is missing parameter record '" + record + "'";
     const Tensor& source = fixture.Get(record);
-    if (source.numel() != view.count) {
-      ADD_FAILURE() << Format(
-          "parameter '%s' count mismatch: model %lld fixture %lld", view.name,
-          static_cast<long long>(view.count),
-          static_cast<long long>(source.numel()));
-      continue;
-    }
-    if (source.dtype != nanochat::oracle::DType::kFp32) {
-      ADD_FAILURE() << "parameter '" + record + "' is not fp32 in the fixture";
-      continue;
-    }
+    ASSERT_EQ(source.numel(), view.count)
+        << Format("parameter '%s' count mismatch: model %lld fixture %lld",
+                  view.name, static_cast<long long>(view.count),
+                  static_cast<long long>(source.numel()));
+    ASSERT_EQ(source.dtype, nanochat::oracle::DType::kFp32)
+        << "parameter '" + record + "' is not fp32 in the fixture";
     const float* src = source.f32();
     // Stage the fixture values on the host, then upload in one copy so the same
     // helper works whether `view.value` is host (CPU) or device (CUDA).
@@ -264,18 +257,13 @@ void RunChecks(const Fixture& fixture) {
   std::vector<nanochat::ParamView> views = model->params();
   for (const nanochat::ParamView& view : views) {
     const std::string record = std::string("grad/") + view.name;
-    if (!fixture.Has(record)) {
-      ADD_FAILURE() << "fixture is missing gradient record '" + record + "'";
-      continue;
-    }
+    ASSERT_TRUE(fixture.Has(record))
+        << "fixture is missing gradient record '" + record + "'";
     const Tensor& want = fixture.Get(record);
-    if (want.numel() != view.count) {
-      ADD_FAILURE() << Format(
-          "gradient '%s' count mismatch: model %lld fixture %lld", view.name,
-          static_cast<long long>(view.count),
-          static_cast<long long>(want.numel()));
-      continue;
-    }
+    ASSERT_EQ(want.numel(), view.count)
+        << Format("gradient '%s' count mismatch: model %lld fixture %lld",
+                  view.name, static_cast<long long>(view.count),
+                  static_cast<long long>(want.numel()));
     std::vector<float> got;
     CopyCompute(view.grad, view.count, &got);
     double max_error = 0.0;
@@ -304,18 +292,14 @@ TEST(ModelOracleTest, Harness) {
     GTEST_SKIP() << "the golden is an fp32 artifact";
   }
   std::string path;
-  try {
-    path = LocateFixture();
-  } catch (const std::exception& error) {
-    FAIL() << error.what();
-  }
+  const absl::Status gate1 =
+      nanochat::RunCatching([&] { path = LocateFixture(); });
+  ASSERT_THAT(gate1, IsOk());
 
   Fixture fixture;
-  try {
-    fixture = Fixture::Load(path);
-  } catch (const std::exception& error) {
-    FAIL() << error.what();
-  }
+  const absl::Status gate2 =
+      nanochat::RunCatching([&] { fixture = Fixture::Load(path); });
+  ASSERT_THAT(gate2, IsOk());
 
   std::printf("model_oracle_test: loaded %s (%zu records)\n", path.c_str(),
               fixture.size());

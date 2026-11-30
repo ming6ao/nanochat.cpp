@@ -373,14 +373,16 @@ void RunParity(const std::string& loop_path, const std::string& step_path,
       ShellQuote(config.window_pattern) + " --checkpoint " +
       ShellQuote(checkpoint_path) + " > " + ShellQuote(log_path) + " 2>&1";
   const int status = std::system(command.c_str());
-  if (status == -1 || !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+  const bool ran =
+      status != -1 && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+  if (!ran) {
     std::ifstream in(log_path);
     std::string line;
     while (std::getline(in, line))
       std::fprintf(stderr, "driver: %s\n", line.c_str());
-    ADD_FAILURE() << "sft_main did not run successfully (exit " +
-                         std::to_string(status) + ")";
   }
+  ASSERT_TRUE(ran) << "sft_main did not run successfully (exit " +
+                          std::to_string(status) + ")";
 
   std::vector<StepLine> lines;
   std::vector<EvalLine> evals;
@@ -394,10 +396,8 @@ void RunParity(const std::string& loop_path, const std::string& step_path,
                 static_cast<int>(lines.size()), num_iterations);
   for (const StepLine& line : lines) {
     const int k = line.step;
-    if (k < 1 || k > num_iterations) {
-      ADD_FAILURE() << Format("the driver printed an out-of-range step %d", k);
-      continue;
-    }
+    ASSERT_FALSE(k < 1 || k > num_iterations)
+        << Format("the driver printed an out-of-range step %d", k);
     const std::string prefix = "loop/" + std::to_string(k);
     EXPECT_EQ(k - 1, static_cast<int>(ScalarInt(loop, prefix + "/step")))
         << Format("%s/step: the driver is at %d", prefix.c_str(), k - 1);
@@ -434,9 +434,8 @@ void RunParity(const std::string& loop_path, const std::string& step_path,
   // pass, at the final step. The valid-target and target-byte counts come from
   // the shard and the fixture's token-byte table, so the metric's two inputs
   // are checked as well as its value.
-  if (evals.empty()) {
-    ADD_FAILURE() << "the driver reported no evaluation";
-  } else {
+  ASSERT_FALSE(evals.empty()) << "the driver reported no evaluation";
+  {
     const EvalLine& eval = evals.back();
     EXPECT_EQ(eval.step, num_iterations)
         << Format("the evaluation ran at step %d, not the final step %d",
@@ -469,13 +468,10 @@ void RunParity(const std::string& loop_path, const std::string& step_path,
   // The ChatCORE cadence: the driver does not measure ChatCORE, so it reports
   // the same sentinel the fixture pins (D6, section 5.4).
   const double want_chatcore = ScalarF32(loop, "chatcore/8");
-  ASSERT_TRUE(chatcore.empty()) << "the driver reported no ChatCORE cadence";
+  ASSERT_FALSE(chatcore.empty()) << "the driver reported no ChatCORE cadence";
   for (double value : chatcore) {
-    if (value != want_chatcore) {
-      ADD_FAILURE() << Format("chatcore: got %.9g want %.9g", value,
-                              want_chatcore);
-      break;
-    }
+    EXPECT_EQ(value, want_chatcore)
+        << Format("chatcore: got %.9g want %.9g", value, want_chatcore);
   }
 
   // The checkpoint the driver wrote: an SFT stage, the final step, the recipe
@@ -528,14 +524,13 @@ TEST(SftParityTest, Harness) {
   if (nanochat::testutil::SkipFp32Golden("golden")) {
     GTEST_SKIP() << "the golden is an fp32 artifact";
   }
-  try {
+  const absl::Status gate1 = nanochat::RunCatching([&] {
     RunParity(LocateFile(1, "tests/data/sft_loop_fixture.bin"),
               LocateFile(2, "tests/data/sft_step_fixture.bin"),
               LocateFile(3, "tests/data/sft_rows_fixture.nchsft"),
               LocateFile(4, "tests/data/sft_base_fixture.ckpt"));
-  } catch (const std::exception& error) {
-    FAIL() << error.what();
-  }
+  });
+  ASSERT_THAT(gate1, IsOk());
   std::printf(
       "sft_parity: max errors (loss %.3g, schedule %.3g, bpb %.3g, param_l2 "
       "%.3g)%s\n",

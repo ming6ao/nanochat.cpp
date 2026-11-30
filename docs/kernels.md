@@ -82,8 +82,8 @@ the linker requires the complete seam. This table is the readable tier view.
 
 The `RowReduce` descriptor is unproven. The CPU backend wrote `RmsNorm` forward
 and backward as compositions over `RowReduce` and `Pointwise` alone. It compared
-them with the fused family at the fp32 parity bound. Two call sites needed a
-field the descriptor lacks.
+them with the fused `RmsNorm` pair at the fp32 parity bound. Two call sites
+needed a field the descriptor lacks.
 
 The backward's dot, `sum x * dy`, has no combine op and no second operand, so the
 composition reaches the polarization identity in two `kSumSq` calls. The
@@ -113,13 +113,13 @@ Three conditions keep the chain honest.
    optimization, and both paths satisfy the same fixture within the record
    classes of [testing.md](testing.md#oracle-fixtures).
 2. **`src/ops.cc` is the composition tier.** Every function there is
-   expressible over primitives alone, and each fused family lives in the
+   expressible over primitives alone, and each fused kernel lives in the
    backend as an override.
 3. **The resolution happens once.** The planner records the choice, and a launch
    reads the plan.
 
 The consequence for the CPU backend is deliberate. It is primitives plus
-compositions, and its fused families are unreachable: its `caps.json` declares
+compositions, and its fused overrides are unreachable: its `caps.json` declares
 no `override_*` bit, so the planner resolves every composition to the
 composition path. The fused symbols that remain in `backends/cpu/kernels.cc`
 go once `src/` calls the composition instead. The fixtures prove that the
@@ -127,15 +127,15 @@ values stay inside the committed tolerance.
 
 ### When a composition cannot express its backward
 
-A composition becomes the definition of a fused family only if its backward is
+A composition becomes the definition of a fused kernel only if its backward is
 writable over primitives. Today a backward saves state inside the kernel:
 `QkPrepBackward` recovers the norm statistics from the saved forward `q` and
 `k`, and `ClassifierBackward` reads the saved logits. A composition makes the
 same decision at the composition level.
 
 When a composition's backward needs an operation the primitive set lacks, add
-the missing primitive. Do not keep a fused family. A new primitive serves
-every future composition, and a fused family serves one composition and must
+the missing primitive. Do not keep a fused kernel. A new primitive serves
+every future composition, and a fused kernel serves one composition and must
 be reimplemented on every backend.
 
 Two conditions bound the rule. A composition declares its saved slots, which
@@ -158,7 +158,7 @@ The contract model below states what the one version covers.
 
 The seam has no failure channel, so a bad parameter is a wrong number rather
 than a status. `src/kernel_params_check.h` gives a composition in `src/ops.cc`
-one way to state what the family it calls assumes, and a debug build then names
+one way to state what the entry it calls assumes, and a debug build then names
 the boundary and the condition that a caller broke.
 
 A release build pays nothing: under `NDEBUG` the macro is `((void)0)`. The check
@@ -171,7 +171,7 @@ check exists to avoid.
 
 The seam stays one contract with one version. One backend build implements the
 complete `include/nanochat/kernels.h` header. It does not pin a version per
-family. A missing seam symbol fails at link time.
+entry. A missing seam symbol fails at link time.
 
 The header preamble records the seam version. Each in-tree `caps.json` file pins
 the version its backend implements. `tools/contract_vocabulary.py --check`
@@ -286,7 +286,7 @@ arm is not in the tree, so the body is the one device path.
    attention backward's two gradients store bf16 from that same transposed
    first operand. Each serves five rows of the closed list, and the batch axis
    is not one of them. Those 15 `linear` rows are the class.
-3. **The Muon product is the benchmark's family, and not a GEMM row.** The
+3. **The Muon product is the benchmark's own shape set, not a GEMM row.** The
    benchmark states its own Muon shapes. It names the smallest square product
    whose rate is within the margin of the best rate of the set, and the model
    then follows that answer.
@@ -308,8 +308,8 @@ arm is not in the tree, so the body is the one device path.
    that serves the rows which under-fill the GPU.
 3. **The device floor is `sm_90a`,** so the T4 leaves the supported list.
 4. **The closed shape list stops being a routing table.** It becomes the
-   benchmark manifest, the seam reads no table, and the Muon rows move into a
-   family that the benchmark states for itself.
+   benchmark manifest, the seam reads no table, and the Muon rows move into the
+   shape set that the benchmark states for itself.
 
 The warpgroup body is the emulated leg of the package, because the emulation
 engine maps the mechanisms it calls. It serves every row of the class.
@@ -403,18 +403,18 @@ answer for a shape the model does not have to issue.
 | The old refusal | Rows | Why the old body refused it | What replaces it |
 |---|---:|---|---|
 | `layout` | 10 | The body staged both operands k-contiguous, and one descriptor pair states one orientation. A call in another orientation reads the wrong bytes, which is a wrong answer and not a slow one | An axis of the same body. The k loop, the pipeline, and the epilogue stay shared, so the cost is one instantiation, and the three instantiations are the model's three passes |
-| `batch` | 10 | The body mapped one problem, so the grid was two dimensions and the pointer arithmetic held no slice base | Nothing, because the class holds no batched row. The Muon product moves to the benchmark's own family, and a later architecture that keeps a batched GEMM asks for the axis then |
+| `batch` | 10 | The body mapped one problem, so the grid was two dimensions and the pointer arithmetic held no slice base | Nothing, because the class holds no batched row. The Muon product moves to the benchmark's own shape set, and a later architecture that keeps a batched GEMM asks for the axis then |
 | `tiles`, the tiny group | 3 | A 128 by 256 tile cannot fill a GPU with ten tiles, and 60 outputs is launch cost | The fused Muon kernel, and the benchmark states which shape wins |
 | `tiles`, the weight gradients | 4 | The GPU holds 132 blocks, and 25 to 200 tiles is under two waves | It is served. The wave loss is a number in the report, and the row under-fills the GPU |
 
 **The Muon product has its own home, and it is not a row of this class.** A
 Muon polar product is a batched call of forty small matrices. The body maps
 one problem, so it cannot serve a batch, and the product therefore reaches
-`MuonBatchedGemm` in the Muon family's own file. That is one library call with
-the arithmetic the seam served before, so the step's rate and numerics are the
-ones they had, and the GEMM seam carries the model's single-problem calls
-only. The rest of this section states the class the benchmark measures: the 15
-Linear rows.
+`MuonBatchedGemm` in `backends/cuda/kernels/muon_gemm.cu`. That is one library
+call with the arithmetic the seam served before, so the step's rate and
+numerics are the ones they had, and the GEMM seam carries the model's
+single-problem calls only. The rest of this section states the class the
+benchmark measures: the 15 Linear rows.
 
 **The Muon product belongs to the benchmark.** A Muon call is not a row of the
 GEMM class, and the GEMM body states nothing for it. The benchmark describes
@@ -588,7 +588,7 @@ memory rate before the fix.
 2. **Rate.** The report states each served row against cuBLAS as its baseline.
    Parity is the target and not a route: a row below parity still runs on the
    one body, and the report states how far under parity it reads.
-3. **The Muon family.** The report names the smallest square product within the
+3. **The Muon product.** The report names the smallest square product within the
    margin of the best rate, and the model change that follows is a separate step
    with its own measurement.
 4. **The library is gone.** `bazel query 'somepath(//src:model,
@@ -662,16 +662,17 @@ hand warpgroup mainloop](#the-hand-warpgroup-mainloop), a measured row goes in
 
 ## Two kernel designs
 
-Both changes keep the frozen seam's meaning, and neither adds a family.
+Both changes keep the frozen seam's meaning, and neither adds an entry point.
 
 ### Vectorized row kernels
 
-**The pointwise family's own class.** A row or elementwise pass reuses no
-operand, so its arithmetic intensity is one or two FLOP for each byte by
-construction: `relu^2` over the `big` MLP reads 0.5 against a GEMM's 961.
+**The pointwise entries have their own class.** A row or elementwise pass
+reuses no operand, so its arithmetic intensity is one or two FLOP for each byte
+by construction: `relu^2` over the `big` MLP reads 0.5 against a GEMM's 961.
 Judged by the GEMM's bound, every pass in the tree would be refused, and a
 rule that fails a well-formed memory-bound pass measures the wrong resource.
-So the family states its own rule, `backends/cuda/kernels/pointwise_class.h`.
+So the pointwise entries state their own rule,
+`backends/cuda/kernels/pointwise_class.h`.
 
 A pass is read against the memory rate and it breaks on the dispatch. The seam
 states one contiguous run and no strides, so a pass cannot lose the vector
@@ -698,8 +699,8 @@ drive the roofline report. Neither one judges a pass, so the build compiles
 the floor out and a fixture shape below one launch still runs its emulation
 leg.
 
-The rule cannot live in the kernel seam, and the reason is the family's own
-gate: `//backends/cuda/kernels:pointwise_gpu_test` calls the kernel with a few
+The rule cannot live in the kernel seam, and the reason is the pointwise gate:
+`//backends/cuda/kernels:pointwise_gpu_test` calls the kernel with a few
 thousand elements and compares every one against a host reference, so a stop
 there would refuse the test that proves the kernel this rule is calibrated
 against.
@@ -717,16 +718,16 @@ passes that clear the floor, and
 `//backends/cuda/kernels:pointwise_class_test` states the rule.
 
 
-**State.** Shipped for five families and refused for the sixth. The helper is
-header-only in `backends/cuda/kernels/device_utils.cuh`, so it inlines and
-never merges a kernel boundary, and it landed as `ComputeVector`,
+**State.** Shipped for every kernel in the table below except `grad_norm.cu`.
+The helper is header-only in `backends/cuda/kernels/device_utils.cuh`, so it
+inlines and never merges a kernel boundary, and it landed as `ComputeVector`,
 `FloatVector`, `VectorReady`, and `VectorGrid`. This section previously named
 a `Packed<T>` with `LoadPacked` and `StorePacked`; no such symbol exists, so a
 reader of an older note looks for the wrong name. `ComputeVector` is
 `alignas(16)` and holds `16 / sizeof(ComputeType)` elements, so the fp32 build
 packs four.
 
-| Family | State | What moves in a vector |
+| Kernel | State | What moves in a vector |
 |---|---|---|
 | `pointwise.cu` | Shipped before this section | both operands and the result, for every flat code and the row-scale code |
 | `attention.cu` | Shipped before this section | the streaming legs |
@@ -736,7 +737,7 @@ packs four.
 | `classifier.cu` | This change | the backward's write of `dlogits` |
 | `grad_norm.cu` | Not done, on purpose | nothing: the reason is below |
 
-**No reduction moves.** Every family in the table keeps its scalar reduction
+**No reduction moves.** Every kernel in the table keeps its scalar reduction
 helper. Only the element-wise traffic is packed. A packed call is therefore
 identical to the scalar one in every bit, and not merely close. This is
 stricter than the plan asked for: the plan accepted a moved per-thread sum and
@@ -761,14 +762,14 @@ reads a row twice counts that read once, because the second pass is the one
 the cache absorbs. Without the number a packed loop shows up as a time with no
 denominator, which is why the plan put the rate first.
 
-**The three conditions hold in every family.** The pointer is 16-byte aligned,
+**The three conditions hold in every kernel.** The pointer is 16-byte aligned,
 the row width divides by the vector width, and the row's own base is aligned
 by that divisibility. `VectorReady` states the first two for the caller, and
 the scalar kernel is the fallback. A buffer the caller does not own is
 therefore never read past its end, and a shape the tests use can never reach a
 packed loop by accident.
 
-**What the gates are.** The existing family tests ride the GPU tiers. They now
+**What the gates are.** The existing kernel tests ride the GPU tiers. They now
 cover both paths: a tiny shape whose row width is 4 or 8 takes the packed
 loop, and a shape whose width is odd takes the scalar one. The CPU suite is
 unchanged, because the CPU backend has one loop and that loop is the
@@ -808,7 +809,7 @@ Two independent changes remove most of that traffic.
 Backward logits reads fall from 3 to 1 and scale passes from 2 to 0, which is
 about 17 GB less traffic per step.
 
-**The count applies to the fused family, and a GPU runs the fused family.**
+**The count applies to the fused classifier entry, and a GPU runs it.**
 `backends/cuda/caps.json` declares `override_classifier` on both `h100` and
 `t4`, so the CUDA path takes the fused kernel. `src/ops.cc` takes the
 composition only on a device without the bit. The CPU backend, the reference

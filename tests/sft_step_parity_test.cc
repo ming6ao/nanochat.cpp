@@ -247,22 +247,14 @@ void StageParameters(const Checkpoint& checkpoint, Model* model) {
   int staged = 0;
   for (const ParamView& view : model->params()) {
     const TensorRecord* record = checkpoint.Find(view.name);
-    if (record == nullptr) {
-      ADD_FAILURE() << std::string("the base checkpoint is missing '") +
-                           view.name + "'";
-      continue;
-    }
-    if (record->dtype != nanochat::DType::kFp32) {
-      ADD_FAILURE() << std::string(view.name) + ": the record is not float32";
-      continue;
-    }
-    if (record->numel() != view.count) {
-      ADD_FAILURE() << Format(
-          "%s: the checkpoint holds %lld values, the model %lld", view.name,
-          static_cast<long long>(record->numel()),
-          static_cast<long long>(view.count));
-      continue;
-    }
+    ASSERT_NE(record, nullptr)
+        << std::string("the base checkpoint is missing '") + view.name + "'";
+    ASSERT_EQ(record->dtype, nanochat::DType::kFp32)
+        << std::string(view.name) + ": the record is not float32";
+    ASSERT_EQ(record->numel(), view.count)
+        << Format("%s: the checkpoint holds %lld values, the model %lld",
+                  view.name, static_cast<long long>(record->numel()),
+                  static_cast<long long>(view.count));
     std::vector<float> host(static_cast<std::size_t>(view.count));
     std::memcpy(host.data(), record->data.data(),
                 static_cast<std::size_t>(view.count) * sizeof(float));
@@ -339,14 +331,12 @@ void RunParity(const std::string& step_path, const std::string& base_path) {
     const std::string data = "data/step/" + std::to_string(step);
     const Tensor& token_record = fixture.Get(data + "/tokens");
     const Tensor& target_record = fixture.Get(data + "/targets");
-    if (token_record.numel() !=
-            static_cast<std::int64_t>(accumulate) * batch * seq ||
-        target_record.numel() !=
-            static_cast<std::int64_t>(accumulate) * batch * seq) {
-      ADD_FAILURE()
-          << data + ": the micro-batch shape does not match the run shape";
-      break;
-    }
+    const std::int64_t expected_rows =
+        static_cast<std::int64_t>(accumulate) * batch * seq;
+    ASSERT_EQ(token_record.numel(), expected_rows)
+        << data + ": the micro-batch shape does not match the run shape";
+    ASSERT_EQ(target_record.numel(), expected_rows)
+        << data + ": the micro-batch shape does not match the run shape";
     const std::int32_t* tokens = token_record.i32();
     const std::int32_t* targets = target_record.i32();
 
@@ -421,15 +411,10 @@ void RunParity(const std::string& step_path, const std::string& base_path) {
   double total_want = 0.0;
   for (const ParamView& view : params) {
     const std::string record = prefix + view.name;
-    if (!fixture.Has(record)) {
-      ADD_FAILURE() << "fixture is missing record '" + record + "'";
-      continue;
-    }
+    ASSERT_TRUE(fixture.Has(record))
+        << "fixture is missing record '" + record + "'";
     const Tensor& want = fixture.Get(record);
-    if (want.numel() != view.count) {
-      ADD_FAILURE() << record + ": count mismatch";
-      continue;
-    }
+    ASSERT_EQ(want.numel(), view.count) << record + ": count mismatch";
     const std::vector<float> got = ReadCompute(view.value, view.count);
     double sum_got = 0.0;
     double sum_want = 0.0;
@@ -468,15 +453,14 @@ TEST(SftStepParityTest, Harness) {
     GTEST_SKIP() << "the golden is an fp32 artifact";
   }
   g_stop_on_first_failure = std::getenv("SFT_STEP_PARITY_STOP") != nullptr;
-  try {
+  const absl::Status gate1 = nanochat::RunCatching([&] {
     const std::string step_path =
         LocateFile(1, "tests/data/sft_step_fixture.bin");
     const std::string base_path =
         LocateFile(2, "tests/data/sft_base_fixture.ckpt");
     RunParity(step_path, base_path);
-  } catch (const std::exception& error) {
-    FAIL() << error.what();
-  }
+  });
+  ASSERT_THAT(gate1, IsOk());
   std::printf(
       "sft_step_parity: max errors (loss %.3g, grad_norm %.3g, param_l2 %.3g, "
       "schedule %.3g, final_param %.3g)%s\n",

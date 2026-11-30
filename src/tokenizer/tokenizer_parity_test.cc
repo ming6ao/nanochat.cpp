@@ -16,6 +16,8 @@
 #include <utility>
 #include <vector>
 
+#include "absl/status/status_matchers.h"
+#include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "nanochat/tokenizer.h"
 #include "src/tokenizer/split_pattern.h"
@@ -24,6 +26,8 @@
 #include "tests/test_main.h"
 
 namespace {
+
+using ::absl_testing::IsOk;
 
 using nanochat::oracle::Fixture;
 using nanochat::oracle::Tensor;
@@ -105,10 +109,8 @@ void CheckSplitCases(const Fixture& fixture) {
           Slice(pieces, piece_offsets, static_cast<std::size_t>(piece_index)));
     }
     const std::vector<std::string_view> actual = nanochat::SplitPattern(text);
-    if (actual.size() != expected.size()) {
-      ADD_FAILURE() << "split size mismatch for '" + text + "'";
-      continue;
-    }
+    ASSERT_EQ(actual.size(), expected.size())
+        << "split size mismatch for '" + text + "'";
     for (std::size_t i = 0; i < expected.size(); ++i) {
       EXPECT_EQ(actual[i], expected[i])
           << "split mismatch for '" + text + "' at piece " + std::to_string(i);
@@ -179,10 +181,8 @@ void CheckArtifact(const nanochat::Tokenizer& tokenizer,
       Ints(fixture, "merges/token_bytes_offsets");
   for (int index = 0; index < config_merges[0]; ++index) {
     std::string actual;
-    if (!tokenizer.AppendTokenBytes(256 + index, &actual)) {
-      ADD_FAILURE() << "AppendTokenBytes rejected a merge id";
-      continue;
-    }
+    ASSERT_TRUE(tokenizer.AppendTokenBytes(256 + index, &actual))
+        << "AppendTokenBytes rejected a merge id";
     const std::string expected =
         Slice(merge_bytes, merge_offsets, static_cast<std::size_t>(index));
     EXPECT_EQ(actual, expected)
@@ -193,10 +193,8 @@ void CheckArtifact(const nanochat::Tokenizer& tokenizer,
   const std::vector<int> token_offsets = Ints(fixture, "tokens/bytes_offsets");
   for (int id = 0; id < config_base[0]; ++id) {
     std::string actual;
-    if (!tokenizer.AppendTokenBytes(id, &actual)) {
-      ADD_FAILURE() << "AppendTokenBytes rejected a base id";
-      continue;
-    }
+    ASSERT_TRUE(tokenizer.AppendTokenBytes(id, &actual))
+        << "AppendTokenBytes rejected a base id";
     const std::string expected =
         Slice(token_bytes, token_offsets, static_cast<std::size_t>(id));
     EXPECT_EQ(actual, expected)
@@ -237,17 +235,13 @@ void CheckArtifact(const nanochat::Tokenizer& tokenizer,
 
 TEST(TokenizerParityTest, Harness) {
   std::string path;
-  try {
-    path = LocateFixture();
-  } catch (const std::exception& error) {
-    FAIL() << error.what();
-  }
+  const absl::Status gate1 =
+      nanochat::RunCatching([&] { path = LocateFixture(); });
+  ASSERT_THAT(gate1, IsOk());
   Fixture fixture;
-  try {
-    fixture = Fixture::Load(path);
-  } catch (const std::exception& error) {
-    FAIL() << error.what();
-  }
+  const absl::Status gate2 =
+      nanochat::RunCatching([&] { fixture = Fixture::Load(path); });
+  ASSERT_THAT(gate2, IsOk());
 
   const std::string pattern = Bytes(fixture, "config/pattern");
   const std::vector<int> merge_left = Ints(fixture, "merges/left");

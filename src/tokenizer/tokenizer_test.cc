@@ -48,11 +48,9 @@ std::vector<std::pair<std::string, std::uint32_t>> TinySpecials() {
 
 std::unique_ptr<nanochat::Tokenizer> LoadTiny(const std::string& name) {
   const std::string path = TempPath(name);
-  if (!nanochat::SaveTokenizer(path, nanochat::NanochatSplitPattern(),
-                               TinyMerges(), TinySpecials())) {
-    ADD_FAILURE() << "SaveTokenizer could not write the tiny artifact";
-    return nullptr;
-  }
+  EXPECT_TRUE(nanochat::SaveTokenizer(path, nanochat::NanochatSplitPattern(),
+                                      TinyMerges(), TinySpecials()))
+      << "SaveTokenizer could not write the tiny artifact";
   std::unique_ptr<nanochat::Tokenizer> tokenizer =
       nanochat::LoadTokenizer(path);
   EXPECT_NE(tokenizer, nullptr)

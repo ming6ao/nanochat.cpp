@@ -88,18 +88,13 @@ Config ConfigFromFixture(const Fixture& fixture) {
 void LoadParameters(const Fixture& fixture, Model* model) {
   for (const ParamView& view : model->params()) {
     const std::string record = std::string("param/") + view.name;
-    if (!fixture.Has(record)) {
-      ADD_FAILURE() << "fixture is missing parameter record '" + record + "'";
-      continue;
-    }
+    ASSERT_TRUE(fixture.Has(record))
+        << "fixture is missing parameter record '" + record + "'";
     const Tensor& source = fixture.Get(record);
-    if (source.numel() != view.count) {
-      ADD_FAILURE() << Format(
-          "parameter '%s' count mismatch: model %lld fixture %lld", view.name,
-          static_cast<long long>(view.count),
-          static_cast<long long>(source.numel()));
-      continue;
-    }
+    ASSERT_EQ(source.numel(), view.count)
+        << Format("parameter '%s' count mismatch: model %lld fixture %lld",
+                  view.name, static_cast<long long>(view.count),
+                  static_cast<long long>(source.numel()));
     std::vector<float> host(static_cast<std::size_t>(view.count));
     for (std::int64_t i = 0; i < view.count; ++i) {
       host[static_cast<std::size_t>(i)] = source.f32()[i];
@@ -220,10 +215,9 @@ void RunParity(const std::string& path) {
     std::vector<GeneratedSequence> rows;
     nanochat::GenerateBatch(model.get(), prompt.data(), prompt_len, greedy,
                             &rows);
-    if (rows.size() != 1) {
-      ADD_FAILURE() << Format("greedy batch produced %zu rows, want 1",
-                              rows.size());
-    } else {
+    ASSERT_EQ(rows.size(), 1u)
+        << Format("greedy batch produced %zu rows, want 1", rows.size());
+    {
       ExpectedRow want;
       want.tokens = effective;
       want.mask = mask;
@@ -238,10 +232,9 @@ void RunParity(const std::string& path) {
     std::vector<GeneratedSequence> rows;
     nanochat::GenerateBatch(model.get(), prompt.data(), prompt_len, batched,
                             &rows);
-    if (rows.size() != 3) {
-      ADD_FAILURE() << Format("determinism batch produced %zu rows, want 3",
-                              rows.size());
-    } else {
+    ASSERT_EQ(rows.size(), 3u)
+        << Format("determinism batch produced %zu rows, want 3", rows.size());
+    {
       for (std::size_t r = 0; r < rows.size(); ++r) {
         EXPECT_FALSE(rows[r].tokens != rows[0].tokens ||
                      rows[r].mask != rows[0].mask)
@@ -258,10 +251,9 @@ void RunParity(const std::string& path) {
     std::vector<GeneratedSequence> rows;
     nanochat::GenerateBatch(model.get(), prompt.data(), prompt_len, stopped,
                             &rows);
-    if (rows.size() != 1) {
-      ADD_FAILURE() << Format("global-stop batch produced %zu rows, want 1",
-                              rows.size());
-    } else {
+    ASSERT_EQ(rows.size(), 1u)
+        << Format("global-stop batch produced %zu rows, want 1", rows.size());
+    {
       EXPECT_TRUE(
           CheckRow("global-stop batch", rows[0],
                    ExpectedFromStop(prompt, generated, last_generated)));
@@ -277,10 +269,9 @@ void RunParity(const std::string& path) {
     std::vector<GeneratedSequence> rows;
     nanochat::GenerateBatch(model.get(), prompt.data(), prompt_len, per_row,
                             &rows);
-    if (rows.size() != 3) {
-      ADD_FAILURE() << Format("per-row-stop batch produced %zu rows, want 3",
-                              rows.size());
-    } else {
+    ASSERT_EQ(rows.size(), 3u)
+        << Format("per-row-stop batch produced %zu rows, want 3", rows.size());
+    {
       for (std::size_t r = 0; r < rows.size(); ++r) {
         EXPECT_TRUE(CheckRow("per-row-stop batch row " + std::to_string(r),
                              rows[r],
@@ -319,11 +310,9 @@ std::string LocateFixture() {
 }  // namespace
 
 TEST(GenerateParityTest, Harness) {
-  try {
-    RunParity(LocateFixture());
-  } catch (const std::exception& error) {
-    FAIL() << error.what();
-  }
+  const absl::Status gate1 =
+      nanochat::RunCatching([&] { RunParity(LocateFixture()); });
+  ASSERT_THAT(gate1, IsOk());
   std::printf("generate_parity: all checks passed\n");
 }
 

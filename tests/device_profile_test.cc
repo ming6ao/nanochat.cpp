@@ -484,8 +484,8 @@ struct DeclaredEntry {
     }
     const nanochat::json::Value* precision = entry.Find("reference_precision");
     if (precision == nullptr || !precision->is_string()) {
-      ADD_FAILURE() << where + " declares no string \"reference_precision\"";
-      continue;
+      return ::testing::AssertionFailure()
+             << where + " declares no string \"reference_precision\"";
     }
     declared.reference_precision = precision->string();
     if (!NeedInt(entry, "warp_size", where, &declared.warp_size)) continue;

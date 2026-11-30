@@ -118,10 +118,9 @@ void CompareParameters(const Model& a, const Model& b, const std::string& what,
 
 // Runs one rank of a fixed split batch: the forward mean over the rank's rows,
 // scaled by 1/world_size, reduced with a sum, then one optimizer step.
-std::unique_ptr<Model> RunFixedBatchRank(const Config& config, int rank,
-                                         int port, const int* tokens,
-                                         const int* targets, int rank_batch,
-                                         int seq, int row_offset) {
+absl::StatusOr<std::unique_ptr<Model>> RunFixedBatchRank(
+    const Config& config, int rank, int port, const int* tokens,
+    const int* targets, int rank_batch, int seq, int row_offset) {
   DistributedConfig distributed;
   distributed.rank = rank;
   distributed.world_size = 2;
@@ -129,13 +128,12 @@ std::unique_ptr<Model> RunFixedBatchRank(const Config& config, int rank,
   distributed.port = port;
   std::unique_ptr<GradientSync> sync =
       nanochat::CreateGradientSync(distributed);
-  if (sync == nullptr) return nullptr;
+  if (sync == nullptr) {
+    return absl::UnavailableError("the rank did not join the group");
+  }
 
   absl::StatusOr<std::unique_ptr<Model>> model_created = Model::Create(config);
-  if (!model_created.ok()) {
-    ADD_FAILURE() << model_created.status();
-    return nullptr;
-  }
+  if (!model_created.ok()) return model_created.status();
   std::unique_ptr<Model> model = std::move(*model_created);
   model->InitWeights(kSeed);
   SchedulerConfig scheduler_config;
@@ -191,19 +189,19 @@ TEST(TrainParallelTest, TwoRanksEqualOneRank) {
   ASSERT_GT(port, 0) << "cannot find a free port";
   const int half = batch / 2;
 
-  std::unique_ptr<Model> rank1_model;
+  absl::StatusOr<std::unique_ptr<Model>> rank1_model;
   std::thread worker([&] {
     rank1_model = RunFixedBatchRank(config, 1, port, tokens.data(),
                                     targets.data(), half, seq, half);
   });
-  std::unique_ptr<Model> rank0_model = RunFixedBatchRank(
+  absl::StatusOr<std::unique_ptr<Model>> rank0_model = RunFixedBatchRank(
       config, 0, port, tokens.data(), targets.data(), half, seq, 0);
   worker.join();
 
-  ASSERT_FALSE(rank0_model == nullptr || rank1_model == nullptr)
-      << "a rank did not join the gradient-sync group";
-  CompareParameters(*rank0_model, *reference, "rank 0 vs one rank", 1e-4);
-  CompareParameters(*rank1_model, *reference, "rank 1 vs one rank", 1e-4);
+  ASSERT_THAT(rank0_model, IsOk()) << "rank 0 did not join the group";
+  ASSERT_THAT(rank1_model, IsOk()) << "rank 1 did not join the group";
+  CompareParameters(**rank0_model, *reference, "rank 0 vs one rank", 1e-4);
+  CompareParameters(**rank1_model, *reference, "rank 1 vs one rank", 1e-4);
 }
 
 // A fixed in-memory document source, as in `src/harness_test.cc`.

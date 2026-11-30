@@ -125,7 +125,7 @@ constant of the flagship model. The contract does not know the model (Rule 1).
 | **Name** | `rope` — `Caps::kFeatureRope` |
 | **Meaning** | Rotary position embedding applied to the query and key rows of one head before attention, with the position taken from the row's index in the sequence |
 | **Numeric obligation** | For head width `D` and half width `H = D/2`, the angle of table row `t` and channel `d` is `theta = t * rope_base ** (-2d/D)`, `d` in `[0, H)`. The device reads fp32 `cos`/`sin` tables of shape `[seq, H]` from device memory; the host builds them, so trig precision is above the seam and is not the device's obligation. The device's obligation is the rotation of the half-split pair `(x[d], x[d+H])` to `(x[d]*cos + x[d+H]*sin, -x[d]*sin + x[d+H]*cos)`, followed by the qk scale, at one rounding per output element. The result matches the committed q/k fixture within the model's `tolerances.json` |
-| **Owning layer** | Backend arithmetic. The rotate-pair arithmetic runs inside the pointwise family (see [the pointwise op codes](#the-pointwise-op-codes)); the position block kind that uses it is in [the block kinds](#the-block-kinds). No entry point exists for `rope` alone, and none is added |
+| **Owning layer** | Backend arithmetic. The rotate-pair arithmetic runs inside the pointwise entries (see [the pointwise op codes](#the-pointwise-op-codes)); the position block kind that uses it is in [the block kinds](#the-block-kinds). No entry point exists for `rope` alone, and none is added |
 | **Declared by** | model `requires`; device `caps.json` |
 
 ### `sliding_window`
@@ -193,7 +193,7 @@ constant of the flagship model. The contract does not know the model (Rule 1).
 | | |
 |---|---|
 | **Name** | `primitive_tier_complete` — `Caps::kFeaturePrimitiveTierComplete` |
-| **Meaning** | The linked backend build supplies every required primitive of [build and test isolation](model-bringup.md#build-and-test-isolation) in `docs/model-bringup.md` — the six utilities, both GEMM entries, both reductions, the pointwise family with every op code, gather and scatter-add, the smear pair, and causal group-query attention in both the full and the sliding variant at one tile size. The inventory is [docs/kernels.md](kernels.md); this section does not restate it |
+| **Meaning** | The linked backend build supplies every required primitive of [build and test isolation](model-bringup.md#build-and-test-isolation) in `docs/model-bringup.md` — the six utilities, both GEMM entries, both reductions, the pointwise entries with every op code, gather and scatter-add, the smear pair, and causal group-query attention in both the full and the sliding variant at one tile size. The inventory is [docs/kernels.md](kernels.md); this section does not restate it |
 | **Numeric obligation** | Every primitive passes its own correctness test at the tier the backend claims (T0 CPU, the simulator, or T1 GPU correctness), and the composition tier built over those primitives passes the five graphs of `docs/model.md`. A backend that omits one required primitive supplies **no** bit of this name: the tier is complete or absent, and there is no partial claim. Its absence is a named plan rejection, because the planner cannot resolve a composition to a primitive the backend lacks |
 | **Owning layer** | Backend, and the planner that reads it |
 | **Declared by** | backend build; `caps.json` carries the checked claim |
@@ -360,7 +360,7 @@ Related material:
 - [model.md](model.md) — the five graphs, the workspace, and
   the slot names as they exist in the tree today.
 - [kernels.md](kernels.md) — the primitive inventory. This section
-  refers to entry points by family name and does not restate the inventory.
+  refers to entry points by their own names and does not restate the inventory.
 
 ## The block entry
 
@@ -564,11 +564,11 @@ belongs to is **kernel seam 3** ([the contract versions](#the-contract-versions)
 Related material:
 
 - [the capability bits](#the-capability-bits) — the bit that says a device supplies
-  the pointwise family, and the rule that a bound belongs to a code and not to a
+  the pointwise entries, and the rule that a bound belongs to a code and not to a
   bit.
 - [the block kinds](#the-block-kinds) — the kinds whose compositions are built from
   these codes, and the slots they declare.
-- [kernels.md](kernels.md) — the tier the family sits in. This
+- [kernels.md](kernels.md) — the tier the pointwise entries sit in. This
   file does not restate the inventory.
 
 ## Why the enum stays closed
@@ -599,7 +599,7 @@ instead of the scalar argument list they take today. The block is:
 | Field | Meaning |
 |---|---|
 | `op` | The code. Closed enum, above |
-| `count` | The number of elements in `a`, `b`, `out`, and in the gradient tensors. One flat count: the family is elementwise and never sees a shape |
+| `count` | The number of elements in `a`, `b`, `out`, and in the gradient tensors. One flat count: these codes are elementwise and never see a shape |
 | `row_width` | The number of elements per row, for the codes that read a shaped operand. **Read by `kRowScale`** as the width of the dense row, and **by `kRotatePair`** as the width of one head. 0 means "not a shaped call" |
 | `alpha` | The first scalar. Its meaning is per code: the multiplier for `kScale`/`kScaleAdd`/`kAffine`/`kRotatePair`, the cap for `kSoftcap`. Unused by the codes that read no scalar |
 | `beta` | The second scalar. Its meaning is per code: the second multiplier for `kScaleAdd`, the subtrahend for `kAffine`. Unused elsewhere |
@@ -688,8 +688,9 @@ The code computes `out[r, c] = a[r] * b[r, c]` with no materialized
 
 **Why it is an op code and not a new entry point.**
 
-- The access pattern is the one the family already implements: one elementwise
-  loop over `count` elements, with a shape parameter. A primitive tier is
+- The access pattern is the one the pointwise entries already implement: one
+  elementwise loop over `count` elements, with a shape parameter. A primitive
+  tier is
   counted in entry points, and every entry point is a thing every device must
   implement forever (the required bring-up cost is the primitive tier,
   and each new entry point raises it).
@@ -725,10 +726,10 @@ position, so the entry of a pair is `cos_table[t * h + d]` and
 `sin_table[t * h + d]` for `d` in `[0, h)`. This is the layout of the model's
 own tables, so a caller passes them through and copies nothing. Both are
 `float` on every device: a rotary table is a constant of the graph, in the
-same family as `rstd` and the master weights, so a bf16 build does not narrow
+same class as `rstd` and the master weights, so a bf16 build does not narrow
 it and the code does not read them through `b`.
 
-**The iteration space.** The family's flat codes run one thread per element.
+**The iteration space.** The flat pointwise codes run one thread per element.
 This code runs **one thread per pair**: the pair `(base + d, base + h + d)` of
 row `r = j / h`, column `d = j % h`, with `base = r * row_width`. A pair is
 one thread's whole job, and that is what keeps `out` allowed to alias `a`: an

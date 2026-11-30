@@ -27,12 +27,16 @@
 #include <string>
 #include <vector>
 
+#include "absl/status/status_matchers.h"
+#include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "nanochat/tensor.h"
 #include "tests/numerics_trace.h"
 #include "tests/test_main.h"
 
 namespace {
+
+using ::absl_testing::IsOk;
 
 using nanochat::Config;
 using nanochat::numerics::BackendName;
@@ -91,25 +95,33 @@ void CheckMargin(const std::string& what, double margin) {
 // Compares two runs of the same build, record by record. The device kernels use
 // atomic scatter-adds, so this is the device determinism clause: the discrete
 // records must not move between two runs of one binary.
-int CompareRuns(const std::vector<Record>& first,
-                const std::vector<Record>& second, const std::string& label) {
+// Answers an `AssertionResult`, so the caller states the expectation and the
+// first records that differ reach the message.
+::testing::AssertionResult CompareRuns(const std::vector<Record>& first,
+                                       const std::vector<Record>& second,
+                                       const std::string& label) {
   if (first.size() != second.size()) {
-    ADD_FAILURE() << label + ": record count " + std::to_string(first.size()) +
-                         " differs from " + std::to_string(second.size());
-    return 1;
+    return ::testing::AssertionFailure()
+           << label + ": record count " + std::to_string(first.size()) +
+                  " differs from " + std::to_string(second.size());
   }
-  int failures = 0;
+  std::vector<std::string> issues;
   for (std::size_t i = 0; i < first.size(); ++i) {
     const Record& a = first[i];
     const Record& b = second[i];
     if (a.name != b.name || a.dtype != b.dtype || a.shape != b.shape ||
         a.payload != b.payload) {
-      ADD_FAILURE() << label + ": record '" + a.name +
-                           "' differs between two runs";
-      ++failures;
+      issues.push_back(label + ": record '" + a.name +
+                       "' differs between two runs");
     }
   }
-  return failures;
+  if (issues.empty()) return ::testing::AssertionSuccess();
+  ::testing::AssertionResult failure = ::testing::AssertionFailure();
+  for (std::size_t i = 0; i < issues.size() && i < 4; ++i) {
+    failure << (i == 0 ? "" : "; ") << issues[i];
+  }
+  if (issues.size() > 4) failure << "; and " << issues.size() - 4 << " more";
+  return failure;
 }
 
 void RunTrace() {
@@ -133,7 +145,7 @@ void RunTrace() {
 
   const nanochat::numerics::TraceComparison comparison =
       CompareTraces(records, golden, "numerics_trace");
-  g_failures += comparison.failures;
+  EXPECT_EQ(comparison.failures, 0) << "records disagree with the golden";
   std::printf("numerics_trace: compared %d records in section %s\n",
               comparison.compared, PrecisionName().c_str());
 
@@ -152,29 +164,21 @@ void RunTrace() {
     // same discrete records, because the CUDA kernels use atomic scatter-adds.
     const std::vector<Record> repeat =
         RunTrace(config, shape, tokenizer_path, nullptr);
-    g_failures += CompareRuns(records, repeat, "numerics_trace/repeat");
+    EXPECT_TRUE(CompareRuns(records, repeat, "numerics_trace/repeat"));
     std::printf("numerics_trace: repeat: compared %d records\n",
                 static_cast<int>(repeat.size()));
   }
 
-  if (g_failures == 0) {
-    std::printf("numerics_trace: OK (bpb %.6f, sft loss %.6f, rl loss %.6f)\n",
-                stats.eval_bpb, stats.sft_loss, stats.rl_loss);
-    return 0;
-  }
-  std::fprintf(stderr, "numerics_trace: %d failure(s)\n", g_failures);
-  return 1;
+  std::printf("numerics_trace: bpb %.6f, sft loss %.6f, rl loss %.6f\n",
+              stats.eval_bpb, stats.sft_loss, stats.rl_loss);
 }
 
 }  // namespace
 
 TEST(NumericsTraceTest, Harness) {
   nanochat::numerics::PinSingleThreaded();
-  try {
-    RunTrace();
-  } catch (const std::exception& error) {
-    FAIL() << error.what();
-  }
+  const absl::Status gate1 = nanochat::RunCatching([&] { RunTrace(); });
+  ASSERT_THAT(gate1, IsOk());
 }
 
 int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

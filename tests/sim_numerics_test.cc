@@ -113,10 +113,8 @@ Snapshot RunOnePass() {
   const int vocab = config.vocab_size;
 
   absl::StatusOr<std::unique_ptr<Model>> model_created = Model::Create(config);
-  if (!model_created.ok()) {
-    ADD_FAILURE() << model_created.status();
-    return Snapshot();
-  }
+  EXPECT_THAT(model_created, IsOk());
+  if (!model_created.ok()) return Snapshot();
   std::unique_ptr<Model> model = std::move(*model_created);
   model->InitWeights(kSeed);
   auto* impl = static_cast<TrainModel*>(model.get());

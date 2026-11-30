@@ -619,14 +619,14 @@ TEST(OptimTest, InitLrFrac) {
     int scaled_kind = -1;
     float full_lr = 0.0f;
     float scaled_lr = 0.0f;
-    if (!nanochat::OptimizerParamGroupForTest(full_optimizer.get(), view.name,
-                                              &full_kind, nullptr, nullptr,
-                                              &full_lr) ||
-        !nanochat::OptimizerParamGroupForTest(scaled_optimizer.get(), view.name,
-                                              &scaled_kind, nullptr, nullptr,
-                                              &scaled_lr)) {
-      FAIL() << "init_lr_frac: unclassified parameter " << view.name;
-    }
+    const bool full_known = nanochat::OptimizerParamGroupForTest(
+        full_optimizer.get(), view.name, &full_kind, nullptr, nullptr,
+        &full_lr);
+    const bool scaled_known = nanochat::OptimizerParamGroupForTest(
+        scaled_optimizer.get(), view.name, &scaled_kind, nullptr, nullptr,
+        &scaled_lr);
+    ASSERT_TRUE(full_known && scaled_known)
+        << "init_lr_frac: unclassified parameter " << view.name;
     EXPECT_EQ(full_kind, scaled_kind)
         << "init_lr_frac: the grouping changed with the scale: " +
                std::string(view.name);

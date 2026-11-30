@@ -48,9 +48,9 @@ Six rules hold the whole.
 
 Rule 6 keeps the vocabulary at about a dozen names. The tree now holds no
 exception. The last one was the bf16 flash backward, which stated its own
-`mma.sync` and `ldmatrix`; that family left the tree, and the two kernels that
-replaced it reach the warpgroup instruction through `hopper_ops.cuh`. So every
-fused family has an emulated comparison ([Coverage](#coverage)).
+`mma.sync` and `ldmatrix`. Those two kernels left the tree, and the two kernels
+that replaced them reach the warpgroup instruction through `hopper_ops.cuh`. So
+every fused kernel has an emulated comparison ([Coverage](#coverage)).
 
 ## The device answer
 
@@ -141,12 +141,12 @@ registration hooks pass it back.
 ### The symbols it exports
 
 The version nodes are `libcudart.so.12`, `libcublas.so.12`, and
-`libcublasLt.so.12`. The mock covers six families: memory and device; launch;
+`libcublasLt.so.12`. The mock covers six groups: memory and device; launch;
 cooperative; cuBLAS; cuBLASLt; and streams, events, and graphs. A production
 binary reaches the first five today. `check_symbols.py` reads the version script
 as the required set. It compares the mock with the undefined symbols of a real
 CUDA binary, and it fails on a missing name. The version script is therefore the
-one list, and this section states only the families.
+one list, and this section states only the groups.
 
 Two answers are the design's. `cudaDevAttrCooperativeLaunch` answers **0**, and
 `cudaOccupancyMaxActiveBlocksPerMultiprocessor` answers **1**. A run therefore
@@ -209,7 +209,7 @@ on the host, and it compares each result with the CPU backend.
 4. **Blocks run one at a time,** in `(z, y, x)` order. A block that cannot
    release a barrier stops with a diagnostic. A thread that spins on a flag
    another thread writes never returns to the scheduler, so that form does hang,
-   and no family in the tree writes it.
+   and no device kernel in the tree writes it.
 5. **The engine defers nothing.** A commit, a staged copy, and a barrier wait
    complete where they are written.
 
@@ -309,7 +309,7 @@ model being expressible.
 
 | Feature | The floor |
 |---|---|
-| The norms, the pointwise family, the optimizer, the smear | geometry, block memory, a block barrier |
+| The norms, the pointwise codes, the optimizer, the smear | geometry, block memory, a block barrier |
 | The softmax reductions, the attention masks | the warp shuffle, because a reduction over a warp depends on the lane order |
 | The attention tile, the grouped-query widening | `blockIdx` in three dimensions, and the dynamic block buffer |
 | Embedding scatter-add, the gradient norm, the span reduction | an atomic add |

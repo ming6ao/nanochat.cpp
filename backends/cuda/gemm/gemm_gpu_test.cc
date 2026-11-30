@@ -180,11 +180,8 @@ void RunCase(const Case& c) {
            CopyDir::kHostToDevice);
     const bool took =
         Runner::Run(params, a, b, static_cast<COut*>(dev_got), schedule);
-    if (!took) {
-      ADD_FAILURE() << c.name << ": the " << Runner::Name()
-                    << " refused a shape it claims to serve";
-      break;
-    }
+    ASSERT_TRUE(took) << c.name << ": " << Runner::Name()
+                      << " refused a shape it claims to serve";
     Synchronize();
     Memcpy(got.data(), dev_got, got.size() * sizeof(COut),
            CopyDir::kDeviceToHost);
@@ -206,13 +203,12 @@ void RunCase(const Case& c) {
         worst_index = i;
       }
     }
-    if (worst > 1.0) {
-      ADD_FAILURE() << c.name << " (" << Runner::Name() << " " << schedule
-                    << ") at element " << worst_index << ": candidate "
-                    << static_cast<double>(got[worst_index]) << ", cuBLAS "
-                    << static_cast<double>(want[worst_index]) << ", " << worst
-                    << " times the bound";
-    }
+    EXPECT_LE(worst, 1.0) << c.name << " (" << Runner::Name() << " " << schedule
+                          << ") at element " << worst_index << ": candidate "
+                          << static_cast<double>(got[worst_index])
+                          << ", cuBLAS "
+                          << static_cast<double>(want[worst_index]) << ", "
+                          << worst << " times the bound";
   }
 
   Free(dev_a);

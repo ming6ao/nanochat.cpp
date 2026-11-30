@@ -33,8 +33,10 @@
 #include <utility>
 #include <vector>
 
+#include "absl/status/status_matchers.h"
 #include "backends/cuda/caps_names.h"
 #include "backends/cuda/device.h"
+#include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "nanochat/device_profile.h"
 #include "nanochat/kernels.h"
@@ -46,6 +48,8 @@
 // The project's tests are plain `main` binaries with a failure counter, so the
 // helpers are local rather than a framework.
 namespace {
+
+using ::absl_testing::IsOk;
 
 using nanochat::Caps;
 using nanochat::FusedOverride;
@@ -66,11 +70,10 @@ std::string BitNames(std::uint64_t mask) {
   return names.empty() ? "(none)" : names;
 }
 
-std::string ReadFile(const char* path) {
+absl::StatusOr<std::string> ReadFile(const char* path) {
   std::FILE* file = std::fopen(path, "rb");
   if (file == nullptr) {
-    ADD_FAILURE() << "cannot open " << path;
-    return std::string();
+    return absl::NotFoundError(std::string("cannot open ") + path);
   }
   std::string text;
   char buffer[4096];
@@ -103,9 +106,8 @@ struct DeviceEntry {
 // test needs is `"name": "<device>"` followed by `"features": [ "<bit>", ... ]`
 // inside each device object. A real JSON parser would hide which bytes the test
 // relies on, and this test is about the bytes.
-std::vector<DeviceEntry> ParseDevices(const std::string& text, bool* ok) {
+absl::StatusOr<std::vector<DeviceEntry>> ParseDevices(const std::string& text) {
   std::vector<DeviceEntry> devices;
-  *ok = true;
   std::size_t pos = 0;
   while (true) {
     const std::size_t name_key = text.find("\"name\":", pos);
@@ -113,16 +115,12 @@ std::vector<DeviceEntry> ParseDevices(const std::string& text, bool* ok) {
     std::size_t cursor = name_key + std::strlen("\"name\":");
     DeviceEntry entry;
     if (!NextQuoted(text, &cursor, &entry.name)) {
-      ADD_FAILURE() << "a \"name\" key has no string value";
-      *ok = false;
-      return devices;
+      return absl::InvalidArgumentError("a \"name\" key has no string value");
     }
     const std::size_t features_key = text.find("\"features\":", cursor);
     if (features_key == std::string::npos) {
-      ADD_FAILURE() << "the device \"" + entry.name +
-                           "\" declares no \"features\" list";
-      *ok = false;
-      return devices;
+      return absl::InvalidArgumentError("the device \"" + entry.name +
+                                        "\" declares no \"features\" list");
     }
     const std::size_t open_bracket = text.find('[', features_key);
     const std::size_t close_bracket = open_bracket == std::string::npos
@@ -130,10 +128,8 @@ std::vector<DeviceEntry> ParseDevices(const std::string& text, bool* ok) {
                                           : text.find(']', open_bracket);
     if (open_bracket == std::string::npos ||
         close_bracket == std::string::npos) {
-      ADD_FAILURE() << "the \"features\" list of \"" + entry.name +
-                           "\" is not an array";
-      *ok = false;
-      return devices;
+      return absl::InvalidArgumentError("the \"features\" list of \"" +
+                                        entry.name + "\" is not an array");
     }
     const std::size_t inner_begin = open_bracket + 1;
     const std::string inner =
@@ -154,17 +150,16 @@ std::uint64_t BitsForNames(const std::vector<std::string>& names,
   std::uint64_t mask = 0;
   for (const std::string& name : names) {
     std::uint64_t bit = 0;
-    if (!nanochat::cuda_backend::ParseCapabilityName(name.c_str(), &bit)) {
-      ADD_FAILURE() << "the device \"" + device +
-                           "\" declares the capability name \"" + name +
-                           "\", which the bits table of docs/contract.md, "
-                           "version 1, does "
-                           "not define (or "
-                           "which has no constant in "
-                           "include/nanochat/tensor.h). A name with "
-                           "no mapping is an error, never a dropped row.";
-      continue;
-    }
+    const bool known =
+        nanochat::cuda_backend::ParseCapabilityName(name.c_str(), &bit);
+    EXPECT_TRUE(known) << "the device \"" + device +
+                              "\" declares the capability name \"" + name +
+                              "\", which the bits table of docs/contract.md, "
+                              "version 1, does not define (or "
+                              "which has no constant in "
+                              "include/nanochat/tensor.h). A name with "
+                              "no mapping is an error, never a dropped row.";
+    if (!known) continue;
     EXPECT_EQ((mask & bit), 0u)
         << "the device \"" + device + "\" declares \"" + name +
                "\" twice; a caps file lists each bit once";
@@ -181,8 +176,11 @@ TEST(CapsTest, Harness) {
   ASSERT_GE(nanochat::TestArguments().size(), 1u)
       << "the target names 1 fixture(s)";
 
-  const std::string text = ReadFile(nanochat::TestArguments()[0].c_str());
-  ASSERT_FALSE(text.empty());
+  const absl::StatusOr<std::string> read =
+      ReadFile(nanochat::TestArguments()[0].c_str());
+  ASSERT_THAT(read, IsOk());
+  ASSERT_FALSE(read->empty());
+  const std::string& text = *read;
 
   // --- the declaration's own shape -----------------------------------------
   // //
@@ -193,10 +191,10 @@ TEST(CapsTest, Harness) {
   EXPECT_NE(text.find("\"backend\": \"cuda\""), std::string::npos)
       << "caps.json does not name the cuda backend";
 
-  bool parsed = false;
-  const std::vector<DeviceEntry> devices = ParseDevices(text, &parsed);
-  ASSERT_TRUE(parsed && !devices.empty())
-      << "caps.json declares no device entry";
+  const absl::StatusOr<std::vector<DeviceEntry>> parsed = ParseDevices(text);
+  ASSERT_THAT(parsed, IsOk());
+  ASSERT_FALSE(parsed->empty()) << "caps.json declares no device entry";
+  const std::vector<DeviceEntry>& devices = *parsed;
 
   // --- every name in the file maps to a constant ---------------------------
   // //

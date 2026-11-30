@@ -163,12 +163,7 @@ void RunTokenLifetime() {
       << "token: Done after completion returned false";
   EXPECT_EQ(receiver.Wait(recv_token, deadline), WaitResult::kCompleted)
       << "token: a second Wait did not return completed";
-  for (std::size_t i = 0; i < payload.size(); ++i) {
-    if (got[i] != payload[i]) {
-      ADD_FAILURE() << "token: payload mismatch";
-      break;
-    }
-  }
+  EXPECT_EQ(got, payload) << "token: the payload did not arrive intact";
 }
 
 }  // namespace

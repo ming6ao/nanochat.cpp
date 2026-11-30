@@ -149,9 +149,13 @@ class VectorSource : public nanochat::DocumentSource {
   std::size_t index_ = 0;
 };
 
-void CheckRows(const Fixture& fixture,
-               const std::vector<std::string>& documents,
-               nanochat::Tokenizer* tokenizer) {
+// Drives a `DataLoader` over the fixture documents and answers a status: the
+// first batch that disagrees with the fixture names the step, the index, and
+// the two values. The helper holds no assertion, so the caller states the
+// expectation once.
+absl::Status CompareLoaderBatches(const Fixture& fixture,
+                                  const std::vector<std::string>& documents,
+                                  nanochat::Tokenizer* tokenizer) {
   auto shared = std::make_shared<std::vector<std::string>>(documents);
   const int source_batch = fixture.source_batch;
   nanochat::DocumentSourceFactory factory = [shared, source_batch]()
@@ -167,31 +171,27 @@ void CheckRows(const Fixture& fixture,
   for (std::size_t step = 0; step < fixture.tokens.size(); ++step) {
     std::vector<int> tokens(expected);
     std::vector<int> targets(expected);
-    ASSERT_TRUE(loader.Next(tokens.data(), targets.data()))
-        << "Next returned false at step " + std::to_string(step);
-    if (tokens != fixture.tokens[step]) {
-      for (std::size_t i = 0; i < expected; ++i) {
-        if (tokens[i] != fixture.tokens[step][i]) {
-          ADD_FAILURE() << "token mismatch at step " + std::to_string(step) +
-                               " index " + std::to_string(i) + ": got " +
-                               std::to_string(tokens[i]) + ", want " +
-                               std::to_string(fixture.tokens[step][i]);
-          break;
-        }
-      }
+    if (!loader.Next(tokens.data(), targets.data())) {
+      return absl::InternalError(
+          "step " + std::to_string(step) +
+          ": the loader returned no batch: " + loader.LastError());
     }
-    if (targets != fixture.targets[step]) {
-      for (std::size_t i = 0; i < expected; ++i) {
-        if (targets[i] != fixture.targets[step][i]) {
-          ADD_FAILURE() << "target mismatch at step " + std::to_string(step) +
-                               " index " + std::to_string(i) + ": got " +
-                               std::to_string(targets[i]) + ", want " +
-                               std::to_string(fixture.targets[step][i]);
-          break;
-        }
+    for (std::size_t i = 0; i < expected; ++i) {
+      if (tokens[i] != fixture.tokens[step][i]) {
+        return absl::InternalError(
+            "token mismatch at step " + std::to_string(step) + " index " +
+            std::to_string(i) + ": got " + std::to_string(tokens[i]) +
+            ", want " + std::to_string(fixture.tokens[step][i]));
+      }
+      if (targets[i] != fixture.targets[step][i]) {
+        return absl::InternalError(
+            "target mismatch at step " + std::to_string(step) + " index " +
+            std::to_string(i) + ": got " + std::to_string(targets[i]) +
+            ", want " + std::to_string(fixture.targets[step][i]));
       }
     }
   }
+  return absl::OkStatus();
 }
 
 }  // namespace
@@ -205,7 +205,8 @@ TEST(LoaderParityTest, Harness) {
   std::unique_ptr<nanochat::Tokenizer> tokenizer =
       nanochat::LoadTokenizer(nanochat::TestArguments()[1]);
   ASSERT_NE(tokenizer, nullptr) << "cannot load the tokenizer";
-  CheckRows(fixture, fixture.documents, tokenizer.get());
+  ASSERT_THAT(CompareLoaderBatches(fixture, fixture.documents, tokenizer.get()),
+              IsOk());
 }
 
 int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

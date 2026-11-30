@@ -423,11 +423,8 @@ void CheckValueOperandReads() {
       }
     }
   }
-  if (bad != 0) {
-    std::fprintf(stderr, "  %d reads differ\n", bad);
-    ADD_FAILURE() << "the staged value operand does not read back" << " ("
-                  << "value operand" << ")";
-  }
+  EXPECT_EQ(bad, 0) << "the staged value operand does not read back"
+                    << " (value operand)";
 }
 
 void RunValueCase() {
@@ -586,15 +583,14 @@ void CheckEncoderRefusals() {
   const cuuint32_t empty_box[2] = {0, kKeys};
   const cuuint32_t wide_box[2] = {32, kKeys};
 
-  if (cuTensorMapEncodeTiled(
-          &map, CU_TENSOR_MAP_DATA_TYPE_BFLOAT16, 2, source.data(), dims,
-          bad_strides, box, element, CU_TENSOR_MAP_INTERLEAVE_NONE,
-          CU_TENSOR_MAP_SWIZZLE_128B, CU_TENSOR_MAP_L2_PROMOTION_NONE,
-          CU_TENSOR_MAP_FLOAT_OOB_FILL_NONE) != CUDA_ERROR_INVALID_VALUE) {
-    ADD_FAILURE()
-        << "a stride that is not a multiple of sixteen bytes was accepted"
-        << " (" << "encoder refusals" << ")";
-  }
+  EXPECT_EQ(cuTensorMapEncodeTiled(
+                &map, CU_TENSOR_MAP_DATA_TYPE_BFLOAT16, 2, source.data(), dims,
+                bad_strides, box, element, CU_TENSOR_MAP_INTERLEAVE_NONE,
+                CU_TENSOR_MAP_SWIZZLE_128B, CU_TENSOR_MAP_L2_PROMOTION_NONE,
+                CU_TENSOR_MAP_FLOAT_OOB_FILL_NONE),
+            CUDA_ERROR_INVALID_VALUE)
+      << "a stride that is not a multiple of sixteen bytes was accepted"
+      << " (encoder refusals)";
   EXPECT_EQ(cuTensorMapEncodeTiled(
                 &map, CU_TENSOR_MAP_DATA_TYPE_BFLOAT16, 2, source.data(), dims,
                 strides, empty_box, element, CU_TENSOR_MAP_INTERLEAVE_NONE,

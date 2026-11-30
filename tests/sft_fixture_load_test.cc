@@ -298,11 +298,9 @@ void CheckStepFixture(const std::string& path) {
       const Tensor& targets = fixture.Get(data + "/targets");
       const std::int32_t* values = targets.i32();
       for (std::int64_t i = 0; i < targets.numel(); ++i) {
-        if (values[i] < -1 || values[i] >= 256) {
-          ADD_FAILURE() << Format("%s/targets[%lld] = %d", data.c_str(),
-                                  static_cast<long long>(i), values[i]);
-          break;
-        }
+        EXPECT_TRUE(values[i] >= -1 && values[i] < 256)
+            << Format("%s/targets[%lld] = %d", data.c_str(),
+                      static_cast<long long>(i), values[i]);
       }
     }
   }
@@ -359,11 +357,8 @@ void CheckLoopFixture(const std::string& path) {
       // An id the fixture never emits can carry zero bytes; a negative count is
       // never valid, and a table that sums to zero would divide by zero in the
       // bits-per-byte metric (design decision D6).
-      if (bytes[i] < 0) {
-        ADD_FAILURE() << Format("config/token_bytes[%lld] = %d",
-                                static_cast<long long>(i), bytes[i]);
-        break;
-      }
+      EXPECT_GE(bytes[i], 0) << Format("config/token_bytes[%lld] = %d",
+                                       static_cast<long long>(i), bytes[i]);
       total += bytes[i];
     }
     EXPECT_TRUE(total > 0)
@@ -488,11 +483,8 @@ void CheckBaseCheckpoint(const std::string& path, const Fixture& step_fixture) {
 
   for (const ExpectedRecord& expected : kParameters) {
     const TensorRecord* record = checkpoint.Find(expected.name);
-    if (record == nullptr) {
-      ADD_FAILURE() << std::string("base checkpoint is missing '") +
-                           expected.name + "'";
-      continue;
-    }
+    ASSERT_NE(record, nullptr)
+        << std::string("base checkpoint is missing '") + expected.name + "'";
     EXPECT_EQ(record->dtype, nanochat::DType::kFp32)
         << std::string(expected.name) + ": the payload is not float32";
     EXPECT_EQ(record->shape, expected.shape)
@@ -505,12 +497,9 @@ void CheckBaseCheckpoint(const std::string& path, const Fixture& step_fixture) {
   }
   for (const ExpectedRecord& expected : kOptimizerState) {
     const TensorRecord* record = checkpoint.FindOptimizerState(expected.name);
-    if (record == nullptr) {
-      ADD_FAILURE() << std::string(
-                           "base checkpoint is missing optimizer state '") +
-                           expected.name + "'";
-      continue;
-    }
+    ASSERT_NE(record, nullptr)
+        << std::string("base checkpoint is missing optimizer state '") +
+               expected.name + "'";
     EXPECT_EQ(record->dtype, nanochat::DType::kFp32)
         << std::string(expected.name) + ": the payload is not float32";
     EXPECT_EQ(record->shape, expected.shape)
@@ -619,11 +608,9 @@ void CheckPackFixture(const std::string& path) {
     for (const nanochat::json::Value& entry : render->array()) {
       const nanochat::json::Value* ids = entry.Find("ids");
       const nanochat::json::Value* mask = entry.Find("mask");
-      if (ids == nullptr || mask == nullptr || !ids->is_array() ||
-          !mask->is_array()) {
-        ADD_FAILURE() << "render: an entry has no ids or no mask";
-        continue;
-      }
+      ASSERT_FALSE(ids == nullptr || mask == nullptr || !ids->is_array() ||
+                   !mask->is_array())
+          << "render: an entry has no ids or no mask";
       EXPECT_TRUE(ids->array().size() == mask->array().size())
           << "render: ids and mask differ in length";
     }
@@ -697,7 +684,7 @@ void CheckPackFixture(const std::string& path) {
 }  // namespace
 
 TEST(SftFixtureLoadTest, Harness) {
-  try {
+  const absl::Status gate1 = nanochat::RunCatching([&] {
     const std::string step_path =
         LocateFile(1, "tests/data/sft_step_fixture.bin");
     const std::string loop_path =
@@ -715,9 +702,8 @@ TEST(SftFixtureLoadTest, Harness) {
     CheckShard(shard_path, step_fixture);
     CheckBaseCheckpoint(base_path, step_fixture);
     CheckPackFixture(pack_path);
-  } catch (const std::exception& error) {
-    FAIL() << error.what();
-  }
+  });
+  ASSERT_THAT(gate1, IsOk());
   std::printf(
       "sft_fixture_load: OK (step, loop, shard, checkpoint, and pack fixtures "
       "read with no torch and no reference checkout)\n");

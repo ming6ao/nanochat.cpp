@@ -302,22 +302,22 @@ void CheckSeedMix(Model* model, const Config& config,
   one.num_samples = 1;
   std::vector<nanochat::GeneratedSequence> single;
   nanochat::GenerateBatch(model, prompt.data(), prompt_len, one, &single);
-  if (single.size() != 1) {
-    ADD_FAILURE() << "seed mix: the one-row batch returned " +
-                         std::to_string(single.size()) + " rows";
-  } else
+  ASSERT_EQ(single.size(), 1u) << "seed mix: the one-row batch returned " +
+                                      std::to_string(single.size()) + " rows";
+  {
     EXPECT_FALSE(single[0].tokens != four[0].tokens ||
                  single[0].mask != four[0].mask)
         << "seed mix: row 0 of a one-row batch differs from row 0 of a "
            "four-row batch";
+  }
 
   // Reproducibility: one seed, one batch, one answer.
   std::vector<nanochat::GeneratedSequence> again;
   nanochat::GenerateBatch(model, prompt.data(), prompt_len, params, &again);
-  if (again.size() != four.size()) {
-    ADD_FAILURE() << "seed mix: a second call at one seed returned " +
-                         std::to_string(again.size()) + " rows";
-  } else {
+  ASSERT_EQ(again.size(), four.size())
+      << "seed mix: a second call at one seed returned " +
+             std::to_string(again.size()) + " rows";
+  {
     for (std::size_t r = 0; r < four.size(); ++r) {
       EXPECT_FALSE(again[r].tokens != four[r].tokens ||
                    again[r].mask != four[r].mask)
@@ -339,13 +339,14 @@ void CheckSeedMix(Model* model, const Config& config,
   std::vector<nanochat::GeneratedSequence> rolled;
   nanochat::GenerateMultiPrompt(model, prompts.data(), 2, prompt_len, multi,
                                 nullptr, &rolled);
-  if (rolled.size() != 4) {
-    ADD_FAILURE() << "seed mix: the two-prompt rollout returned " +
-                         std::to_string(rolled.size()) + " rows";
-  } else
+  ASSERT_EQ(rolled.size(), 4u) << "seed mix: the two-prompt rollout returned " +
+                                      std::to_string(rolled.size()) + " rows";
+  {
     EXPECT_NE(sampled_span(rolled[0]), sampled_span(rolled[2]))
         << "seed mix: row 0 of prompt 0 and row 0 of prompt 1 draw the same "
            "stream";
+  }
+
   std::printf(
       "generate_test: the seed mix separates rows, prompts, and steps\n");
 }
@@ -454,11 +455,8 @@ void CheckToolForcing(Model* model, const Config& config,
   const std::size_t after_forced = prefix + 1 + forced_ids.size();
   for (std::size_t r = 0; r < rows.size(); ++r) {
     const nanochat::GeneratedSequence& row = rows[r];
-    if (row.tokens.size() <= after_forced) {
-      ADD_FAILURE() << "row " + std::to_string(r) +
-                           " is shorter than the forced block";
-      continue;
-    }
+    ASSERT_GT(row.tokens.size(), after_forced)
+        << "row " + std::to_string(r) + " is shorter than the forced block";
     EXPECT_FALSE(row.tokens[prefix] != first_sampled || row.mask[prefix] != 1)
         << "row " + std::to_string(r) +
                " did not keep the triggering sampled token";

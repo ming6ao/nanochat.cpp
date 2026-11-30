@@ -1,8 +1,11 @@
 #ifndef NANOCHAT_TESTS_TEST_MAIN_H_
 #define NANOCHAT_TESTS_TEST_MAIN_H_
 
+#include <exception>
 #include <string>
 #include <vector>
+
+#include "absl/status/status.h"
 
 // The one entry point every test binary uses. A test target links
 // `//tests:test_main` and holds no `main` of its own, so the sandbox guard
@@ -23,6 +26,19 @@ int TestMain(int argc, char** argv);
 // The positional arguments the target was started with, in order. A target that
 // names a fixture in its `args` reads it here.
 const std::vector<std::string>& TestArguments();
+
+// Runs `body` and answers a status: a throw from a fixture reader becomes a
+// failure status. A harness states one expectation, so it holds no catch block
+// and no failure report of its own.
+template <typename Body>
+absl::Status RunCatching(Body body) {
+  try {
+    body();
+    return absl::OkStatus();
+  } catch (const std::exception& error) {
+    return absl::InternalError(error.what());
+  }
+}
 
 }  // namespace nanochat
 

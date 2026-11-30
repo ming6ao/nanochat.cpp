@@ -72,9 +72,8 @@ void CheckGlob(const std::string& path) {
       << "glob: no directory in the fixture path";
   const std::string pattern = path.substr(0, slash + 1) + "*.parquet";
   std::vector<std::string> documents;
-  if (const absl::Status read = ReadAll(pattern, 4, &documents); !read.ok()) {
-    ADD_FAILURE() << "glob: " + std::string(read.message());
-  }
+  EXPECT_THAT(ReadAll(pattern, 4, &documents), IsOk())
+      << "glob: the reader rejected the pattern";
   EXPECT_EQ(documents, Expected()) << "glob: document list mismatch";
 }
 

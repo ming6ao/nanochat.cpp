@@ -99,18 +99,13 @@ Config ConfigFromFixture(const Fixture& fixture) {
 void LoadParameters(const Fixture& fixture, Model* model) {
   for (const ParamView& view : model->params()) {
     const std::string record = std::string("param/") + view.name;
-    if (!fixture.Has(record)) {
-      ADD_FAILURE() << "fixture is missing parameter record '" + record + "'";
-      continue;
-    }
+    ASSERT_TRUE(fixture.Has(record))
+        << "fixture is missing parameter record '" + record + "'";
     const Tensor& source = fixture.Get(record);
-    if (source.numel() != view.count) {
-      ADD_FAILURE() << Format(
-          "parameter '%s' count mismatch: model %lld fixture %lld", view.name,
-          static_cast<long long>(view.count),
-          static_cast<long long>(source.numel()));
-      continue;
-    }
+    ASSERT_EQ(source.numel(), view.count)
+        << Format("parameter '%s' count mismatch: model %lld fixture %lld",
+                  view.name, static_cast<long long>(view.count),
+                  static_cast<long long>(source.numel()));
     std::vector<float> host(static_cast<std::size_t>(view.count));
     for (std::int64_t i = 0; i < view.count; ++i) {
       host[static_cast<std::size_t>(i)] = source.f32()[i];
@@ -363,11 +358,9 @@ TEST(ScoreParityTest, Harness) {
   if (nanochat::testutil::SkipFp32Golden("golden")) {
     GTEST_SKIP() << "the golden is an fp32 artifact";
   }
-  try {
-    RunParity(LocateFixture());
-  } catch (const std::exception& error) {
-    FAIL() << error.what();
-  }
+  const absl::Status gate1 =
+      nanochat::RunCatching([&] { RunParity(LocateFixture()); });
+  ASSERT_THAT(gate1, IsOk());
   std::printf("score_parity: all checks passed\n");
 }
 

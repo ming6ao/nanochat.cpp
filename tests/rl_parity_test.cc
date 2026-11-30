@@ -186,18 +186,13 @@ SchedulerConfig SchedulerFromFixture(const Fixture& fixture) {
 void LoadParameters(const Fixture& fixture, Model* model) {
   for (const ParamView& view : model->params()) {
     const std::string record = std::string("param/") + view.name;
-    if (!fixture.Has(record)) {
-      ADD_FAILURE() << "fixture is missing parameter record '" + record + "'";
-      continue;
-    }
+    ASSERT_TRUE(fixture.Has(record))
+        << "fixture is missing parameter record '" + record + "'";
     const Tensor& source = fixture.Get(record);
-    if (source.numel() != view.count) {
-      ADD_FAILURE() << Format(
-          "parameter '%s' count mismatch: model %lld fixture %lld", view.name,
-          static_cast<long long>(view.count),
-          static_cast<long long>(source.numel()));
-      continue;
-    }
+    ASSERT_EQ(source.numel(), view.count)
+        << Format("parameter '%s' count mismatch: model %lld fixture %lld",
+                  view.name, static_cast<long long>(view.count),
+                  static_cast<long long>(source.numel()));
     std::vector<float> host(static_cast<std::size_t>(view.count));
     for (std::int64_t i = 0; i < view.count; ++i) {
       host[static_cast<std::size_t>(i)] = source.f32()[i];
@@ -433,11 +428,9 @@ void RunParity(const std::string& fixture_path, const std::string& step_path) {
 }  // namespace
 
 TEST(RlParityTest, Harness) {
-  try {
-    RunParity(LocateFixture(), LocateRlStep());
-  } catch (const std::exception& error) {
-    FAIL() << error.what();
-  }
+  const absl::Status gate1 = nanochat::RunCatching(
+      [&] { RunParity(LocateFixture(), LocateRlStep()); });
+  ASSERT_THAT(gate1, IsOk());
   std::printf(
       "rl_parity: max errors (loss %.3g, grad_norm %.3g, param_l2 %.3g)%s\n",
       g_max_loss_error, g_max_grad_error, g_max_param_error, "");

@@ -148,27 +148,26 @@ const Value* Member(const Value& object, const char* key,
   return value;
 }
 
+// The three `Want` readers answer their value and report a miss through the
+// framework, so a call site stays one expression and the miss still prints. The
+// fallback keeps the comparison that follows readable.
 std::string WantString(const Value& object, const char* key,
                        const std::string& where) {
   const Value* value = Member(object, key, where);
-  if (value == nullptr) return std::string();
-  if (!value->is_string()) {
-    ADD_FAILURE() << where + ": \"" + key + "\" is not a string";
-    return std::string();
-  }
-  return value->string();
+  const bool ok = value != nullptr && value->is_string();
+  EXPECT_TRUE(ok) << where << ": \"" << key
+                  << "\" is missing or is not a string";
+  return ok ? value->string() : std::string();
 }
 
 int WantInt(const Value& object, const char* key, const std::string& where,
             int fallback = 0) {
   const Value* value = Member(object, key, where);
-  if (value == nullptr) return fallback;
   int out = fallback;
-  if (!value->Integer(&out)) {
-    ADD_FAILURE() << where + ": \"" + key + "\" is not an integer";
-    return fallback;
-  }
-  return out;
+  const bool ok = value != nullptr && value->Integer(&out);
+  EXPECT_TRUE(ok) << where << ": \"" << key
+                  << "\" is missing or is not an integer";
+  return ok ? out : fallback;
 }
 
 // Answers a status when the value decides a branch: the miss and the value are
@@ -187,12 +186,10 @@ const std::vector<Value>& WantArray(const Value& object, const char* key,
                                     const std::string& where) {
   static const std::vector<Value> kEmpty;
   const Value* value = Member(object, key, where);
-  if (value == nullptr) return kEmpty;
-  if (!value->is_array()) {
-    ADD_FAILURE() << where + ": \"" + key + "\" is not an array";
-    return kEmpty;
-  }
-  return value->array();
+  const bool ok = value != nullptr && value->is_array();
+  EXPECT_TRUE(ok) << where << ": \"" << key
+                  << "\" is missing or is not an array";
+  return ok ? value->array() : kEmpty;
 }
 
 Value ParseJsonFile(const std::string& path) {
@@ -391,14 +388,12 @@ void CheckFixtureIsSelfDescribing(const std::string& model_dir,
   EXPECT_TRUE(names.size() == fixture.size())
       << where + ": the manifest lists one name per record";
   for (std::size_t i = 0; i < names.size() && i < fixture.names().size(); ++i) {
-    if (!names[i].is_string() || names[i].string() != fixture.names()[i]) {
-      ADD_FAILURE() << Format(
-          "%s: record %zu is \"%s\" in the bytes but \"%s\" in the "
-          "manifest",
-          where.c_str(), i, fixture.names()[i].c_str(),
-          names[i].is_string() ? names[i].string().c_str() : "?");
-      break;
-    }
+    EXPECT_TRUE(names[i].is_string() && names[i].string() == fixture.names()[i])
+        << Format(
+               "%s: record %zu is \"%s\" in the bytes but \"%s\" in the "
+               "manifest",
+               where.c_str(), i, fixture.names()[i].c_str(),
+               names[i].is_string() ? names[i].string().c_str() : "?");
   }
 
   // The selectors must cover the record set, and every selector must name at
@@ -408,11 +403,9 @@ void CheckFixtureIsSelfDescribing(const std::string& model_dir,
   const std::vector<Value>& selectors =
       WantArray(tolerance_entry, "records", where);
   for (const std::string& name : fixture.names()) {
-    if (SelectBound(tolerance_entry, name) == nullptr) {
-      ADD_FAILURE() << where + ": record \"" + name +
-                           "\" has no tolerance selector in tolerances.json";
-      continue;
-    }
+    ASSERT_NE(SelectBound(tolerance_entry, name), nullptr)
+        << where + ": record \"" + name +
+               "\" has no tolerance selector in tolerances.json";
     for (std::size_t i = 0; i < selectors.size(); ++i) {
       if (GlobMatch(SelectorPattern(selectors[i]), name)) used[i] = true;
     }
@@ -473,23 +466,14 @@ void CheckFixtureWithinTolerances(const std::string& model_dir,
   for (const std::string& name : committed.names()) {
     const Tensor& want = committed.Get(name);
     const Tensor& got = generated.Get(name);
-    if (want.dtype != got.dtype || want.shape != got.shape) {
-      ADD_FAILURE() << where + ": record \"" + name +
-                           "\" changed dtype or shape";
-      continue;
-    }
+    ASSERT_TRUE(want.dtype == got.dtype && want.shape == got.shape)
+        << where + ": record \"" + name + "\" changed dtype or shape";
     const Value* selector = SelectBound(tolerance_entry, name);
-    if (selector == nullptr) {
-      ADD_FAILURE() << where + ": record \"" + name +
-                           "\" has no tolerance selector";
-      continue;
-    }
+    ASSERT_NE(selector, nullptr)
+        << where + ": record \"" + name + "\" has no tolerance selector";
     const Value* bound = selector->Find("bound");
-    if (bound == nullptr || !bound->is_object()) {
-      ADD_FAILURE() << where + ": record \"" + name +
-                           "\" names a selector with no bound";
-      continue;
-    }
+    ASSERT_TRUE(bound != nullptr && bound->is_object())
+        << where + ": record \"" + name + "\" names a selector with no bound";
     const std::string detail =
         ComparePayload(want, got, *bound, where + ": record \"" + name + "\"");
     EXPECT_TRUE(detail.empty())
@@ -747,7 +731,7 @@ void CheckFixtureSetIsKeyedByModel(const std::string& model_dir) {
 }  // namespace
 
 TEST(ModelIsolationTest, Harness) {
-  try {
+  const absl::Status gate = nanochat::RunCatching([&] {
     const std::string model_dir =
         nanochat::oracle::FindModelPackageDirectory(kModel);
     ASSERT_FALSE(model_dir.empty())
@@ -787,9 +771,8 @@ TEST(ModelIsolationTest, Harness) {
 
     CheckFixtureSetIsKeyedByModel(model_dir);
     CheckSecondModelIsIsolated(model_dir, manifest);
-  } catch (const std::exception& error) {
-    FAIL() << error.what();
-  }
+  });
+  ASSERT_THAT(gate, IsOk());
   std::printf("model_isolation_test: %s is isolated\n", kModel);
 }
 

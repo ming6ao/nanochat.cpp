@@ -750,7 +750,8 @@ void TestPrecisionGate(const std::string& fixture) {
                 kFixtureBiasHex)
         << "precision: the bias payload depends on the build";
   } else {
-    ADD_FAILURE() << "precision: the fixture record count is not 2";
+    EXPECT_EQ(fixture_checkpoint.tensors().size(), 2u)
+        << "precision: the fixture record count is not 2";
   }
 
   // (b) The recorded value never changes a load decision: the same container
@@ -767,11 +768,8 @@ void TestPrecisionGate(const std::string& fixture) {
     const std::string name = PrecisionName(precision);
     const std::string path =
         TempPath(std::string("compat_precision_") + name + ".ckpt");
-    if (const absl::Status saved = written.Save(path); !saved.ok()) {
-      ADD_FAILURE() << "precision: Checkpoint::Save failed for " + name + ": " +
-                           std::string(saved.message());
-      continue;
-    }
+    ASSERT_THAT(written.Save(path), IsOk())
+        << "precision: Checkpoint::Save failed for " + name;
     Checkpoint loaded;
     const absl::Status load = loaded.Load(path);
     ASSERT_THAT(load, IsOk());

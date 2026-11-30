@@ -20,6 +20,8 @@
 namespace {
 
 using ::absl_testing::IsOk;
+using ::testing::AllOf;
+using ::testing::HasSubstr;
 using ::testing::Not;
 
 nanochat::Config TinyConfig() {
@@ -212,12 +214,9 @@ TEST(ConfigTest, ReaderRefusesWhatItDoesNotImplement) {
       nanochat::ParseModelSpec("/tmp/nanochat_spec_version.json");
   ASSERT_THAT(version_rejected, Not(IsOk()))
       << "the reader accepted an unknown spec_version";
-  if (const std::string error(version_rejected.status().message());
-      error.find("spec_version") == std::string::npos ||
-      error.find("2") == std::string::npos) {
-    ADD_FAILURE() << "the spec_version rejection does not name the version: " +
-                         error;
-  }
+  EXPECT_THAT(version_rejected.status().message(),
+              AllOf(HasSubstr("spec_version"), HasSubstr("2")))
+      << "the spec_version rejection does not name the version";
 
   // An unknown block kind is refused by name, not rounded to a default.
   const std::string kinded =
@@ -227,11 +226,8 @@ TEST(ConfigTest, ReaderRefusesWhatItDoesNotImplement) {
       nanochat::ParseModelSpec("/tmp/nanochat_spec_kind.json");
   ASSERT_THAT(kind_rejected, Not(IsOk()))
       << "the reader accepted an unknown block kind";
-  if (const std::string error(kind_rejected.status().message());
-      error.find("geglu") == std::string::npos) {
-    ADD_FAILURE() << "the block-kind rejection does not name the kind: " +
-                         error;
-  }
+  EXPECT_THAT(kind_rejected.status().message(), HasSubstr("geglu"))
+      << "the block-kind rejection does not name the kind";
 
   // An unknown key is refused, because the field set is closed.
   const std::string keyed =
@@ -242,11 +238,8 @@ TEST(ConfigTest, ReaderRefusesWhatItDoesNotImplement) {
       nanochat::ParseModelSpec("/tmp/nanochat_spec_key.json");
   ASSERT_THAT(key_rejected, Not(IsOk()))
       << "the reader accepted an unknown field";
-  if (const std::string error(key_rejected.status().message());
-      error.find("hidden_states") == std::string::npos) {
-    ADD_FAILURE() << "the unknown-field rejection does not name the field: " +
-                         error;
-  }
+  EXPECT_THAT(key_rejected.status().message(), HasSubstr("hidden_states"))
+      << "the unknown-field rejection does not name the field";
 
   // A null spec name selects the built-in default, which is the spec that
   // reproduces `Config`'s defaults, so the historical `Create(config)` meaning

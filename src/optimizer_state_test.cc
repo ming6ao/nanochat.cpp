@@ -225,11 +225,8 @@ TEST(OptimizerStateTest, ParameterOnlyStaysLoadable) {
   std::unique_ptr<Model> model =
       model_created.ok() ? std::move(*model_created) : nullptr;
   model->InitWeights(kSeed);
-  if (const absl::Status saved = Checkpointer::SaveModel(*model, path);
-      !saved.ok()) {
-    ADD_FAILURE() << "parameter-only: save failed: " +
-                         std::string(saved.message());
-  }
+  EXPECT_THAT(Checkpointer::SaveModel(*model, path), IsOk())
+      << "parameter-only: save failed";
 
   Checkpoint checkpoint;
   const absl::Status load = checkpoint.Load(path);

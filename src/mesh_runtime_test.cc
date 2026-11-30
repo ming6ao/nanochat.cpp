@@ -14,6 +14,8 @@
 #include <vector>
 
 #include "absl/status/status.h"
+#include "absl/status/status_matchers.h"
+#include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "nanochat/config.h"
 #include "nanochat/mesh.h"
@@ -25,6 +27,8 @@
 #include "tests/test_main.h"
 
 namespace {
+
+using ::absl_testing::IsOk;
 
 using nanochat::Config;
 using nanochat::MeshRuntime;
@@ -249,12 +253,9 @@ TEST(MeshRuntimeTest, LoadWeightsKeepsOptimizerState) {
   MeshRuntime source(MeshSpec::Data(1), config);
   source.TrainStep(tokens.data(), targets.data());
   source.Save(full_path);
-  if (const absl::Status saved =
-          nanochat::Checkpointer::SaveModel(*source.model(0), params_path);
-      !saved.ok()) {
-    ADD_FAILURE() << "params-only: save failed: " +
-                         std::string(saved.message());
-  }
+  EXPECT_THAT(nanochat::Checkpointer::SaveModel(*source.model(0), params_path),
+              IsOk())
+      << "params-only: save failed";
 
   // `LoadWeights` reads the full file but stops before the optimizer
   // section. The step stays at zero and the parameters arrive.

@@ -36,6 +36,8 @@
 #include <string>
 #include <vector>
 
+#include "absl/status/status_matchers.h"
+#include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "nanochat/scheduler.h"
 #include "src/sft_shard.h"
@@ -43,6 +45,8 @@
 #include "tests/test_main.h"
 
 namespace {
+
+using ::absl_testing::IsOk;
 
 using nanochat::Scheduler;
 using nanochat::SchedulerConfig;
@@ -251,12 +255,10 @@ void RunParity(const std::string& loop_path, const std::string& step_path,
     // The logged loss of the step: the last micro-batch loss of the step, which
     // is what the reference logs and what `src/sft_command.cc` prints.
     const double loss = ScalarF32(loop, "train/loss/" + std::to_string(k));
-    if (!std::isfinite(loss) || loss <= 0.0) {
-      ADD_FAILURE() << Format("train/loss/%d is not a positive finite loss", k);
-    } else
-      EXPECT_FALSE(k > 1 && loss >= previous_loss)
-          << Format("train/loss/%d %.9g does not improve on %.9g", k, loss,
-                    previous_loss);
+    ASSERT_TRUE(std::isfinite(loss) && loss > 0.0)
+        << Format("train/loss/%d is not a positive finite loss", k);
+    EXPECT_FALSE(k > 1 && loss >= previous_loss) << Format(
+        "train/loss/%d %.9g does not improve on %.9g", k, loss, previous_loss);
     previous_loss = loss;
   }
 
@@ -268,29 +270,29 @@ void RunParity(const std::string& loop_path, const std::string& step_path,
   // over the packed rows, so the token-byte table times the shard's valid
   // targets must reproduce it at the recorded loss scale.
   const double bpb = ScalarF32(loop, "val/bpb/8");
-  if (!std::isfinite(bpb) || bpb <= 0.0 || bpb >= 8.0) {
-    ADD_FAILURE() << Format("val/bpb/8 %.9g is not a plausible bits-per-byte",
-                            bpb);
-  } else {
+  ASSERT_TRUE(std::isfinite(bpb) && bpb > 0.0 && bpb < 8.0)
+      << Format("val/bpb/8 %.9g is not a plausible bits-per-byte", bpb);
+  {
     const Tensor& table = loop.Get("config/token_bytes");
-    if (table.numel() < 256) {
-      ADD_FAILURE() << "config/token_bytes: fewer entries than the vocabulary";
-    } else {
+    ASSERT_GE(table.numel(), 256)
+        << "config/token_bytes: fewer entries than the vocabulary";
+    {
       const std::int32_t* token_bytes = table.i32();
       std::int64_t valid_targets = 0;
       std::int64_t target_bytes = 0;
       for (std::size_t i = 0; i < shard.targets.size(); ++i) {
         const int target = shard.targets[i];
         if (target < 0) continue;
-        if (target >= table.numel()) {
-          ADD_FAILURE() << Format(
-              "the shard target %d is outside the token-byte table", target);
-          break;
-        }
+        const bool in_table = target < table.numel();
+        EXPECT_TRUE(in_table) << Format(
+            "the shard target %d is outside the token-byte table", target);
+        if (!in_table) continue;
         ++valid_targets;
         target_bytes += token_bytes[target];
       }
-      if (valid_targets > 0 && target_bytes > 0) {
+      ASSERT_GT(valid_targets, 0) << "the shard has no valid target to score";
+      ASSERT_GT(target_bytes, 0) << "the shard scores no target bytes";
+      {
         const double total_nats =
             bpb * std::log(2.0) * static_cast<double>(target_bytes);
         const double mean_nats =
@@ -304,8 +306,6 @@ void RunParity(const std::string& loop_path, const std::string& step_path,
                    "loss "
                    "curve ends at %.9g",
                    mean_nats, train_loss);
-      } else {
-        ADD_FAILURE() << "the shard has no valid target to score";
       }
     }
   }
@@ -322,13 +322,12 @@ void RunParity(const std::string& loop_path, const std::string& step_path,
 }  // namespace
 
 TEST(SftLoopParityTest, Harness) {
-  try {
+  const absl::Status gate1 = nanochat::RunCatching([&] {
     RunParity(LocateFile(1, "tests/data/sft_loop_fixture.bin"),
               LocateFile(2, "tests/data/sft_step_fixture.bin"),
               LocateFile(3, "tests/data/sft_rows_fixture.nchsft"));
-  } catch (const std::exception& error) {
-    FAIL() << error.what();
-  }
+  });
+  ASSERT_THAT(gate1, IsOk());
   std::printf(
       "sft_loop_parity: OK (progress, rate multiplier, momentum, epoch, loss "
       "curve, and the packed bits-per-byte; max schedule |diff| %.3g)\n",

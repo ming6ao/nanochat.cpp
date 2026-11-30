@@ -441,17 +441,12 @@ void CheckSharedPoison() {
   std::uint32_t poison = 0;
   std::memset(&poison, nanochat::emu::kSharedPoisonByte, sizeof(poison));
   for (int block = 0; block < kBlocks; ++block) {
-    if (got[static_cast<std::size_t>(block)] == 0) {
-      ADD_FAILURE() << "a shared read before the write must not answer zero"
-                    << " (" << kCase << ")";
-      continue;
-    }
-    if (got[static_cast<std::size_t>(block)] == 0xdeadbeefu) {
-      ADD_FAILURE() << "a block must not inherit the previous block's shared "
-                       "window ("
-                    << kCase << ")";
-      continue;
-    }
+    ASSERT_NE(got[static_cast<std::size_t>(block)], 0u)
+        << "a shared read before the write must not answer zero"
+        << " (" << kCase << ")";
+    ASSERT_NE(got[static_cast<std::size_t>(block)], 0xdeadbeefu)
+        << "a block must not inherit the previous block's shared window ("
+        << kCase << ")";
     Expect(got[static_cast<std::size_t>(block)] == poison,
            "the fill is the poison word", kCase);
   }
@@ -461,11 +456,8 @@ void CheckSharedPoison() {
                                  0, flags.data());
   for (int block = 0; block < kBlocks; ++block) {
     const int value = flags[static_cast<std::size_t>(block)];
-    if (value == 0) {
-      ADD_FAILURE() << "a poisoned bool must not read as clear" << " (" << kCase
-                    << ")";
-      continue;
-    }
+    ASSERT_NE(value, 0) << "a poisoned bool must not read as clear"
+                        << " (" << kCase << ")";
     if (block > 0) {
       Expect(value > 0, "a block must not inherit the previous block's bool",
              kCase);
