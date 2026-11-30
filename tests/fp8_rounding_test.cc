@@ -20,17 +20,12 @@
 #include <string>
 #include <vector>
 
+#include "gtest/gtest.h"
 #include "nanochat/fp8.h"
 #include "nanochat/sandbox.h"
+#include "tests/test_main.h"
 
 namespace {
-
-int g_failures = 0;
-
-void Fail(const std::string& message) {
-  std::fprintf(stderr, "FAIL: %s\n", message.c_str());
-  ++g_failures;
-}
 
 std::string Format(const char* fmt, ...) {
   char buffer[512];
@@ -41,15 +36,10 @@ std::string Format(const char* fmt, ...) {
   return std::string(buffer);
 }
 
-void ExpectTrue(bool condition, const std::string& what) {
-  if (!condition) Fail(what);
-}
-
 void ExpectCode(std::uint8_t actual, std::uint8_t expected,
                 const std::string& what) {
-  if (actual != expected) {
-    Fail(Format("%s: got 0x%02X, want 0x%02X", what.c_str(), actual, expected));
-  }
+  EXPECT_EQ(actual, expected)
+      << Format("%s: got 0x%02X, want 0x%02X", what.c_str(), actual, expected);
 }
 
 // The value of one unsigned code, written independently of the header. It is
@@ -109,7 +99,7 @@ const FormatSpec kFormats[] = {
 constexpr float kInf = std::numeric_limits<float>::infinity();
 constexpr float kNaN = std::numeric_limits<float>::quiet_NaN();
 
-void TestKnownValues() {
+TEST(Fp8RoundingTest, KnownValues) {
   // E4M3: bias 7, mantissa 3, subnormal quantum 2^-9.
   ExpectCode(nanochat::Fp8E4M3Encode(0.0f), 0x00, "E4M3 +0");
   ExpectCode(nanochat::Fp8E4M3Encode(-0.0f), 0x80, "E4M3 -0");
@@ -133,10 +123,11 @@ void TestKnownValues() {
   ExpectCode(nanochat::Fp8E4M3Encode(1.0625f), 0x38, "E4M3 tie to even");
   // 1.1875 is between 0x39 (1.125) and 0x3A (1.25).
   ExpectCode(nanochat::Fp8E4M3Encode(1.1875f), 0x3A, "E4M3 tie to even");
-  ExpectTrue(nanochat::Fp8E4M3Decode(0x38) == 1.0f, "E4M3 0x38 decodes to 1.0");
-  ExpectTrue(nanochat::Fp8E4M3Decode(0x7E) == 448.0f,
-             "E4M3 0x7E decodes to the maximum");
-  ExpectTrue(std::isnan(nanochat::Fp8E4M3Decode(0x7F)), "E4M3 0x7F is NaN");
+  EXPECT_TRUE(nanochat::Fp8E4M3Decode(0x38) == 1.0f)
+      << "E4M3 0x38 decodes to 1.0";
+  EXPECT_TRUE(nanochat::Fp8E4M3Decode(0x7E) == 448.0f)
+      << "E4M3 0x7E decodes to the maximum";
+  EXPECT_TRUE(std::isnan(nanochat::Fp8E4M3Decode(0x7F))) << "E4M3 0x7F is NaN";
 
   // E5M2: bias 15, mantissa 2, subnormal quantum 2^-16.
   ExpectCode(nanochat::Fp8E5M2Encode(0.0f), 0x00, "E5M2 +0");
@@ -154,40 +145,41 @@ void TestKnownValues() {
   ExpectCode(nanochat::Fp8E5M2Encode(1.125f), 0x3C, "E5M2 tie to even");
   // 1.375 is between 0x3D (1.25) and 0x3E (1.5).
   ExpectCode(nanochat::Fp8E5M2Encode(1.375f), 0x3E, "E5M2 tie to even");
-  ExpectTrue(nanochat::Fp8E5M2Decode(0x3C) == 1.0f, "E5M2 0x3C decodes to 1.0");
-  ExpectTrue(nanochat::Fp8E5M2Decode(0x7B) == 57344.0f,
-             "E5M2 0x7B decodes to the maximum");
-  ExpectTrue(std::isinf(nanochat::Fp8E5M2Decode(0x7C)) &&
-                 !std::signbit(nanochat::Fp8E5M2Decode(0x7C)),
-             "E5M2 0x7C is +inf");
-  ExpectTrue(std::isinf(nanochat::Fp8E5M2Decode(0xFC)) &&
-                 std::signbit(nanochat::Fp8E5M2Decode(0xFC)),
-             "E5M2 0xFC is -inf");
-  ExpectTrue(std::isnan(nanochat::Fp8E5M2Decode(0x7F)), "E5M2 0x7F is NaN");
+  EXPECT_TRUE(nanochat::Fp8E5M2Decode(0x3C) == 1.0f)
+      << "E5M2 0x3C decodes to 1.0";
+  EXPECT_TRUE(nanochat::Fp8E5M2Decode(0x7B) == 57344.0f)
+      << "E5M2 0x7B decodes to the maximum";
+  EXPECT_TRUE(std::isinf(nanochat::Fp8E5M2Decode(0x7C)) &&
+              !std::signbit(nanochat::Fp8E5M2Decode(0x7C)))
+      << "E5M2 0x7C is +inf";
+  EXPECT_TRUE(std::isinf(nanochat::Fp8E5M2Decode(0xFC)) &&
+              std::signbit(nanochat::Fp8E5M2Decode(0xFC)))
+      << "E5M2 0xFC is -inf";
+  EXPECT_TRUE(std::isnan(nanochat::Fp8E5M2Decode(0x7F))) << "E5M2 0x7F is NaN";
 }
 
-void TestRoundTrip() {
+TEST(Fp8RoundingTest, RoundTrip) {
   for (const FormatSpec& format : kFormats) {
     for (int code = 0; code <= format.max_code; ++code) {
       const float magnitude = format.decode(static_cast<std::uint8_t>(code));
-      ExpectTrue(std::isfinite(magnitude),
-                 Format("%s code 0x%02X decodes finite", format.name, code));
-      ExpectTrue(std::fabs(magnitude) <= format.max_value,
-                 Format("%s code 0x%02X is within range", format.name, code));
+      EXPECT_TRUE(std::isfinite(magnitude))
+          << Format("%s code 0x%02X decodes finite", format.name, code);
+      EXPECT_TRUE(std::fabs(magnitude) <= format.max_value)
+          << Format("%s code 0x%02X is within range", format.name, code);
       ExpectCode(format.encode(magnitude), static_cast<std::uint8_t>(code),
                  Format("%s code 0x%02X round trip", format.name, code));
       // The sign bit is separate from the magnitude code.
       ExpectCode(
           format.encode(-magnitude), static_cast<std::uint8_t>(code | 0x80),
           Format("%s code 0x%02X negative round trip", format.name, code));
-      ExpectTrue(
-          std::signbit(format.decode(static_cast<std::uint8_t>(code | 0x80))),
-          Format("%s code 0x%02X decodes negative", format.name, code));
+      EXPECT_TRUE(
+          std::signbit(format.decode(static_cast<std::uint8_t>(code | 0x80))))
+          << Format("%s code 0x%02X decodes negative", format.name, code);
     }
   }
 }
 
-void TestNearest() {
+TEST(Fp8RoundingTest, Nearest) {
   for (const FormatSpec& format : kFormats) {
     std::vector<double> points;
     points.push_back(0.0);
@@ -218,20 +210,18 @@ void TestNearest() {
                       format.min_exponent, format.max_code);
       const int actual = format.encode(input) & 0x7F;
       if (actual != expected) {
-        if (mismatches < 5) {
-          Fail(Format("%s nearest at %.9g: got 0x%02X, want 0x%02X",
-                      format.name, magnitude, actual, expected));
-        }
+        EXPECT_GE(mismatches, 5)
+            << Format("%s nearest at %.9g: got 0x%02X, want 0x%02X",
+                      format.name, magnitude, actual, expected);
         ++mismatches;
       }
     }
-    ExpectTrue(
-        mismatches == 0,
-        Format("%s: every sweep point matched the direct scan", format.name));
+    EXPECT_TRUE(mismatches == 0)
+        << Format("%s: every sweep point matched the direct scan", format.name);
   }
 }
 
-void TestMonotonic() {
+TEST(Fp8RoundingTest, Monotonic) {
   for (const FormatSpec& format : kFormats) {
     int previous = 0;
     const int kSteps = 4000;
@@ -240,8 +230,9 @@ void TestMonotonic() {
           format.max_value * 1.2 * static_cast<double>(i) / kSteps;
       const int code = format.encode(static_cast<float>(raw)) & 0x7F;
       if (code < previous) {
-        Fail(Format("%s encode decreases at %.9g: 0x%02X after 0x%02X",
-                    format.name, raw, code, previous));
+        ADD_FAILURE() << Format(
+            "%s encode decreases at %.9g: 0x%02X after 0x%02X", format.name,
+            raw, code, previous);
         break;
       }
       previous = code;
@@ -249,11 +240,11 @@ void TestMonotonic() {
   }
 }
 
-void TestSpecialValues() {
+TEST(Fp8RoundingTest, SpecialValues) {
   for (const FormatSpec& format : kFormats) {
     const std::uint8_t max_code = static_cast<std::uint8_t>(format.max_code);
-    ExpectTrue(std::isnan(format.round(kNaN)),
-               Format("%s round(NaN) is NaN", format.name));
+    EXPECT_TRUE(std::isnan(format.round(kNaN)))
+        << Format("%s round(NaN) is NaN", format.name);
     ExpectCode(format.encode(format.max_value * 2.0f), max_code,
                Format("%s saturates above the maximum", format.name));
     ExpectCode(format.encode(static_cast<float>(format.max_value)), max_code,
@@ -272,17 +263,9 @@ void TestSpecialValues() {
 
 }  // namespace
 
-int main() {
+TEST(Fp8RoundingTest, Harness) {
   nanochat::RequireSandboxOrDie("test");
-  TestKnownValues();
-  TestRoundTrip();
-  TestNearest();
-  TestMonotonic();
-  TestSpecialValues();
-  if (g_failures != 0) {
-    std::printf("%d check(s) failed\n", g_failures);
-    return 1;
-  }
   std::printf("fp8 rounding: all checks passed\n");
-  return 0;
 }
+
+int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

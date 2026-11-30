@@ -24,12 +24,15 @@
 #include <string>
 #include <vector>
 
+#include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
+#include "gtest/gtest.h"
 #include "nanochat/kernels.h"
 #include "nanochat/model.h"
 #include "nanochat/optim.h"
 #include "nanochat/scheduler.h"
 #include "nanochat/tensor.h"
+#include "tests/test_main.h"
 
 namespace nanochat {
 // Declared (not frozen) by src/optim.cc. Reports kind 0 = AdamW, 1 = Muon, the
@@ -44,6 +47,8 @@ void ClearOptimizerProgressMultiplier(Optimizer* optimizer);
 
 namespace {
 
+using ::absl_testing::IsOk;
+
 using nanochat::ComputeType;
 using nanochat::Config;
 using nanochat::Model;
@@ -52,13 +57,6 @@ using nanochat::OptimizerConfig;
 using nanochat::ParamView;
 using nanochat::Scheduler;
 using nanochat::SchedulerConfig;
-
-int g_failures = 0;
-
-void Fail(const std::string& message) {
-  std::fprintf(stderr, "FAIL: %s\n", message.c_str());
-  ++g_failures;
-}
 
 std::string Format(const char* fmt, ...) {
   char buffer[512];
@@ -71,10 +69,9 @@ std::string Format(const char* fmt, ...) {
 
 void ExpectNear(float actual, float expected, float tolerance,
                 const std::string& what) {
-  if (std::fabs(actual - expected) > tolerance) {
-    Fail(Format("%s: got %.8g want %.8g (tol %.3g)", what.c_str(), actual,
-                expected, tolerance));
-  }
+  EXPECT_LE(std::fabs(actual - expected), tolerance)
+      << Format("%s: got %.8g want %.8g (tol %.3g)", what.c_str(), actual,
+                expected, tolerance);
 }
 
 inline float AsF32(ComputeType value) { return value; }
@@ -143,7 +140,7 @@ SchedulerConfig MakeSchedulerConfig() {
 //   1. Schedules
 // ---------------------------------------------------------------------------
 
-void TestSchedules() {
+TEST(OptimTest, Schedules) {
   const Scheduler scheduler(MakeSchedulerConfig());
 
   const struct {
@@ -188,7 +185,7 @@ void TestSchedules() {
 // `scripts/chat_sft.py:310-317`, the inclusive right endpoint of the constant
 // segment, the `progress == 1.0` endpoint, and the two guard cases
 // (`warmup_ratio == 0`, `warmdown_ratio == 0`) that must not divide by zero.
-void TestLrMultiplierForProgress() {
+TEST(OptimTest, LrMultiplierForProgress) {
   SchedulerConfig config = MakeSchedulerConfig();
   config.warmup_ratio = 0.1f;
   config.warmdown_ratio = 0.5f;
@@ -232,8 +229,8 @@ void TestLrMultiplierForProgress() {
   for (const auto& tc : kPinned) {
     const float got = sft.LrMultiplierForProgress(tc.progress);
     if (!std::isfinite(got)) {
-      Fail(Format("pinned warmup_ratio 0: progress %.3f is not finite",
-                  static_cast<double>(tc.progress)));
+      FAIL() << Format("pinned warmup_ratio 0: progress %.3f is not finite",
+                       static_cast<double>(tc.progress));
       continue;
     }
     ExpectNear(got, tc.lr, 1e-6f,
@@ -254,9 +251,8 @@ void TestLrMultiplierForProgress() {
   ExpectNear(flat.LrMultiplierForProgress(1.0f), 1.0f, 1e-6f,
              "zero warmdown: progress 1.0 is the inclusive endpoint");
   const float endpoint = flat.LrMultiplierForProgress(1.5f);
-  if (!std::isfinite(endpoint)) {
-    Fail("zero warmdown: a progress past the end is not finite");
-  }
+  EXPECT_TRUE(std::isfinite(endpoint))
+      << "zero warmdown: a progress past the end is not finite";
   ExpectNear(endpoint, 0.25f, 1e-6f, "zero warmdown: progress 1.5");
 
   // The pretraining entry point is untouched: `warmup_ratio` is not one of its
@@ -276,7 +272,7 @@ void TestLrMultiplierForProgress() {
 // The warmdown count must match Python's `round`, so a half-integer product
 // rounds to even. A half-away-from-zero count starts the warmdown one step
 // early.
-void TestWarmdownRounding() {
+TEST(OptimTest, WarmdownRounding) {
   SchedulerConfig config = MakeSchedulerConfig();
   config.num_iterations = 5;
   config.warmdown_ratio = 0.5f;  // 0.5 * 5 = 2.5 -> half to even -> 2
@@ -460,10 +456,7 @@ struct ParamState {
 void RunStepsTest(float clip, float init_lr_frac = 1.0f) {
   const Config config = MakeConfig();
   absl::StatusOr<std::unique_ptr<Model>> model_created = Model::Create(config);
-  if (!model_created.ok()) {
-    Fail("cannot create the model: " +
-         std::string(model_created.status().message()));
-  }
+  ASSERT_THAT(model_created, IsOk());
   std::unique_ptr<Model> model =
       model_created.ok() ? std::move(*model_created) : nullptr;
   model->InitWeights(0x5eed1234ull);
@@ -487,12 +480,13 @@ void RunStepsTest(float clip, float init_lr_frac = 1.0f) {
     float lr = 0.0f;
     if (!nanochat::OptimizerParamGroupForTest(optimizer.get(), state.view->name,
                                               &kind, &rows, &cols, &lr)) {
-      Fail("unclassified parameter " + std::string(state.view->name));
+      ADD_FAILURE() << "unclassified parameter " +
+                           std::string(state.view->name);
       continue;
     }
-    if (kind != state.spec.kind || rows != state.rows || cols != state.cols) {
-      Fail("group mismatch for " + std::string(state.view->name));
-    }
+    EXPECT_FALSE(kind != state.spec.kind || rows != state.rows ||
+                 cols != state.cols)
+        << "group mismatch for " + std::string(state.view->name);
     ExpectNear(lr, state.spec.lr, 1e-6f,
                "nominal lr " + std::string(state.view->name));
   }
@@ -517,10 +511,9 @@ void RunStepsTest(float clip, float init_lr_frac = 1.0f) {
     ApplyReference(states, scheduler, oc, scale, step);
     optimizer->Step(step);
 
-    if (std::fabs(optimizer->GradNorm() - expected_norm) > 1e-3f) {
-      Fail(Format("step %d grad norm: got %.8g want %.8g", step,
-                  optimizer->GradNorm(), expected_norm));
-    }
+    EXPECT_LE(std::fabs(optimizer->GradNorm() - expected_norm), 1e-3f)
+        << Format("step %d grad norm: got %.8g want %.8g", step,
+                  optimizer->GradNorm(), expected_norm);
 
     for (const ParamState& state : states) {
       bool reported = false;
@@ -528,8 +521,8 @@ void RunStepsTest(float clip, float init_lr_frac = 1.0f) {
         const float got = state.view->master[i];
         const float want = state.ref_master[i];
         if (std::fabs(got - want) > kTolerance) {
-          Fail(Format("%s[%zu] step %d: got %.8g want %.8g", state.view->name,
-                      i, step, got, want));
+          ADD_FAILURE() << Format("%s[%zu] step %d: got %.8g want %.8g",
+                                  state.view->name, i, step, got, want);
           reported = true;
           break;
         }
@@ -550,10 +543,7 @@ void RunStepsTest(float clip, float init_lr_frac = 1.0f) {
 void RunZeroGradTest() {
   const Config config = MakeConfig();
   absl::StatusOr<std::unique_ptr<Model>> model_created = Model::Create(config);
-  if (!model_created.ok()) {
-    Fail("cannot create the model: " +
-         std::string(model_created.status().message()));
-  }
+  ASSERT_THAT(model_created, IsOk());
   std::unique_ptr<Model> model =
       model_created.ok() ? std::move(*model_created) : nullptr;
   model->InitWeights(0xfeedfaceull);
@@ -590,8 +580,9 @@ void RunZeroGradTest() {
       const float want = nanochat::ComputeToFloat(nanochat::ComputeFromFloat(
           initial[k][static_cast<std::size_t>(i)] * factor));
       if (std::fabs(got - want) > 2e-5f) {
-        Fail(Format("zero-grad %s[%lld]: got %.8g want %.8g", state.view->name,
-                    static_cast<long long>(i), got, want));
+        ADD_FAILURE() << Format("zero-grad %s[%lld]: got %.8g want %.8g",
+                                state.view->name, static_cast<long long>(i),
+                                got, want);
         break;
       }
     }
@@ -606,23 +597,17 @@ void RunZeroGradTest() {
 // smear and backout group, and the Muon matrices. A rate scaled twice would
 // show up as 0.64 of the base rate and a group that missed the scale as 1.0 of
 // it, so the ratio check fails on both mistakes.
-void TestInitLrFrac() {
+TEST(OptimTest, InitLrFrac) {
   constexpr float kFrac = 0.8f;
   const Config config = MakeConfig();
   absl::StatusOr<std::unique_ptr<Model>> full_model_created =
       Model::Create(config);
-  if (!full_model_created.ok()) {
-    Fail("cannot create the model: " +
-         std::string(full_model_created.status().message()));
-  }
+  ASSERT_THAT(full_model_created, IsOk());
   std::unique_ptr<Model> full_model =
       full_model_created.ok() ? std::move(*full_model_created) : nullptr;
   absl::StatusOr<std::unique_ptr<Model>> scaled_model_created =
       Model::Create(config);
-  if (!scaled_model_created.ok()) {
-    Fail("cannot create the model: " +
-         std::string(scaled_model_created.status().message()));
-  }
+  ASSERT_THAT(scaled_model_created, IsOk());
   std::unique_ptr<Model> scaled_model =
       scaled_model_created.ok() ? std::move(*scaled_model_created) : nullptr;
 
@@ -649,13 +634,13 @@ void TestInitLrFrac() {
         !nanochat::OptimizerParamGroupForTest(scaled_optimizer.get(), view.name,
                                               &scaled_kind, nullptr, nullptr,
                                               &scaled_lr)) {
-      Fail("init_lr_frac: unclassified parameter " + std::string(view.name));
+      ADD_FAILURE() << "init_lr_frac: unclassified parameter " +
+                           std::string(view.name);
       continue;
     }
-    if (full_kind != scaled_kind) {
-      Fail("init_lr_frac: the grouping changed with the scale: " +
-           std::string(view.name));
-    }
+    EXPECT_EQ(full_kind, scaled_kind)
+        << "init_lr_frac: the grouping changed with the scale: " +
+               std::string(view.name);
     ExpectNear(scaled_lr, kFrac * full_lr, 1e-6f,
                "init_lr_frac rate " + std::string(view.name));
     const std::string name(view.name);
@@ -674,10 +659,9 @@ void TestInitLrFrac() {
                  "init_lr_frac scaled smear rate " + name);
     }
   }
-  if (adamw_params == 0 || muon_params == 0) {
-    Fail("init_lr_frac: the model has no AdamW or no Muon parameters");
-  }
-  if (smear_params == 0) Fail("init_lr_frac: the smear group was not seen");
+  EXPECT_FALSE(adamw_params == 0 || muon_params == 0)
+      << "init_lr_frac: the model has no AdamW or no Muon parameters";
+  EXPECT_NE(smear_params, 0) << "init_lr_frac: the smear group was not seen";
 
   // The scaled rate is also the rate the first step uses. At step 1 with
   // `beta1 = 0.8` and `beta2 = 0.96` the bias correction turns the AdamW update
@@ -686,19 +670,13 @@ void TestInitLrFrac() {
   // element about 0.64/0.8 as far as it should.
   absl::StatusOr<std::unique_ptr<Model>> step_full_model_created =
       Model::Create(config);
-  if (!step_full_model_created.ok()) {
-    Fail("cannot create the model: " +
-         std::string(step_full_model_created.status().message()));
-  }
+  ASSERT_THAT(step_full_model_created, IsOk());
   std::unique_ptr<Model> step_full_model =
       step_full_model_created.ok() ? std::move(*step_full_model_created)
                                    : nullptr;
   absl::StatusOr<std::unique_ptr<Model>> step_scaled_model_created =
       Model::Create(config);
-  if (!step_scaled_model_created.ok()) {
-    Fail("cannot create the model: " +
-         std::string(step_scaled_model_created.status().message()));
-  }
+  ASSERT_THAT(step_scaled_model_created, IsOk());
   std::unique_ptr<Model> step_scaled_model =
       step_scaled_model_created.ok() ? std::move(*step_scaled_model_created)
                                      : nullptr;
@@ -754,8 +732,8 @@ void TestInitLrFrac() {
       const float want = initial_full[index] * (1.0f - lr * 0.01f) - lr * sign;
       const float got = view.master[i];
       if (std::fabs(got - want) > 2e-5f) {
-        Fail(Format("init_lr_frac step[%zu]: got %.8g want %.8g", index, got,
-                    want));
+        ADD_FAILURE() << Format("init_lr_frac step[%zu]: got %.8g want %.8g",
+                                index, got, want);
         break;
       }
     }
@@ -771,8 +749,9 @@ void TestInitLrFrac() {
           initial_scaled[index] * (1.0f - lr * 0.01f) - lr * sign;
       const float got = view.master[i];
       if (std::fabs(got - want) > 2e-5f) {
-        Fail(Format("init_lr_frac scaled step[%zu]: got %.8g want %.8g", index,
-                    got, want));
+        ADD_FAILURE() << Format(
+            "init_lr_frac scaled step[%zu]: got %.8g want %.8g", index, got,
+            want);
         break;
       }
     }
@@ -788,10 +767,7 @@ void TestInitLrFrac() {
 void RunTrainStepTest() {
   const Config config = MakeConfig();
   absl::StatusOr<std::unique_ptr<Model>> model_created = Model::Create(config);
-  if (!model_created.ok()) {
-    Fail("cannot create the model: " +
-         std::string(model_created.status().message()));
-  }
+  ASSERT_THAT(model_created, IsOk());
   std::unique_ptr<Model> model =
       model_created.ok() ? std::move(*model_created) : nullptr;
   model->InitWeights(0xabcdef01ull);
@@ -818,26 +794,23 @@ void RunTrainStepTest() {
 
   const float loss = model->TrainStep(tokens.data(), targets.data(), batch, seq,
                                       optimizer.get());
-  if (!std::isfinite(loss)) Fail("TrainStep returned a non-finite loss");
+  EXPECT_TRUE(std::isfinite(loss)) << "TrainStep returned a non-finite loss";
 
   double change = 0.0;
   for (std::size_t k = 0; k < views.size(); ++k) {
     change += std::fabs(static_cast<double>(AsF32(views[k].value[0])) -
                         static_cast<double>(before[k]));
   }
-  if (change == 0.0) Fail("TrainStep did not update any parameter");
+  EXPECT_NE(change, 0.0) << "TrainStep did not update any parameter";
   std::printf("optim_test: TrainStep wiring ok\n");
 }
 
 // The AdamW wiring: two steps must match a canonical AdamW with bias
 // correction at `t` = 1 and 2, driven through `kernels::AdamWUpdate`.
-void TestAdamWiring() {
+TEST(OptimTest, AdamWiring) {
   const Config config = MakeConfig();
   absl::StatusOr<std::unique_ptr<Model>> model_created = Model::Create(config);
-  if (!model_created.ok()) {
-    Fail("cannot create the model: " +
-         std::string(model_created.status().message()));
-  }
+  ASSERT_THAT(model_created, IsOk());
   std::unique_ptr<Model> model =
       model_created.ok() ? std::move(*model_created) : nullptr;
   model->InitWeights(0xcad4e001ull);
@@ -852,10 +825,7 @@ void TestAdamWiring() {
   for (const ParamView& view : views) {
     if (std::string(view.name) == "lm_head.weight") target = &view;
   }
-  if (target == nullptr) {
-    Fail("AdamW wiring: lm_head.weight is missing");
-    return;
-  }
+  ASSERT_NE(target, nullptr) << "AdamW wiring: lm_head.weight is missing";
 
   for (const ParamView& view : views) {
     nanochat::kernels::Memset(
@@ -903,7 +873,8 @@ void TestAdamWiring() {
     const float expected =
         nanochat::ComputeToFloat(nanochat::ComputeFromFloat(want[i]));
     if (std::fabs(got - expected) > 2e-5f) {
-      Fail(Format("AdamW wiring[%zu]: got %.8g want %.8g", i, got, expected));
+      ADD_FAILURE() << Format("AdamW wiring[%zu]: got %.8g want %.8g", i, got,
+                              expected);
       break;
     }
   }
@@ -915,7 +886,7 @@ void TestAdamWiring() {
 // replaces the step-based `LrMultiplier(step)` output for the step, it does not
 // multiply it, so the resolved learning rate is `group.lr * multiplier` with
 // the `init_lr_frac` scale in `group.lr` applied once and nothing squared.
-void TestProgressMultiplierOverride() {
+TEST(OptimTest, ProgressMultiplierOverride) {
   const Config config = MakeConfig();
   SchedulerConfig scheduler_config = MakeSchedulerConfig();
   scheduler_config.num_iterations = 8;
@@ -939,11 +910,7 @@ void TestProgressMultiplierOverride() {
   std::vector<std::unique_ptr<Optimizer>> optimizers;
   for (int k = 0; k < 3; ++k) {
     absl::StatusOr<std::unique_ptr<Model>> created = Model::Create(config);
-    if (!created.ok()) {
-      Fail("cannot create the model: " +
-           std::string(created.status().message()));
-      return;
-    }
+    ASSERT_THAT(created, IsOk());
     models.push_back(std::move(*created));
     models.back()->InitWeights(0x9977ull);
     optimizers.push_back(
@@ -960,10 +927,7 @@ void TestProgressMultiplierOverride() {
   for (const ParamView& view : models[0]->params()) {
     if (std::string(view.name) == "lm_head.weight") head0 = &view;
   }
-  if (head0 == nullptr) {
-    Fail("override: lm_head.weight is missing");
-    return;
-  }
+  ASSERT_NE(head0, nullptr) << "override: lm_head.weight is missing";
   const std::size_t count = static_cast<std::size_t>(head0->count);
   std::vector<float> grad(count);
   std::vector<float> initial(count);
@@ -1002,8 +966,9 @@ void TestProgressMultiplierOverride() {
         const float want = initial[i] * (1.0f - lr * 0.01f) - lr * sign;
         const float got = view.master[static_cast<std::int64_t>(i)];
         if (std::fabs(got - want) > 2e-5f) {
-          Fail(Format("override optimizer %zu value %zu: got %.8g want %.8g", k,
-                      i, got, want));
+          ADD_FAILURE() << Format(
+              "override optimizer %zu value %zu: got %.8g want %.8g", k, i, got,
+              want);
           break;
         }
       }
@@ -1014,26 +979,16 @@ void TestProgressMultiplierOverride() {
 
 }  // namespace
 
-int main() {
-  TestSchedules();
-  TestLrMultiplierForProgress();
-  TestWarmdownRounding();
+TEST(OptimTest, Harness) {
   RunStepsTest(1e9f);
   RunStepsTest(0.05f);
   // The pinned SFT run: every group rate carries the `init_lr_frac` scale, and
   // the three steps must still match a reference that applies it once
   // (design decision D3).
   RunStepsTest(1e9f, 0.8f);
-  TestInitLrFrac();
   RunZeroGradTest();
   RunTrainStepTest();
-  TestAdamWiring();
-  TestProgressMultiplierOverride();
-
-  if (g_failures != 0) {
-    std::fprintf(stderr, "optim_test: %d check(s) failed\n", g_failures);
-    return 1;
-  }
   std::printf("optim_test: all checks passed\n");
-  return 0;
 }
+
+int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

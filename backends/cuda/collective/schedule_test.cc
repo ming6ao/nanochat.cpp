@@ -14,14 +14,19 @@
 #include <thread>
 #include <vector>
 
+#include "absl/status/status_matchers.h"
 #include "backends/cuda/collective/memory_transport.h"
 #include "backends/cuda/collective/ring_schedule.h"
 #include "backends/cuda/collective/ring_schedule_judge.h"
 #include "backends/cuda/collective/transport.h"
+#include "gtest/gtest.h"
 #include "nanochat/sandbox.h"
 #include "nanochat/tensor.h"
+#include "tests/test_main.h"
 
 namespace {
+
+using ::absl_testing::IsOk;
 
 using nanochat::ComputeType;
 using nanochat::GradientType;
@@ -34,13 +39,6 @@ using nanochat::cuda_backend::RingChunkSize;
 using nanochat::cuda_backend::ScheduleTrace;
 using nanochat::cuda_backend::TimePoint;
 using nanochat::cuda_backend::WaitResult;
-
-int g_failures = 0;
-
-void Fail(const std::string& message) {
-  std::fprintf(stderr, "FAIL: %s\n", message.c_str());
-  ++g_failures;
-}
 
 void HostAdd(GradientType* dst, const GradientType* src, std::int64_t count) {
   for (std::int64_t i = 0; i < count; ++i) dst[i] += src[i];
@@ -99,8 +97,8 @@ void RunWorld(int world, int count) {
 
   for (int r = 0; r < world; ++r) {
     if (!ok[static_cast<std::size_t>(r)]) {
-      Fail("world " + std::to_string(world) + " rank " + std::to_string(r) +
-           ": ring returned failure");
+      ADD_FAILURE() << "world " + std::to_string(world) + " rank " +
+                           std::to_string(r) + ": ring returned failure";
       continue;
     }
     for (int i = 0; i < count; ++i) {
@@ -109,9 +107,11 @@ void RunWorld(int world, int count) {
       const float got =
           buffers[static_cast<std::size_t>(r)][static_cast<std::size_t>(i)];
       if (std::fabs(got - expected) > 1e-4f * (1.0f + std::fabs(expected))) {
-        Fail("world " + std::to_string(world) + " rank " + std::to_string(r) +
-             " element " + std::to_string(i) + ": got " + std::to_string(got) +
-             " want " + std::to_string(expected));
+        ADD_FAILURE() << "world " + std::to_string(world) + " rank " +
+                             std::to_string(r) + " element " +
+                             std::to_string(i) + ": got " +
+                             std::to_string(got) + " want " +
+                             std::to_string(expected);
         break;
       }
     }
@@ -123,10 +123,7 @@ void RunWorld(int world, int count) {
       merged.insert(merged.end(), trace.begin(), trace.end());
     }
     const absl::Status verdict = JudgeScheduleTrace(merged);
-    if (!verdict.ok()) {
-      Fail("world " + std::to_string(world) +
-           ": trace rejected: " + std::string(verdict.message()));
-    }
+    ASSERT_THAT(verdict, IsOk());
   }
 }
 
@@ -144,9 +141,7 @@ void RunTimeout() {
       std::chrono::steady_clock::now() + std::chrono::milliseconds(200);
   const bool ok = RingAllReduceSum(&next, &prev, 0, 2, buffer.data(), kCount,
                                    scratch.data(), HostAdd, deadline, nullptr);
-  if (ok) {
-    Fail("timeout: the ring did not detect the missing peer");
-  }
+  EXPECT_FALSE(ok) << "timeout: the ring did not detect the missing peer";
 }
 
 // The token lifecycle: Done and Wait do not consume a completed token.
@@ -163,18 +158,15 @@ void RunTokenLifetime() {
   const TimePoint deadline =
       std::chrono::steady_clock::now() + std::chrono::seconds(1);
   sender.Wait(send_token, deadline);
-  if (receiver.Wait(recv_token, deadline) != WaitResult::kCompleted) {
-    Fail("token: the receive did not complete");
-  }
-  if (!receiver.Done(recv_token)) {
-    Fail("token: Done after completion returned false");
-  }
-  if (receiver.Wait(recv_token, deadline) != WaitResult::kCompleted) {
-    Fail("token: a second Wait did not return completed");
-  }
+  EXPECT_EQ(receiver.Wait(recv_token, deadline), WaitResult::kCompleted)
+      << "token: the receive did not complete";
+  EXPECT_TRUE(receiver.Done(recv_token))
+      << "token: Done after completion returned false";
+  EXPECT_EQ(receiver.Wait(recv_token, deadline), WaitResult::kCompleted)
+      << "token: a second Wait did not return completed";
   for (std::size_t i = 0; i < payload.size(); ++i) {
     if (got[i] != payload[i]) {
-      Fail("token: payload mismatch");
+      ADD_FAILURE() << "token: payload mismatch";
       break;
     }
   }
@@ -182,7 +174,7 @@ void RunTokenLifetime() {
 
 }  // namespace
 
-int main() {
+TEST(ScheduleTest, Harness) {
   nanochat::RequireSandboxOrDie("test");
   RunWorld(1, 16);
   RunWorld(2, 16);
@@ -193,10 +185,6 @@ int main() {
   RunWorld(8, 10);
   RunTimeout();
   RunTokenLifetime();
-  if (g_failures != 0) {
-    std::fprintf(stderr, "schedule_test: %d failure(s)\n", g_failures);
-    return 1;
-  }
-  std::printf("schedule_test: ok\n");
-  return 0;
 }
+
+int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

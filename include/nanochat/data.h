@@ -95,8 +95,9 @@ class Checkpoint {
   // Writes a version 1 container: the header, the metadata block, the parameter
   // records, and the optimizer records. The record framing stays byte identical
   // to version 0. A metadata value the format cannot carry is a hard error, so
-  // `Save` never writes a partial block.
-  bool Save(const std::string& path) const;
+  // `Save` never writes a partial block and never creates the file. The status
+  // names the reason and the path, like `Load`.
+  [[nodiscard]] absl::Status Save(const std::string& path) const;
 
   const std::vector<TensorRecord>& tensors() const { return tensors_; }
   std::vector<TensorRecord>& tensors() { return tensors_; }

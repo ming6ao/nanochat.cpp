@@ -3,8 +3,10 @@
 
 #include <cstddef>
 #include <cstdint>
+
 #include <string>
 #include <string_view>
+#include "absl/status/status.h"
 
 // Thrift compact protocol decoder. Parquet stores its file metadata and page
 // headers as Thrift compact structs. The decoder reads the fields it needs and
@@ -37,8 +39,8 @@ class CompactReader {
  public:
   CompactReader(const std::uint8_t* data, std::size_t size);
 
-  bool ok() const { return ok_; }
-  const std::string& error() const { return error_; }
+  bool ok() const { return status_.ok(); }
+  const absl::Status& status() const { return status_; }
   std::size_t position() const { return position_; }
 
   // Reads the next struct field header. Returns false at STOP or on error.
@@ -74,7 +76,8 @@ class CompactReader {
   int field_id_state() const { return last_field_id_; }
   void set_field_id_state(int state) { last_field_id_ = state; }
 
-  void Fail(const std::string& message);
+  // Records the first failure and reports it through `status()`.
+  void Fail(absl::Status status);
 
  private:
   std::uint8_t ReadByte();
@@ -84,8 +87,7 @@ class CompactReader {
   const std::uint8_t* data_;
   std::size_t size_;
   std::size_t position_ = 0;
-  bool ok_ = true;
-  std::string error_;
+  absl::Status status_;
   // The last field id of the current struct, for the delta encoding.
   int last_field_id_ = 0;
 };

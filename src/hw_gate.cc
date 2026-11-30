@@ -14,6 +14,10 @@
 
 #include "src/hw_gate.h"
 
+#include <utility>
+
+#include "absl/status/status.h"
+
 #include <cmath>
 #include <cstdarg>
 #include <cstdint>
@@ -29,9 +33,9 @@
 namespace nanochat {
 namespace {
 
-// The gate collects every failure, but the caller wants the first one.
-bool g_failed = false;
-std::string g_first_failure;
+// The gate collects every failure, but the caller wants the first one, so the
+// first status is kept and every later one is a diagnostic alone.
+absl::Status g_first_failure;
 // Cases run by the last call, so the result counts itself.
 int g_cases = 0;
 
@@ -39,10 +43,10 @@ int g_cases = 0;
 // below compute capability 8.9, so the skip branch counts them instead.
 constexpr int kScaledGemmCases = 6;
 
-void Fail(const std::string& what) {
-  if (!g_failed) g_first_failure = what;
-  g_failed = true;
-  std::fprintf(stderr, "hw gate: %s\n", what.c_str());
+void Fail(absl::Status status) {
+  if (g_first_failure.ok()) g_first_failure = std::move(status);
+  std::fprintf(stderr, "hw gate: %s\n",
+               std::string(g_first_failure.message()).c_str());
 }
 
 std::string Format(const char* fmt, ...) {
@@ -124,7 +128,7 @@ void CheckConversion() {
       kernels::Alloc(static_cast<std::size_t>(count)));
   float* scale = static_cast<float*>(kernels::Alloc(sizeof(float)));
   if (input == nullptr || quantized == nullptr || scale == nullptr) {
-    Fail("the conversion buffers allocate");
+    Fail(absl::InternalError("the conversion buffers allocate"));
     return;
   }
 
@@ -148,8 +152,8 @@ void CheckConversion() {
         format == Fp8Format::kE4M3 ? kFp8E4M3Max : kFp8E5M2Max;
     const float expected_scale = magnitude / fp8_max;
     if (std::fabs(device_scale - expected_scale) > expected_scale * 1e-3) {
-      Fail(Format("the fp8 scale: got %.9g, want %.9g", device_scale,
-                  expected_scale));
+      Fail(absl::InternalError(Format("the fp8 scale: got %.9g, want %.9g",
+                                      device_scale, expected_scale)));
       continue;
     }
     const float inv = 1.0f / device_scale;
@@ -158,8 +162,9 @@ void CheckConversion() {
                                         ? Fp8E4M3Encode(values[i] * inv)
                                         : Fp8E5M2Encode(values[i] * inv);
       if (host_bytes[static_cast<std::size_t>(i)] != expected) {
-        Fail(Format("the fp8 byte %d: got 0x%02X, want 0x%02X", i,
-                    host_bytes[static_cast<std::size_t>(i)], expected));
+        Fail(absl::InternalError(
+            Format("the fp8 byte %d: got 0x%02X, want 0x%02X", i,
+                   host_bytes[static_cast<std::size_t>(i)], expected)));
         break;
       }
     }
@@ -196,7 +201,7 @@ void CheckScaledGemm(const std::string& name, int m, int n, int k,
   float* b_scale = static_cast<float*>(kernels::Alloc(sizeof(float)));
   if (a_source == nullptr || b_source == nullptr || a_bytes == nullptr ||
       b_bytes == nullptr || a_scale == nullptr || b_scale == nullptr) {
-    Fail(name + ": the buffers allocate");
+    Fail(absl::InternalError(name + ": the buffers allocate"));
     return;
   }
 
@@ -224,7 +229,7 @@ void CheckScaledGemm(const std::string& name, int m, int n, int k,
   void* output =
       kernels::Alloc(static_cast<std::size_t>(c_count) * element_bytes);
   if (output == nullptr) {
-    Fail(name + ": the output buffer allocates");
+    Fail(absl::InternalError(name + ": the output buffer allocates"));
     return;
   }
   if (fp32_output) {
@@ -302,8 +307,8 @@ void CheckScaledGemm(const std::string& name, int m, int n, int k,
     }
   }
   if (worst > 5e-2) {
-    Fail(Format("%s: worst relative error %.3g is above 5e-2", name.c_str(),
-                worst));
+    Fail(absl::InternalError(Format(
+        "%s: worst relative error %.3g is above 5e-2", name.c_str(), worst)));
   }
 
   kernels::Free(a_source);
@@ -368,7 +373,7 @@ void CheckAttention() {
       static_cast<std::size_t>(batch) * heads * seq * 2 * sizeof(float)));
   if (q == nullptr || k == nullptr || v == nullptr || out == nullptr ||
       stats == nullptr) {
-    Fail("the attention buffers allocate");
+    Fail(absl::InternalError("the attention buffers allocate"));
     return;
   }
 
@@ -425,8 +430,8 @@ void CheckAttention() {
     }
   }
   if (worst > 5e-2) {
-    Fail(Format("attention forward: worst relative error %.3g is above 5e-2",
-                worst));
+    Fail(absl::InternalError(Format(
+        "attention forward: worst relative error %.3g is above 5e-2", worst)));
   }
 
   kernels::Free(q);
@@ -439,8 +444,7 @@ void CheckAttention() {
 }  // namespace
 
 HardwareGateResult RunHardwareCorrectnessGate() {
-  g_failed = false;
-  g_first_failure.clear();
+  g_first_failure = absl::Status();
   g_cases = 0;
 
   CheckConversion();
@@ -464,10 +468,10 @@ HardwareGateResult RunHardwareCorrectnessGate() {
   CheckAttention();
 
   HardwareGateResult result;
-  result.passed = !g_failed;
+  result.passed = g_first_failure.ok();
   result.cases = g_cases;
   result.skipped = skipped;
-  result.first_failure = g_first_failure;
+  result.first_failure = std::string(g_first_failure.message());
   result.skipped_reason = skipped_reason;
   return result;
 }

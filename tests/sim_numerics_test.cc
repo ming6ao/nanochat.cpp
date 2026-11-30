@@ -29,15 +29,20 @@
 #include <string>
 #include <vector>
 
+#include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
+#include "gtest/gtest.h"
 #include "nanochat/device_profile.h"
 #include "nanochat/kernels.h"
 #include "nanochat/model.h"
 #include "nanochat/sandbox.h"
 #include "nanochat/tensor.h"
 #include "src/model_impl.h"
+#include "tests/test_main.h"
 
 namespace {
+
+using ::absl_testing::IsOk;
 
 using nanochat::Caps;
 using nanochat::Config;
@@ -47,13 +52,6 @@ using nanochat::Model;
 using nanochat::ParamView;
 using nanochat::TrainModel;
 
-int g_failures = 0;
-
-void Fail(const std::string& message) {
-  std::fprintf(stderr, "FAIL: %s\n", message.c_str());
-  ++g_failures;
-}
-
 std::string Format(const char* fmt, ...) {
   char buffer[512];
   va_list args;
@@ -61,10 +59,6 @@ std::string Format(const char* fmt, ...) {
   std::vsnprintf(buffer, sizeof(buffer), fmt, args);
   va_end(args);
   return std::string(buffer);
-}
-
-void ExpectTrue(bool condition, const std::string& what) {
-  if (!condition) Fail(what);
 }
 
 // Copies a (possibly device-resident) buffer to host floats.
@@ -120,11 +114,10 @@ Snapshot RunOnePass() {
 
   absl::StatusOr<std::unique_ptr<Model>> model_created = Model::Create(config);
   if (!model_created.ok()) {
-    Fail("cannot create the model: " +
-         std::string(model_created.status().message()));
+    ADD_FAILURE() << model_created.status();
+    return Snapshot();
   }
-  std::unique_ptr<Model> model =
-      model_created.ok() ? std::move(*model_created) : nullptr;
+  std::unique_ptr<Model> model = std::move(*model_created);
   model->InitWeights(kSeed);
   auto* impl = static_cast<TrainModel*>(model.get());
 
@@ -154,17 +147,16 @@ Snapshot RunOnePass() {
 // value, so the comparison is exact rather than tolerance-based.
 void ExpectIdentical(const Snapshot& a, const Snapshot& b,
                      const std::string& what) {
-  ExpectTrue(a.logits == b.logits, what + ": logits are bit-identical");
-  ExpectTrue(a.loss == b.loss, what + ": loss is bit-identical");
-  ExpectTrue(a.grad_names == b.grad_names,
-             what + ": parameter order is unchanged");
-  ExpectTrue(a.grads.size() == b.grads.size(),
-             what + ": parameter count is unchanged");
+  EXPECT_TRUE(a.logits == b.logits) << what + ": logits are bit-identical";
+  EXPECT_TRUE(a.loss == b.loss) << what + ": loss is bit-identical";
+  EXPECT_TRUE(a.grad_names == b.grad_names)
+      << what + ": parameter order is unchanged";
+  EXPECT_TRUE(a.grads.size() == b.grads.size())
+      << what + ": parameter count is unchanged";
   const std::size_t n = std::min(a.grads.size(), b.grads.size());
   for (std::size_t i = 0; i < n; ++i) {
-    ExpectTrue(a.grads[i] == b.grads[i],
-               Format("%s: grad/%s is bit-identical", what.c_str(),
-                      a.grad_names[i].c_str()));
+    EXPECT_TRUE(a.grads[i] == b.grads[i]) << Format(
+        "%s: grad/%s is bit-identical", what.c_str(), a.grad_names[i].c_str());
   }
 }
 
@@ -178,7 +170,7 @@ void SetProfile(const char* name) {
 
 }  // namespace
 
-int main() {
+TEST(SimNumericsTest, Harness) {
   nanochat::RequireSandboxOrDie("test");
 
   // The baseline: no profile, the host CPU reference caps.
@@ -194,22 +186,22 @@ int main() {
 #if defined(NANOCHAT_SIMULATOR)
     // Compiled with `--config=sim`: the override must be live, and the caps
     // must describe the requested device rather than the host.
-    ExpectTrue(caps.device_name == profile->name,
-               std::string("sim: GetCaps reports ") + profile->name);
-    ExpectTrue(caps.is_device,
-               std::string("sim: ") + profile->name + " reports a device");
-    ExpectTrue(caps.compute_major == profile->compute_major &&
-                   caps.compute_minor == profile->compute_minor,
-               std::string("sim: ") + profile->name +
-                   " reports the profile compute capability");
-    ExpectTrue(caps.total_memory_bytes == profile->total_memory_bytes,
-               std::string("sim: ") + profile->name +
-                   " reports the profile memory budget");
+    EXPECT_TRUE(caps.device_name == profile->name)
+        << std::string("sim: GetCaps reports ") + profile->name;
+    EXPECT_TRUE(caps.is_device)
+        << std::string("sim: ") + profile->name + " reports a device";
+    EXPECT_TRUE(caps.compute_major == profile->compute_major &&
+                caps.compute_minor == profile->compute_minor)
+        << std::string("sim: ") + profile->name +
+               " reports the profile compute capability";
+    EXPECT_TRUE(caps.total_memory_bytes == profile->total_memory_bytes)
+        << std::string("sim: ") + profile->name +
+               " reports the profile memory budget";
 #else
     // Built without the override the environment variable is inert, which is
     // itself the default-CPU guarantee.
-    ExpectTrue(caps.device_name == host_caps.device_name,
-               "without --config=sim the profile variable is inert");
+    EXPECT_TRUE(caps.device_name == host_caps.device_name)
+        << "without --config=sim the profile variable is inert";
 #endif
     const Snapshot simulated = RunOnePass();
     ExpectIdentical(baseline, simulated,
@@ -219,11 +211,6 @@ int main() {
   SetProfile(nullptr);
   const Snapshot restored = RunOnePass();
   ExpectIdentical(baseline, restored, "profile cleared");
-
-  if (g_failures != 0) {
-    std::printf("%d check(s) failed\n", g_failures);
-    return 1;
-  }
   std::printf("sim numerics: all checks passed (precision=%s, simulator=%s)\n",
               "fp32",
 #if defined(NANOCHAT_SIMULATOR)
@@ -232,5 +219,6 @@ int main() {
               "off"
 #endif
   );
-  return 0;
 }
+
+int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

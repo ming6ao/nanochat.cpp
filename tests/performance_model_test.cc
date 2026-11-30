@@ -22,9 +22,11 @@
 #include <string>
 #include <vector>
 
+#include "gtest/gtest.h"
 #include "nanochat/config.h"
 #include "nanochat/mfu.h"
 #include "nanochat/sandbox.h"
+#include "tests/test_main.h"
 
 namespace {
 
@@ -36,13 +38,6 @@ using nanochat::PerformanceLimits;
 using nanochat::RooflineRow;
 using nanochat::StepPhase;
 
-int g_failures = 0;
-
-void Fail(const std::string& message) {
-  std::fprintf(stderr, "FAIL: %s\n", message.c_str());
-  ++g_failures;
-}
-
 std::string Format(const char* fmt, ...) {
   char buffer[512];
   va_list args;
@@ -52,24 +47,17 @@ std::string Format(const char* fmt, ...) {
   return std::string(buffer);
 }
 
-void ExpectTrue(bool condition, const std::string& what) {
-  if (!condition) Fail(what);
-}
-
 void ExpectNear(double actual, double expected, double tolerance,
                 const std::string& what) {
-  if (!(std::fabs(actual - expected) <= tolerance)) {
-    Fail(Format("%s: got %.6g, want %.6g", what.c_str(), actual, expected));
-  }
+  EXPECT_TRUE((std::fabs(actual - expected) <= tolerance))
+      << Format("%s: got %.6g, want %.6g", what.c_str(), actual, expected);
 }
 
 void ExpectEqual(ComputePrecision actual, ComputePrecision expected,
                  const std::string& what) {
-  if (actual != expected) {
-    Fail(Format("%s: got %s, want %s", what.c_str(),
-                nanochat::PrecisionName(actual),
-                nanochat::PrecisionName(expected)));
-  }
+  EXPECT_EQ(actual, expected) << Format("%s: got %s, want %s", what.c_str(),
+                                        nanochat::PrecisionName(actual),
+                                        nanochat::PrecisionName(expected));
 }
 
 Config TinyConfig() {
@@ -110,7 +98,7 @@ Config D24Config() {
   return config;
 }
 
-void TestCounterSum() {
+TEST(PerformanceModelTest, CounterSum) {
   const std::vector<Config> configs = {TinyConfig(), D12Config(), D24Config()};
   for (std::size_t i = 0; i < configs.size(); ++i) {
     const Config& config = configs[i];
@@ -124,7 +112,7 @@ void TestCounterSum() {
         counts.norm_and_pointwise, counts.classifier,
         counts.embedding};
     for (double field : fields) {
-      ExpectTrue(field >= 0.0, "every counter field is non-negative");
+      EXPECT_TRUE(field >= 0.0) << "every counter field is non-negative";
     }
   }
   // The depth-24 arithmetic matches the value recorded in
@@ -132,7 +120,7 @@ void TestCounterSum() {
              "depth-24 FLOP/token");
 }
 
-void TestPrecisionAssignment() {
+TEST(PerformanceModelTest, PrecisionAssignment) {
   using nanochat::AssignMatrixPrecision;
   // Every matrix of the depth-24 model converts, because both dimensions are
   // divisible by 16 and the smaller dimension is at least 128.
@@ -162,27 +150,27 @@ void TestPrecisionAssignment() {
               ComputePrecision::kBf16, "bf16 build stays bf16");
 }
 
-void TestRooflineLabels() {
+TEST(PerformanceModelTest, RooflineLabels) {
   const PerformanceLimits limits = nanochat::LimitsForDevice("h100");
   // The c_q GEMM at the depth-24 shape is compute bound (intensity 750).
   const double gemm_flops = 2.0 * 32768.0 * 1536.0 * 1536.0;
   const double gemm_bytes =
       2.0 * (32768.0 * 1536.0 + 1536.0 * 1536.0 + 32768.0 * 1536.0);
-  ExpectTrue(nanochat::IsComputeBound(gemm_flops, gemm_bytes, limits,
-                                      ComputePrecision::kBf16),
-             "c_q is compute bound");
+  EXPECT_TRUE(nanochat::IsComputeBound(gemm_flops, gemm_bytes, limits,
+                                       ComputePrecision::kBf16))
+      << "c_q is compute bound";
   // The dense attention scores (2048 x 2048 x 128) are memory bound
   // (intensity 114).
   const double score_flops = 2.0 * 2048.0 * 2048.0 * 128.0;
   const double score_bytes =
       2.0 * (2048.0 * 128.0 + 128.0 * 2048.0 + 2048.0 * 2048.0);
-  ExpectTrue(!nanochat::IsComputeBound(score_flops, score_bytes, limits,
-                                       ComputePrecision::kBf16),
-             "the attention scores are memory bound");
+  EXPECT_TRUE(!nanochat::IsComputeBound(score_flops, score_bytes, limits,
+                                        ComputePrecision::kBf16))
+      << "the attention scores are memory bound";
   // The cast issues no arithmetic and is memory bound.
-  ExpectTrue(
-      !nanochat::IsComputeBound(0.0, 1e9, limits, ComputePrecision::kFp8),
-      "the quantization cast is memory bound");
+  EXPECT_TRUE(
+      !nanochat::IsComputeBound(0.0, 1e9, limits, ComputePrecision::kFp8))
+      << "the quantization cast is memory bound";
 
   // The report rows carry the same labels.
   Config config = D24Config();
@@ -200,16 +188,16 @@ void TestRooflineLabels() {
     // the phase and the precision are fields of the row, not parts of its name.
     if (row.family == "gemm" && row.phase == StepPhase::kForward &&
         row.precision == ComputePrecision::kFp8) {
-      ExpectTrue(row.limit == "compute", "the matrix row is compute bound");
+      EXPECT_TRUE(row.limit == "compute") << "the matrix row is compute bound";
       saw_compute = true;
     }
     if (row.family == "quantization_cast") {
-      ExpectTrue(row.limit == "memory", "the cast row is memory bound");
+      EXPECT_TRUE(row.limit == "memory") << "the cast row is memory bound";
       saw_memory = true;
     }
   }
-  ExpectTrue(saw_compute, "the report has a matrix row");
-  ExpectTrue(saw_memory, "the report has a cast row");
+  EXPECT_TRUE(saw_compute) << "the report has a matrix row";
+  EXPECT_TRUE(saw_memory) << "the report has a cast row";
 }
 
 double RowSeconds(const PerformanceEstimate& estimate,
@@ -221,7 +209,7 @@ double RowSeconds(const PerformanceEstimate& estimate,
   return total;
 }
 
-void TestDepth24Bound() {
+TEST(PerformanceModelTest, Depth24Bound) {
   Config config = D24Config();
   const PerformanceLimits limits = nanochat::LimitsForDevice("h100");
   ModelPlan plan;
@@ -234,7 +222,7 @@ void TestDepth24Bound() {
   const PerformanceEstimate estimate =
       nanochat::EstimatePerformance(config, limits, plan);
 
-  ExpectTrue(estimate.steps == 5570, "the depth-24 run has 5570 steps");
+  EXPECT_TRUE(estimate.steps == 5570) << "the depth-24 run has 5570 steps";
   // The rows are per optimizer step; the run bound multiplies by the
   // step count.
   const double steps = static_cast<double>(estimate.steps);
@@ -263,7 +251,7 @@ void TestDepth24Bound() {
 }
 
 // The numbers a benchmark reports, evaluated at the bound.
-void TestReportNumbers() {
+TEST(PerformanceModelTest, ReportNumbers) {
   Config config = D24Config();
   const PerformanceLimits limits = nanochat::LimitsForDevice("h100");
   ModelPlan plan;
@@ -282,14 +270,14 @@ void TestReportNumbers() {
                        estimate.optimizer_seconds + estimate.sync_seconds;
   ExpectNear(split, estimate.step_seconds, 1e-9,
              "the phase split sums to the step bound");
-  ExpectTrue(estimate.forward_seconds > 0.0 && estimate.backward_seconds > 0.0,
-             "the report has a forward and a backward phase");
-  ExpectTrue(estimate.backward_seconds > estimate.forward_seconds,
-             "the backward phase exceeds the forward phase");
+  EXPECT_TRUE(estimate.forward_seconds > 0.0 && estimate.backward_seconds > 0.0)
+      << "the report has a forward and a backward phase";
+  EXPECT_TRUE(estimate.backward_seconds > estimate.forward_seconds)
+      << "the backward phase exceeds the forward phase";
 
   // 16 x 2048 x 4 micro-batches x 8 devices.
-  ExpectTrue(estimate.tokens_per_step == 1048576,
-             "the depth-24 step moves 1048576 tokens");
+  EXPECT_TRUE(estimate.tokens_per_step == 1048576)
+      << "the depth-24 step moves 1048576 tokens";
   ExpectNear(estimate.tokens_per_second, 1727927.0, 5000.0,
              "the tokens per second at the bound");
   ExpectNear(estimate.weighted_peak_flops, 1827.2e12, 1.0e12,
@@ -304,17 +292,18 @@ void TestReportNumbers() {
     if (row.name == "optimizer") optimizer_memory = row.memory_seconds;
     if (row.name == "muon_orthogonalisation") {
       saw_muon = true;
-      ExpectTrue(row.limit == "compute", "the Muon row is compute bound");
+      EXPECT_TRUE(row.limit == "compute") << "the Muon row is compute bound";
       ExpectNear(row.mfu, 1.0, 1e-3, "the Muon row runs at its own peak");
     }
   }
-  ExpectTrue(saw_muon, "the plan's Muon steps add a row");
+  EXPECT_TRUE(saw_muon) << "the plan's Muon steps add a row";
   ExpectNear(optimizer_memory,
              16.0 * static_cast<double>(params.total) / 3.35e12, 1e-6,
              "the optimizer state is not divided by the world size");
-  ExpectTrue(estimate.optimizer_flops > 0.0, "the Muon arithmetic is counted");
-  ExpectTrue(estimate.optim_mfu > 0.0 && estimate.optim_mfu < 1.0,
-             "the Muon MFU is a share of the step");
+  EXPECT_TRUE(estimate.optimizer_flops > 0.0)
+      << "the Muon arithmetic is counted";
+  EXPECT_TRUE(estimate.optim_mfu > 0.0 && estimate.optim_mfu < 1.0)
+      << "the Muon MFU is a share of the step";
 
   // Without Muon steps, the optimizer row keeps its memory-only bound.
   ModelPlan no_muon = plan;
@@ -327,24 +316,16 @@ void TestReportNumbers() {
   for (const RooflineRow& row : plain.rows) {
     if (row.name == "muon_orthogonalisation") plain_muon_row = true;
   }
-  ExpectTrue(!plain_muon_row, "no Muon steps add no row");
-  ExpectTrue(plain.step_seconds < estimate.step_seconds,
-             "the Muon row raises the step bound");
+  EXPECT_TRUE(!plain_muon_row) << "no Muon steps add no row";
+  EXPECT_TRUE(plain.step_seconds < estimate.step_seconds)
+      << "the Muon row raises the step bound";
 }
 
 }  // namespace
 
-int main() {
+TEST(PerformanceModelTest, Harness) {
   nanochat::RequireSandboxOrDie("test");
-  TestCounterSum();
-  TestPrecisionAssignment();
-  TestRooflineLabels();
-  TestDepth24Bound();
-  TestReportNumbers();
-  if (g_failures != 0) {
-    std::printf("%d check(s) failed\n", g_failures);
-    return 1;
-  }
   std::printf("performance model: all checks passed\n");
-  return 0;
 }
+
+int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

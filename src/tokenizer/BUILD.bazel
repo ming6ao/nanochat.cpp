@@ -7,7 +7,7 @@
 # longer link DuckDB (docs/build.md, dependency invariants rule 1).
 
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
-load("//:nanochat.bzl", "nanochat_copts", "precision_defines")
+load("//:nanochat.bzl", "gtest_deps", "nanochat_copts", "precision_defines")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -43,7 +43,7 @@ cc_test(
     deps = [
         ":tokenizer",
         "//include/nanochat:nanochat",
-    ],
+    ] + gtest_deps(),
     size = "small",
 )
 
@@ -56,7 +56,7 @@ cc_test(
     deps = [
         ":tokenizer",
         "//include/nanochat:nanochat",
-    ],
+    ] + gtest_deps(),
     size = "small",
 )
 
@@ -69,7 +69,7 @@ cc_test(
     deps = [
         ":tokenizer",
         "//include/nanochat:nanochat",
-    ],
+    ] + gtest_deps(),
     size = "small",
 )
 
@@ -86,7 +86,7 @@ cc_test(
         ":tokenizer",
         "//include/nanochat:nanochat",
         "//tests:oracle_fixture",
-    ],
+    ] + gtest_deps(),
     size = "small",
 )
 
@@ -103,7 +103,7 @@ cc_test(
         ":tokenizer",
         "//include/nanochat:nanochat",
         "//tests:oracle_fixture",
-    ],
+    ] + gtest_deps(),
     size = "small",
 )
 

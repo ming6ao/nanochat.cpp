@@ -16,7 +16,9 @@
 #include <vector>
 
 #include "absl/status/status.h"
+#include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
+#include "gtest/gtest.h"
 #include "nanochat/config.h"
 #include "nanochat/dataloader.h"
 #include "nanochat/mesh.h"
@@ -31,8 +33,11 @@
 #include "src/tokenizer/split_pattern.h"
 #include "src/tokenizer/tokenizer_internal.h"
 #include "src/train.h"
+#include "tests/test_main.h"
 
 namespace {
+
+using ::absl_testing::IsOk;
 
 using nanochat::Config;
 using nanochat::DocumentSource;
@@ -42,13 +47,6 @@ using nanochat::MeshRuntimeConfig;
 using nanochat::MeshSpec;
 using nanochat::MeshTrainConfig;
 using nanochat::MeshTrainDriver;
-
-int g_failures = 0;
-
-void Fail(const std::string& message) {
-  std::fprintf(stderr, "FAIL: %s\n", message.c_str());
-  ++g_failures;
-}
 
 Config TinyConfig() {
   Config config;
@@ -118,11 +116,10 @@ Fixture MakeFixture() {
       std::filesystem::temp_directory_path() / ("mesh_train_" + UniqueToken());
   std::filesystem::create_directories(fixture.root);
   fixture.tokenizer_path = (fixture.root / "tiny.nctoken").string();
-  if (!nanochat::SaveTokenizer(fixture.tokenizer_path,
-                               nanochat::NanochatSplitPattern(), {},
-                               {{"<|bos|>", 256}})) {
-    Fail("SaveTokenizer failed");
-  }
+  EXPECT_TRUE(nanochat::SaveTokenizer(fixture.tokenizer_path,
+                                      nanochat::NanochatSplitPattern(), {},
+                                      {{"<|bos|>", 256}}))
+      << "SaveTokenizer failed";
   auto documents = std::make_shared<std::vector<std::string>>(
       std::vector<std::string>{"alpha", "beta", "gamma", "delta", "epsilon",
                                "zeta", "eta", "theta", "iota", "kappa"});
@@ -179,11 +176,10 @@ CursorFixture MakeCursorFixture() {
   std::filesystem::remove_all(fixture.root);
   std::filesystem::create_directories(fixture.root);
   fixture.tokenizer_path = (fixture.root / "tiny.nctoken").string();
-  if (!nanochat::SaveTokenizer(fixture.tokenizer_path,
-                               nanochat::NanochatSplitPattern(), {},
-                               {{"<|bos|>", 256}})) {
-    Fail("SaveTokenizer failed");
-  }
+  EXPECT_TRUE(nanochat::SaveTokenizer(fixture.tokenizer_path,
+                                      nanochat::NanochatSplitPattern(), {},
+                                      {{"<|bos|>", 256}}))
+      << "SaveTokenizer failed";
   auto documents = std::make_shared<std::vector<std::string>>();
   for (int i = 0; i < 96; ++i) {
     documents->push_back("word" + std::to_string(i) + " tail");
@@ -204,46 +200,38 @@ MeshTrainConfig CursorDriverConfig(const CursorFixture& fixture,
 }
 
 // The driver writes one record per step and a summary.
-void TestDriverWritesRecordAndSummary() {
+TEST(MeshTrainTest, DriverWritesRecordAndSummary) {
   const Fixture fixture = MakeFixture();
   const std::string out = (fixture.root / "run").string();
   MeshTrainConfig config = TinyDriverConfig(fixture, out, 3);
   MeshTrainDriver driver(std::move(config));
   driver.Run();
 
-  if (driver.records().size() != 3) {
-    Fail("the driver must write three records");
-  }
+  EXPECT_EQ(driver.records().size(), 3u)
+      << "the driver must write three records";
   const std::string metrics = ReadFile(out + "/metrics.jsonl");
-  if (CountLines(metrics) != 3) {
-    Fail("metrics.jsonl must hold three lines, got " +
-         std::to_string(CountLines(metrics)));
-  }
-  if (metrics.find("\"version\":2") == std::string::npos) {
-    Fail("the record must carry version 2");
-  }
-  if (metrics.find("\"compute_seconds\":") == std::string::npos) {
-    Fail("the record must carry the compute time of the step");
-  }
-  if (metrics.find("\"data_seconds\":") == std::string::npos) {
-    Fail("the record must carry the batch load time");
-  }
-  if (metrics.find("\"device_loss\":[") == std::string::npos) {
-    Fail("the record must carry a per-device loss");
-  }
+  EXPECT_EQ(CountLines(metrics), 3)
+      << "metrics.jsonl must hold three lines, got " +
+             std::to_string(CountLines(metrics));
+  EXPECT_NE(metrics.find("\"version\":2"), std::string::npos)
+      << "the record must carry version 2";
+  EXPECT_NE(metrics.find("\"compute_seconds\":"), std::string::npos)
+      << "the record must carry the compute time of the step";
+  EXPECT_NE(metrics.find("\"data_seconds\":"), std::string::npos)
+      << "the record must carry the batch load time";
+  EXPECT_NE(metrics.find("\"device_loss\":["), std::string::npos)
+      << "the record must carry a per-device loss";
   const std::string summary = ReadFile(out + "/summary.json");
-  if (summary.find("\"steps\":3") == std::string::npos) {
-    Fail("summary.json must report three steps");
-  }
-  if (summary.find("\"replica_digests\":[") == std::string::npos) {
-    Fail("summary.json must carry the replica digests");
-  }
-  if (driver.last_step() != 3) Fail("last_step must be 3");
+  EXPECT_NE(summary.find("\"steps\":3"), std::string::npos)
+      << "summary.json must report three steps";
+  EXPECT_NE(summary.find("\"replica_digests\":["), std::string::npos)
+      << "summary.json must carry the replica digests";
+  EXPECT_EQ(driver.last_step(), 3) << "last_step must be 3";
 }
 
 // The driver writes the data cursor beside its checkpoint: the sidecar holds
 // the cursor of the stream the checkpoint consumed.
-void TestDriverWritesTheDataCursor() {
+TEST(MeshTrainTest, DriverWritesTheDataCursor) {
   const CursorFixture fixture = MakeCursorFixture();
   const std::string out = (fixture.root / "writes").string();
   MeshTrainConfig config = CursorDriverConfig(fixture, out, 4);
@@ -253,22 +241,16 @@ void TestDriverWritesTheDataCursor() {
 
   const std::string checkpoint = out + "/checkpoint.ckpt";
   nanochat::DataLoaderState saved;
-  if (!nanochat::ReadDataCursor(checkpoint, &saved)) {
-    Fail("the driver must write the data-cursor sidecar beside the checkpoint");
-    return;
-  }
-  if (saved.source_position <= 0) {
-    Fail("the stored cursor must name a source position past the shard start");
-  }
+  ASSERT_TRUE(nanochat::ReadDataCursor(checkpoint, &saved))
+      << "the driver must write the data-cursor sidecar beside the checkpoint";
+  EXPECT_GT(saved.source_position, 0)
+      << "the stored cursor must name a source position past the shard start";
 
   // The same four batches, packed by an independent loader, produce the same
   // cursor: the driver stored the stream it consumed and not another one.
   std::unique_ptr<nanochat::Tokenizer> tokenizer =
       nanochat::LoadTokenizer(fixture.tokenizer_path);
-  if (tokenizer == nullptr) {
-    Fail("LoadTokenizer failed");
-    return;
-  }
+  ASSERT_NE(tokenizer, nullptr) << "LoadTokenizer failed";
   const DocumentSourceFactory factory = nanochat::ShardDocumentSourceFactory(
       fixture.factory, /*rank=*/0, /*world_size=*/1);
   nanochat::DataLoader loader(factory, tokenizer.get(), 4, 8,
@@ -277,18 +259,15 @@ void TestDriverWritesTheDataCursor() {
   std::vector<int> tokens(4 * 8);
   std::vector<int> targets(4 * 8);
   for (int step = 0; step < 4; ++step) {
-    if (!loader.Next(tokens.data(), targets.data())) {
-      Fail("the reference loader ended after " + std::to_string(step) +
-           " batches");
-      return;
-    }
+    ASSERT_TRUE(loader.Next(tokens.data(), targets.data()))
+        << "the reference loader ended after " + std::to_string(step) +
+               " batches";
   }
   const nanochat::DataLoaderState expected = loader.State();
-  if (saved.epoch != expected.epoch ||
-      saved.source_position != expected.source_position ||
-      saved.documents != expected.documents) {
-    Fail("the stored cursor is not the cursor of the consumed stream");
-  }
+  EXPECT_FALSE(saved.epoch != expected.epoch ||
+               saved.source_position != expected.source_position ||
+               saved.documents != expected.documents)
+      << "the stored cursor is not the cursor of the consumed stream";
 }
 
 // A resume continues the token stream from the cursor beside the checkpoint
@@ -298,7 +277,7 @@ void TestDriverWritesTheDataCursor() {
 // The sidecar is rewritten to the cursor of the stream start while the
 // checkpoint keeps its step, so the two behaviours separate: a resume that
 // reads the file consumes one batch, and a resume that replays consumes five.
-void TestResumeFollowsTheDataCursor() {
+TEST(MeshTrainTest, ResumeFollowsTheDataCursor) {
   const CursorFixture fixture = MakeCursorFixture();
   const std::string out = (fixture.root / "follow").string();
   {
@@ -309,32 +288,23 @@ void TestResumeFollowsTheDataCursor() {
   }
   const std::string checkpoint = out + "/checkpoint.ckpt";
   const nanochat::DataLoaderState restarted;
-  if (!nanochat::WriteDataCursor(checkpoint, restarted)) {
-    Fail("the test could not rewrite the data cursor");
-    return;
-  }
+  ASSERT_TRUE(nanochat::WriteDataCursor(checkpoint, restarted))
+      << "the test could not rewrite the data cursor";
 
   MeshTrainConfig second = CursorDriverConfig(fixture, out, 5);
   second.resume = true;
   MeshTrainDriver resumed(std::move(second));
   resumed.Run();
-  if (resumed.records().size() != 1 || resumed.records()[0].step != 5) {
-    Fail("the resume must run step 5");
-    return;
-  }
+  ASSERT_FALSE(resumed.records().size() != 1 || resumed.records()[0].step != 5)
+      << "the resume must run step 5";
 
   nanochat::DataLoaderState got;
-  if (!nanochat::ReadDataCursor(checkpoint, &got)) {
-    Fail("the resumed run must store the data cursor of its last step");
-    return;
-  }
+  ASSERT_TRUE(nanochat::ReadDataCursor(checkpoint, &got))
+      << "the resumed run must store the data cursor of its last step";
   // One batch is all the stream after the stored cursor holds at this point.
   std::unique_ptr<nanochat::Tokenizer> tokenizer =
       nanochat::LoadTokenizer(fixture.tokenizer_path);
-  if (tokenizer == nullptr) {
-    Fail("LoadTokenizer failed");
-    return;
-  }
+  ASSERT_NE(tokenizer, nullptr) << "LoadTokenizer failed";
   const DocumentSourceFactory factory = nanochat::ShardDocumentSourceFactory(
       fixture.factory, /*rank=*/0, /*world_size=*/1, restarted.source_position);
   nanochat::DataLoader loader(factory, tokenizer.get(), 4, 8,
@@ -342,26 +312,22 @@ void TestResumeFollowsTheDataCursor() {
                               /*document_buffer=*/128, &restarted);
   std::vector<int> tokens(4 * 8);
   std::vector<int> targets(4 * 8);
-  if (!loader.Next(tokens.data(), targets.data())) {
-    Fail("the reference loader has no batch after the stored cursor");
-    return;
-  }
+  ASSERT_TRUE(loader.Next(tokens.data(), targets.data()))
+      << "the reference loader has no batch after the stored cursor";
   const nanochat::DataLoaderState expected = loader.State();
-  if (got.epoch != expected.epoch ||
-      got.source_position != expected.source_position ||
-      got.documents != expected.documents) {
-    Fail(
-        "the resume ignored the data cursor beside the checkpoint: its last "
-        "step stores source position " +
-        std::to_string(got.source_position) +
-        " where the stored cursor leads to " +
-        std::to_string(expected.source_position));
-  }
+  EXPECT_FALSE(got.epoch != expected.epoch ||
+               got.source_position != expected.source_position ||
+               got.documents != expected.documents)
+      << "the resume ignored the data cursor beside the checkpoint: its last "
+         "step stores source position " +
+             std::to_string(got.source_position) +
+             " where the stored cursor leads to " +
+             std::to_string(expected.source_position);
 }
 
 // A missing or unreadable sidecar is not an error: the run replays the consumed
 // batches and still completes, so a checkpoint from an older build resumes.
-void TestResumeWithoutACursorCompletes() {
+TEST(MeshTrainTest, ResumeWithoutACursorCompletes) {
   const CursorFixture fixture = MakeCursorFixture();
   const std::string out = (fixture.root / "no_cursor").string();
   {
@@ -380,25 +346,22 @@ void TestResumeWithoutACursorCompletes() {
   second.resume = true;
   MeshTrainDriver resumed(std::move(second));
   resumed.Run();
-  if (resumed.records().size() != 1 || resumed.records()[0].step != 5) {
-    Fail("a resume with a truncated cursor must still run step 5");
-  }
+  EXPECT_FALSE(resumed.records().size() != 1 || resumed.records()[0].step != 5)
+      << "a resume with a truncated cursor must still run step 5";
 
   std::filesystem::remove(nanochat::DataCursorPath(checkpoint));
   MeshTrainConfig third = CursorDriverConfig(fixture, out, 6);
   third.resume = true;
   MeshTrainDriver again(std::move(third));
   again.Run();
-  if (again.records().size() != 1 || again.records()[0].step != 6) {
-    Fail("a resume with no cursor must still run step 6");
-  }
-  if (!std::filesystem::exists(nanochat::DataCursorPath(checkpoint))) {
-    Fail("a resume without a cursor must store one at its own step");
-  }
+  EXPECT_FALSE(again.records().size() != 1 || again.records()[0].step != 6)
+      << "a resume with no cursor must still run step 6";
+  EXPECT_TRUE(std::filesystem::exists(nanochat::DataCursorPath(checkpoint)))
+      << "a resume without a cursor must store one at its own step";
 }
 
 // A resume continues the counter and appends to the metrics file.
-void TestResumeContinues() {
+TEST(MeshTrainTest, ResumeContinues) {
   const Fixture fixture = MakeFixture();
   const std::string out = (fixture.root / "resume").string();
   {
@@ -412,19 +375,16 @@ void TestResumeContinues() {
   second.save_every = 1;
   MeshTrainDriver resumed(std::move(second));
   resumed.Run();
-  if (resumed.records().size() != 2) {
-    Fail("the resume must run two more steps");
-  }
-  if (resumed.records().front().step != 3) {
-    Fail("the resume must start at step 3");
-  }
-  if (CountLines(ReadFile(out + "/metrics.jsonl")) != 4) {
-    Fail("the resume must append to metrics.jsonl");
-  }
+  EXPECT_EQ(resumed.records().size(), 2u)
+      << "the resume must run two more steps";
+  EXPECT_EQ(resumed.records().front().step, 3)
+      << "the resume must start at step 3";
+  EXPECT_EQ(CountLines(ReadFile(out + "/metrics.jsonl")), 4)
+      << "the resume must append to metrics.jsonl";
 }
 
 // The driver loss sequence equals a hand-run runtime on the same batches.
-void TestDriverMatchesHandRun() {
+TEST(MeshTrainTest, DriverMatchesHandRun) {
   const Fixture fixture = MakeFixture();
   const std::string out = (fixture.root / "parity").string();
   MeshTrainConfig config = TinyDriverConfig(fixture, out, 3);
@@ -446,10 +406,7 @@ void TestDriverMatchesHandRun() {
 
   std::unique_ptr<nanochat::Tokenizer> tokenizer =
       nanochat::LoadTokenizer(fixture.tokenizer_path);
-  if (tokenizer == nullptr) {
-    Fail("LoadTokenizer failed");
-    return;
-  }
+  ASSERT_NE(tokenizer, nullptr) << "LoadTokenizer failed";
   nanochat::DataLoader loader(fixture.factory, tokenizer.get(), 4, 8, 20241001,
                               1, 16);
   std::vector<int> tokens(4 * 8);
@@ -461,10 +418,9 @@ void TestDriverMatchesHandRun() {
     }
     const float expected = runtime.TrainStep(tokens.data(), targets.data());
     const float got = driver.records()[static_cast<std::size_t>(step)].loss;
-    if (std::abs(expected - got) > 1e-5f) {
-      Fail("step " + std::to_string(step + 1) + ": driver " +
-           std::to_string(got) + " vs hand-run " + std::to_string(expected));
-    }
+    EXPECT_LE(std::abs(expected - got), 1e-5f)
+        << "step " + std::to_string(step + 1) + ": driver " +
+               std::to_string(got) + " vs hand-run " + std::to_string(expected);
   }
 }
 
@@ -472,7 +428,7 @@ void TestDriverMatchesHandRun() {
 
 // The packed `NCSFT001` shard: the driver cycles the rows and writes one record
 // per step.
-void TestDriverRunsPackedRows() {
+TEST(MeshTrainTest, DriverRunsPackedRows) {
   const Fixture fixture = MakeFixture();
   const std::string out = (fixture.root / "rows").string();
   const std::string shard_path = (fixture.root / "rows.nchsft").string();
@@ -491,10 +447,7 @@ void TestDriverRunsPackedRows() {
   records.push_back(nanochat::MakeInt32Record("targets", shape, flat_targets));
   const absl::Status status =
       nanochat::SaveRecordFile(shard_path, "NCSFT001", records);
-  if (!status.ok()) {
-    Fail("SaveRecordFile failed: " + std::string(status.message()));
-    return;
-  }
+  ASSERT_THAT(status, IsOk());
 
   MeshTrainConfig config = TinyDriverConfig(fixture, out, 2);
   config.packed_rows_path = shard_path;
@@ -503,24 +456,14 @@ void TestDriverRunsPackedRows() {
   config.seq = seq;
   MeshTrainDriver driver(std::move(config));
   driver.Run();
-  if (driver.records().size() != 2) Fail("the rows run must write two records");
-  if (CountLines(ReadFile(out + "/metrics.jsonl")) != 2) {
-    Fail("the rows run must write two metric lines");
-  }
+  EXPECT_EQ(driver.records().size(), 2u)
+      << "the rows run must write two records";
+  EXPECT_EQ(CountLines(ReadFile(out + "/metrics.jsonl")), 2)
+      << "the rows run must write two metric lines";
 }
 
-int main() {
-  TestDriverWritesRecordAndSummary();
-  TestDriverWritesTheDataCursor();
-  TestResumeFollowsTheDataCursor();
-  TestResumeWithoutACursorCompletes();
-  TestResumeContinues();
-  TestDriverMatchesHandRun();
-  TestDriverRunsPackedRows();
-  if (g_failures != 0) {
-    std::fprintf(stderr, "%d failure(s)\n", g_failures);
-    return 1;
-  }
+TEST(MeshTrainTest, Harness) {
   std::printf("mesh_train_test: all checks passed\n");
-  return 0;
 }
+
+int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

@@ -43,9 +43,11 @@
 #include <string>
 #include <vector>
 
+#include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
 #include "backends/cuda/kernels/testing/gpu_test_utils.h"
 #include "backends/cuda/kernels/testing/sequence_ref.h"
+#include "gtest/gtest.h"
 #include "nanochat/kernels.h"
 #include "nanochat/model.h"
 #include "nanochat/optim.h"
@@ -53,6 +55,7 @@
 #include "src/model_impl.h"
 #include "tests/oracle_fixture.h"
 #include "tests/param_stage.h"
+#include "tests/test_main.h"
 
 // The promoted fused windowed forward is selected by two backend-internal
 // predicates in `backends/cuda/kernels/attention_dispatch.h`: the fp32 tile and
@@ -61,10 +64,15 @@
 // the seam. The CPU build never references it; `NANOCHAT_BACKEND_CUDA` comes
 // from `tests/BUILD.bazel`.
 #if defined(NANOCHAT_BACKEND_CUDA)
+#include "absl/status/status_matchers.h"
 #include "backends/cuda/kernels/attention_dispatch.h"
+#include "gtest/gtest.h"
+#include "tests/test_main.h"
 #endif
 
 namespace {
+
+using ::absl_testing::IsOk;
 
 using nanochat::ComputeType;
 using nanochat::Config;
@@ -95,21 +103,11 @@ constexpr double kTrajectoryLossTolerance = 1e-5;
 constexpr double kTrajectoryParamTolerance = 1e-4;
 constexpr float kSoftcap = 15.0f;
 
-int g_failures = 0;
 double g_max_forward_error = 0.0;
 double g_max_backward_error = 0.0;
 double g_max_optimizer_error = 0.0;
 double g_max_trajectory_loss_error = 0.0;
 double g_max_trajectory_param_error = 0.0;
-
-void Fail(const std::string& message) {
-  std::fprintf(stderr, "FAIL: %s\n", message.c_str());
-  ++g_failures;
-}
-
-void ExpectTrue(bool condition, const std::string& what) {
-  if (!condition) Fail(what);
-}
 
 std::string Format(const char* fmt, ...) {
   char buffer[512];
@@ -123,10 +121,9 @@ std::string Format(const char* fmt, ...) {
 void ExpectNear(double got, double want, double tolerance,
                 const std::string& what) {
   const double diff = std::fabs(got - want);
-  if (!(diff <= tolerance)) {
-    Fail(Format("%s: got %.9g want %.9g (|diff|=%.3g > tol=%.3g)", what.c_str(),
-                got, want, diff, tolerance));
-  }
+  EXPECT_TRUE((diff <= tolerance))
+      << Format("%s: got %.9g want %.9g (|diff|=%.3g > tol=%.3g)", what.c_str(),
+                got, want, diff, tolerance);
 }
 
 std::string Join(const std::vector<std::string>& parts) {
@@ -141,11 +138,10 @@ std::string Join(const std::vector<std::string>& parts) {
 // Resolve the fixture path. Bazel passes `$(rootpath...)` as argv[1]; when the
 // binary is run directly (for example by `tools/nanochat verify`) fall back to
 // the runfiles tree and then to the source-relative path.
-std::string LocateFixture(int argc, char** argv) {
+std::string LocateFixture() {
   std::vector<std::string> candidates;
-  if (argc > 1 && argv[1] != nullptr && argv[1][0] != '\0') {
-    candidates.emplace_back(argv[1]);
-  }
+  const std::vector<std::string>& arguments = nanochat::TestArguments();
+  if (!arguments.empty()) candidates.emplace_back(arguments[0]);
   if (const char* src_dir = std::getenv("TEST_SRCDIR")) {
     if (const char* workspace = std::getenv("TEST_WORKSPACE")) {
       candidates.emplace_back(std::string(src_dir) + "/" + workspace +
@@ -197,10 +193,8 @@ void CheckAdamWStep1(const Fixture& fixture, const std::string& name, double lr,
   const Tensor& grad = fixture.Get("grad/" + name);
   const Tensor& p1 = fixture.Get("step/1/param/" + name);
   const std::int64_t count = p0.numel();
-  if (grad.numel() != count || p1.numel() != count) {
-    Fail(name + ": parameter/gradient/update shape mismatch");
-    return;
-  }
+  ASSERT_FALSE(grad.numel() != count || p1.numel() != count)
+      << name + ": parameter/gradient/update shape mismatch";
   const float* p0_data = p0.f32();
   const float* grad_data = grad.f32();
   const float* p1_data = p1.f32();
@@ -217,9 +211,9 @@ void CheckAdamWStep1(const Fixture& fixture, const std::string& name, double lr,
     max_diff = std::max(max_diff,
                         std::fabs(updated - static_cast<double>(p1_data[i])));
   }
-  ExpectTrue(max_diff < 1e-6,
-             Format("AdamW step-1 mismatch for %s: max |diff| = %.3g",
-                    name.c_str(), max_diff));
+  EXPECT_TRUE(max_diff < 1e-6)
+      << Format("AdamW step-1 mismatch for %s: max |diff| = %.3g", name.c_str(),
+                max_diff);
 }
 
 // ---------------------------------------------------------------------------
@@ -274,18 +268,19 @@ void LoadParameters(const Fixture& fixture, Model* model) {
   for (const nanochat::ParamView& view : views) {
     const std::string record = std::string("param/") + view.name;
     if (!fixture.Has(record)) {
-      Fail("fixture is missing parameter record '" + record + "'");
+      ADD_FAILURE() << "fixture is missing parameter record '" + record + "'";
       continue;
     }
     const Tensor& source = fixture.Get(record);
     if (source.numel() != view.count) {
-      Fail(Format("parameter '%s' count mismatch: model %lld fixture %lld",
-                  view.name, static_cast<long long>(view.count),
-                  static_cast<long long>(source.numel())));
+      ADD_FAILURE() << Format(
+          "parameter '%s' count mismatch: model %lld fixture %lld", view.name,
+          static_cast<long long>(view.count),
+          static_cast<long long>(source.numel()));
       continue;
     }
     if (source.dtype != nanochat::oracle::DType::kFp32) {
-      Fail("parameter '" + record + "' is not fp32 in the fixture");
+      ADD_FAILURE() << "parameter '" + record + "' is not fp32 in the fixture";
       continue;
     }
     const float* src = source.f32();
@@ -305,16 +300,11 @@ template <typename T>
 void CompareToFixture(const T* got_dev, std::int64_t count, const Tensor& want,
                       const std::string& what, double tolerance,
                       double* max_error) {
-  if (want.dtype != nanochat::oracle::DType::kFp32) {
-    Fail(what + ": fixture record is not fp32");
-    return;
-  }
-  if (want.numel() != count) {
-    Fail(Format("%s: count mismatch (model %lld, fixture %lld)", what.c_str(),
-                static_cast<long long>(count),
-                static_cast<long long>(want.numel())));
-    return;
-  }
+  ASSERT_EQ(want.dtype, nanochat::oracle::DType::kFp32)
+      << what + ": fixture record is not fp32";
+  ASSERT_EQ(want.numel(), count) << Format(
+      "%s: count mismatch (model %lld, fixture %lld)", what.c_str(),
+      static_cast<long long>(count), static_cast<long long>(want.numel()));
   std::vector<float> got;
   CopyCompute(got_dev, count, &got);
   double max_diff = 0.0;
@@ -335,9 +325,9 @@ void CompareToFixture(const T* got_dev, std::int64_t count, const Tensor& want,
                    : 0.0;
     const double want_worst =
         worst >= 0 ? static_cast<double>(want.f32()[worst]) : 0.0;
-    Fail(Format("%s: max |diff| = %.3g at %lld (got %.9g want %.9g)",
-                what.c_str(), max_diff, static_cast<long long>(worst),
-                got_worst, want_worst));
+    ADD_FAILURE() << Format(
+        "%s: max |diff| = %.3g at %lld (got %.9g want %.9g)", what.c_str(),
+        max_diff, static_cast<long long>(worst), got_worst, want_worst);
   }
 }
 
@@ -354,11 +344,11 @@ void RunChecks(const Fixture& fixture) {
   const std::int64_t batch = fixture.Get("config/batch").scalar_int();
   const std::int64_t steps = fixture.Get("config/steps").scalar_int();
 
-  ExpectTrue(layers == 2 && heads == 8 && kv_heads == 2 && embd == 32,
-             "unexpected model config in fixture");
-  ExpectTrue(vocab == 64 && padded_vocab == 64 && seq == 8 && batch == 2,
-             "unexpected token config in fixture");
-  ExpectTrue(steps >= 1, "fixture must record at least one optimizer step");
+  EXPECT_TRUE(layers == 2 && heads == 8 && kv_heads == 2 && embd == 32)
+      << "unexpected model config in fixture";
+  EXPECT_TRUE(vocab == 64 && padded_vocab == 64 && seq == 8 && batch == 2)
+      << "unexpected token config in fixture";
+  EXPECT_TRUE(steps >= 1) << "fixture must record at least one optimizer step";
 
   const Tensor& raw = fixture.Get("forward/raw_logits");
   const Tensor& logits = fixture.Get("forward/logits");
@@ -367,12 +357,12 @@ void RunChecks(const Fixture& fixture) {
   const Tensor& grad_raw = fixture.Get("grad/raw_logits");
   const Tensor& targets = fixture.Get("input/targets");
 
-  ExpectTrue(raw.shape.size() == 3 && raw.shape[0] == batch &&
-                 raw.shape[1] == seq && raw.shape[2] == vocab,
-             "forward/raw_logits has an unexpected shape");
-  ExpectTrue(logits.shape == raw.shape, "forward/logits shape mismatch");
-  ExpectTrue(grad_logits.shape == raw.shape, "grad/logits shape mismatch");
-  ExpectTrue(grad_raw.shape == raw.shape, "grad/raw_logits shape mismatch");
+  EXPECT_TRUE(raw.shape.size() == 3 && raw.shape[0] == batch &&
+              raw.shape[1] == seq && raw.shape[2] == vocab)
+      << "forward/raw_logits has an unexpected shape";
+  EXPECT_TRUE(logits.shape == raw.shape) << "forward/logits shape mismatch";
+  EXPECT_TRUE(grad_logits.shape == raw.shape) << "grad/logits shape mismatch";
+  EXPECT_TRUE(grad_raw.shape == raw.shape) << "grad/raw_logits shape mismatch";
 
   const std::int64_t element_count = raw.numel();
   const float* raw_data = raw.f32();
@@ -390,8 +380,8 @@ void RunChecks(const Fixture& fixture) {
         std::max(softcap_error,
                  std::fabs(expected - static_cast<double>(logits_data[i])));
   }
-  ExpectTrue(softcap_error < 1e-6,
-             Format("softcap mismatch: max |diff| = %.3g", softcap_error));
+  EXPECT_TRUE(softcap_error < 1e-6)
+      << Format("softcap mismatch: max |diff| = %.3g", softcap_error);
 
   // --- 2. cross-entropy loss ----------------------------------------------
   const double recomputed_loss =
@@ -433,12 +423,10 @@ void RunChecks(const Fixture& fixture) {
                     static_cast<double>(grad_raw_data[i * vocab + v])));
     }
   }
-  ExpectTrue(
-      grad_logits_error < 1e-6,
-      Format("grad/logits mismatch: max |diff| = %.3g", grad_logits_error));
-  ExpectTrue(
-      grad_raw_error < 1e-6,
-      Format("grad/raw_logits mismatch: max |diff| = %.3g", grad_raw_error));
+  EXPECT_TRUE(grad_logits_error < 1e-6)
+      << Format("grad/logits mismatch: max |diff| = %.3g", grad_logits_error);
+  EXPECT_TRUE(grad_raw_error < 1e-6)
+      << Format("grad/raw_logits mismatch: max |diff| = %.3g", grad_raw_error);
 
   // --- 4. parameters and gradients ----------------------------------------
   std::vector<std::string> parameter_names;
@@ -447,52 +435,52 @@ void RunChecks(const Fixture& fixture) {
       parameter_names.push_back(name.substr(std::string("param/").size()));
     }
   }
-  ExpectTrue(!parameter_names.empty(), "fixture has no parameter records");
+  EXPECT_TRUE(!parameter_names.empty()) << "fixture has no parameter records";
 
   double grad_magnitude = 0.0;
   for (const std::string& name : parameter_names) {
     const Tensor& parameter = fixture.Get("param/" + name);
     const std::string grad_name = "grad/" + name;
     if (!fixture.Has(grad_name)) {
-      Fail("missing gradient for parameter " + name);
+      ADD_FAILURE() << "missing gradient for parameter " + name;
       continue;
     }
     const Tensor& gradient = fixture.Get(grad_name);
     if (gradient.shape != parameter.shape) {
-      Fail("gradient shape mismatch for parameter " + name);
+      ADD_FAILURE() << "gradient shape mismatch for parameter " + name;
       continue;
     }
     for (std::int64_t i = 0; i < parameter.numel(); ++i) {
       if (!std::isfinite(parameter.f32()[i])) {
-        Fail("non-finite parameter value in " + name);
+        ADD_FAILURE() << "non-finite parameter value in " + name;
         break;
       }
     }
     for (std::int64_t i = 0; i < gradient.numel(); ++i) {
       const float value = gradient.f32()[i];
       if (!std::isfinite(value)) {
-        Fail("non-finite gradient value in " + name);
+        ADD_FAILURE() << "non-finite gradient value in " + name;
         break;
       }
       grad_magnitude += std::fabs(static_cast<double>(value));
     }
   }
-  ExpectTrue(grad_magnitude > 0.0, "all recorded gradients are zero");
+  EXPECT_TRUE(grad_magnitude > 0.0) << "all recorded gradients are zero";
 
   // --- 5. optimizer trajectory --------------------------------------------
   std::vector<double> losses(static_cast<std::size_t>(steps) + 1);
   for (std::int64_t step = 0; step <= steps; ++step) {
     const std::string name = "step/" + std::to_string(step) + "/loss";
     if (!fixture.Has(name)) {
-      Fail("missing loss record " + name);
+      ADD_FAILURE() << "missing loss record " + name;
       continue;
     }
     losses[static_cast<std::size_t>(step)] = fixture.Get(name).scalar_f32();
-    ExpectTrue(std::isfinite(losses[static_cast<std::size_t>(step)]),
-               "non-finite loss in " + name);
+    EXPECT_TRUE(std::isfinite(losses[static_cast<std::size_t>(step)]))
+        << "non-finite loss in " + name;
   }
-  ExpectTrue(losses.back() < losses.front(),
-             "optimizer steps did not reduce the loss");
+  EXPECT_TRUE(losses.back() < losses.front())
+      << "optimizer steps did not reduce the loss";
 
   // Every parameter must have a recorded trajectory, and at least one must
   // actually change (a silent no-op optimizer would still pass the loss check
@@ -503,13 +491,14 @@ void RunChecks(const Fixture& fixture) {
     const std::string final_name =
         "step/" + std::to_string(steps) + "/param/" + name;
     if (!fixture.Has(initial_name) || !fixture.Has(final_name)) {
-      Fail("missing optimizer trajectory for parameter " + name);
+      ADD_FAILURE() << "missing optimizer trajectory for parameter " + name;
       continue;
     }
     const Tensor& initial = fixture.Get(initial_name);
     const Tensor& updated = fixture.Get(final_name);
     if (initial.shape != updated.shape) {
-      Fail("optimizer trajectory shape mismatch for parameter " + name);
+      ADD_FAILURE() << "optimizer trajectory shape mismatch for parameter " +
+                           name;
       continue;
     }
     for (std::int64_t i = 0; i < initial.numel(); ++i) {
@@ -517,8 +506,8 @@ void RunChecks(const Fixture& fixture) {
                                     static_cast<double>(initial.f32()[i]));
     }
   }
-  ExpectTrue(parameter_change > 0.0,
-             "optimizer steps did not change any parameter");
+  EXPECT_TRUE(parameter_change > 0.0)
+      << "optimizer steps did not change any parameter";
 
   // --- 6. first step matches canonical AdamW ------------------------------
   const double scale = std::sqrt(768.0 / static_cast<double>(embd));
@@ -583,10 +572,7 @@ void RunModelParity(const Fixture& fixture) {
 
   const Config config = ConfigFromFixture(fixture);
   absl::StatusOr<std::unique_ptr<Model>> model_created = Model::Create(config);
-  if (!model_created.ok()) {
-    Fail("cannot create the model: " +
-         std::string(model_created.status().message()));
-  }
+  ASSERT_THAT(model_created, IsOk());
   std::unique_ptr<Model> model =
       model_created.ok() ? std::move(*model_created) : nullptr;
   auto* impl = static_cast<TrainModel*>(model.get());
@@ -604,10 +590,9 @@ void RunModelParity(const Fixture& fixture) {
     const double diff = std::fabs(static_cast<double>(loss) -
                                   static_cast<double>(want.scalar_f32()));
     g_max_forward_error = std::max(g_max_forward_error, diff);
-    if (diff > kForwardTolerance) {
-      Fail(Format("forward/loss: got %.9g want %.9g (|diff|=%.3g)", loss,
-                  want.scalar_f32(), diff));
-    }
+    EXPECT_LE(diff, kForwardTolerance)
+        << Format("forward/loss: got %.9g want %.9g (|diff|=%.3g)", loss,
+                  want.scalar_f32(), diff);
   }
 
   std::vector<ComputeType> raw_host(static_cast<std::size_t>(rows) * padded);
@@ -629,9 +614,8 @@ void RunModelParity(const Fixture& fixture) {
       }
     }
     g_max_forward_error = std::max(g_max_forward_error, max_diff);
-    if (max_diff > kForwardTolerance) {
-      Fail(Format("forward/raw_logits: max |diff| = %.3g", max_diff));
-    }
+    EXPECT_LE(max_diff, kForwardTolerance)
+        << Format("forward/raw_logits: max |diff| = %.3g", max_diff);
   }
 
   {
@@ -649,9 +633,8 @@ void RunModelParity(const Fixture& fixture) {
       }
     }
     g_max_forward_error = std::max(g_max_forward_error, max_diff);
-    if (max_diff > kForwardTolerance) {
-      Fail(Format("forward/logits: max |diff| = %.3g", max_diff));
-    }
+    EXPECT_LE(max_diff, kForwardTolerance)
+        << Format("forward/logits: max |diff| = %.3g", max_diff);
   }
 
   // --- 2. backward: every parameter gradient --------------------------------
@@ -659,7 +642,7 @@ void RunModelParity(const Fixture& fixture) {
   for (const nanochat::ParamView& view : model->params()) {
     const std::string record = std::string("grad/") + view.name;
     if (!fixture.Has(record)) {
-      Fail("fixture is missing gradient record '" + record + "'");
+      ADD_FAILURE() << "fixture is missing gradient record '" + record + "'";
       continue;
     }
     CompareToFixture(view.grad, view.count, fixture.Get(record), record,
@@ -701,11 +684,10 @@ void RunModelParity(const Fixture& fixture) {
     absl::StatusOr<std::unique_ptr<Model>> fresh_created =
         Model::Create(config);
     if (!fresh_created.ok()) {
-      Fail("cannot create the model: " +
-           std::string(fresh_created.status().message()));
+      ADD_FAILURE() << fresh_created.status();
+      return nullptr;
     }
-    std::unique_ptr<Model> fresh =
-        fresh_created.ok() ? std::move(*fresh_created) : nullptr;
+    std::unique_ptr<Model> fresh = std::move(*fresh_created);
     LoadParameters(fixture, fresh.get());
     return fresh;
   };
@@ -736,7 +718,8 @@ void RunModelParity(const Fixture& fixture) {
     for (const nanochat::ParamView& view : model->params()) {
       const std::string record = std::string("step/1/param/") + view.name;
       if (!fixture.Has(record)) {
-        Fail("fixture is missing trajectory record '" + record + "'");
+        ADD_FAILURE() << "fixture is missing trajectory record '" + record +
+                             "'";
         continue;
       }
       CompareToFixture(view.value, view.count, fixture.Get(record),
@@ -756,7 +739,7 @@ void RunModelParity(const Fixture& fixture) {
   for (const nanochat::ParamView& view : model->params()) {
     const std::string record = std::string("step/0/param/") + view.name;
     if (!fixture.Has(record)) {
-      Fail("fixture is missing trajectory record '" + record + "'");
+      ADD_FAILURE() << "fixture is missing trajectory record '" + record + "'";
       continue;
     }
     CompareToFixture(view.value, view.count, fixture.Get(record), record,
@@ -775,15 +758,15 @@ void RunModelParity(const Fixture& fixture) {
                   static_cast<double>(fixture.Get(loss_record).scalar_f32()));
     g_max_trajectory_loss_error =
         std::max(g_max_trajectory_loss_error, loss_diff);
-    if (loss_diff > kTrajectoryLossTolerance) {
-      Fail(Format("%s: got %.9g want %.9g (|diff|=%.3g)", loss_record.c_str(),
-                  step_loss, fixture.Get(loss_record).scalar_f32(), loss_diff));
-    }
+    EXPECT_LE(loss_diff, kTrajectoryLossTolerance)
+        << Format("%s: got %.9g want %.9g (|diff|=%.3g)", loss_record.c_str(),
+                  step_loss, fixture.Get(loss_record).scalar_f32(), loss_diff);
     for (const nanochat::ParamView& view : model->params()) {
       const std::string record =
           "step/" + std::to_string(k) + "/param/" + view.name;
       if (!fixture.Has(record)) {
-        Fail("fixture is missing trajectory record '" + record + "'");
+        ADD_FAILURE() << "fixture is missing trajectory record '" + record +
+                             "'";
         continue;
       }
       CompareToFixture(view.value, view.count, fixture.Get(record), record,
@@ -829,11 +812,8 @@ bool LayerUsesFusedAttention(const Config& config, int layer) {
 void CompareHostVectors(const std::vector<float>& got,
                         const std::vector<float>& want, double atol,
                         double rtol, const std::string& what) {
-  if (got.size() != want.size()) {
-    Fail(Format("%s: size mismatch (%zu vs %zu)", what.c_str(), got.size(),
-                want.size()));
-    return;
-  }
+  ASSERT_EQ(got.size(), want.size()) << Format(
+      "%s: size mismatch (%zu vs %zu)", what.c_str(), got.size(), want.size());
   double max_diff = 0.0;
   std::size_t worst = 0;
   bool exceeded = false;
@@ -847,11 +827,9 @@ void CompareHostVectors(const std::vector<float>& got,
     const double bound = atol + rtol * std::fabs(static_cast<double>(want[i]));
     if (diff > bound) exceeded = true;
   }
-  if (exceeded) {
-    Fail(Format("%s: max |diff| = %.3g at %zu (got %.9g want %.9g)",
-                what.c_str(), max_diff, worst, got[worst], want[worst]));
-    return;
-  }
+  ASSERT_FALSE(exceeded) << Format(
+      "%s: max |diff| = %.3g at %zu (got %.9g want %.9g)", what.c_str(),
+      max_diff, worst, got[worst], want[worst]);
   std::printf("  %-52s max |diff| %.3g\n", what.c_str(), max_diff);
 }
 
@@ -859,7 +837,7 @@ void CompareHostVectors(const std::vector<float>& got,
 // layers are windowed and reach the fused forward, and the last layer has full
 // context and stays on cuBLAS. The model also runs end to end on this config so
 // the fused path executes in the CUDA build.
-void CheckSsslFusedPath() {
+TEST(OracleTest, SsslFusedPath) {
   Config config;
   config.num_layers = 4;
   config.num_heads = 2;
@@ -870,20 +848,19 @@ void CheckSsslFusedPath() {
   config.padded_vocab_size = 64;
   config.window_pattern = "SSSL";
 
-  ExpectTrue(config.head_dim() == 128,
-             "the SSSL fused-path case must use head_dim 128");
+  EXPECT_TRUE(config.head_dim() == 128)
+      << "the SSSL fused-path case must use head_dim 128";
   int fused_layers = 0;
   for (int layer = 0; layer < config.num_layers; ++layer) {
     if (LayerUsesFusedAttention(config, layer)) ++fused_layers;
   }
-  ExpectTrue(LayerUsesFusedAttention(config, 0), "SSSL layer 0 is windowed");
-  ExpectTrue(LayerUsesFusedAttention(config, 1), "SSSL layer 1 is windowed");
-  ExpectTrue(LayerUsesFusedAttention(config, 2), "SSSL layer 2 is windowed");
-  ExpectTrue(!LayerUsesFusedAttention(config, 3),
-             "the final SSSL layer stays on cuBLAS");
-  ExpectTrue(
-      fused_layers == 3,
-      Format("SSSL dispatch: expected 3 fused layers, got %d", fused_layers));
+  EXPECT_TRUE(LayerUsesFusedAttention(config, 0)) << "SSSL layer 0 is windowed";
+  EXPECT_TRUE(LayerUsesFusedAttention(config, 1)) << "SSSL layer 1 is windowed";
+  EXPECT_TRUE(LayerUsesFusedAttention(config, 2)) << "SSSL layer 2 is windowed";
+  EXPECT_TRUE(!LayerUsesFusedAttention(config, 3))
+      << "the final SSSL layer stays on cuBLAS";
+  EXPECT_TRUE(fused_layers == 3)
+      << Format("SSSL dispatch: expected 3 fused layers, got %d", fused_layers);
 
   // Run the model end to end on the fused path. seq exceeds the 128-token
   // window, so the masked-tile skip also runs. The loss only has to be finite
@@ -897,23 +874,20 @@ void CheckSsslFusedPath() {
     targets[i] = static_cast<int>((i * 11 + 5) % 64);
   }
   absl::StatusOr<std::unique_ptr<Model>> model_created = Model::Create(config);
-  if (!model_created.ok()) {
-    Fail("cannot create the model: " +
-         std::string(model_created.status().message()));
-  }
+  ASSERT_THAT(model_created, IsOk());
   std::unique_ptr<Model> model =
       model_created.ok() ? std::move(*model_created) : nullptr;
   model->InitWeights(20241003);
   const float loss =
       model->ForwardLoss(tokens.data(), targets.data(), batch, seq);
-  ExpectTrue(std::isfinite(loss),
-             "SSSL head_dim 128 windowed forward produced a finite loss");
+  EXPECT_TRUE(std::isfinite(loss))
+      << "SSSL head_dim 128 windowed forward produced a finite loss";
   std::printf("fused-path: SSSL loss %.6g\n", loss);
 }
 
 // The shipped forward (the fused tiled kernel on CUDA) and the cuBLAS backward
 // at `head_dim` 128 with a real sliding window, against the host reference.
-void CheckFusedAttentionParity() {
+TEST(OracleTest, FusedAttentionParity) {
   nanochat::AttentionParams params;
   params.batch = 1;
   params.seq = 192;  // > window 128, so the masked-tile skip runs
@@ -985,30 +959,28 @@ void CheckFusedAttentionParity() {
 
 }  // namespace
 
-int main(int argc, char** argv) {
-  if (nanochat::testutil::SkipFp32Golden("oracle")) return 0;
+TEST(OracleTest, Harness) {
+  if (nanochat::testutil::SkipFp32Golden("golden")) {
+    GTEST_SKIP() << "the golden is an fp32 artifact";
+  }
   std::string path;
   try {
-    path = LocateFixture(argc, argv);
+    path = LocateFixture();
   } catch (const std::exception& error) {
-    std::fprintf(stderr, "FAIL: %s\n", error.what());
-    return 1;
+    FAIL() << error.what();
   }
 
   Fixture fixture;
   try {
     fixture = Fixture::Load(path);
   } catch (const std::exception& error) {
-    std::fprintf(stderr, "FAIL: %s\n", error.what());
-    return 1;
+    FAIL() << error.what();
   }
 
   std::printf("oracle_test: loaded %s (%zu records)\n", path.c_str(),
               fixture.size());
   RunChecks(fixture);
   RunModelParity(fixture);
-  CheckSsslFusedPath();
-  CheckFusedAttentionParity();
 
   std::printf(
       "oracle_test: max forward error %.3g, max backward error %.3g, "
@@ -1016,11 +988,7 @@ int main(int argc, char** argv) {
       "max trajectory parameter error %.3g\n",
       g_max_forward_error, g_max_backward_error, g_max_optimizer_error,
       g_max_trajectory_loss_error, g_max_trajectory_param_error);
-
-  if (g_failures != 0) {
-    std::fprintf(stderr, "oracle_test: %d check(s) failed\n", g_failures);
-    return 1;
-  }
   std::printf("oracle_test: all checks passed\n");
-  return 0;
 }
+
+int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

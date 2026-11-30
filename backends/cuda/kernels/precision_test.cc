@@ -15,9 +15,11 @@
 #include <cstdio>
 #include <vector>
 
+#include "gtest/gtest.h"
 #include "nanochat/kernels.h"
 #include "nanochat/sandbox.h"
 #include "nanochat/tensor.h"
+#include "tests/test_main.h"
 
 namespace {
 
@@ -41,21 +43,14 @@ ComputeType C(float v) { return v; }
 float U(ComputeType v) { return v; }
 constexpr double kTol = 1e-4;
 
-int g_failures = 0;
 int g_checks = 0;
-
-void Fail(const char* what, std::size_t index, double got, double want) {
-  std::printf("FAIL: %s[%zu] got %.8g want %.8g\n", what, index, got, want);
-  ++g_failures;
-}
 
 // Compares a device vector against the float reference, printing the worst
 // absolute error so the recorded tolerance stays honest.
 void CheckVectorClose(const std::vector<float>& got,
                       const std::vector<float>& want, const char* what) {
   if (got.size() != want.size()) {
-    std::printf("FAIL: %s size %zu vs %zu\n", what, got.size(), want.size());
-    ++g_failures;
+    ADD_FAILURE() << what << " size " << got.size() << " vs " << want.size();
     return;
   }
   double worst = 0.0;
@@ -63,7 +58,8 @@ void CheckVectorClose(const std::vector<float>& got,
     const double diff = std::fabs(got[i] - want[i]);
     if (diff > worst) worst = diff;
     if (diff > kTol * (1.0 + std::fabs(want[i]))) {
-      Fail(what, i, got[i], want[i]);
+      ADD_FAILURE() << what << "[" << i << "] got " << got[i] << " want "
+                    << want[i];
       return;
     }
   }
@@ -125,7 +121,7 @@ std::vector<float> RandomVec(int n) {
 // RmsNorm (norm family)
 // ---------------------------------------------------------------------------
 
-void TestRmsNorm() {
+TEST(PrecisionTest, RmsNorm) {
   RmsNormParams p;
   p.rows = 5;
   p.dim = 7;
@@ -165,7 +161,7 @@ void TestRmsNorm() {
 // Pointwise (elementwise family)
 // ---------------------------------------------------------------------------
 
-void TestPointwise() {
+TEST(PrecisionTest, Pointwise) {
   const int n = 33;
   const std::vector<ComputeType> a = ToStorage(RandomVec(n));
   const std::vector<ComputeType> b = ToStorage(RandomVec(n));
@@ -204,7 +200,7 @@ void TestPointwise() {
 // Embedding (sequence family): duplicate ids force the scatter-add atomic
 // ---------------------------------------------------------------------------
 
-void TestEmbedding() {
+TEST(PrecisionTest, Embedding) {
   const int tokens = 4;
   const int dim = 5;
   const int vocab = 5;  // rows 3 and 4 are untouched and must keep their value
@@ -266,7 +262,7 @@ bool KeyAllowed(const AttentionParams& p, int qpos, int j) {
   return true;
 }
 
-void TestAttention() {
+TEST(PrecisionTest, Attention) {
   // Tiny grouped-query shape: two query heads share one key/value head, and
   // several causal query rows write the same key/value row, so the backward
   // exercises the atomic accumulation.
@@ -456,17 +452,10 @@ void TestAttention() {
 
 }  // namespace
 
-int main() {
+TEST(PrecisionTest, Harness) {
   nanochat::RequireSandboxOrDie("test");
   std::printf("precision test (tolerance %.3g)\n", kTol);
-  TestRmsNorm();
-  TestPointwise();
-  TestEmbedding();
-  TestAttention();
-  if (g_failures != 0) {
-    std::printf("precision: %d check(s) failed\n", g_failures);
-    return 1;
-  }
   std::printf("precision: all %d checks passed\n", g_checks);
-  return 0;
 }
+
+int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

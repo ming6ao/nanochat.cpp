@@ -61,13 +61,18 @@
 #include <vector>
 
 #include "absl/status/status.h"
+#include "absl/status/status_matchers.h"
+#include "gtest/gtest.h"
 #include "nanochat/checkpoint_metadata.h"
 #include "nanochat/data.h"
 #include "nanochat/fields.h"
 #include "nanochat/mfu.h"
 #include "nanochat/tensor.h"
+#include "tests/test_main.h"
 
 namespace {
+
+using ::absl_testing::IsOk;
 
 using nanochat::Checkpoint;
 using nanochat::CheckpointFormat;
@@ -80,17 +85,6 @@ using nanochat::IFieldsVisitor;
 using nanochat::PrecisionName;
 using nanochat::Stage;
 using nanochat::TensorRecord;
-
-int g_failures = 0;
-
-void Fail(const std::string& message) {
-  std::fprintf(stderr, "FAIL: %s\n", message.c_str());
-  ++g_failures;
-}
-
-void Expect(bool condition, const std::string& message) {
-  if (!condition) Fail(message);
-}
 
 std::string TempPath(const std::string& name) {
   const char* dir = std::getenv("TEST_TMPDIR");
@@ -262,40 +256,43 @@ bool SameConfig(const Config& left, const Config& right) {
 void ExpectSameMetadata(const CheckpointMetadata& got,
                         const CheckpointMetadata& want,
                         const std::string& what) {
-  Expect(got.schema == want.schema, what + ": schema changed");
-  Expect(got.stage == want.stage, what + ": stage changed");
-  Expect(got.step == want.step, what + ": step changed (" +
-                                    std::to_string(got.step) +
-                                    " != " + std::to_string(want.step) + ")");
-  Expect(got.world_size == want.world_size, what + ": world_size changed");
-  Expect(got.precision == want.precision, what + ": precision changed");
-  Expect(SameConfig(got.config, want.config),
-         what + ": the run config changed");
-  Expect(got.tokenizer_id == want.tokenizer_id,
-         what + ": tokenizer_id changed");
-  Expect(got.git_revision == want.git_revision,
-         what + ": git_revision changed");
-  Expect(got.created_utc == want.created_utc, what + ": created_utc changed");
-  Expect(got.notes == want.notes, what + ": notes changed");
+  EXPECT_TRUE(got.schema == want.schema) << what + ": schema changed";
+  EXPECT_TRUE(got.stage == want.stage) << what + ": stage changed";
+  EXPECT_TRUE(got.step == want.step)
+      << what + ": step changed (" + std::to_string(got.step) +
+             " != " + std::to_string(want.step) + ")";
+  EXPECT_TRUE(got.world_size == want.world_size)
+      << what + ": world_size changed";
+  EXPECT_TRUE(got.precision == want.precision) << what + ": precision changed";
+  EXPECT_TRUE(SameConfig(got.config, want.config))
+      << what + ": the run config changed";
+  EXPECT_TRUE(got.tokenizer_id == want.tokenizer_id)
+      << what + ": tokenizer_id changed";
+  EXPECT_TRUE(got.git_revision == want.git_revision)
+      << what + ": git_revision changed";
+  EXPECT_TRUE(got.created_utc == want.created_utc)
+      << what + ": created_utc changed";
+  EXPECT_TRUE(got.notes == want.notes) << what + ": notes changed";
 }
 
 void ExpectSameRecords(const Checkpoint& got, const Checkpoint& want,
                        const std::string& what) {
   const std::vector<TensorRecord>& left = got.tensors();
   const std::vector<TensorRecord>& right = want.tensors();
-  Expect(left.size() == right.size(), what + ": the record count changed");
+  EXPECT_TRUE(left.size() == right.size())
+      << what + ": the record count changed";
   if (left.size() != right.size()) return;
   for (std::size_t i = 0; i < left.size(); ++i) {
     const std::string at = what + ": record " + std::to_string(i);
-    Expect(left[i].name == right[i].name, at + " changed its name");
-    Expect(left[i].dtype == right[i].dtype, at + " changed its dtype");
-    Expect(left[i].shape == right[i].shape, at + " changed its shape");
-    Expect(left[i].data == right[i].data, at + " changed its payload");
-    Expect(left[i].attributes.size() == right[i].attributes.size(),
-           at + " changed its attribute count");
+    EXPECT_TRUE(left[i].name == right[i].name) << at + " changed its name";
+    EXPECT_TRUE(left[i].dtype == right[i].dtype) << at + " changed its dtype";
+    EXPECT_TRUE(left[i].shape == right[i].shape) << at + " changed its shape";
+    EXPECT_TRUE(left[i].data == right[i].data) << at + " changed its payload";
+    EXPECT_TRUE(left[i].attributes.size() == right[i].attributes.size())
+        << at + " changed its attribute count";
   }
-  Expect(got.optimizer_state().size() == want.optimizer_state().size(),
-         what + ": the optimizer-state count changed");
+  EXPECT_TRUE(got.optimizer_state().size() == want.optimizer_state().size())
+      << what + ": the optimizer-state count changed";
 }
 
 // --- Containers built by the test -------------------------------------------
@@ -395,16 +392,14 @@ void ExpectLoadFails(const std::string& path, const std::string& what,
                      const std::string& error_needle = "") {
   Checkpoint checkpoint;
   const absl::Status load = checkpoint.Load(path);
-  if (load.ok()) {
-    Fail(what + ": Checkpoint::Load accepted a malformed file");
-    return;
-  }
+  ASSERT_FALSE(load.ok()) << what +
+                                 ": Checkpoint::Load accepted a malformed file";
   const std::string error(load.message());
-  Expect(!error.empty(), what + ": Load failed with no message");
+  EXPECT_TRUE(!error.empty()) << what + ": Load failed with no message";
   if (!error_needle.empty()) {
-    Expect(error.find(error_needle) != std::string::npos,
-           what + ": the error does not mention \"" + error_needle +
-               "\": " + error);
+    EXPECT_TRUE(error.find(error_needle) != std::string::npos)
+        << what + ": the error does not mention \"" + error_needle +
+               "\": " + error;
   }
 }
 
@@ -412,148 +407,132 @@ void ExpectLoadFails(const std::string& path, const std::string& what,
 // shipped reader. Every expectation below is a row of
 // `tests/data/checkpoint_v0.txt`.
 void TestVersionZeroFixture(const std::string& path) {
-  Expect(nanochat::IsCheckpointContainer(path),
-         "fixture: IsCheckpointContainer rejected the fixture");
-  Expect(nanochat::DetectFormat(path) == CheckpointFormat::kContainerV0,
-         "fixture: DetectFormat did not report a version 0 container");
-  Expect(FileSize(path) == kFixtureSize,
-         "fixture: the file size changed (" + std::to_string(FileSize(path)) +
-             " != " + std::to_string(kFixtureSize) + ")");
+  EXPECT_TRUE(nanochat::IsCheckpointContainer(path))
+      << "fixture: IsCheckpointContainer rejected the fixture";
+  EXPECT_TRUE(nanochat::DetectFormat(path) == CheckpointFormat::kContainerV0)
+      << "fixture: DetectFormat did not report a version 0 container";
+  EXPECT_TRUE(FileSize(path) == kFixtureSize)
+      << "fixture: the file size changed (" + std::to_string(FileSize(path)) +
+             " != " + std::to_string(kFixtureSize) + ")";
 
   Checkpoint loaded;
   const absl::Status load = loaded.Load(path);
-  if (!load.ok()) {
-    Fail("fixture: Checkpoint::Load failed: " + std::string(load.message()));
-    return;
-  }
+  ASSERT_THAT(load, IsOk());
 
   const std::vector<TensorRecord>& records = loaded.tensors();
-  Expect(records.size() == 2, "fixture: the file holds " +
-                                  std::to_string(records.size()) +
-                                  " record(s), not 2");
+  EXPECT_TRUE(records.size() == 2) << "fixture: the file holds " +
+                                          std::to_string(records.size()) +
+                                          " record(s), not 2";
   if (records.size() != 2) return;
 
   // `fixture/weights`: float32, (2, 3), 24 payload bytes.
-  Expect(records[0].name == "fixture/weights", "fixture: record 0 is \"" +
-                                                   records[0].name +
-                                                   "\", not "
-                                                   "\"fixture/weights\"");
-  Expect(records[0].dtype == DType::kFp32,
-         "fixture: record 0 is not stored as float32");
-  Expect(records[0].shape == std::vector<std::int64_t>({2, 3}),
-         "fixture: record 0 is not shaped (2, 3)");
-  Expect(HexString(records[0].data) == kFixtureWeightsHex,
-         "fixture: the weights payload changed (" + HexString(records[0].data) +
-             ")");
-  Expect(Fnv1a64(records[0].data) == kFixtureWeightsSum,
-         "fixture: the weights checksum changed (" +
+  EXPECT_TRUE(records[0].name == "fixture/weights")
+      << "fixture: record 0 is \"" + records[0].name +
+             "\", not "
+             "\"fixture/weights\"";
+  EXPECT_TRUE(records[0].dtype == DType::kFp32)
+      << "fixture: record 0 is not stored as float32";
+  EXPECT_TRUE(records[0].shape == std::vector<std::int64_t>({2, 3}))
+      << "fixture: record 0 is not shaped (2, 3)";
+  EXPECT_TRUE(HexString(records[0].data) == kFixtureWeightsHex)
+      << "fixture: the weights payload changed (" + HexString(records[0].data) +
+             ")";
+  EXPECT_TRUE(Fnv1a64(records[0].data) == kFixtureWeightsSum)
+      << "fixture: the weights checksum changed (" +
              Hex(Fnv1a64(records[0].data)) + " != " + Hex(kFixtureWeightsSum) +
-             ")");
+             ")";
 
   // `fixture/bias`: bfloat16, (3,), 6 payload bytes.
-  Expect(records[1].name == "fixture/bias", "fixture: record 1 is \"" +
-                                                records[1].name +
-                                                "\", not "
-                                                "\"fixture/bias\"");
-  Expect(records[1].dtype == DType::kBf16,
-         "fixture: record 1 is not stored as bfloat16");
-  Expect(records[1].shape == std::vector<std::int64_t>({3}),
-         "fixture: record 1 is not shaped (3,)");
-  Expect(
-      HexString(records[1].data) == kFixtureBiasHex,
-      "fixture: the bias payload changed (" + HexString(records[1].data) + ")");
-  Expect(Fnv1a64(records[1].data) == kFixtureBiasSum,
-         "fixture: the bias checksum changed (" +
+  EXPECT_TRUE(records[1].name == "fixture/bias") << "fixture: record 1 is \"" +
+                                                        records[1].name +
+                                                        "\", not "
+                                                        "\"fixture/bias\"";
+  EXPECT_TRUE(records[1].dtype == DType::kBf16)
+      << "fixture: record 1 is not stored as bfloat16";
+  EXPECT_TRUE(records[1].shape == std::vector<std::int64_t>({3}))
+      << "fixture: record 1 is not shaped (3,)";
+  EXPECT_TRUE(HexString(records[1].data) == kFixtureBiasHex)
+      << "fixture: the bias payload changed (" + HexString(records[1].data) +
+             ")";
+  EXPECT_TRUE(Fnv1a64(records[1].data) == kFixtureBiasSum)
+      << "fixture: the bias checksum changed (" +
              Hex(Fnv1a64(records[1].data)) + " != " + Hex(kFixtureBiasSum) +
-             ")");
+             ")";
 
   // The note's concatenated checksum, over both payloads in record order.
   std::vector<std::byte> concatenated = records[0].data;
   concatenated.insert(concatenated.end(), records[1].data.begin(),
                       records[1].data.end());
-  Expect(Fnv1a64(concatenated) == kFixtureConcatSum,
-         "fixture: the concatenated payload checksum changed (" +
-             Hex(Fnv1a64(concatenated)) + " != " + Hex(kFixtureConcatSum) +
-             ")");
+  EXPECT_TRUE(Fnv1a64(concatenated) == kFixtureConcatSum)
+      << "fixture: the concatenated payload checksum changed (" +
+             Hex(Fnv1a64(concatenated)) + " != " + Hex(kFixtureConcatSum) + ")";
 
   // Both records carry no attribute block, and the file is parameter-only.
-  Expect(records[0].attributes.empty() && records[1].attributes.empty(),
-         "fixture: a record grew an attribute block");
-  Expect(loaded.optimizer_state().empty(),
-         "fixture: the parameter-only fixture carries optimizer state");
+  EXPECT_TRUE(records[0].attributes.empty() && records[1].attributes.empty())
+      << "fixture: a record grew an attribute block";
+  EXPECT_TRUE(loaded.optimizer_state().empty())
+      << "fixture: the parameter-only fixture carries optimizer state";
 
   // A version 0 file has no metadata section, so the block reads as the member
   // initializers and every field is still defined (rule 1).
   const CheckpointMetadata metadata = loaded.metadata();
-  Expect(metadata.schema == nanochat::kMetadataSchema,
-         "fixture: the metadata schema is not the initializer");
-  Expect(metadata.stage == Stage::kBase,
-         "fixture: the metadata stage is not the initializer (base)");
-  Expect(metadata.step == 0,
-         "fixture: the metadata step is not the initializer");
-  Expect(metadata.world_size == 1,
-         "fixture: the metadata world size is not the initializer");
+  EXPECT_TRUE(metadata.schema == nanochat::kMetadataSchema)
+      << "fixture: the metadata schema is not the initializer";
+  EXPECT_TRUE(metadata.stage == Stage::kBase)
+      << "fixture: the metadata stage is not the initializer (base)";
+  EXPECT_TRUE(metadata.step == 0)
+      << "fixture: the metadata step is not the initializer";
+  EXPECT_TRUE(metadata.world_size == 1)
+      << "fixture: the metadata world size is not the initializer";
   // The initializer is the fixed `kFp32` and not `BuildComputePrecision()`, so
   // the same file reports the same metadata in the bf16 and fp8 builds
   // (section 8's precision gate).
-  Expect(metadata.precision == ComputePrecision::kFp32,
-         "fixture: the recorded precision is not the fixed fp32 initializer");
-  Expect(SameConfig(metadata.config, Config()),
-         "fixture: the metadata config is not the initializer");
-  Expect(metadata.tokenizer_id.empty() && metadata.git_revision.empty() &&
-             metadata.created_utc.empty() && metadata.notes.empty(),
-         "fixture: a metadata string or the notes is not the initializer");
+  EXPECT_TRUE(metadata.precision == ComputePrecision::kFp32)
+      << "fixture: the recorded precision is not the fixed fp32 initializer";
+  EXPECT_TRUE(SameConfig(metadata.config, Config()))
+      << "fixture: the metadata config is not the initializer";
+  EXPECT_TRUE(metadata.tokenizer_id.empty() && metadata.git_revision.empty() &&
+              metadata.created_utc.empty() && metadata.notes.empty())
+      << "fixture: a metadata string or the notes is not the initializer";
 }
 
 // Case 2: write version 1, read version 1, every field equal.
-void TestVersionOneRoundTrip() {
+TEST(CheckpointCompatTest, VersionOneRoundTrip) {
   const Checkpoint written = MakeContainer();
   const std::string path = TempPath("compat_v1_roundtrip.ckpt");
-  if (!written.Save(path)) {
-    Fail("round trip: Checkpoint::Save failed");
-    return;
-  }
-  Expect(nanochat::DetectFormat(path) == CheckpointFormat::kContainerV1,
-         "round trip: DetectFormat did not report a version 1 container");
+  ASSERT_TRUE(written.Save(path).ok()) << "round trip: Checkpoint::Save failed";
+  EXPECT_TRUE(nanochat::DetectFormat(path) == CheckpointFormat::kContainerV1)
+      << "round trip: DetectFormat did not report a version 1 container";
 
   Checkpoint loaded;
   const absl::Status load = loaded.Load(path);
-  if (!load.ok()) {
-    Fail("round trip: Checkpoint::Load failed: " + std::string(load.message()));
-    return;
-  }
+  ASSERT_THAT(load, IsOk());
   ExpectSameMetadata(loaded.metadata(), written.metadata(), "round trip");
   ExpectSameRecords(loaded, written, "round trip");
   // Named explicitly, because a swapped word pair (O6) would still be a
   // plausible-looking step.
-  Expect(loaded.metadata().step == 4294967298ull,
-         "round trip: the two-word step did not survive (" +
-             std::to_string(loaded.metadata().step) + ")");
-  Expect(loaded.metadata().config.window_pattern == "SL",
-         "round trip: the config string did not survive");
+  EXPECT_TRUE(loaded.metadata().step == 4294967298ull)
+      << "round trip: the two-word step did not survive (" +
+             std::to_string(loaded.metadata().step) + ")";
+  EXPECT_TRUE(loaded.metadata().config.window_pattern == "SL")
+      << "round trip: the config string did not survive";
 }
 
 // Case 3: three trailing words this build does not know. The read succeeds, the
 // counter counts them, and the records are unchanged (design decision D5).
-void TestExtraTrailingWords() {
+TEST(CheckpointCompatTest, ExtraTrailingWords) {
   const Checkpoint written = MakeContainer();
   const std::string base_path = TempPath("compat_extra_base.ckpt");
-  if (!written.Save(base_path)) {
-    Fail("extra words: Checkpoint::Save failed");
-    return;
-  }
+  ASSERT_TRUE(written.Save(base_path).ok())
+      << "extra words: Checkpoint::Save failed";
   std::vector<char> tail;
-  if (!ReadTailAfterMetadata(base_path, &tail)) {
-    Fail("extra words: cannot read the record stream of the saved file");
-    return;
-  }
+  ASSERT_TRUE(ReadTailAfterMetadata(base_path, &tail))
+      << "extra words: cannot read the record stream of the saved file";
 
   // A newer release appended a field: three words this build does not read.
   std::vector<std::uint32_t> words = written.metadata().Write();
-  if (words.empty()) {
-    Fail("extra words: the metadata block did not encode");
-    return;
-  }
+  ASSERT_FALSE(words.empty())
+      << "extra words: the metadata block did not encode";
   words.push_back(0xa5a5a5a5u);
   words.push_back(0x5a5a5a5au);
   words.push_back(0x12345678u);
@@ -562,30 +541,24 @@ void TestExtraTrailingWords() {
   // reads: `extra_u32` is the number of words beyond what `VisitFields` read.
   CheckpointMetadata read_block;
   const IFields::ReadResult result = read_block.Read(words, 0);
-  Expect(result.pos != 0, "extra words: the block did not read");
-  Expect(result.extra_u32 == 3,
-         "extra words: extra_u32 is " + Count(result.extra_u32) + ", not 3");
-  Expect(result.missing_fields == 0,
-         "extra words: the read reported missing fields too");
+  EXPECT_TRUE(result.pos != 0) << "extra words: the block did not read";
+  EXPECT_TRUE(result.extra_u32 == 3)
+      << "extra words: extra_u32 is " + Count(result.extra_u32) + ", not 3";
+  EXPECT_TRUE(result.missing_fields == 0)
+      << "extra words: the read reported missing fields too";
   ExpectSameMetadata(read_block, written.metadata(), "extra words");
 
   // The same block inside a file: `Load` succeeds (the container warns once on
   // stderr) and the record stream is untouched.
   const std::string path = TempPath("compat_extra_words.ckpt");
-  if (!WriteContainerWithMetadata(path, words, tail)) {
-    Fail("extra words: cannot write the spliced container");
-    return;
-  }
-  Expect(nanochat::DetectFormat(path) == CheckpointFormat::kContainerV1,
-         "extra words: DetectFormat did not report a version 1 container");
+  ASSERT_TRUE(WriteContainerWithMetadata(path, words, tail))
+      << "extra words: cannot write the spliced container";
+  EXPECT_TRUE(nanochat::DetectFormat(path) == CheckpointFormat::kContainerV1)
+      << "extra words: DetectFormat did not report a version 1 container";
 
   Checkpoint loaded;
   const absl::Status load = loaded.Load(path);
-  if (!load.ok()) {
-    Fail("extra words: Checkpoint::Load failed: " +
-         std::string(load.message()));
-    return;
-  }
+  ASSERT_THAT(load, IsOk());
   ExpectSameMetadata(loaded.metadata(), written.metadata(), "extra words");
   ExpectSameRecords(loaded, written, "extra words");
 }
@@ -593,18 +566,14 @@ void TestExtraTrailingWords() {
 // Case 4: a metadata block that lacks the last three fields. The read
 // succeeds, `missing_fields` counts them, and the three members keep their
 // initializers (design decisions D6 and D7).
-void TestMissingTrailingFields() {
+TEST(CheckpointCompatTest, MissingTrailingFields) {
   const Checkpoint written = MakeContainer();
   const std::string base_path = TempPath("compat_missing_base.ckpt");
-  if (!written.Save(base_path)) {
-    Fail("missing fields: Checkpoint::Save failed");
-    return;
-  }
+  ASSERT_TRUE(written.Save(base_path).ok())
+      << "missing fields: Checkpoint::Save failed";
   std::vector<char> tail;
-  if (!ReadTailAfterMetadata(base_path, &tail)) {
-    Fail("missing fields: cannot read the record stream of the saved file");
-    return;
-  }
+  ASSERT_TRUE(ReadTailAfterMetadata(base_path, &tail))
+      << "missing fields: cannot read the record stream of the saved file";
 
   OldMetadata older;
   older.stage = Stage::kRl;
@@ -615,77 +584,71 @@ void TestMissingTrailingFields() {
   older.tokenizer_id = "nanochat-8k";
   older.git_revision = "fedcba9876543210fedcba9876543210fedcba98";
   const std::vector<std::uint32_t> words = older.Write();
-  if (words.empty()) {
-    Fail("missing fields: the older block did not encode");
-    return;
-  }
+  ASSERT_FALSE(words.empty())
+      << "missing fields: the older block did not encode";
 
   // New code, old data: the fields the block carries are applied, the three it
   // does not carry keep their initializers, and the count is exactly three.
   CheckpointMetadata read;
   const IFields::ReadResult result = read.Read(words, 0);
-  Expect(result.pos != 0, "missing fields: the block did not read");
-  Expect(result.missing_fields == 3, "missing fields: missing_fields is " +
-                                         Count(result.missing_fields) +
-                                         ", not 3");
-  Expect(result.extra_u32 == 0,
-         "missing fields: the read reported trailing words too");
-  Expect(read.stage == older.stage,
-         "missing fields: the stage was not applied");
-  Expect(read.step == older.step, "missing fields: the step was not applied");
-  Expect(read.world_size == older.world_size,
-         "missing fields: the world size was not applied");
-  Expect(read.precision == older.precision,
-         "missing fields: the precision was not applied");
-  Expect(read.tokenizer_id == older.tokenizer_id,
-         "missing fields: the tokenizer id was not applied");
-  Expect(read.git_revision == older.git_revision,
-         "missing fields: the git revision was not applied");
-  Expect(SameConfig(read.config, older.config),
-         "missing fields: the run config was not applied");
-  Expect(read.created_utc.empty(),
-         "missing fields: created_utc is not the initializer");
-  Expect(read.notes.empty(), "missing fields: notes is not the initializer");
+  EXPECT_TRUE(result.pos != 0) << "missing fields: the block did not read";
+  EXPECT_TRUE(result.missing_fields == 3)
+      << "missing fields: missing_fields is " + Count(result.missing_fields) +
+             ", not 3";
+  EXPECT_TRUE(result.extra_u32 == 0)
+      << "missing fields: the read reported trailing words too";
+  EXPECT_TRUE(read.stage == older.stage)
+      << "missing fields: the stage was not applied";
+  EXPECT_TRUE(read.step == older.step)
+      << "missing fields: the step was not applied";
+  EXPECT_TRUE(read.world_size == older.world_size)
+      << "missing fields: the world size was not applied";
+  EXPECT_TRUE(read.precision == older.precision)
+      << "missing fields: the precision was not applied";
+  EXPECT_TRUE(read.tokenizer_id == older.tokenizer_id)
+      << "missing fields: the tokenizer id was not applied";
+  EXPECT_TRUE(read.git_revision == older.git_revision)
+      << "missing fields: the git revision was not applied";
+  EXPECT_TRUE(SameConfig(read.config, older.config))
+      << "missing fields: the run config was not applied";
+  EXPECT_TRUE(read.created_utc.empty())
+      << "missing fields: created_utc is not the initializer";
+  EXPECT_TRUE(read.notes.empty())
+      << "missing fields: notes is not the initializer";
   // The recipe block of D7 is appended last, so an older block does not carry
   // it. Its members keep the defaults of
   // include/nanochat/checkpoint_metadata.h.
-  Expect(read.recipe.device_batch_size == 0,
-         "missing fields: recipe device_batch_size is not the initializer");
-  Expect(read.recipe.warmdown_ratio == 0.65f,
-         "missing fields: recipe warmdown_ratio is not the initializer");
+  EXPECT_TRUE(read.recipe.device_batch_size == 0)
+      << "missing fields: recipe device_batch_size is not the initializer";
+  EXPECT_TRUE(read.recipe.warmdown_ratio == 0.65f)
+      << "missing fields: recipe warmdown_ratio is not the initializer";
 
   // The same block inside a file: the load succeeds and reads the record
   // stream of the trailing bytes.
   const std::string path = TempPath("compat_missing_fields.ckpt");
-  if (!WriteContainerWithMetadata(path, words, tail)) {
-    Fail("missing fields: cannot write the spliced container");
-    return;
-  }
+  ASSERT_TRUE(WriteContainerWithMetadata(path, words, tail))
+      << "missing fields: cannot write the spliced container";
   Checkpoint loaded;
   const absl::Status load = loaded.Load(path);
-  if (!load.ok()) {
-    Fail("missing fields: Checkpoint::Load failed: " +
-         std::string(load.message()));
-    return;
-  }
-  Expect(loaded.metadata().step == older.step,
-         "missing fields: the loaded step is not the older block's");
-  Expect(loaded.metadata().stage == Stage::kRl,
-         "missing fields: the loaded stage is not the older block's");
-  Expect(
-      loaded.metadata().created_utc.empty() && loaded.metadata().notes.empty(),
-      "missing fields: a missing field did not keep its initializer");
+  ASSERT_THAT(load, IsOk());
+  EXPECT_TRUE(loaded.metadata().step == older.step)
+      << "missing fields: the loaded step is not the older block's";
+  EXPECT_TRUE(loaded.metadata().stage == Stage::kRl)
+      << "missing fields: the loaded stage is not the older block's";
+  EXPECT_TRUE(loaded.metadata().created_utc.empty() &&
+              loaded.metadata().notes.empty())
+      << "missing fields: a missing field did not keep its initializer";
   ExpectSameRecords(loaded, written, "missing fields");
 }
 
 // Cases 5 to 10: every malformed input is a hard error and `Load` returns
 // false. Nothing here half-loads (design decision D7).
-void TestHardErrors() {
+TEST(CheckpointCompatTest, HardErrors) {
   // A version 1 header that ends before the metadata word count.
   {
     const std::string path = TempPath("compat_no_metadata_count.ckpt");
     if (!WriteFileBytes(path, HeaderBytes(kContainerVersion1))) {
-      Fail("hard error: cannot write the header-only fixture");
+      FAIL() << "hard error: cannot write the header-only fixture";
     } else {
       ExpectLoadFails(path, "a version 1 header with no metadata section",
                       "metadata");
@@ -700,7 +663,7 @@ void TestHardErrors() {
     AppendU32(&bytes, 0);
     const std::string path = TempPath("compat_empty_metadata.ckpt");
     if (!WriteFileBytes(path, bytes)) {
-      Fail("hard error: cannot write the empty-metadata fixture");
+      FAIL() << "hard error: cannot write the empty-metadata fixture";
     } else {
       ExpectLoadFails(path, "an empty metadata section", "metadata");
     }
@@ -713,7 +676,7 @@ void TestHardErrors() {
     AppendU32(&bytes, static_cast<std::uint32_t>(nanochat::kMaxBlockWords) + 1);
     const std::string path = TempPath("compat_huge_metadata.ckpt");
     if (!WriteFileBytes(path, bytes)) {
-      Fail("hard error: cannot write the huge-metadata fixture");
+      FAIL() << "hard error: cannot write the huge-metadata fixture";
     } else {
       ExpectLoadFails(path, "a metadata word count above the cap", "too large");
     }
@@ -727,7 +690,8 @@ void TestHardErrors() {
     AppendU32(&bytes, 2);
     const std::string path = TempPath("compat_truncated_metadata.ckpt");
     if (!WriteFileBytes(path, bytes)) {
-      Fail("hard error: cannot write the truncated-metadata fixture");
+      ADD_FAILURE()
+          << "hard error: cannot write the truncated-metadata fixture";
     } else {
       ExpectLoadFails(path, "a truncated metadata section", "truncated");
     }
@@ -746,7 +710,7 @@ void TestHardErrors() {
     for (std::uint32_t word : words) AppendU32(&bytes, word);
     const std::string path = TempPath("compat_v0_with_metadata.ckpt");
     if (!WriteFileBytes(path, bytes)) {
-      Fail("hard error: cannot write the version 0 fixture");
+      FAIL() << "hard error: cannot write the version 0 fixture";
     } else {
       ExpectLoadFails(path, "a version 0 header followed by metadata words");
     }
@@ -762,7 +726,8 @@ void TestHardErrors() {
     AppendU32(&bytes, 0);
     const std::string path = TempPath("compat_unsupported_version.ckpt");
     if (!WriteFileBytes(path, bytes)) {
-      Fail("hard error: cannot write the unsupported-version fixture");
+      ADD_FAILURE()
+          << "hard error: cannot write the unsupported-version fixture";
     } else {
       ExpectLoadFails(path, "an unsupported container version",
                       "unsupported checkpoint version");
@@ -783,25 +748,23 @@ void TestPrecisionGate(const std::string& fixture) {
   // storage dtypes and payloads are the ones the file names.
   Checkpoint fixture_checkpoint;
   const absl::Status fixture_load = fixture_checkpoint.Load(fixture);
-  if (!fixture_load.ok()) {
-    Fail("precision: the fixture did not load: " +
-         std::string(fixture_load.message()));
-    return;
-  }
-  Expect(fixture_checkpoint.metadata().precision == ComputePrecision::kFp32,
-         "precision: the recorded precision follows the build instead of the "
-         "fixed fp32 initializer");
+  ASSERT_THAT(fixture_load, IsOk());
+  EXPECT_TRUE(fixture_checkpoint.metadata().precision ==
+              ComputePrecision::kFp32)
+      << "precision: the recorded precision follows the build instead of the "
+         "fixed fp32 initializer";
   if (fixture_checkpoint.tensors().size() == 2) {
-    Expect(fixture_checkpoint.tensors()[0].dtype == DType::kFp32 &&
-               fixture_checkpoint.tensors()[1].dtype == DType::kBf16,
-           "precision: the fixture's storage dtypes follow the build");
-    Expect(
-        HexString(fixture_checkpoint.tensors()[0].data) == kFixtureWeightsHex,
-        "precision: the weights payload depends on the build");
-    Expect(HexString(fixture_checkpoint.tensors()[1].data) == kFixtureBiasHex,
-           "precision: the bias payload depends on the build");
+    EXPECT_TRUE(fixture_checkpoint.tensors()[0].dtype == DType::kFp32 &&
+                fixture_checkpoint.tensors()[1].dtype == DType::kBf16)
+        << "precision: the fixture's storage dtypes follow the build";
+    EXPECT_TRUE(HexString(fixture_checkpoint.tensors()[0].data) ==
+                kFixtureWeightsHex)
+        << "precision: the weights payload depends on the build";
+    EXPECT_TRUE(HexString(fixture_checkpoint.tensors()[1].data) ==
+                kFixtureBiasHex)
+        << "precision: the bias payload depends on the build";
   } else {
-    Fail("precision: the fixture record count is not 2");
+    ADD_FAILURE() << "precision: the fixture record count is not 2";
   }
 
   // (b) The recorded value never changes a load decision: the same container
@@ -818,20 +781,17 @@ void TestPrecisionGate(const std::string& fixture) {
     const std::string name = PrecisionName(precision);
     const std::string path =
         TempPath(std::string("compat_precision_") + name + ".ckpt");
-    if (!written.Save(path)) {
-      Fail("precision: Checkpoint::Save failed for " + name);
+    if (const absl::Status saved = written.Save(path); !saved.ok()) {
+      ADD_FAILURE() << "precision: Checkpoint::Save failed for " + name + ": " +
+                           std::string(saved.message());
       continue;
     }
     Checkpoint loaded;
     const absl::Status load = loaded.Load(path);
-    if (!load.ok()) {
-      Fail("precision: the recorded value \"" + name +
-           "\" changed the load decision: " + std::string(load.message()));
-      continue;
-    }
-    Expect(loaded.metadata().precision == precision,
-           "precision: the recorded value did not survive the round trip (" +
-               name + ")");
+    ASSERT_THAT(load, IsOk());
+    EXPECT_TRUE(loaded.metadata().precision == precision)
+        << "precision: the recorded value did not survive the round trip (" +
+               name + ")";
     ExpectSameMetadata(loaded.metadata(), written.metadata(),
                        "precision " + name);
     ExpectSameRecords(loaded, written, "precision " + name);
@@ -840,25 +800,13 @@ void TestPrecisionGate(const std::string& fixture) {
 
 }  // namespace
 
-int main(int argc, char** argv) {
-  if (argc < 2) {
-    std::fprintf(stderr, "usage: %s <path to tests/data/checkpoint_v0.ckpt>\n",
-                 argv[0]);
-    return 1;
-  }
-  const std::string fixture = argv[1];
+TEST(CheckpointCompatTest, Harness) {
+  ASSERT_GE(nanochat::TestArguments().size(), 1u)
+      << "the target names 1 fixture(s)";
+  const std::string fixture = nanochat::TestArguments()[0];
 
   TestVersionZeroFixture(fixture);
-  TestVersionOneRoundTrip();
-  TestExtraTrailingWords();
-  TestMissingTrailingFields();
-  TestHardErrors();
   TestPrecisionGate(fixture);
-
-  if (g_failures != 0) {
-    std::fprintf(stderr, "checkpoint_compat_test: %d failure(s)\n", g_failures);
-    return 1;
-  }
-  std::printf("checkpoint_compat_test: ok\n");
-  return 0;
 }
+
+int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

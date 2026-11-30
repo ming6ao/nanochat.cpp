@@ -21,23 +21,21 @@
 #include <string>
 #include <vector>
 
+#include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
+#include "gtest/gtest.h"
 #include "nanochat/kernels.h"
 #include "nanochat/model.h"
+#include "tests/test_main.h"
 
 namespace {
+
+using ::absl_testing::IsOk;
 
 using nanochat::ComputeType;
 using nanochat::Config;
 using nanochat::Model;
 using nanochat::ParamView;
-
-int g_failures = 0;
-
-void Fail(const std::string& message) {
-  std::fprintf(stderr, "FAIL: %s\n", message.c_str());
-  ++g_failures;
-}
 
 std::string Format(const char* fmt, ...) {
   char buffer[512];
@@ -76,16 +74,13 @@ struct Rng {
   }
 };
 
-int Run() {
+TEST(ModelGradientTest, FiniteDifference) {
   // The check is a central finite difference with a step of 1e-2. A bf16 store
   // has 7 mantissa bits, so the perturbed loss is a step function of the
   // perturbation and the difference is meaningless. The bf16 parity gate is the
   // bf16 numeric trace (section 6, Stage 2).
   if constexpr (nanochat::kComputeIsBf16) {
-    std::printf(
-        "model_gradient: skipped (bf16 build; a finite difference needs "
-        "fp32)\n");
-    return 0;
+    GTEST_SKIP() << "a finite difference needs the fp32 build";
   }
   Config config;
   config.num_layers = 2;
@@ -102,10 +97,7 @@ int Run() {
   const std::int64_t rows = static_cast<std::int64_t>(batch) * seq;
 
   absl::StatusOr<std::unique_ptr<Model>> model_created = Model::Create(config);
-  if (!model_created.ok()) {
-    Fail("cannot create the model: " +
-         std::string(model_created.status().message()));
-  }
+  ASSERT_THAT(model_created, IsOk());
   std::unique_ptr<Model> model =
       model_created.ok() ? std::move(*model_created) : nullptr;
   model->InitWeights(20241001);
@@ -225,14 +217,12 @@ int Run() {
         "model_gradient_test: direction %d analytic %.6g numeric %.6g "
         "|diff| %.3g\n",
         direction, expected, numeric, error);
-    if (error > tolerance * (1.0 + std::fabs(numeric))) {
-      Fail(Format("direction %d mismatch: analytic %.6g numeric %.6g",
-                  direction, expected, numeric));
-    }
+    EXPECT_LE(error, tolerance * (1.0 + std::fabs(numeric)))
+        << Format("direction %d mismatch: analytic %.6g numeric %.6g",
+                  direction, expected, numeric);
   }
-  return g_failures == 0 ? 0 : 1;
 }
 
 }  // namespace
 
-int main() { return Run(); }
+int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

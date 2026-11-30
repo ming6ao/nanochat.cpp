@@ -1,5 +1,7 @@
 #include "src/parquet/thrift.h"
 
+#include <utility>
+
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -12,16 +14,13 @@ namespace parquet {
 CompactReader::CompactReader(const std::uint8_t* data, std::size_t size)
     : data_(data), size_(size) {}
 
-void CompactReader::Fail(const std::string& message) {
-  if (ok_) {
-    ok_ = false;
-    error_ = message;
-  }
+void CompactReader::Fail(absl::Status status) {
+  if (status_.ok()) status_ = std::move(status);
 }
 
 std::uint8_t CompactReader::ReadByte() {
   if (position_ >= size_) {
-    Fail("thrift: truncated buffer");
+    Fail(absl::InvalidArgumentError("thrift: truncated buffer"));
     return 0;
   }
   return data_[position_++];
@@ -32,7 +31,7 @@ std::uint64_t CompactReader::ReadVarint() {
   int shift = 0;
   while (true) {
     if (position_ >= size_) {
-      Fail("thrift: truncated varint");
+      Fail(absl::InvalidArgumentError("thrift: truncated varint"));
       return 0;
     }
     const std::uint8_t byte = data_[position_++];
@@ -40,7 +39,7 @@ std::uint64_t CompactReader::ReadVarint() {
     if ((byte & 0x80u) == 0) break;
     shift += 7;
     if (shift > 63) {
-      Fail("thrift: varint is too long");
+      Fail(absl::InvalidArgumentError("thrift: varint is too long"));
       return 0;
     }
   }
@@ -53,9 +52,9 @@ std::int64_t CompactReader::ZigZag(std::uint64_t value) {
 }
 
 bool CompactReader::NextField(int* field_id, CompactType* type) {
-  if (!ok_) return false;
+  if (!ok()) return false;
   if (position_ >= size_) {
-    Fail("thrift: truncated struct");
+    Fail(absl::InvalidArgumentError("thrift: truncated struct"));
     return false;
   }
   const std::uint8_t header = data_[position_++];
@@ -68,7 +67,7 @@ bool CompactReader::NextField(int* field_id, CompactType* type) {
   int id = 0;
   if (delta == 0) {
     id = static_cast<int>(ZigZag(ReadVarint()));
-    if (!ok_) return false;
+    if (!ok()) return false;
   } else {
     id = last_field_id_ + delta;
   }
@@ -82,13 +81,13 @@ std::int64_t CompactReader::ReadInt() { return ZigZag(ReadVarint()); }
 bool CompactReader::ReadBool(CompactType type) {
   if (type == CompactType::kBoolTrue) return true;
   if (type == CompactType::kBoolFalse) return false;
-  Fail("thrift: expected a boolean");
+  Fail(absl::InvalidArgumentError("thrift: expected a boolean"));
   return false;
 }
 
 double CompactReader::ReadDouble() {
   if (position_ + 8 > size_) {
-    Fail("thrift: truncated double");
+    Fail(absl::InvalidArgumentError("thrift: truncated double"));
     return 0.0;
   }
   std::uint64_t bits = 0;
@@ -104,9 +103,9 @@ double CompactReader::ReadDouble() {
 
 std::string_view CompactReader::ReadBinary() {
   const std::uint64_t length = ReadVarint();
-  if (!ok_) return {};
+  if (!ok()) return {};
   if (length > size_ - position_) {
-    Fail("thrift: truncated binary");
+    Fail(absl::InvalidArgumentError("thrift: truncated binary"));
     return {};
   }
   const char* start = reinterpret_cast<const char*>(data_ + position_);
@@ -115,14 +114,14 @@ std::string_view CompactReader::ReadBinary() {
 }
 
 bool CompactReader::ReadListHeader(ListHeader* header) {
-  if (!ok_) return false;
+  if (!ok()) return false;
   const std::uint8_t byte = ReadByte();
-  if (!ok_) return false;
+  if (!ok()) return false;
   const int type = byte & 0x0f;
   std::size_t size = (byte >> 4) & 0x0f;
   if (size == 15) {
     size = static_cast<std::size_t>(ReadVarint());
-    if (!ok_) return false;
+    if (!ok()) return false;
   }
   header->type = static_cast<CompactType>(type);
   header->size = size;
@@ -130,9 +129,9 @@ bool CompactReader::ReadListHeader(ListHeader* header) {
 }
 
 bool CompactReader::ReadMapHeader(MapHeader* header) {
-  if (!ok_) return false;
+  if (!ok()) return false;
   const std::uint64_t size = ReadVarint();
-  if (!ok_) return false;
+  if (!ok()) return false;
   header->size = static_cast<std::size_t>(size);
   if (header->size == 0) {
     header->key_type = CompactType::kStop;
@@ -140,7 +139,7 @@ bool CompactReader::ReadMapHeader(MapHeader* header) {
     return true;
   }
   const std::uint8_t types = ReadByte();
-  if (!ok_) return false;
+  if (!ok()) return false;
   header->key_type = static_cast<CompactType>((types >> 4) & 0x0f);
   header->value_type = static_cast<CompactType>(types & 0x0f);
   return true;
@@ -170,13 +169,13 @@ void CompactReader::Skip(CompactType type) {
     case CompactType::kSet: {
       ListHeader header;
       if (!ReadListHeader(&header)) return;
-      for (std::size_t i = 0; i < header.size && ok_; ++i) Skip(header.type);
+      for (std::size_t i = 0; i < header.size && ok(); ++i) Skip(header.type);
       return;
     }
     case CompactType::kMap: {
       MapHeader header;
       if (!ReadMapHeader(&header)) return;
-      for (std::size_t i = 0; i < header.size && ok_; ++i) {
+      for (std::size_t i = 0; i < header.size && ok(); ++i) {
         Skip(header.key_type);
         Skip(header.value_type);
       }
@@ -186,13 +185,13 @@ void CompactReader::Skip(CompactType type) {
       SkipStruct();
       return;
   }
-  Fail("thrift: unknown type code");
+  Fail(absl::InvalidArgumentError("thrift: unknown type code"));
 }
 
 void CompactReader::SkipStruct() {
   const int saved = last_field_id_;
   last_field_id_ = 0;
-  while (ok_) {
+  while (ok()) {
     int field_id = 0;
     CompactType type = CompactType::kStop;
     if (!NextField(&field_id, &type)) break;

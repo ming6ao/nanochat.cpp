@@ -21,22 +21,17 @@
 #include <string>
 #include <vector>
 
+#include "gtest/gtest.h"
 #include "nanochat/kernels.h"
 #include "nanochat/sandbox.h"
 #include "nanochat/tensor.h"
+#include "tests/test_main.h"
 
 namespace {
 
 using nanochat::ComputeType;
 using nanochat::GemmMode;
 using nanochat::GemmParams;
-
-int g_failures = 0;
-
-void Fail(const std::string& message) {
-  std::fprintf(stderr, "FAIL: %s\n", message.c_str());
-  ++g_failures;
-}
 
 // A deterministic input that is not uniform, so a wrong reduction shows.
 std::vector<ComputeType> MakeInput(std::size_t count, int seed) {
@@ -86,13 +81,9 @@ std::vector<std::uint8_t> RunWgrad(const GemmParams& params,
 
 void CheckEqual(const std::vector<std::uint8_t>& one,
                 const std::vector<std::uint8_t>& two, const std::string& what) {
-  if (one.size() != two.size()) {
-    Fail(what + ": the sizes differ");
-    return;
-  }
-  if (std::memcmp(one.data(), two.data(), one.size()) != 0) {
-    Fail(what + ": the one-thread and two-thread bytes differ");
-  }
+  ASSERT_EQ(one.size(), two.size()) << what + ": the sizes differ";
+  EXPECT_EQ(std::memcmp(one.data(), two.data(), one.size()), 0)
+      << what + ": the one-thread and two-thread bytes differ";
 }
 
 // The operand sizes follow the stored shapes: A is [m, k] when `transpose_a` is
@@ -126,7 +117,7 @@ void CheckFamily(const std::string& what, GemmMode mode, int m, int n, int k,
 
 }  // namespace
 
-int main() {
+TEST(GemmThreadsTest, Harness) {
   nanochat::RequireSandboxOrDie("test");
 
   // The forward role: A is [m, k], B is the stored weight [n, k].
@@ -143,11 +134,7 @@ int main() {
               true, false);
   CheckFamily("dgrad partial tile", GemmMode::kDgrad, 70, 48, 32, false, false,
               false);
-
-  if (g_failures != 0) {
-    std::printf("%d check(s) failed\n", g_failures);
-    return 1;
-  }
   std::printf("gemm threads: all checks passed\n");
-  return 0;
 }
+
+int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

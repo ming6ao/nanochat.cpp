@@ -18,6 +18,7 @@
 #include <type_traits>
 #include <vector>
 
+#include "gtest/gtest.h"
 #include "nanochat/capi.h"
 #include "nanochat/checkpoint_metadata.h"
 #include "nanochat/config.h"
@@ -27,6 +28,7 @@
 #include "nanochat/model.h"
 #include "nanochat/tensor.h"
 #include "src/train.h"
+#include "tests/test_main.h"
 
 namespace {
 
@@ -185,17 +187,6 @@ static_assert(
 // bf16 store rounds the intermediate at a different point.
 constexpr double kGradientTolerance = nanochat::kComputeIsBf16 ? 1e-1 : 1e-4;
 
-int g_failures = 0;
-
-void Fail(const std::string& message) {
-  std::fprintf(stderr, "FAIL: %s\n", message.c_str());
-  ++g_failures;
-}
-
-void Check(const char* what, bool ok) {
-  if (!ok) Fail(what);
-}
-
 std::string TempPath(const std::string& name) {
   const char* dir = std::getenv("TEST_TMPDIR");
   return std::string(dir != nullptr ? dir : "/tmp") + "/" + name;
@@ -208,55 +199,56 @@ void ClearSandboxEnv() {
 
 // The sandbox rule: the sentinel, or the `none` backend record for a host with
 // no launcher.
-void CheckSandboxRule() {
+TEST(NanochatCapiTest, SandboxRule) {
   ClearSandboxEnv();
-  Check("sandbox: rejects an unsandboxed process",
-        nanochat_init() != NANOCHAT_STATUS_OK);
-  Check("sandbox: sets the corrective message",
-        std::strlen(nanochat_last_error()) > 0);
+  EXPECT_TRUE(nanochat_init() != NANOCHAT_STATUS_OK)
+      << "sandbox: rejects an unsandboxed process";
+  EXPECT_TRUE(std::strlen(nanochat_last_error()) > 0)
+      << "sandbox: sets the corrective message";
 
   ClearSandboxEnv();
   setenv("NANOCHAT_SANDBOX", "t0-cpu", 1);
-  Check("sandbox: accepts NANOCHAT_SANDBOX",
-        nanochat_init() == NANOCHAT_STATUS_OK);
+  EXPECT_TRUE(nanochat_init() == NANOCHAT_STATUS_OK)
+      << "sandbox: accepts NANOCHAT_SANDBOX";
 
   ClearSandboxEnv();
   setenv("NANOCHAT_SANDBOX", "off", 1);
-  Check("sandbox: accepts the off sentinel",
-        nanochat_init() == NANOCHAT_STATUS_OK);
+  EXPECT_TRUE(nanochat_init() == NANOCHAT_STATUS_OK)
+      << "sandbox: accepts the off sentinel";
 
   ClearSandboxEnv();
   setenv("NANOCHAT_SANDBOX_BACKEND", "none", 1);
-  Check("sandbox: accepts the none backend",
-        nanochat_init() == NANOCHAT_STATUS_OK);
+  EXPECT_TRUE(nanochat_init() == NANOCHAT_STATUS_OK)
+      << "sandbox: accepts the none backend";
 
   // The removed bypass stays removed: an old invocation must not pass.
   ClearSandboxEnv();
   setenv("NANOCHAT_ALLOW_UNSANDBOXED", "1", 1);
-  Check("sandbox: ignores the removed unsandboxed override",
-        nanochat_init() != NANOCHAT_STATUS_OK);
+  EXPECT_TRUE(nanochat_init() != NANOCHAT_STATUS_OK)
+      << "sandbox: ignores the removed unsandboxed override";
 
   // Leave the process in the accepted state for the remaining calls.
   ClearSandboxEnv();
   setenv("NANOCHAT_SANDBOX", "t0-cpu", 1);
-  Check("init: ready", nanochat_init() == NANOCHAT_STATUS_OK);
+  EXPECT_TRUE(nanochat_init() == NANOCHAT_STATUS_OK) << "init: ready";
 }
 
 // The capability gate of `nanochat_init` names the build's own precision.
 // The expected name is computed here from the same two helpers the shim
 // calls, not pinned to `fp32`: today's build is fp32, so a literal would pass
 // on the wrong text and then fail to describe a bf16 build.
-void CheckInitPrecisionGate() {
+TEST(NanochatCapiTest, InitPrecisionGate) {
   const std::string precision_name =
       nanochat::PrecisionName(nanochat::BuildComputePrecision());
-  Check("init gate: the build precision has a name", !precision_name.empty());
+  EXPECT_TRUE(!precision_name.empty())
+      << "init gate: the build precision has a name";
   // The helper and the compile-time flag must agree, in every build: an fp8
   // build computes in bf16, so the flag alone names only the fp32 case.
   const std::string flag_name =
       nanochat::kFp8Build ? "fp8"
                           : (nanochat::kComputeIsBf16 ? "bf16" : "fp32");
-  Check("init gate: the name follows the build flag",
-        precision_name == flag_name);
+  EXPECT_TRUE(precision_name == flag_name)
+      << "init gate: the name follows the build flag";
 
   const nanochat::Caps caps = nanochat::kernels::GetCaps();
   const std::string device =
@@ -270,14 +262,14 @@ void CheckInitPrecisionGate() {
   if (!caps.Supports(nanochat::kComputeDType)) {
     // The device cannot run the build precision, so the gate fires and the
     // caller can read the text: it must carry the name computed above.
-    Check("init gate: an unsupported build precision fails",
-          nanochat_init() == NANOCHAT_STATUS_ERROR);
+    EXPECT_TRUE(nanochat_init() == NANOCHAT_STATUS_ERROR)
+        << "init gate: an unsupported build precision fails";
     const std::string message = nanochat_last_error();
-    Check("init gate: the message names the build precision and the device",
-          message.find(expected) != std::string::npos);
+    EXPECT_TRUE(message.find(expected) != std::string::npos)
+        << "init gate: the message names the build precision and the device";
     if (precision_name != "fp32") {
-      Check("init gate: the message does not pin fp32",
-            message.find("fp32") == std::string::npos);
+      EXPECT_TRUE(message.find("fp32") == std::string::npos)
+          << "init gate: the message does not pin fp32";
     }
     // Leave the process ready for the cases below, as the sandbox case does.
     ClearSandboxEnv();
@@ -290,31 +282,33 @@ void CheckInitPrecisionGate() {
   // path) and it runs this same source, so the branch above is the real check.
   // What this backend can still verify is the sentence itself, composed from
   // the same helpers: it carries this build's name and no literal.
-  Check("init gate: the device supports the build precision",
-        nanochat_init() == NANOCHAT_STATUS_OK);
-  Check("init gate: the text names the build precision, not a literal",
-        expected.find("(" + precision_name + ")") != std::string::npos);
+  EXPECT_TRUE(nanochat_init() == NANOCHAT_STATUS_OK)
+      << "init gate: the device supports the build precision";
+  EXPECT_TRUE(expected.find("(" + precision_name + ")") != std::string::npos)
+      << "init gate: the text names the build precision, not a literal";
 }
 
 // The device enumeration ofThe reference backend reports one CPU device, and
 // `nanochat_device_at` rejects an out-of-range ordinal.
-void CheckDeviceEnumeration() {
+TEST(NanochatCapiTest, DeviceEnumeration) {
   const int count = nanochat_device_count();
-  Check("device: the count is positive", count >= 1);
+  EXPECT_TRUE(count >= 1) << "device: the count is positive";
   nanochat_device first;
   std::memset(&first, 0, sizeof(first));
-  Check("device: ordinal 0 resolves", nanochat_device_at(0, &first) == 0);
-  Check("device: ordinal 0 has a name",
-        first.device_name != nullptr && first.device_name[0] != '\0');
-  Check("device: ordinal 0 is the first index", first.device_index == 0);
+  EXPECT_TRUE(nanochat_device_at(0, &first) == 0)
+      << "device: ordinal 0 resolves";
+  EXPECT_TRUE(first.device_name != nullptr && first.device_name[0] != '\0')
+      << "device: ordinal 0 has a name";
+  EXPECT_TRUE(first.device_index == 0)
+      << "device: ordinal 0 is the first index";
   nanochat_device outside;
   std::memset(&outside, 0, sizeof(outside));
-  Check("device: an out-of-range ordinal is rejected",
-        nanochat_device_at(count, &outside) != 0);
-  Check("device: a negative ordinal is rejected",
-        nanochat_device_at(-1, &outside) != 0);
-  Check("device: a null out pointer is rejected",
-        nanochat_device_at(0, nullptr) != 0);
+  EXPECT_TRUE(nanochat_device_at(count, &outside) != 0)
+      << "device: an out-of-range ordinal is rejected";
+  EXPECT_TRUE(nanochat_device_at(-1, &outside) != 0)
+      << "device: a negative ordinal is rejected";
+  EXPECT_TRUE(nanochat_device_at(0, nullptr) != 0)
+      << "device: a null out pointer is rejected";
 }
 
 nanochat_config TinyConfig() {
@@ -343,26 +337,28 @@ nanochat_config TinyConfig() {
 // reference `GPT.num_scaling_params` grouping for `TinyConfig`:
 // query/key/value/proj and MLP per layer, the value gate on the odd layer,
 // `lm_head`, the token and value embeddings, and the scalars.
-void CheckParams() {
+TEST(NanochatCapiTest, Params) {
   const nanochat_config config = TinyConfig();
   nanochat_params counts;
   std::memset(&counts, 0, sizeof(counts));
-  Check("params: get returns ok",
-        nanochat_params_get(&config, &counts) == NANOCHAT_STATUS_OK);
-  Check("params: total is the group sum",
-        counts.total == counts.transformer_matrices + counts.lm_head +
-                            counts.embeddings + counts.scalars);
-  Check("params: transformer_matrices", counts.transformer_matrices == 22540);
-  Check("params: lm_head", counts.lm_head == 16384);
-  Check("params: embeddings", counts.embeddings == 24576);
-  Check("params: scalars", counts.scalars == 30);
-  Check("params: total", counts.total == 63530);
-  Check("params: flops_per_token is positive", counts.flops_per_token > 0.0);
+  EXPECT_TRUE(nanochat_params_get(&config, &counts) == NANOCHAT_STATUS_OK)
+      << "params: get returns ok";
+  EXPECT_TRUE(counts.total == counts.transformer_matrices + counts.lm_head +
+                                  counts.embeddings + counts.scalars)
+      << "params: total is the group sum";
+  EXPECT_TRUE(counts.transformer_matrices == 22540)
+      << "params: transformer_matrices";
+  EXPECT_TRUE(counts.lm_head == 16384) << "params: lm_head";
+  EXPECT_TRUE(counts.embeddings == 24576) << "params: embeddings";
+  EXPECT_TRUE(counts.scalars == 30) << "params: scalars";
+  EXPECT_TRUE(counts.total == 63530) << "params: total";
+  EXPECT_TRUE(counts.flops_per_token > 0.0)
+      << "params: flops_per_token is positive";
 
-  Check("params: a null config fails",
-        nanochat_params_get(nullptr, &counts) != NANOCHAT_STATUS_OK);
-  Check("params: a null out fails",
-        nanochat_params_get(&config, nullptr) != NANOCHAT_STATUS_OK);
+  EXPECT_TRUE(nanochat_params_get(nullptr, &counts) != NANOCHAT_STATUS_OK)
+      << "params: a null config fails";
+  EXPECT_TRUE(nanochat_params_get(&config, nullptr) != NANOCHAT_STATUS_OK)
+      << "params: a null out fails";
 }
 
 std::vector<int> MakeTokens(int batch, int seq, int vocab) {
@@ -411,26 +407,20 @@ void CheckScaledGradients(nanochat_model* expected, nanochat_model* actual,
                           double expected_scale, const char* what,
                           double tolerance) {
   const int count = nanochat_param_count(expected);
-  if (count != nanochat_param_count(actual)) {
-    Fail(std::string(what) + ": parameter counts differ");
-    return;
-  }
+  ASSERT_EQ(count, nanochat_param_count(actual))
+      << std::string(what) + ": parameter counts differ";
   for (int i = 0; i < count; ++i) {
     const std::vector<float> a = ReadGradient(expected, i);
     const std::vector<float> b = ReadGradient(actual, i);
-    if (a.size() != b.size()) {
-      Fail(std::string(what) + ": gradient sizes differ");
-      return;
-    }
+    ASSERT_EQ(a.size(), b.size())
+        << std::string(what) + ": gradient sizes differ";
     for (std::size_t j = 0; j < a.size(); ++j) {
       const double want = expected_scale * static_cast<double>(a[j]);
       const double got = static_cast<double>(b[j]);
       const double magnitude =
           std::fmax(1.0, std::fmax(std::fabs(want), std::fabs(got)));
-      if (std::fabs(got - want) > tolerance * magnitude) {
-        Fail(std::string(what) + ": gradient element differs");
-        return;
-      }
+      ASSERT_LE(std::fabs(got - want), tolerance * magnitude)
+          << std::string(what) + ": gradient element differs";
     }
   }
 }
@@ -466,44 +456,46 @@ nanochat_model* CheckModel() {
   // bounds in the smear and value gates.
   nanochat_config narrow = TinyConfig();
   narrow.hidden_dim = 8;
-  Check("model: a narrow hidden_dim is rejected",
-        nanochat_model_create(&narrow, /*seed=*/0) == nullptr);
+  EXPECT_TRUE(nanochat_model_create(&narrow, /*seed=*/0) == nullptr)
+      << "model: a narrow hidden_dim is rejected";
 
   const nanochat_config config = TinyConfig();
   nanochat_model* model = nanochat_model_create(&config, /*seed=*/2024);
-  Check("model: create returns a handle", model != nullptr);
+  EXPECT_TRUE(model != nullptr) << "model: create returns a handle";
   if (model == nullptr) return nullptr;
 
-  Check("model: version is set", std::strlen(nanochat_version()) > 0);
+  EXPECT_TRUE(std::strlen(nanochat_version()) > 0) << "model: version is set";
 
   const int count = nanochat_param_count(model);
-  Check("model: parameter count is positive", count > 0);
+  EXPECT_TRUE(count > 0) << "model: parameter count is positive";
 
   nanochat_param param;
-  Check("model: param_info reads the first view",
-        nanochat_param_info(model, 0, &param) == 0);
-  Check("model: param_info names the view",
-        param.name != nullptr && param.name[0] != '\0');
-  Check("model: param_info gives a value pointer", param.value != nullptr);
-  Check("model: param_info rejects a bad index",
-        nanochat_param_info(model, count, &param) != 0);
+  EXPECT_TRUE(nanochat_param_info(model, 0, &param) == 0)
+      << "model: param_info reads the first view";
+  EXPECT_TRUE(param.name != nullptr && param.name[0] != '\0')
+      << "model: param_info names the view";
+  EXPECT_TRUE(param.value != nullptr)
+      << "model: param_info gives a value pointer";
+  EXPECT_TRUE(nanochat_param_info(model, count, &param) != 0)
+      << "model: param_info rejects a bad index";
 
   // The backend and device description. The backend names the linked kernels,
   // and a CUDA backend must report a device.
   const char* backend = nanochat_backend();
-  Check("device: backend is cpu or cuda",
-        std::strcmp(backend, "cpu") == 0 || std::strcmp(backend, "cuda") == 0);
+  EXPECT_TRUE(std::strcmp(backend, "cpu") == 0 ||
+              std::strcmp(backend, "cuda") == 0)
+      << "device: backend is cpu or cuda";
   const int element_size = nanochat_compute_type_size();
-  Check("device: compute type size is 2 or 4",
-        element_size == 2 || element_size == 4);
+  EXPECT_TRUE(element_size == 2 || element_size == 4)
+      << "device: compute type size is 2 or 4";
   nanochat_device device;
   std::memset(&device, 0, sizeof(device));
   nanochat_device_info(&device);
-  Check("device: name is set",
-        device.device_name != nullptr && device.device_name[0] != '\0');
-  Check("device: cuda names a device",
-        std::strcmp(backend, "cuda") != 0 ||
-            std::strcmp(device.device_name, "cpu") != 0);
+  EXPECT_TRUE(device.device_name != nullptr && device.device_name[0] != '\0')
+      << "device: name is set";
+  EXPECT_TRUE(std::strcmp(backend, "cuda") != 0 ||
+              std::strcmp(device.device_name, "cpu") != 0)
+      << "device: cuda names a device";
 
   // The host-safe parameter copy. It is the only correct way to read or write
   // a parameter buffer on a device backend, because `param.value` points into
@@ -513,21 +505,23 @@ nanochat_model* CheckModel() {
                                   static_cast<std::size_t>(element_size);
   std::vector<unsigned char> value(param_bytes);
   std::vector<unsigned char> value_copy(param_bytes);
-  Check("param: read returns the element count",
-        nanochat_param_read(model, 0, /*grad=*/0, 0, param_count,
-                            value.data()) == param_count);
-  Check("param: write returns the element count",
-        nanochat_param_write(model, 0, /*grad=*/0, 0, param_count,
-                             value.data()) == param_count);
-  Check("param: read back returns the element count",
-        nanochat_param_read(model, 0, /*grad=*/0, 0, param_count,
-                            value_copy.data()) == param_count);
-  Check("param: the copy round trip preserves the bytes", value == value_copy);
-  Check("param: read rejects a bad range",
-        nanochat_param_read(model, 0, /*grad=*/0, 0, param_count + 1,
-                            value.data()) < 0);
-  Check("param: read rejects a bad index",
-        nanochat_param_read(model, count, /*grad=*/0, 0, 1, value.data()) < 0);
+  EXPECT_TRUE(nanochat_param_read(model, 0, /*grad=*/0, 0, param_count,
+                                  value.data()) == param_count)
+      << "param: read returns the element count";
+  EXPECT_TRUE(nanochat_param_write(model, 0, /*grad=*/0, 0, param_count,
+                                   value.data()) == param_count)
+      << "param: write returns the element count";
+  EXPECT_TRUE(nanochat_param_read(model, 0, /*grad=*/0, 0, param_count,
+                                  value_copy.data()) == param_count)
+      << "param: read back returns the element count";
+  EXPECT_TRUE(value == value_copy)
+      << "param: the copy round trip preserves the bytes";
+  EXPECT_TRUE(nanochat_param_read(model, 0, /*grad=*/0, 0, param_count + 1,
+                                  value.data()) < 0)
+      << "param: read rejects a bad range";
+  EXPECT_TRUE(
+      nanochat_param_read(model, count, /*grad=*/0, 0, 1, value.data()) < 0)
+      << "param: read rejects a bad index";
 
   const int batch = 2;
   const int seq = 4;
@@ -536,18 +530,18 @@ nanochat_model* CheckModel() {
 
   const float loss =
       nanochat_forward_loss(model, tokens.data(), targets.data(), batch, seq);
-  Check("forward_loss: finite", std::isfinite(loss));
+  EXPECT_TRUE(std::isfinite(loss)) << "forward_loss: finite";
 
   nanochat_backward(model);
 
   // The optimizer consumes the gradients from the backward pass.
   const nanochat_optim_config optim_config = TinyOptimizerConfig();
   nanochat_optim* optimizer = nanochat_optim_create(model, &optim_config);
-  Check("optim: create returns a handle", optimizer != nullptr);
+  EXPECT_TRUE(optimizer != nullptr) << "optim: create returns a handle";
   if (optimizer != nullptr) {
     nanochat_optim_step(optimizer, 1);
-    Check("optim: grad norm is finite",
-          std::isfinite(nanochat_optim_grad_norm(optimizer)));
+    EXPECT_TRUE(std::isfinite(nanochat_optim_grad_norm(optimizer)))
+        << "optim: grad norm is finite";
     nanochat_optim_free(optimizer);
   }
 
@@ -557,38 +551,43 @@ nanochat_model* CheckModel() {
   // same fields as `TrackThreeBaseline`.
   nanochat_optim_config preset;
   std::memset(&preset, 0, sizeof(preset));
-  Check("preset: track3 returns ok",
-        nanochat_optim_config_preset("track3", &preset) == NANOCHAT_STATUS_OK);
-  Check("preset: track3 sets the embedding rate",
-        std::fabs(preset.embedding_lr - 0.7f) < 1e-6f);
-  Check("preset: track3 sets the warmdown ratio",
-        std::fabs(preset.warmdown_ratio - 0.7f) < 1e-6f);
-  Check("preset: an unknown name fails",
-        nanochat_optim_config_preset("nope", &preset) != NANOCHAT_STATUS_OK);
+  EXPECT_TRUE(nanochat_optim_config_preset("track3", &preset) ==
+              NANOCHAT_STATUS_OK)
+      << "preset: track3 returns ok";
+  EXPECT_TRUE(std::fabs(preset.embedding_lr - 0.7f) < 1e-6f)
+      << "preset: track3 sets the embedding rate";
+  EXPECT_TRUE(std::fabs(preset.warmdown_ratio - 0.7f) < 1e-6f)
+      << "preset: track3 sets the warmdown ratio";
+  EXPECT_TRUE(nanochat_optim_config_preset("nope", &preset) !=
+              NANOCHAT_STATUS_OK)
+      << "preset: an unknown name fails";
 
   nanochat_mesh* mesh = nanochat_mesh_create(nullptr, 1);
-  Check("mesh: create returns a handle", mesh != nullptr);
+  EXPECT_TRUE(mesh != nullptr) << "mesh: create returns a handle";
   if (mesh != nullptr) {
     nanochat_runtime* runtime =
         nanochat_runtime_create(mesh, &config, &optim_config, batch, 1, seq, 7);
-    Check("runtime: create returns a handle", runtime != nullptr);
+    EXPECT_TRUE(runtime != nullptr) << "runtime: create returns a handle";
     if (runtime != nullptr) {
       const float step_loss =
           nanochat_runtime_train_step(runtime, tokens.data(), targets.data());
-      Check("runtime: train_step is finite", std::isfinite(step_loss));
+      EXPECT_TRUE(std::isfinite(step_loss)) << "runtime: train_step is finite";
       nanochat_metrics metrics;
       std::memset(&metrics, 0, sizeof(metrics));
-      Check("runtime: metrics returns ok",
-            nanochat_runtime_metrics(runtime, &metrics) == NANOCHAT_STATUS_OK);
-      Check("runtime: one loss per device", metrics.device_count == 1);
-      Check("runtime: the loss buffer is set", metrics.loss != nullptr);
-      Check("runtime: the step time is positive", metrics.step_seconds > 0.0f);
+      EXPECT_TRUE(nanochat_runtime_metrics(runtime, &metrics) ==
+                  NANOCHAT_STATUS_OK)
+          << "runtime: metrics returns ok";
+      EXPECT_TRUE(metrics.device_count == 1) << "runtime: one loss per device";
+      EXPECT_TRUE(metrics.loss != nullptr) << "runtime: the loss buffer is set";
+      EXPECT_TRUE(metrics.step_seconds > 0.0f)
+          << "runtime: the step time is positive";
       std::uint64_t digest = 0;
-      Check("runtime: digest returns ok",
-            nanochat_runtime_param_digest(runtime, 0, &digest) ==
-                NANOCHAT_STATUS_OK);
-      Check("runtime: digest is set", digest != 0);
-      Check("runtime: the step advances", nanochat_runtime_step(runtime) == 1);
+      EXPECT_TRUE(nanochat_runtime_param_digest(runtime, 0, &digest) ==
+                  NANOCHAT_STATUS_OK)
+          << "runtime: digest returns ok";
+      EXPECT_TRUE(digest != 0) << "runtime: digest is set";
+      EXPECT_TRUE(nanochat_runtime_step(runtime) == 1)
+          << "runtime: the step advances";
 
       // `nanochat_runtime_load_weights` reads the parameter records only, so
       // the parameters arrive and the step stays at zero.
@@ -596,17 +595,18 @@ nanochat_model* CheckModel() {
       nanochat_runtime_save(runtime, params_path.c_str());
       nanochat_runtime* warmed = nanochat_runtime_create(
           mesh, &config, &optim_config, batch, 1, seq, 7);
-      Check("runtime: the warmed runtime is created", warmed != nullptr);
+      EXPECT_TRUE(warmed != nullptr)
+          << "runtime: the warmed runtime is created";
       if (warmed != nullptr) {
         nanochat_runtime_load_weights(warmed, params_path.c_str());
-        Check("runtime: load_weights keeps the step at zero",
-              nanochat_runtime_step(warmed) == 0);
+        EXPECT_TRUE(nanochat_runtime_step(warmed) == 0)
+            << "runtime: load_weights keeps the step at zero";
         std::uint64_t warmed_digest = 0;
-        Check("runtime: load_weights digest returns ok",
-              nanochat_runtime_param_digest(warmed, 0, &warmed_digest) ==
-                  NANOCHAT_STATUS_OK);
-        Check("runtime: load_weights loads the parameters",
-              warmed_digest == digest);
+        EXPECT_TRUE(nanochat_runtime_param_digest(warmed, 0, &warmed_digest) ==
+                    NANOCHAT_STATUS_OK)
+            << "runtime: load_weights digest returns ok";
+        EXPECT_TRUE(warmed_digest == digest)
+            << "runtime: load_weights loads the parameters";
         nanochat_runtime_free(warmed);
       }
       std::remove(params_path.c_str());
@@ -627,9 +627,9 @@ nanochat_model* CheckModel() {
   std::vector<nanochat_score_result> score(static_cast<std::size_t>(batch));
   nanochat_score_batch(model, tokens.data(), batch, seq, lengths.data(),
                        focus.data(), score.data());
-  Check("score_batch: nll buffer", score[0].nll != nullptr);
-  Check("score_batch: argmax buffer", score[0].argmax != nullptr);
-  Check("score_batch: focus buffer", score[0].focus_logits != nullptr);
+  EXPECT_TRUE(score[0].nll != nullptr) << "score_batch: nll buffer";
+  EXPECT_TRUE(score[0].argmax != nullptr) << "score_batch: argmax buffer";
+  EXPECT_TRUE(score[0].focus_logits != nullptr) << "score_batch: focus buffer";
 
   // GenerateBatch copies each GeneratedSequence to the flat C struct.
   const int prompt[2] = {1, 2};
@@ -646,13 +646,13 @@ nanochat_model* CheckModel() {
   nanochat_sequences sequences;
   std::memset(&sequences, 0, sizeof(sequences));
   nanochat_generate(model, prompt, 2, &params, &sequences);
-  Check("generate: row count", sequences.count == 2);
-  Check("generate: token buffer", sequences.tokens != nullptr);
-  Check("generate: mask buffer", sequences.mask != nullptr);
-  Check("generate: lengths buffer", sequences.lengths != nullptr);
-  Check("generate: offsets buffer", sequences.offsets != nullptr);
-  Check("generate: rows are nonempty",
-        sequences.lengths != nullptr && sequences.lengths[0] > 0);
+  EXPECT_TRUE(sequences.count == 2) << "generate: row count";
+  EXPECT_TRUE(sequences.tokens != nullptr) << "generate: token buffer";
+  EXPECT_TRUE(sequences.mask != nullptr) << "generate: mask buffer";
+  EXPECT_TRUE(sequences.lengths != nullptr) << "generate: lengths buffer";
+  EXPECT_TRUE(sequences.offsets != nullptr) << "generate: offsets buffer";
+  EXPECT_TRUE(sequences.lengths != nullptr && sequences.lengths[0] > 0)
+      << "generate: rows are nonempty";
 
   // The multi-prompt entry reuses the same staging buffers. Two prompts and
   // two samples produce four rows in prompt-major order.
@@ -666,12 +666,16 @@ nanochat_model* CheckModel() {
   nanochat_sequences multi_sequences;
   std::memset(&multi_sequences, 0, sizeof(multi_sequences));
   nanochat_generate_multi(model, prompts, &multi_params, &multi_sequences);
-  Check("generate_multi: row count", multi_sequences.count == 4);
-  Check("generate_multi: token buffer", multi_sequences.tokens != nullptr);
-  Check("generate_multi: lengths buffer", multi_sequences.lengths != nullptr);
-  Check("generate_multi: offsets buffer", multi_sequences.offsets != nullptr);
-  Check("generate_multi: rows are nonempty",
-        multi_sequences.lengths != nullptr && multi_sequences.lengths[0] > 0);
+  EXPECT_TRUE(multi_sequences.count == 4) << "generate_multi: row count";
+  EXPECT_TRUE(multi_sequences.tokens != nullptr)
+      << "generate_multi: token buffer";
+  EXPECT_TRUE(multi_sequences.lengths != nullptr)
+      << "generate_multi: lengths buffer";
+  EXPECT_TRUE(multi_sequences.offsets != nullptr)
+      << "generate_multi: offsets buffer";
+  EXPECT_TRUE(multi_sequences.lengths != nullptr &&
+              multi_sequences.lengths[0] > 0)
+      << "generate_multi: rows are nonempty";
 
   // Checkpoint round trip through the C surface.
   const std::string path = TempPath("bindings_capi.nchkpt");
@@ -685,7 +689,7 @@ nanochat_model* CheckModel() {
 // model saves the name-keyed container; a reader model with a different seed
 // loads it and must match a fresh model that uses the writer's seed. The config
 // turns the value embeddings off, so the test also covers the Track 3 shape.
-void CheckHarnessCheckpoint() {
+TEST(NanochatCapiTest, HarnessCheckpoint) {
   nanochat_config c_config;
   std::memset(&c_config, 0, sizeof(c_config));
   c_config.num_layers = 2;
@@ -712,18 +716,19 @@ void CheckHarnessCheckpoint() {
   cpp_config.value_embedding = false;
   absl::StatusOr<std::unique_ptr<nanochat::Model>> writer_created =
       nanochat::Model::Create(cpp_config);
-  Check("harness: writer creates", writer_created.ok());
+  EXPECT_TRUE(writer_created.ok()) << "harness: writer creates";
   if (!writer_created.ok()) return;
   std::unique_ptr<nanochat::Model> writer = std::move(*writer_created);
   writer->InitWeights(101);
 
   const std::string path = TempPath("bindings_harness.nchkpt01");
-  Check("harness: save writes the container",
-        nanochat::Checkpointer::SaveModel(*writer, path).ok());
+  EXPECT_TRUE(nanochat::Checkpointer::SaveModel(*writer, path).ok())
+      << "harness: save writes the container";
 
   nanochat_model* same = nanochat_model_create(&c_config, /*seed=*/101);
   nanochat_model* reader = nanochat_model_create(&c_config, /*seed=*/202);
-  Check("harness: both handles create", same != nullptr && reader != nullptr);
+  EXPECT_TRUE(same != nullptr && reader != nullptr)
+      << "harness: both handles create";
   if (same != nullptr && reader != nullptr) {
     nanochat_load(reader, path.c_str());
     const int count = nanochat_param_count(same);
@@ -743,7 +748,7 @@ void CheckHarnessCheckpoint() {
       equal = read_a == param.count && read_b == param.count &&
               writer_values == reader_values;
     }
-    Check("harness: loaded reader matches the writer weights", equal);
+    EXPECT_TRUE(equal) << "harness: loaded reader matches the writer weights";
   }
   nanochat_model_free(reader);
   nanochat_model_free(same);
@@ -755,7 +760,7 @@ void CheckHarnessCheckpoint() {
 // (`1 - w`) accumulates the same gradient as the plain uniform backward. The
 // scale argument is a uniform multiplier, so doubling it doubles every
 // gradient.
-void CheckWeightedBackward() {
+TEST(NanochatCapiTest, WeightedBackward) {
   const nanochat_config config = TinyConfig();
   const int batch = 2;
   const int seq = 4;
@@ -763,8 +768,8 @@ void CheckWeightedBackward() {
 
   nanochat_model* reference = nanochat_model_create(&config, /*seed=*/77);
   nanochat_model* weighted = nanochat_model_create(&config, /*seed=*/77);
-  Check("weighted: create returns two handles",
-        reference != nullptr && weighted != nullptr);
+  EXPECT_TRUE(reference != nullptr && weighted != nullptr)
+      << "weighted: create returns two handles";
   if (reference == nullptr || weighted == nullptr) {
     nanochat_model_free(reference);
     nanochat_model_free(weighted);
@@ -821,18 +826,18 @@ void CheckWeightedBackward() {
   // seeds the thread-local error with a different name, so the check cannot
   // pass on a stale message.
   nanochat_backward(nullptr);
-  Check("weighted: the error starts as the plain backward",
-        std::strstr(nanochat_last_error(), "nanochat_backward_weighted") ==
-            nullptr);
+  EXPECT_TRUE(std::strstr(nanochat_last_error(),
+                          "nanochat_backward_weighted") == nullptr)
+      << "weighted: the error starts as the plain backward";
   nanochat_backward_weighted(nullptr, weights.data(), 1.0f);
-  Check("weighted: a null model sets the error",
-        std::strstr(nanochat_last_error(), "nanochat_backward_weighted") !=
-            nullptr);
+  EXPECT_TRUE(std::strstr(nanochat_last_error(),
+                          "nanochat_backward_weighted") != nullptr)
+      << "weighted: a null model sets the error";
   nanochat_backward(nullptr);
   nanochat_backward_weighted(weighted, nullptr, 1.0f);
-  Check("weighted: a null weight buffer sets the error",
-        std::strstr(nanochat_last_error(), "nanochat_backward_weighted") !=
-            nullptr);
+  EXPECT_TRUE(std::strstr(nanochat_last_error(),
+                          "nanochat_backward_weighted") != nullptr)
+      << "weighted: a null weight buffer sets the error";
 
   nanochat_model_free(reference);
   nanochat_model_free(weighted);
@@ -842,7 +847,7 @@ void CheckWeightedBackward() {
 // `nanochat_backward_accumulate` matches the plain backward on identical
 // models, and `nanochat_train_step` runs forward + backward + one optimizer
 // step; a null optimizer skips the update.
-void CheckTrainStep() {
+TEST(NanochatCapiTest, TrainStep) {
   const nanochat_config config = TinyConfig();
   const int batch = 2;
   const int seq = 4;
@@ -851,8 +856,8 @@ void CheckTrainStep() {
 
   nanochat_model* plain = nanochat_model_create(&config, /*seed=*/91);
   nanochat_model* accum = nanochat_model_create(&config, /*seed=*/91);
-  Check("accumulate: create returns two handles",
-        plain != nullptr && accum != nullptr);
+  EXPECT_TRUE(plain != nullptr && accum != nullptr)
+      << "accumulate: create returns two handles";
   if (plain != nullptr && accum != nullptr) {
     nanochat_forward_loss(plain, tokens.data(), targets.data(), batch, seq);
     nanochat_zero_grad(plain);
@@ -870,34 +875,35 @@ void CheckTrainStep() {
   // A null model is an error, not a crash, and reports the function name.
   nanochat_backward(nullptr);
   nanochat_backward_accumulate(nullptr, 1.0f);
-  Check("accumulate: a null model sets the error",
-        std::strstr(nanochat_last_error(), "nanochat_backward_accumulate") !=
-            nullptr);
+  EXPECT_TRUE(std::strstr(nanochat_last_error(),
+                          "nanochat_backward_accumulate") != nullptr)
+      << "accumulate: a null model sets the error";
 
   nanochat_model* trained = nanochat_model_create(&config, /*seed=*/13);
-  Check("train_step: create returns a handle", trained != nullptr);
+  EXPECT_TRUE(trained != nullptr) << "train_step: create returns a handle";
   if (trained != nullptr) {
     // A null optimizer runs the forward and backward without an update.
     const float bare = nanochat_train_step(trained, nullptr, tokens.data(),
                                            targets.data(), batch, seq);
-    Check("train_step: a null optimizer returns a finite loss",
-          std::isfinite(bare));
+    EXPECT_TRUE(std::isfinite(bare))
+        << "train_step: a null optimizer returns a finite loss";
 
     const nanochat_optim_config optim_config = TinyOptimizerConfig();
     nanochat_optim* optimizer = nanochat_optim_create(trained, &optim_config);
-    Check("train_step: create returns a handle", optimizer != nullptr);
+    EXPECT_TRUE(optimizer != nullptr) << "train_step: create returns a handle";
     if (optimizer != nullptr) {
       const float loss = nanochat_train_step(trained, optimizer, tokens.data(),
                                              targets.data(), batch, seq);
-      Check("train_step: returns a finite loss", std::isfinite(loss));
+      EXPECT_TRUE(std::isfinite(loss)) << "train_step: returns a finite loss";
       nanochat_optim_free(optimizer);
     }
 
     // A null model is an error, not a crash, and reports the function name.
     nanochat_train_step(nullptr, nullptr, tokens.data(), targets.data(), batch,
                         seq);
-    Check("train_step: a null model sets the error",
-          std::strstr(nanochat_last_error(), "nanochat_train_step") != nullptr);
+    EXPECT_TRUE(std::strstr(nanochat_last_error(), "nanochat_train_step") !=
+                nullptr)
+        << "train_step: a null model sets the error";
     nanochat_model_free(trained);
   }
 }
@@ -907,7 +913,7 @@ void CheckTrainStep() {
 // num_passes * examples_per_rank` is computed in C++. These checks prove the
 // divisor is applied, that the two normalization inputs scale the gradient,
 // that the step starts from a fresh gradient, and that the optimizer step runs.
-void CheckRlStep() {
+TEST(NanochatCapiTest, RlStep) {
   const nanochat_config config = TinyConfig();
   const int batch = 2;
   const int seq = 4;
@@ -930,7 +936,8 @@ void CheckRlStep() {
   // RL step with num_passes == examples_per_rank == 1. At those values the
   // divisor is num_valid, so the RL scale is 1 and the two must agree.
   nanochat_model* reference = nanochat_model_create(&config, /*seed=*/55);
-  Check("rl_step: create returns a reference handle", reference != nullptr);
+  EXPECT_TRUE(reference != nullptr)
+      << "rl_step: create returns a reference handle";
   if (reference != nullptr) {
     nanochat_forward_loss(reference, tokens.data(), targets.data(), batch, seq);
     nanochat_zero_grad(reference);
@@ -938,13 +945,13 @@ void CheckRlStep() {
   }
 
   nanochat_model* actual = nanochat_model_create(&config, /*seed=*/55);
-  Check("rl_step: create returns a handle", actual != nullptr);
+  EXPECT_TRUE(actual != nullptr) << "rl_step: create returns a handle";
   if (reference != nullptr && actual != nullptr) {
     const float loss =
         nanochat_rl_step(actual, nullptr, tokens.data(), targets.data(),
                          advantages.data(), batch, seq, /*num_passes=*/1,
                          /*examples_per_rank=*/1, /*step=*/1);
-    Check("rl_step: returns a finite loss", std::isfinite(loss));
+    EXPECT_TRUE(std::isfinite(loss)) << "rl_step: returns a finite loss";
     CheckScaledGradients(reference, actual, 1.0,
                          "rl_step: the singular divisor matches the weighted "
                          "backward",
@@ -972,44 +979,45 @@ void CheckRlStep() {
   // stays put with a null one.
   const nanochat_optim_config optim_config = TinyOptimizerConfig();
   nanochat_model* held = nanochat_model_create(&config, /*seed=*/55);
-  Check("rl_step: create returns a held handle", held != nullptr);
+  EXPECT_TRUE(held != nullptr) << "rl_step: create returns a held handle";
   if (held != nullptr) {
     nanochat_param param;
     std::memset(&param, 0, sizeof(param));
-    Check("rl_step: param_info reads the first view",
-          nanochat_param_info(held, 0, &param) == 0);
+    EXPECT_TRUE(nanochat_param_info(held, 0, &param) == 0)
+        << "rl_step: param_info reads the first view";
     const int element_size = nanochat_compute_type_size();
     const std::size_t bytes = static_cast<std::size_t>(param.count) *
                               static_cast<std::size_t>(element_size);
     std::vector<unsigned char> before(bytes);
     std::vector<unsigned char> after(bytes);
-    Check("rl_step: read the initial value",
-          nanochat_param_read(held, 0, /*grad=*/0, 0, param.count,
-                              before.data()) == param.count);
+    EXPECT_TRUE(nanochat_param_read(held, 0, /*grad=*/0, 0, param.count,
+                                    before.data()) == param.count)
+        << "rl_step: read the initial value";
 
     // A null optimizer runs the step without an update.
     nanochat_rl_step(held, nullptr, tokens.data(), targets.data(),
                      advantages.data(), batch, seq, 1, 1, 1);
-    Check("rl_step: read the unchanged value",
-          nanochat_param_read(held, 0, /*grad=*/0, 0, param.count,
-                              after.data()) == param.count);
-    Check("rl_step: a null optimizer leaves the parameters unchanged",
-          before == after);
+    EXPECT_TRUE(nanochat_param_read(held, 0, /*grad=*/0, 0, param.count,
+                                    after.data()) == param.count)
+        << "rl_step: read the unchanged value";
+    EXPECT_TRUE(before == after)
+        << "rl_step: a null optimizer leaves the parameters unchanged";
 
     nanochat_optim* optimizer = nanochat_optim_create(held, &optim_config);
-    Check("rl_step: create returns an optimizer", optimizer != nullptr);
+    EXPECT_TRUE(optimizer != nullptr) << "rl_step: create returns an optimizer";
     if (optimizer != nullptr) {
       const float loss =
           nanochat_rl_step(held, optimizer, tokens.data(), targets.data(),
                            advantages.data(), batch, seq, 1, 1, /*step=*/1);
-      Check("rl_step: a non-null optimizer returns a finite loss",
-            std::isfinite(loss));
-      Check("rl_step: a non-null optimizer reports a finite grad norm",
-            std::isfinite(nanochat_optim_grad_norm(optimizer)));
-      Check("rl_step: read the stepped value",
-            nanochat_param_read(held, 0, /*grad=*/0, 0, param.count,
-                                after.data()) == param.count);
-      Check("rl_step: the optimizer updates a parameter", before != after);
+      EXPECT_TRUE(std::isfinite(loss))
+          << "rl_step: a non-null optimizer returns a finite loss";
+      EXPECT_TRUE(std::isfinite(nanochat_optim_grad_norm(optimizer)))
+          << "rl_step: a non-null optimizer reports a finite grad norm";
+      EXPECT_TRUE(nanochat_param_read(held, 0, /*grad=*/0, 0, param.count,
+                                      after.data()) == param.count)
+          << "rl_step: read the stepped value";
+      EXPECT_TRUE(before != after)
+          << "rl_step: the optimizer updates a parameter";
       nanochat_optim_free(optimizer);
     }
     nanochat_model_free(held);
@@ -1022,16 +1030,16 @@ void CheckRlStep() {
   nanochat_backward(nullptr);
   nanochat_rl_step(nullptr, nullptr, tokens.data(), targets.data(),
                    advantages.data(), batch, seq, 1, 1, 1);
-  Check("rl_step: a null model sets the error",
-        std::strstr(nanochat_last_error(), "nanochat_rl_step") != nullptr);
+  EXPECT_TRUE(std::strstr(nanochat_last_error(), "nanochat_rl_step") != nullptr)
+      << "rl_step: a null model sets the error";
   nanochat_rl_step(actual, nullptr, tokens.data(), targets.data(), nullptr,
                    batch, seq, 1, 1, 1);
-  Check("rl_step: a null advantage buffer sets the error",
-        std::strstr(nanochat_last_error(), "nanochat_rl_step") != nullptr);
+  EXPECT_TRUE(std::strstr(nanochat_last_error(), "nanochat_rl_step") != nullptr)
+      << "rl_step: a null advantage buffer sets the error";
   nanochat_rl_step(actual, nullptr, tokens.data(), targets.data(),
                    advantages.data(), batch, seq, /*num_passes=*/0, 1, 1);
-  Check("rl_step: a zero num_passes sets the error",
-        std::strstr(nanochat_last_error(), "nanochat_rl_step") != nullptr);
+  EXPECT_TRUE(std::strstr(nanochat_last_error(), "nanochat_rl_step") != nullptr)
+      << "rl_step: a zero num_passes sets the error";
 
   nanochat_model_free(reference);
   nanochat_model_free(actual);
@@ -1042,45 +1050,45 @@ void CheckTokenizerAndLoader(const char* parquet_path,
                              const char* tokenizer_path,
                              nanochat_model* model) {
   nanochat_tokenizer* tokenizer = nanochat_tokenizer_load(tokenizer_path);
-  Check("tokenizer: load returns a handle", tokenizer != nullptr);
+  EXPECT_TRUE(tokenizer != nullptr) << "tokenizer: load returns a handle";
   if (tokenizer == nullptr) return;
 
   const int needed = nanochat_encode(tokenizer, "hello", nullptr, 0);
-  Check("encode: reports a positive length", needed > 0);
+  EXPECT_TRUE(needed > 0) << "encode: reports a positive length";
   std::vector<int> ids(static_cast<std::size_t>(needed));
-  Check("encode: fills the buffer",
-        nanochat_encode(tokenizer, "hello", ids.data(), needed) == needed);
+  EXPECT_TRUE(nanochat_encode(tokenizer, "hello", ids.data(), needed) == needed)
+      << "encode: fills the buffer";
 
   const int text_bytes =
       nanochat_decode(tokenizer, ids.data(), needed, nullptr, 0);
-  Check("decode: reports a positive length", text_bytes > 0);
+  EXPECT_TRUE(text_bytes > 0) << "decode: reports a positive length";
   std::vector<char> text(static_cast<std::size_t>(text_bytes) + 1, '\0');
-  Check("decode: fills the buffer",
-        nanochat_decode(tokenizer, ids.data(), needed, text.data(),
-                        text_bytes + 1) == text_bytes);
+  EXPECT_TRUE(nanochat_decode(tokenizer, ids.data(), needed, text.data(),
+                              text_bytes + 1) == text_bytes)
+      << "decode: fills the buffer";
 
   const char* parquet[1] = {parquet_path};
   nanochat_loader* loader =
       nanochat_loader_create(parquet, 1, "text", tokenizer, /*batch=*/1,
                              /*seq=*/4, /*seed=*/7, /*tokenizer_threads=*/1,
                              /*document_buffer=*/16);
-  Check("loader: create returns a handle", loader != nullptr);
+  EXPECT_TRUE(loader != nullptr) << "loader: create returns a handle";
   if (loader != nullptr) {
     if (model != nullptr) {
       const float bpb = nanochat_eval_bpb(model, loader, /*steps=*/1);
-      Check("eval_bpb: finite", std::isfinite(bpb));
+      EXPECT_TRUE(std::isfinite(bpb)) << "eval_bpb: finite";
     }
     std::vector<int> tokens(static_cast<std::size_t>(1 * 4));
     std::vector<int> targets(tokens.size());
     const int next =
         nanochat_loader_next(loader, tokens.data(), targets.data());
-    Check("loader: next reports a batch or the end", next >= 0);
-    Check("loader: next shifts the targets",
-          next <= 0 || targets[0] == tokens[1]);
+    EXPECT_TRUE(next >= 0) << "loader: next reports a batch or the end";
+    EXPECT_TRUE(next <= 0 || targets[0] == tokens[1])
+        << "loader: next shifts the targets";
     int vocab = 0;
     const std::uint8_t* bytes = nanochat_loader_token_bytes(loader, &vocab);
-    Check("loader: token bytes are available", bytes != nullptr);
-    Check("loader: vocab is positive", vocab > 0);
+    EXPECT_TRUE(bytes != nullptr) << "loader: token bytes are available";
+    EXPECT_TRUE(vocab > 0) << "loader: vocab is positive";
     nanochat_loader_free(loader);
   }
 
@@ -1092,32 +1100,32 @@ void CheckTokenizerAndLoader(const char* parquet_path,
 // The checkpoint container surface. One write call and one read call round-trip
 // every storage dtype, the attribute block, and both sections, so a host tool
 // can reach the layout without repeating it.
-void CheckCheckpointContainer() {
+TEST(NanochatCapiTest, CheckpointContainer) {
   const char* name = nullptr;
   int32_t code = 0;
   int32_t size = 0;
-  Check(
-      "checkpoint dtype fp32",
-      nanochat_checkpoint_dtype(0, &name, &code, &size) == NANOCHAT_STATUS_OK &&
-          name != nullptr && std::strcmp(name, "float32") == 0 && code == 0 &&
-          size == 4);
-  Check(
-      "checkpoint dtype bf16",
-      nanochat_checkpoint_dtype(1, &name, &code, &size) == NANOCHAT_STATUS_OK &&
-          name != nullptr && std::strcmp(name, "bfloat16") == 0 && code == 1 &&
-          size == 2);
-  Check(
-      "checkpoint dtype int8",
-      nanochat_checkpoint_dtype(2, &name, &code, &size) == NANOCHAT_STATUS_OK &&
-          name != nullptr && std::strcmp(name, "int8") == 0 && code == 2 &&
-          size == 1);
-  Check(
-      "checkpoint dtype ends at the last entry",
-      nanochat_checkpoint_dtype(3, &name, &code, &size) == NANOCHAT_STATUS_OK &&
-          name == nullptr);
-  Check("checkpoint dtype rejects a null out pointer",
-        nanochat_checkpoint_dtype(0, nullptr, &code, &size) ==
-            NANOCHAT_STATUS_ERROR);
+  EXPECT_TRUE(nanochat_checkpoint_dtype(0, &name, &code, &size) ==
+                  NANOCHAT_STATUS_OK &&
+              name != nullptr && std::strcmp(name, "float32") == 0 &&
+              code == 0 && size == 4)
+      << "checkpoint dtype fp32";
+  EXPECT_TRUE(nanochat_checkpoint_dtype(1, &name, &code, &size) ==
+                  NANOCHAT_STATUS_OK &&
+              name != nullptr && std::strcmp(name, "bfloat16") == 0 &&
+              code == 1 && size == 2)
+      << "checkpoint dtype bf16";
+  EXPECT_TRUE(nanochat_checkpoint_dtype(2, &name, &code, &size) ==
+                  NANOCHAT_STATUS_OK &&
+              name != nullptr && std::strcmp(name, "int8") == 0 && code == 2 &&
+              size == 1)
+      << "checkpoint dtype int8";
+  EXPECT_TRUE(nanochat_checkpoint_dtype(3, &name, &code, &size) ==
+                  NANOCHAT_STATUS_OK &&
+              name == nullptr)
+      << "checkpoint dtype ends at the last entry";
+  EXPECT_TRUE(nanochat_checkpoint_dtype(0, nullptr, &code, &size) ==
+              NANOCHAT_STATUS_ERROR)
+      << "checkpoint dtype rejects a null out pointer";
 
   const float weights[6] = {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f};
   const std::int64_t weight_shape[2] = {2, 3};
@@ -1144,55 +1152,58 @@ void CheckCheckpointContainer() {
   };
 
   const std::string path = TempPath("capi_container.ckpt");
-  Check("checkpoint write",
-        nanochat_checkpoint_write(path.c_str(), parameters, 3, optimizer, 1) ==
-            NANOCHAT_STATUS_OK);
+  EXPECT_TRUE(nanochat_checkpoint_write(path.c_str(), parameters, 3, optimizer,
+                                        1) == NANOCHAT_STATUS_OK)
+      << "checkpoint write";
 
   nanochat_checkpoint* owner = nullptr;
   const nanochat_record* records = nullptr;
   int64_t record_count = 0;
   const nanochat_record* state = nullptr;
   int64_t state_count = 0;
-  Check("checkpoint read",
-        nanochat_checkpoint_read(path.c_str(), &owner, &records, &record_count,
-                                 &state, &state_count) == NANOCHAT_STATUS_OK);
-  Check("checkpoint owner", owner != nullptr);
+  EXPECT_TRUE(nanochat_checkpoint_read(path.c_str(), &owner, &records,
+                                       &record_count, &state,
+                                       &state_count) == NANOCHAT_STATUS_OK)
+      << "checkpoint read";
+  EXPECT_TRUE(owner != nullptr) << "checkpoint owner";
   if (owner == nullptr) return;
 
-  Check("checkpoint parameter count", record_count == 3);
-  Check("checkpoint optimizer count", state_count == 1);
+  EXPECT_TRUE(record_count == 3) << "checkpoint parameter count";
+  EXPECT_TRUE(state_count == 1) << "checkpoint optimizer count";
 
   const nanochat_record& weight = records[0];
-  Check("checkpoint record name",
-        weight.name != nullptr && std::strcmp(weight.name, "weight") == 0);
-  Check("checkpoint record dtype", weight.dtype == 0);
-  Check("checkpoint record shape", weight.ndim == 2 && weight.dims != nullptr &&
-                                       weight.dims[0] == 2 &&
-                                       weight.dims[1] == 3);
-  Check("checkpoint record payload",
-        weight.bytes == static_cast<std::int64_t>(sizeof(weights)) &&
-            std::memcmp(weight.data, weights, sizeof(weights)) == 0);
-  Check("checkpoint record has no attribute", weight.attribute_count == 0);
+  EXPECT_TRUE(weight.name != nullptr && std::strcmp(weight.name, "weight") == 0)
+      << "checkpoint record name";
+  EXPECT_TRUE(weight.dtype == 0) << "checkpoint record dtype";
+  EXPECT_TRUE(weight.ndim == 2 && weight.dims != nullptr &&
+              weight.dims[0] == 2 && weight.dims[1] == 3)
+      << "checkpoint record shape";
+  EXPECT_TRUE(weight.bytes == static_cast<std::int64_t>(sizeof(weights)) &&
+              std::memcmp(weight.data, weights, sizeof(weights)) == 0)
+      << "checkpoint record payload";
+  EXPECT_TRUE(weight.attribute_count == 0)
+      << "checkpoint record has no attribute";
 
-  Check("checkpoint bf16 dtype",
-        records[1].dtype == 1 && records[1].bytes == 4);
+  EXPECT_TRUE(records[1].dtype == 1 && records[1].bytes == 4)
+      << "checkpoint bf16 dtype";
 
   const nanochat_record& quantized_record = records[2];
-  Check("checkpoint int8 attribute count",
-        quantized_record.attribute_count == 1);
-  Check("checkpoint attribute pointer", quantized_record.attributes != nullptr);
+  EXPECT_TRUE(quantized_record.attribute_count == 1)
+      << "checkpoint int8 attribute count";
+  EXPECT_TRUE(quantized_record.attributes != nullptr)
+      << "checkpoint attribute pointer";
   if (quantized_record.attributes != nullptr) {
     const nanochat_record& attribute = quantized_record.attributes[0];
-    Check("checkpoint attribute name",
-          attribute.name != nullptr &&
-              std::strcmp(attribute.name, "quant.scale") == 0);
-    Check("checkpoint attribute payload",
-          attribute.bytes == static_cast<std::int64_t>(sizeof(scale)) &&
-              std::memcmp(attribute.data, &scale, sizeof(scale)) == 0);
+    EXPECT_TRUE(attribute.name != nullptr &&
+                std::strcmp(attribute.name, "quant.scale") == 0)
+        << "checkpoint attribute name";
+    EXPECT_TRUE(attribute.bytes == static_cast<std::int64_t>(sizeof(scale)) &&
+                std::memcmp(attribute.data, &scale, sizeof(scale)) == 0)
+        << "checkpoint attribute payload";
   }
-  Check("checkpoint optimizer record",
-        state[0].name != nullptr &&
-            std::strcmp(state[0].name, "adamw.lm_head.m") == 0);
+  EXPECT_TRUE(state[0].name != nullptr &&
+              std::strcmp(state[0].name, "adamw.lm_head.m") == 0)
+      << "checkpoint optimizer record";
   nanochat_checkpoint_free(owner);
   nanochat_checkpoint_free(nullptr);
 }
@@ -1201,10 +1212,10 @@ void CheckCheckpointContainer() {
 // decision D7), so a file that stops after the version word fails instead of
 // loading with a partial block. The version 1 layout itself loads, and
 // `CheckCheckpointMetadata` covers it.
-void CheckCheckpointRejectsTruncatedVersionOne() {
+TEST(NanochatCapiTest, CheckpointRejectsTruncatedVersionOne) {
   const std::string path = TempPath("capi_container_bad.ckpt");
   std::FILE* file = std::fopen(path.c_str(), "wb");
-  Check("checkpoint bad file opens", file != nullptr);
+  EXPECT_TRUE(file != nullptr) << "checkpoint bad file opens";
   if (file != nullptr) {
     const char bytes[16] = {'N', 'C', 'H', 'K', 'P', 'T', '0', '1',
                             1,   0,   0,   0,   0,   0,   0,   0};
@@ -1216,11 +1227,11 @@ void CheckCheckpointRejectsTruncatedVersionOne() {
   int64_t record_count = 0;
   const nanochat_record* state = nullptr;
   int64_t state_count = 0;
-  Check(
-      "checkpoint rejects a truncated version 1 header",
-      nanochat_checkpoint_read(path.c_str(), &owner, &records, &record_count,
-                               &state, &state_count) == NANOCHAT_STATUS_ERROR);
-  Check("checkpoint version 1 leaves no owner", owner == nullptr);
+  EXPECT_TRUE(nanochat_checkpoint_read(path.c_str(), &owner, &records,
+                                       &record_count, &state,
+                                       &state_count) == NANOCHAT_STATUS_ERROR)
+      << "checkpoint rejects a truncated version 1 header";
+  EXPECT_TRUE(owner == nullptr) << "checkpoint version 1 leaves no owner";
   nanochat_checkpoint_free(owner);
 }
 
@@ -1229,7 +1240,7 @@ void CheckCheckpointRejectsTruncatedVersionOne() {
 // carries the block, and every field reaches the flat struct and the flat
 // accessors. An unreadable path and a malformed file return the failure status
 // without filling any field.
-void CheckCheckpointMetadata() {
+TEST(NanochatCapiTest, CheckpointMetadata) {
   // The default config object of `nanochat.config.v1`: one key per
   // `nanochat::Config` member, in the declaration order of
   // `include/nanochat/config.h`. A version 0 file reports it, because the block
@@ -1246,7 +1257,7 @@ void CheckCheckpointMetadata() {
   // 5, with no metadata section).
   const std::string v0_path = TempPath("capi_metadata_v0.ckpt");
   std::FILE* v0_file = std::fopen(v0_path.c_str(), "wb");
-  Check("metadata v0: file opens", v0_file != nullptr);
+  EXPECT_TRUE(v0_file != nullptr) << "metadata v0: file opens";
   if (v0_file != nullptr) {
     const char bytes[16] = {'N', 'C', 'H', 'K', 'P', 'T', '0', '1',
                             0,   0,   0,   0,   0,   0,   0,   0};
@@ -1256,36 +1267,41 @@ void CheckCheckpointMetadata() {
 
   nanochat_checkpoint* owner = nullptr;
   nanochat_checkpoint_metadata metadata = {};
-  Check("metadata v0: read succeeds",
-        nanochat_checkpoint_metadata_read(v0_path.c_str(), &owner, &metadata) ==
-            NANOCHAT_STATUS_OK);
-  Check("metadata v0: owner is set", owner != nullptr);
+  EXPECT_TRUE(nanochat_checkpoint_metadata_read(
+                  v0_path.c_str(), &owner, &metadata) == NANOCHAT_STATUS_OK)
+      << "metadata v0: read succeeds";
+  EXPECT_TRUE(owner != nullptr) << "metadata v0: owner is set";
   if (owner != nullptr) {
-    Check("metadata v0: schema is the metadata schema", metadata.schema == 1);
-    Check("metadata v0: stage defaults to base",
-          metadata.stage == NANOCHAT_STAGE_BASE);
-    Check("metadata v0: step defaults to zero", metadata.step == 0);
-    Check("metadata v0: world size defaults to one", metadata.world_size == 1);
-    Check("metadata v0: precision defaults to fp32",
-          metadata.precision == NANOCHAT_PRECISION_FP32);
-    Check("metadata v0: config is the default object",
-          metadata.config_json != nullptr &&
-              std::strcmp(metadata.config_json, kDefaultConfigJson) == 0);
-    Check("metadata v0: tokenizer id is empty",
-          metadata.tokenizer_id != nullptr && metadata.tokenizer_id[0] == '\0');
-    Check("metadata v0: git revision is empty",
-          metadata.git_revision != nullptr && metadata.git_revision[0] == '\0');
-    Check("metadata v0: created is empty",
-          metadata.created_utc != nullptr && metadata.created_utc[0] == '\0');
-    Check("metadata v0: no notes",
-          metadata.notes == nullptr && metadata.note_count == 0);
-    Check(
-        "metadata v0: the getters agree",
-        nanochat_checkpoint_metadata_stage(&metadata) == NANOCHAT_STAGE_BASE &&
-            nanochat_checkpoint_metadata_step(&metadata) == 0 &&
-            nanochat_checkpoint_metadata_world_size(&metadata) == 1 &&
-            nanochat_checkpoint_metadata_config_json(&metadata) ==
-                metadata.config_json);
+    EXPECT_TRUE(metadata.schema == 1)
+        << "metadata v0: schema is the metadata schema";
+    EXPECT_TRUE(metadata.stage == NANOCHAT_STAGE_BASE)
+        << "metadata v0: stage defaults to base";
+    EXPECT_TRUE(metadata.step == 0) << "metadata v0: step defaults to zero";
+    EXPECT_TRUE(metadata.world_size == 1)
+        << "metadata v0: world size defaults to one";
+    EXPECT_TRUE(metadata.precision == NANOCHAT_PRECISION_FP32)
+        << "metadata v0: precision defaults to fp32";
+    EXPECT_TRUE(metadata.config_json != nullptr &&
+                std::strcmp(metadata.config_json, kDefaultConfigJson) == 0)
+        << "metadata v0: config is the default object";
+    EXPECT_TRUE(metadata.tokenizer_id != nullptr &&
+                metadata.tokenizer_id[0] == '\0')
+        << "metadata v0: tokenizer id is empty";
+    EXPECT_TRUE(metadata.git_revision != nullptr &&
+                metadata.git_revision[0] == '\0')
+        << "metadata v0: git revision is empty";
+    EXPECT_TRUE(metadata.created_utc != nullptr &&
+                metadata.created_utc[0] == '\0')
+        << "metadata v0: created is empty";
+    EXPECT_TRUE(metadata.notes == nullptr && metadata.note_count == 0)
+        << "metadata v0: no notes";
+    EXPECT_TRUE(nanochat_checkpoint_metadata_stage(&metadata) ==
+                    NANOCHAT_STAGE_BASE &&
+                nanochat_checkpoint_metadata_step(&metadata) == 0 &&
+                nanochat_checkpoint_metadata_world_size(&metadata) == 1 &&
+                nanochat_checkpoint_metadata_config_json(&metadata) ==
+                    metadata.config_json)
+        << "metadata v0: the getters agree";
   }
   nanochat_checkpoint_free(owner);
 
@@ -1314,61 +1330,62 @@ void CheckCheckpointMetadata() {
   facts.created_utc = "2026-02-14T00:00:00Z";
   facts.notes = {"first run", "resumed from step 4194304"};
   wrote.set_metadata(facts);
-  Check("metadata v1: write succeeds", wrote.Save(v1_path));
+  EXPECT_TRUE(wrote.Save(v1_path).ok()) << "metadata v1: write succeeds";
 
   owner = nullptr;
   nanochat_checkpoint_metadata read = {};
-  Check("metadata v1: read succeeds",
-        nanochat_checkpoint_metadata_read(v1_path.c_str(), &owner, &read) ==
-            NANOCHAT_STATUS_OK);
-  Check("metadata v1: owner is set", owner != nullptr);
+  EXPECT_TRUE(nanochat_checkpoint_metadata_read(v1_path.c_str(), &owner,
+                                                &read) == NANOCHAT_STATUS_OK)
+      << "metadata v1: read succeeds";
+  EXPECT_TRUE(owner != nullptr) << "metadata v1: owner is set";
   if (owner != nullptr) {
-    Check("metadata v1: schema", read.schema == 1);
-    Check("metadata v1: stage", read.stage == NANOCHAT_STAGE_SFT);
-    Check("metadata v1: step keeps the full 64-bit value",
-          read.step == static_cast<int64_t>(facts.step));
-    Check("metadata v1: world size", read.world_size == 8);
-    Check("metadata v1: precision", read.precision == NANOCHAT_PRECISION_BF16);
-    Check("metadata v1: config is the written config",
-          read.config_json != nullptr &&
-              std::strcmp(read.config_json,
-                          "{\"num_layers\":4,\"num_heads\":2,"
-                          "\"num_kv_heads\":1,\"hidden_dim\":64,"
-                          "\"seq_len\":512,\"vocab_size\":256,"
-                          "\"padded_vocab_size\":256,\"rope_base\":10000,"
-                          "\"window_pattern\":\"SL\","
-                          "\"value_embedding\":false}") == 0);
-    Check("metadata v1: tokenizer id",
-          read.tokenizer_id != nullptr &&
-              std::strcmp(read.tokenizer_id, "nanochat-32k.nctoken") == 0);
-    Check("metadata v1: git revision",
-          read.git_revision != nullptr &&
-              std::strcmp(read.git_revision, "0123456789abcdef") == 0);
-    Check("metadata v1: created",
-          read.created_utc != nullptr &&
-              std::strcmp(read.created_utc, "2026-02-14T00:00:00Z") == 0);
-    Check("metadata v1: note count", read.note_count == 2);
-    Check("metadata v1: notes",
-          read.note_count == 2 && read.notes != nullptr &&
-              std::strcmp(read.notes[0], "first run") == 0 &&
-              std::strcmp(read.notes[1], "resumed from step 4194304") == 0);
-    Check("metadata v1: the getters agree",
-          nanochat_checkpoint_metadata_stage(&read) == NANOCHAT_STAGE_SFT &&
-              nanochat_checkpoint_metadata_step(&read) ==
-                  static_cast<int64_t>(facts.step) &&
-              nanochat_checkpoint_metadata_world_size(&read) == 8 &&
-              nanochat_checkpoint_metadata_config_json(&read) ==
-                  read.config_json);
+    EXPECT_TRUE(read.schema == 1) << "metadata v1: schema";
+    EXPECT_TRUE(read.stage == NANOCHAT_STAGE_SFT) << "metadata v1: stage";
+    EXPECT_TRUE(read.step == static_cast<int64_t>(facts.step))
+        << "metadata v1: step keeps the full 64-bit value";
+    EXPECT_TRUE(read.world_size == 8) << "metadata v1: world size";
+    EXPECT_TRUE(read.precision == NANOCHAT_PRECISION_BF16)
+        << "metadata v1: precision";
+    EXPECT_TRUE(read.config_json != nullptr &&
+                std::strcmp(read.config_json,
+                            "{\"num_layers\":4,\"num_heads\":2,"
+                            "\"num_kv_heads\":1,\"hidden_dim\":64,"
+                            "\"seq_len\":512,\"vocab_size\":256,"
+                            "\"padded_vocab_size\":256,\"rope_base\":10000,"
+                            "\"window_pattern\":\"SL\","
+                            "\"value_embedding\":false}") == 0)
+        << "metadata v1: config is the written config";
+    EXPECT_TRUE(read.tokenizer_id != nullptr &&
+                std::strcmp(read.tokenizer_id, "nanochat-32k.nctoken") == 0)
+        << "metadata v1: tokenizer id";
+    EXPECT_TRUE(read.git_revision != nullptr &&
+                std::strcmp(read.git_revision, "0123456789abcdef") == 0)
+        << "metadata v1: git revision";
+    EXPECT_TRUE(read.created_utc != nullptr &&
+                std::strcmp(read.created_utc, "2026-02-14T00:00:00Z") == 0)
+        << "metadata v1: created";
+    EXPECT_TRUE(read.note_count == 2) << "metadata v1: note count";
+    EXPECT_TRUE(read.note_count == 2 && read.notes != nullptr &&
+                std::strcmp(read.notes[0], "first run") == 0 &&
+                std::strcmp(read.notes[1], "resumed from step 4194304") == 0)
+        << "metadata v1: notes";
+    EXPECT_TRUE(
+        nanochat_checkpoint_metadata_stage(&read) == NANOCHAT_STAGE_SFT &&
+        nanochat_checkpoint_metadata_step(&read) ==
+            static_cast<int64_t>(facts.step) &&
+        nanochat_checkpoint_metadata_world_size(&read) == 8 &&
+        nanochat_checkpoint_metadata_config_json(&read) == read.config_json)
+        << "metadata v1: the getters agree";
   }
   nanochat_checkpoint_free(owner);
 
   // The flat accessors are nil-safe, so a caller that mirrors only the scalars
   // needs no null test of its own.
-  Check("metadata getters accept a null block",
-        nanochat_checkpoint_metadata_stage(nullptr) == 0 &&
-            nanochat_checkpoint_metadata_step(nullptr) == 0 &&
-            nanochat_checkpoint_metadata_world_size(nullptr) == 0 &&
-            nanochat_checkpoint_metadata_config_json(nullptr) == nullptr);
+  EXPECT_TRUE(nanochat_checkpoint_metadata_stage(nullptr) == 0 &&
+              nanochat_checkpoint_metadata_step(nullptr) == 0 &&
+              nanochat_checkpoint_metadata_world_size(nullptr) == 0 &&
+              nanochat_checkpoint_metadata_config_json(nullptr) == nullptr)
+      << "metadata getters accept a null block";
 
   // An unreadable path. The struct keeps every value it had, and no handle is
   // returned, so a caller cannot see a half-filled block (design decision D7).
@@ -1381,23 +1398,25 @@ void CheckCheckpointMetadata() {
   absent.world_size = -1;
   absent.precision = -1;
   absent.note_count = -1;
-  Check("metadata: a missing file fails",
-        nanochat_checkpoint_metadata_read(absent_path.c_str(), &absent_owner,
-                                          &absent) == NANOCHAT_STATUS_ERROR);
-  Check("metadata: a missing file leaves no owner", absent_owner == nullptr);
-  Check("metadata: a missing file fills nothing",
-        absent.schema == -1 && absent.stage == -1 && absent.step == -1 &&
-            absent.world_size == -1 && absent.precision == -1 &&
-            absent.config_json == nullptr && absent.tokenizer_id == nullptr &&
-            absent.note_count == -1);
-  Check("metadata: a missing file names the failure",
-        std::strlen(nanochat_last_error()) > 0);
+  EXPECT_TRUE(nanochat_checkpoint_metadata_read(absent_path.c_str(),
+                                                &absent_owner, &absent) ==
+              NANOCHAT_STATUS_ERROR)
+      << "metadata: a missing file fails";
+  EXPECT_TRUE(absent_owner == nullptr)
+      << "metadata: a missing file leaves no owner";
+  EXPECT_TRUE(absent.schema == -1 && absent.stage == -1 && absent.step == -1 &&
+              absent.world_size == -1 && absent.precision == -1 &&
+              absent.config_json == nullptr && absent.tokenizer_id == nullptr &&
+              absent.note_count == -1)
+      << "metadata: a missing file fills nothing";
+  EXPECT_TRUE(std::strlen(nanochat_last_error()) > 0)
+      << "metadata: a missing file names the failure";
 
   // A malformed file: the version 1 header with a metadata word count above the
   // 64 KiB block cap, which is a hard error before any word is read.
   const std::string malformed_path = TempPath("capi_metadata_malformed.ckpt");
   std::FILE* malformed_file = std::fopen(malformed_path.c_str(), "wb");
-  Check("metadata malformed: file opens", malformed_file != nullptr);
+  EXPECT_TRUE(malformed_file != nullptr) << "metadata malformed: file opens";
   if (malformed_file != nullptr) {
     const char bytes[16] = {'N', 'C', 'H', 'K', 'P', 'T', '0',  '1',
                             1,   0,   0,   0,   0,   0,   0x10, 0x00};
@@ -1411,24 +1430,24 @@ void CheckCheckpointMetadata() {
   malformed.world_size = -1;
   malformed.precision = -1;
   malformed.note_count = -1;
-  Check("metadata: a malformed file fails",
-        nanochat_checkpoint_metadata_read(malformed_path.c_str(),
-                                          &malformed_owner,
-                                          &malformed) == NANOCHAT_STATUS_ERROR);
-  Check("metadata: a malformed file leaves no owner",
-        malformed_owner == nullptr);
-  Check("metadata: a malformed file fills nothing",
-        malformed.schema == 0 && malformed.stage == -1 &&
-            malformed.step == -1 && malformed.world_size == -1 &&
-            malformed.precision == -1 && malformed.config_json == nullptr &&
-            malformed.tokenizer_id == nullptr && malformed.note_count == -1);
+  EXPECT_TRUE(nanochat_checkpoint_metadata_read(malformed_path.c_str(),
+                                                &malformed_owner, &malformed) ==
+              NANOCHAT_STATUS_ERROR)
+      << "metadata: a malformed file fails";
+  EXPECT_TRUE(malformed_owner == nullptr)
+      << "metadata: a malformed file leaves no owner";
+  EXPECT_TRUE(malformed.schema == 0 && malformed.stage == -1 &&
+              malformed.step == -1 && malformed.world_size == -1 &&
+              malformed.precision == -1 && malformed.config_json == nullptr &&
+              malformed.tokenizer_id == nullptr && malformed.note_count == -1)
+      << "metadata: a malformed file fills nothing";
   nanochat_checkpoint_free(malformed_owner);
 
   // A bad magic names the failure too: the metadata read never guesses a
   // layout for a legacy `NCMDL001` file.
   const std::string legacy_path = TempPath("capi_metadata_legacy.ckpt");
   std::FILE* legacy_file = std::fopen(legacy_path.c_str(), "wb");
-  Check("metadata legacy: file opens", legacy_file != nullptr);
+  EXPECT_TRUE(legacy_file != nullptr) << "metadata legacy: file opens";
   if (legacy_file != nullptr) {
     const char bytes[16] = {'N', 'C', 'M', 'D', 'L', '0', '0', '1',
                             0,   0,   0,   0,   0,   0,   0,   0};
@@ -1437,45 +1456,28 @@ void CheckCheckpointMetadata() {
   }
   nanochat_checkpoint* legacy_owner = nullptr;
   nanochat_checkpoint_metadata legacy = {};
-  Check("metadata: a legacy model file fails",
-        nanochat_checkpoint_metadata_read(legacy_path.c_str(), &legacy_owner,
-                                          &legacy) == NANOCHAT_STATUS_ERROR);
-  Check("metadata: a legacy model file leaves no owner",
-        legacy_owner == nullptr);
+  EXPECT_TRUE(nanochat_checkpoint_metadata_read(legacy_path.c_str(),
+                                                &legacy_owner, &legacy) ==
+              NANOCHAT_STATUS_ERROR)
+      << "metadata: a legacy model file fails";
+  EXPECT_TRUE(legacy_owner == nullptr)
+      << "metadata: a legacy model file leaves no owner";
   nanochat_checkpoint_free(legacy_owner);
 }
 
-int main(int argc, char** argv) {
-  if (argc < 3) {
-    std::fprintf(stderr, "usage: %s <text.parquet> <tokenizer.nctoken>\n",
-                 argv[0]);
-    return 1;
-  }
-
-  CheckSandboxRule();
-  CheckInitPrecisionGate();
-  CheckCheckpointContainer();
-  CheckCheckpointRejectsTruncatedVersionOne();
-  CheckCheckpointMetadata();
-  CheckDeviceEnumeration();
-  CheckParams();
-  CheckHarnessCheckpoint();
-  CheckWeightedBackward();
-  CheckTrainStep();
-  CheckRlStep();
+TEST(NanochatCapiTest, Harness) {
+  ASSERT_GE(nanochat::TestArguments().size(), 2u)
+      << "the target names 2 fixture(s)";
 
   nanochat_model* model = CheckModel();
   if (model != nullptr) {
-    CheckTokenizerAndLoader(argv[1], argv[2], model);
+    CheckTokenizerAndLoader(nanochat::TestArguments()[0].c_str(),
+                            nanochat::TestArguments()[1].c_str(), model);
     nanochat_model_free(model);
   } else {
-    CheckTokenizerAndLoader(argv[1], argv[2], nullptr);
+    CheckTokenizerAndLoader(nanochat::TestArguments()[0].c_str(),
+                            nanochat::TestArguments()[1].c_str(), nullptr);
   }
-
-  if (g_failures != 0) {
-    std::fprintf(stderr, "nanochat_capi_test: %d failure(s)\n", g_failures);
-    return 1;
-  }
-  std::printf("nanochat_capi_test: ok\n");
-  return 0;
 }
+
+int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

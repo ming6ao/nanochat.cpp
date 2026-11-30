@@ -21,18 +21,11 @@
 #include <vector>
 
 #include "backends/cpu/caps_names.h"
+#include "gtest/gtest.h"
 #include "nanochat/sandbox.h"
+#include "tests/test_main.h"
 
 namespace {
-
-int g_failures = 0;
-
-void Check(bool ok, const std::string& what) {
-  if (!ok) {
-    std::printf("FAIL: %s\n", what.c_str());
-    ++g_failures;
-  }
-}
 
 // The declaration's path, from the Bazel runfiles first and from the source
 // tree second, so the test runs both under `tools/nanochat test` and by hand.
@@ -165,141 +158,139 @@ const char* const kReduceOps[] = {"kSumSq", "kSum", "kMax", "kLogSumExp"};
 // END GENERATED (tools/contract_vocabulary.py --write)
 
 void CheckBits(const std::vector<std::string>& features) {
-  Check(!features.empty(), "caps.json declares a features array");
+  EXPECT_TRUE(!features.empty()) << "caps.json declares a features array";
   for (const std::string& feature : features) {
     bool known = false;
     for (const char* name : kVocabulary) {
       if (feature == name) known = true;
     }
-    Check(known, "feature is a vocabulary name: " + feature);
+    EXPECT_TRUE(known) << "feature is a vocabulary name: " + feature;
     // The name has to reach a `kFeature*` constant in the frozen header. A
     // string with no constant is the silent lie `docs/contract.md`, the naming
     // rule, forbids: the planner would never see the bit.
     const std::uint64_t bit =
         nanochat::cpu_backend::CapabilityBitForName(feature.c_str());
-    Check(bit != 0,
-          "feature maps to a kFeature constant in include/nanochat/tensor.h "
-          "through backends/cpu/caps_names.h: " +
-              feature);
-    Check(feature.compare(0, 9, "override_") != 0,
-          "the reference declaration offers no fused override: " + feature);
+    EXPECT_TRUE(bit != 0)
+        << "feature maps to a kFeature constant in include/nanochat/tensor.h "
+           "through backends/cpu/caps_names.h: " +
+               feature;
+    EXPECT_TRUE(feature.compare(0, 9, "override_") != 0)
+        << "the reference declaration offers no fused override: " + feature;
   }
   // Set equality in both directions, so a typo, an addition, or a removal is a
   // failure rather than a silently different claim.
   for (const char* name : kReferenceFeatures) {
-    Check(Contains(features, name), std::string("declared feature: ") + name);
+    EXPECT_TRUE(Contains(features, name))
+        << std::string("declared feature: ") + name;
   }
-  Check(features.size() ==
-            sizeof(kReferenceFeatures) / sizeof(kReferenceFeatures[0]),
-        "caps.json declares exactly the reference feature set");
+  EXPECT_TRUE(features.size() ==
+              sizeof(kReferenceFeatures) / sizeof(kReferenceFeatures[0]))
+      << "caps.json declares exactly the reference feature set";
 }
 
 // The mapping table itself: one row per spellable bit, no duplicate name, no
 // duplicate bit, and every row's constant is one the frozen header defines
 // (which the initializer guarantees at compile time).
-void CheckNameTable() {
+TEST(CapsTest, NameTable) {
   using nanochat::cpu_backend::kCapabilityNameCount;
   using nanochat::cpu_backend::kCapabilityNames;
-  Check(kCapabilityNameCount == 14,
-        "caps_names.h spells fourteen of the fifteen vocabulary bits");
+  EXPECT_TRUE(kCapabilityNameCount == 14)
+      << "caps_names.h spells fourteen of the fifteen vocabulary bits";
   for (std::size_t i = 0; i < kCapabilityNameCount; ++i) {
-    Check(
-        kCapabilityNames[i].bit != 0,
-        std::string("caps_names.h row has a bit: ") + kCapabilityNames[i].name);
+    EXPECT_TRUE(kCapabilityNames[i].bit != 0)
+        << std::string("caps_names.h row has a bit: ") +
+               kCapabilityNames[i].name;
     for (std::size_t j = i + 1; j < kCapabilityNameCount; ++j) {
-      Check(std::string(kCapabilityNames[i].name) != kCapabilityNames[j].name,
-            std::string("caps_names.h row is unique: ") +
-                kCapabilityNames[i].name);
-      Check(kCapabilityNames[i].bit != kCapabilityNames[j].bit,
-            std::string("caps_names.h bit is unique: ") +
-                kCapabilityNames[i].name);
+      EXPECT_TRUE(std::string(kCapabilityNames[i].name) !=
+                  kCapabilityNames[j].name)
+          << std::string("caps_names.h row is unique: ") +
+                 kCapabilityNames[i].name;
+      EXPECT_TRUE(kCapabilityNames[i].bit != kCapabilityNames[j].bit)
+          << std::string("caps_names.h bit is unique: ") +
+                 kCapabilityNames[i].name;
     }
   }
   // The one vocabulary bit this build cannot spell, and the one constant with
   // no vocabulary name, are both absent on purpose.
-  Check(nanochat::cpu_backend::CapabilityBitForName("override_value_gate") == 0,
-        "caps_names.h has no constant for override_value_gate");
-  Check(nanochat::cpu_backend::CapabilityBitForName("not_a_bit") == 0,
-        "an unknown name maps to no bit");
-  Check(nanochat::cpu_backend::CapabilityBitForName("stateful_adamw") ==
-            nanochat::kFeatureAdamW,
-        "stateful_adamw maps to the header's kFeatureAdamW");
-  Check(nanochat::cpu_backend::CapabilityBitForName("stateful_muon") ==
-            nanochat::kFeatureMuon,
-        "stateful_muon maps to the header's kFeatureMuon");
+  EXPECT_TRUE(
+      nanochat::cpu_backend::CapabilityBitForName("override_value_gate") == 0)
+      << "caps_names.h has no constant for override_value_gate";
+  EXPECT_TRUE(nanochat::cpu_backend::CapabilityBitForName("not_a_bit") == 0)
+      << "an unknown name maps to no bit";
+  EXPECT_TRUE(nanochat::cpu_backend::CapabilityBitForName("stateful_adamw") ==
+              nanochat::kFeatureAdamW)
+      << "stateful_adamw maps to the header's kFeatureAdamW";
+  EXPECT_TRUE(nanochat::cpu_backend::CapabilityBitForName("stateful_muon") ==
+              nanochat::kFeatureMuon)
+      << "stateful_muon maps to the header's kFeatureMuon";
 }
 
 void CheckNames(const std::string& text) {
   const std::vector<std::string> codes = Strings(text, "pointwise_codes");
   for (const char* name : kPointwiseCodes) {
-    Check(Contains(codes, name), std::string("declared op code: ") + name);
+    EXPECT_TRUE(Contains(codes, name))
+        << std::string("declared op code: ") + name;
   }
-  Check(codes.size() == sizeof(kPointwiseCodes) / sizeof(kPointwiseCodes[0]),
-        "caps.json declares all twelve op codes");
+  EXPECT_TRUE(codes.size() ==
+              sizeof(kPointwiseCodes) / sizeof(kPointwiseCodes[0]))
+      << "caps.json declares all twelve op codes";
   const std::vector<std::string> reduces = Strings(text, "reduce_ops");
   for (const char* name : kReduceOps) {
-    Check(Contains(reduces, name), std::string("declared combine op: ") + name);
+    EXPECT_TRUE(Contains(reduces, name))
+        << std::string("declared combine op: ") + name;
   }
-  Check(reduces.size() == sizeof(kReduceOps) / sizeof(kReduceOps[0]),
-        "caps.json declares all four combine ops");
+  EXPECT_TRUE(reduces.size() == sizeof(kReduceOps) / sizeof(kReduceOps[0]))
+      << "caps.json declares all four combine ops";
 }
 
 }  // namespace
 
-int main() {
+TEST(CapsTest, Harness) {
   nanochat::RequireSandboxOrDie("test");
   const std::string path = LocateCaps();
-  Check(!path.empty(), "backends/cpu/caps.json is reachable");
-  if (path.empty()) {
-    std::printf("caps: the declaration was not found\n");
-    return 1;
-  }
+  ASSERT_FALSE(path.empty()) << "backends/cpu/caps.json is reachable";
   const std::string text = ReadFile(path);
 
   // The declaration's own identity and the two contract versions it belongs to
   // (docs/contract.md, current versions): capability vocabulary 2 and kernel
   // seam 4. The file format is shared with every other backend's `caps.json`,
   // so one derivation reads all of them.
-  Check(text.find("\"format\": \"nanochat.caps/1\"") != std::string::npos,
-        "caps.json declares the shared nanochat.caps/1 format");
-  Check(text.find("\"capability_vocabulary\": 2") != std::string::npos,
-        "caps.json declares capability vocabulary 2");
-  Check(text.find("\"backend\": \"cpu\"") != std::string::npos,
-        "caps.json names the cpu backend");
-  Check(text.find("\"seam\": 4") != std::string::npos,
-        "caps.json pins the kernel seam version");
-  Check(text.find("\"devices\"") != std::string::npos,
-        "caps.json declares a devices array");
-  Check(text.find("\"supports_bf16\"") == std::string::npos &&
-            text.find("\"supports_fp8\"") == std::string::npos,
-        "caps.json has no copied precision keys");
-
-  CheckNameTable();
+  EXPECT_TRUE(text.find("\"format\": \"nanochat.caps/1\"") != std::string::npos)
+      << "caps.json declares the shared nanochat.caps/1 format";
+  EXPECT_TRUE(text.find("\"capability_vocabulary\": 2") != std::string::npos)
+      << "caps.json declares capability vocabulary 2";
+  EXPECT_TRUE(text.find("\"backend\": \"cpu\"") != std::string::npos)
+      << "caps.json names the cpu backend";
+  EXPECT_TRUE(text.find("\"seam\": 4") != std::string::npos)
+      << "caps.json pins the kernel seam version";
+  EXPECT_TRUE(text.find("\"devices\"") != std::string::npos)
+      << "caps.json declares a devices array";
+  EXPECT_TRUE(text.find("\"supports_bf16\"") == std::string::npos &&
+              text.find("\"supports_fp8\"") == std::string::npos)
+      << "caps.json has no copied precision keys";
   CheckBits(Strings(text, "features"));
   CheckNames(text);
-  Check(text.find("\"utilities\"") == std::string::npos,
-        "caps.json has no duplicate utilities array");
-  Check(text.find("\"primitives\"") == std::string::npos,
-        "caps.json has no duplicate primitives array");
+  EXPECT_TRUE(text.find("\"utilities\"") == std::string::npos)
+      << "caps.json has no duplicate utilities array";
+  EXPECT_TRUE(text.find("\"primitives\"") == std::string::npos)
+      << "caps.json has no duplicate primitives array";
 
   // The stateful array duplicated the two build-owned feature bits.
-  Check(text.find("\"stateful\"") == std::string::npos,
-        "caps.json has no duplicate stateful array");
+  EXPECT_TRUE(text.find("\"stateful\"") == std::string::npos)
+      << "caps.json has no duplicate stateful array";
 
   // Both attention variants at one tile size (`docs/contract.md`, bit 3 in
   // the bits table): the variants differ only in the mask, so a device that
   // runs one at a tile runs the other at the same tile.
   const std::vector<std::string> variants = Strings(text, "variants");
-  Check(Contains(variants, "full"), "declared attention variant: full");
-  Check(Contains(variants, "sliding"), "declared attention variant: sliding");
-  Check(variants.size() == 2, "caps.json declares exactly the two variants");
-  Check(text.find("\"tile_rows\"") != std::string::npos,
-        "caps.json declares the attention tile the variants run at");
-
-  if (g_failures != 0) {
-    std::printf("%d check(s) failed\n", g_failures);
-    return 1;
-  }
+  EXPECT_TRUE(Contains(variants, "full")) << "declared attention variant: full";
+  EXPECT_TRUE(Contains(variants, "sliding"))
+      << "declared attention variant: sliding";
+  EXPECT_TRUE(variants.size() == 2)
+      << "caps.json declares exactly the two variants";
+  EXPECT_TRUE(text.find("\"tile_rows\"") != std::string::npos)
+      << "caps.json declares the attention tile the variants run at";
   std::printf("cpu caps: all checks passed\n");
-  return 0;
 }
+
+int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

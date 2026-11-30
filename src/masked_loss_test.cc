@@ -20,12 +20,17 @@
 #include <string>
 #include <vector>
 
+#include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
+#include "gtest/gtest.h"
 #include "nanochat/kernels.h"
 #include "nanochat/model.h"
 #include "src/model_impl.h"
+#include "tests/test_main.h"
 
 namespace {
+
+using ::absl_testing::IsOk;
 
 using nanochat::Config;
 using nanochat::Model;
@@ -38,20 +43,9 @@ constexpr std::uint64_t kSeed = 20241001;
 // different arithmetic. fp32 agrees to a tight tolerance.
 constexpr double kGradientTolerance = 1e-4;
 
-int g_failures = 0;
-
-void Fail(const std::string& message) {
-  std::fprintf(stderr, "FAIL: %s\n", message.c_str());
-  ++g_failures;
-}
-
 void ExpectNear(double actual, double expected, double tolerance,
                 const std::string& what) {
-  if (std::fabs(actual - expected) > tolerance) {
-    std::fprintf(stderr, "FAIL: %s: got %.10g want %.10g\n", what.c_str(),
-                 actual, expected);
-    ++g_failures;
-  }
+  EXPECT_NEAR(actual, expected, tolerance) << what;
 }
 
 Config TinyConfig() {
@@ -81,41 +75,28 @@ std::vector<float> ReadLosses(TrainModel* model, std::int64_t rows) {
 void ExpectSameGradients(Model* a, Model* b, const std::string& what) {
   const std::vector<ParamView> pa = a->params();
   const std::vector<ParamView> pb = b->params();
-  if (pa.size() != pb.size()) {
-    Fail(what + ": parameter count mismatch");
-    return;
-  }
+  ASSERT_EQ(pa.size(), pb.size()) << what + ": parameter count mismatch";
   double worst = 0.0;
   for (std::size_t k = 0; k < pa.size(); ++k) {
-    if (pa[k].count != pb[k].count) {
-      Fail(what + ": parameter count mismatch");
-      return;
-    }
+    ASSERT_EQ(pa[k].count, pb[k].count) << what + ": parameter count mismatch";
     for (std::int64_t i = 0; i < pa[k].count; ++i) {
       worst = std::max(worst, std::fabs(static_cast<double>(pa[k].grad[i]) -
                                         static_cast<double>(pb[k].grad[i])));
     }
   }
-  if (worst > kGradientTolerance) {
-    std::fprintf(stderr, "FAIL: %s: worst gradient difference %.3g\n",
-                 what.c_str(), worst);
-    ++g_failures;
-  }
+  EXPECT_LE(worst, kGradientTolerance) << what << ": gradient difference";
 }
 
 // The loss is the mean over the valid targets only. The ignored rows carry a
 // zero loss, so an all-rows mean would be strictly smaller.
-void TestValidCountDenominator() {
+TEST(MaskedLossTest, ValidCountDenominator) {
   const Config config = TinyConfig();
   const int batch = 2;
   const int seq = 8;
   const std::int64_t rows = static_cast<std::int64_t>(batch) * seq;
 
   absl::StatusOr<std::unique_ptr<Model>> model_created = Model::Create(config);
-  if (!model_created.ok()) {
-    Fail("cannot create the model: " +
-         std::string(model_created.status().message()));
-  }
+  ASSERT_THAT(model_created, IsOk());
   std::unique_ptr<Model> model =
       model_created.ok() ? std::move(*model_created) : nullptr;
   model->InitWeights(kSeed);
@@ -144,9 +125,8 @@ void TestValidCountDenominator() {
   }
 
   for (std::int64_t m : masked) {
-    if (losses[static_cast<std::size_t>(m)] != 0.0f) {
-      Fail("masked row carries a nonzero per-row loss");
-    }
+    EXPECT_EQ(losses[static_cast<std::size_t>(m)], 0.0f)
+        << "masked row carries a nonzero per-row loss";
   }
 
   ExpectNear(loss, valid_sum / static_cast<double>(valid), 1e-5,
@@ -156,15 +136,14 @@ void TestValidCountDenominator() {
   // count mean. This makes the previous check meaningful.
   if (valid_sum > 0.0) {
     const double all_rows_mean = valid_sum / static_cast<double>(rows);
-    if (std::fabs(static_cast<double>(loss) - all_rows_mean) < 1e-6) {
-      Fail("ForwardLoss equals the all-rows mean; the divisor is wrong");
-    }
+    EXPECT_GE(std::fabs(static_cast<double>(loss) - all_rows_mean), 1e-6)
+        << "ForwardLoss equals the all-rows mean; the divisor is wrong";
   }
 }
 
 // On a masked batch, `BackwardWeighted` with all-ones weights is the uniform
 // `BackwardAccumulate` pass. Both divide by the valid count.
-void TestWeightedMatchesUniformOnMaskedBatch() {
+TEST(MaskedLossTest, WeightedMatchesUniformOnMaskedBatch) {
   const Config config = TinyConfig();
   const int batch = 2;
   const int seq = 8;
@@ -172,19 +151,13 @@ void TestWeightedMatchesUniformOnMaskedBatch() {
 
   absl::StatusOr<std::unique_ptr<Model>> uniform_created =
       Model::Create(config);
-  if (!uniform_created.ok()) {
-    Fail("cannot create the model: " +
-         std::string(uniform_created.status().message()));
-  }
+  ASSERT_THAT(uniform_created, IsOk());
   std::unique_ptr<Model> uniform =
       uniform_created.ok() ? std::move(*uniform_created) : nullptr;
   uniform->InitWeights(kSeed);
   absl::StatusOr<std::unique_ptr<Model>> weighted_created =
       Model::Create(config);
-  if (!weighted_created.ok()) {
-    Fail("cannot create the model: " +
-         std::string(weighted_created.status().message()));
-  }
+  ASSERT_THAT(weighted_created, IsOk());
   std::unique_ptr<Model> weighted =
       weighted_created.ok() ? std::move(*weighted_created) : nullptr;
   weighted->InitWeights(kSeed);
@@ -217,26 +190,20 @@ void TestWeightedMatchesUniformOnMaskedBatch() {
 // masks the targets and runs the plain backward; model B keeps every target
 // valid, zeroes the same rows in the weight vector, and scales the kept rows
 // by rows / valid so the weighted backward reproduces the 1 / valid divisor.
-void TestZeroWeightMatchesMaskedTarget() {
+TEST(MaskedLossTest, ZeroWeightMatchesMaskedTarget) {
   const Config config = TinyConfig();
   const int batch = 2;
   const int seq = 8;
   const std::int64_t rows = static_cast<std::int64_t>(batch) * seq;
 
   absl::StatusOr<std::unique_ptr<Model>> masked_created = Model::Create(config);
-  if (!masked_created.ok()) {
-    Fail("cannot create the model: " +
-         std::string(masked_created.status().message()));
-  }
+  ASSERT_THAT(masked_created, IsOk());
   std::unique_ptr<Model> masked =
       masked_created.ok() ? std::move(*masked_created) : nullptr;
   masked->InitWeights(kSeed);
   absl::StatusOr<std::unique_ptr<Model>> weighted_created =
       Model::Create(config);
-  if (!weighted_created.ok()) {
-    Fail("cannot create the model: " +
-         std::string(weighted_created.status().message()));
-  }
+  ASSERT_THAT(weighted_created, IsOk());
   std::unique_ptr<Model> weighted =
       weighted_created.ok() ? std::move(*weighted_created) : nullptr;
   weighted->InitWeights(kSeed);
@@ -278,14 +245,4 @@ void TestZeroWeightMatchesMaskedTarget() {
 
 }  // namespace
 
-int main() {
-  TestValidCountDenominator();
-  TestWeightedMatchesUniformOnMaskedBatch();
-  TestZeroWeightMatchesMaskedTarget();
-  if (g_failures != 0) {
-    std::fprintf(stderr, "masked_loss_test: %d failure(s)\n", g_failures);
-    return 1;
-  }
-  std::printf("masked_loss_test: ok\n");
-  return 0;
-}
+int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

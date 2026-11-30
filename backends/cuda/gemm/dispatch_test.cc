@@ -23,7 +23,9 @@
 #include "backends/cuda/gemm/gemm_shape.h"
 #include "backends/cuda/gemm/linear_shape.h"
 #include "backends/cuda/kernels/muon_gemm_shape.h"
+#include "gtest/gtest.h"
 #include "nanochat/kernels.h"
+#include "tests/test_main.h"
 
 namespace {
 
@@ -43,15 +45,8 @@ using nanochat::kernels::ResolvedGemm;
 using nanochat::kernels::ResolveGemm;
 using nanochat::kernels::SameShape;
 
-int g_failures = 0;
-
-void Fail(const std::string& what, const char* case_name) {
-  std::fprintf(stderr, "FAIL: %s (%s)\n", what.c_str(), case_name);
-  ++g_failures;
-}
-
 void Expect(bool condition, const std::string& what, const char* case_name) {
-  if (!condition) Fail(what, case_name);
+  EXPECT_TRUE(condition) << what << " (" << case_name << ")";
 }
 
 // The five Muon groups of section The Muon step. These are the literals the
@@ -90,7 +85,7 @@ constexpr int kLinearRows = 16 * 1024;
 // and the `1280x5120` square is the `5120x1280` square. The Linear side holds
 // three calls of six layers, and the query projection shares its shape with the
 // attention output projection in all three. Thirteen rows and fifteen rows.
-void CheckTableShape() {
+TEST(DispatchTest, TableShape) {
   const char* kCase = "table shape";
   Expect(GemmRowCount() == 28, "the closed list holds twenty-eight rows",
          kCase);
@@ -114,7 +109,7 @@ void CheckTableShape() {
 
 // Every shape `muon.cu` issues is one row, and the row matches it. A change to
 // the Polar Express shapes therefore fails here until the table follows.
-void CheckTableMatchesTheCallSites() {
+TEST(DispatchTest, TableMatchesTheCallSites) {
   const char* kCase = "table matches the call sites";
   for (const Group& group : kGroups) {
     const GemmParams issued[] = {
@@ -145,7 +140,7 @@ void CheckTableMatchesTheCallSites() {
 // The three calls are the literals `src/ops.cc` issues: `LinearForward`
 // transposes its weight, `LinearDgrad` transposes nothing, and `LinearWgrad`
 // transposes its first operand and stores fp32.
-void CheckTableMatchesTheLinearCalls() {
+TEST(DispatchTest, TableMatchesTheLinearCalls) {
   const char* kCase = "table matches the Linear calls";
   for (const LinearLayer& layer : kLinearLayers) {
     GemmParams forward;
@@ -220,7 +215,7 @@ void CheckTableMatchesTheLinearCalls() {
 }
 
 // The arm switch names itself, and one name per arm is the whole table.
-void CheckModeNames() {
+TEST(DispatchTest, ModeNames) {
   const char* kCase = "mode names";
   Expect(std::string(GemmTileModeName(GemmTileMode::kCublas)) == "cublas",
          "the cublas mode names itself", kCase);
@@ -228,7 +223,7 @@ void CheckModeNames() {
          "the wgmma mode names itself", kCase);
 }
 
-void CheckModeFromEnv() {
+TEST(DispatchTest, ModeFromEnv) {
   const char* kCase = "mode from the environment";
   unsetenv("NANOCHAT_GEMM_LIB");
   Expect(GemmTileModeFromEnv() == GemmTileMode::kWgmma, "unset is wgmma",
@@ -248,7 +243,7 @@ void CheckModeFromEnv() {
   unsetenv("NANOCHAT_GEMM_LIB");
 }
 
-void CheckResolve() {
+TEST(DispatchTest, Resolve) {
   const char* kCase = "resolve";
   struct Case {
     bool ta;
@@ -320,7 +315,7 @@ void CheckResolve() {
 // falls through. It is the gate on the weight-gradient rows in particular: they
 // are the two the body served slowest, and a rule change that handed one of
 // them back to cuBLAS would pass every other check here.
-void CheckTheBodyServesEveryLinearRow() {
+TEST(DispatchTest, TheBodyServesEveryLinearRow) {
   const char* kCase = "the body serves every Linear row";
   // The judge reads the three pointers only for their sixteen-byte alignment,
   // so one aligned block answers for all of them.
@@ -344,7 +339,7 @@ void CheckTheBodyServesEveryLinearRow() {
 // call the class refuses, so this is the assertion that a stop cannot fire on a
 // shape the model issues: a rule change that tightened a bound past these rows
 // would end a training run at its first step.
-void CheckTheClassAcceptsEveryShippedRow() {
+TEST(DispatchTest, TheClassAcceptsEveryShippedRow) {
   const char* kCase = "the class accepts every shipped row";
   // The rates of the device the GEMM baseline was measured on: 989 TFLOP/s of
   // dense bf16, 3.35 TB/s of memory, and a 3 us launch.
@@ -359,20 +354,8 @@ void CheckTheClassAcceptsEveryShippedRow() {
 
 }  // namespace
 
-int main() {
-  CheckTableShape();
-  CheckTableMatchesTheCallSites();
-  CheckTableMatchesTheLinearCalls();
-  CheckTheBodyServesEveryLinearRow();
-  CheckTheClassAcceptsEveryShippedRow();
-  CheckModeNames();
-  CheckModeFromEnv();
-  CheckResolve();
-
-  if (g_failures != 0) {
-    std::fprintf(stderr, "dispatch: %d check(s) failed\n", g_failures);
-    return 1;
-  }
+TEST(DispatchTest, Harness) {
   std::printf("dispatch: ok, %d rows\n", GemmRowCount());
-  return 0;
 }
+
+int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

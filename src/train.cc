@@ -336,11 +336,9 @@ absl::Status Checkpointer::SaveModel(const Model& model,
                 "): " + path);
   }
   checkpoint.set_metadata(std::move(metadata));
-  if (!checkpoint.Save(path)) {
-    return absl::FailedPreconditionError(
-        "cannot write the checkpoint container: " + path);
-  }
-  return absl::Status();
+  // The writer's status names the reason and the path, so it reaches the caller
+  // unchanged.
+  return checkpoint.Save(path);
 }
 
 bool Checkpointer::LoadModel(Model* model, const std::string& path) {

@@ -28,6 +28,10 @@
 #include <string>
 #include <vector>
 
+#include "gtest/gtest.h"
+#include "nanochat/sandbox.h"
+#include "tests/test_main.h"
+
 #include "nanochat/kernels.h"
 #include "nanochat/tensor.h"
 #include "tools/cuda_sim/emu/cuda_emu.h"
@@ -40,8 +44,6 @@ using nanochat::ComputeType;
 using nanochat::GemmParams;
 using nanochat::kernels::EmuLaunchGemmWgmma;
 using nanochat::kernels::EmuLaunchGemmWgmmaToFp32;
-
-int g_failures = 0;
 
 std::uint16_t ToBf16(float value) {
   // Round to nearest even, which is the store's own rule.
@@ -83,13 +85,8 @@ void ExpectClose(float got, float want, double relative, const char* what,
                  const char* kase) {
   const double budget = 4e-3 + relative * std::fabs(static_cast<double>(want));
   const double error = std::fabs(static_cast<double>(got) - want);
-  if (error <= budget) return;
-  ++g_failures;
-  if (g_failures <= 8) {
-    std::fprintf(stderr, "%s: %s: element reads %g, want %g (error %g > %g)\n",
-                 kase, what, static_cast<double>(got),
-                 static_cast<double>(want), error, budget);
-  }
+  EXPECT_LE(error, budget) << kase << ": " << what << ": element reads " << got
+                           << ", want " << want;
 }
 
 //: One case: the logical operands, the storage the form states, and the
@@ -200,13 +197,9 @@ void RunCase(const Case& kase) {
     launched = EmuLaunchGemmWgmma(params, stored_a.data(), stored_b.data(),
                                   got.data());
   }
-  if (!launched) {
-    ++g_failures;
-    std::fprintf(stderr, "%s: the tile refused the call\n", kase.name);
-    return;
-  }
+  ASSERT_TRUE(launched) << kase.name << ": the tile refused the call";
 
-  const int before = g_failures;
+  const bool failed_before = ::testing::Test::HasFailure();
   const double relative = kase.fp32_c ? 1e-3 : 4e-3;
   for (int row = 0; row < kase.m; ++row) {
     for (int column = 0; column < kase.n; ++column) {
@@ -219,13 +212,14 @@ void RunCase(const Case& kase) {
       }
     }
   }
-  std::printf("gemm wgmma: %-32s %s\n", kase.name,
-              g_failures == before ? "ok" : "WRONG");
+  std::printf(
+      "gemm wgmma: %-32s %s\n", kase.name,
+      (::testing::Test::HasFailure() && !failed_before) ? "WRONG" : "ok");
 }
 
 }  // namespace
 
-int main() {
+TEST(GemmWgmmaEmuTest, Harness) {
   // --- The forward: `A` stored m by k and `B` stored n by k, bf16 C.
   RunCase(
       {"nt one tile 128x256x64", 128, 256, 64, false, true, false, 1.0f, 0.0f});
@@ -305,16 +299,8 @@ int main() {
   // Every operand of this tile arrives in a box a tiled copy registered, so no
   // read of it may resolve through the block's window. The window answers only
   // for a tile the kernel stored by hand.
-  if (nanochat::emu::WindowReads() != 0) {
-    std::fprintf(stderr, "gemm wgmma: %lld reads resolved through the window\n",
-                 static_cast<long long>(nanochat::emu::WindowReads()));
-    ++g_failures;
-  }
-
-  if (g_failures != 0) {
-    std::fprintf(stderr, "gemm wgmma: %d check(s) failed\n", g_failures);
-    return 1;
-  }
-  std::printf("gemm wgmma: ok\n");
-  return 0;
+  EXPECT_EQ(nanochat::emu::WindowReads(), 0)
+      << "a read resolved through the block's window";
 }
+
+int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

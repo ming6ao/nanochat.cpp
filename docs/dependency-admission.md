@@ -37,9 +37,12 @@ Three limits apply to every dependency, and no record can waive them.
 | CUDA runtime and cuBLAS | CUDA 12.0 toolkit | linked library | `backends/cuda/` |
 | ZSTD | 1.5.7 | linked library | `src/parquet/` alone |
 | Abseil | 20260817.0 | header plus library | `src/` and `tests/` alone |
+| GoogleTest | 1.18.0 | header plus library | the test targets alone |
 
 The CPU build links the math library and the host thread runtime, and nothing
-else. The set above is the whole counted cost of the build.
+else. The set above is the whole counted cost of the build. GoogleTest is the
+one test-only entry: no shipped target links it, so it adds nothing to a
+binary that a user runs.
 
 ## What a pin means
 
@@ -50,7 +53,6 @@ module graph. A pin therefore holds only when no other module requests a
 higher version.
 
 ## Record 1: Abseil 20260817.0
-
 ### The pin
 
 ```python
@@ -214,7 +216,10 @@ and a rejected spec leaves no partial object behind.
 
 Step 5 moved the container reader's internals and took the public signature
 with it. `Checkpoint::Load` returns `absl::Status`, and the three sections are
-read into locals, so a failed read leaves the checkpoint unchanged.
+read into locals, so a failed read leaves the checkpoint unchanged. The writer
+holds the same shape. `Checkpoint::Save` returns `absl::Status`, so both halves
+of the container name the reason and the path, and a caller reads `ok()` at
+each one.
 
 Step 7 keeps the same shape as step 5. A validator returns a `Status` and writes
 through a pointer, which costs one line per field. The private units of `src/`
@@ -310,6 +315,63 @@ there. Step 7 adds `include/nanochat/model.h` to the rule 1 list. Each header
 goes back to `bool` and a message in the same edit that removes its dep.
 When only `gloop` causes a problem, a `single_version_override` on
 `abseil-cpp` down to `20260526.0` is the narrow move.
+
+## Record 2: GoogleTest 1.18.0
+
+### The pin
+
+```python
+bazel_dep(name = "googletest", version = "1.18.0.bcr.1")
+```
+
+| Fact | Value |
+|---|---|
+| Registry | Bazel Central Registry, no yanked version |
+| Identity | The googletest release 1.18.0, with the registry's patches |
+| Integrity | `sha256-bjGRwUVUaLP8NaQX+1ZcHFBxruG35/heMM9IqY032LU=` |
+| Language baseline | C++17, so the tree's C++20 pin is compatible |
+| Targets the tree uses | `@googletest//:gtest` alone |
+| Breaking changes | Release 1.18 merges the matcher library into `:gtest`, so there is no `:gmock` target to name |
+
+### The boundary
+
+GoogleTest is the test framework: `TEST`, `TEST_F`, `EXPECT_THAT`, and the
+matcher library. Four rules hold it to the test targets.
+
+1. Only a `cc_test`, a `cuda_test`, or a test-only binary links it, and
+   `gtest_deps()` in `nanochat.bzl` is the one place that names the labels.
+   A shipped target therefore gains no GoogleTest symbol.
+2. `//tests:test_main` is the one entry point. It runs the sandbox guard and
+   then GoogleTest, so a test file holds no `main` and no test can skip the
+   guard (`docs/testing.md`, the harness section).
+3. No file a device source parses includes a GoogleTest header.
+   `backends/cuda/kernels/testing/gpu_test_utils.h` is parsed by
+   `attention_hopper_test.cu`, so that header keeps its own typed checks and
+   names no GoogleTest type. The device tests that include it keep a `main`
+   that returns non-zero when their own failure count is not zero.
+4. The Abseil status matchers stay in the abseil-cpp record:
+   `@abseil-cpp//absl/status:status_matchers` is a `testonly` target of that
+   pin, so `EXPECT_THAT(status, IsOk())` adds no dependency of its own.
+
+### The graph cost
+
+The pin moves one module and adds none. The release requests `abseil-cpp`
+`20260526.0`, and the tree's pin is above it, so the higher pin wins and the
+Abseil record still states that cost. The release also requests `platforms`
+and `re2`, which the module graph already holds.
+
+### Verification
+
+`tools/nanochat check` runs every converted target, and `tools/nanochat lint`
+holds the style gate over the same files.
+
+### Rollback
+
+Three edits remove the dependency.
+
+1. Delete the `bazel_dep` line, and regenerate `MODULE.bazel.lock`.
+2. Delete `gtest_deps()` from `nanochat.bzl` and from the test targets.
+3. Delete `//tests:test_main`, and give each test file its `main` back.
 
 ## Reopening a record
 

@@ -36,7 +36,9 @@
 #include <string>
 #include <vector>
 
+#include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
+#include "gtest/gtest.h"
 #include "nanochat/kernels.h"
 #include "nanochat/model.h"
 #include "nanochat/optim.h"
@@ -44,8 +46,11 @@
 #include "src/rl.h"
 #include "tests/oracle_fixture.h"
 #include "tests/param_stage.h"
+#include "tests/test_main.h"
 
 namespace {
+
+using ::absl_testing::IsOk;
 
 using nanochat::ComputeType;
 using nanochat::Config;
@@ -72,15 +77,9 @@ constexpr double kGradRtol = 1e-2;
 constexpr double kParamL2Atol = 1e-4;
 constexpr double kParamL2Rtol = 5e-3;
 
-int g_failures = 0;
 double g_max_loss_error = 0.0;
 double g_max_grad_error = 0.0;
 double g_max_param_error = 0.0;
-
-void Fail(const std::string& message) {
-  std::fprintf(stderr, "FAIL: %s\n", message.c_str());
-  ++g_failures;
-}
 
 std::string Format(const char* fmt, ...) {
   char buffer[512];
@@ -188,14 +187,15 @@ void LoadParameters(const Fixture& fixture, Model* model) {
   for (const ParamView& view : model->params()) {
     const std::string record = std::string("param/") + view.name;
     if (!fixture.Has(record)) {
-      Fail("fixture is missing parameter record '" + record + "'");
+      ADD_FAILURE() << "fixture is missing parameter record '" + record + "'";
       continue;
     }
     const Tensor& source = fixture.Get(record);
     if (source.numel() != view.count) {
-      Fail(Format("parameter '%s' count mismatch: model %lld fixture %lld",
-                  view.name, static_cast<long long>(view.count),
-                  static_cast<long long>(source.numel())));
+      ADD_FAILURE() << Format(
+          "parameter '%s' count mismatch: model %lld fixture %lld", view.name,
+          static_cast<long long>(view.count),
+          static_cast<long long>(source.numel()));
       continue;
     }
     std::vector<float> host(static_cast<std::size_t>(view.count));
@@ -208,11 +208,10 @@ void LoadParameters(const Fixture& fixture, Model* model) {
   model->SyncCompute();
 }
 
-std::string LocateFixture(int argc, char** argv) {
+std::string LocateFixture() {
   std::vector<std::string> candidates;
-  if (argc > 1 && argv[1] != nullptr && argv[1][0] != '\0') {
-    candidates.emplace_back(argv[1]);
-  }
+  const std::vector<std::string>& arguments = nanochat::TestArguments();
+  if (!arguments.empty()) candidates.emplace_back(arguments[0]);
   const std::string src_dir = Getenv("TEST_SRCDIR");
   const std::string workspace = Getenv("TEST_WORKSPACE");
   if (!src_dir.empty()) {
@@ -238,11 +237,10 @@ std::string LocateFixture(int argc, char** argv) {
 // `--run_under`, and `TEST_SRCDIR` did not reach it, so the runfiles guesses
 // below all missed. The environment override and the guesses stay for a hand
 // run.
-std::string LocateRlStep(int argc, char** argv) {
+std::string LocateRlStep() {
   std::vector<std::string> candidates;
-  if (argc > 2 && argv[2] != nullptr && argv[2][0] != '\0') {
-    candidates.emplace_back(argv[2]);
-  }
+  const std::vector<std::string>& arguments = nanochat::TestArguments();
+  if (arguments.size() > 1) candidates.emplace_back(arguments[1]);
   const std::string override = Getenv("NANOCHAT_RL_STEP");
   if (!override.empty()) candidates.push_back(override);
   const std::string src_dir = Getenv("TEST_SRCDIR");
@@ -285,31 +283,27 @@ std::string TempDir() {
 void CheckLoss(int step, double got, double want) {
   const double diff = std::fabs(got - want);
   g_max_loss_error = std::max(g_max_loss_error, diff);
-  if (!Within(got, want, kLossAtol, kLossRtol)) {
-    Fail(Format("step %d loss: got %.9g want %.9g (|diff|=%.3g)", step, got,
-                want, diff));
-  }
+  EXPECT_TRUE(Within(got, want, kLossAtol, kLossRtol)) << Format(
+      "step %d loss: got %.9g want %.9g (|diff|=%.3g)", step, got, want, diff);
 }
 
 void CheckGradNorm(int step, double got, double want) {
   const double diff = std::fabs(got - want);
   g_max_grad_error = std::max(g_max_grad_error, diff);
-  if (!Within(got, want, kGradAtol, kGradRtol)) {
-    Fail(Format("step %d grad_norm: got %.9g want %.9g (|diff|=%.3g)", step,
-                got, want, diff));
-  }
+  EXPECT_TRUE(Within(got, want, kGradAtol, kGradRtol))
+      << Format("step %d grad_norm: got %.9g want %.9g (|diff|=%.3g)", step,
+                got, want, diff);
 }
 
 void CheckParamL2(int step, const std::string& name, double got, double want) {
   const double diff = std::fabs(got - want);
   g_max_param_error = std::max(g_max_param_error, diff);
-  if (!Within(got, want, kParamL2Atol, kParamL2Rtol)) {
-    Fail(Format("step %d param_l2/%s: got %.9g want %.9g (|diff|=%.3g)", step,
-                name.c_str(), got, want, diff));
-  }
+  EXPECT_TRUE(Within(got, want, kParamL2Atol, kParamL2Rtol))
+      << Format("step %d param_l2/%s: got %.9g want %.9g (|diff|=%.3g)", step,
+                name.c_str(), got, want, diff);
 }
 
-void Run(const std::string& fixture_path, const std::string& step_path) {
+void RunParity(const std::string& fixture_path, const std::string& step_path) {
   const Fixture fixture = Fixture::Load(fixture_path);
   if (fixture.Get("config/version").scalar_int() != 1) {
     throw std::runtime_error("unsupported RL-parity fixture version");
@@ -332,10 +326,7 @@ void Run(const std::string& fixture_path, const std::string& step_path) {
 
   // --- the expected trajectory, in process -------------------------------
   absl::StatusOr<std::unique_ptr<Model>> model_created = Model::Create(config);
-  if (!model_created.ok()) {
-    Fail("cannot create the model: " +
-         std::string(model_created.status().message()));
-  }
+  ASSERT_THAT(model_created, IsOk());
   std::unique_ptr<Model> model =
       model_created.ok() ? std::move(*model_created) : nullptr;
   if (model == nullptr) throw std::runtime_error("cannot create the model");
@@ -388,22 +379,16 @@ void Run(const std::string& fixture_path, const std::string& step_path) {
                               ShellQuote(fixture_path) + " --out " +
                               ShellQuote(out_path);
   const int status = std::system(command.c_str());
-  if (status == -1 || !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
-    Fail("nanochat_cli rl_step did not run successfully (exit " +
-         std::to_string(status) + ")");
-    return;
-  }
+  ASSERT_FALSE(status == -1 || !WIFEXITED(status) || WEXITSTATUS(status) != 0)
+      << "nanochat_cli rl_step did not run successfully (exit " +
+             std::to_string(status) + ")";
   const Fixture actual = Fixture::Load(out_path);
-  if (actual.Get("result/version").scalar_int() != 1) {
-    Fail("nanochat_cli rl_step wrote an unsupported result version");
-    return;
-  }
-  if (actual.Get("result/batch").scalar_int() != batch ||
-      actual.Get("result/seq").scalar_int() != seq ||
-      actual.Get("result/steps").scalar_int() != steps) {
-    Fail("nanochat_cli rl_step wrote the wrong result shape");
-    return;
-  }
+  ASSERT_EQ(actual.Get("result/version").scalar_int(), 1)
+      << "nanochat_cli rl_step wrote an unsupported result version";
+  ASSERT_FALSE(actual.Get("result/batch").scalar_int() != batch ||
+               actual.Get("result/seq").scalar_int() != seq ||
+               actual.Get("result/steps").scalar_int() != steps)
+      << "nanochat_cli rl_step wrote the wrong result shape";
 
   for (int step = 1; step <= steps; ++step) {
     const std::string prefix = "result/step/" + std::to_string(step);
@@ -411,13 +396,13 @@ void Run(const std::string& fixture_path, const std::string& step_path) {
               expected_loss[static_cast<std::size_t>(step)]);
     CheckGradNorm(step, actual.Get(prefix + "/grad_norm").scalar_f32(),
                   expected_grad[static_cast<std::size_t>(step)]);
-    if (static_cast<int>(actual.Get(prefix + "/valid_targets").scalar_int()) !=
-        expected_valid[static_cast<std::size_t>(step)]) {
-      Fail(Format(
-          "step %d valid_targets: got %d want %d", step,
-          static_cast<int>(actual.Get(prefix + "/valid_targets").scalar_int()),
-          expected_valid[static_cast<std::size_t>(step)]));
-    }
+    EXPECT_FALSE(
+        static_cast<int>(actual.Get(prefix + "/valid_targets").scalar_int()) !=
+        expected_valid[static_cast<std::size_t>(step)])
+        << Format("step %d valid_targets: got %d want %d", step,
+                  static_cast<int>(
+                      actual.Get(prefix + "/valid_targets").scalar_int()),
+                  expected_valid[static_cast<std::size_t>(step)]);
     const std::vector<ParamView> params = model->params();
     for (std::size_t index = 0; index < params.size(); ++index) {
       const std::string record = prefix + "/param_l2/" + params[index].name;
@@ -435,30 +420,27 @@ void Run(const std::string& fixture_path, const std::string& step_path) {
         fixture.Get(prefix + "divisor").scalar_int();
     const std::int64_t expected_divisor =
         static_cast<std::int64_t>(want_valid) * num_passes * examples_per_rank;
-    if (want_valid != expected_valid[static_cast<std::size_t>(step + 1)]) {
-      Fail(Format("ref/%d/valid_targets: got %d want %d", step, want_valid,
-                  expected_valid[static_cast<std::size_t>(step + 1)]));
-    }
-    if (want_divisor != expected_divisor) {
-      Fail(Format("ref/%d/divisor: got %lld want %lld", step,
+    EXPECT_EQ(want_valid, expected_valid[static_cast<std::size_t>(step + 1)])
+        << Format("ref/%d/valid_targets: got %d want %d", step, want_valid,
+                  expected_valid[static_cast<std::size_t>(step + 1)]);
+    EXPECT_EQ(want_divisor, expected_divisor)
+        << Format("ref/%d/divisor: got %lld want %lld", step,
                   static_cast<long long>(want_divisor),
-                  static_cast<long long>(expected_divisor)));
-    }
+                  static_cast<long long>(expected_divisor));
   }
 }
 
 }  // namespace
 
-int main(int argc, char** argv) {
+TEST(RlParityTest, Harness) {
   try {
-    Run(LocateFixture(argc, argv), LocateRlStep(argc, argv));
+    RunParity(LocateFixture(), LocateRlStep());
   } catch (const std::exception& error) {
-    std::fprintf(stderr, "rl_parity: %s\n", error.what());
-    return 1;
+    FAIL() << error.what();
   }
   std::printf(
       "rl_parity: max errors (loss %.3g, grad_norm %.3g, param_l2 %.3g)%s\n",
-      g_max_loss_error, g_max_grad_error, g_max_param_error,
-      g_failures == 0 ? "" : " [FAILED]");
-  return g_failures == 0 ? 0 : 1;
+      g_max_loss_error, g_max_grad_error, g_max_param_error, "");
 }
+
+int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

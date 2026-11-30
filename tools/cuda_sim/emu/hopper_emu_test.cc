@@ -31,6 +31,10 @@
 #include <cstring>
 #include <vector>
 
+#include "gtest/gtest.h"
+#include "nanochat/sandbox.h"
+#include "tests/test_main.h"
+
 #include <cuda.h>
 
 #include "backends/cuda/kernels/hopper_ops.cuh"
@@ -38,13 +42,6 @@
 namespace {
 
 namespace hopper = ::nanochat::cuda_kernels::hopper;
-
-int g_failures = 0;
-
-void Fail(const char* what, const char* case_name) {
-  std::fprintf(stderr, "FAIL: %s (%s)\n", what, case_name);
-  ++g_failures;
-}
 
 // --- The operands -----------------------------------------------------------
 
@@ -316,10 +313,8 @@ std::vector<float> ReferenceValue(const std::vector<float>& probability,
 
 void Compare(const std::vector<float>& got, const std::vector<float>& want,
              const char* case_name) {
-  if (got.size() != want.size()) {
-    Fail("result size", case_name);
-    return;
-  }
+  ASSERT_EQ(got.size(), want.size())
+      << "result size" << " (" << case_name << ")";
   int bad = 0;
   for (std::size_t i = 0; i < got.size(); ++i) {
     if (got[i] != want[i]) {
@@ -332,7 +327,7 @@ void Compare(const std::vector<float>& got, const std::vector<float>& want,
   }
   if (bad != 0) {
     std::fprintf(stderr, "  %d of %zu elements differ\n", bad, got.size());
-    Fail("element check", case_name);
+    ADD_FAILURE() << "element check" << " (" << case_name << ")";
   }
 }
 
@@ -376,10 +371,9 @@ void RunSwizzledCase() {
         strides, box, element, CU_TENSOR_MAP_INTERLEAVE_NONE,
         CU_TENSOR_MAP_SWIZZLE_128B, CU_TENSOR_MAP_L2_PROMOTION_NONE,
         CU_TENSOR_MAP_FLOAT_OOB_FILL_NONE);
-    if (status != CUDA_SUCCESS) {
-      Fail("the swizzled panel map was refused", "score, swizzled form");
-      return;
-    }
+    ASSERT_EQ(status, CUDA_SUCCESS)
+        << "the swizzled panel map was refused" << " ("
+        << "score, swizzled form" << ")";
   }
 
   std::vector<float> out(static_cast<std::size_t>(kQueryRows) * kKeys, 0.0f);
@@ -431,7 +425,8 @@ void CheckValueOperandReads() {
   }
   if (bad != 0) {
     std::fprintf(stderr, "  %d reads differ\n", bad);
-    Fail("the staged value operand does not read back", "value operand");
+    ADD_FAILURE() << "the staged value operand does not read back" << " ("
+                  << "value operand" << ")";
   }
 }
 
@@ -485,7 +480,8 @@ void CheckLocalAcrossShuffle() {
       }
     }
   }
-  if (bad != 0) Fail("a local array does not survive a shuffle", "shuffle");
+  EXPECT_EQ(bad, 0) << "a local array does not survive a shuffle" << " ("
+                    << "shuffle" << ")";
 }
 
 // --- Case 5: the refusal ----------------------------------------------------
@@ -557,14 +553,11 @@ void ExpectRefused(void (*check)(), const char* what) {
     check();
     std::_Exit(0);
   }
-  if (child < 0) {
-    Fail("fork", what);
-    return;
-  }
+  ASSERT_GE(child, 0) << "fork" << " (" << what << ")";
   int status = 0;
   waitpid(child, &status, 0);
   const bool refused = !(WIFEXITED(status) && WEXITSTATUS(status) == 0);
-  if (!refused) Fail(what, "refusal");
+  EXPECT_TRUE(refused) << what << " (" << "refusal" << ")";
 }
 
 void RunRefusalCase() {
@@ -597,24 +590,26 @@ void CheckEncoderRefusals() {
           bad_strides, box, element, CU_TENSOR_MAP_INTERLEAVE_NONE,
           CU_TENSOR_MAP_SWIZZLE_128B, CU_TENSOR_MAP_L2_PROMOTION_NONE,
           CU_TENSOR_MAP_FLOAT_OOB_FILL_NONE) != CUDA_ERROR_INVALID_VALUE) {
-    Fail("a stride that is not a multiple of sixteen bytes was accepted",
-         "encoder refusals");
+    ADD_FAILURE()
+        << "a stride that is not a multiple of sixteen bytes was accepted"
+        << " (" << "encoder refusals" << ")";
   }
-  if (cuTensorMapEncodeTiled(
-          &map, CU_TENSOR_MAP_DATA_TYPE_BFLOAT16, 2, source.data(), dims,
-          strides, empty_box, element, CU_TENSOR_MAP_INTERLEAVE_NONE,
-          CU_TENSOR_MAP_SWIZZLE_128B, CU_TENSOR_MAP_L2_PROMOTION_NONE,
-          CU_TENSOR_MAP_FLOAT_OOB_FILL_NONE) != CUDA_ERROR_INVALID_VALUE) {
-    Fail("an empty box was accepted", "encoder refusals");
-  }
-  if (cuTensorMapEncodeTiled(
-          &map, CU_TENSOR_MAP_DATA_TYPE_BFLOAT16, 2, source.data(), dims,
-          strides, wide_box, element, CU_TENSOR_MAP_INTERLEAVE_NONE,
-          CU_TENSOR_MAP_SWIZZLE_128B, CU_TENSOR_MAP_L2_PROMOTION_NONE,
-          CU_TENSOR_MAP_FLOAT_OOB_FILL_NONE) != CUDA_ERROR_INVALID_VALUE) {
-    Fail("a swizzle wider than the innermost box was accepted",
-         "encoder refusals");
-  }
+  EXPECT_EQ(cuTensorMapEncodeTiled(
+                &map, CU_TENSOR_MAP_DATA_TYPE_BFLOAT16, 2, source.data(), dims,
+                strides, empty_box, element, CU_TENSOR_MAP_INTERLEAVE_NONE,
+                CU_TENSOR_MAP_SWIZZLE_128B, CU_TENSOR_MAP_L2_PROMOTION_NONE,
+                CU_TENSOR_MAP_FLOAT_OOB_FILL_NONE),
+            CUDA_ERROR_INVALID_VALUE)
+      << "an empty box was accepted" << " (" << "encoder refusals"
+      << ")";
+  EXPECT_EQ(cuTensorMapEncodeTiled(
+                &map, CU_TENSOR_MAP_DATA_TYPE_BFLOAT16, 2, source.data(), dims,
+                strides, wide_box, element, CU_TENSOR_MAP_INTERLEAVE_NONE,
+                CU_TENSOR_MAP_SWIZZLE_128B, CU_TENSOR_MAP_L2_PROMOTION_NONE,
+                CU_TENSOR_MAP_FLOAT_OOB_FILL_NONE),
+            CUDA_ERROR_INVALID_VALUE)
+      << "a swizzle wider than the innermost box was accepted"
+      << " (" << "encoder refusals" << ")";
 }
 
 // The two lane maps are bijections over their own tiles, which is the property
@@ -628,18 +623,16 @@ void CheckLaneMaps() {
       for (int index = 0; index < slots; ++index) {
         const int row = hopper::SlotRow(lane, index);
         const int column = hopper::SlotColumn(lane, index);
-        if (row < 0 || row >= kQueryRows || column < 0 || column >= keys) {
-          Fail("an accumulator slot is outside its tile", "lane maps");
-          return;
-        }
+        ASSERT_FALSE(row < 0 || row >= kQueryRows || column < 0 ||
+                     column >= keys)
+            << "an accumulator slot is outside its tile" << " ("
+            << "lane maps" << ")";
         ++seen[static_cast<std::size_t>(row) * keys + column];
       }
     }
     for (int count : seen) {
-      if (count != 1) {
-        Fail("the accumulator map is not a bijection", "lane maps");
-        return;
-      }
+      ASSERT_EQ(count, 1) << "the accumulator map is not a bijection" << " ("
+                          << "lane maps" << ")";
     }
   }
   // The register operand: sixty-four rows by sixteen keys over eight elements a
@@ -650,25 +643,22 @@ void CheckLaneMaps() {
       for (int half = 0; half < 2; ++half) {
         const int row = hopper::RegisterRow(lane, reg);
         const int key = hopper::RegisterKey(lane, reg, half);
-        if (row < 0 || row >= kQueryRows || key < 0 || key >= 16) {
-          Fail("a register operand element is outside its tile", "lane maps");
-          return;
-        }
+        ASSERT_FALSE(row < 0 || row >= kQueryRows || key < 0 || key >= 16)
+            << "a register operand element is outside its tile"
+            << " (" << "lane maps" << ")";
         ++seen[static_cast<std::size_t>(row) * 16 + key];
       }
     }
   }
   for (int count : seen) {
-    if (count != 1) {
-      Fail("the register operand map is not a bijection", "lane maps");
-      return;
-    }
+    ASSERT_EQ(count, 1) << "the register operand map is not a bijection" << " ("
+                        << "lane maps" << ")";
   }
 }
 
 }  // namespace
 
-int main() {
+TEST(HopperEmuTest, Harness) {
   CheckLaneMaps();
   CheckEncoderRefusals();
   RunInterleavedCase();
@@ -677,11 +667,6 @@ int main() {
   CheckValueOperandReads();
   RunValueCase();
   RunRefusalCase();
-
-  if (g_failures != 0) {
-    std::fprintf(stderr, "hopper_emu: %d check(s) failed\n", g_failures);
-    return 1;
-  }
-  std::printf("hopper_emu: ok\n");
-  return 0;
 }
+
+int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

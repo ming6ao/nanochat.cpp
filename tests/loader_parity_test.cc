@@ -16,18 +16,18 @@
 #include <utility>
 #include <vector>
 
+#include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
+#include "gtest/gtest.h"
 #include "nanochat/dataloader.h"
 #include "nanochat/tokenizer.h"
+#include "tests/test_main.h"
 
 namespace {
 
-int g_failures = 0;
+using ::absl_testing::IsOk;
 
-void Fail(const std::string& message) {
-  std::fprintf(stderr, "FAIL: %s\n", message.c_str());
-  ++g_failures;
-}
+using ::absl_testing::IsOk;
 
 bool ReadBytes(std::istream& in, void* out, std::size_t count) {
   in.read(static_cast<char*>(out), static_cast<std::streamsize>(count));
@@ -167,16 +167,15 @@ void CheckRows(const Fixture& fixture,
   for (std::size_t step = 0; step < fixture.tokens.size(); ++step) {
     std::vector<int> tokens(expected);
     std::vector<int> targets(expected);
-    if (!loader.Next(tokens.data(), targets.data())) {
-      Fail("Next returned false at step " + std::to_string(step));
-      return;
-    }
+    ASSERT_TRUE(loader.Next(tokens.data(), targets.data()))
+        << "Next returned false at step " + std::to_string(step);
     if (tokens != fixture.tokens[step]) {
       for (std::size_t i = 0; i < expected; ++i) {
         if (tokens[i] != fixture.tokens[step][i]) {
-          Fail("token mismatch at step " + std::to_string(step) + " index " +
-               std::to_string(i) + ": got " + std::to_string(tokens[i]) +
-               ", want " + std::to_string(fixture.tokens[step][i]));
+          ADD_FAILURE() << "token mismatch at step " + std::to_string(step) +
+                               " index " + std::to_string(i) + ": got " +
+                               std::to_string(tokens[i]) + ", want " +
+                               std::to_string(fixture.tokens[step][i]);
           break;
         }
       }
@@ -184,9 +183,10 @@ void CheckRows(const Fixture& fixture,
     if (targets != fixture.targets[step]) {
       for (std::size_t i = 0; i < expected; ++i) {
         if (targets[i] != fixture.targets[step][i]) {
-          Fail("target mismatch at step " + std::to_string(step) + " index " +
-               std::to_string(i) + ": got " + std::to_string(targets[i]) +
-               ", want " + std::to_string(fixture.targets[step][i]));
+          ADD_FAILURE() << "target mismatch at step " + std::to_string(step) +
+                               " index " + std::to_string(i) + ": got " +
+                               std::to_string(targets[i]) + ", want " +
+                               std::to_string(fixture.targets[step][i]);
           break;
         }
       }
@@ -196,29 +196,16 @@ void CheckRows(const Fixture& fixture,
 
 }  // namespace
 
-int main(int argc, char** argv) {
-  if (argc < 3) {
-    std::fprintf(stderr, "loader_parity_test: usage: <fixture> <tokenizer>\n");
-    return 2;
-  }
+TEST(LoaderParityTest, Harness) {
+  ASSERT_GE(nanochat::TestArguments().size(), 2u)
+      << "the target names 2 fixture(s)";
   Fixture fixture;
-  const absl::Status read = ReadFixture(argv[1], &fixture);
-  if (!read.ok()) {
-    std::fprintf(stderr, "loader_parity_test: %s\n",
-                 std::string(read.message()).c_str());
-    return 2;
-  }
+  const absl::Status read = ReadFixture(nanochat::TestArguments()[0], &fixture);
+  ASSERT_THAT(read, IsOk());
   std::unique_ptr<nanochat::Tokenizer> tokenizer =
-      nanochat::LoadTokenizer(argv[2]);
-  if (tokenizer == nullptr) {
-    std::fprintf(stderr, "loader_parity_test: cannot load the tokenizer\n");
-    return 2;
-  }
+      nanochat::LoadTokenizer(nanochat::TestArguments()[1]);
+  ASSERT_NE(tokenizer, nullptr) << "cannot load the tokenizer";
   CheckRows(fixture, fixture.documents, tokenizer.get());
-  if (g_failures != 0) {
-    std::fprintf(stderr, "loader_parity_test: %d failure(s)\n", g_failures);
-    return 1;
-  }
-  std::printf("loader_parity_test: ok (%zu steps)\n", fixture.tokens.size());
-  return 0;
 }
+
+int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

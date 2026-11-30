@@ -16,15 +16,20 @@
 #include <string>
 #include <vector>
 
+#include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
+#include "gtest/gtest.h"
 #include "nanochat/kernels.h"
 #include "nanochat/model.h"
 #include "nanochat/tensor.h"
 #include "src/eval.h"
 #include "src/model_impl.h"
 #include "src/ops.h"
+#include "tests/test_main.h"
 
 namespace {
+
+using ::absl_testing::IsOk;
 
 using nanochat::ComputeType;
 using nanochat::Config;
@@ -35,13 +40,6 @@ using nanochat::ScoreResult;
 using nanochat::TrainModel;
 
 constexpr double kTolerance = 1e-4;
-
-int g_failures = 0;
-
-void Fail(const std::string& message) {
-  std::fprintf(stderr, "FAIL: %s\n", message.c_str());
-  ++g_failures;
-}
 
 Config TinyConfig() {
   Config config;
@@ -112,21 +110,17 @@ Reference RunReference(Model* model, const std::vector<int>& tokens,
 }
 
 void CheckClosed(double got, double want, const std::string& what) {
-  if (std::fabs(got - want) > kTolerance * (1.0 + std::fabs(want))) {
-    Fail(what + ": got " + std::to_string(got) + " want " +
-         std::to_string(want));
-  }
+  EXPECT_LE(std::fabs(got - want), kTolerance * (1.0 + std::fabs(want)))
+      << what + ": got " + std::to_string(got) + " want " +
+             std::to_string(want);
 }
 
 // Shapes, masking, and agreement with a hand-built forward, with a focus
 // request at a valid position and at a row's masked final position.
-void CheckShapeMaskingAndFocus() {
+TEST(EvalTest, ShapeMaskingAndFocus) {
   const Config config = TinyConfig();
   absl::StatusOr<std::unique_ptr<Model>> model_created = Model::Create(config);
-  if (!model_created.ok()) {
-    Fail("cannot create the model: " +
-         std::string(model_created.status().message()));
-  }
+  ASSERT_THAT(model_created, IsOk());
   std::unique_ptr<Model> model =
       model_created.ok() ? std::move(*model_created) : nullptr;
   model->InitWeights(1234);
@@ -150,24 +144,18 @@ void CheckShapeMaskingAndFocus() {
   nanochat::ScoreBatch(model.get(), tokens.data(), batch, seq, lengths.data(),
                        focus.data(), &results);
 
-  if (results.size() != static_cast<std::size_t>(batch)) {
-    Fail("ScoreBatch returned the wrong row count");
-    return;
-  }
+  ASSERT_EQ(results.size(), static_cast<std::size_t>(batch))
+      << "ScoreBatch returned the wrong row count";
   for (int b = 0; b < batch; ++b) {
-    if (results[static_cast<std::size_t>(b)].nll.size() !=
-            static_cast<std::size_t>(seq) ||
-        results[static_cast<std::size_t>(b)].argmax.size() !=
-            static_cast<std::size_t>(seq)) {
-      Fail("result row " + std::to_string(b) + " does not have seq entries");
-      return;
-    }
+    ASSERT_FALSE(results[static_cast<std::size_t>(b)].nll.size() !=
+                     static_cast<std::size_t>(seq) ||
+                 results[static_cast<std::size_t>(b)].argmax.size() !=
+                     static_cast<std::size_t>(seq))
+        << "result row " + std::to_string(b) + " does not have seq entries";
   }
-  if (results[0].focus_logits.size() != focus0.size() ||
-      results[1].focus_logits.size() != focus1.size()) {
-    Fail("ScoreBatch returned the wrong number of focused logits");
-    return;
-  }
+  ASSERT_FALSE(results[0].focus_logits.size() != focus0.size() ||
+               results[1].focus_logits.size() != focus1.size())
+      << "ScoreBatch returned the wrong number of focused logits";
 
   const std::vector<int> targets = ExpectedTargets(tokens, lengths, batch, seq);
   const Reference reference =
@@ -187,16 +175,15 @@ void CheckShapeMaskingAndFocus() {
             "nll row " + std::to_string(b) + " position " + std::to_string(p));
         const ComputeType* lrow =
             reference.logits.data() + index * static_cast<std::size_t>(padded);
-        if (result.argmax[static_cast<std::size_t>(p)] != Argmax(lrow, vocab)) {
-          Fail("argmax row " + std::to_string(b) + " position " +
-               std::to_string(p) + " disagrees with the raw logits");
-        }
+        EXPECT_EQ(result.argmax[static_cast<std::size_t>(p)],
+                  Argmax(lrow, vocab))
+            << "argmax row " + std::to_string(b) + " position " +
+                   std::to_string(p) + " disagrees with the raw logits";
       } else {
-        if (result.nll[static_cast<std::size_t>(p)] != 0.0f ||
-            result.argmax[static_cast<std::size_t>(p)] != -1) {
-          Fail("masked position (" + std::to_string(b) + ", " +
-               std::to_string(p) + ") is not zero/-1");
-        }
+        EXPECT_FALSE(result.nll[static_cast<std::size_t>(p)] != 0.0f ||
+                     result.argmax[static_cast<std::size_t>(p)] != -1)
+            << "masked position (" + std::to_string(b) + ", " +
+                   std::to_string(p) + ") is not zero/-1";
       }
     }
   }
@@ -224,13 +211,10 @@ void CheckShapeMaskingAndFocus() {
 
 // A null `lengths` treats every row as full length; a null `focus` leaves every
 // `focus_logits` empty.
-void CheckFullLengthNoFocus() {
+TEST(EvalTest, FullLengthNoFocus) {
   const Config config = TinyConfig();
   absl::StatusOr<std::unique_ptr<Model>> model_created = Model::Create(config);
-  if (!model_created.ok()) {
-    Fail("cannot create the model: " +
-         std::string(model_created.status().message()));
-  }
+  ASSERT_THAT(model_created, IsOk());
   std::unique_ptr<Model> model =
       model_created.ok() ? std::move(*model_created) : nullptr;
   model->InitWeights(7);
@@ -243,32 +227,28 @@ void CheckFullLengthNoFocus() {
   nanochat::ScoreBatch(model.get(), tokens.data(), batch, seq, nullptr, nullptr,
                        &results);
 
-  if (results.size() != static_cast<std::size_t>(batch)) {
-    Fail("full-length batch returned the wrong row count");
-    return;
-  }
+  ASSERT_EQ(results.size(), static_cast<std::size_t>(batch))
+      << "full-length batch returned the wrong row count";
   const std::vector<int> targets = ExpectedTargets(tokens, {}, batch, seq);
   const Reference reference =
       RunReference(model.get(), tokens, targets, batch, seq);
 
   for (int b = 0; b < batch; ++b) {
     const ScoreResult& result = results[static_cast<std::size_t>(b)];
-    if (!result.focus_logits.empty()) {
-      Fail("null focus produced focused logits");
-    }
+    EXPECT_TRUE(result.focus_logits.empty())
+        << "null focus produced focused logits";
     if (result.nll.size() != static_cast<std::size_t>(seq) ||
         result.argmax.size() != static_cast<std::size_t>(seq)) {
-      Fail("full-length row does not have seq entries");
+      FAIL() << "full-length row does not have seq entries";
       continue;
     }
     for (int p = 0; p < seq; ++p) {
       const std::size_t index =
           static_cast<std::size_t>(b) * seq + static_cast<std::size_t>(p);
       if (p == seq - 1) {
-        if (result.nll[static_cast<std::size_t>(p)] != 0.0f ||
-            result.argmax[static_cast<std::size_t>(p)] != -1) {
-          Fail("full-length final position is not masked");
-        }
+        EXPECT_FALSE(result.nll[static_cast<std::size_t>(p)] != 0.0f ||
+                     result.argmax[static_cast<std::size_t>(p)] != -1)
+            << "full-length final position is not masked";
       } else {
         CheckClosed(result.nll[static_cast<std::size_t>(p)],
                     reference.losses[index], "full-length nll");
@@ -278,13 +258,10 @@ void CheckFullLengthNoFocus() {
 }
 
 // A degenerate but legal input: every row length 0, every position masked.
-void CheckEmptyRows() {
+TEST(EvalTest, EmptyRows) {
   const Config config = TinyConfig();
   absl::StatusOr<std::unique_ptr<Model>> model_created = Model::Create(config);
-  if (!model_created.ok()) {
-    Fail("cannot create the model: " +
-         std::string(model_created.status().message()));
-  }
+  ASSERT_THAT(model_created, IsOk());
   std::unique_ptr<Model> model =
       model_created.ok() ? std::move(*model_created) : nullptr;
   model->InitWeights(3);
@@ -298,15 +275,12 @@ void CheckEmptyRows() {
   nanochat::ScoreBatch(model.get(), tokens.data(), batch, seq, lengths.data(),
                        nullptr, &results);
 
-  if (results.size() != 1) {
-    Fail("empty-row batch returned the wrong row count");
-    return;
-  }
+  ASSERT_EQ(results.size(), 1u)
+      << "empty-row batch returned the wrong row count";
   for (int p = 0; p < seq; ++p) {
-    if (results[0].nll[static_cast<std::size_t>(p)] != 0.0f ||
-        results[0].argmax[static_cast<std::size_t>(p)] != -1) {
-      Fail("an empty row has an unmasked position");
-    }
+    EXPECT_FALSE(results[0].nll[static_cast<std::size_t>(p)] != 0.0f ||
+                 results[0].argmax[static_cast<std::size_t>(p)] != -1)
+        << "an empty row has an unmasked position";
   }
 }
 
@@ -406,13 +380,10 @@ ExpectedBpb ExpectedOverRows(Model* model, const std::vector<PackedRow>& rows,
 // The metric over a batch of two rows and two steps, against the independent
 // recomputation, and against `total_nats / (ln(2) * total_bytes)` computed by
 // hand.
-void CheckPackedRows() {
+TEST(EvalTest, PackedRows) {
   const Config config = TinyConfig();
   absl::StatusOr<std::unique_ptr<Model>> model_created = Model::Create(config);
-  if (!model_created.ok()) {
-    Fail("cannot create the model: " +
-         std::string(model_created.status().message()));
-  }
+  ASSERT_THAT(model_created, IsOk());
   std::unique_ptr<Model> model =
       model_created.ok() ? std::move(*model_created) : nullptr;
   model->InitWeights(4242);
@@ -424,28 +395,20 @@ void CheckPackedRows() {
 
   const absl::StatusOr<nanochat::PackedBpb> evaluated =
       nanochat::EvaluatePackedRows(model.get(), shard, token_bytes, 2, 2);
-  if (!evaluated.ok()) {
-    Fail("packed rows: EvaluatePackedRows failed: " +
-         std::string(evaluated.status().message()));
-    return;
-  }
+  ASSERT_THAT(evaluated, IsOk());
   const nanochat::PackedBpb& result = *evaluated;
 
   const ExpectedBpb expected =
       ExpectedOverRows(model.get(), rows, seq, token_bytes);
-  if (expected.valid == 0 || expected.bytes == 0.0) {
-    Fail("packed rows: the shard has no valid targets");
-    return;
-  }
-  if (result.valid_targets != expected.valid) {
-    Fail("packed rows: valid_targets is " +
-         std::to_string(result.valid_targets) + ", want " +
-         std::to_string(expected.valid));
-  }
-  if (result.target_bytes != static_cast<std::int64_t>(expected.bytes)) {
-    Fail("packed rows: target_bytes is " + std::to_string(result.target_bytes) +
-         ", want " + std::to_string(expected.bytes));
-  }
+  ASSERT_FALSE(expected.valid == 0 || expected.bytes == 0.0)
+      << "packed rows: the shard has no valid targets";
+  EXPECT_EQ(result.valid_targets, expected.valid)
+      << "packed rows: valid_targets is " +
+             std::to_string(result.valid_targets) + ", want " +
+             std::to_string(expected.valid);
+  EXPECT_EQ(result.target_bytes, static_cast<std::int64_t>(expected.bytes))
+      << "packed rows: target_bytes is " + std::to_string(result.target_bytes) +
+             ", want " + std::to_string(expected.bytes);
   const double want_bpb =
       expected.nats / (std::log(2.0) * static_cast<double>(expected.bytes));
   CheckClosed(result.bpb, want_bpb, "packed rows: bpb");
@@ -471,19 +434,17 @@ void CheckPackedRows() {
               "packed rows: bpb from mean_loss * valid_targets");
 
   // The forward-only path leaves grad mode as it found it.
-  if (!model->grad_enabled()) Fail("packed rows: grad mode was not restored");
+  EXPECT_TRUE(model->grad_enabled())
+      << "packed rows: grad mode was not restored";
 }
 
 // The pass reads the shard once, so a shard shorter than `eval_steps *
 // device_batch` is an error with a message rather than a partial number (the
 // validation-length rule).
-void CheckPackedRowsTooShort() {
+TEST(EvalTest, PackedRowsTooShort) {
   const Config config = TinyConfig();
   absl::StatusOr<std::unique_ptr<Model>> model_created = Model::Create(config);
-  if (!model_created.ok()) {
-    Fail("cannot create the model: " +
-         std::string(model_created.status().message()));
-  }
+  ASSERT_THAT(model_created, IsOk());
   std::unique_ptr<Model> model =
       model_created.ok() ? std::move(*model_created) : nullptr;
   model->InitWeights(99);
@@ -497,13 +458,10 @@ void CheckPackedRowsTooShort() {
   // result.
   const absl::StatusOr<nanochat::PackedBpb> short_pass =
       nanochat::EvaluatePackedRows(model.get(), shard, token_bytes, 2, 2);
-  if (short_pass.ok()) {
-    Fail("packed rows: a shard shorter than one pass was accepted");
-    return;
-  }
-  if (short_pass.status().message().empty()) {
-    Fail("packed rows: the short shard gave no message");
-  }
+  ASSERT_FALSE(short_pass.ok())
+      << "packed rows: a shard shorter than one pass was accepted";
+  EXPECT_FALSE(short_pass.status().message().empty())
+      << "packed rows: the short shard gave no message";
 
   // A table that does not cover a target is an error too: silently scoring the
   // target at zero bytes would change the metric.
@@ -512,27 +470,14 @@ void CheckPackedRowsTooShort() {
       Flatten(TinyShard(2, seq, config.vocab_size), seq);
   const absl::StatusOr<nanochat::PackedBpb> uncovered =
       nanochat::EvaluatePackedRows(model.get(), full, short_table, 2, 1);
-  if (uncovered.ok()) {
-    Fail("packed rows: an uncovered target was accepted");
-  }
-  if (uncovered.status().message().empty()) {
-    Fail("packed rows: the uncovered target gave no message");
-  }
+  EXPECT_FALSE(uncovered.ok())
+      << "packed rows: an uncovered target was accepted";
+  EXPECT_FALSE(uncovered.status().message().empty())
+      << "packed rows: the uncovered target gave no message";
 }
 
 }  // namespace
 
-int main() {
-  CheckShapeMaskingAndFocus();
-  CheckFullLengthNoFocus();
-  CheckEmptyRows();
-  CheckPackedRows();
-  CheckPackedRowsTooShort();
+TEST(EvalTest, Harness) { std::printf("eval_test: all checks passed\n"); }
 
-  if (g_failures != 0) {
-    std::fprintf(stderr, "eval_test: %d check(s) failed\n", g_failures);
-    return 1;
-  }
-  std::printf("eval_test: all checks passed\n");
-  return 0;
-}
+int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

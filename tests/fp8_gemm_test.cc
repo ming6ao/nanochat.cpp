@@ -20,10 +20,12 @@
 #include <string>
 #include <vector>
 
+#include "gtest/gtest.h"
 #include "nanochat/fp8.h"
 #include "nanochat/kernels.h"
 #include "nanochat/sandbox.h"
 #include "nanochat/tensor.h"
+#include "tests/test_main.h"
 
 namespace {
 
@@ -32,13 +34,6 @@ using nanochat::Fp8Format;
 using nanochat::GemmMode;
 using nanochat::QuantizeFp8Params;
 using nanochat::ScaledGemmParams;
-
-int g_failures = 0;
-
-void Fail(const std::string& message) {
-  std::fprintf(stderr, "FAIL: %s\n", message.c_str());
-  ++g_failures;
-}
 
 std::string Format(const char* fmt, ...) {
   char buffer[512];
@@ -49,16 +44,11 @@ std::string Format(const char* fmt, ...) {
   return std::string(buffer);
 }
 
-void ExpectTrue(bool condition, const std::string& what) {
-  if (!condition) Fail(what);
-}
-
 void ExpectNear(double actual, double expected, double tolerance,
                 const std::string& what) {
-  if (!(std::fabs(actual - expected) <= tolerance)) {
-    Fail(Format("%s: got %.9g, want %.9g (tol %.3g)", what.c_str(), actual,
-                expected, tolerance));
-  }
+  EXPECT_TRUE((std::fabs(actual - expected) <= tolerance))
+      << Format("%s: got %.9g, want %.9g (tol %.3g)", what.c_str(), actual,
+                expected, tolerance);
 }
 
 // A deterministic generator, so the test has a fixed input and no dependency on
@@ -88,7 +78,7 @@ double BValue(const std::uint8_t* b, int k, int n, bool transpose, int p, int j,
   return DecodeFp8(b[j * k + p], format);
 }
 
-void TestQuantize() {
+TEST(Fp8GemmTest, Quantize) {
   // A tensor whose amax is 0.5, so the E4M3 scale is 448 / 0.5 = 896.
   const int count = 8;
   std::vector<float> source = {0.5f, -0.5f, 0.25f, -0.125f,
@@ -113,11 +103,11 @@ void TestQuantize() {
   const float scale = 1.0f / dequant;
   for (int i = 0; i < count; ++i) {
     const std::uint8_t expected = nanochat::Fp8E4M3Encode(source[i] * scale);
-    ExpectTrue(bytes[i] == expected,
-               Format("quantize byte %d matches the cast", i));
+    EXPECT_TRUE(bytes[i] == expected)
+        << Format("quantize byte %d matches the cast", i);
   }
-  ExpectTrue(bytes[0] == 0x7E || bytes[1] == 0xFE,
-             "the amax saturates the format");
+  EXPECT_TRUE(bytes[0] == 0x7E || bytes[1] == 0xFE)
+      << "the amax saturates the format";
 
   // An all-zero tensor keeps the floor, so the scale is finite.
   std::vector<ComputeType> zeros(count, nanochat::ComputeFromFloat(0.0f));
@@ -127,7 +117,7 @@ void TestQuantize() {
   ExpectNear(zero_dequant, 1e-12 / 448.0, 1e-12 / 448.0 * 1e-6,
              "all-zero dequantization");
   for (int i = 0; i < count; ++i) {
-    ExpectTrue(bytes[i] == 0, Format("all-zero byte %d is zero", i));
+    EXPECT_TRUE(bytes[i] == 0) << Format("all-zero byte %d is zero", i);
   }
 }
 
@@ -216,11 +206,11 @@ void CheckGemm(const std::string& name, GemmMode mode, int m, int n, int k,
     }
   }
   // The fp8 relative tolerance.
-  ExpectTrue(worst <= 1e-2, Format("%s relative error %.3g is within 1e-2",
-                                   name.c_str(), worst));
+  EXPECT_TRUE(worst <= 1e-2)
+      << Format("%s relative error %.3g is within 1e-2", name.c_str(), worst);
 }
 
-void TestGemm() {
+TEST(Fp8GemmTest, Gemm) {
   // The forward role: A is the activation [m, k], B is the weight [n, k].
   CheckGemm("forward E4M3", GemmMode::kForward, 64, 96, 32,
             /*transpose_a=*/false, /*transpose_b=*/true, Fp8Format::kE4M3,
@@ -242,14 +232,9 @@ void TestGemm() {
 
 }  // namespace
 
-int main() {
+TEST(Fp8GemmTest, Harness) {
   nanochat::RequireSandboxOrDie("test");
-  TestQuantize();
-  TestGemm();
-  if (g_failures != 0) {
-    std::printf("%d check(s) failed\n", g_failures);
-    return 1;
-  }
   std::printf("fp8 gemm: all checks passed\n");
-  return 0;
 }
+
+int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

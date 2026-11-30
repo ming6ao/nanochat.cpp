@@ -38,23 +38,14 @@
 
 #include "backends/cuda/device.h"
 #include "backends/cuda/launch_probe.h"
+#include "gtest/gtest.h"
 #include "nanochat/device_profile.h"
 #include "nanochat/kernels.h"
 #include "nanochat/sandbox.h"
 #include "nanochat/tensor.h"
+#include "tests/test_main.h"
 
 namespace {
-
-int g_failures = 0;
-
-void Fail(const std::string& message) {
-  std::fprintf(stderr, "FAIL: %s\n", message.c_str());
-  ++g_failures;
-}
-
-void ExpectTrue(bool condition, const std::string& what) {
-  if (!condition) Fail(what);
-}
 
 std::vector<std::string> Lines(const std::string& log) {
   std::vector<std::string> lines;
@@ -128,19 +119,19 @@ bool CanaryNamesProfile(const std::string& log, const std::string& profile) {
 int DriveTheRealBackend(const std::string& profile_name) {
   const nanochat::DeviceProfile* expected =
       nanochat::FindDeviceProfile(profile_name);
-  ExpectTrue(expected != nullptr,
-             "the simulated profile resolves in the device table");
+  EXPECT_TRUE(expected != nullptr)
+      << "the simulated profile resolves in the device table";
 
   const nanochat::Caps caps = nanochat::kernels::GetCaps();
-  ExpectTrue(caps.is_device, "GetCaps reports a device through the mock");
+  EXPECT_TRUE(caps.is_device) << "GetCaps reports a device through the mock";
   if (expected != nullptr) {
-    ExpectTrue(std::string(caps.device_name) == expected->name,
-               "the fabricated prop names the simulated profile");
-    ExpectTrue(caps.compute_major == expected->compute_major &&
-                   caps.compute_minor == expected->compute_minor,
-               "the fabricated prop reports the profile compute capability");
-    ExpectTrue(caps.has_tensor_cores == expected->has_tensor_cores,
-               "the fabricated prop reports the profile tensor-core flag");
+    EXPECT_TRUE(std::string(caps.device_name) == expected->name)
+        << "the fabricated prop names the simulated profile";
+    EXPECT_TRUE(caps.compute_major == expected->compute_major &&
+                caps.compute_minor == expected->compute_minor)
+        << "the fabricated prop reports the profile compute capability";
+    EXPECT_TRUE(caps.has_tensor_cores == expected->has_tensor_cores)
+        << "the fabricated prop reports the profile tensor-core flag";
   }
 
   constexpr int kM = 4;
@@ -152,8 +143,8 @@ int DriveTheRealBackend(const std::string& profile_name) {
       static_cast<std::size_t>(kK) * kN * sizeof(float)));
   float* c = static_cast<float*>(nanochat::kernels::Alloc(
       static_cast<std::size_t>(kM) * kN * sizeof(float)));
-  ExpectTrue(a != nullptr && b != nullptr && c != nullptr,
-             "Alloc returns device memory");
+  EXPECT_TRUE(a != nullptr && b != nullptr && c != nullptr)
+      << "Alloc returns device memory";
   if (a == nullptr || b == nullptr || c == nullptr) return 1;
 
   std::vector<float> host_a(static_cast<std::size_t>(kM) * kK, 1.0f);
@@ -185,8 +176,8 @@ int DriveTheRealBackend(const std::string& profile_name) {
   std::vector<float> host_c(static_cast<std::size_t>(kM) * kN, 0.0f);
   nanochat::kernels::Memcpy(host_c.data(), c, host_c.size() * sizeof(float),
                             nanochat::CopyDir::kDeviceToHost);
-  ExpectTrue(host_c.size() == static_cast<std::size_t>(kM) * kN,
-             "the device-to-host copy returned the output");
+  EXPECT_TRUE(host_c.size() == static_cast<std::size_t>(kM) * kN)
+      << "the device-to-host copy returned the output";
 
   // The scaled fp8 path. The mock records and validates the cublasLt call
   // shape; it does not compute. Only an fp8 profile accepts the call, so the
@@ -208,7 +199,7 @@ int DriveTheRealBackend(const std::string& profile_name) {
     const bool allocated = qx != nullptr && qw != nullptr &&
                            scale_x != nullptr && scale_w != nullptr &&
                            y != nullptr;
-    ExpectTrue(allocated, "the fp8 buffers allocate");
+    EXPECT_TRUE(allocated) << "the fp8 buffers allocate";
     if (allocated) {
       // A finite, positive scale: the mock checks the range, not the value.
       const float one = 1.0f;
@@ -271,61 +262,62 @@ void DriveTheFusedLaunchSurface() {
   // The first question the driver puts to the device. Zero means "no", and a
   // driver that reads it takes the phase loop: this is the simulated run's
   // answer, read through the real backend's own helper.
-  ExpectTrue(!SupportsCooperativeLaunch(),
-             "the mock answers 0 for cudaDevAttrCooperativeLaunch, so the "
-             "phase driver is the one a simulated run takes");
-  ExpectTrue(MultiprocessorCount() == 1, "the mock reports one multiprocessor");
+  EXPECT_TRUE(!SupportsCooperativeLaunch())
+      << "the mock answers 0 for cudaDevAttrCooperativeLaunch, so the "
+         "phase driver is the one a simulated run takes";
+  EXPECT_TRUE(MultiprocessorCount() == 1)
+      << "the mock reports one multiprocessor";
 
   // The persistent grid the cooperative driver would size: one block per
   // multiprocessor over one multiprocessor.
   const void* kernel = ProbeKernel();
-  ExpectTrue(ActiveBlocksPerMultiprocessor(kernel, kProbeBlockThreads,
-                                           kProbeDynamicSharedBytes) == 1,
-             "the occupancy query answers one block per SM through the mock");
-  ExpectTrue(
-      ResidentBlocks(kernel, kProbeBlockThreads, kProbeDynamicSharedBytes) == 1,
-      "a persistent grid sized from the mock is one block");
+  EXPECT_TRUE(ActiveBlocksPerMultiprocessor(kernel, kProbeBlockThreads,
+                                            kProbeDynamicSharedBytes) == 1)
+      << "the occupancy query answers one block per SM through the mock";
+  EXPECT_TRUE(
+      ResidentBlocks(kernel, kProbeBlockThreads, kProbeDynamicSharedBytes) == 1)
+      << "a persistent grid sized from the mock is one block";
 
   // An accepted cooperative launch. The mock records the launch and runs no
   // block, so `blocks_ran` stays zero; the record is what the log checks below
   // read.
   int blocks_ran = -1;
-  ExpectTrue(ProbeCooperativeLaunch(1, &blocks_ran) ==
-                 CooperativeLaunchOutcome::kLaunched,
-             "a one-block cooperative launch is accepted through the mock");
-  ExpectTrue(blocks_ran == 0,
-             "the mock records the cooperative launch and runs no block");
+  EXPECT_TRUE(ProbeCooperativeLaunch(1, &blocks_ran) ==
+              CooperativeLaunchOutcome::kLaunched)
+      << "a one-block cooperative launch is accepted through the mock";
+  EXPECT_TRUE(blocks_ran == 0)
+      << "the mock records the cooperative launch and runs no block";
 
   // The refusal the fused driver answers with its phase fallback: a grid above
   // what the device keeps resident at once.
   blocks_ran = -1;
-  ExpectTrue(ProbeCooperativeLaunch(2, &blocks_ran) ==
-                 CooperativeLaunchOutcome::kTooLarge,
-             "a grid above the resident capacity reports "
-             "cudaErrorCooperativeLaunchTooLarge");
-  ExpectTrue(blocks_ran == 0, "a refused cooperative launch runs no block");
+  EXPECT_TRUE(ProbeCooperativeLaunch(2, &blocks_ran) ==
+              CooperativeLaunchOutcome::kTooLarge)
+      << "a grid above the resident capacity reports "
+         "cudaErrorCooperativeLaunchTooLarge";
+  EXPECT_TRUE(blocks_ran == 0) << "a refused cooperative launch runs no block";
 }
 
 void CheckLog(const std::string& log, const std::string& profile,
               bool expect_tensor_cores) {
   // Invariant 7: the binding canary.
-  ExpectTrue(CanaryNamesProfile(log, profile),
-             "the canary names NANOCHAT_PROFILE");
+  EXPECT_TRUE(CanaryNamesProfile(log, profile))
+      << "the canary names NANOCHAT_PROFILE";
   const std::string other = profile == "h100" ? "t4" : "h100";
-  ExpectTrue(!CanaryNamesProfile(log, other),
-             "a canary for a different profile is not accepted");
+  EXPECT_TRUE(!CanaryNamesProfile(log, other))
+      << "a canary for a different profile is not accepted";
 
   // The mock actually ran and interposed the real backend's calls.
-  ExpectTrue(Contains(log, "\"call\":\"cudaMalloc\""),
-             "the mock recorded cudaMalloc");
-  ExpectTrue(Contains(log, "\"call\":\"cudaGetDeviceProperties_v2\""),
-             "the mock recorded cudaGetDeviceProperties_v2");
-  ExpectTrue(Contains(log, "\"call\":\"cudaMemcpy\""),
-             "the mock recorded cudaMemcpy");
-  ExpectTrue(Contains(log, "\"call\":\"cudaMemset\""),
-             "the mock recorded cudaMemset");
-  ExpectTrue(Contains(log, "\"call\":\"cudaDeviceSynchronize\""),
-             "the mock recorded cudaDeviceSynchronize");
+  EXPECT_TRUE(Contains(log, "\"call\":\"cudaMalloc\""))
+      << "the mock recorded cudaMalloc";
+  EXPECT_TRUE(Contains(log, "\"call\":\"cudaGetDeviceProperties_v2\""))
+      << "the mock recorded cudaGetDeviceProperties_v2";
+  EXPECT_TRUE(Contains(log, "\"call\":\"cudaMemcpy\""))
+      << "the mock recorded cudaMemcpy";
+  EXPECT_TRUE(Contains(log, "\"call\":\"cudaMemset\""))
+      << "the mock recorded cudaMemset";
+  EXPECT_TRUE(Contains(log, "\"call\":\"cudaDeviceSynchronize\""))
+      << "the mock recorded cudaDeviceSynchronize";
 
   // Both GEMM entry points were taken by the real gemm.cu. The single call is
   // `cublasSgemm_v2`; the batched call builds a cublasLt plan on its first use
@@ -333,8 +325,8 @@ void CheckLog(const std::string& log, const std::string& profile,
   // returns no algorithm (`backends/cuda/gemm.cu`, `GemmBatched`). The mock
   // answers the heuristic with one algorithm, so the batched call here is a
   // `cublasLtMatmul` with fp32 operands.
-  ExpectTrue(Contains(log, "\"call\":\"cublasSgemm_v2\""),
-             "gemm.cu's single-call path used cublasSgemm_v2");
+  EXPECT_TRUE(Contains(log, "\"call\":\"cublasSgemm_v2\""))
+      << "gemm.cu's single-call path used cublasSgemm_v2";
   bool batched = false;
   for (const std::string& line : Lines(log)) {
     if (line.find("\"call\":\"cublasGemmStridedBatchedEx\"") !=
@@ -350,7 +342,7 @@ void CheckLog(const std::string& log, const std::string& profile,
     if (line.find("\"verdict\":\"ok") == std::string::npos) continue;
     batched = true;
   }
-  ExpectTrue(batched, "gemm.cu's batched path reached a batched GEMM");
+  EXPECT_TRUE(batched) << "gemm.cu's batched path reached a batched GEMM";
 
   // Invariant 8: every *accepted* batched GEMM accumulates in fp32. The
   // compute type is the one the real gemm.cu chose, in whichever entry point it
@@ -375,14 +367,14 @@ void CheckLog(const std::string& log, const std::string& profile,
     // `ok` prefix rather than the exact token.
     if (line.find("\"verdict\":\"ok") == std::string::npos) continue;
     checked = true;
-    ExpectTrue(line.find("\"compute_type\":68") != std::string::npos,
-               "the batched GEMM accumulates with CUBLAS_COMPUTE_32F");
+    EXPECT_TRUE(line.find("\"compute_type\":68") != std::string::npos)
+        << "the batched GEMM accumulates with CUBLAS_COMPUTE_32F";
   }
   if (expect_tensor_cores) {
-    ExpectTrue(checked, "at least one accepted batched GEMM was recorded");
+    EXPECT_TRUE(checked) << "at least one accepted batched GEMM was recorded";
   } else {
-    ExpectTrue(!saw_tensor_core,
-               "a non-tensor-core profile records no tensor-core GEMM");
+    EXPECT_TRUE(!saw_tensor_core)
+        << "a non-tensor-core profile records no tensor-core GEMM";
   }
 
   // The scaled fp8 call shape. The fp8 call is the cublasLt matmul whose
@@ -390,71 +382,69 @@ void CheckLog(const std::string& log, const std::string& profile,
   // operand types select it.
   const nanochat::DeviceProfile* entry = nanochat::FindDeviceProfile(profile);
   if (entry != nullptr && entry->supports_fp8) {
-    ExpectTrue(Contains(log, "\"call\":\"cublasLtMatmul\""),
-               "the fp8 path issued cublasLtMatmul");
+    EXPECT_TRUE(Contains(log, "\"call\":\"cublasLtMatmul\""))
+        << "the fp8 path issued cublasLtMatmul";
     bool accepted = false;
     for (const std::string& line : Lines(log)) {
       if (line.find("\"call\":\"cublasLtMatmul\"") == std::string::npos) {
         continue;
       }
       if (line.find("\"fp8\":true") == std::string::npos) continue;
-      ExpectTrue(line.find("\"verdict\":\"ok") != std::string::npos,
-                 "the fp8 cublasLt call was accepted on an fp8 profile");
-      ExpectTrue(line.find("\"c_type\":0") != std::string::npos,
-                 "the fp8 call writes an fp32 accumulator");
+      EXPECT_TRUE(line.find("\"verdict\":\"ok") != std::string::npos)
+          << "the fp8 cublasLt call was accepted on an fp8 profile";
+      EXPECT_TRUE(line.find("\"c_type\":0") != std::string::npos)
+          << "the fp8 call writes an fp32 accumulator";
       accepted = true;
     }
-    ExpectTrue(accepted, "at least one cublasLtMatmul carried an fp8 operand");
+    EXPECT_TRUE(accepted)
+        << "at least one cublasLtMatmul carried an fp8 operand";
   }
 
   // The fused Muon build's three runtime names. A fused build asks all three
   // even when the launch it finally makes is the phase driver's, so every one
   // of them is a record of what the real backend asked and what the mock
   // answered.
-  ExpectTrue(HasRecord(log, "cudaDeviceGetAttribute",
-                       {"\"attribute\":95", "\"value\":0"}),
-             "the mock answered 0 for cudaDevAttrCooperativeLaunch");
-  ExpectTrue(HasRecord(log, "cudaDeviceGetAttribute",
-                       {"\"attribute\":16", "\"value\":1"}),
-             "the mock answered one multiprocessor");
-  ExpectTrue(HasRecord(log, "cudaOccupancyMaxActiveBlocksPerMultiprocessor",
-                       {"\"blocks\":1", "\"verdict\":\"ok\""}),
-             "the mock answered one block per multiprocessor, and recorded it");
+  EXPECT_TRUE(HasRecord(log, "cudaDeviceGetAttribute",
+                        {"\"attribute\":95", "\"value\":0"}))
+      << "the mock answered 0 for cudaDevAttrCooperativeLaunch";
+  EXPECT_TRUE(HasRecord(log, "cudaDeviceGetAttribute",
+                        {"\"attribute\":16", "\"value\":1"}))
+      << "the mock answered one multiprocessor";
+  EXPECT_TRUE(HasRecord(log, "cudaOccupancyMaxActiveBlocksPerMultiprocessor",
+                        {"\"blocks\":1", "\"verdict\":\"ok\""}))
+      << "the mock answered one block per multiprocessor, and recorded it";
   const std::string probe_threads =
       std::to_string(nanochat::cuda_backend::testing::kProbeBlockThreads);
-  ExpectTrue(
-      HasRecord(
-          log, "cudaLaunchCooperativeKernel",
-          {"\"grid_x\":1", "\"block_threads\":" + probe_threads,
-           "\"shared_bytes\":" +
-               std::to_string(
-                   nanochat::cuda_backend::testing::kProbeDynamicSharedBytes),
-           "\"cooperative\":true", "\"verdict\":\"ok\""}),
-      "the accepted cooperative launch is recorded with its grid, "
-      "block, and shared size");
-  ExpectTrue(HasRecord(log, "cudaLaunchCooperativeKernel",
-                       {"\"grid_blocks\":2", "\"resident_blocks\":1"}),
-             "the refused cooperative launch is recorded with both block "
-             "counts");
+  EXPECT_TRUE(HasRecord(
+      log, "cudaLaunchCooperativeKernel",
+      {"\"grid_x\":1", "\"block_threads\":" + probe_threads,
+       "\"shared_bytes\":" +
+           std::to_string(
+               nanochat::cuda_backend::testing::kProbeDynamicSharedBytes),
+       "\"cooperative\":true", "\"verdict\":\"ok\""}))
+      << "the accepted cooperative launch is recorded with its grid, "
+         "block, and shared size";
+  EXPECT_TRUE(HasRecord(log, "cudaLaunchCooperativeKernel",
+                        {"\"grid_blocks\":2", "\"resident_blocks\":1"}))
+      << "the refused cooperative launch is recorded with both block "
+         "counts";
 
   // A log without addresses stays comparable across runs.
-  ExpectTrue(log.find("0x") == std::string::npos,
-             "no pointer value appears in the log");
+  EXPECT_TRUE(log.find("0x") == std::string::npos)
+      << "no pointer value appears in the log";
 }
 
 }  // namespace
 
-int main() {
+TEST(CudaSimPreloadTest, Harness) {
   nanochat::RequireSandboxOrDie("test");
 
   const char* log_path = std::getenv("NANOCHAT_SIM_LOG");
   if (log_path == nullptr || *log_path == '\0') {
     // The runner sets this variable. A bare run of this binary proves nothing,
     // because the preload binds the calls only when the runner starts it.
-    std::printf(
-        "cuda sim preload: NANOCHAT_SIM_LOG is unset; run this through the "
-        "runner, `//tests:cuda_sim_preload_test`\n");
-    return 0;
+    GTEST_SKIP() << "NANOCHAT_SIM_LOG is unset; run this through the runner, "
+                    "`//tests:cuda_sim_preload_test`";
   }
   // The mock truncates its log on the first record (the canary), so the log
   // path itself must not be removed: the real CUDA runtime makes its first
@@ -469,18 +459,14 @@ int main() {
 
   const std::string log = ReadFile(log_path);
   if (log.empty()) {
-    Fail("the mock wrote no log; is LD_PRELOAD set to the interposer?");
+    FAIL() << "the mock wrote no log; is LD_PRELOAD set to the interposer?";
   } else {
     const nanochat::DeviceProfile* expected =
         nanochat::FindDeviceProfile(wanted);
     CheckLog(log, wanted, expected != nullptr && expected->has_tensor_cores);
   }
-
-  if (g_failures != 0) {
-    std::printf("%d check(s) failed\n", g_failures);
-    return 1;
-  }
   std::printf("cuda sim preload: all checks passed (profile=%s)\n",
               wanted.c_str());
-  return 0;
 }
+
+int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

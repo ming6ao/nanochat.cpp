@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "absl/status/status.h"
+#include "gtest/gtest.h"
 #include "nanochat/config.h"
 #include "nanochat/mesh.h"
 #include "nanochat/model.h"
@@ -21,6 +22,7 @@
 #include "nanochat/tensor.h"
 #include "src/mesh_runtime.h"
 #include "src/train.h"
+#include "tests/test_main.h"
 
 namespace {
 
@@ -32,13 +34,6 @@ using nanochat::Model;
 using nanochat::ParamView;
 
 constexpr std::uint64_t kSeed = 20241001;
-int g_failures = 0;
-
-void Fail(const std::string& message) {
-  std::fprintf(stderr, "FAIL: %s\n", message.c_str());
-  ++g_failures;
-}
-
 Config TinyConfig() {
   Config config;
   config.num_layers = 2;
@@ -86,10 +81,7 @@ void CompareParameters(const Model& a, const Model& b, const std::string& what,
                        double tolerance) {
   const std::vector<ParamView> pa = a.params();
   const std::vector<ParamView> pb = b.params();
-  if (pa.size() != pb.size()) {
-    Fail(what + ": parameter count mismatch");
-    return;
-  }
+  ASSERT_EQ(pa.size(), pb.size()) << what + ": parameter count mismatch";
   double worst = 0.0;
   for (std::size_t i = 0; i < pa.size(); ++i) {
     for (std::int64_t j = 0; j < pa[i].count; ++j) {
@@ -97,13 +89,12 @@ void CompareParameters(const Model& a, const Model& b, const std::string& what,
                                         static_cast<double>(pb[i].master[j])));
     }
   }
-  if (worst > tolerance) {
-    Fail(what + ": parameter mismatch, worst = " + std::to_string(worst));
-  }
+  EXPECT_LE(worst, tolerance)
+      << what + ": parameter mismatch, worst = " + std::to_string(worst);
 }
 
 // Two replicas equal one replica on the same global batch.
-void TestTwoReplicasEqualOne() {
+TEST(MeshRuntimeTest, TwoReplicasEqualOne) {
   const Config model = TinyConfig();
   const MeshRuntimeConfig config = TinyRuntimeConfig(model);
   const int rows = config.batch * config.seq;
@@ -120,10 +111,9 @@ void TestTwoReplicasEqualOne() {
     loss_pair = pair.TrainStep(tokens.data(), targets.data());
   }
 
-  if (std::fabs(loss_single - loss_pair) > 1e-4f) {
-    Fail("the global loss differs: one replica " + std::to_string(loss_single) +
-         ", two replicas " + std::to_string(loss_pair));
-  }
+  EXPECT_LE(std::fabs(loss_single - loss_pair), 1e-4f)
+      << "the global loss differs: one replica " + std::to_string(loss_single) +
+             ", two replicas " + std::to_string(loss_pair);
   CompareParameters(*single.model(0), *pair.model(0), "replica 0 vs one",
                     kReplicaTolerance);
   CompareParameters(*single.model(0), *pair.model(1), "replica 1 vs one",
@@ -131,7 +121,7 @@ void TestTwoReplicasEqualOne() {
 }
 
 // Four replicas equal one replica: the collective scales past a pair.
-void TestFourReplicasEqualOne() {
+TEST(MeshRuntimeTest, FourReplicasEqualOne) {
   const Config model = TinyConfig();
   MeshRuntimeConfig config = TinyRuntimeConfig(model);
   config.batch = 8;
@@ -153,7 +143,7 @@ void TestFourReplicasEqualOne() {
 }
 
 // The replicas of one runtime stay byte-identical after several steps.
-void TestReplicasStayEqual() {
+TEST(MeshRuntimeTest, ReplicasStayEqual) {
   const Config model = TinyConfig();
   const MeshRuntimeConfig config = TinyRuntimeConfig(model);
   const int rows = config.batch * config.seq;
@@ -169,24 +159,23 @@ void TestReplicasStayEqual() {
 }
 
 // The accessors and the configured shape.
-void TestRuntimeShape() {
+TEST(MeshRuntimeTest, RuntimeShape) {
   const Config model = TinyConfig();
   MeshRuntimeConfig config = TinyRuntimeConfig(model);
   MeshRuntime pair(MeshSpec::Data(2), config);
-  if (pair.world_size() != 2) Fail("world_size is not 2");
-  if (pair.global_batch() != config.batch) Fail("global_batch is wrong");
-  if (pair.slice_batch() != config.batch / 2) Fail("slice_batch is wrong");
-  if (pair.effective_seq() != config.seq) Fail("effective_seq is wrong");
-  if (pair.model(2) != nullptr) Fail("model(2) must be null");
-  if (pair.param_count(0) <= 0) Fail("replica 0 has no parameters");
-  if (pair.param_count(0) != pair.param_count(1)) {
-    Fail("the replicas have different parameter counts");
-  }
+  EXPECT_EQ(pair.world_size(), 2) << "world_size is not 2";
+  EXPECT_EQ(pair.global_batch(), config.batch) << "global_batch is wrong";
+  EXPECT_EQ(pair.slice_batch(), config.batch / 2) << "slice_batch is wrong";
+  EXPECT_EQ(pair.effective_seq(), config.seq) << "effective_seq is wrong";
+  EXPECT_EQ(pair.model(2), nullptr) << "model(2) must be null";
+  EXPECT_GT(pair.param_count(0), 0) << "replica 0 has no parameters";
+  EXPECT_EQ(pair.param_count(0), pair.param_count(1))
+      << "the replicas have different parameter counts";
 }
 
 // The step metrics: one loss per replica, the reduced gradient norm, and the
 // step time.
-void TestMetrics() {
+TEST(MeshRuntimeTest, Metrics) {
   const Config model = TinyConfig();
   const MeshRuntimeConfig config = TinyRuntimeConfig(model);
   const int rows = config.batch * config.seq;
@@ -195,33 +184,26 @@ void TestMetrics() {
 
   MeshRuntime pair(MeshSpec::Data(2), config);
   const std::uint64_t before = pair.ParamDigest(0);
-  if (before != pair.ParamDigest(1)) {
-    Fail("the replicas start unequal");
-  }
+  EXPECT_EQ(before, pair.ParamDigest(1)) << "the replicas start unequal";
   const float loss = pair.TrainStep(tokens.data(), targets.data());
-  if (pair.ParamDigest(0) != pair.ParamDigest(1)) {
-    Fail("the replica digest differs after a step");
-  }
-  if (pair.ParamDigest(0) == before) {
-    Fail("a step must change the parameters");
-  }
+  EXPECT_EQ(pair.ParamDigest(0), pair.ParamDigest(1))
+      << "the replica digest differs after a step";
+  EXPECT_NE(pair.ParamDigest(0), before) << "a step must change the parameters";
   const nanochat::MeshMetrics& metrics = pair.metrics();
-  if (static_cast<int>(metrics.loss.size()) != pair.world_size()) {
-    Fail("metrics.loss must hold one entry per replica");
-  }
-  if (metrics.step_seconds <= 0.0f) Fail("step_seconds must be positive");
-  if (metrics.grad_norm < 0.0f) Fail("grad_norm must not be negative");
+  EXPECT_EQ(static_cast<int>(metrics.loss.size()), pair.world_size())
+      << "metrics.loss must hold one entry per replica";
+  EXPECT_GT(metrics.step_seconds, 0.0f) << "step_seconds must be positive";
+  EXPECT_GE(metrics.grad_norm, 0.0f) << "grad_norm must not be negative";
   float mean = 0.0f;
   for (float value : metrics.loss) mean += value;
   mean /= static_cast<float>(metrics.loss.size());
-  if (std::fabs(mean - loss) > 1e-4f) {
-    Fail("the mean per-replica loss differs from TrainStep");
-  }
+  EXPECT_LE(std::fabs(mean - loss), 1e-4f)
+      << "the mean per-replica loss differs from TrainStep";
 }
 
 // A save carries the optimizer state and the step, so a resumed run continues
 // the schedule and equals one uninterrupted run.
-void TestResume() {
+TEST(MeshRuntimeTest, Resume) {
   const Config model = TinyConfig();
   const MeshRuntimeConfig config = TinyRuntimeConfig(model);
   const int rows = config.batch * config.seq;
@@ -232,16 +214,16 @@ void TestResume() {
   MeshRuntime uninterrupted(MeshSpec::Data(1), config);
   uninterrupted.TrainStep(tokens.data(), targets.data());
   uninterrupted.TrainStep(tokens.data(), targets.data());
-  if (uninterrupted.step() != 2) Fail("the step is not 2 after two steps");
+  EXPECT_EQ(uninterrupted.step(), 2) << "the step is not 2 after two steps";
 
   MeshRuntime resumed(MeshSpec::Data(1), config);
   resumed.TrainStep(tokens.data(), targets.data());
   resumed.Save(path);
-  if (resumed.step() != 1) Fail("the step is not 1 after one step");
+  EXPECT_EQ(resumed.step(), 1) << "the step is not 1 after one step";
 
   MeshRuntime restarted(MeshSpec::Data(1), config);
   restarted.Load(path);
-  if (restarted.step() != 1) Fail("the loaded step is not 1");
+  EXPECT_EQ(restarted.step(), 1) << "the loaded step is not 1";
   restarted.TrainStep(tokens.data(), targets.data());
 
   CompareParameters(*uninterrupted.model(0), *restarted.model(0),
@@ -254,7 +236,7 @@ void TestResume() {
 // fresh optimizer state must stay equal after one step: one loaded the
 // parameters through `LoadWeights`, and the other through the parameter-only
 // `Checkpointer::LoadModel`.
-void TestLoadWeightsKeepsOptimizerState() {
+TEST(MeshRuntimeTest, LoadWeightsKeepsOptimizerState) {
   const Config model = TinyConfig();
   const MeshRuntimeConfig config = TinyRuntimeConfig(model);
   const int rows = config.batch * config.seq;
@@ -270,23 +252,22 @@ void TestLoadWeightsKeepsOptimizerState() {
   if (const absl::Status saved =
           nanochat::Checkpointer::SaveModel(*source.model(0), params_path);
       !saved.ok()) {
-    Fail("params-only: save failed: " + std::string(saved.message()));
-    return;
+    ADD_FAILURE() << "params-only: save failed: " +
+                         std::string(saved.message());
   }
 
   // `LoadWeights` reads the full file but stops before the optimizer
   // section. The step stays at zero and the parameters arrive.
   MeshRuntime loaded(MeshSpec::Data(1), config);
   loaded.LoadWeights(full_path);
-  if (loaded.step() != 0) Fail("load_weights: the step moved");
+  EXPECT_EQ(loaded.step(), 0) << "load_weights: the step moved";
 
   // The reference runtime gets the same parameters through the parameter-only
   // loader, so it also keeps the fresh optimizer state.
   MeshRuntime reference(MeshSpec::Data(1), config);
-  if (!nanochat::Checkpointer::LoadModel(reference.model(0), params_path)) {
-    Fail("load_weights: the reference parameter-only load failed");
-    return;
-  }
+  ASSERT_TRUE(
+      nanochat::Checkpointer::LoadModel(reference.model(0), params_path))
+      << "load_weights: the reference parameter-only load failed";
 
   // One step from the same parameters and the same fresh optimizer state must
   // agree exactly. A loaded optimizer state would diverge.
@@ -302,7 +283,7 @@ void TestLoadWeightsKeepsOptimizerState() {
 // row contributes nothing, so the loss equals the loss over the valid rows
 // alone, and a different target on an ignored row changes nothing. This is the
 // one-device supervised fine-tuning path.
-void TestMaskedTargetsIgnoreLoss() {
+TEST(MeshRuntimeTest, MaskedTargetsIgnoreLoss) {
   const Config model = TinyConfig();
   MeshRuntimeConfig config = TinyRuntimeConfig(model);
   config.batch = 4;
@@ -322,10 +303,9 @@ void TestMaskedTargetsIgnoreLoss() {
       tokens.data(), targets.data(), config.batch, seq);
   const float valid = runtime.model(0)->ForwardLoss(
       tokens.data(), targets.data(), valid_rows, seq);
-  if (std::fabs(masked - valid) > 1e-5f) {
-    Fail("the masked loss differs from the valid-row loss: " +
-         std::to_string(masked) + " vs " + std::to_string(valid));
-  }
+  EXPECT_LE(std::fabs(masked - valid), 1e-5f)
+      << "the masked loss differs from the valid-row loss: " +
+             std::to_string(masked) + " vs " + std::to_string(valid);
 
   // Filling the ignored rows with a valid target changes the loss, so the
   // runtime honors the ignore index instead of treating it as token 0.
@@ -335,37 +315,20 @@ void TestMaskedTargetsIgnoreLoss() {
   }
   const float filled_loss = runtime.model(0)->ForwardLoss(
       tokens.data(), filled.data(), config.batch, seq);
-  if (std::fabs(masked - filled_loss) < 1e-6f) {
-    Fail("filling the ignored rows did not change the loss");
-  }
+  EXPECT_GE(std::fabs(masked - filled_loss), 1e-6f)
+      << "filling the ignored rows did not change the loss";
 
   // One runtime step returns the same masked loss.
   const float step_loss = runtime.TrainStep(tokens.data(), targets.data());
-  if (!std::isfinite(step_loss)) {
-    Fail("a masked runtime step returned a non-finite loss");
-  }
-  if (std::fabs(step_loss - masked) > 1e-5f) {
-    Fail("the runtime step loss differs from the masked forward loss: " +
-         std::to_string(step_loss) + " vs " + std::to_string(masked));
-  }
+  EXPECT_TRUE(std::isfinite(step_loss))
+      << "a masked runtime step returned a non-finite loss";
+  EXPECT_LE(std::fabs(step_loss - masked), 1e-5f)
+      << "the runtime step loss differs from the masked forward loss: " +
+             std::to_string(step_loss) + " vs " + std::to_string(masked);
 }
 
 }  // namespace
 
-int main() {
-  nanochat::RequireSandboxOrDie("test");
-  TestRuntimeShape();
-  TestMetrics();
-  TestTwoReplicasEqualOne();
-  TestFourReplicasEqualOne();
-  TestReplicasStayEqual();
-  TestResume();
-  TestLoadWeightsKeepsOptimizerState();
-  TestMaskedTargetsIgnoreLoss();
-  if (g_failures != 0) {
-    std::fprintf(stderr, "mesh_runtime_test: %d failure(s)\n", g_failures);
-    return 1;
-  }
-  std::printf("mesh_runtime_test: ok\n");
-  return 0;
-}
+TEST(MeshRuntimeTest, Harness) { nanochat::RequireSandboxOrDie("test"); }
+
+int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

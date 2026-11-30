@@ -18,21 +18,16 @@
 #include <string>
 #include <vector>
 
+#include "gtest/gtest.h"
 #include "nanochat/kernels.h"
 #include "nanochat/sandbox.h"
 #include "nanochat/tensor.h"
 #include "src/ops.h"
+#include "tests/test_main.h"
 
 namespace {
 
 using nanochat::ComputeType;
-
-int g_failures = 0;
-
-void Fail(const std::string& message) {
-  std::fprintf(stderr, "FAIL: %s\n", message.c_str());
-  ++g_failures;
-}
 
 std::string Format(const char* fmt, ...) {
   char buffer[512];
@@ -41,10 +36,6 @@ std::string Format(const char* fmt, ...) {
   std::vsnprintf(buffer, sizeof(buffer), fmt, args);
   va_end(args);
   return std::string(buffer);
-}
-
-void ExpectTrue(bool condition, const std::string& what) {
-  if (!condition) Fail(what);
 }
 
 // A deterministic, well-conditioned input. The values are positive, so the dot
@@ -87,7 +78,7 @@ std::vector<float> DownloadFloat(const float* device, std::size_t count) {
   return host;
 }
 
-void TestLinearFp8AgainstDense() {
+TEST(Fp8GraphTest, LinearFp8AgainstDense) {
   if constexpr (nanochat::kFp8Build) {
     // An eligible shape: both dimensions divide 16 and the smaller is 128 or
     // more.
@@ -118,7 +109,7 @@ void TestLinearFp8AgainstDense() {
     const bool allocated = x != nullptr && w != nullptr && y_dense != nullptr &&
                            y_fp8 != nullptr && qx != nullptr && qw != nullptr &&
                            scale_x != nullptr && scale_w != nullptr;
-    ExpectTrue(allocated, "the fp8 graph buffers allocate");
+    EXPECT_TRUE(allocated) << "the fp8 graph buffers allocate";
     if (!allocated) return;
 
     nanochat::ops::LinearForward(x, w, y_dense, rows, in, out);
@@ -143,12 +134,11 @@ void TestLinearFp8AgainstDense() {
     }
     // A single E4M3 matmul carries the raw 3-mantissa-bit error, which is wider
     // than the 1e-2 graph bound the loss aggregates.
-    ExpectTrue(
-        worst <= 5e-2,
-        Format("the fp8 linear matches the dense path (worst %.3g)", worst));
+    EXPECT_TRUE(worst <= 5e-2)
+        << Format("the fp8 linear matches the dense path (worst %.3g)", worst);
     // The two paths must differ, or the fp8 branch did not run. This catches a
     // build whose flag says fp8 but whose code took the dense path.
-    ExpectTrue(worst > 0.0, "the fp8 forward path ran (the result differs)");
+    EXPECT_TRUE(worst > 0.0) << "the fp8 forward path ran (the result differs)";
 
     nanochat::kernels::Free(x);
     nanochat::kernels::Free(w);
@@ -160,14 +150,14 @@ void TestLinearFp8AgainstDense() {
     nanochat::kernels::Free(scale_w);
   } else {
     // A dense build has no fp8 branch, so there is nothing to compare.
-    ExpectTrue(true, "the dense build skips the fp8 linear comparison");
+    EXPECT_TRUE(true) << "the dense build skips the fp8 linear comparison";
   }
 }
 
 // The fp8 backward against the dense backward at an eligible shape. The weight
 // gradient is fp32; the input gradient is the compute type. The contraction is
 // long enough that the per-element fp8 error averages down.
-void TestBackwardFp8AgainstDense() {
+TEST(Fp8GraphTest, BackwardFp8AgainstDense) {
   if constexpr (nanochat::kFp8Build) {
     const std::int64_t rows = 64;
     const std::int64_t in = 128;
@@ -205,7 +195,7 @@ void TestBackwardFp8AgainstDense() {
                            dx_dense != nullptr && dx_fp8 != nullptr &&
                            qa != nullptr && qb != nullptr &&
                            scale_a != nullptr && scale_b != nullptr;
-    ExpectTrue(allocated, "the fp8 backward buffers allocate");
+    EXPECT_TRUE(allocated) << "the fp8 backward buffers allocate";
     if (!allocated) return;
 
     nanochat::kernels::Memset(dw_dense, 0, w_count * sizeof(float));
@@ -238,10 +228,10 @@ void TestBackwardFp8AgainstDense() {
       const double error = std::fabs(a - b) / (std::fabs(a) + 1.0);
       if (error > worst) worst = error;
     }
-    ExpectTrue(
-        worst <= 5e-2,
-        Format("the fp8 backward matches the dense path (worst %.3g)", worst));
-    ExpectTrue(worst > 0.0, "the fp8 backward path ran (the result differs)");
+    EXPECT_TRUE(worst <= 5e-2) << Format(
+        "the fp8 backward matches the dense path (worst %.3g)", worst);
+    EXPECT_TRUE(worst > 0.0)
+        << "the fp8 backward path ran (the result differs)";
 
     nanochat::kernels::Free(x);
     nanochat::kernels::Free(w);
@@ -255,20 +245,15 @@ void TestBackwardFp8AgainstDense() {
     nanochat::kernels::Free(scale_a);
     nanochat::kernels::Free(scale_b);
   } else {
-    ExpectTrue(true, "the dense build skips the fp8 backward comparison");
+    EXPECT_TRUE(true) << "the dense build skips the fp8 backward comparison";
   }
 }
 
 }  // namespace
 
-int main() {
+TEST(Fp8GraphTest, Harness) {
   nanochat::RequireSandboxOrDie("test");
-  TestLinearFp8AgainstDense();
-  TestBackwardFp8AgainstDense();
-  if (g_failures != 0) {
-    std::printf("%d check(s) failed\n", g_failures);
-    return 1;
-  }
   std::printf("fp8 graph: all checks passed\n");
-  return 0;
 }
+
+int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

@@ -9,7 +9,7 @@
 # Everything here is CPU-only: it needs no toolkit, no driver, and no GPU.
 
 load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
-load("//:nanochat.bzl", "nanochat_copts", "precision_defines")
+load("//:nanochat.bzl", "gtest_deps", "nanochat_copts", "precision_defines")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -262,7 +262,7 @@ cc_test(
         "//backends/cuda/kernels:hopper_ops",
         "//backends/cuda/kernels/testing:sequence_test_utils",
         "//include/nanochat:nanochat",
-    ],
+    ] + gtest_deps(),
     size = "medium",
     tags = ["sim"],
 )
@@ -286,7 +286,7 @@ cc_test(
         ":emu_runtime",
         "//backends/cuda/kernels:hopper_ops",
         "//include/nanochat:nanochat",
-    ],
+    ] + gtest_deps(),
     size = "small",
     tags = ["sim"],
 )
@@ -472,7 +472,7 @@ cc_test(
         ":emulated_caps",
         ":emulated_gemm_wgmma",
         "//include/nanochat:nanochat",
-    ],
+    ] + gtest_deps(),
     size = "small",
     # It states the tree's one launch form and takes the encoder from the
     # emulation's own header, so it rides the default loop like the fp32 gate
@@ -507,7 +507,7 @@ cc_test(
         ":emu_runtime",
         "//backends/cuda/kernels:hopper_ops",
         "//include/nanochat:nanochat",
-    ],
+    ] + gtest_deps(),
     size = "small",
     tags = ["sim"],
 )
@@ -559,7 +559,7 @@ cc_test(
         # states the count of the element reads it reports.
         "//backends/cuda/kernels:hopper_ops",
         "//include/nanochat:nanochat",
-    ],
+    ] + gtest_deps(),
     size = "small",
     tags = ["sim"],
 )

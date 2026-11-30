@@ -27,13 +27,18 @@
 #include <string>
 #include <vector>
 
+#include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
+#include "gtest/gtest.h"
 #include "nanochat/model.h"
 #include "nanochat/sampler.h"
 #include "src/generate.h"
 #include "src/model_impl.h"
+#include "tests/test_main.h"
 
 namespace {
+
+using ::absl_testing::IsOk;
 
 using nanochat::ComputeType;
 using nanochat::Config;
@@ -56,13 +61,6 @@ constexpr double kTolerance = nanochat::kComputeIsBf16 ? 1e-3 : 1e-5;
 // the prefill logits and 6.1e-5 on the decode logits, so one path rounds an
 // intermediate that the other keeps wider. Find that intermediate, then tighten
 // this bound and record the result.
-
-int g_failures = 0;
-
-void Fail(const std::string& message) {
-  std::fprintf(stderr, "FAIL: %s\n", message.c_str());
-  ++g_failures;
-}
 
 Config TinyConfig() {
   Config config;
@@ -166,30 +164,25 @@ void CheckBatchMatchesNaive(Model* model, const Config& config,
                             const std::string& label) {
   std::vector<nanochat::GeneratedSequence> rows;
   nanochat::GenerateBatch(model, prompt, prompt_len, params, &rows);
-  if (rows.size() != stops.size()) {
-    Fail(label + ": row count " + std::to_string(rows.size()) + " want " +
-         std::to_string(stops.size()));
-    return;
-  }
+  ASSERT_EQ(rows.size(), stops.size())
+      << label + ": row count " + std::to_string(rows.size()) + " want " +
+             std::to_string(stops.size());
   for (std::size_t r = 0; r < rows.size(); ++r) {
     const NaiveRow want =
         NaiveGenerate(model, config, prompt, prompt_len, params, stops[r], r);
-    if (rows[r].tokens != want.tokens) {
-      Fail(label + ": row " + std::to_string(r) +
-           " tokens differ from the naive loop");
-    }
-    if (rows[r].mask != want.mask) {
-      Fail(label + ": row " + std::to_string(r) +
-           " mask differs from the naive loop");
-    }
-    if (rows[r].mask.size() != rows[r].tokens.size()) {
-      Fail(label + ": row " + std::to_string(r) +
-           " mask and tokens are not aligned");
-    }
+    EXPECT_EQ(rows[r].tokens, want.tokens)
+        << label + ": row " + std::to_string(r) +
+               " tokens differ from the naive loop";
+    EXPECT_EQ(rows[r].mask, want.mask)
+        << label + ": row " + std::to_string(r) +
+               " mask differs from the naive loop";
+    EXPECT_EQ(rows[r].mask.size(), rows[r].tokens.size())
+        << label + ": row " + std::to_string(r) +
+               " mask and tokens are not aligned";
     for (std::size_t i = 0; i < rows[r].mask.size(); ++i) {
       if (rows[r].mask[i] != 0 && rows[r].mask[i] != 1) {
-        Fail(label + ": row " + std::to_string(r) + " mask entry " +
-             std::to_string(i) + " is not 0 or 1");
+        ADD_FAILURE() << label + ": row " + std::to_string(r) + " mask entry " +
+                             std::to_string(i) + " is not 0 or 1";
         break;
       }
     }
@@ -202,8 +195,8 @@ void CheckBatchMatchesNaive(Model* model, const Config& config,
     if (stop >= 0) {
       for (std::size_t i = 0; i < rows[r].tokens.size(); ++i) {
         if (rows[r].mask[i] == 1 && rows[r].tokens[i] == stop) {
-          Fail(label + ": row " + std::to_string(r) +
-               " emitted its terminal id");
+          ADD_FAILURE() << label + ": row " + std::to_string(r) +
+                               " emitted its terminal id";
           break;
         }
       }
@@ -232,11 +225,9 @@ void CheckMultiPromptMatchesNaive(Model* model, const Config& config,
       model, prompts.data(), num_prompts, prompt_len, params,
       row_stops.empty() ? nullptr : row_stops.data(), &rows);
   const int want_rows = num_prompts * params.num_samples;
-  if (static_cast<int>(rows.size()) != want_rows) {
-    Fail(label + ": row count " + std::to_string(rows.size()) + " want " +
-         std::to_string(want_rows));
-    return;
-  }
+  ASSERT_EQ(static_cast<int>(rows.size()), want_rows)
+      << label + ": row count " + std::to_string(rows.size()) + " want " +
+             std::to_string(want_rows);
   for (int p = 0; p < num_prompts; ++p) {
     const int* prompt =
         prompts.data() + static_cast<std::size_t>(p) * prompt_len;
@@ -250,14 +241,12 @@ void CheckMultiPromptMatchesNaive(Model* model, const Config& config,
                            : params.stop_id;
       const NaiveRow want =
           NaiveGenerate(model, config, prompt, prompt_len, per_prompt, stop, s);
-      if (rows[static_cast<std::size_t>(r)].tokens != want.tokens) {
-        Fail(label + ": row " + std::to_string(r) +
-             " tokens differ from the naive loop");
-      }
-      if (rows[static_cast<std::size_t>(r)].mask != want.mask) {
-        Fail(label + ": row " + std::to_string(r) +
-             " mask differs from the naive loop");
-      }
+      EXPECT_EQ(rows[static_cast<std::size_t>(r)].tokens, want.tokens)
+          << label + ": row " + std::to_string(r) +
+                 " tokens differ from the naive loop";
+      EXPECT_EQ(rows[static_cast<std::size_t>(r)].mask, want.mask)
+          << label + ": row " + std::to_string(r) +
+                 " mask differs from the naive loop";
     }
   }
   std::printf("generate_test: %s matched the naive single-row loop\n",
@@ -296,23 +285,18 @@ void CheckSeedMix(Model* model, const Config& config,
   // Row independence, part one: the rows of one batch differ from each other.
   std::vector<nanochat::GeneratedSequence> four;
   nanochat::GenerateBatch(model, prompt.data(), prompt_len, params, &four);
-  if (four.size() != static_cast<std::size_t>(params.num_samples)) {
-    Fail("seed mix: the four-row batch returned " +
-         std::to_string(four.size()) + " rows");
-    return;
-  }
+  ASSERT_EQ(four.size(), static_cast<std::size_t>(params.num_samples))
+      << "seed mix: the four-row batch returned " +
+             std::to_string(four.size()) + " rows";
   for (std::size_t r = 0; r < four.size(); ++r) {
-    if (sampled_span(four[r]).empty()) {
-      Fail("seed mix: row " + std::to_string(r) + " sampled nothing");
-      return;
-    }
+    ASSERT_FALSE(sampled_span(four[r]).empty())
+        << "seed mix: row " + std::to_string(r) + " sampled nothing";
   }
   for (std::size_t a = 0; a < four.size(); ++a) {
     for (std::size_t b = a + 1; b < four.size(); ++b) {
-      if (sampled_span(four[a]) == sampled_span(four[b])) {
-        Fail("seed mix: rows " + std::to_string(a) + " and " +
-             std::to_string(b) + " draw the same stream");
-      }
+      EXPECT_NE(sampled_span(four[a]), sampled_span(four[b]))
+          << "seed mix: rows " + std::to_string(a) + " and " +
+                 std::to_string(b) + " draw the same stream";
     }
   }
 
@@ -323,29 +307,27 @@ void CheckSeedMix(Model* model, const Config& config,
   std::vector<nanochat::GeneratedSequence> single;
   nanochat::GenerateBatch(model, prompt.data(), prompt_len, one, &single);
   if (single.size() != 1) {
-    Fail("seed mix: the one-row batch returned " +
-         std::to_string(single.size()) + " rows");
-  } else if (single[0].tokens != four[0].tokens ||
-             single[0].mask != four[0].mask) {
-    Fail(
-        "seed mix: row 0 of a one-row batch differs from row 0 of a "
-        "four-row batch");
-  }
+    ADD_FAILURE() << "seed mix: the one-row batch returned " +
+                         std::to_string(single.size()) + " rows";
+  } else
+    EXPECT_FALSE(single[0].tokens != four[0].tokens ||
+                 single[0].mask != four[0].mask)
+        << "seed mix: row 0 of a one-row batch differs from row 0 of a "
+           "four-row batch";
 
   // Reproducibility: one seed, one batch, one answer.
   std::vector<nanochat::GeneratedSequence> again;
   nanochat::GenerateBatch(model, prompt.data(), prompt_len, params, &again);
   if (again.size() != four.size()) {
-    Fail("seed mix: a second call at one seed returned " +
-         std::to_string(again.size()) + " rows");
+    ADD_FAILURE() << "seed mix: a second call at one seed returned " +
+                         std::to_string(again.size()) + " rows";
   } else {
     for (std::size_t r = 0; r < four.size(); ++r) {
-      if (again[r].tokens != four[r].tokens || again[r].mask != four[r].mask) {
-        Fail(
-            "seed mix: a second call at one seed drew a different stream at "
-            "row " +
-            std::to_string(r));
-      }
+      EXPECT_FALSE(again[r].tokens != four[r].tokens ||
+                   again[r].mask != four[r].mask)
+          << "seed mix: a second call at one seed drew a different stream at "
+             "row " +
+                 std::to_string(r);
     }
   }
 
@@ -362,13 +344,12 @@ void CheckSeedMix(Model* model, const Config& config,
   nanochat::GenerateMultiPrompt(model, prompts.data(), 2, prompt_len, multi,
                                 nullptr, &rolled);
   if (rolled.size() != 4) {
-    Fail("seed mix: the two-prompt rollout returned " +
-         std::to_string(rolled.size()) + " rows");
-  } else if (sampled_span(rolled[0]) == sampled_span(rolled[2])) {
-    Fail(
-        "seed mix: row 0 of prompt 0 and row 0 of prompt 1 draw the same "
-        "stream");
-  }
+    ADD_FAILURE() << "seed mix: the two-prompt rollout returned " +
+                         std::to_string(rolled.size()) + " rows";
+  } else
+    EXPECT_NE(sampled_span(rolled[0]), sampled_span(rolled[2]))
+        << "seed mix: row 0 of prompt 0 and row 0 of prompt 1 draw the same "
+           "stream";
   std::printf(
       "generate_test: the seed mix separates rows, prompts, and steps\n");
 }
@@ -425,14 +406,12 @@ void CheckToolForcing(Model* model, const Config& config,
   std::vector<nanochat::GeneratedSequence> same;
   nanochat::GenerateBatchWithHook(model, prompt.data(), prompt_len, params,
                                   &none, &same);
-  if (same.size() != base.size()) {
-    Fail("an empty forcing hook changed the row count");
-    return;
-  }
+  ASSERT_EQ(same.size(), base.size())
+      << "an empty forcing hook changed the row count";
   for (std::size_t r = 0; r < base.size(); ++r) {
-    if (same[r].tokens != base[r].tokens || same[r].mask != base[r].mask) {
-      Fail("an empty forcing hook changed row " + std::to_string(r));
-    }
+    EXPECT_FALSE(same[r].tokens != base[r].tokens ||
+                 same[r].mask != base[r].mask)
+        << "an empty forcing hook changed row " + std::to_string(r);
   }
 
   // Effective prompt: the prepended beginning-of-sequence id then the prompt.
@@ -440,10 +419,8 @@ void CheckToolForcing(Model* model, const Config& config,
   if (params.bos_id >= 0) effective.push_back(params.bos_id);
   effective.insert(effective.end(), prompt.begin(), prompt.end());
   const std::size_t prefix = effective.size();
-  if (base.empty() || base[0].tokens.size() <= prefix) {
-    Fail("tool-forcing baseline produced no sampled token");
-    return;
-  }
+  ASSERT_FALSE(base.empty() || base[0].tokens.size() <= prefix)
+      << "tool-forcing baseline produced no sampled token";
   const int first_sampled = base[0].tokens[prefix];
 
   // Hand-decode the cache the way the engine must. The first `Decode` samples
@@ -470,47 +447,40 @@ void CheckToolForcing(Model* model, const Config& config,
   for (int id : forced_ids) {
     continuation = nanochat::Decode(model, id, kv.get(), sample);
   }
-  if (hand_first != first_sampled) {
-    Fail("hand-decode first token disagrees with the batch");
-  }
+  EXPECT_EQ(hand_first, first_sampled)
+      << "hand-decode first token disagrees with the batch";
 
   ScriptedToolHook hook(forced_ids, params.num_samples, false);
   std::vector<nanochat::GeneratedSequence> rows;
   nanochat::GenerateBatchWithHook(model, prompt.data(), prompt_len, params,
                                   &hook, &rows);
-  if (rows.size() != base.size()) {
-    Fail("forced batch row count changed");
-    return;
-  }
+  ASSERT_EQ(rows.size(), base.size()) << "forced batch row count changed";
   const std::size_t after_forced = prefix + 1 + forced_ids.size();
   for (std::size_t r = 0; r < rows.size(); ++r) {
     const nanochat::GeneratedSequence& row = rows[r];
     if (row.tokens.size() <= after_forced) {
-      Fail("row " + std::to_string(r) + " is shorter than the forced block");
+      ADD_FAILURE() << "row " + std::to_string(r) +
+                           " is shorter than the forced block";
       continue;
     }
-    if (row.tokens[prefix] != first_sampled || row.mask[prefix] != 1) {
-      Fail("row " + std::to_string(r) +
-           " did not keep the triggering sampled token");
-    }
+    EXPECT_FALSE(row.tokens[prefix] != first_sampled || row.mask[prefix] != 1)
+        << "row " + std::to_string(r) +
+               " did not keep the triggering sampled token";
     for (std::size_t i = 0; i < forced_ids.size(); ++i) {
-      if (row.tokens[prefix + 1 + i] != forced_ids[i]) {
-        Fail("row " + std::to_string(r) + " forced token " + std::to_string(i) +
-             " is wrong");
-      }
-      if (row.mask[prefix + 1 + i] != 0) {
-        Fail("row " + std::to_string(r) + " forced token " + std::to_string(i) +
-             " mask is not 0");
-      }
+      EXPECT_EQ(row.tokens[prefix + 1 + i], forced_ids[i])
+          << "row " + std::to_string(r) + " forced token " + std::to_string(i) +
+                 " is wrong";
+      EXPECT_EQ(row.mask[prefix + 1 + i], 0)
+          << "row " + std::to_string(r) + " forced token " + std::to_string(i) +
+                 " mask is not 0";
     }
     // This proves the forced ids were fed through the KV cache: the id sampled
     // after the block must match the hand-decoded cache.
-    if (row.tokens[after_forced] != continuation ||
-        row.mask[after_forced] != 1) {
-      Fail("row " + std::to_string(r) +
-           " continuation after the forced block differs from the "
-           "hand-decoded cache");
-    }
+    EXPECT_FALSE(row.tokens[after_forced] != continuation ||
+                 row.mask[after_forced] != 1)
+        << "row " + std::to_string(r) +
+               " continuation after the forced block differs from the "
+               "hand-decoded cache";
   }
 
   // A hook that ends the row after the forced block stops it early: the row is
@@ -522,11 +492,10 @@ void CheckToolForcing(Model* model, const Config& config,
                                   &stopper, &stopped);
   const std::size_t stopped_len = after_forced + 1;
   for (std::size_t r = 0; r < stopped.size(); ++r) {
-    if (stopped[r].tokens.size() != stopped_len) {
-      Fail("stopping hook row " + std::to_string(r) + " length " +
-           std::to_string(stopped[r].tokens.size()) + " want " +
-           std::to_string(stopped_len));
-    }
+    EXPECT_EQ(stopped[r].tokens.size(), stopped_len)
+        << "stopping hook row " + std::to_string(r) + " length " +
+               std::to_string(stopped[r].tokens.size()) + " want " +
+               std::to_string(stopped_len);
   }
   std::printf("generate_test: tool forcing matched the hand-decoded cache\n");
 }
@@ -555,7 +524,9 @@ std::vector<float> ReferenceLogits(TrainModel* impl, const Config& config,
   return out;
 }
 
-void Run() {
+// The whole generation surface on one tiny model: the batched path, the
+// multi-prompt path, the rollout seed mix, and tool forcing.
+TEST(GenerateTest, MatchesNaive) {
   const Config config = TinyConfig();
   const int vocab = config.vocab_size;
   const int seq = config.seq_len;
@@ -563,10 +534,7 @@ void Run() {
   const int total = prefill_len + 1;
 
   absl::StatusOr<std::unique_ptr<Model>> model_created = Model::Create(config);
-  if (!model_created.ok()) {
-    Fail("cannot create the model: " +
-         std::string(model_created.status().message()));
-  }
+  ASSERT_THAT(model_created, IsOk());
   std::unique_ptr<Model> model =
       model_created.ok() ? std::move(*model_created) : nullptr;
   model->InitWeights(20241001);
@@ -589,20 +557,18 @@ void Run() {
 
   // --- Cache A: prefill, then decode, comparing logits. ---
   std::unique_ptr<KvCache> kv = nanochat::CreateKvCache(config, seq);
-  if (kv->pos() != 0) Fail("fresh cache position is not zero");
+  EXPECT_EQ(kv->pos(), 0) << "fresh cache position is not zero";
 
   std::vector<float> prefill_logits(static_cast<std::size_t>(vocab));
   nanochat::PrefillLogits(model.get(), tokens.data(), prefill_len, kv.get(),
                           prefill_logits.data());
-  if (kv->pos() != prefill_len) {
-    Fail("prefill position: got " + std::to_string(kv->pos()) + " want " +
-         std::to_string(prefill_len));
-  }
+  EXPECT_EQ(kv->pos(), prefill_len)
+      << "prefill position: got " + std::to_string(kv->pos()) + " want " +
+             std::to_string(prefill_len);
   const double prefill_error = MaxDiff(prefill_logits, want_prev);
-  if (prefill_error > kTolerance) {
-    Fail("prefill last-position logits: max |diff| = " +
-         std::to_string(prefill_error));
-  }
+  EXPECT_LE(prefill_error, kTolerance)
+      << "prefill last-position logits: max |diff| = " +
+             std::to_string(prefill_error);
   std::printf("generate_test: prefill last-position max |diff| = %.3g\n",
               prefill_error);
 
@@ -610,15 +576,13 @@ void Run() {
   nanochat::DecodeLogits(model.get(),
                          tokens[static_cast<std::size_t>(prefill_len)],
                          kv.get(), decode_logits.data());
-  if (kv->pos() != prefill_len + 1) {
-    Fail("decode position: got " + std::to_string(kv->pos()) + " want " +
-         std::to_string(prefill_len + 1));
-  }
+  EXPECT_EQ(kv->pos(), prefill_len + 1)
+      << "decode position: got " + std::to_string(kv->pos()) + " want " +
+             std::to_string(prefill_len + 1);
   const double decode_error = MaxDiff(decode_logits, want_last);
-  if (decode_error > kTolerance) {
-    Fail("decode logits vs full forward: max |diff| = " +
-         std::to_string(decode_error));
-  }
+  EXPECT_LE(decode_error, kTolerance)
+      << "decode logits vs full forward: max |diff| = " +
+             std::to_string(decode_error);
   std::printf(
       "generate_test: decode-vs-full-forward last-position max |diff| = %.3g\n",
       decode_error);
@@ -639,10 +603,9 @@ void Run() {
       argmax = v;
     }
   }
-  if (greedy_id != argmax) {
-    Fail("greedy decode id: got " + std::to_string(greedy_id) + " want " +
-         std::to_string(argmax));
-  }
+  EXPECT_EQ(greedy_id, argmax) << "greedy decode id: got " +
+                                      std::to_string(greedy_id) + " want " +
+                                      std::to_string(argmax);
   std::printf("generate_test: greedy decode id %d (argmax %d)\n", greedy_id,
               argmax);
 
@@ -655,9 +618,8 @@ void Run() {
   sampled.seed = 123;
   const int sampled_id =
       nanochat::Decode(model.get(), tokens[prefill_len], kv3.get(), sampled);
-  if (sampled_id < 0 || sampled_id >= vocab) {
-    Fail("sampled id out of range: " + std::to_string(sampled_id));
-  }
+  EXPECT_FALSE(sampled_id < 0 || sampled_id >= vocab)
+      << "sampled id out of range: " + std::to_string(sampled_id);
   std::printf("generate_test: sampled decode id %d (vocab %d)\n", sampled_id,
               vocab);
 
@@ -682,7 +644,7 @@ void Run() {
       static_cast<std::size_t>(batched_prompt_len) +
       (greedy_probe.bos_id >= 0 ? 1 : 0);
   if (probe_row.tokens.size() < probe_prefix + 4) {
-    Fail("greedy probe did not produce enough tokens");
+    ADD_FAILURE() << "greedy probe did not produce enough tokens";
   } else {
     // Greedy with a prepended beginning-of-sequence id and a different terminal
     // id per row, so the rows stop at different lengths.
@@ -738,13 +700,12 @@ void Run() {
   nanochat::GenerateBatch(model.get(), batched_prompt.data(),
                           batched_prompt_len, sampled_batch, &sampled_b);
   if (sampled_a.size() != sampled_b.size()) {
-    Fail("sampled batch is not reproducible: row count changed");
+    FAIL() << "sampled batch is not reproducible: row count changed";
   } else {
     for (std::size_t r = 0; r < sampled_a.size(); ++r) {
-      if (sampled_a[r].tokens != sampled_b[r].tokens ||
-          sampled_a[r].mask != sampled_b[r].mask) {
-        Fail("sampled batch is not reproducible at row " + std::to_string(r));
-      }
+      EXPECT_FALSE(sampled_a[r].tokens != sampled_b[r].tokens ||
+                   sampled_a[r].mask != sampled_b[r].mask)
+          << "sampled batch is not reproducible at row " + std::to_string(r);
     }
   }
 
@@ -814,15 +775,15 @@ void Run() {
     nanochat::GenerateMultiPrompt(model.get(), multi_prompts.data(), 0,
                                   multi_prompt_len, multi, row_stops.data(),
                                   &empty);
-    if (!empty.empty()) Fail("zero-prompt rollout produced rows");
+    EXPECT_TRUE(empty.empty()) << "zero-prompt rollout produced rows";
     nanochat::GenerateMultiPrompt(model.get(), nullptr, multi_prompts_count,
                                   multi_prompt_len, multi, row_stops.data(),
                                   &empty);
-    if (!empty.empty()) Fail("null-prompt rollout produced rows");
+    EXPECT_TRUE(empty.empty()) << "null-prompt rollout produced rows";
     nanochat::GenerateMultiPrompt(model.get(), multi_prompts.data(),
                                   multi_prompts_count, 0, multi,
                                   row_stops.data(), &empty);
-    if (!empty.empty()) Fail("zero-length prompt rollout produced rows");
+    EXPECT_TRUE(empty.empty()) << "zero-length prompt rollout produced rows";
   }
 
   // --- Tool forcing (item P1). ---
@@ -831,12 +792,8 @@ void Run() {
 
 }  // namespace
 
-int main() {
-  Run();
-  if (g_failures != 0) {
-    std::fprintf(stderr, "generate_test: %d check(s) failed\n", g_failures);
-    return 1;
-  }
+TEST(GenerateTest, Harness) {
   std::printf("generate_test: all checks passed\n");
-  return 0;
 }
+
+int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

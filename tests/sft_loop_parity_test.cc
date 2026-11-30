@@ -36,9 +36,11 @@
 #include <string>
 #include <vector>
 
+#include "gtest/gtest.h"
 #include "nanochat/scheduler.h"
 #include "src/sft_shard.h"
 #include "tests/oracle_fixture.h"
+#include "tests/test_main.h"
 
 namespace {
 
@@ -59,13 +61,7 @@ constexpr double kProgressAtol = 1e-6;
 // for a different token-byte table or a different metric.
 constexpr double kEvalLossRtol = 0.05;
 
-int g_failures = 0;
 double g_max_schedule_error = 0.0;
-
-void Fail(const std::string& message) {
-  std::fprintf(stderr, "FAIL: %s\n", message.c_str());
-  ++g_failures;
-}
 
 std::string Format(const char* fmt, ...) {
   char buffer[512];
@@ -76,10 +72,11 @@ std::string Format(const char* fmt, ...) {
   return std::string(buffer);
 }
 
-std::string LocateFile(int argc, char** argv, int index, const char* relative) {
+std::string LocateFile(int index, const char* relative) {
   std::vector<std::string> candidates;
-  if (argc > index && argv[index] != nullptr && argv[index][0] != '\0') {
-    candidates.emplace_back(argv[index]);
+  const std::vector<std::string>& arguments = nanochat::TestArguments();
+  if (static_cast<int>(arguments.size()) >= index) {
+    candidates.emplace_back(arguments[static_cast<std::size_t>(index) - 1]);
   }
   const auto env = [](const char* name) -> std::string {
     const char* value = std::getenv(name);
@@ -120,10 +117,8 @@ std::int64_t ScalarInt(const Fixture& fixture, const std::string& name) {
 void CheckSchedule(const std::string& what, double got, double want) {
   const double diff = std::fabs(got - want);
   g_max_schedule_error = std::max(g_max_schedule_error, diff);
-  if (diff > kScheduleAtol + kScheduleRtol * std::fabs(want)) {
-    Fail(Format("%s: got %.9g want %.9g (|diff|=%.3g)", what.c_str(), got, want,
-                diff));
-  }
+  EXPECT_LE(diff, kScheduleAtol + kScheduleRtol * std::fabs(want)) << Format(
+      "%s: got %.9g want %.9g (|diff|=%.3g)", what.c_str(), got, want, diff);
 }
 
 // The pinned section 5.2 schedule, read from the step fixture.
@@ -151,8 +146,8 @@ SchedulerConfig SchedulerFromStepFixture(const Fixture& step_fixture,
   return sched;
 }
 
-void Run(const std::string& loop_path, const std::string& step_path,
-         const std::string& shard_path) {
+void RunParity(const std::string& loop_path, const std::string& step_path,
+               const std::string& shard_path) {
   const Fixture loop = Fixture::Load(loop_path);
   const Fixture step = Fixture::Load(step_path);
   if (ScalarInt(loop, "config/version") != 1 ||
@@ -172,16 +167,14 @@ void Run(const std::string& loop_path, const std::string& step_path,
 
   // The evaluation cadence of section 5.4. The trace evaluates once, at the
   // final step, which is the evaluation the reference always runs.
-  if (ScalarInt(loop, "config/eval_every") != 200 ||
-      ScalarInt(loop, "config/eval_tokens") != 40 * 524288 ||
-      ScalarInt(loop, "config/chatcore_every") != 200 ||
-      ScalarInt(loop, "config/chatcore_max_cat") != -1 ||
-      ScalarInt(loop, "config/chatcore_max_sample") != 24) {
-    Fail("the recorded evaluation cadence is not the pinned section 5.4 one");
-  }
-  if (ScalarInt(loop, "config/eval_at") != steps) {
-    Fail("the recorded evaluation is not at the final step");
-  }
+  EXPECT_FALSE(ScalarInt(loop, "config/eval_every") != 200 ||
+               ScalarInt(loop, "config/eval_tokens") != 40 * 524288 ||
+               ScalarInt(loop, "config/chatcore_every") != 200 ||
+               ScalarInt(loop, "config/chatcore_max_cat") != -1 ||
+               ScalarInt(loop, "config/chatcore_max_sample") != 24)
+      << "the recorded evaluation cadence is not the pinned section 5.4 one";
+  EXPECT_EQ(ScalarInt(loop, "config/eval_at"), steps)
+      << "the recorded evaluation is not at the final step";
 
   // The shard the loop consumed, and the widths the fixture claims for it.
   nanochat::SftShard shard;
@@ -191,12 +184,10 @@ void Run(const std::string& loop_path, const std::string& step_path,
     throw std::runtime_error("cannot read the packed shard: " +
                              std::string(shard_status.message()));
   }
-  if (shard.rows != rows) {
-    Fail(Format("config/rows %d, the shard holds %d rows", rows, shard.rows));
-  }
-  if (shard.seq != seq) {
-    Fail(Format("config/seq_len %d, the shard holds %d", seq, shard.seq));
-  }
+  EXPECT_EQ(shard.rows, rows)
+      << Format("config/rows %d, the shard holds %d rows", rows, shard.rows);
+  EXPECT_EQ(shard.seq, seq)
+      << Format("config/seq_len %d, the shard holds %d", seq, shard.seq);
 
   const Scheduler scheduler(SchedulerFromStepFixture(step, steps));
 
@@ -216,9 +207,8 @@ void Run(const std::string& loop_path, const std::string& step_path,
     const std::string prefix = "loop/" + std::to_string(k);
     // The reference loop counter is 0-based; the C++ counter is 1-based (D2).
     const int it = static_cast<int>(ScalarInt(loop, prefix + "/step"));
-    if (it != k - 1) {
-      Fail(Format("%s/step: got %d want %d", prefix.c_str(), it, k - 1));
-    }
+    EXPECT_EQ(it, k - 1) << Format("%s/step: got %d want %d", prefix.c_str(),
+                                   it, k - 1);
 
     // The progress stream: the reference advances progress once per step and
     // keeps the running maximum, so the recorded value is the step fraction of
@@ -227,24 +217,20 @@ void Run(const std::string& loop_path, const std::string& step_path,
         static_cast<float>(ScalarF32(loop, prefix + "/progress"));
     const float expected_progress =
         static_cast<float>(k) / static_cast<float>(steps);
-    if (std::fabs(progress - expected_progress) > kProgressAtol) {
-      Fail(Format("%s/progress: got %.9g want %.9g", prefix.c_str(), progress,
-                  expected_progress));
-    }
-    if (progress <= previous_progress) {
-      Fail(prefix + "/progress is not increasing");
-    }
+    EXPECT_LE(std::fabs(progress - expected_progress), kProgressAtol)
+        << Format("%s/progress: got %.9g want %.9g", prefix.c_str(), progress,
+                  expected_progress);
+    EXPECT_GT(progress, previous_progress)
+        << prefix + "/progress is not increasing";
     previous_progress = progress;
 
     // The epoch counter: every `rows` consumed rows wrap back to the start.
     const int consumed = k * rows_per_step;
     const int expected_epoch = (consumed - 1) / rows + 1;
     const int epoch = static_cast<int>(ScalarInt(loop, prefix + "/epoch"));
-    if (epoch != expected_epoch) {
-      Fail(Format("%s/epoch: got %d want %d", prefix.c_str(), epoch,
-                  expected_epoch));
-    }
-    if (epoch < previous_epoch) Fail(prefix + "/epoch went backwards");
+    EXPECT_EQ(epoch, expected_epoch) << Format(
+        "%s/epoch: got %d want %d", prefix.c_str(), epoch, expected_epoch);
+    EXPECT_GE(epoch, previous_epoch) << prefix + "/epoch went backwards";
     previous_epoch = epoch;
 
     // The learning-rate multiplier, from the recorded progress (D1).
@@ -266,30 +252,29 @@ void Run(const std::string& loop_path, const std::string& step_path,
     // is what the reference logs and what `src/sft_command.cc` prints.
     const double loss = ScalarF32(loop, "train/loss/" + std::to_string(k));
     if (!std::isfinite(loss) || loss <= 0.0) {
-      Fail(Format("train/loss/%d is not a positive finite loss", k));
-    } else if (k > 1 && loss >= previous_loss) {
-      Fail(Format("train/loss/%d %.9g does not improve on %.9g", k, loss,
-                  previous_loss));
-    }
+      ADD_FAILURE() << Format("train/loss/%d is not a positive finite loss", k);
+    } else
+      EXPECT_FALSE(k > 1 && loss >= previous_loss)
+          << Format("train/loss/%d %.9g does not improve on %.9g", k, loss,
+                    previous_loss);
     previous_loss = loss;
   }
 
-  if (schedule_disagreements == 0) {
-    Fail(
-        "the progress curve and the step-count curve agree on every step, so "
-        "the fixture does not pin design decision D1");
-  }
+  EXPECT_NE(schedule_disagreements, 0)
+      << "the progress curve and the step-count curve agree on every step, so "
+         "the fixture does not pin design decision D1";
 
   // The final evaluation (design decision D6): `val/bpb/8` is bits per byte
   // over the packed rows, so the token-byte table times the shard's valid
   // targets must reproduce it at the recorded loss scale.
   const double bpb = ScalarF32(loop, "val/bpb/8");
   if (!std::isfinite(bpb) || bpb <= 0.0 || bpb >= 8.0) {
-    Fail(Format("val/bpb/8 %.9g is not a plausible bits-per-byte", bpb));
+    ADD_FAILURE() << Format("val/bpb/8 %.9g is not a plausible bits-per-byte",
+                            bpb);
   } else {
     const Tensor& table = loop.Get("config/token_bytes");
     if (table.numel() < 256) {
-      Fail("config/token_bytes: fewer entries than the vocabulary");
+      ADD_FAILURE() << "config/token_bytes: fewer entries than the vocabulary";
     } else {
       const std::int32_t* token_bytes = table.i32();
       std::int64_t valid_targets = 0;
@@ -298,8 +283,8 @@ void Run(const std::string& loop_path, const std::string& step_path,
         const int target = shard.targets[i];
         if (target < 0) continue;
         if (target >= table.numel()) {
-          Fail(Format("the shard target %d is outside the token-byte table",
-                      target));
+          ADD_FAILURE() << Format(
+              "the shard target %d is outside the token-byte table", target);
           break;
         }
         ++valid_targets;
@@ -312,15 +297,15 @@ void Run(const std::string& loop_path, const std::string& step_path,
             total_nats / static_cast<double>(valid_targets);
         const double train_loss =
             ScalarF32(loop, "train/loss/" + std::to_string(steps));
-        if (std::fabs(mean_nats - train_loss) >
-            kEvalLossRtol * std::fabs(train_loss)) {
-          Fail(Format(
-              "val/bpb/8 implies a mean loss of %.9g nats, the recorded loss "
-              "curve ends at %.9g",
-              mean_nats, train_loss));
-        }
+        EXPECT_FALSE(std::fabs(mean_nats - train_loss) >
+                     kEvalLossRtol * std::fabs(train_loss))
+            << Format(
+                   "val/bpb/8 implies a mean loss of %.9g nats, the recorded "
+                   "loss "
+                   "curve ends at %.9g",
+                   mean_nats, train_loss);
       } else {
-        Fail("the shard has no valid target to score");
+        ADD_FAILURE() << "the shard has no valid target to score";
       }
     }
   }
@@ -328,32 +313,26 @@ void Run(const std::string& loop_path, const std::string& step_path,
   // The ChatCORE record is the sentinel of an unmeasured run: the
   // trace records the cadence, not a value, so a test must accept -1 rather
   // than compare it against a measurement.
-  if (ScalarInt(loop, "config/chatcore_measured") != 0) {
-    Fail("config/chatcore_measured is 1, but the trace measures no ChatCORE");
-  }
-  if (ScalarF32(loop, "chatcore/8") != -1.0f) {
-    Fail("chatcore/8 is not the -1 sentinel");
-  }
+  EXPECT_EQ(ScalarInt(loop, "config/chatcore_measured"), 0)
+      << "config/chatcore_measured is 1, but the trace measures no ChatCORE";
+  EXPECT_EQ(ScalarF32(loop, "chatcore/8"), -1.0f)
+      << "chatcore/8 is not the -1 sentinel";
 }
 
 }  // namespace
 
-int main(int argc, char** argv) {
+TEST(SftLoopParityTest, Harness) {
   try {
-    Run(LocateFile(argc, argv, 1, "tests/data/sft_loop_fixture.bin"),
-        LocateFile(argc, argv, 2, "tests/data/sft_step_fixture.bin"),
-        LocateFile(argc, argv, 3, "tests/data/sft_rows_fixture.nchsft"));
+    RunParity(LocateFile(1, "tests/data/sft_loop_fixture.bin"),
+              LocateFile(2, "tests/data/sft_step_fixture.bin"),
+              LocateFile(3, "tests/data/sft_rows_fixture.nchsft"));
   } catch (const std::exception& error) {
-    std::fprintf(stderr, "sft_loop_parity: %s\n", error.what());
-    return 1;
-  }
-  if (g_failures != 0) {
-    std::fprintf(stderr, "sft_loop_parity: %d failure(s)\n", g_failures);
-    return 1;
+    FAIL() << error.what();
   }
   std::printf(
       "sft_loop_parity: OK (progress, rate multiplier, momentum, epoch, loss "
       "curve, and the packed bits-per-byte; max schedule |diff| %.3g)\n",
       g_max_schedule_error);
-  return 0;
 }
+
+int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

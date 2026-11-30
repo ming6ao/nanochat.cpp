@@ -8,6 +8,7 @@ load(
     "//:nanochat.bzl",
     "cuda_library",
     "cuda_test",
+    "gtest_deps",
     "nanochat_copts",
     "nanochat_cuda_copts",
     "precision_defines",
@@ -113,7 +114,7 @@ cc_test(
         ":ring_schedule",
         ":transport",
         "//include/nanochat:nanochat",
-    ],
+    ] + gtest_deps(),
     size = "small",
 )
 
@@ -127,7 +128,7 @@ cc_test(
         ":ring_schedule",
         ":transport",
         "//include/nanochat:nanochat",
-    ],
+    ] + gtest_deps(),
     size = "small",
 )
 
@@ -154,9 +155,10 @@ cc_test(
             "//src:distributed_seam",
         ],
         "//conditions:default": [],
-    }),
+    }) + gtest_deps(),
     size = "small",
 )
+
 
 # Aggregation point consumed by //:all_tests.
 test_suite(name = "all", tests = [

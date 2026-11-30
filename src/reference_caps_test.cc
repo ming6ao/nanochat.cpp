@@ -12,22 +12,15 @@
 #include <cstdio>
 #include <string>
 
+#include "gtest/gtest.h"
 #include "nanochat/kernels.h"
 #include "nanochat/model_spec.h"
 #include "nanochat/plan.h"
 #include "nanochat/tensor.h"
 #include "src/capability_names.h"
+#include "tests/test_main.h"
 
 namespace {
-
-int g_failures = 0;
-
-void Check(bool condition, const std::string& what) {
-  if (!condition) {
-    std::fprintf(stderr, "reference caps: FAILED - %s\n", what.c_str());
-    ++g_failures;
-  }
-}
 
 int BitCount(std::uint64_t mask) {
   int count = 0;
@@ -51,66 +44,66 @@ std::uint64_t ExpectedReferenceMask() {
 }
 
 // The declaration is the answer, and dtype support reads its precision bits.
-void TestReportedMask() {
+TEST(ReferenceCapsTest, ReportedMask) {
   const nanochat::Caps caps = nanochat::kernels::GetCaps();
-  Check(!caps.is_device,
-        "the reference backend reports the host, not a device");
-  Check(caps.feature_mask == ExpectedReferenceMask(),
-        "the reference backend reports every declared bit (the vocabulary "
-        "minus the four overrides and the fp8 pair)");
-  Check(BitCount(caps.feature_mask) == 9,
-        "the reference declaration carries nine bits");
-  Check(caps.Supports(nanochat::DType::kFp32) ==
-            caps.HasFeature(nanochat::kFeatureFp32),
-        "fp32 dtype support reads the fp32 bit");
-  Check(caps.Supports(nanochat::DType::kBf16) ==
-            caps.HasFeature(nanochat::kFeatureBf16),
-        "bf16 dtype support reads the bf16 bit");
-  Check(!caps.Supports(nanochat::DType::kFp8E4M3),
-        "the reference backend claims no fp8 storage");
+  EXPECT_TRUE(!caps.is_device)
+      << "the reference backend reports the host, not a device";
+  EXPECT_TRUE(caps.feature_mask == ExpectedReferenceMask())
+      << "the reference backend reports every declared bit (the vocabulary "
+         "minus the four overrides and the fp8 pair)";
+  EXPECT_TRUE(BitCount(caps.feature_mask) == 9)
+      << "the reference declaration carries nine bits";
+  EXPECT_TRUE(caps.Supports(nanochat::DType::kFp32) ==
+              caps.HasFeature(nanochat::kFeatureFp32))
+      << "fp32 dtype support reads the fp32 bit";
+  EXPECT_TRUE(caps.Supports(nanochat::DType::kBf16) ==
+              caps.HasFeature(nanochat::kFeatureBf16))
+      << "bf16 dtype support reads the bf16 bit";
+  EXPECT_TRUE(!caps.Supports(nanochat::DType::kFp8E4M3))
+      << "the reference backend claims no fp8 storage";
 }
 
-void TestFp8StorageBitDoesNotRequireGemm() {
+TEST(ReferenceCapsTest, Fp8StorageBitDoesNotRequireGemm) {
   nanochat::Caps caps;
   caps.feature_mask = nanochat::kFeatureFp8Storage;
-  Check(caps.Supports(nanochat::DType::kFp8E4M3),
-        "E4M3 storage support reads fp8_storage");
-  Check(caps.Supports(nanochat::DType::kFp8E5M2),
-        "E5M2 storage support reads fp8_storage");
-  Check(!caps.HasFeature(nanochat::kFeatureFp8Gemm),
-        "fp8 storage does not promise scaled GEMM");
+  EXPECT_TRUE(caps.Supports(nanochat::DType::kFp8E4M3))
+      << "E4M3 storage support reads fp8_storage";
+  EXPECT_TRUE(caps.Supports(nanochat::DType::kFp8E5M2))
+      << "E5M2 storage support reads fp8_storage";
+  EXPECT_TRUE(!caps.HasFeature(nanochat::kFeatureFp8Gemm))
+      << "fp8 storage does not promise scaled GEMM";
 }
 
-void TestFp32AndBf16ReadTheirOwnBits() {
+TEST(ReferenceCapsTest, Fp32AndBf16ReadTheirOwnBits) {
   nanochat::Caps fp32_only;
   fp32_only.feature_mask = nanochat::kFeatureFp32;
-  Check(fp32_only.Supports(nanochat::DType::kFp32),
-        "a fp32-only mask enables fp32");
-  Check(!fp32_only.Supports(nanochat::DType::kBf16),
-        "a fp32-only mask does not enable bf16");
+  EXPECT_TRUE(fp32_only.Supports(nanochat::DType::kFp32))
+      << "a fp32-only mask enables fp32";
+  EXPECT_TRUE(!fp32_only.Supports(nanochat::DType::kBf16))
+      << "a fp32-only mask does not enable bf16";
 
   nanochat::Caps bf16_only;
   bf16_only.feature_mask = nanochat::kFeatureBf16;
-  Check(!bf16_only.Supports(nanochat::DType::kFp32),
-        "a bf16-only mask does not enable fp32");
-  Check(bf16_only.Supports(nanochat::DType::kBf16),
-        "a bf16-only mask enables bf16");
+  EXPECT_TRUE(!bf16_only.Supports(nanochat::DType::kFp32))
+      << "a bf16-only mask does not enable fp32";
+  EXPECT_TRUE(bf16_only.Supports(nanochat::DType::kBf16))
+      << "a bf16-only mask enables bf16";
 }
 
 // No override bit is set, so `ops::` takes the composition, and the planner
 // makes the same call for the same reason.
-void TestCompositionStaysOnTheReferenceBackend() {
+TEST(ReferenceCapsTest, CompositionStaysOnTheReferenceBackend) {
   const nanochat::Caps caps = nanochat::kernels::GetCaps();
-  Check(!caps.HasFeature(nanochat::kFeatureOverrideRmsNorm),
-        "no override_rms_norm bit, so ops::RmsNormForward runs the "
-        "composition");
-  Check(!caps.HasFeature(nanochat::kFeatureOverrideQkPrep),
-        "no override_qk_prep bit, so ops::QkPrepForward runs the composition");
-  Check(!caps.HasFeature(nanochat::kFeatureOverrideClassifier),
-        "no override_classifier bit, so ops::ClassifierForward runs the "
-        "composition");
-  Check(!caps.HasFeature(nanochat::kFeatureFusedAttention),
-        "no fused-attention bit, so ops::AttentionForward runs the primitive");
+  EXPECT_TRUE(!caps.HasFeature(nanochat::kFeatureOverrideRmsNorm))
+      << "no override_rms_norm bit, so ops::RmsNormForward runs the "
+         "composition";
+  EXPECT_TRUE(!caps.HasFeature(nanochat::kFeatureOverrideQkPrep))
+      << "no override_qk_prep bit, so ops::QkPrepForward runs the composition";
+  EXPECT_TRUE(!caps.HasFeature(nanochat::kFeatureOverrideClassifier))
+      << "no override_classifier bit, so ops::ClassifierForward runs the "
+         "composition";
+  EXPECT_TRUE(!caps.HasFeature(nanochat::kFeatureFusedAttention))
+      << "no fused-attention bit, so ops::AttentionForward runs the primitive";
 
   const nanochat::ModelSpec spec = nanochat::DefaultModelSpec();
   nanochat::PlanRequest request;
@@ -118,35 +111,29 @@ void TestCompositionStaysOnTheReferenceBackend() {
   request.graph = nanochat::GraphKind::kTrain;
   std::string why_not;
   const nanochat::Plan plan = nanochat::BuildPlan(request, &why_not);
-  Check(plan.ok,
-        "the reference backend builds a plan for the default spec: " + why_not);
+  EXPECT_TRUE(plan.ok)
+      << "the reference backend builds a plan for the default spec: " + why_not;
   const nanochat::CompositionChoice* rms_norm = nullptr;
   for (const nanochat::CompositionChoice& choice : plan.choices) {
     if (choice.composition == nanochat::CompositionKind::kRmsNorm) {
       rms_norm = &choice;
     }
   }
-  Check(rms_norm != nullptr, "the plan carries the rms_norm composition");
+  EXPECT_TRUE(rms_norm != nullptr)
+      << "the plan carries the rms_norm composition";
   if (rms_norm != nullptr) {
-    Check(!rms_norm->fused,
-          "rms_norm resolves to the composition, not to a fused family");
-    Check(rms_norm->implementation == "composition",
-          "the plan names the composition as the implementation: " +
-              rms_norm->implementation);
+    EXPECT_TRUE(!rms_norm->fused)
+        << "rms_norm resolves to the composition, not to a fused family";
+    EXPECT_TRUE(rms_norm->implementation == "composition")
+        << "the plan names the composition as the implementation: " +
+               rms_norm->implementation;
   }
 }
 
 }  // namespace
 
-int main() {
-  TestReportedMask();
-  TestFp8StorageBitDoesNotRequireGemm();
-  TestFp32AndBf16ReadTheirOwnBits();
-  TestCompositionStaysOnTheReferenceBackend();
-  if (g_failures != 0) {
-    std::fprintf(stderr, "reference caps: %d check(s) failed\n", g_failures);
-    return 1;
-  }
+TEST(ReferenceCapsTest, Harness) {
   std::printf("reference caps: checks passed\n");
-  return 0;
 }
+
+int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

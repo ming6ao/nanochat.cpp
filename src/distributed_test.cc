@@ -22,25 +22,23 @@
 #include <utility>
 #include <vector>
 
+#include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
+#include "gtest/gtest.h"
 #include "nanochat/dataloader.h"
 #include "nanochat/sandbox.h"
 #include "src/distributed.h"
+#include "tests/test_main.h"
 
 namespace {
+
+using ::absl_testing::IsOk;
 
 using nanochat::DistributedConfig;
 using nanochat::DocumentSource;
 using nanochat::DocumentSourceFactory;
 using nanochat::GradientSync;
 using nanochat::GradientType;
-
-int g_failures = 0;
-
-void Fail(const std::string& message) {
-  std::fprintf(stderr, "FAIL: %s\n", message.c_str());
-  ++g_failures;
-}
 
 std::vector<GradientType> MakeBuffer(const std::vector<float>& values) {
   std::vector<GradientType> buffer(values.begin(), values.end());
@@ -100,16 +98,10 @@ void RunAllReduceCase(const std::vector<float>& rank0,
   }
 
   const int port = FindFreePort();
-  if (port <= 0) {
-    Fail(std::string(label) + ": cannot find a free port");
-    return;
-  }
+  ASSERT_GT(port, 0) << std::string(label) + ": cannot find a free port";
 
   const pid_t pid = ::fork();
-  if (pid < 0) {
-    Fail(std::string(label) + ": fork failed");
-    return;
-  }
+  ASSERT_GE(pid, 0) << std::string(label) + ": fork failed";
   if (pid == 0) {
     // Child: rank 1.
     const bool ok = RunRank(1, port, MakeBuffer(rank1), expected);
@@ -117,17 +109,15 @@ void RunAllReduceCase(const std::vector<float>& rank0,
   }
 
   // Parent: rank 0.
-  if (!RunRank(0, port, MakeBuffer(rank0), expected)) {
-    Fail(std::string(label) + ": rank 0 all-reduce sum mismatch");
-  }
+  EXPECT_TRUE(RunRank(0, port, MakeBuffer(rank0), expected))
+      << std::string(label) + ": rank 0 all-reduce sum mismatch";
   int status = 0;
   ::waitpid(pid, &status, 0);
-  if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
-    Fail(std::string(label) + ": rank 1 all-reduce sum mismatch");
-  }
+  EXPECT_FALSE(!WIFEXITED(status) || WEXITSTATUS(status) != 0)
+      << std::string(label) + ": rank 1 all-reduce sum mismatch";
 }
 
-void TestTwoRankAllReduce() {
+TEST(DistributedTest, TwoRankAllReduce) {
   const std::vector<float> rank0 = {1.5f, -2.25f, 3.0f, 0.125f, -4.0f};
   const std::vector<float> rank1 = {0.5f, 2.25f, -1.0f, 0.875f, 4.5f};
   RunAllReduceCase(rank0, rank1, "two-rank sum");
@@ -163,18 +153,15 @@ std::vector<std::string> Collect(const DocumentSourceFactory& factory) {
   std::vector<std::string> batch;
   while (true) {
     const absl::StatusOr<bool> filled = source->Next(&batch);
-    if (!filled.ok()) {
-      Fail("sharding: " + std::string(filled.status().message()));
-      return out;
-    }
-    if (!*filled) return out;
+    EXPECT_THAT(filled, IsOk());
+    if (!filled.ok() || !*filled) return out;
     for (std::string& document : batch) out.push_back(std::move(document));
   }
 }
 
 int DocumentIndex(const std::string& name) { return std::stoi(name.substr(3)); }
 
-void TestDocumentSharding() {
+TEST(DistributedTest, DocumentSharding) {
   std::vector<std::string> documents;
   for (int i = 0; i < 10; ++i) {
     documents.push_back("doc" + std::to_string(i));
@@ -188,41 +175,31 @@ void TestDocumentSharding() {
       Collect(nanochat::ShardDocumentSourceFactory(base, 0, 2));
   const std::vector<std::string> got1 =
       Collect(nanochat::ShardDocumentSourceFactory(base, 1, 2));
-  if (got0.size() != 5 || got1.size() != 5) {
-    Fail("sharding: a rank did not receive half the documents");
-  }
+  EXPECT_FALSE(got0.size() != 5 || got1.size() != 5)
+      << "sharding: a rank did not receive half the documents";
   for (const std::string& name : got0) {
-    if (DocumentIndex(name) % 2 != 0) Fail("rank 0 saw an odd document");
+    EXPECT_EQ(DocumentIndex(name) % 2, 0) << "rank 0 saw an odd document";
   }
   for (const std::string& name : got1) {
-    if (DocumentIndex(name) % 2 != 1) Fail("rank 1 saw an even document");
+    EXPECT_EQ(DocumentIndex(name) % 2, 1) << "rank 1 saw an even document";
   }
   std::vector<std::string> union_all = got0;
   union_all.insert(union_all.end(), got1.begin(), got1.end());
   std::sort(union_all.begin(), union_all.end());
   std::vector<std::string> want = documents;
   std::sort(want.begin(), want.end());
-  if (union_all != want)
-    Fail("sharding: the ranks do not cover every document");
+  EXPECT_EQ(union_all, want)
+      << "sharding: the ranks do not cover every document";
 
   // A world size of 1 leaves the stream unchanged.
   const std::vector<std::string> single =
       Collect(nanochat::ShardDocumentSourceFactory(base, 0, 1));
-  if (single != documents) {
-    Fail("sharding: world size 1 changed the document stream");
-  }
+  EXPECT_EQ(single, documents)
+      << "sharding: world size 1 changed the document stream";
 }
 
 }  // namespace
 
-int main() {
-  nanochat::RequireSandboxOrDie("test");
-  TestDocumentSharding();
-  TestTwoRankAllReduce();
-  if (g_failures != 0) {
-    std::fprintf(stderr, "distributed_test: %d failure(s)\n", g_failures);
-    return 1;
-  }
-  std::printf("distributed_test: ok\n");
-  return 0;
-}
+TEST(DistributedTest, Harness) { nanochat::RequireSandboxOrDie("test"); }
+
+int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

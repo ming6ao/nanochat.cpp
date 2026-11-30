@@ -225,8 +225,10 @@ int main() {
   metadata.notes = {"checkpoint_roundtrip example"};
   saved.set_metadata(metadata);
 
-  if (!saved.Save(path)) {
-    std::fprintf(stderr, "checkpoint_roundtrip: save failed\n");
+  const absl::Status save = saved.Save(path);
+  if (!save.ok()) {
+    std::fprintf(stderr, "checkpoint_roundtrip: save failed: %s\n",
+                 std::string(save.message()).c_str());
     return 1;
   }
 

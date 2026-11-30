@@ -74,8 +74,6 @@ using nanochat::kernels::RmsNormBackward;
 using nanochat::kernels::RmsNormForward;
 
 using nanochat::test::emu::ExpectClose;
-using nanochat::test::emu::Fail;
-using nanochat::test::emu::Failures;
 using nanochat::test::emu::Format;
 using nanochat::test::emu::MakeInput;
 using nanochat::test::emu::ToFloat;
@@ -85,7 +83,7 @@ using nanochat::test::emu::ToStorage;
 // ran, how many launches it made, and whether a cooperative launch was
 // recorded.
 void ExpectTrue(bool condition, const std::string& what) {
-  if (!condition) Fail(what);
+  EXPECT_TRUE(condition) << what;
 }
 
 void CheckRmsNormForward(int rows, int dim) {
@@ -429,8 +427,9 @@ void CheckQuantizeFp8() {
     for (int i = 0; i < kCount; ++i) {
       const std::size_t index = static_cast<std::size_t>(i);
       if (reference[index] != emulated[index]) {
-        Fail(Format("fp8 byte %d differs: emulated 0x%02X vs reference 0x%02X",
-                    i, emulated[index], reference[index]));
+        ADD_FAILURE() << Format(
+            "fp8 byte %d differs: emulated 0x%02X vs reference 0x%02X", i,
+            emulated[index], reference[index]);
         return;
       }
     }
@@ -848,7 +847,7 @@ void RunCases() {
 
   // The `extern __shared__` path ran: the dynamic shared buffer was sized.
   if (nanochat::emu::Stats().max_dynamic_shared_bytes == 0) {
-    Fail("the dynamic shared-memory path was exercised");
+    ADD_FAILURE() << "the dynamic shared-memory path was exercised";
   }
 
   // The fused Muon path, through the phase driver: the same update as the CPU
@@ -889,10 +888,7 @@ void RunCases() {
 int main() {
   nanochat::RequireSandboxOrDie("test");
 
-  if (nanochat::test::emu::RunBothOrders(&RunCases) != 0) {
-    std::printf("%d check(s) failed\n", Failures());
-    return 1;
-  }
+  nanochat::test::emu::RunBothOrders(&RunCases);
   const nanochat::emu::LaunchStats& stats = nanochat::emu::Stats();
   std::printf(
       "kernel emu: all checks passed (precision=fp32, %lld launches, "

@@ -452,20 +452,29 @@ absl::Status Checkpoint::Load(const std::string& path,
   return absl::Status();
 }
 
-bool Checkpoint::Save(const std::string& path) const {
+absl::Status Checkpoint::Save(const std::string& path) const {
   // The metadata block is what version 1 adds, so a value the block cannot
   // carry makes `Write` return an empty stream: the file is then never created,
   // instead of carrying a partial block (design decision D7).
   const std::vector<std::uint32_t> metadata_words = metadata_.Write();
   if (metadata_words.empty() || metadata_words.size() > kMaxBlockWords) {
-    return false;
+    return absl::InvalidArgumentError(
+        "checkpoint metadata block cannot be carried: " + path);
   }
   // The recorded config is the run config, so an impossible one fails before
   // the write and not at the first GEMM after a load.
-  if (!ValidateConfig(metadata_.config).ok()) return false;
+  const absl::Status valid = ValidateConfig(metadata_.config);
+  if (!valid.ok()) {
+    return absl::InvalidArgumentError(
+        "checkpoint metadata config is invalid (" +
+        std::string(valid.message()) + "): " + path);
+  }
 
   std::ofstream out(path, std::ios::binary | std::ios::trunc);
-  if (!out) return false;
+  if (!out) {
+    return absl::FailedPreconditionError(
+        "cannot open checkpoint for writing: " + path);
+  }
 
   // The header, then the metadata block, then the version 0 record stream
   // unchanged. The record framing is byte identical in both versions, so
@@ -480,7 +489,11 @@ bool Checkpoint::Save(const std::string& path) const {
   // writes a zero count and stays loadable.
   WriteU32(out, static_cast<std::uint32_t>(optimizer_state_.size()));
   for (const TensorRecord& record : optimizer_state_) WriteRecord(out, record);
-  return static_cast<bool>(out);
+  if (!out) {
+    return absl::FailedPreconditionError(
+        "cannot write the checkpoint container: " + path);
+  }
+  return absl::Status();
 }
 
 const TensorRecord* Checkpoint::Find(std::string_view name) const {

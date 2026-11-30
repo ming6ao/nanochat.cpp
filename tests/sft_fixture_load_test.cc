@@ -41,29 +41,23 @@
 #include <vector>
 
 #include "absl/status/status.h"
+#include "absl/status/status_matchers.h"
+#include "gtest/gtest.h"
 #include "nanochat/data.h"
 #include "src/json.h"
 #include "src/sft_shard.h"
 #include "tests/oracle_fixture.h"
+#include "tests/test_main.h"
 
 namespace {
+
+using ::absl_testing::IsOk;
 
 using nanochat::Checkpoint;
 using nanochat::TensorRecord;
 using nanochat::oracle::DType;
 using nanochat::oracle::Fixture;
 using nanochat::oracle::Tensor;
-
-int g_failures = 0;
-
-void Fail(const std::string& message) {
-  std::fprintf(stderr, "FAIL: %s\n", message.c_str());
-  ++g_failures;
-}
-
-void Check(bool condition, const std::string& message) {
-  if (!condition) Fail(message);
-}
 
 std::string Format(const char* fmt, ...) {
   char buffer[1024];
@@ -76,10 +70,11 @@ std::string Format(const char* fmt, ...) {
 
 // The runfiles lookup of the other fixture tests: the Bazel runfiles tree
 // first, then the tree relative to the working directory.
-std::string LocateFile(int argc, char** argv, int index, const char* relative) {
+std::string LocateFile(int index, const char* relative) {
   std::vector<std::string> candidates;
-  if (argc > index && argv[index] != nullptr && argv[index][0] != '\0') {
-    candidates.emplace_back(argv[index]);
+  const std::vector<std::string>& arguments = nanochat::TestArguments();
+  if (static_cast<int>(arguments.size()) >= index) {
+    candidates.emplace_back(arguments[static_cast<std::size_t>(index) - 1]);
   }
   const auto env = [](const char* name) -> std::string {
     const char* value = std::getenv(name);
@@ -120,48 +115,39 @@ struct ExpectedRecord {
 };
 
 void CheckRecord(const Fixture& fixture, const ExpectedRecord& expected) {
-  if (!fixture.Has(expected.name)) {
-    Fail(std::string("missing record '") + expected.name + "'");
-    return;
-  }
+  ASSERT_TRUE(fixture.Has(expected.name))
+      << std::string("missing record '") + expected.name + "'";
   const Tensor& got = fixture.Get(expected.name);
-  if (got.dtype != expected.dtype) {
-    Fail(std::string(expected.name) + ": dtype " +
-         std::to_string(static_cast<int>(got.dtype)) + ", want " +
-         std::to_string(static_cast<int>(expected.dtype)));
-  }
+  EXPECT_EQ(got.dtype, expected.dtype)
+      << std::string(expected.name) + ": dtype " +
+             std::to_string(static_cast<int>(got.dtype)) + ", want " +
+             std::to_string(static_cast<int>(expected.dtype));
   if (got.shape != expected.shape) {
     std::string got_shape;
     for (std::int64_t extent : got.shape) {
       got_shape += (got_shape.empty() ? "" : "x") + std::to_string(extent);
     }
-    Fail(std::string(expected.name) + ": shape " + got_shape);
+    ADD_FAILURE() << std::string(expected.name) + ": shape " + got_shape;
   }
 }
 
 void CheckInt(const Fixture& fixture, const char* name, std::int64_t want) {
-  if (!fixture.Has(name)) {
-    Fail(std::string("missing record '") + name + "'");
-    return;
-  }
+  ASSERT_TRUE(fixture.Has(name))
+      << std::string("missing record '") + name + "'";
   const std::int64_t got = fixture.Get(name).scalar_int();
-  if (got != want) {
-    Fail(Format("%s: got %lld want %lld", name, static_cast<long long>(got),
-                static_cast<long long>(want)));
-  }
+  EXPECT_EQ(got, want) << Format("%s: got %lld want %lld", name,
+                                 static_cast<long long>(got),
+                                 static_cast<long long>(want));
 }
 
 void CheckFloat(const Fixture& fixture, const char* name, double want) {
-  if (!fixture.Has(name)) {
-    Fail(std::string("missing record '") + name + "'");
-    return;
-  }
+  ASSERT_TRUE(fixture.Has(name))
+      << std::string("missing record '") + name + "'";
   const double got = fixture.Get(name).scalar_f32();
   // Every value here is a pinned setting written from the same decimal, so the
   // only difference a correct file can carry is the fp32 round trip.
-  if (std::fabs(got - want) > 1e-6 + 1e-6 * std::fabs(want)) {
-    Fail(Format("%s: got %.9g want %.9g", name, got, want));
-  }
+  EXPECT_LE(std::fabs(got - want), 1e-6 + 1e-6 * std::fabs(want))
+      << Format("%s: got %.9g want %.9g", name, got, want);
 }
 
 // The 21 parameters both the step fixture and the base checkpoint carry, with
@@ -219,22 +205,25 @@ const ExpectedRecord kOptimizerState[] = {
 void CheckNoDuplicateNames(const Fixture& fixture, const std::string& label) {
   std::set<std::string> seen;
   for (const std::string& name : fixture.names()) {
-    if (!seen.insert(name).second) Fail(label + ": duplicate record " + name);
+    EXPECT_TRUE(seen.insert(name).second)
+        << label + ": duplicate record " + name;
   }
-  Check(static_cast<int>(seen.size()) == static_cast<int>(fixture.size()),
-        label + ": the record order and the lookup disagree");
+  EXPECT_TRUE(static_cast<int>(seen.size()) == static_cast<int>(fixture.size()))
+      << label + ": the record order and the lookup disagree";
 }
 
 // The step fixture of section 6.2: the pinned run facts, the effective rate
 // table, the eight recorded micro-batch pairs, and the final parameters.
 void CheckStepFixture(const std::string& path) {
   const Fixture fixture = Fixture::Load(path);
-  Check(fixture.magic() == "NANOORC1",
-        "sft_step_fixture: magic " + fixture.magic());
-  Check(fixture.format_version() == 1, "sft_step_fixture: format version");
+  EXPECT_TRUE(fixture.magic() == "NANOORC1")
+      << "sft_step_fixture: magic " + fixture.magic();
+  EXPECT_TRUE(fixture.format_version() == 1)
+      << "sft_step_fixture: format version";
   CheckNoDuplicateNames(fixture, "sft_step_fixture");
-  Check(fixture.size() == 112, Format("sft_step_fixture: %d records, want 112",
-                                      static_cast<int>(fixture.size())));
+  EXPECT_TRUE(fixture.size() == 112)
+      << Format("sft_step_fixture: %d records, want 112",
+                static_cast<int>(fixture.size()));
 
   CheckInt(fixture, "config/version", 1);
   CheckInt(fixture, "config/seed", 1234);
@@ -252,7 +241,7 @@ void CheckStepFixture(const std::string& path) {
     const Tensor& pattern = fixture.Get("config/window_pattern");
     CheckRecord(fixture, {"config/window_pattern", DType::kUInt8, {1}});
     const std::string text(pattern.data, pattern.data + pattern.bytes);
-    Check(text == "L", "config/window_pattern: " + text);
+    EXPECT_TRUE(text == "L") << "config/window_pattern: " + text;
   }
 
   // The optimizer configuration of section 5.2.
@@ -305,8 +294,8 @@ void CheckStepFixture(const std::string& path) {
     CheckRecord(fixture, {(prefix + "/momentum").c_str(), DType::kFp32, {1}});
     if (fixture.Has(prefix + "/loss")) {
       const double loss = fixture.Get(prefix + "/loss").scalar_f32();
-      Check(std::isfinite(loss) && loss > 0.0,
-            prefix + "/loss: not a positive finite loss");
+      EXPECT_TRUE(std::isfinite(loss) && loss > 0.0)
+          << prefix + "/loss: not a positive finite loss";
     }
     // Every target is a real piece or the ignore index.
     if (fixture.Has(data + "/targets")) {
@@ -314,8 +303,8 @@ void CheckStepFixture(const std::string& path) {
       const std::int32_t* values = targets.i32();
       for (std::int64_t i = 0; i < targets.numel(); ++i) {
         if (values[i] < -1 || values[i] >= 256) {
-          Fail(Format("%s/targets[%lld] = %d", data.c_str(),
-                      static_cast<long long>(i), values[i]));
+          ADD_FAILURE() << Format("%s/targets[%lld] = %d", data.c_str(),
+                                  static_cast<long long>(i), values[i]);
           break;
         }
       }
@@ -332,9 +321,9 @@ void CheckStepFixture(const std::string& path) {
   // step 7's exactly.
   CheckFloat(fixture, "step/8/lr", 0.0);
   if (fixture.Has("step/7/param_l2") && fixture.Has("step/8/param_l2")) {
-    Check(fixture.Get("step/7/param_l2").scalar_f32() ==
-              fixture.Get("step/8/param_l2").scalar_f32(),
-          "step/8/param_l2: the zero multiplier step changed the parameters");
+    EXPECT_TRUE(fixture.Get("step/7/param_l2").scalar_f32() ==
+                fixture.Get("step/8/param_l2").scalar_f32())
+        << "step/8/param_l2: the zero multiplier step changed the parameters";
   }
 }
 
@@ -342,12 +331,14 @@ void CheckStepFixture(const std::string& path) {
 // curve, and the final evaluation with its ChatCORE sentinel.
 void CheckLoopFixture(const std::string& path) {
   const Fixture fixture = Fixture::Load(path);
-  Check(fixture.magic() == "NANOORC1",
-        "sft_loop_fixture: magic " + fixture.magic());
-  Check(fixture.format_version() == 1, "sft_loop_fixture: format version");
+  EXPECT_TRUE(fixture.magic() == "NANOORC1")
+      << "sft_loop_fixture: magic " + fixture.magic();
+  EXPECT_TRUE(fixture.format_version() == 1)
+      << "sft_loop_fixture: format version";
   CheckNoDuplicateNames(fixture, "sft_loop_fixture");
-  Check(fixture.size() == 64, Format("sft_loop_fixture: %d records, want 64",
-                                     static_cast<int>(fixture.size())));
+  EXPECT_TRUE(fixture.size() == 64)
+      << Format("sft_loop_fixture: %d records, want 64",
+                static_cast<int>(fixture.size()));
 
   CheckInt(fixture, "config/version", 1);
   CheckInt(fixture, "config/num_iterations", 8);
@@ -373,13 +364,14 @@ void CheckLoopFixture(const std::string& path) {
       // never valid, and a table that sums to zero would divide by zero in the
       // bits-per-byte metric (design decision D6).
       if (bytes[i] < 0) {
-        Fail(Format("config/token_bytes[%lld] = %d", static_cast<long long>(i),
-                    bytes[i]));
+        ADD_FAILURE() << Format("config/token_bytes[%lld] = %d",
+                                static_cast<long long>(i), bytes[i]);
         break;
       }
       total += bytes[i];
     }
-    Check(total > 0, "config/token_bytes: the table sums to zero bytes");
+    EXPECT_TRUE(total > 0)
+        << "config/token_bytes: the table sums to zero bytes";
   }
 
   double previous_lr = 2.0;
@@ -399,25 +391,26 @@ void CheckLoopFixture(const std::string& path) {
     // The reference loop counter is 0-based; the driver's is 1-based (D2).
     CheckInt(fixture, (prefix + "/step").c_str(), k - 1);
     const float progress = fixture.Get(prefix + "/progress").scalar_f32();
-    Check(progress > previous_progress, prefix + "/progress is not increasing");
+    EXPECT_TRUE(progress > previous_progress)
+        << prefix + "/progress is not increasing";
     previous_progress = progress;
     const int epoch =
         static_cast<int>(fixture.Get(prefix + "/epoch").scalar_int());
-    Check(epoch >= previous_epoch, prefix + "/epoch went backwards");
+    EXPECT_TRUE(epoch >= previous_epoch) << prefix + "/epoch went backwards";
     previous_epoch = epoch;
     // The rate multiplier is the progress curve: 1.0 until the midpoint of the
     // warmdown, then a linear decay to zero.
     const double lr = fixture.Get(prefix + "/lr_multiplier").scalar_f32();
-    Check(lr <= previous_lr, prefix + "/lr_multiplier is not decreasing");
+    EXPECT_TRUE(lr <= previous_lr)
+        << prefix + "/lr_multiplier is not decreasing";
     previous_lr = lr;
     // The momentum ramps from 0.85 toward the 0.95 peak (D2, section 5.2).
     const double momentum = fixture.Get(prefix + "/momentum").scalar_f32();
-    Check(momentum >= 0.85 && momentum <= 0.95,
-          Format("%s/momentum %.9g is outside the ramp", prefix.c_str(),
-                 momentum));
+    EXPECT_TRUE(momentum >= 0.85 && momentum <= 0.95) << Format(
+        "%s/momentum %.9g is outside the ramp", prefix.c_str(), momentum);
     const double train_loss = fixture.Get(loss).scalar_f32();
-    Check(std::isfinite(train_loss) && train_loss > 0.0,
-          loss + ": not a positive finite loss");
+    EXPECT_TRUE(std::isfinite(train_loss) && train_loss > 0.0)
+        << loss + ": not a positive finite loss";
   }
 
   // The final evaluation: a bits-per-byte value over the packed rows, and the
@@ -428,18 +421,18 @@ void CheckLoopFixture(const std::string& path) {
     const double bpb = fixture.Get("val/bpb/8").scalar_f32();
     // A uniform distribution over 256 ids is 8 bits per byte; a byte-level
     // model of this corpus sits well below that.
-    Check(std::isfinite(bpb) && bpb > 0.0 && bpb < 8.0,
-          Format("val/bpb/8 %.9g is not a plausible bits-per-byte", bpb));
+    EXPECT_TRUE(std::isfinite(bpb) && bpb > 0.0 && bpb < 8.0)
+        << Format("val/bpb/8 %.9g is not a plausible bits-per-byte", bpb);
   }
   if (fixture.Has("chatcore/8")) {
-    Check(fixture.Get("chatcore/8").scalar_f32() == -1.0f,
-          "chatcore/8: the sentinel of an unmeasured ChatCORE is -1");
+    EXPECT_TRUE(fixture.Get("chatcore/8").scalar_f32() == -1.0f)
+        << "chatcore/8: the sentinel of an unmeasured ChatCORE is -1";
   }
   // The loss curve falls over the eight steps.
   if (fixture.Has("train/loss/1") && fixture.Has("train/loss/8")) {
-    Check(fixture.Get("train/loss/8").scalar_f32() <
-              fixture.Get("train/loss/1").scalar_f32(),
-          "the recorded loss curve does not fall");
+    EXPECT_TRUE(fixture.Get("train/loss/8").scalar_f32() <
+                fixture.Get("train/loss/1").scalar_f32())
+        << "the recorded loss curve does not fall";
   }
 }
 
@@ -450,25 +443,20 @@ void CheckShard(const std::string& path, const Fixture& step_fixture) {
   nanochat::SftShard shard;
   std::string error;
   const absl::Status shard_status = nanochat::LoadSftShard(path, &shard);
-  if (!shard_status.ok()) {
-    Fail("sft_rows_fixture: " + std::string(shard_status.message()));
-    return;
-  }
-  Check(shard.rows == 4, Format("shard rows %d, want 4", shard.rows));
-  Check(shard.seq == 32, Format("shard seq %d, want 32", shard.seq));
-  Check(static_cast<int>(shard.tokens.size()) == shard.rows * shard.seq,
-        "shard token count");
-  Check(static_cast<int>(shard.targets.size()) == shard.rows * shard.seq,
-        "shard target count");
+  ASSERT_THAT(shard_status, IsOk());
+  EXPECT_TRUE(shard.rows == 4) << Format("shard rows %d, want 4", shard.rows);
+  EXPECT_TRUE(shard.seq == 32) << Format("shard seq %d, want 32", shard.seq);
+  EXPECT_TRUE(static_cast<int>(shard.tokens.size()) == shard.rows * shard.seq)
+      << "shard token count";
+  EXPECT_TRUE(static_cast<int>(shard.targets.size()) == shard.rows * shard.seq)
+      << "shard target count";
   if (shard.rows != 4 || shard.seq != 32) return;
 
   for (int step = 1; step <= 8; ++step) {
     const std::string prefix = "data/step/" + std::to_string(step);
-    if (!step_fixture.Has(prefix + "/tokens") ||
-        !step_fixture.Has(prefix + "/targets")) {
-      Fail("the step fixture is missing " + prefix);
-      return;
-    }
+    ASSERT_FALSE(!step_fixture.Has(prefix + "/tokens") ||
+                 !step_fixture.Has(prefix + "/targets"))
+        << "the step fixture is missing " + prefix;
     const Tensor& tokens = step_fixture.Get(prefix + "/tokens");
     const Tensor& targets = step_fixture.Get(prefix + "/targets");
     const std::int32_t* token_values = tokens.i32();
@@ -480,12 +468,10 @@ void CheckShard(const std::string& path, const Fixture& step_fixture) {
             static_cast<std::size_t>(micro) * shard.seq + position;
         const std::size_t shard_index =
             static_cast<std::size_t>(row) * shard.seq + position;
-        if (token_values[recorded] != shard.tokens[shard_index] ||
-            target_values[recorded] != shard.targets[shard_index]) {
-          Fail(Format("%s micro %d position %d is not shard row %d",
-                      prefix.c_str(), micro, position, row));
-          return;
-        }
+        ASSERT_FALSE(token_values[recorded] != shard.tokens[shard_index] ||
+                     target_values[recorded] != shard.targets[shard_index])
+            << Format("%s micro %d position %d is not shard row %d",
+                      prefix.c_str(), micro, position, row);
       }
     }
   }
@@ -496,49 +482,43 @@ void CheckShard(const std::string& path, const Fixture& step_fixture) {
 void CheckBaseCheckpoint(const std::string& path, const Fixture& step_fixture) {
   Checkpoint checkpoint;
   const absl::Status load = checkpoint.Load(path);
-  if (!load.ok()) {
-    Fail("sft_base_fixture: " + std::string(load.message()));
-    return;
-  }
-  Check(static_cast<int>(checkpoint.tensors().size()) == 21,
-        Format("base checkpoint: %d parameter records, want 21",
-               static_cast<int>(checkpoint.tensors().size())));
-  Check(static_cast<int>(checkpoint.optimizer_state().size()) == 20,
-        Format("base checkpoint: %d optimizer-state records, want 20",
-               static_cast<int>(checkpoint.optimizer_state().size())));
+  ASSERT_THAT(load, IsOk());
+  EXPECT_TRUE(static_cast<int>(checkpoint.tensors().size()) == 21)
+      << Format("base checkpoint: %d parameter records, want 21",
+                static_cast<int>(checkpoint.tensors().size()));
+  EXPECT_TRUE(static_cast<int>(checkpoint.optimizer_state().size()) == 20)
+      << Format("base checkpoint: %d optimizer-state records, want 20",
+                static_cast<int>(checkpoint.optimizer_state().size()));
 
   for (const ExpectedRecord& expected : kParameters) {
     const TensorRecord* record = checkpoint.Find(expected.name);
     if (record == nullptr) {
-      Fail(std::string("base checkpoint is missing '") + expected.name + "'");
+      ADD_FAILURE() << std::string("base checkpoint is missing '") +
+                           expected.name + "'";
       continue;
     }
-    if (record->dtype != nanochat::DType::kFp32) {
-      Fail(std::string(expected.name) + ": the payload is not float32");
-    }
-    if (record->shape != expected.shape) {
-      Fail(std::string(expected.name) + ": shape differs from section 6.4");
-    }
+    EXPECT_EQ(record->dtype, nanochat::DType::kFp32)
+        << std::string(expected.name) + ": the payload is not float32";
+    EXPECT_EQ(record->shape, expected.shape)
+        << std::string(expected.name) + ": shape differs from section 6.4";
     // The step fixture records the same parameter under the same name, so the
     // two files describe one model.
     const std::string final_name = std::string("step/8/param/") + expected.name;
-    if (!step_fixture.Has(final_name)) {
-      Fail("the step fixture is missing " + final_name);
-    }
+    EXPECT_TRUE(step_fixture.Has(final_name))
+        << "the step fixture is missing " + final_name;
   }
   for (const ExpectedRecord& expected : kOptimizerState) {
     const TensorRecord* record = checkpoint.FindOptimizerState(expected.name);
     if (record == nullptr) {
-      Fail(std::string("base checkpoint is missing optimizer state '") +
-           expected.name + "'");
+      ADD_FAILURE() << std::string(
+                           "base checkpoint is missing optimizer state '") +
+                           expected.name + "'";
       continue;
     }
-    if (record->dtype != nanochat::DType::kFp32) {
-      Fail(std::string(expected.name) + ": the payload is not float32");
-    }
-    if (record->shape != expected.shape) {
-      Fail(std::string(expected.name) + ": shape differs from section 6.4");
-    }
+    EXPECT_EQ(record->dtype, nanochat::DType::kFp32)
+        << std::string(expected.name) + ": the payload is not float32";
+    EXPECT_EQ(record->shape, expected.shape)
+        << std::string(expected.name) + ": shape differs from section 6.4";
   }
   // The moments are the reference optimizer's state at step 0, which is a fresh
   // optimizer: every record is present and zero. A nonzero record would mean
@@ -549,10 +529,8 @@ void CheckBaseCheckpoint(const std::string& path, const Fixture& step_fixture) {
          i += sizeof(float)) {
       float value = 0.0f;
       std::memcpy(&value, record.data.data() + i, sizeof(value));
-      if (value != 0.0f) {
-        Fail(record.name + ": the moments are not the step-0 state");
-        return;
-      }
+      ASSERT_EQ(value, 0.0f)
+          << record.name + ": the moments are not the step-0 state";
     }
   }
 
@@ -560,46 +538,41 @@ void CheckBaseCheckpoint(const std::string& path, const Fixture& step_fixture) {
   // note in `tests/data/sft_fixtures.txt` says so); the tiny shape lives in the
   // tensors.
   const nanochat::CheckpointMetadata metadata = checkpoint.metadata();
-  Check(metadata.schema == 1,
-        Format("base checkpoint: schema %u", metadata.schema));
-  Check(metadata.stage == nanochat::Stage::kBase,
-        "base checkpoint: the stage is not base");
-  Check(metadata.step == 0,
-        Format("base checkpoint: step %llu, want 0",
-               static_cast<unsigned long long>(metadata.step)));
-  Check(metadata.world_size == 1, "base checkpoint: world size is not 1");
+  EXPECT_TRUE(metadata.schema == 1)
+      << Format("base checkpoint: schema %u", metadata.schema);
+  EXPECT_TRUE(metadata.stage == nanochat::Stage::kBase)
+      << "base checkpoint: the stage is not base";
+  EXPECT_TRUE(metadata.step == 0)
+      << Format("base checkpoint: step %llu, want 0",
+                static_cast<unsigned long long>(metadata.step));
+  EXPECT_TRUE(metadata.world_size == 1)
+      << "base checkpoint: world size is not 1";
 }
 
 // The pack fixture of section 6.1: the magic, the version word, and the JSON
 // object the phase C.1 test reads.
 void CheckPackFixture(const std::string& path) {
   const std::vector<std::uint8_t> raw = ReadBytes(path);
-  if (raw.size() < 12) {
-    Fail("sft_pack_fixture: the file is too short to carry a header");
-    return;
-  }
-  Check(std::string(raw.begin(), raw.begin() + 8) == "NANCHAT1",
-        "sft_pack_fixture: magic " + std::string(raw.begin(), raw.begin() + 8));
+  ASSERT_GE(raw.size(), 12u)
+      << "sft_pack_fixture: the file is too short to carry a header";
+  EXPECT_TRUE(std::string(raw.begin(), raw.begin() + 8) == "NANCHAT1")
+      << "sft_pack_fixture: magic " + std::string(raw.begin(), raw.begin() + 8);
   const std::uint32_t version = static_cast<std::uint32_t>(raw[8]) |
                                 (static_cast<std::uint32_t>(raw[9]) << 8) |
                                 (static_cast<std::uint32_t>(raw[10]) << 16) |
                                 (static_cast<std::uint32_t>(raw[11]) << 24);
-  Check(version == 1, Format("sft_pack_fixture: version %u", version));
+  EXPECT_TRUE(version == 1) << Format("sft_pack_fixture: version %u", version);
 
   nanochat::json::Value root;
   const std::string text(raw.begin() + 12, raw.end());
   const absl::Status status = nanochat::json::Parse(text, &root);
-  if (!status.ok()) {
-    Fail("sft_pack_fixture: " + std::string(status.message()));
-    return;
-  }
-  if (!root.is_object()) {
-    Fail("sft_pack_fixture: the payload is not a JSON object");
-    return;
-  }
+  ASSERT_THAT(status, IsOk());
+  ASSERT_TRUE(root.is_object())
+      << "sft_pack_fixture: the payload is not a JSON object";
   for (const char* key : {"version", "settings", "tokenizer", "conversations",
                           "render", "pack", "mixture", "validation_mixture"}) {
-    Check(root.Has(key), std::string("sft_pack_fixture: missing key ") + key);
+    EXPECT_TRUE(root.Has(key))
+        << std::string("sft_pack_fixture: missing key ") + key;
   }
 
   // The settings of section 5.5.
@@ -609,50 +582,53 @@ void CheckPackFixture(const std::string& path) {
       const nanochat::json::Value* value = settings->Find(key);
       int out = 0;
       if (value == nullptr || !value->Integer(&out)) {
-        Fail(std::string("settings/") + key + " is missing or not an integer");
+        ADD_FAILURE() << std::string("settings/") + key +
+                             " is missing or not an integer";
         return 0;
       }
       return out;
     };
-    Check(number("buffer_size") == 100, "settings/buffer_size");
-    Check(number("render_max_tokens") == 2048, "settings/render_max_tokens");
-    Check(number("conversations") == 8, "settings/conversations");
-    Check(number("rank") == 0, "settings/rank");
-    Check(number("rows") == 4, "settings/rows");
-    Check(number("seed") == 1234, "settings/seed");
-    Check(number("seq_len") == 32, "settings/seq_len");
-    Check(number("world_size") == 1, "settings/world_size");
+    EXPECT_TRUE(number("buffer_size") == 100) << "settings/buffer_size";
+    EXPECT_TRUE(number("render_max_tokens") == 2048)
+        << "settings/render_max_tokens";
+    EXPECT_TRUE(number("conversations") == 8) << "settings/conversations";
+    EXPECT_TRUE(number("rank") == 0) << "settings/rank";
+    EXPECT_TRUE(number("rows") == 4) << "settings/rows";
+    EXPECT_TRUE(number("seed") == 1234) << "settings/seed";
+    EXPECT_TRUE(number("seq_len") == 32) << "settings/seq_len";
+    EXPECT_TRUE(number("world_size") == 1) << "settings/world_size";
     const nanochat::json::Value* stop = settings->Find("stop_rule");
-    Check(stop != nullptr && stop->is_string() && stop->string() == "last_step",
-          "settings/stop_rule is not \"last_step\"");
+    EXPECT_TRUE(stop != nullptr && stop->is_string() &&
+                stop->string() == "last_step")
+        << "settings/stop_rule is not \"last_step\"";
   }
 
   // Eight conversations, each with a name and a message list.
   const nanochat::json::Value* conversations = root.Find("conversations");
   if (conversations != nullptr) {
-    Check(conversations->is_array() && conversations->array().size() == 8,
-          "conversations: not eight entries");
+    EXPECT_TRUE(conversations->is_array() && conversations->array().size() == 8)
+        << "conversations: not eight entries";
     for (const nanochat::json::Value& entry : conversations->array()) {
-      Check(entry.Has("name") && entry.Has("messages"),
-            "a conversation has no name or no messages");
+      EXPECT_TRUE(entry.Has("name") && entry.Has("messages"))
+          << "a conversation has no name or no messages";
     }
   }
 
   // The render section: ids and mask of the same length, per conversation.
   const nanochat::json::Value* render = root.Find("render");
   if (render != nullptr) {
-    Check(render->is_array() && render->array().size() == 8,
-          "render: not eight entries");
+    EXPECT_TRUE(render->is_array() && render->array().size() == 8)
+        << "render: not eight entries";
     for (const nanochat::json::Value& entry : render->array()) {
       const nanochat::json::Value* ids = entry.Find("ids");
       const nanochat::json::Value* mask = entry.Find("mask");
       if (ids == nullptr || mask == nullptr || !ids->is_array() ||
           !mask->is_array()) {
-        Fail("render: an entry has no ids or no mask");
+        ADD_FAILURE() << "render: an entry has no ids or no mask";
         continue;
       }
-      Check(ids->array().size() == mask->array().size(),
-            "render: ids and mask differ in length");
+      EXPECT_TRUE(ids->array().size() == mask->array().size())
+          << "render: ids and mask differ in length";
     }
   }
 
@@ -661,21 +637,22 @@ void CheckPackFixture(const std::string& path) {
   const nanochat::json::Value* pack = root.Find("pack");
   if (pack != nullptr) {
     for (const char* key : {"inputs", "targets", "rows"}) {
-      Check(pack->Has(key), std::string("pack: missing ") + key);
+      EXPECT_TRUE(pack->Has(key)) << std::string("pack: missing ") + key;
     }
     const nanochat::json::Value* inputs = pack->Find("inputs");
     const nanochat::json::Value* targets = pack->Find("targets");
     if (inputs != nullptr && targets != nullptr && inputs->is_array() &&
         targets->is_array()) {
-      Check(inputs->array().size() == 4, "pack/inputs: not four rows");
-      Check(targets->array().size() == 4, "pack/targets: not four rows");
+      EXPECT_TRUE(inputs->array().size() == 4) << "pack/inputs: not four rows";
+      EXPECT_TRUE(targets->array().size() == 4)
+          << "pack/targets: not four rows";
       for (std::size_t row = 0; row < inputs->array().size(); ++row) {
-        Check(inputs->array()[row].is_array() &&
-                  inputs->array()[row].array().size() == 32,
-              Format("pack/inputs row %zu is not 32 ids", row));
-        Check(targets->array()[row].is_array() &&
-                  targets->array()[row].array().size() == 32,
-              Format("pack/targets row %zu is not 32 targets", row));
+        EXPECT_TRUE(inputs->array()[row].is_array() &&
+                    inputs->array()[row].array().size() == 32)
+            << Format("pack/inputs row %zu is not 32 ids", row);
+        EXPECT_TRUE(targets->array()[row].is_array() &&
+                    targets->array()[row].array().size() == 32)
+            << Format("pack/targets row %zu is not 32 targets", row);
       }
     }
   }
@@ -685,21 +662,24 @@ void CheckPackFixture(const std::string& path) {
   const nanochat::json::Value* tokenizer = root.Find("tokenizer");
   if (tokenizer != nullptr) {
     const nanochat::json::Value* specials = tokenizer->Find("special_tokens");
-    Check(specials != nullptr && specials->is_object() &&
-              specials->object().size() == 9,
-          "tokenizer/special_tokens: not nine specials");
+    EXPECT_TRUE(specials != nullptr && specials->is_object() &&
+                specials->object().size() == 9)
+        << "tokenizer/special_tokens: not nine specials";
     const nanochat::json::Value* pieces = tokenizer->Find("pieces");
-    Check(pieces != nullptr && pieces->is_object() && !pieces->object().empty(),
-          "tokenizer/pieces: the piece table is missing or empty");
+    EXPECT_TRUE(pieces != nullptr && pieces->is_object() &&
+                !pieces->object().empty())
+        << "tokenizer/pieces: the piece table is missing or empty";
     const nanochat::json::Value* table = tokenizer->Find("token_bytes");
-    Check(table != nullptr && table->is_array() && table->array().size() == 256,
-          "tokenizer/token_bytes: not 256 entries");
+    EXPECT_TRUE(table != nullptr && table->is_array() &&
+                table->array().size() == 256)
+        << "tokenizer/token_bytes: not 256 entries";
     const nanochat::json::Value* name = tokenizer->Find("name");
     const nanochat::json::Value* digest = tokenizer->Find("sha256");
-    Check(name != nullptr && name->is_string(), "tokenizer/name: missing");
-    Check(digest != nullptr && digest->is_string() &&
-              digest->string().size() == 64,
-          "tokenizer/sha256: missing or not a hex digest");
+    EXPECT_TRUE(name != nullptr && name->is_string())
+        << "tokenizer/name: missing";
+    EXPECT_TRUE(digest != nullptr && digest->is_string() &&
+                digest->string().size() == 64)
+        << "tokenizer/sha256: missing or not a hex digest";
   }
 
   // The mixture sections of D8: the synthetic task order, per epoch.
@@ -707,28 +687,30 @@ void CheckPackFixture(const std::string& path) {
     const nanochat::json::Value* mixture = root.Find(key);
     if (mixture == nullptr) continue;
     const nanochat::json::Value* order = mixture->Find("order");
-    Check(order != nullptr && order->is_array() && !order->array().empty(),
-          std::string(key) + "/order: missing or empty");
+    EXPECT_TRUE(order != nullptr && order->is_array() &&
+                !order->array().empty())
+        << std::string(key) + "/order: missing or empty";
     const nanochat::json::Value* tasks = mixture->Find("tasks");
-    Check(tasks != nullptr && tasks->is_array() && !tasks->array().empty(),
-          std::string(key) + "/tasks: missing or empty");
+    EXPECT_TRUE(tasks != nullptr && tasks->is_array() &&
+                !tasks->array().empty())
+        << std::string(key) + "/tasks: missing or empty";
   }
 }
 
 }  // namespace
 
-int main(int argc, char** argv) {
+TEST(SftFixtureLoadTest, Harness) {
   try {
     const std::string step_path =
-        LocateFile(argc, argv, 1, "tests/data/sft_step_fixture.bin");
+        LocateFile(1, "tests/data/sft_step_fixture.bin");
     const std::string loop_path =
-        LocateFile(argc, argv, 2, "tests/data/sft_loop_fixture.bin");
+        LocateFile(2, "tests/data/sft_loop_fixture.bin");
     const std::string shard_path =
-        LocateFile(argc, argv, 3, "tests/data/sft_rows_fixture.nchsft");
+        LocateFile(3, "tests/data/sft_rows_fixture.nchsft");
     const std::string base_path =
-        LocateFile(argc, argv, 4, "tests/data/sft_base_fixture.ckpt");
+        LocateFile(4, "tests/data/sft_base_fixture.ckpt");
     const std::string pack_path =
-        LocateFile(argc, argv, 5, "tests/data/sft_pack_fixture.bin");
+        LocateFile(5, "tests/data/sft_pack_fixture.bin");
 
     const Fixture step_fixture = Fixture::Load(step_path);
     CheckStepFixture(step_path);
@@ -737,15 +719,11 @@ int main(int argc, char** argv) {
     CheckBaseCheckpoint(base_path, step_fixture);
     CheckPackFixture(pack_path);
   } catch (const std::exception& error) {
-    std::fprintf(stderr, "sft_fixture_load: %s\n", error.what());
-    return 1;
-  }
-  if (g_failures != 0) {
-    std::fprintf(stderr, "sft_fixture_load: %d failure(s)\n", g_failures);
-    return 1;
+    FAIL() << error.what();
   }
   std::printf(
       "sft_fixture_load: OK (step, loop, shard, checkpoint, and pack fixtures "
       "read with no torch and no reference checkout)\n");
-  return 0;
 }
+
+int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

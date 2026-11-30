@@ -31,13 +31,18 @@
 #include <string>
 #include <vector>
 
+#include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
+#include "gtest/gtest.h"
 #include "nanochat/kernels.h"
 #include "nanochat/model.h"
 #include "tests/oracle_fixture.h"
 #include "tests/param_stage.h"
+#include "tests/test_main.h"
 
 namespace {
+
+using ::absl_testing::IsOk;
 
 using nanochat::ComputeType;
 using nanochat::Config;
@@ -48,13 +53,6 @@ using nanochat::Model;
 using nanochat::ParamView;
 using nanochat::oracle::Fixture;
 using nanochat::oracle::Tensor;
-
-int g_failures = 0;
-
-void Fail(const std::string& message) {
-  std::fprintf(stderr, "FAIL: %s\n", message.c_str());
-  ++g_failures;
-}
 
 std::string Format(const char* fmt, ...) {
   char buffer[512];
@@ -91,14 +89,15 @@ void LoadParameters(const Fixture& fixture, Model* model) {
   for (const ParamView& view : model->params()) {
     const std::string record = std::string("param/") + view.name;
     if (!fixture.Has(record)) {
-      Fail("fixture is missing parameter record '" + record + "'");
+      ADD_FAILURE() << "fixture is missing parameter record '" + record + "'";
       continue;
     }
     const Tensor& source = fixture.Get(record);
     if (source.numel() != view.count) {
-      Fail(Format("parameter '%s' count mismatch: model %lld fixture %lld",
-                  view.name, static_cast<long long>(view.count),
-                  static_cast<long long>(source.numel())));
+      ADD_FAILURE() << Format(
+          "parameter '%s' count mismatch: model %lld fixture %lld", view.name,
+          static_cast<long long>(view.count),
+          static_cast<long long>(source.numel()));
       continue;
     }
     std::vector<float> host(static_cast<std::size_t>(view.count));
@@ -153,17 +152,15 @@ void CheckRow(const std::string& label, const GeneratedSequence& got,
         break;
       }
     }
-    Fail(label + ": token ids differ from the reference" + detail);
+    ADD_FAILURE() << label + ": token ids differ from the reference" + detail;
   }
-  if (got.mask != want.mask) {
-    Fail(label + ": per-position mask differs from the reference");
-  }
-  if (got.tokens.size() != got.mask.size()) {
-    Fail(label + ": mask and tokens are not aligned");
-  }
+  EXPECT_EQ(got.mask, want.mask)
+      << label + ": per-position mask differs from the reference";
+  EXPECT_EQ(got.tokens.size(), got.mask.size())
+      << label + ": mask and tokens are not aligned";
 }
 
-void Run(const std::string& path) {
+void RunParity(const std::string& path) {
   const Fixture fixture = Fixture::Load(path);
   if (fixture.Get("config/version").scalar_int() != 1) {
     throw std::runtime_error("unsupported generation-parity fixture version");
@@ -178,10 +175,7 @@ void Run(const std::string& path) {
       static_cast<int>(fixture.Get("config/bos_id").scalar_int());
 
   absl::StatusOr<std::unique_ptr<Model>> model_created = Model::Create(config);
-  if (!model_created.ok()) {
-    Fail("cannot create the model: " +
-         std::string(model_created.status().message()));
-  }
+  ASSERT_THAT(model_created, IsOk());
   std::unique_ptr<Model> model =
       model_created.ok() ? std::move(*model_created) : nullptr;
   LoadParameters(fixture, model.get());
@@ -191,10 +185,9 @@ void Run(const std::string& path) {
   const Tensor& mask_tensor = fixture.Get("generate/mask");
   const std::vector<std::uint8_t> mask(mask_tensor.data,
                                        mask_tensor.data + mask_tensor.numel());
-  if (static_cast<int>(prompt.size()) != prompt_len) {
-    Fail(Format("fixture prompt length %zu disagrees with config/prompt_len %d",
-                prompt.size(), prompt_len));
-  }
+  EXPECT_EQ(static_cast<int>(prompt.size()), prompt_len)
+      << Format("fixture prompt length %zu disagrees with config/prompt_len %d",
+                prompt.size(), prompt_len);
   if (effective.size() < prompt.size()) {
     throw std::runtime_error(
         "fixture generated span is shorter than the prompt");
@@ -219,7 +212,8 @@ void Run(const std::string& path) {
     nanochat::GenerateBatch(model.get(), prompt.data(), prompt_len, greedy,
                             &rows);
     if (rows.size() != 1) {
-      Fail(Format("greedy batch produced %zu rows, want 1", rows.size()));
+      ADD_FAILURE() << Format("greedy batch produced %zu rows, want 1",
+                              rows.size());
     } else {
       ExpectedRow want;
       want.tokens = effective;
@@ -236,12 +230,13 @@ void Run(const std::string& path) {
     nanochat::GenerateBatch(model.get(), prompt.data(), prompt_len, batched,
                             &rows);
     if (rows.size() != 3) {
-      Fail(Format("determinism batch produced %zu rows, want 3", rows.size()));
+      ADD_FAILURE() << Format("determinism batch produced %zu rows, want 3",
+                              rows.size());
     } else {
       for (std::size_t r = 0; r < rows.size(); ++r) {
-        if (rows[r].tokens != rows[0].tokens || rows[r].mask != rows[0].mask) {
-          Fail("greedy rows are not identical at row " + std::to_string(r));
-        }
+        EXPECT_FALSE(rows[r].tokens != rows[0].tokens ||
+                     rows[r].mask != rows[0].mask)
+            << "greedy rows are not identical at row " + std::to_string(r);
       }
     }
   }
@@ -255,7 +250,8 @@ void Run(const std::string& path) {
     nanochat::GenerateBatch(model.get(), prompt.data(), prompt_len, stopped,
                             &rows);
     if (rows.size() != 1) {
-      Fail(Format("global-stop batch produced %zu rows, want 1", rows.size()));
+      ADD_FAILURE() << Format("global-stop batch produced %zu rows, want 1",
+                              rows.size());
     } else {
       CheckRow("global-stop batch", rows[0],
                ExpectedFromStop(prompt, generated, last_generated));
@@ -272,7 +268,8 @@ void Run(const std::string& path) {
     nanochat::GenerateBatch(model.get(), prompt.data(), prompt_len, per_row,
                             &rows);
     if (rows.size() != 3) {
-      Fail(Format("per-row-stop batch produced %zu rows, want 3", rows.size()));
+      ADD_FAILURE() << Format("per-row-stop batch produced %zu rows, want 3",
+                              rows.size());
     } else {
       for (std::size_t r = 0; r < rows.size(); ++r) {
         CheckRow("per-row-stop batch row " + std::to_string(r), rows[r],
@@ -286,11 +283,10 @@ void Run(const std::string& path) {
       effective.size(), max_tokens);
 }
 
-std::string LocateFixture(int argc, char** argv) {
+std::string LocateFixture() {
   std::vector<std::string> candidates;
-  if (argc > 1 && argv[1] != nullptr && argv[1][0] != '\0') {
-    candidates.emplace_back(argv[1]);
-  }
+  const std::vector<std::string>& arguments = nanochat::TestArguments();
+  if (!arguments.empty()) candidates.emplace_back(arguments[0]);
   if (const char* src_dir = std::getenv("TEST_SRCDIR")) {
     if (const char* workspace = std::getenv("TEST_WORKSPACE")) {
       candidates.emplace_back(std::string(src_dir) + "/" + workspace +
@@ -311,17 +307,13 @@ std::string LocateFixture(int argc, char** argv) {
 
 }  // namespace
 
-int main(int argc, char** argv) {
+TEST(GenerateParityTest, Harness) {
   try {
-    Run(LocateFixture(argc, argv));
+    RunParity(LocateFixture());
   } catch (const std::exception& error) {
-    std::fprintf(stderr, "generate_parity: %s\n", error.what());
-    return 1;
-  }
-  if (g_failures != 0) {
-    std::fprintf(stderr, "generate_parity: %d check(s) failed\n", g_failures);
-    return 1;
+    FAIL() << error.what();
   }
   std::printf("generate_parity: all checks passed\n");
-  return 0;
 }
+
+int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

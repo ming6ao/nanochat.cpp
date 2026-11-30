@@ -17,33 +17,22 @@
 #include <utility>
 #include <vector>
 
+#include "gtest/gtest.h"
 #include "src/cli.h"
+#include "tests/test_main.h"
 
 namespace {
 
-int g_failures = 0;
-
-void Fail(const std::string& message) {
-  std::fprintf(stderr, "FAIL: %s\n", message.c_str());
-  ++g_failures;
-}
-
-void ExpectTrue(bool value, const char* what) {
-  if (!value) Fail(std::string("expected true: ") + what);
-}
-
 void ExpectInt(int actual, int expected, const char* what) {
-  if (actual != expected) {
-    Fail(std::string(what) + ": expected " + std::to_string(expected) +
-         ", got " + std::to_string(actual));
-  }
+  EXPECT_EQ(actual, expected) << std::string(what) + ": expected " +
+                                     std::to_string(expected) + ", got " +
+                                     std::to_string(actual);
 }
 
 void ExpectStatus(int actual, int expected, const char* what) {
-  if (actual != expected) {
-    Fail(std::string(what) + ": expected status " + std::to_string(expected) +
-         ", got " + std::to_string(actual));
-  }
+  EXPECT_EQ(actual, expected) << std::string(what) + ": expected status " +
+                                     std::to_string(expected) + ", got " +
+                                     std::to_string(actual);
 }
 
 // Builds the argument vector the parser reads. `argv[0]` is the program name.
@@ -65,7 +54,7 @@ int Parse(nanochat::cli::FlagParser* flags,
 }
 
 // The space-separated spelling takes the next argument.
-void TestSpaceSpelling() {
+TEST(CliTest, SpaceSpelling) {
   int batch = 0;
   nanochat::cli::FlagParser flags("test");
   flags.AddInt("--batch", &batch);
@@ -74,7 +63,7 @@ void TestSpaceSpelling() {
 }
 
 // The planner uses the `--flag=value` spelling, so the parser takes both.
-void TestEqualsSpelling() {
+TEST(CliTest, EqualsSpelling) {
   int seq = 0;
   nanochat::cli::FlagParser flags("test");
   flags.AddInt("--seq", &seq);
@@ -83,7 +72,7 @@ void TestEqualsSpelling() {
 }
 
 // A negative number is a value, not the next flag.
-void TestNegativeValue() {
+TEST(CliTest, NegativeValue) {
   int rank = 0;
   nanochat::cli::FlagParser flags("test");
   flags.AddInt("--rank", &rank);
@@ -91,7 +80,7 @@ void TestNegativeValue() {
   ExpectInt(rank, -1, "negative value");
 }
 
-void TestStringAndU64() {
+TEST(CliTest, StringAndU64) {
   std::string path;
   std::uint64_t seed = 0;
   nanochat::cli::FlagParser flags("test");
@@ -99,24 +88,24 @@ void TestStringAndU64() {
   flags.AddU64("--seed", &seed);
   ExpectStatus(Parse(&flags, {"--log", "run.log", "--seed", "42"}), -1,
                "string and u64");
-  ExpectTrue(path == "run.log", "string value");
-  ExpectTrue(seed == 42, "u64 value");
+  EXPECT_TRUE(path == "run.log") << "string value";
+  EXPECT_TRUE(seed == 42) << "u64 value";
 }
 
 // `--input` is a second spelling of `--in`, which two commands accept.
-void TestAlias() {
+TEST(CliTest, Alias) {
   std::string input;
   nanochat::cli::FlagParser flags("test");
   flags.AddString("--in", &input);
   flags.AddAlias("--input", "--in");
   ExpectStatus(Parse(&flags, {"--input", "fixture.bin"}), -1, "alias");
-  ExpectTrue(input == "fixture.bin", "alias value");
-  ExpectTrue(flags.Saw("--in"), "alias records the canonical name");
+  EXPECT_TRUE(input == "fixture.bin") << "alias value";
+  EXPECT_TRUE(flags.Saw("--in")) << "alias records the canonical name";
 }
 
 // The ten model flags come from `ApplyModelFlag`, so they bind the same way in
 // every command that declares them.
-void TestModelFlags() {
+TEST(CliTest, ModelFlags) {
   nanochat::Config config;
   nanochat::cli::FlagParser flags("test");
   flags.AddModelFlags(&config);
@@ -126,25 +115,25 @@ void TestModelFlags() {
       -1, "model flags");
   ExpectInt(config.num_layers, 4, "model flag --layers");
   ExpectInt(config.hidden_dim, 64, "model flag --hidden");
-  ExpectTrue(config.window_pattern == "SSL", "model flag --window-pattern");
-  ExpectTrue(config.value_embedding, "model flag --value-embedding");
-  ExpectTrue(flags.Saw("--layers"), "model flag is recorded as seen");
+  EXPECT_TRUE(config.window_pattern == "SSL") << "model flag --window-pattern";
+  EXPECT_TRUE(config.value_embedding) << "model flag --value-embedding";
+  EXPECT_TRUE(flags.Saw("--layers")) << "model flag is recorded as seen";
 }
 
 // A bare switch takes no value, and `--reference-copies` clears a flag.
-void TestSwitches() {
+TEST(CliTest, Switches) {
   bool json = false;
   bool transposed = true;
   nanochat::cli::FlagParser flags("test");
   flags.AddSwitch("--json", &json);
   flags.AddSwitchOff("--reference-copies", &transposed);
   ExpectStatus(Parse(&flags, {"--json", "--reference-copies"}), -1, "switches");
-  ExpectTrue(json, "--json sets the flag");
-  ExpectTrue(!transposed, "--reference-copies clears the flag");
+  EXPECT_TRUE(json) << "--json sets the flag";
+  EXPECT_TRUE(!transposed) << "--reference-copies clears the flag";
 }
 
 // A switch rejects an attached value instead of ignoring it.
-void TestSwitchRejectsValue() {
+TEST(CliTest, SwitchRejectsValue) {
   bool json = false;
   nanochat::cli::FlagParser flags("test");
   flags.AddSwitch("--json", &json);
@@ -152,7 +141,7 @@ void TestSwitchRejectsValue() {
 }
 
 // A custom handler runs at its position, so the command line order wins.
-void TestOrderedHandler() {
+TEST(CliTest, OrderedHandler) {
   int value = 0;
   nanochat::cli::FlagParser flags("test");
   flags.AddInt("--value", &value);
@@ -171,7 +160,7 @@ void TestOrderedHandler() {
 }
 
 // A handler that rejects its value stops the parse.
-void TestHandlerRejects() {
+TEST(CliTest, HandlerRejects) {
   nanochat::cli::FlagParser flags("test");
   flags.AddValue("--hw-check", [](std::string_view value) {
     return std::string(value) == "auto" || std::string(value) == "off";
@@ -181,7 +170,7 @@ void TestHandlerRejects() {
 }
 
 // Every failure returns the process status the caller passes to `return`.
-void TestFailures() {
+TEST(CliTest, Failures) {
   int batch = 0;
   nanochat::cli::FlagParser flags("test");
   flags.AddInt("--batch", &batch);
@@ -196,7 +185,7 @@ void TestFailures() {
 }
 
 // `-h` and `--help` stop the parse and return 0.
-void TestHelp() {
+TEST(CliTest, Help) {
   nanochat::cli::FlagParser flags("test");
   ExpectStatus(Parse(&flags, {"-h"}), 0, "-h");
   ExpectStatus(Parse(&flags, {"--help"}), 0, "--help");
@@ -328,8 +317,8 @@ void CheckFlagDefault(const nanochat::cli::FlagSpec& spec,
       spec.has_default ? nanochat::cli::DefaultFor(spec, command) : "";
   switch (spec.kind) {
     case FlagKind::kString:
-      ExpectTrue(*static_cast<std::string*>(binding.target) == value,
-                 std::string(spec.name).c_str());
+      EXPECT_TRUE(*static_cast<std::string*>(binding.target) == value)
+          << std::string(spec.name).c_str();
       return;
     case FlagKind::kInt: {
       int expected = 0;
@@ -341,8 +330,8 @@ void CheckFlagDefault(const nanochat::cli::FlagSpec& spec,
     case FlagKind::kFloat: {
       float expected = 0.0f;
       if (spec.has_default) nanochat::cli::ParseFloat(value, &expected);
-      ExpectTrue(*static_cast<float*>(binding.target) == expected,
-                 std::string(spec.name).c_str());
+      EXPECT_TRUE(*static_cast<float*>(binding.target) == expected)
+          << std::string(spec.name).c_str();
       return;
     }
     case FlagKind::kDouble: {
@@ -350,24 +339,24 @@ void CheckFlagDefault(const nanochat::cli::FlagSpec& spec,
       if (spec.has_default) {
         const auto parsed = std::from_chars(
             value.data(), value.data() + value.size(), expected);
-        ExpectTrue(parsed.ec == std::errc(), spec.name.data());
+        EXPECT_TRUE(parsed.ec == std::errc()) << spec.name.data();
       }
-      ExpectTrue(*static_cast<double*>(binding.target) == expected,
-                 std::string(spec.name).c_str());
+      EXPECT_TRUE(*static_cast<double*>(binding.target) == expected)
+          << std::string(spec.name).c_str();
       return;
     }
     case FlagKind::kU64: {
       std::uint64_t expected = 0;
       if (spec.has_default) nanochat::cli::ParseU64(value, &expected);
-      ExpectTrue(*static_cast<std::uint64_t*>(binding.target) == expected,
-                 std::string(spec.name).c_str());
+      EXPECT_TRUE(*static_cast<std::uint64_t*>(binding.target) == expected)
+          << std::string(spec.name).c_str();
       return;
     }
     case FlagKind::kSwitch:
     case FlagKind::kSwitchOff: {
       const bool expected = spec.has_default && value == "true";
-      ExpectTrue(*static_cast<bool*>(binding.target) == expected,
-                 std::string(spec.name).c_str());
+      EXPECT_TRUE(*static_cast<bool*>(binding.target) == expected)
+          << std::string(spec.name).c_str();
       return;
     }
     case FlagKind::kModel:
@@ -375,8 +364,8 @@ void CheckFlagDefault(const nanochat::cli::FlagSpec& spec,
       return;
     case FlagKind::kValue:
       if (spec.has_default) {
-        ExpectTrue(*binding.custom_value == value,
-                   std::string(spec.name).c_str());
+        EXPECT_TRUE(*binding.custom_value == value)
+            << std::string(spec.name).c_str();
       }
       return;
   }
@@ -518,21 +507,18 @@ std::string DescribeDefault(bool has_default, std::string_view value) {
 void CheckExpectedDefault(const nanochat::cli::FlagSpec& spec,
                           std::string_view command) {
   const ExpectedDefault* expected = FindExpectedDefault(spec.name, command);
-  if (expected == nullptr) {
-    Fail(std::string(command) + " has no literal default expectation for " +
-         std::string(spec.name));
-    return;
-  }
+  ASSERT_NE(expected, nullptr)
+      << std::string(command) + " has no literal default expectation for " +
+             std::string(spec.name);
   const std::string_view actual_value =
       spec.has_default ? nanochat::cli::DefaultFor(spec, command)
                        : std::string_view{};
-  if (spec.has_default != expected->has_default ||
-      actual_value != expected->value) {
-    Fail("default for " + std::string(command) + " " + std::string(spec.name) +
-         " is " + DescribeDefault(spec.has_default, actual_value) +
-         ", expected " +
-         DescribeDefault(expected->has_default, expected->value));
-  }
+  EXPECT_FALSE(spec.has_default != expected->has_default ||
+               actual_value != expected->value)
+      << "default for " + std::string(command) + " " + std::string(spec.name) +
+             " is " + DescribeDefault(spec.has_default, actual_value) +
+             ", expected " +
+             DescribeDefault(expected->has_default, expected->value);
 }
 
 struct ExpectedModelDefaults {
@@ -571,10 +557,8 @@ const ExpectedModelDefaults* FindExpectedModelDefaults(
 void CheckModelDefaults(const nanochat::Config& actual,
                         std::string_view command) {
   const ExpectedModelDefaults* expected = FindExpectedModelDefaults(command);
-  if (expected == nullptr) {
-    Fail(std::string(command) + " has model flags but no literal expectations");
-    return;
-  }
+  ASSERT_NE(expected, nullptr)
+      << std::string(command) + " has model flags but no literal expectations";
   ExpectInt(actual.num_layers, expected->layers,
             (std::string(command) + " --layers default").c_str());
   ExpectInt(actual.num_heads, expected->heads,
@@ -589,12 +573,12 @@ void CheckModelDefaults(const nanochat::Config& actual,
             (std::string(command) + " --vocab default").c_str());
   ExpectInt(actual.padded_vocab_size, expected->padded_vocab,
             (std::string(command) + " --padded-vocab default").c_str());
-  ExpectTrue(actual.rope_base == expected->rope_base,
-             (std::string(command) + " --rope-base default").c_str());
-  ExpectTrue(actual.window_pattern == expected->window_pattern,
-             (std::string(command) + " --window-pattern default").c_str());
-  ExpectTrue(actual.value_embedding == expected->value_embedding,
-             (std::string(command) + " --value-embedding default").c_str());
+  EXPECT_TRUE(actual.rope_base == expected->rope_base)
+      << (std::string(command) + " --rope-base default").c_str();
+  EXPECT_TRUE(actual.window_pattern == expected->window_pattern)
+      << (std::string(command) + " --window-pattern default").c_str();
+  EXPECT_TRUE(actual.value_embedding == expected->value_embedding)
+      << (std::string(command) + " --value-embedding default").c_str();
 }
 
 std::uint64_t Hash(std::string_view text) {
@@ -606,7 +590,7 @@ std::uint64_t Hash(std::string_view text) {
   return hash;
 }
 
-void TestCommandFlagTables() {
+TEST(CliTest, CommandFlagTables) {
   static constexpr std::string_view kCommands[] = {
       "train",     "eval",    "generate", "score",      "sft",
       "rl_worker", "rl_step", "roofline", "eval_bench",
@@ -620,8 +604,8 @@ void TestCommandFlagTables() {
   const nanochat::cli::FlagSpec* specs = nanochat::cli::FlagSpecs(&count);
   for (std::size_t i = 0; i < count; ++i) {
     for (std::size_t j = i + 1; j < count; ++j) {
-      ExpectTrue(specs[i].name != specs[j].name,
-                 "the flag table has one row per name");
+      EXPECT_TRUE(specs[i].name != specs[j].name)
+          << "the flag table has one row per name";
     }
   }
 
@@ -637,9 +621,8 @@ void TestCommandFlagTables() {
       std::fprintf(stderr, "usage hash %.*s %llu\n",
                    static_cast<int>(command.size()), command.data(),
                    static_cast<unsigned long long>(usage_hash));
-      ExpectTrue(
-          false,
-          (std::string("usage text for ") + std::string(command)).c_str());
+      EXPECT_TRUE(false)
+          << (std::string("usage text for ") + std::string(command)).c_str();
     }
 
     nanochat::cli::FlagParser flags(command, command);
@@ -663,8 +646,8 @@ void TestCommandFlagTables() {
       if (spec.kind == nanochat::cli::FlagKind::kAlias) continue;
       TestBinding* binding = FindBinding(&targets, spec.name);
       if (binding == nullptr) {
-        Fail(std::string(command) + " has no test binding for " +
-             std::string(spec.name));
+        ADD_FAILURE() << std::string(command) + " has no test binding for " +
+                             std::string(spec.name);
         continue;
       }
       CheckFlagDefault(spec, command, *binding);
@@ -708,7 +691,7 @@ void TestCommandFlagTables() {
   }
 }
 
-void TestFlagTableAliases() {
+TEST(CliTest, FlagTableAliases) {
   struct ExpectedAlias {
     std::string_view name;
     std::string_view canonical;
@@ -740,11 +723,11 @@ void TestFlagTableAliases() {
     const std::string context = std::string(expected.command) + " " +
                                 std::string(expected.name) + " -> " +
                                 std::string(expected.canonical);
-    ExpectTrue(alias != nullptr,
-               (context + " has its declared alias row").c_str());
-    ExpectTrue(canonical != nullptr &&
-                   nanochat::cli::HasCommand(*canonical, expected.command),
-               (context + " resolves to a row for the same command").c_str());
+    EXPECT_TRUE(alias != nullptr)
+        << (context + " has its declared alias row").c_str();
+    EXPECT_TRUE(canonical != nullptr &&
+                nanochat::cli::HasCommand(*canonical, expected.command))
+        << (context + " resolves to a row for the same command").c_str();
     if (alias == nullptr || canonical == nullptr ||
         !nanochat::cli::HasCommand(*canonical, expected.command)) {
       continue;
@@ -761,13 +744,13 @@ void TestFlagTableAliases() {
                  (context + " parses").c_str());
     TestBinding* target = FindBinding(&targets, canonical->name);
     if (target == nullptr || target->kind != nanochat::cli::FlagKind::kString) {
-      Fail(context + " has no string target for the canonical flag");
+      ADD_FAILURE() << context + " has no string target for the canonical flag";
       continue;
     }
-    ExpectTrue(*static_cast<std::string*>(target->target) == "alias-probe",
-               (context + " writes the canonical target").c_str());
-    ExpectTrue(flags.Saw(expected.canonical),
-               (context + " records the canonical name").c_str());
+    EXPECT_TRUE(*static_cast<std::string*>(target->target) == "alias-probe")
+        << (context + " writes the canonical target").c_str();
+    EXPECT_TRUE(flags.Saw(expected.canonical))
+        << (context + " records the canonical name").c_str();
   }
 
   for (std::size_t i = 0; i < count; ++i) {
@@ -780,15 +763,15 @@ void TestFlagTableAliases() {
         expected |= row.name == alias.name && row.canonical == alias.alias_of &&
                     row.command == command;
       }
-      ExpectTrue(expected,
-                 (std::string(command) + " has no literal test for alias " +
-                  std::string(alias.name))
-                     .c_str());
+      EXPECT_TRUE(expected)
+          << (std::string(command) + " has no literal test for alias " +
+              std::string(alias.name))
+                 .c_str();
     }
   }
 }
 
-void TestStrictFlagOccurrences() {
+TEST(CliTest, StrictFlagOccurrences) {
   auto run_case = [](std::string_view command, std::string_view flag,
                      std::string_view invalid,
                      std::function<bool(std::string_view)> handler,
@@ -817,8 +800,8 @@ void TestStrictFlagOccurrences() {
     ExpectStatus(valid_flags.Parse(static_cast<int>(valid_argv.size()),
                                    valid_argv.data()),
                  -1, (context + " accepts a valid occurrence").c_str());
-    ExpectTrue(valid_flags.Saw(flag),
-               (context + " records a valid occurrence").c_str());
+    EXPECT_TRUE(valid_flags.Saw(flag))
+        << (context + " records a valid occurrence").c_str();
   };
   auto parse_positive_int = [](std::string_view value) {
     int parsed = 0;
@@ -852,26 +835,8 @@ void TestStrictFlagOccurrences() {
 
 }  // namespace
 
-int main() {
-  TestSpaceSpelling();
-  TestEqualsSpelling();
-  TestNegativeValue();
-  TestStringAndU64();
-  TestAlias();
-  TestModelFlags();
-  TestSwitches();
-  TestSwitchRejectsValue();
-  TestOrderedHandler();
-  TestHandlerRejects();
-  TestFailures();
-  TestHelp();
-  TestCommandFlagTables();
-  TestFlagTableAliases();
-  TestStrictFlagOccurrences();
-  if (g_failures != 0) {
-    std::fprintf(stderr, "%d failure(s)\n", g_failures);
-    return 1;
-  }
+TEST(CliTest, Harness) {
   std::printf("cli_test: the flag parser passes every group\n");
-  return 0;
 }
+
+int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

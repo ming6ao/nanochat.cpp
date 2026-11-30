@@ -12,6 +12,7 @@ load(
     "cuda_binary",
     "cuda_library",
     "cuda_test",
+    "gtest_deps",
     "nanochat_copts",
     "nanochat_cuda_copts",
     "precision_defines",
@@ -112,7 +113,7 @@ cc_test(
         ":dispatch",
         ":gemm_class",
         "//include/nanochat:nanochat",
-    ],
+    ] + gtest_deps(),
     size = "small",
 )
 
@@ -129,7 +130,7 @@ cc_test(
         ":gemm_class",
         "//backends/cuda/kernels:muon_gemm_shape",
         "//include/nanochat:nanochat",
-    ],
+    ] + gtest_deps(),
     size = "small",
 )
 
@@ -141,7 +142,7 @@ cc_test(
     srcs = ["gemm_shape_test.cc"],
     copts = nanochat_copts(),
     defines = precision_defines(),
-    deps = [":dispatch"],
+    deps = [":dispatch"] + gtest_deps(),
     size = "small",
 )
 
@@ -152,7 +153,7 @@ cc_test(
     srcs = ["bench_shapes_test.cc"],
     copts = nanochat_copts(),
     defines = precision_defines(),
-    deps = [":bench_shapes"],
+    deps = [":bench_shapes"] + gtest_deps(),
     size = "small",
 )
 
@@ -174,7 +175,7 @@ cc_test(
         ":gemm_wgmma",
         "//backends/cuda:gemm",
         "//include/nanochat:nanochat",
-    ],
+    ] + gtest_deps(),
     size = "small",
     tags = ["gpu"],
 )

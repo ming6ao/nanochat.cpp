@@ -7,7 +7,7 @@
 # (docs/build.md, dependency invariants rule 1).
 
 load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
-load("//:nanochat.bzl", "nanochat_copts")
+load("//:nanochat.bzl", "gtest_deps", "nanochat_copts")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -49,7 +49,7 @@ cc_test(
         ":parquet",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
-    ],
+    ] + gtest_deps(),
     size = "small",
 )
 
@@ -58,7 +58,7 @@ cc_test(
     name = "levels_test",
     srcs = ["levels_test.cc"],
     copts = nanochat_copts(),
-    deps = [":parquet"],
+    deps = [":parquet"] + gtest_deps(),
     size = "small",
 )
 
@@ -70,7 +70,7 @@ cc_test(
     copts = nanochat_copts(),
     data = ["testdata/text.parquet"],
     args = ["$(rootpath testdata/text.parquet)"],
-    deps = [":parquet"],
+    deps = [":parquet"] + gtest_deps(),
     size = "small",
 )
 
@@ -82,7 +82,7 @@ cc_test(
     copts = nanochat_copts(),
     data = ["testdata/text.parquet"],
     args = ["$(rootpath testdata/text.parquet)"],
-    deps = [":parquet"],
+    deps = [":parquet"] + gtest_deps(),
     size = "small",
 )
 

@@ -149,6 +149,47 @@ The fabricated `cudaDeviceProp` layout is pinned by
 `cudaDevicePropPrefix` against the real `<driver_types.h>`; it needs the CUDA
 toolkit headers but no device.
 
+## The test harness
+
+Every C++ test is a GoogleTest binary. `//tests:test_main` supplies the entry
+point, so a test file holds no `main`, and `tools/nanochat test` runs it like
+any other target.
+
+| Piece | Where it is stated |
+|---|---|
+| The framework pin and its boundary | [dependency-admission.md](dependency-admission.md#record-2-googletest-1180) |
+| The dependency list a target adds | `gtest_deps()` in `nanochat.bzl` |
+| The entry point, the sandbox guard, and the fixture arguments | `tests/test_main.{h,cc}` |
+
+A test target adds `gtest_deps()` to its `deps`, and it holds no test helper of
+its own. Four rules follow.
+
+1. A case is `TEST(Suite, Name)`. The suite names the subject, for example
+   `Plan` or `Data`, and the name states the behavior.
+2. An assertion is a GoogleTest macro. Use `EXPECT_THAT` with a matcher when
+the value has one, for example `HasSubstr` for a message and `IsOk` for a
+   status. Use `EXPECT_EQ`, `EXPECT_NEAR`, or `EXPECT_LE` for a value.
+3. A status is an assertion, not a `bool`. `EXPECT_THAT(status, IsOk())`
+   passes, and `ASSERT_THAT(status, IsOk())` stops the case that would read a
+   value the status did not produce. `absl::IsOk` and `absl::StatusIs` come
+   from `absl/status/status_matchers.h`, which is a `testonly` target of the
+   Abseil pin.
+4. A fixture path arrives as a positional argument of the target, which
+   `nanochat::TestArguments()` returns in order. A test body asserts the count
+   with `ASSERT_GE(nanochat::TestArguments().size(), 1u)` and reads
+   `nanochat::TestArguments()[0]`.
+
+The tree holds no `Fail`, `Expect`, or `Check` helper. A helper that takes a
+message is an assertion macro, and a helper that takes one `std::string` is a
+`FAIL()` or an `ADD_FAILURE() <<` at the call site.
+
+One header keeps its own typed checks: `backends/cuda/kernels/testing/
+gpu_test_utils.h` is parsed by `attention_hopper_test.cu`, and no device source
+may include a GoogleTest header. That header counts its own failures, so a test
+that includes it keeps a `main` that returns non-zero when the count is not
+zero. The conversion of that tier waits for a Turing host, because no such test
+can run here.
+
 ## How tests are sandboxed
 
 `tools/nanochat test` runs Bazel with

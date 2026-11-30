@@ -26,6 +26,10 @@
 #include <type_traits>
 #include <vector>
 
+#include "gtest/gtest.h"
+#include "nanochat/sandbox.h"
+#include "tests/test_main.h"
+
 #include <cuda_bf16.h>
 #include <cuda_pipeline.h>
 #include <mma.h>
@@ -39,15 +43,8 @@ namespace wmma = nvcuda::wmma;
 
 using nanochat::Bf16;
 
-int g_failures = 0;
-
-void Fail(const char* what, const char* case_name) {
-  std::fprintf(stderr, "FAIL: %s (%s)\n", what, case_name);
-  ++g_failures;
-}
-
 void Expect(bool condition, const char* what, const char* case_name) {
-  if (!condition) Fail(what, case_name);
+  EXPECT_TRUE(condition) << what << " (" << case_name << ")";
 }
 
 constexpr int kTile = 16;
@@ -87,14 +84,9 @@ std::vector<float> Reference() {
 void ExpectTile(const std::vector<float>& got, const std::vector<float>& want,
                 const char* case_name) {
   for (int i = 0; i < kTileElements; ++i) {
-    if (std::fabs(got[i] - want[i]) > kTolerance) {
-      std::fprintf(stderr,
-                   "FAIL: tile mismatch (%s): element %d got %f want %f\n",
-                   case_name, i, static_cast<double>(got[i]),
-                   static_cast<double>(want[i]));
-      ++g_failures;
-      return;
-    }
+    ASSERT_LE(std::fabs(got[i] - want[i]), kTolerance)
+        << "tile mismatch (" << case_name << "): element " << i << " got "
+        << got[i] << " want " << want[i];
   }
 }
 
@@ -381,11 +373,8 @@ void CheckFp8Mma() {
         worst = std::fmax(worst, std::fabs(acc.x[i * kFp8MmaN + j] - want));
       }
     }
-    if (worst > 1e-5f) {
-      std::fprintf(stderr, "FAIL: %s mismatch (%s): worst %f\n", pair.name,
-                   kCase, static_cast<double>(worst));
-      ++g_failures;
-    }
+    EXPECT_LE(worst, 1e-5f)
+        << pair.name << " mismatch (" << kCase << "): worst " << worst;
   }
 }
 
@@ -453,12 +442,14 @@ void CheckSharedPoison() {
   std::memset(&poison, nanochat::emu::kSharedPoisonByte, sizeof(poison));
   for (int block = 0; block < kBlocks; ++block) {
     if (got[static_cast<std::size_t>(block)] == 0) {
-      Fail("a shared read before the write must not answer zero", kCase);
+      ADD_FAILURE() << "a shared read before the write must not answer zero"
+                    << " (" << kCase << ")";
       continue;
     }
     if (got[static_cast<std::size_t>(block)] == 0xdeadbeefu) {
-      Fail("a block must not inherit the previous block's shared window",
-           kCase);
+      ADD_FAILURE() << "a block must not inherit the previous block's shared "
+                       "window ("
+                    << kCase << ")";
       continue;
     }
     Expect(got[static_cast<std::size_t>(block)] == poison,
@@ -471,7 +462,8 @@ void CheckSharedPoison() {
   for (int block = 0; block < kBlocks; ++block) {
     const int value = flags[static_cast<std::size_t>(block)];
     if (value == 0) {
-      Fail("a poisoned bool must not read as clear", kCase);
+      ADD_FAILURE() << "a poisoned bool must not read as clear" << " (" << kCase
+                    << ")";
       continue;
     }
     if (block > 0) {
@@ -507,10 +499,9 @@ void CheckTwoRowWarp() {
   for (int y = 0; y < kRows; ++y) {
     for (int x = 0; x < kColumns; ++x) {
       const int want = (x ^ 1) + 100 * y;
-      if (got[static_cast<std::size_t>(y) * kColumns + x] != want) {
-        Fail("the exchange must stay inside the row's own warp", kCase);
-        return;
-      }
+      ASSERT_EQ(got[static_cast<std::size_t>(y) * kColumns + x], want)
+          << "the exchange must stay inside the row's own warp"
+          << " (" << kCase << ")";
     }
   }
 }
@@ -560,7 +551,7 @@ void CheckScheduleOrderIsObservable() {
 
 }  // namespace
 
-int main() {
+TEST(MmaEmuTest, Harness) {
   // The four operand layouts, at a full warp and at one thread.
   CheckStagedMma<wmma::row_major, wmma::row_major>(32);
   CheckStagedMma<wmma::row_major, wmma::row_major>(1);
@@ -577,11 +568,6 @@ int main() {
   CheckSharedPoison();
   CheckTwoRowWarp();
   CheckScheduleOrderIsObservable();
-
-  if (g_failures != 0) {
-    std::fprintf(stderr, "mma_emu: %d check(s) failed\n", g_failures);
-    return 1;
-  }
-  std::printf("mma_emu: ok\n");
-  return 0;
 }
+
+int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

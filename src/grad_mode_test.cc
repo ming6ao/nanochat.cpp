@@ -16,13 +16,18 @@
 #include <string>
 #include <vector>
 
+#include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
+#include "gtest/gtest.h"
 #include "nanochat/kernels.h"
 #include "nanochat/model.h"
 #include "nanochat/tensor.h"
 #include "src/model_impl.h"
+#include "tests/test_main.h"
 
 namespace {
+
+using ::absl_testing::IsOk;
 
 using nanochat::ComputeType;
 using nanochat::Config;
@@ -32,13 +37,6 @@ using nanochat::NoGradGuard;
 using nanochat::TrainModel;
 
 constexpr double kLossTolerance = 1e-3;
-
-int g_failures = 0;
-
-void Fail(const std::string& message) {
-  std::fprintf(stderr, "FAIL: %s\n", message.c_str());
-  ++g_failures;
-}
 
 Config TinyConfig() {
   Config config;
@@ -84,29 +82,21 @@ std::vector<int> MakeTargets(int batch, int seq, int vocab) {
 
 void CompareRows(const std::vector<float>& want, const std::vector<float>& got,
                  const std::string& what) {
-  if (want.size() != got.size()) {
-    Fail(what + ": row count mismatch");
-    return;
-  }
+  ASSERT_EQ(want.size(), got.size()) << what + ": row count mismatch";
   for (std::size_t i = 0; i < want.size(); ++i) {
     const double a = want[i];
     const double b = got[i];
-    if (std::fabs(a - b) > kLossTolerance * (1.0 + std::fabs(a))) {
-      Fail(what + ": row " + std::to_string(i) + " got " + std::to_string(b) +
-           " want " + std::to_string(a));
-      return;
-    }
+    ASSERT_LE(std::fabs(a - b), kLossTolerance * (1.0 + std::fabs(a)))
+        << what + ": row " + std::to_string(i) + " got " + std::to_string(b) +
+               " want " + std::to_string(a);
   }
 }
 
 // The grad-mode forward reproduces the training forward on the same weights.
-void CheckEvalParity() {
+TEST(GradModeTest, EvalParity) {
   const Config config = TinyConfig();
   absl::StatusOr<std::unique_ptr<Model>> model_created = Model::Create(config);
-  if (!model_created.ok()) {
-    Fail("cannot create the model: " +
-         std::string(model_created.status().message()));
-  }
+  ASSERT_THAT(model_created, IsOk());
   std::unique_ptr<Model> model =
       model_created.ok() ? std::move(*model_created) : nullptr;
   model->InitWeights(2024);
@@ -129,27 +119,22 @@ void CheckEvalParity() {
     eval_rows = StageLosses(model.get(), rows);
   }
 
-  if (std::fabs(static_cast<double>(train_loss) -
-                static_cast<double>(eval_loss)) > kLossTolerance) {
-    Fail("mean loss differs: got " + std::to_string(eval_loss) + " want " +
-         std::to_string(train_loss));
-  }
+  EXPECT_LE(std::fabs(static_cast<double>(train_loss) -
+                      static_cast<double>(eval_loss)),
+            kLossTolerance)
+      << "mean loss differs: got " + std::to_string(eval_loss) + " want " +
+             std::to_string(train_loss);
   CompareRows(train_rows, eval_rows, "per-row loss");
 
   // The guard restores grad mode, so a later training forward still works.
-  if (!model->grad_enabled()) {
-    Fail("NoGradGuard did not restore grad mode");
-  }
+  EXPECT_TRUE(model->grad_enabled()) << "NoGradGuard did not restore grad mode";
 }
 
 // A forced small classifier chunk must give the same rows as the full pass.
-void CheckEvalTiling() {
+TEST(GradModeTest, EvalTiling) {
   const Config config = TinyConfig();
   absl::StatusOr<std::unique_ptr<Model>> model_created = Model::Create(config);
-  if (!model_created.ok()) {
-    Fail("cannot create the model: " +
-         std::string(model_created.status().message()));
-  }
+  ASSERT_THAT(model_created, IsOk());
   std::unique_ptr<Model> model =
       model_created.ok() ? std::move(*model_created) : nullptr;
   model->InitWeights(99);
@@ -179,13 +164,10 @@ void CheckEvalTiling() {
 }
 
 // The eval arena drops the layer saves and the backward scratch.
-void CheckEvalWorkspaceSmaller() {
+TEST(GradModeTest, EvalWorkspaceSmaller) {
   const Config config = TinyConfig();
   absl::StatusOr<std::unique_ptr<Model>> model_created = Model::Create(config);
-  if (!model_created.ok()) {
-    Fail("cannot create the model: " +
-         std::string(model_created.status().message()));
-  }
+  ASSERT_THAT(model_created, IsOk());
   std::unique_ptr<Model> model =
       model_created.ok() ? std::move(*model_created) : nullptr;
   model->InitWeights(11);
@@ -206,27 +188,17 @@ void CheckEvalWorkspaceSmaller() {
     eval_bytes = impl->workspace_bytes();
   }
 
-  if (train_bytes == 0 || eval_bytes == 0) {
-    Fail("workspace was not built");
-    return;
-  }
-  if (eval_bytes * 5 > train_bytes) {
-    Fail("eval arena is not much smaller: eval " + std::to_string(eval_bytes) +
-         " bytes, train " + std::to_string(train_bytes) + " bytes");
-  }
+  ASSERT_FALSE(train_bytes == 0 || eval_bytes == 0)
+      << "workspace was not built";
+  EXPECT_LE(eval_bytes * 5, train_bytes)
+      << "eval arena is not much smaller: eval " + std::to_string(eval_bytes) +
+             " bytes, train " + std::to_string(train_bytes) + " bytes";
 }
 
 }  // namespace
 
-int main() {
-  CheckEvalParity();
-  CheckEvalTiling();
-  CheckEvalWorkspaceSmaller();
-
-  if (g_failures != 0) {
-    std::fprintf(stderr, "grad_mode_test: %d check(s) failed\n", g_failures);
-    return 1;
-  }
+TEST(GradModeTest, Harness) {
   std::printf("grad_mode_test: all checks passed\n");
-  return 0;
 }
+
+int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

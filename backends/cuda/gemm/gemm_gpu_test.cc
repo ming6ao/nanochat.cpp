@@ -26,9 +26,11 @@
 
 #include "backends/cuda/gemm/gemm_shape.h"
 #include "backends/cuda/gemm/gemm_wgmma_launch.h"
+#include "gtest/gtest.h"
 #include "nanochat/kernels.h"
 #include "nanochat/sandbox.h"
 #include "nanochat/tensor.h"
+#include "tests/test_main.h"
 
 namespace {
 
@@ -51,8 +53,6 @@ using nanochat::kernels::ResolveGemm;
 using nanochat::kernels::Synchronize;
 using nanochat::kernels::WgmmaRefusal;
 using nanochat::kernels::WgmmaRefusalName;
-
-int g_failures = 0;
 
 // A bf16 store rounds once, and the two sides round the same way from slightly
 // different accumulators, so one unit in the last place is the whole budget. An
@@ -181,10 +181,8 @@ void RunCase(const Case& c) {
     const bool took =
         Runner::Run(params, a, b, static_cast<COut*>(dev_got), schedule);
     if (!took) {
-      std::fprintf(stderr,
-                   "FAIL: %s: the %s refused a shape it claims to serve\n",
-                   c.name, Runner::Name());
-      ++g_failures;
+      ADD_FAILURE() << c.name << ": the " << Runner::Name()
+                    << " refused a shape it claims to serve";
       break;
     }
     Synchronize();
@@ -209,13 +207,11 @@ void RunCase(const Case& c) {
       }
     }
     if (worst > 1.0) {
-      std::fprintf(stderr,
-                   "FAIL: %s (%s %d) at element %zu: candidate %f, cuBLAS %f, "
-                   "%.2f times the bound\n",
-                   c.name, Runner::Name(), schedule, worst_index,
-                   static_cast<double>(got[worst_index]),
-                   static_cast<double>(want[worst_index]), worst);
-      ++g_failures;
+      ADD_FAILURE() << c.name << " (" << Runner::Name() << " " << schedule
+                    << ") at element " << worst_index << ": candidate "
+                    << static_cast<double>(got[worst_index]) << ", cuBLAS "
+                    << static_cast<double>(want[worst_index]) << ", " << worst
+                    << " times the bound";
     }
   }
 
@@ -232,7 +228,7 @@ void RunCases(const Case* cases, int count) {
 
 }  // namespace
 
-int main() {
+TEST(GemmGpuTest, Harness) {
   nanochat::RequireSandboxOrDie("test");
 
   const nanochat::Caps caps = nanochat::kernels::GetCaps();
@@ -321,8 +317,7 @@ int main() {
                    reinterpret_cast<const void*>(1),
                    reinterpret_cast<const void*>(1),
                    true) != WgmmaRefusal::kBatch) {
-      std::fprintf(stderr, "FAIL: the judge accepted a batch of two\n");
-      ++g_failures;
+      FAIL() << "the judge accepted a batch of two";
     }
     refused.batch_count = 1;
     refused.k = 40;
@@ -331,8 +326,7 @@ int main() {
                    reinterpret_cast<const void*>(1),
                    reinterpret_cast<const void*>(1),
                    true) != WgmmaRefusal::kTile) {
-      std::fprintf(stderr, "FAIL: the judge accepted a k of forty\n");
-      ++g_failures;
+      FAIL() << "the judge accepted a k of forty";
     }
     std::printf("gemm gpu test: wgmma arm ran (%s)\n",
                 WgmmaRefusalName(WgmmaRefusal::kNone));
@@ -342,11 +336,7 @@ int main() {
         "needs 9.0\n",
         caps.compute_major, caps.compute_minor);
   }
-
-  if (g_failures != 0) {
-    std::fprintf(stderr, "gemm gpu test: %d check(s) failed\n", g_failures);
-    return 1;
-  }
   std::printf("gemm gpu test: ok\n");
-  return 0;
 }
+
+int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

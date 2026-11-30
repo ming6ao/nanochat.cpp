@@ -9,7 +9,9 @@
 #include <vector>
 
 #include "backends/cuda/collective/transport.h"
+#include "gtest/gtest.h"
 #include "nanochat/sandbox.h"
+#include "tests/test_main.h"
 
 namespace {
 
@@ -24,19 +26,11 @@ using nanochat::cuda_backend::TransportFactory;
 using nanochat::cuda_backend::TransportKind;
 using nanochat::cuda_backend::WaitResult;
 
-int g_failures = 0;
-
-void Fail(const std::string& message) {
-  std::fprintf(stderr, "FAIL: %s\n", message.c_str());
-  ++g_failures;
-}
-
 void CheckKind(TransportKind got, TransportKind want, const char* what) {
-  if (got != want) {
-    Fail(std::string(what) + ": got " +
-         nanochat::cuda_backend::TransportKindName(got) + " want " +
-         nanochat::cuda_backend::TransportKindName(want));
-  }
+  EXPECT_EQ(got, want) << std::string(what) + ": got " +
+                              nanochat::cuda_backend::TransportKindName(got) +
+                              " want " +
+                              nanochat::cuda_backend::TransportKindName(want);
 }
 
 // A transport that records the pair it was built for and does nothing else.
@@ -72,7 +66,7 @@ class FakeTransport final : public Transport {
   bool connect_ok_ = true;
 };
 
-void CheckPureRule() {
+TEST(TransportSelectTest, PureRule) {
   CheckKind(SelectTransportKind({true, false}), TransportKind::kNvlink,
             "peer access wins");
   CheckKind(SelectTransportKind({false, true}), TransportKind::kRdma,
@@ -85,7 +79,7 @@ void CheckPureRule() {
 
 // Connects `world` ranks with the given capabilities and checks the kinds the
 // factory saw. A mixed group is the normal case at a node boundary.
-void CheckMixedGroup() {
+TEST(TransportSelectTest, MixedGroup) {
   struct Case {
     int world;
     PeerCapabilities prev;
@@ -141,27 +135,25 @@ void CheckMixedGroup() {
       };
       RingTransports ring;
       if (!ring.Connect(config, nullptr, {test.prev, test.next}, factory)) {
-        Fail(std::string(test.label) + ": connect failed");
+        ADD_FAILURE() << std::string(test.label) + ": connect failed";
         continue;
       }
       CheckKind(ring.prev_kind(), test.want_prev, test.label);
       CheckKind(ring.next_kind(), test.want_next, test.label);
       // The prev transport is built first, then the next.
-      if (built.size() != 2 || built[0] != test.want_prev ||
-          built[1] != test.want_next) {
-        Fail(std::string(test.label) + ": factory saw the wrong kinds");
-      }
+      EXPECT_FALSE(built.size() != 2 || built[0] != test.want_prev ||
+                   built[1] != test.want_next)
+          << std::string(test.label) + ": factory saw the wrong kinds";
       const int expected_next = (rank + 1) % test.world;
       const int expected_prev = (rank - 1 + test.world) % test.world;
-      if (ring.Next()->peer_rank() != expected_next ||
-          ring.Prev()->peer_rank() != expected_prev) {
-        Fail(std::string(test.label) + ": wrong ring neighbors");
-      }
+      EXPECT_FALSE(ring.Next()->peer_rank() != expected_next ||
+                   ring.Prev()->peer_rank() != expected_prev)
+          << std::string(test.label) + ": wrong ring neighbors";
     }
   }
 }
 
-void CheckWorldOne() {
+TEST(TransportSelectTest, WorldOne) {
   DistributedConfig config;
   config.rank = 0;
   config.world_size = 1;
@@ -174,16 +166,14 @@ void CheckWorldOne() {
     return std::make_unique<FakeTransport>(kind, self, peer);
   };
   RingTransports ring;
-  if (!ring.Connect(config, nullptr, {PeerCapabilities{}, PeerCapabilities{}},
-                    factory)) {
-    Fail("world 1: connect failed");
-  }
-  if (built || ring.Next() != nullptr || ring.Prev() != nullptr) {
-    Fail("world 1: a transport was built");
-  }
+  EXPECT_TRUE(ring.Connect(config, nullptr,
+                           {PeerCapabilities{}, PeerCapabilities{}}, factory))
+      << "world 1: connect failed";
+  EXPECT_FALSE(built || ring.Next() != nullptr || ring.Prev() != nullptr)
+      << "world 1: a transport was built";
 }
 
-void CheckConnectFailure() {
+TEST(TransportSelectTest, ConnectFailure) {
   DistributedConfig config;
   config.rank = 0;
   config.world_size = 2;
@@ -200,24 +190,13 @@ void CheckConnectFailure() {
     return transport;
   };
   RingTransports ring;
-  if (ring.Connect(config, nullptr, {PeerCapabilities{}, PeerCapabilities{}},
-                   factory)) {
-    Fail("connect failure: Connect returned true");
-  }
+  EXPECT_FALSE(ring.Connect(config, nullptr,
+                            {PeerCapabilities{}, PeerCapabilities{}}, factory))
+      << "connect failure: Connect returned true";
 }
 
 }  // namespace
 
-int main() {
-  nanochat::RequireSandboxOrDie("test");
-  CheckPureRule();
-  CheckMixedGroup();
-  CheckWorldOne();
-  CheckConnectFailure();
-  if (g_failures != 0) {
-    std::fprintf(stderr, "transport_select_test: %d failure(s)\n", g_failures);
-    return 1;
-  }
-  std::printf("transport_select_test: ok\n");
-  return 0;
-}
+TEST(TransportSelectTest, Harness) { nanochat::RequireSandboxOrDie("test"); }
+
+int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

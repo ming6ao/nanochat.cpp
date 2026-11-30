@@ -33,10 +33,11 @@ __all__ = ["main"]
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-#: The include prefixes that resolve from the repository root. `absl/` is the
-#: one vendor prefix, and the host sources are its only users.
+#: The include prefixes that resolve from the repository root. `absl/` and
+#: `gtest/` are the two vendor prefixes: the host sources use the first, and the
+#: test targets use the second (`docs/dependency-admission.md`, record 2).
 INCLUDE_PREFIXES = ("nanochat/", "backends/", "src/", "include/", "tools/",
-                    "tests/", "dev/", "absl/")
+                    "tests/", "dev/", "absl/", "gtest/", "gmock/")
 
 #: The tracked source patterns, in the order ``git ls-files`` receives them.
 SOURCE_PATTERNS = ("*.h", "*.cc", "*.cu", "*.cuh")

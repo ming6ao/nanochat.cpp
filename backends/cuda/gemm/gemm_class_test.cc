@@ -26,8 +26,10 @@
 #include "backends/cuda/gemm/dispatch.h"
 #include "backends/cuda/gemm/gemm_class.h"
 #include "backends/cuda/gemm/gemm_shape.h"
+#include "gtest/gtest.h"
 #include "nanochat/config.h"
 #include "nanochat/kernels.h"
+#include "tests/test_main.h"
 
 namespace {
 
@@ -54,12 +56,8 @@ using nanochat::kernels::kLaunchMultiple;
 using nanochat::kernels::ResolvedGemm;
 using nanochat::kernels::ResolveGemm;
 
-int g_failures = 0;
-
 void Expect(bool condition, const std::string& what, const char* case_name) {
-  if (condition) return;
-  std::fprintf(stderr, "FAIL: %s (%s)\n", what.c_str(), case_name);
-  ++g_failures;
+  EXPECT_TRUE(condition) << what << " (" << case_name << ")";
 }
 
 void ExpectNear(double got, double want, double tolerance,
@@ -97,7 +95,7 @@ double LaunchThresholdUs(const GemmClassBudget& budget) {
 // shape stops the process at the host, so it cannot be a row of the sweep; each
 // case below is therefore the shape its name states, and it names the rule that
 // shape breaks first.
-void CheckTheRefusedShapes() {
+TEST(GemmClassTest, TheRefusedShapes) {
   const char* kCase = "a shape the class refuses";
   const GemmClassBudget budget = H100();
   struct Case {
@@ -134,7 +132,7 @@ void CheckTheRefusedShapes() {
 // host, so the sweep holds only shapes the class accepts: a row that the rule
 // turned against would end a benchmark run instead of failing a check. This is
 // the assertion that keeps the row list and the rule from drifting apart.
-void CheckEveryMeasurementRowPasses() {
+TEST(GemmClassTest, EveryMeasurementRowPasses) {
   const char* kCase = "no measurement row is refused";
   const GemmClassBudget budget = H100();
   Expect(BenchShapeCount() > 0, "the list holds rows", kCase);
@@ -152,7 +150,7 @@ void CheckEveryMeasurementRowPasses() {
 
 // Every shipped row passes, which is the property that lets the seam stop on
 // one of them: a stop that fires on a shipped row would end a training run.
-void CheckEveryShippedRowPasses() {
+TEST(GemmClassTest, EveryShippedRowPasses) {
   const char* kCase = "every shipped row passes";
   const GemmClassBudget budget = H100();
   const GemmClassReport report = CheckClosedListGemmClass(budget);
@@ -163,7 +161,7 @@ void CheckEveryShippedRowPasses() {
 
 // The margin, stated as a case: the tightest shipped row against both bounds.
 // A rule tightened past these numbers would refuse a shipped call.
-void CheckTheShippedMargin() {
+TEST(GemmClassTest, TheShippedMargin) {
   const char* kCase = "the shipped margin";
   const GemmClassBudget budget = H100();
   const double min_intensity = IntensityThreshold(budget);
@@ -206,7 +204,7 @@ void CheckTheShippedMargin() {
 // hidden 512 at a 64-token sequence. Neither fills the GPU, so the pre-flight
 // refuses them by name. That is a *report*: the seam stops a closed-list call
 // and a one-slice call, and nothing else.
-void CheckTheSmallProfilesAreReported() {
+TEST(GemmClassTest, TheSmallProfilesAreReported) {
   const char* kCase = "a small profile is reported";
   const GemmClassBudget budget = H100();
 
@@ -262,7 +260,7 @@ void CheckTheSmallProfilesAreReported() {
 
 // One shape, at one budget, states a bound, and the bound moves with the budget
 // and not with the measurement.
-void CheckTheBoundsMoveWithTheDevice() {
+TEST(GemmClassTest, TheBoundsMoveWithTheDevice) {
   const char* kCase = "the bound is a device property";
   GemmParams params;
   params.m = 4096;
@@ -290,7 +288,7 @@ void CheckTheBoundsMoveWithTheDevice() {
 
 // The two bounds are the numbers the messages quote, so they are checked
 // against the constants directly.
-void CheckTheThresholds() {
+TEST(GemmClassTest, TheThresholds) {
   const char* kCase = "the thresholds";
   const GemmClassBudget budget = H100();
   ExpectNear(IntensityThreshold(budget), 147.61, 0.01,
@@ -308,7 +306,7 @@ void CheckTheThresholds() {
 
 // A one-slice call is refused with no rate at all, which is what makes the rule
 // a property of the schedule and not of a measurement.
-void CheckTheDepthRuleIsStructural() {
+TEST(GemmClassTest, TheDepthRuleIsStructural) {
   const char* kCase = "the depth rule needs no rate";
   GemmParams params;
   params.m = 4096;
@@ -326,7 +324,7 @@ void CheckTheDepthRuleIsStructural() {
 }
 
 // The lever a message states is a number a caller can act on.
-void CheckTheLeverIsANumber() {
+TEST(GemmClassTest, TheLeverIsANumber) {
   const char* kCase = "the lever is a number";
   const GemmClassBudget budget = H100();
 
@@ -372,7 +370,7 @@ void CheckTheLeverIsANumber() {
 
 // The seam stops a rate refusal only on a closed-list shape, so the set must be
 // answerable, and it must answer no for a probe.
-void CheckTheClosedListSetIsAnswerable() {
+TEST(GemmClassTest, TheClosedListSetIsAnswerable) {
   const char* kCase = "the closed list is a set";
   Expect(IsClosedListShape(GemmRowGemm(0)), "a row is in its own set", kCase);
   Expect(GemmRowCount() == 15 + 13, "thirteen Muon and fifteen Linear rows",
@@ -395,7 +393,7 @@ void CheckTheClosedListSetIsAnswerable() {
 // call's own numbers cannot see: a pass over the `big` MLP moves 335 MB, and
 // the epilogue that replaces it moves none. So the fused and the unfused form
 // answer the same, and the choice between them is the plan's.
-void CheckAFusedEpilogueKeepsTheVerdict() {
+TEST(GemmClassTest, AFusedEpilogueKeepsTheVerdict) {
   const char* kCase = "a fused epilogue keeps the verdict";
   const GemmClassBudget budget = H100();
 
@@ -432,23 +430,6 @@ void CheckAFusedEpilogueKeepsTheVerdict() {
 
 }  // namespace
 
-int main() {
-  CheckTheRefusedShapes();
-  CheckEveryMeasurementRowPasses();
-  CheckEveryShippedRowPasses();
-  CheckTheShippedMargin();
-  CheckTheSmallProfilesAreReported();
-  CheckTheBoundsMoveWithTheDevice();
-  CheckTheThresholds();
-  CheckTheDepthRuleIsStructural();
-  CheckTheLeverIsANumber();
-  CheckTheClosedListSetIsAnswerable();
-  CheckAFusedEpilogueKeepsTheVerdict();
+TEST(GemmClassTest, Harness) { std::printf("the GEMM performance class\n"); }
 
-  if (g_failures == 0) {
-    std::fprintf(stdout, "PASS: the GEMM performance class\n");
-    return 0;
-  }
-  std::fprintf(stderr, "%d failure(s)\n", g_failures);
-  return 1;
-}
+int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

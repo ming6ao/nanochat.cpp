@@ -12,8 +12,10 @@
 #include <limits>
 #include <vector>
 
+#include "gtest/gtest.h"
 #include "nanochat/kernels.h"
 #include "nanochat/sandbox.h"
+#include "tests/test_main.h"
 
 namespace {
 
@@ -50,20 +52,8 @@ float U(T value) {
   return static_cast<float>(value);
 }
 
-int g_failures = 0;
-
-void Check(bool ok, const char* what) {
-  if (!ok) {
-    std::printf("FAIL: %s\n", what);
-    ++g_failures;
-  }
-}
-
 void CheckClose(double got, double want, double tol, const char* what) {
-  if (std::fabs(got - want) > tol * (1.0 + std::fabs(want))) {
-    std::printf("FAIL: %s (got %.8g want %.8g)\n", what, got, want);
-    ++g_failures;
-  }
+  EXPECT_NEAR(got, want, tol * (1.0 + std::fabs(want))) << what;
 }
 
 // Deterministic xorshift so the test never depends on the platform RNG.
@@ -109,15 +99,14 @@ void CheckFiniteDifference(const std::vector<float>& x0,
     xm[i] -= h;
     const double num = (loss_at(xp) - loss_at(xm)) / (2.0 * h);
     if (std::fabs(num - analytic[i]) > tol * (1.0 + std::fabs(num))) {
-      std::printf("FAIL: %s [%zu] analytic %.6g numeric %.6g\n", what, i,
-                  analytic[i], num);
-      ++g_failures;
+      ADD_FAILURE() << what << "[" << i << "] analytic " << analytic[i]
+                    << " numeric " << num;
       return;
     }
   }
 }
 
-void TestGemm() {
+TEST(KernelsTest, Gemm) {
   // 2x2 * 2x2 = [[19,22],[43,50]].
   float a[4] = {1, 2, 3, 4};
   float b[4] = {5, 6, 7, 8};
@@ -182,7 +171,7 @@ void TestGemm() {
   CheckClose(got[3], 2 * 50 + 3, 1e-5, "gemm beta c11");
 }
 
-void TestRmsNorm() {
+TEST(KernelsTest, RmsNorm) {
   RmsNormParams p;
   p.rows = 1;
   p.dim = 2;
@@ -223,7 +212,7 @@ void TestRmsNorm() {
   CheckFiniteDifference(x0, dx, loss_at, 1e-3, "rms backward");
 }
 
-void TestQkPrep() {
+TEST(KernelsTest, QkPrep) {
   QkPrepParams p;
   p.batch = 1;
   p.seq = 1;
@@ -335,7 +324,7 @@ float WorstDiff(const std::vector<ComputeType>& a,
   return worst;
 }
 
-void TestHeadMajorQueries() {
+TEST(KernelsTest, HeadMajorQueries) {
   const int batch = 2;
   const int seq = 3;
   const int heads = 2;
@@ -391,18 +380,18 @@ void TestHeadMajorQueries() {
                              stats_hm.data(), douts.data(), out_hm.data(),
                              dq_hm.data(), dk_hm.data(), dv_hm.data());
 
-  Check(WorstDiff(out_hm, out_row) == 0.0f, "head-major attention out");
+  EXPECT_TRUE(WorstDiff(out_hm, out_row) == 0.0f) << "head-major attention out";
   float stats_worst = 0.0f;
   for (std::size_t i = 0; i < stats.size(); ++i) {
     stats_worst = std::max(stats_worst, std::fabs(stats_hm[i] - stats[i]));
   }
-  Check(stats_worst == 0.0f, "head-major attention stats");
+  EXPECT_TRUE(stats_worst == 0.0f) << "head-major attention stats";
   const std::vector<float> dq_back =
       QueryFromHeads(FromStorage(dq_hm), batch, seq, heads, dim);
-  Check(WorstDiff(ToStorage(dq_back), dq_row) == 0.0f,
-        "head-major attention dq");
-  Check(WorstDiff(dk_hm, dk_row) == 0.0f, "head-major attention dk");
-  Check(WorstDiff(dv_hm, dv_row) == 0.0f, "head-major attention dv");
+  EXPECT_TRUE(WorstDiff(ToStorage(dq_back), dq_row) == 0.0f)
+      << "head-major attention dq";
+  EXPECT_TRUE(WorstDiff(dk_hm, dk_row) == 0.0f) << "head-major attention dk";
+  EXPECT_TRUE(WorstDiff(dv_hm, dv_row) == 0.0f) << "head-major attention dv";
 
   // QkPrep: the forward writes the prepared query head-major, and the backward
   // reads a head-major query gradient.
@@ -432,8 +421,8 @@ void TestHeadMajorQueries() {
                          kf_hm.data());
   const std::vector<ComputeType> qf_want =
       ToStorage(QueryToHeads(FromStorage(qf_row), batch, seq, heads, dim));
-  Check(WorstDiff(qf_hm, qf_want) == 0.0f, "head-major qkprep q");
-  Check(WorstDiff(kf_hm, kf_row) == 0.0f, "head-major qkprep k");
+  EXPECT_TRUE(WorstDiff(qf_hm, qf_want) == 0.0f) << "head-major qkprep q";
+  EXPECT_TRUE(WorstDiff(kf_hm, kf_row) == 0.0f) << "head-major qkprep k";
 
   // The widened key.
   std::vector<ComputeType> k_wide_in = ToStorage(k0);
@@ -481,11 +470,11 @@ void TestHeadMajorQueries() {
   std::vector<ComputeType> dkh = ToStorage(k0);
   kernels::QkPrepBackward(qp_hm, cos.data(), sin.data(), dqh.data(), dkh.data(),
                           qb_hm.data(), kb_hm.data());
-  Check(WorstDiff(qb_hm, qb_row) == 0.0f, "head-major qkprep bwd q");
-  Check(WorstDiff(kb_hm, kb_row) == 0.0f, "head-major qkprep bwd k");
+  EXPECT_TRUE(WorstDiff(qb_hm, qb_row) == 0.0f) << "head-major qkprep bwd q";
+  EXPECT_TRUE(WorstDiff(kb_hm, kb_row) == 0.0f) << "head-major qkprep bwd k";
 }
 
-void TestAttention() {
+TEST(KernelsTest, Attention) {
   AttentionParams p;
   p.batch = 1;
   p.seq = 3;
@@ -545,10 +534,10 @@ void TestAttention() {
       [&](const std::vector<float>& xv) { return loss_at(q0, k0, xv); }, 2e-3,
       "attention dv");
   // Causal: the first query row only sees key 0.
-  Check(stats[0] == stats[0], "attention stats finite");
+  EXPECT_TRUE(stats[0] == stats[0]) << "attention stats finite";
 }
 
-void TestAttentionWindow() {
+TEST(KernelsTest, AttentionWindow) {
   AttentionParams p;
   p.batch = 1;
   p.seq = 4;
@@ -609,7 +598,7 @@ void TestAttentionWindow() {
       "window dv");
 }
 
-void TestPointwise() {
+TEST(KernelsTest, Pointwise) {
   Rng rng;
   const int n = 5;
   std::vector<float> a0 = RandomVec(n, &rng);
@@ -715,18 +704,15 @@ void CheckCodeBound(PointwiseOp op, double bound, const char* what, float av,
   kernels::PointwiseForward(p, a.data(), b.data(), out.data());
   const double want = ReferencePointwise(op, U(a[0]), U(b[0]), alpha, beta);
   const double got = U(out[0]);
-  if (std::fabs(got - want) > bound) {
-    std::printf("FAIL: %s (got %.9g want %.9g |err| %.3g > bound %.3g)\n", what,
-                got, want, std::fabs(got - want), bound);
-    ++g_failures;
-  }
+  EXPECT_LE(std::fabs(got - want), bound)
+      << what << ": got " << got << " want " << want;
 }
 
 // kExp: out = exp(a), declared bound 3e-7 over a in [-88, 0]. The envelope's
 // upper end is zero, so the output is at most one: a caller that passes a
 // positive argument can exceed any fixed absolute bound, which is why the
 // compositions that call kExp shift by the row maximum or feed a negated dot.
-void TestPointwiseExpBound() {
+TEST(KernelsTest, PointwiseExpBound) {
   Rng rng;
   for (float v : {0.0f, -0.5f, -1.0f, -10.0f, -40.0f, -88.0f}) {
     CheckCodeBound(PointwiseOp::kExp, 3e-7, "kExp envelope edge", v, 0.0f, 1.0f,
@@ -743,7 +729,7 @@ void TestPointwiseExpBound() {
 // envelope is where the mean square of a normalized row sits; the eps in the
 // norm keeps the operand off zero, so the reciprocal square root never sees an
 // infinite result.
-void TestPointwiseRsqrtBound() {
+TEST(KernelsTest, PointwiseRsqrtBound) {
   Rng rng;
   for (float v : {0.25f, 0.5f, 1.0f, 2.0f, 4.0f}) {
     CheckCodeBound(PointwiseOp::kRsqrt, 1e-6, "kRsqrt envelope edge", v, 0.0f,
@@ -760,7 +746,7 @@ void TestPointwiseRsqrtBound() {
 // form is what makes this testable at all: near one, log(1 + e) has an
 // unbounded relative error and a tiny absolute one, so a last-place bound would
 // either fail a correct logarithm or pass a catastrophically wrong one.
-void TestPointwiseLogBound() {
+TEST(KernelsTest, PointwiseLogBound) {
   Rng rng;
   for (float v : {1e-30f, 1e-10f, 0.5f, 1.0f, 2.0f, 1e6f}) {
     CheckCodeBound(PointwiseOp::kLog, 2e-5, "kLog envelope edge", v, 0.0f, 1.0f,
@@ -785,7 +771,7 @@ void TestPointwiseLogBound() {
 // device's approximate sigmoid and a host `std::exp` are both correct, and a
 // bound states what a downstream sum receives while bit equality would fail a
 // correct device.
-void TestPointwiseGateMulBound() {
+TEST(KernelsTest, PointwiseGateMulBound) {
   Rng rng;
   // The envelope's corners: a saturated gate in both directions and a gate at
   // its most curved point (a = 0), where a relative-error sigmoid is worst.
@@ -811,7 +797,7 @@ void TestPointwiseGateMulBound() {
 // together with the aliased call, the declared errors on a bad width, and the
 // backward the two real call sites need. The code reads no scalar of the
 // parameter block, so a stale `alpha` must not move the answer.
-void TestPointwiseRowScale() {
+TEST(KernelsTest, PointwiseRowScale) {
   Rng rng;
   const int width = 4;
   const int rows = 3;
@@ -837,10 +823,7 @@ void TestPointwiseRowScale() {
         ReferencePointwise(PointwiseOp::kRowScale, U(a[i / width]), U(b[i]),
                            p.alpha.host(), p.beta.host());
     const double got = U(out[i]);
-    if (std::fabs(got - want) > 8e-6) {
-      std::printf("FAIL: kRowScale [%d] (got %.9g want %.9g)\n", i, got, want);
-      ++g_failures;
-    }
+    EXPECT_NEAR(got, want, 8e-6) << "kRowScale[" << i << "]";
   }
 
   // A stale `alpha` is ignored: the code's field list is `row_width` alone.
@@ -875,7 +858,8 @@ void TestPointwiseRowScale() {
     for (int i = 0; i < n; ++i) {
       if (U(untouched[i]) != 42.0f) unchanged = false;
     }
-    Check(unchanged, "kRowScale rejects a bad row_width without writing");
+    EXPECT_TRUE(unchanged)
+        << "kRowScale rejects a bad row_width without writing";
     std::vector<ComputeType> da_reject(rows, C(0.0f)), db_reject(n, C(0.0f));
     kernels::PointwiseBackward(reject, a.data(), b.data(), dy.data(),
                                da_reject.data(), db_reject.data());
@@ -886,7 +870,7 @@ void TestPointwiseRowScale() {
     for (int i = 0; i < n; ++i) {
       if (U(db_reject[i]) != 0.0f) unchanged = false;
     }
-    Check(unchanged, "kRowScale backward rejects a bad row_width");
+    EXPECT_TRUE(unchanged) << "kRowScale backward rejects a bad row_width";
   }
 
   // Backward: da[r] = sum_c dy[r, c] * b[r, c] is the per-row reduction of
@@ -913,7 +897,7 @@ void TestPointwiseRowScale() {
 // composition used to upload for `x + eps`, `x - max` and `1 - x`, so the three
 // forms those call sites use are the ones asserted here, including the
 // device-resident `beta` form.
-void TestPointwiseAffine() {
+TEST(KernelsTest, PointwiseAffine) {
   Rng rng;
   for (int i = 0; i < 32; ++i) {
     const float av = 8.0f * rng.Next();
@@ -965,7 +949,7 @@ void TestPointwiseAffine() {
 // (docs/contract.md, the codes table and the accuracy bounds). It replaced the
 // unit vector the value gate uploaded so `kGateMul` could compute a bare
 // sigmoid.
-void TestPointwiseSigmoid() {
+TEST(KernelsTest, PointwiseSigmoid) {
   Rng rng;
   for (float v : {0.0f, 0.5f, -0.5f, 10.0f, -10.0f, 40.0f, -40.0f}) {
     CheckCodeBound(PointwiseOp::kSigmoid, 4e-6, "kSigmoid envelope edge", v,
@@ -1003,7 +987,7 @@ void TestPointwiseSigmoid() {
 // forward, the transposed backward, the in-place alias the composition relies
 // on, the ignored `beta`, and the rejected geometries are asserted here, and
 // the adjoint is proved by a finite difference of the forward.
-void TestPointwiseRotatePair() {
+TEST(KernelsTest, PointwiseRotatePair) {
   Rng rng;
   const int batch = 2, seq = 8, heads = 2, width = 4;
   const int half = width / 2;
@@ -1129,7 +1113,8 @@ void TestPointwiseRotatePair() {
     for (int i = 0; i < n; ++i) {
       if (U(untouched[i]) != 42.0f) unchanged = false;
     }
-    Check(unchanged, "kRotatePair rejects a bad geometry without writing");
+    EXPECT_TRUE(unchanged)
+        << "kRotatePair rejects a bad geometry without writing";
 
     std::vector<ComputeType> da_reject(n, C(42.0f));
     kernels::PointwiseBackward(reject, a.data(), nullptr, dy.data(),
@@ -1138,14 +1123,14 @@ void TestPointwiseRotatePair() {
     for (int i = 0; i < n; ++i) {
       if (U(da_reject[i]) != 42.0f) unchanged = false;
     }
-    Check(unchanged, "kRotatePair backward rejects a bad geometry");
+    EXPECT_TRUE(unchanged) << "kRotatePair backward rejects a bad geometry";
   }
 }
 
 // The backward of the three transcendental codes through a finite difference.
 // The operands stay inside each code's declared domain, so a perturbation of
 // `h = 1e-2` never leaves it.
-void TestPointwiseTranscendentalBackward() {
+TEST(KernelsTest, PointwiseTranscendentalBackward) {
   Rng rng;
   const int n = 4;
   struct Case {
@@ -1188,7 +1173,7 @@ void TestPointwiseTranscendentalBackward() {
 
 // --- The two reduction primitives ----------------------------------------
 
-void TestRowReduce() {
+TEST(KernelsTest, RowReduce) {
   Rng rng;
   const int rows = 3;
   const int dim = 5;
@@ -1244,7 +1229,7 @@ void TestRowReduce() {
     for (int c = 0; c < dim; ++c) {
       sum += std::exp(static_cast<double>(U(big[r * dim + c])) - best);
     }
-    Check(std::isfinite(got[r]), "rowreduce logsumexp finite");
+    EXPECT_TRUE(std::isfinite(got[r])) << "rowreduce logsumexp finite";
     CheckClose(got[r], best + std::log(sum), 1e-6, "rowreduce logsumexp");
   }
 
@@ -1290,7 +1275,7 @@ void TestRowReduce() {
   }
 }
 
-void TestSpanReduce() {
+TEST(KernelsTest, SpanReduce) {
   std::vector<ComputeType> s0 = ToStorage({1.0f, 2.0f, 3.0f});
   std::vector<ComputeType> s1 = ToStorage({-4.0f});
   std::vector<ComputeType> s2;  // an empty span is legal
@@ -1339,7 +1324,7 @@ void TestSpanReduce() {
 // columns of a `padded_vocab_size`-wide row to a max-stable log-sum-exp. This
 // is the offset case, and it has its own evidence here before
 // `src/` depends on it.
-void TestRowReduceClassifierOffset() {
+TEST(KernelsTest, RowReduceClassifierOffset) {
   const int rows = 3;
   const int vocab = 4;
   const int padded = 6;
@@ -1406,8 +1391,8 @@ void TestRowReduceClassifierOffset() {
   for (int r = 0; r < rows; ++r) {
     if (std::fabs(wrong[r] - want[r]) > 1e-3) any_differs = true;
   }
-  Check(any_differs,
-        "rowreduce: one call cannot pitch across a padded vocabulary row");
+  EXPECT_TRUE(any_differs)
+      << "rowreduce: one call cannot pitch across a padded vocabulary row";
 }
 
 // ---------------------------------------------------------------------------
@@ -1548,7 +1533,7 @@ void CompositionRmsNormBackward(int rows, int dim, const ComputeType* x,
   kernels::PointwiseForward(subtract, term_dy.data(), term_x.data(), dx);
 }
 
-void TestRmsNormComposition() {
+TEST(KernelsTest, RmsNormComposition) {
   const int rows = kCompositionBatch * kCompositionSeq;
   const int dim = kCompositionDim;
   const int n = rows * dim;
@@ -1590,7 +1575,7 @@ void TestRmsNormComposition() {
   }
 }
 
-void TestClassifier() {
+TEST(KernelsTest, Classifier) {
   ClassifierParams p;
   p.rows = 3;
   p.vocab_size = 4;
@@ -1604,7 +1589,7 @@ void TestClassifier() {
   std::vector<float> losses(3);
   kernels::ClassifierForward(p, logits.data(), targets, losses.data());
   CheckClose(U(losses[2]), 0.0, 1e-6, "classifier ignore loss");
-  Check(U(losses[0]) > 0.0f, "classifier positive loss");
+  EXPECT_TRUE(U(losses[0]) > 0.0f) << "classifier positive loss";
 
   std::vector<ComputeType> dlogits(3 * 6);
   kernels::ClassifierBackward(p, logits.data(), targets, dlogits.data());
@@ -1627,7 +1612,7 @@ void TestClassifier() {
 // loss_r`; ignored rows keep a zero weight and the padded tail is still zeroed.
 // The finite difference proves the per-row multiplier sits after the softcap
 // chain rule.
-void TestClassifierRowScale() {
+TEST(KernelsTest, ClassifierRowScale) {
   ClassifierParams p;
   p.rows = 3;
   p.vocab_size = 4;
@@ -1676,7 +1661,7 @@ void TestClassifierRowScale() {
 // because this backend accumulates the sum in double and the hand-off stores it
 // as a float, which is the one place the two paths differ (the note on the
 // stored pair in `ClassifierForward`).
-void TestClassifierStatsHandoff() {
+TEST(KernelsTest, ClassifierStatsHandoff) {
   ClassifierParams p;
   p.rows = 4;
   p.vocab_size = 5;
@@ -1695,8 +1680,9 @@ void TestClassifierStatsHandoff() {
   kernels::ClassifierForward(p, logits.data(), targets, losses.data(),
                              stats.data());
   for (int r = 0; r < 4; ++r) {
-    Check(std::isfinite(stats[2 * r]), "classifier stats row_max finite");
-    Check(stats[2 * r + 1] > 0.0f, "classifier stats sum_exp positive");
+    EXPECT_TRUE(std::isfinite(stats[2 * r]))
+        << "classifier stats row_max finite";
+    EXPECT_TRUE(stats[2 * r + 1] > 0.0f) << "classifier stats sum_exp positive";
   }
 
   // An ignored row writes neither value: its loss is zero and its gradient is
@@ -1731,7 +1717,7 @@ void TestClassifierStatsHandoff() {
   }
 }
 
-void TestEmbedding() {
+TEST(KernelsTest, Embedding) {
   Rng rng;
   const int tokens = 4;
   const int dim = 3;
@@ -1778,7 +1764,7 @@ void TestEmbedding() {
   }
 }
 
-void TestAdamW() {
+TEST(KernelsTest, AdamW) {
   AdamWParams p;
   p.lr = 0.1f;
   p.beta1 = 0.9f;
@@ -1800,7 +1786,7 @@ void TestAdamW() {
   CheckClose(v, 0.001, 1e-6, "adamw v");
 }
 
-void TestMuon() {
+TEST(KernelsTest, Muon) {
   MuonParams p;
   p.num_params = 1;
   p.rows = 3;
@@ -1824,12 +1810,13 @@ void TestMuon() {
                       buf2.data());
   for (int i = 0; i < 9; ++i) {
     CheckClose(master[i], param0[i], 1e-6, "muon lr=0 identity");
-    Check(std::isfinite(buf1[i]), "muon buf1 finite");
+    EXPECT_TRUE(std::isfinite(buf1[i])) << "muon buf1 finite";
   }
-  for (int i = 0; i < 3; ++i) Check(std::isfinite(buf2[i]), "muon buf2 finite");
+  for (int i = 0; i < 3; ++i)
+    EXPECT_TRUE(std::isfinite(buf2[i])) << "muon buf2 finite";
 }
 
-void TestGradNorm() {
+TEST(KernelsTest, GradNorm) {
   std::vector<float> g = {3.0f, 4.0f};
   const float* span = g.data();
   const int count = 2;
@@ -1860,24 +1847,25 @@ void TestGradNorm() {
   kernels::GradNorm(nullptr, nullptr, 0, 1.0f, &norm, &scale);
 }
 
-void TestBf16Conversions() {
-  Check(nanochat::FloatToBf16Bits(1.00390625f) == 0x3f80,
-        "bf16 rounds halfway to even low");
-  Check(nanochat::FloatToBf16Bits(1.01171875f) == 0x3f82,
-        "bf16 rounds halfway to even high");
+TEST(KernelsTest, Bf16Conversions) {
+  EXPECT_TRUE(nanochat::FloatToBf16Bits(1.00390625f) == 0x3f80)
+      << "bf16 rounds halfway to even low";
+  EXPECT_TRUE(nanochat::FloatToBf16Bits(1.01171875f) == 0x3f82)
+      << "bf16 rounds halfway to even high";
   const Bf16 one = nanochat::Bf16FromFloat(1.0f);
-  Check(nanochat::Bf16ToFloat(one) == 1.0f, "bf16 exact round trip");
+  EXPECT_TRUE(nanochat::Bf16ToFloat(one) == 1.0f) << "bf16 exact round trip";
   const Bf16 infinity =
       nanochat::Bf16FromFloat(std::numeric_limits<float>::infinity());
-  Check(std::isinf(nanochat::Bf16ToFloat(infinity)), "bf16 keeps infinity");
+  EXPECT_TRUE(std::isinf(nanochat::Bf16ToFloat(infinity)))
+      << "bf16 keeps infinity";
   const Bf16 nan =
       nanochat::Bf16FromFloat(std::numeric_limits<float>::quiet_NaN());
-  Check(std::isnan(nanochat::Bf16ToFloat(nan)), "bf16 keeps NaN");
+  EXPECT_TRUE(std::isnan(nanochat::Bf16ToFloat(nan))) << "bf16 keeps NaN";
 }
 
-void TestDeviceUtilities() {
+TEST(KernelsTest, DeviceUtilities) {
   void* p = kernels::Alloc(64);
-  Check(p != nullptr, "alloc");
+  EXPECT_TRUE(p != nullptr) << "alloc";
   kernels::Memset(p, 0, 64);
   std::vector<ComputeType> src = ToStorage({1.0f, 2.0f, 3.0f, 4.0f});
   std::vector<ComputeType> dst(4);
@@ -1892,20 +1880,17 @@ void TestDeviceUtilities() {
   // `NANOCHAT_PROFILE`, and the emulated backend
   // (`//backends/cudasim:seam_test`) answers from the same row, so the caps
   // describe a simulated device.
-  Check(caps.is_device, "caps is_device true under --config=sim");
+  EXPECT_TRUE(caps.is_device) << "caps is_device true under --config=sim";
 #else
-  Check(!caps.is_device, "caps is_device false");
+  EXPECT_TRUE(!caps.is_device) << "caps is_device false";
 #endif
-  Check(caps.Supports(kComputeDType), "caps supports build precision");
+  EXPECT_TRUE(caps.Supports(kComputeDType)) << "caps supports build precision";
 }
 
 }  // namespace
 
-int main() {
+TEST(KernelsTest, Harness) {
   nanochat::RequireSandboxOrDie("test");
-  TestBf16Conversions();
-  TestDeviceUtilities();
-  TestGemm();
   // The families below compare a stored value against an exact real value, or
   // perturb an input by 1e-2 and compare finite differences. A bf16 store has
   // about three decimal digits, so those checks belong to the fp32 build: the
@@ -1913,45 +1898,16 @@ int main() {
   // entry point below through the checks that survive rounding, and the bf16
   // numeric trace covers the gradients.
   if constexpr (!nanochat::kComputeIsBf16) {
-    TestRmsNorm();
-    TestQkPrep();
-    TestAttention();
-    TestHeadMajorQueries();
-    TestAttentionWindow();
-    TestPointwise();
     // The declared per-code bounds are absolute values at the granularity of
     // the fp32 build (docs/contract.md, the accuracy bounds), and a bf16 store
     // adds about three decimal digits of its own, so this gate is the fp32 one.
-    TestPointwiseExpBound();
-    TestPointwiseRsqrtBound();
-    TestPointwiseLogBound();
-    TestPointwiseGateMulBound();
-    TestPointwiseRowScale();
-    TestPointwiseAffine();
-    TestPointwiseSigmoid();
-    TestPointwiseRotatePair();
-    TestPointwiseTranscendentalBackward();
     // The composition experiment: the composition against the fused family.
-    TestRmsNormComposition();
-    TestClassifier();
-    TestClassifierRowScale();
-    TestClassifierStatsHandoff();
   }
   // The two reductions and the Classifier's offset case compare against a
   // double-precision reference evaluated from the *stored* operands, so a
   // rounded storage type is not an error here and every build runs them.
-  TestRowReduce();
-  TestSpanReduce();
-  TestRowReduceClassifierOffset();
-  TestEmbedding();
-  TestAdamW();
-  TestMuon();
-  TestGradNorm();
-  if (g_failures != 0) {
-    std::printf("%d check(s) failed\n", g_failures);
-    return 1;
-  }
   std::printf("cpu kernels: all checks passed (precision=%s)\n",
               kPrecisionName);
-  return 0;
 }
+
+int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

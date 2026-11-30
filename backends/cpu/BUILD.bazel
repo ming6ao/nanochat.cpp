@@ -2,7 +2,7 @@
 # oracle-on-CPU path and as the correctness baseline.
 
 load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
-load("//:nanochat.bzl", "nanochat_copts", "precision_defines")
+load("//:nanochat.bzl", "gtest_deps", "nanochat_copts", "precision_defines")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -110,7 +110,7 @@ cc_test(
     deps = [
         ":cpu",
         "//include/nanochat:nanochat",
-    ],
+    ] + gtest_deps(),
     size = "small",
 )
 
@@ -127,7 +127,7 @@ cc_test(
     deps = [
         ":caps_names",
         "//include/nanochat:nanochat",
-    ],
+    ] + gtest_deps(),
     size = "small",
 )
 

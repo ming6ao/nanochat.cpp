@@ -27,12 +27,17 @@
 #include <string>
 #include <vector>
 
+#include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
+#include "gtest/gtest.h"
 #include "nanochat/kernels.h"
 #include "nanochat/model.h"
 #include "src/model_impl.h"
+#include "tests/test_main.h"
 
 namespace {
+
+using ::absl_testing::IsOk;
 
 using nanochat::ComputeType;
 using nanochat::Config;
@@ -40,13 +45,6 @@ using nanochat::CopyDir;
 using nanochat::Model;
 using nanochat::ParamView;
 using nanochat::TrainModel;
-
-int g_failures = 0;
-
-void Fail(const std::string& message) {
-  std::fprintf(stderr, "FAIL: %s\n", message.c_str());
-  ++g_failures;
-}
 
 std::string Format(const char* fmt, ...) {
   char buffer[512];
@@ -57,17 +55,12 @@ std::string Format(const char* fmt, ...) {
   return std::string(buffer);
 }
 
-void ExpectTrue(bool condition, const std::string& what) {
-  if (!condition) Fail(what);
-}
-
 void ExpectNear(double got, double want, double tolerance,
                 const std::string& what) {
   const double diff = std::fabs(got - want);
-  if (!(diff <= tolerance)) {
-    Fail(Format("%s: got %.9g want %.9g (|diff|=%.3g > tol=%.3g)", what.c_str(),
-                got, want, diff, tolerance));
-  }
+  EXPECT_TRUE((diff <= tolerance))
+      << Format("%s: got %.9g want %.9g (|diff|=%.3g > tol=%.3g)", what.c_str(),
+                got, want, diff, tolerance);
 }
 
 // Copies a (possibly device-resident) buffer to host floats.
@@ -164,14 +157,15 @@ bool CompareGradients(Model* a, Model* b, double atol, double rtol,
   const std::vector<ParamView> pa = a->params();
   const std::vector<ParamView> pb = b->params();
   if (pa.size() != pb.size()) {
-    Fail(what + ": parameter count differs");
+    ADD_FAILURE() << what + ": parameter count differs";
     return false;
   }
   bool ok = true;
   double max_relative = 0.0;
   for (std::size_t i = 0; i < pa.size(); ++i) {
     if (std::string(pa[i].name) != pb[i].name) {
-      Fail(what + ": parameter order differs at index " + std::to_string(i));
+      ADD_FAILURE() << what + ": parameter order differs at index " +
+                           std::to_string(i);
       ok = false;
       continue;
     }
@@ -189,8 +183,8 @@ bool CompareGradients(Model* a, Model* b, double atol, double rtol,
                      diff / std::max({std::fabs(da), std::fabs(db), 1e-12}));
       }
       if (diff > limit) {
-        Fail(Format("%s: grad/%s[%zu] %.9g vs %.9g (|diff|=%.3g)", what.c_str(),
-                    pa[i].name, j, da, db, diff));
+        ADD_FAILURE() << Format("%s: grad/%s[%zu] %.9g vs %.9g (|diff|=%.3g)",
+                                what.c_str(), pa[i].name, j, da, db, diff);
         ok = false;
         break;
       }
@@ -204,7 +198,7 @@ bool CompareGradients(Model* a, Model* b, double atol, double rtol,
 // Property 1: the valid-token normalization. The divisor is the number of
 // targets that are not -1, shared by pretraining (no ignored target) and by
 // SFT and RL (masked targets).
-void CheckValidTokenNormalization() {
+TEST(PostTrainingCoreTest, ValidTokenNormalization) {
   const Config config = TinyConfig();
   const int batch = 2;
   const int seq = 8;
@@ -213,10 +207,7 @@ void CheckValidTokenNormalization() {
   const int padded = config.padded_vocab_size;
 
   absl::StatusOr<std::unique_ptr<Model>> model_created = Model::Create(config);
-  if (!model_created.ok()) {
-    Fail("cannot create the model: " +
-         std::string(model_created.status().message()));
-  }
+  ASSERT_THAT(model_created, IsOk());
   std::unique_ptr<Model> model =
       model_created.ok() ? std::move(*model_created) : nullptr;
   model->InitWeights(kSeed);
@@ -250,8 +241,8 @@ void CheckValidTokenNormalization() {
       ++valid;
     }
   }
-  ExpectTrue(valid > 0 && valid < rows,
-             "the mask leaves both valid and ignored targets");
+  EXPECT_TRUE(valid > 0 && valid < rows)
+      << "the mask leaves both valid and ignored targets";
   const float loss_masked =
       model->ForwardLoss(tokens.data(), masked.data(), batch, seq);
   const std::vector<double> ref_masked =
@@ -262,8 +253,8 @@ void CheckValidTokenNormalization() {
   }
   ExpectNear(loss_masked, sum_valid / valid, 1e-4,
              "masked ForwardLoss divides by the valid count");
-  ExpectTrue(std::fabs(loss_masked - sum_valid / rows) > 1e-4,
-             "masked ForwardLoss is not the all-row mean");
+  EXPECT_TRUE(std::fabs(loss_masked - sum_valid / rows) > 1e-4)
+      << "masked ForwardLoss is not the all-row mean";
   std::printf(
       "  valid-token normalization: rows=%d valid=%d loss=%.6g ref=%.6g\n",
       rows, valid, loss_masked, sum_valid / valid);
@@ -272,7 +263,7 @@ void CheckValidTokenNormalization() {
 // Property 2: `BackwardWeighted` with all-ones weights is `Backward`. The
 // batch has ignored targets, so this also pins that a zero-weight ignored row
 // stays zero.
-void CheckWeightedMatchesBackward() {
+TEST(PostTrainingCoreTest, WeightedMatchesBackward) {
   const Config config = TinyConfig();
   const int batch = 2;
   const int seq = 8;
@@ -288,19 +279,13 @@ void CheckWeightedMatchesBackward() {
 
   absl::StatusOr<std::unique_ptr<Model>> uniform_created =
       Model::Create(config);
-  if (!uniform_created.ok()) {
-    Fail("cannot create the model: " +
-         std::string(uniform_created.status().message()));
-  }
+  ASSERT_THAT(uniform_created, IsOk());
   std::unique_ptr<Model> uniform =
       uniform_created.ok() ? std::move(*uniform_created) : nullptr;
   uniform->InitWeights(kSeed);
   absl::StatusOr<std::unique_ptr<Model>> weighted_created =
       Model::Create(config);
-  if (!weighted_created.ok()) {
-    Fail("cannot create the model: " +
-         std::string(weighted_created.status().message()));
-  }
+  ASSERT_THAT(weighted_created, IsOk());
   std::unique_ptr<Model> weighted =
       weighted_created.ok() ? std::move(*weighted_created) : nullptr;
   weighted->InitWeights(kSeed);
@@ -320,7 +305,7 @@ void CheckWeightedMatchesBackward() {
 // Property 3: gradient accumulation over micro-batches. Two micro-batches that
 // share a token id must sum to one backward over the concatenated batch, and
 // the shared embedding row must accumulate both contributions.
-void CheckAccumulateMatchesConcatenated() {
+TEST(PostTrainingCoreTest, AccumulateMatchesConcatenated) {
   const Config config = TinyConfig();
   const int seq = 8;
   const int micro = 1;
@@ -350,10 +335,7 @@ void CheckAccumulateMatchesConcatenated() {
 
   // One backward over the concatenated batch, divided by 2 * seq valid tokens.
   absl::StatusOr<std::unique_ptr<Model>> single_created = Model::Create(config);
-  if (!single_created.ok()) {
-    Fail("cannot create the model: " +
-         std::string(single_created.status().message()));
-  }
+  ASSERT_THAT(single_created, IsOk());
   std::unique_ptr<Model> single =
       single_created.ok() ? std::move(*single_created) : nullptr;
   single->InitWeights(kSeed);
@@ -363,10 +345,7 @@ void CheckAccumulateMatchesConcatenated() {
   // Two passes, each divided by `seq` valid tokens and scaled by 1/2, so the
   // accumulated gradient is `(g0 + g1) / (2 * seq)`.
   absl::StatusOr<std::unique_ptr<Model>> accum_created = Model::Create(config);
-  if (!accum_created.ok()) {
-    Fail("cannot create the model: " +
-         std::string(accum_created.status().message()));
-  }
+  ASSERT_THAT(accum_created, IsOk());
   std::unique_ptr<Model> accum =
       accum_created.ok() ? std::move(*accum_created) : nullptr;
   accum->InitWeights(kSeed);
@@ -382,7 +361,8 @@ void CheckAccumulateMatchesConcatenated() {
   // The shared embedding row must be nonzero in the accumulated model. This is
   // the embedding accumulation the micro-batch path exists for.
   const ParamView wte = FindParam(accum.get(), "transformer.wte.weight");
-  ExpectTrue(wte.value != nullptr, "the model exposes transformer.wte.weight");
+  EXPECT_TRUE(wte.value != nullptr)
+      << "the model exposes transformer.wte.weight";
   if (wte.value != nullptr) {
     const std::vector<float> grad = ReadCompute(wte.grad, wte.count);
     const std::size_t base = static_cast<std::size_t>(shared) * hidden;
@@ -390,8 +370,8 @@ void CheckAccumulateMatchesConcatenated() {
     for (int d = 0; d < hidden; ++d) {
       norm2 += static_cast<double>(grad[base + d]) * grad[base + d];
     }
-    ExpectTrue(norm2 > 0.0,
-               "the shared token id accumulates a nonzero embedding gradient");
+    EXPECT_TRUE(norm2 > 0.0)
+        << "the shared token id accumulates a nonzero embedding gradient";
     std::printf("  shared token id %d: embedding row norm %.6g\n", shared,
                 std::sqrt(norm2));
   }
@@ -399,17 +379,9 @@ void CheckAccumulateMatchesConcatenated() {
 
 }  // namespace
 
-int main() {
+TEST(PostTrainingCoreTest, Harness) {
   std::printf("post_training_core_test: whole-campaign gate\n");
-  CheckValidTokenNormalization();
-  CheckWeightedMatchesBackward();
-  CheckAccumulateMatchesConcatenated();
-
-  if (g_failures != 0) {
-    std::fprintf(stderr, "post_training_core_test: %d check(s) failed\n",
-                 g_failures);
-    return 1;
-  }
   std::printf("post_training_core_test: all checks passed\n");
-  return 0;
 }
+
+int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

@@ -12,7 +12,7 @@
 # recorded there).
 
 load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
-load("//:nanochat.bzl", "nanochat_copts", "precision_defines")
+load("//:nanochat.bzl", "gtest_deps", "nanochat_copts", "precision_defines")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -60,7 +60,7 @@ cc_test(
     deps = [
         ":cudasim",
         "//include/nanochat:nanochat",
-    ],
+    ] + gtest_deps(),
     # The engine runs one fiber per device thread, so the same identities cost
     # more here than on the reference loops.
     size = "medium",

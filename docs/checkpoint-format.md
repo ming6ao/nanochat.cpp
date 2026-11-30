@@ -83,11 +83,12 @@ they all use the one container.
 `Checkpointer::SaveModel` fills the block from `model.config()` and from the
 `CheckpointSaveOptions` the caller passes (open decision O1), and validates
 the config before the write, so an impossible config fails at the save and at
-the load instead of at the first GEMM. `created_utc` stays empty: a save has
-to be reproducible, and the field is informational, so a tool that wants a
-timestamp writes one. `src/sft_command.cc` records `Stage::kSft` and
-`RlWorker::SaveCheckpoint` records `Stage::kRl`, so a reader tells the stages
-apart without a side file.
+the load instead of at the first GEMM. A rejected save returns an `absl::Status`
+that names the reason and the path, and it creates no file. `created_utc` stays
+empty: a save has to be reproducible, and the field is informational, so a tool
+that wants a timestamp writes one. `src/sft_command.cc` records `Stage::kSft`
+and `RlWorker::SaveCheckpoint` records `Stage::kRl`, so a reader tells the
+stages apart without a side file.
 
 `nc.Model.save` writes the parameters only. The project no longer writes
 `NCMDL001`; `Checkpointer::LoadModel` still reads a legacy file. The

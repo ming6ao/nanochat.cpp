@@ -35,11 +35,13 @@
 
 #include "backends/cuda/caps_names.h"
 #include "backends/cuda/device.h"
+#include "gtest/gtest.h"
 #include "nanochat/device_profile.h"
 #include "nanochat/kernels.h"
 #include "nanochat/plan.h"
 #include "nanochat/sandbox.h"
 #include "nanochat/tensor.h"
+#include "tests/test_main.h"
 
 // The project's tests are plain `main` binaries with a failure counter, so the
 // helpers are local rather than a framework.
@@ -47,13 +49,6 @@ namespace {
 
 using nanochat::Caps;
 using nanochat::FusedOverride;
-
-int g_failures = 0;
-
-void Fail(const std::string& what) {
-  std::printf("FAIL: %s\n", what.c_str());
-  ++g_failures;
-}
 
 std::string BitNames(std::uint64_t mask) {
   std::string names;
@@ -74,8 +69,7 @@ std::string BitNames(std::uint64_t mask) {
 std::string ReadFile(const char* path) {
   std::FILE* file = std::fopen(path, "rb");
   if (file == nullptr) {
-    std::printf("FAIL: cannot open %s\n", path);
-    ++g_failures;
+    ADD_FAILURE() << "cannot open " << path;
     return std::string();
   }
   std::string text;
@@ -119,13 +113,14 @@ std::vector<DeviceEntry> ParseDevices(const std::string& text, bool* ok) {
     std::size_t cursor = name_key + std::strlen("\"name\":");
     DeviceEntry entry;
     if (!NextQuoted(text, &cursor, &entry.name)) {
-      Fail("a \"name\" key has no string value");
+      ADD_FAILURE() << "a \"name\" key has no string value";
       *ok = false;
       return devices;
     }
     const std::size_t features_key = text.find("\"features\":", cursor);
     if (features_key == std::string::npos) {
-      Fail("the device \"" + entry.name + "\" declares no \"features\" list");
+      ADD_FAILURE() << "the device \"" + entry.name +
+                           "\" declares no \"features\" list";
       *ok = false;
       return devices;
     }
@@ -135,7 +130,8 @@ std::vector<DeviceEntry> ParseDevices(const std::string& text, bool* ok) {
                                           : text.find(']', open_bracket);
     if (open_bracket == std::string::npos ||
         close_bracket == std::string::npos) {
-      Fail("the \"features\" list of \"" + entry.name + "\" is not an array");
+      ADD_FAILURE() << "the \"features\" list of \"" + entry.name +
+                           "\" is not an array";
       *ok = false;
       return devices;
     }
@@ -159,18 +155,19 @@ std::uint64_t BitsForNames(const std::vector<std::string>& names,
   for (const std::string& name : names) {
     std::uint64_t bit = 0;
     if (!nanochat::cuda_backend::ParseCapabilityName(name.c_str(), &bit)) {
-      Fail("the device \"" + device + "\" declares the capability name \"" +
-           name +
-           "\", which the bits table of docs/contract.md, version 1, does "
-           "not define (or "
-           "which has no constant in include/nanochat/tensor.h). A name with "
-           "no mapping is an error, never a dropped row.");
+      ADD_FAILURE() << "the device \"" + device +
+                           "\" declares the capability name \"" + name +
+                           "\", which the bits table of docs/contract.md, "
+                           "version 1, does "
+                           "not define (or "
+                           "which has no constant in "
+                           "include/nanochat/tensor.h). A name with "
+                           "no mapping is an error, never a dropped row.";
       continue;
     }
-    if ((mask & bit) != 0) {
-      Fail("the device \"" + device + "\" declares \"" + name +
-           "\" twice; a caps file lists each bit once");
-    }
+    EXPECT_EQ((mask & bit), 0u)
+        << "the device \"" + device + "\" declares \"" + name +
+               "\" twice; a caps file lists each bit once";
     mask |= bit;
   }
   return mask;
@@ -178,51 +175,40 @@ std::uint64_t BitsForNames(const std::vector<std::string>& names,
 
 }  // namespace
 
-int main(int argc, char** argv) {
+TEST(CapsTest, Harness) {
   nanochat::RequireSandboxOrDie("test");
   std::printf("caps declaration test\n");
-  if (argc < 2) {
-    std::printf("FAIL: no caps.json path in argv[1]\n");
-    return 1;
-  }
+  ASSERT_GE(nanochat::TestArguments().size(), 1u)
+      << "the target names 1 fixture(s)";
 
-  const std::string text = ReadFile(argv[1]);
-  if (text.empty()) {
-    std::printf("caps: %d failure(s)\n", g_failures);
-    return 1;
-  }
+  const std::string text = ReadFile(nanochat::TestArguments()[0].c_str());
+  ASSERT_FALSE(text.empty());
 
   // --- the declaration's own shape -----------------------------------------
   // //
-  if (text.find("\"capability_vocabulary\": 2") == std::string::npos) {
-    Fail(
-        "caps.json does not declare capability vocabulary 2 "
-        "(docs/contract.md, current versions: a backend declares the "
-        "vocabulary it speaks)");
-  }
-  if (text.find("\"backend\": \"cuda\"") == std::string::npos) {
-    Fail("caps.json does not name the cuda backend");
-  }
+  EXPECT_NE(text.find("\"capability_vocabulary\": 2"), std::string::npos)
+      << "caps.json does not declare capability vocabulary 2 "
+         "(docs/contract.md, current versions: a backend declares the "
+         "vocabulary it speaks)";
+  EXPECT_NE(text.find("\"backend\": \"cuda\""), std::string::npos)
+      << "caps.json does not name the cuda backend";
 
   bool parsed = false;
   const std::vector<DeviceEntry> devices = ParseDevices(text, &parsed);
-  if (!parsed || devices.empty()) {
-    Fail("caps.json declares no device entry");
-    std::printf("caps: %d failure(s)\n", g_failures);
-    return 1;
-  }
+  ASSERT_TRUE(parsed && !devices.empty())
+      << "caps.json declares no device entry";
 
   // --- every name in the file maps to a constant ---------------------------
   // //
   std::vector<std::pair<std::string, std::uint64_t>> declared;
   declared.reserve(devices.size());
   for (const DeviceEntry& entry : devices) {
-    if (entry.features.empty()) {
-      Fail("the device \"" + entry.name +
-           "\" declares no capability at all; "
-           "a device with no primitive tier is non-conformant, so it does not "
-           "belong in the file");
-    }
+    EXPECT_FALSE(entry.features.empty())
+        << "the device \"" + entry.name +
+               "\" declares no capability at all; "
+               "a device with no primitive tier is non-conformant, so it does "
+               "not "
+               "belong in the file";
     declared.emplace_back(entry.name, BitsForNames(entry.features, entry.name));
   }
   std::printf("  %zu device declaration(s) read\n", devices.size());
@@ -238,10 +224,9 @@ int main(int argc, char** argv) {
   auto expect_dtype = [&](nanochat::DType dtype, std::uint64_t bit,
                           const char* what) {
     const bool from_mask = (caps.feature_mask & bit) != 0;
-    if (caps.Supports(dtype) != from_mask) {
-      Fail(std::string("Caps::Supports(") + what + ") disagrees with " +
-           "feature_mask");
-    }
+    EXPECT_EQ(caps.Supports(dtype), from_mask)
+        << std::string("Caps::Supports(") + what + ") disagrees with " +
+               "feature_mask";
   };
   expect_dtype(nanochat::DType::kFp32, nanochat::kFeatureFp32, "kFp32");
   expect_dtype(nanochat::DType::kBf16, nanochat::kFeatureBf16, "kBf16");
@@ -260,14 +245,13 @@ int main(int argc, char** argv) {
       nanochat::kFeatureFp8Storage | nanochat::kFeatureFp8Gemm;
   const std::uint64_t silicon = nanochat::cuda_backend::PrecisionFeatureBits(
       caps.compute_major, caps.compute_minor);
-  if ((caps.feature_mask & precision_bits) != silicon) {
-    Fail("the precision bits in feature_mask (" +
-         BitNames(caps.feature_mask & precision_bits) +
-         ") are not what compute capability " +
-         std::to_string(caps.compute_major) + "." +
-         std::to_string(caps.compute_minor) + " reports (" + BitNames(silicon) +
-         ")");
-  }
+  EXPECT_EQ((caps.feature_mask & precision_bits), silicon)
+      << "the precision bits in feature_mask (" +
+             BitNames(caps.feature_mask & precision_bits) +
+             ") are not what compute capability " +
+             std::to_string(caps.compute_major) + "." +
+             std::to_string(caps.compute_minor) + " reports (" +
+             BitNames(silicon) + ")";
 
   // --- the declaration this device's mask must agree with ------------------
   // //
@@ -290,23 +274,22 @@ int main(int argc, char** argv) {
     }
   }
 
-  if (profile != nullptr && !found) {
-    Fail("the derived profile table has the entry \"" + join_key +
-         "\" and caps.json does not declare it; the table may not hold a "
-         "device the declaration file does not describe");
-  }
+  EXPECT_FALSE(profile != nullptr && !found)
+      << "the derived profile table has the entry \"" + join_key +
+             "\" and caps.json does not declare it; the table may not hold a "
+             "device the declaration file does not describe";
 
   if (found) {
     // Direction 1, always checked: no bit in the mask that the file does not
     // declare for this device. This is the "single source" property.
     const std::uint64_t undeclared = caps.feature_mask & ~declared_json;
-    if (undeclared != 0) {
-      Fail("GetCaps() reports bit(s) caps.json does not declare for \"" +
-           join_key + "\": " + BitNames(undeclared) +
-           ". The mask combines device claims, build-owned features, and the "
-           "silicon's precision bits, so an undeclared bit means a second "
-           "capability list grew somewhere.");
-    }
+    EXPECT_EQ(undeclared, 0u)
+        << "GetCaps() reports bit(s) caps.json does not declare for \"" +
+               join_key + "\": " + BitNames(undeclared) +
+               ". The mask combines device claims, build-owned features, and "
+               "the "
+               "silicon's precision bits, so an undeclared bit means a second "
+               "capability list grew somewhere.";
     // Direction 2, checked when the derivation has run: the bits the file
     // declares are the bits the mask carries, minus the precision the silicon
     // withholds.
@@ -321,12 +304,12 @@ int main(int argc, char** argv) {
           "mask, so the caps.json derivation (src/device_profile.cc) has not "
           "run yet; direction 2 is reported instead of asserted: %s\n",
           join_key.c_str(), BitNames(missing).c_str());
-    } else if (missing != 0) {
-      Fail("caps.json declares for \"" + join_key + "\" the bit(s) " +
-           BitNames(missing) +
-           " that GetCaps() does not report; the profile entry and the "
-           "declaration file disagree");
-    }
+    } else
+      EXPECT_EQ(missing, 0u)
+          << "caps.json declares for \"" + join_key + "\" the bit(s) " +
+                 BitNames(missing) +
+                 " that GetCaps() does not report; the profile entry and the "
+                 "declaration file disagree";
   }
 
   // --- a claimed override must be a registered override ------------------- //
@@ -357,29 +340,24 @@ int main(int argc, char** argv) {
                     ? nanochat::cuda_backend::CapabilityConstantForBit(
                           registrations_checked[i].capability)
                     : "(no header constant)");
-    if (nanochat::cuda_backend::CapabilityNameForBit(
-            registrations_checked[i].capability) == nullptr) {
-      Fail(std::string("the registration for \"") +
-           registrations_checked[i].family +
-           "\" is gated on a capability bit with no vocabulary name");
-    }
+    EXPECT_NE(nanochat::cuda_backend::CapabilityNameForBit(
+                  registrations_checked[i].capability),
+              nullptr)
+        << std::string("the registration for \"") +
+               registrations_checked[i].family +
+               "\" is gated on a capability bit with no vocabulary name";
   }
   const std::uint64_t override_bits = nanochat::kFeatureOverrideRmsNorm |
                                       nanochat::kFeatureOverrideQkPrep |
                                       nanochat::kFeatureOverrideClassifier;
   const std::uint64_t claimed_unregistered =
       caps.feature_mask & override_bits & ~registered_bits;
-  if (claimed_unregistered != 0) {
-    Fail("the mask claims the override bit(s) " +
-         BitNames(claimed_unregistered) +
-         " with no entry in RegisteredFusedOverrides");
-  }
+  EXPECT_EQ(claimed_unregistered, 0u)
+      << "the mask claims the override bit(s) " +
+             BitNames(claimed_unregistered) +
+             " with no entry in RegisteredFusedOverrides";
   std::printf("  %d fused override registration(s)\n", registration_count);
-
-  if (g_failures != 0) {
-    std::printf("caps: %d failure(s)\n", g_failures);
-    return 1;
-  }
   std::printf("caps: ok\n");
-  return 0;
 }
+
+int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

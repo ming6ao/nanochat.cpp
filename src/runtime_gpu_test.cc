@@ -17,6 +17,7 @@
 #include <string>
 #include <vector>
 
+#include "gtest/gtest.h"
 #include "nanochat/config.h"
 #include "nanochat/kernels.h"
 #include "nanochat/mesh.h"
@@ -24,6 +25,7 @@
 #include "nanochat/sandbox.h"
 #include "nanochat/tensor.h"
 #include "src/mesh_runtime.h"
+#include "tests/test_main.h"
 
 namespace {
 
@@ -37,13 +39,6 @@ using nanochat::Model;
 using nanochat::ParamView;
 
 constexpr std::uint64_t kSeed = 20241001;
-int g_failures = 0;
-
-void Fail(const std::string& message) {
-  std::fprintf(stderr, "FAIL: %s\n", message.c_str());
-  ++g_failures;
-}
-
 Config TinyConfig() {
   Config config;
   config.num_layers = 2;
@@ -81,35 +76,28 @@ std::vector<ComputeType> HostValues(const ParamView& view) {
 void CompareReplicas(const Model& a, const Model& b) {
   const std::vector<ParamView> pa = a.params();
   const std::vector<ParamView> pb = b.params();
-  if (pa.size() != pb.size()) {
-    Fail("the replicas have different parameter counts");
-    return;
-  }
+  ASSERT_EQ(pa.size(), pb.size())
+      << "the replicas have different parameter counts";
   // The replicas must be byte-identical, so a byte compare is exact.
   for (std::size_t i = 0; i < pa.size(); ++i) {
     const std::vector<ComputeType> left = HostValues(pa[i]);
     const std::vector<ComputeType> right = HostValues(pb[i]);
-    if (left.size() != right.size()) {
-      Fail("a parameter has a different element count");
-      return;
-    }
-    if (!left.empty() && std::memcmp(left.data(), right.data(),
-                                     left.size() * sizeof(ComputeType)) != 0) {
-      Fail(std::string("replica parameter mismatch: ") + pa[i].name);
-      return;
-    }
+    ASSERT_EQ(left.size(), right.size())
+        << "a parameter has a different element count";
+    ASSERT_FALSE(!left.empty() &&
+                 std::memcmp(left.data(), right.data(),
+                             left.size() * sizeof(ComputeType)) != 0)
+        << std::string("replica parameter mismatch: ") + pa[i].name;
   }
 }
 
 }  // namespace
 
-int main() {
-  nanochat::RequireSandboxOrDie("test");
+TEST(RuntimeGpuTest, DeviceThreads) {
   const std::vector<nanochat::DeviceInfo> devices =
       nanochat::EnumerateDevices();
   if (devices.empty() || !devices[0].is_device) {
-    std::printf("runtime_gpu_test: skipped (no accelerator)\n");
-    return 0;
+    GTEST_SKIP() << "no accelerator on this host";
   }
   const int index = devices[0].index;
 
@@ -138,23 +126,16 @@ int main() {
   // contexts.
   const MeshSpec mesh = MeshSpec::Data(std::vector<int>{index, index});
   MeshRuntime pair(mesh, config);
-  if (pair.world_size() != 2) Fail("world_size is not 2");
+  EXPECT_EQ(pair.world_size(), 2) << "world_size is not 2";
   for (int step = 0; step < 2; ++step) {
     pair.TrainStep(tokens.data(), targets.data());
     const nanochat::MeshMetrics& metrics = pair.metrics();
-    if (static_cast<int>(metrics.loss.size()) != pair.world_size()) {
-      Fail("metrics.loss must hold one entry per replica");
-    }
-    if (!(metrics.step_seconds > 0.0f)) {
-      Fail("step_seconds must be positive");
-    }
+    EXPECT_EQ(static_cast<int>(metrics.loss.size()), pair.world_size())
+        << "metrics.loss must hold one entry per replica";
+    EXPECT_TRUE((metrics.step_seconds > 0.0f))
+        << "step_seconds must be positive";
   }
   CompareReplicas(*pair.model(0), *pair.model(1));
-
-  if (g_failures != 0) {
-    std::fprintf(stderr, "runtime_gpu_test: %d failure(s)\n", g_failures);
-    return 1;
-  }
-  std::printf("runtime_gpu_test: ok (%s)\n", devices[0].name);
-  return 0;
 }
+
+int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

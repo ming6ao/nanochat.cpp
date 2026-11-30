@@ -6,7 +6,7 @@
 # configuration of `//src:model`, so this file adds no CUDA dependency.
 
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
-load("//:nanochat.bzl", "nanochat_copts", "precision_defines")
+load("//:nanochat.bzl", "gtest_deps", "nanochat_copts", "precision_defines")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -58,7 +58,7 @@ cc_test(
     deps = [
         ":nanochat_capi",
         "//include/nanochat",
-    ],
+    ] + gtest_deps(),
     size = "small",
 )
 
@@ -82,7 +82,7 @@ cc_test(
     deps = [
         ":nanochat_capi",
         "//include/nanochat",
-    ],
+    ] + gtest_deps(),
     size = "small",
     tags = ["gpu", "manual"],
 )

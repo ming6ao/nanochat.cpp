@@ -10,17 +10,12 @@
 #include <string_view>
 #include <vector>
 
+#include "gtest/gtest.h"
 #include "src/tokenizer/split_pattern.h"
 #include "src/tokenizer/unicode_tables.inc"
+#include "tests/test_main.h"
 
 namespace {
-
-int g_failures = 0;
-
-void Fail(const std::string& message) {
-  std::fprintf(stderr, "FAIL: %s\n", message.c_str());
-  ++g_failures;
-}
 
 std::string Join(const std::vector<std::string_view>& pieces) {
   std::string joined;
@@ -34,31 +29,26 @@ std::string Join(const std::vector<std::string_view>& pieces) {
 void ExpectPieces(const std::string& input,
                   const std::vector<std::string>& expected) {
   const std::vector<std::string_view> pieces = nanochat::SplitPattern(input);
-  if (pieces.size() != expected.size()) {
-    Fail("split of '" + input + "' gave [" + Join(pieces) + "], expected " +
-         std::to_string(expected.size()) + " pieces");
-    return;
-  }
+  ASSERT_EQ(pieces.size(), expected.size())
+      << "split of '" + input + "' gave [" + Join(pieces) + "], expected " +
+             std::to_string(expected.size()) + " pieces";
   for (std::size_t i = 0; i < expected.size(); ++i) {
-    if (pieces[i] != expected[i]) {
-      Fail("split of '" + input + "' piece " + std::to_string(i) + " is '" +
-           std::string(pieces[i]) + "', expected '" + expected[i] + "'");
-      return;
-    }
+    ASSERT_EQ(pieces[i], expected[i])
+        << "split of '" + input + "' piece " + std::to_string(i) + " is '" +
+               std::string(pieces[i]) + "', expected '" + expected[i] + "'";
   }
 }
 
-void TestPatternText() {
+TEST(SplitPatternTest, PatternText) {
   const std::string expected =
       "'(?i:[sdmt]|ll|ve|re)|[^\\r\\n\\p{L}\\p{N}]?+\\p{L}+|"
       "\\p{N}{1,2}| ?[^\\s\\p{L}\\p{N}]++[\\r\\n]*|"
       "\\s*[\\r\\n]|\\s+(?!\\S)|\\s+";
-  if (nanochat::NanochatSplitPattern() != expected) {
-    Fail("NanochatSplitPattern does not match the frozen pattern");
-  }
+  EXPECT_EQ(nanochat::NanochatSplitPattern(), expected)
+      << "NanochatSplitPattern does not match the frozen pattern";
 }
 
-void TestCuratedSplits() {
+TEST(SplitPatternTest, CuratedSplits) {
   // The possessive edge case from
   ExpectPieces(" !abc", {" !", "abc"});
   ExpectPieces("", {});
@@ -109,29 +99,21 @@ void TestCuratedSplits() {
   ExpectPieces("\xC2\xA0", {"\xC2\xA0"});
 }
 
-void TestUnicodeTables() {
+TEST(SplitPatternTest, UnicodeTables) {
   const auto check = [](const nanochat::unicode::Range* ranges,
                         std::size_t count, bool (*predicate)(std::uint32_t),
                         const char* name) {
     for (std::size_t i = 0; i < count; ++i) {
       const std::uint32_t first = ranges[i].first;
       const std::uint32_t last = ranges[i].last;
-      if (first > last) {
-        Fail(std::string(name) + " range is empty or inverted");
-        return;
-      }
-      if (!predicate(first) || !predicate(last)) {
-        Fail(std::string(name) + " range endpoints are not classified");
-        return;
-      }
-      if (first > 0 && predicate(first - 1)) {
-        Fail(std::string(name) + " classifies the value below a range");
-        return;
-      }
-      if (last < 0x10FFFFu && predicate(last + 1)) {
-        Fail(std::string(name) + " classifies the value above a range");
-        return;
-      }
+      ASSERT_LE(first, last)
+          << std::string(name) + " range is empty or inverted";
+      ASSERT_FALSE(!predicate(first) || !predicate(last))
+          << std::string(name) + " range endpoints are not classified";
+      ASSERT_FALSE(first > 0 && predicate(first - 1))
+          << std::string(name) + " classifies the value below a range";
+      ASSERT_FALSE(last < 0x10FFFFu && predicate(last + 1))
+          << std::string(name) + " classifies the value above a range";
     }
   };
   check(nanochat::unicode::kLetterRanges, nanochat::unicode::kLetterRangeCount,
@@ -142,24 +124,23 @@ void TestUnicodeTables() {
         nanochat::unicode::kWhitespaceRangeCount, nanochat::IsUnicodeWhitespace,
         "whitespace");
 
-  if (!nanochat::IsUnicodeLetter('A') || !nanochat::IsUnicodeLetter(0x65E5) ||
-      nanochat::IsUnicodeLetter('1') || nanochat::IsUnicodeLetter(' ')) {
-    Fail("letter predicate disagrees with known code points");
-  }
-  if (!nanochat::IsUnicodeNumber('7') || !nanochat::IsUnicodeNumber(0x0660) ||
-      nanochat::IsUnicodeNumber('a')) {
-    Fail("number predicate disagrees with known code points");
-  }
-  if (!nanochat::IsUnicodeWhitespace(' ') ||
-      !nanochat::IsUnicodeWhitespace('\t') ||
-      !nanochat::IsUnicodeWhitespace('\n') ||
-      !nanochat::IsUnicodeWhitespace(0x00A0) ||
-      nanochat::IsUnicodeWhitespace('a')) {
-    Fail("whitespace predicate disagrees with known code points");
-  }
+  EXPECT_FALSE(!nanochat::IsUnicodeLetter('A') ||
+               !nanochat::IsUnicodeLetter(0x65E5) ||
+               nanochat::IsUnicodeLetter('1') || nanochat::IsUnicodeLetter(' '))
+      << "letter predicate disagrees with known code points";
+  EXPECT_FALSE(!nanochat::IsUnicodeNumber('7') ||
+               !nanochat::IsUnicodeNumber(0x0660) ||
+               nanochat::IsUnicodeNumber('a'))
+      << "number predicate disagrees with known code points";
+  EXPECT_FALSE(!nanochat::IsUnicodeWhitespace(' ') ||
+               !nanochat::IsUnicodeWhitespace('\t') ||
+               !nanochat::IsUnicodeWhitespace('\n') ||
+               !nanochat::IsUnicodeWhitespace(0x00A0) ||
+               nanochat::IsUnicodeWhitespace('a'))
+      << "whitespace predicate disagrees with known code points";
 }
 
-void TestRandomCorpus() {
+TEST(SplitPatternTest, RandomCorpus) {
   const std::vector<std::string> atoms = {
       "a",        "Z",        "0",        "7",           "'",
       "!",        "?",        ".",        ",",           " ",
@@ -178,35 +159,16 @@ void TestRandomCorpus() {
     const std::vector<std::string_view> pieces = nanochat::SplitPattern(text);
     std::string rebuilt;
     for (std::string_view piece : pieces) {
-      if (piece.empty()) {
-        Fail("random split produced an empty piece");
-        return;
-      }
+      ASSERT_FALSE(piece.empty()) << "random split produced an empty piece";
       rebuilt += piece;
       const std::vector<std::string_view> again = nanochat::SplitPattern(piece);
-      if (again.size() != 1 || again[0] != piece) {
-        Fail("random split is not idempotent for '" + text + "'");
-        return;
-      }
+      ASSERT_FALSE(again.size() != 1 || again[0] != piece)
+          << "random split is not idempotent for '" + text + "'";
     }
-    if (rebuilt != text) {
-      Fail("random split does not rebuild '" + text + "'");
-      return;
-    }
+    ASSERT_EQ(rebuilt, text) << "random split does not rebuild '" + text + "'";
   }
 }
 
 }  // namespace
 
-int main() {
-  TestPatternText();
-  TestCuratedSplits();
-  TestUnicodeTables();
-  TestRandomCorpus();
-  if (g_failures != 0) {
-    std::fprintf(stderr, "split_pattern_test: %d failure(s)\n", g_failures);
-    return 1;
-  }
-  std::printf("split_pattern_test: ok\n");
-  return 0;
-}
+int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

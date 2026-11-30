@@ -18,21 +18,16 @@
 #include <utility>
 #include <vector>
 
+#include "gtest/gtest.h"
 #include "nanochat/bpe_trainer.h"
 #include "src/tokenizer/tokenizer_internal.h"
 #include "tests/oracle_fixture.h"
+#include "tests/test_main.h"
 
 namespace {
 
 using nanochat::oracle::Fixture;
 using nanochat::oracle::Tensor;
-
-int g_failures = 0;
-
-void Fail(const std::string& message) {
-  std::fprintf(stderr, "FAIL: %s\n", message.c_str());
-  ++g_failures;
-}
 
 // The fixed reference corpus, in order. It is the `CORPUS` list of
 // `tools/dump_fixtures.py tokenizer`.
@@ -88,10 +83,10 @@ std::string Join(const std::vector<std::string>& parts) {
   return joined;
 }
 
-std::string LocateFixture(int argc, char** argv) {
+std::string LocateFixture() {
   std::vector<std::string> candidates;
-  if (argc > 1 && argv[1] != nullptr && argv[1][0] != '\0') {
-    candidates.emplace_back(argv[1]);
+  if (!nanochat::TestArguments().empty()) {
+    candidates.emplace_back(nanochat::TestArguments()[0]);
   }
   if (const char* src_dir = std::getenv("TEST_SRCDIR")) {
     if (const char* workspace = std::getenv("TEST_WORKSPACE")) {
@@ -135,27 +130,24 @@ std::string Slice(const std::string& bytes, const std::vector<int>& offsets,
 
 }  // namespace
 
-int main(int argc, char** argv) {
+TEST(BpeTrainerTest, Harness) {
   std::string path;
   try {
-    path = LocateFixture(argc, argv);
+    path = LocateFixture();
   } catch (const std::exception& error) {
-    std::fprintf(stderr, "FAIL: %s\n", error.what());
-    return 1;
+    FAIL() << error.what();
   }
   Fixture fixture;
   try {
     fixture = Fixture::Load(path);
   } catch (const std::exception& error) {
-    std::fprintf(stderr, "FAIL: %s\n", error.what());
-    return 1;
+    FAIL() << error.what();
   }
 
   const std::vector<int> config_base = Ints(fixture, "config/base_vocab_size");
   const std::vector<int> config_merges = Ints(fixture, "config/merge_count");
-  if (config_merges[0] != config_base[0] - 256) {
-    Fail("fixture merge count is inconsistent");
-  }
+  EXPECT_EQ(config_merges[0], config_base[0] - 256)
+      << "fixture merge count is inconsistent";
 
   nanochat::BpeTrainer trainer;
   for (const char* document : kCorpus) {
@@ -165,10 +157,9 @@ int main(int argc, char** argv) {
 
   const std::vector<std::pair<std::vector<std::uint8_t>, int>> merges =
       trainer.MergeableRanks();
-  if (static_cast<int>(merges.size()) != config_merges[0]) {
-    Fail("merge count mismatch: port " + std::to_string(merges.size()) +
-         " fixture " + std::to_string(config_merges[0]));
-  }
+  EXPECT_EQ(static_cast<int>(merges.size()), config_merges[0])
+      << "merge count mismatch: port " + std::to_string(merges.size()) +
+             " fixture " + std::to_string(config_merges[0]);
 
   const std::string merge_bytes = Bytes(fixture, "merges/token_bytes");
   const std::vector<int> merge_offsets =
@@ -182,12 +173,10 @@ int main(int argc, char** argv) {
     const auto& [bytes, rank] = merges[static_cast<std::size_t>(index)];
     const std::string actual(reinterpret_cast<const char*>(bytes.data()),
                              bytes.size());
-    if (actual != expected) {
-      Fail("merge " + std::to_string(index) + " bytes mismatch");
-    }
-    if (rank != merge_ranks[static_cast<std::size_t>(index)]) {
-      Fail("merge " + std::to_string(index) + " rank mismatch");
-    }
+    EXPECT_EQ(actual, expected)
+        << "merge " + std::to_string(index) + " bytes mismatch";
+    EXPECT_EQ(rank, merge_ranks[static_cast<std::size_t>(index)])
+        << "merge " + std::to_string(index) + " rank mismatch";
   }
 
   const std::vector<std::pair<std::uint32_t, std::uint32_t>> recovered =
@@ -199,15 +188,9 @@ int main(int argc, char** argv) {
         static_cast<std::uint32_t>(merge_left[static_cast<std::size_t>(index)]),
         static_cast<std::uint32_t>(
             merge_right[static_cast<std::size_t>(index)])};
-    if (recovered[static_cast<std::size_t>(index)] != expected) {
-      Fail("merge " + std::to_string(index) + " pair mismatch");
-    }
+    EXPECT_EQ(recovered[static_cast<std::size_t>(index)], expected)
+        << "merge " + std::to_string(index) + " pair mismatch";
   }
-
-  if (g_failures != 0) {
-    std::fprintf(stderr, "bpe_trainer_test: %d failure(s)\n", g_failures);
-    return 1;
-  }
-  std::printf("bpe_trainer_test: ok\n");
-  return 0;
 }
+
+int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

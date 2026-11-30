@@ -65,7 +65,8 @@ void ParseColumnMetaData(CompactReader* reader, ColumnMetaData* out) {
         CompactReader::ListHeader header;
         if (!reader->ReadListHeader(&header)) return;
         if (header.type != CompactType::kI32) {
-          reader->Fail("parquet: malformed encodings list");
+          reader->Fail(
+              absl::InvalidArgumentError("parquet: malformed encodings list"));
           return;
         }
         for (std::size_t i = 0; i < header.size && reader->ok(); ++i) {
@@ -77,7 +78,8 @@ void ParseColumnMetaData(CompactReader* reader, ColumnMetaData* out) {
         CompactReader::ListHeader header;
         if (!reader->ReadListHeader(&header)) return;
         if (header.type != CompactType::kBinary) {
-          reader->Fail("parquet: malformed path_in_schema list");
+          reader->Fail(absl::InvalidArgumentError(
+              "parquet: malformed path_in_schema list"));
           return;
         }
         for (std::size_t i = 0; i < header.size && reader->ok(); ++i) {
@@ -120,7 +122,8 @@ void ParseColumnChunk(CompactReader* reader, ColumnChunk* out) {
         break;
       case 3:
         if (type != CompactType::kStruct) {
-          reader->Fail("parquet: malformed column metadata");
+          reader->Fail(
+              absl::InvalidArgumentError("parquet: malformed column metadata"));
           return;
         }
         ParseColumnMetaData(reader, &out->meta_data);
@@ -140,7 +143,8 @@ void ParseRowGroup(CompactReader* reader, RowGroup* out) {
         CompactReader::ListHeader header;
         if (!reader->ReadListHeader(&header)) return;
         if (header.type != CompactType::kStruct) {
-          reader->Fail("parquet: malformed column list");
+          reader->Fail(
+              absl::InvalidArgumentError("parquet: malformed column list"));
           return;
         }
         out->columns.resize(header.size);
@@ -198,7 +202,8 @@ void ParsePageHeaderFields(CompactReader* reader, PageHeader* out) {
         break;
       case 5:
         if (type != CompactType::kStruct) {
-          reader->Fail("parquet: malformed data page header");
+          reader->Fail(absl::InvalidArgumentError(
+              "parquet: malformed data page header"));
           return;
         }
         ParseDataPageHeader(reader, &out->data_page_header);
@@ -225,7 +230,8 @@ absl::Status ParseFileMetaData(const std::uint8_t* data, std::size_t size,
         CompactReader::ListHeader header;
         if (!reader.ReadListHeader(&header)) return;
         if (header.type != CompactType::kStruct) {
-          reader.Fail("parquet: malformed schema list");
+          reader.Fail(
+              absl::InvalidArgumentError("parquet: malformed schema list"));
           return;
         }
         out->schema.resize(header.size);
@@ -241,7 +247,8 @@ absl::Status ParseFileMetaData(const std::uint8_t* data, std::size_t size,
         CompactReader::ListHeader header;
         if (!reader.ReadListHeader(&header)) return;
         if (header.type != CompactType::kStruct) {
-          reader.Fail("parquet: malformed row group list");
+          reader.Fail(
+              absl::InvalidArgumentError("parquet: malformed row group list"));
           return;
         }
         out->row_groups.resize(header.size);
@@ -258,7 +265,7 @@ absl::Status ParseFileMetaData(const std::uint8_t* data, std::size_t size,
         break;
     }
   });
-  if (!reader.ok()) return absl::InvalidArgumentError(reader.error());
+  if (!reader.ok()) return reader.status();
   return absl::Status();
 }
 
@@ -266,7 +273,7 @@ absl::Status ParsePageHeader(const std::uint8_t* data, std::size_t size,
                              std::size_t* consumed, PageHeader* out) {
   CompactReader reader(data, size);
   ParsePageHeaderFields(&reader, out);
-  if (!reader.ok()) return absl::InvalidArgumentError(reader.error());
+  if (!reader.ok()) return reader.status();
   if (consumed != nullptr) *consumed = reader.position();
   return absl::Status();
 }

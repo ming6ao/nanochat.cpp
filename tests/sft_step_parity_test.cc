@@ -55,7 +55,9 @@
 #include <vector>
 
 #include "absl/status/status.h"
+#include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
+#include "gtest/gtest.h"
 #include "nanochat/data.h"
 #include "nanochat/kernels.h"
 #include "nanochat/model.h"
@@ -64,8 +66,11 @@
 #include "src/optim_state.h"
 #include "tests/oracle_fixture.h"
 #include "tests/param_stage.h"
+#include "tests/test_main.h"
 
 namespace {
+
+using ::absl_testing::IsOk;
 
 using nanochat::Checkpoint;
 using nanochat::Config;
@@ -98,18 +103,12 @@ constexpr double kParamL2Rtol = 5e-3;
 constexpr double kScheduleAtol = 1e-6;
 constexpr double kScheduleRtol = 1e-6;
 
-int g_failures = 0;
 bool g_stop_on_first_failure = false;
 double g_max_loss_error = 0.0;
 double g_max_grad_norm_error = 0.0;
 double g_max_param_l2_error = 0.0;
 double g_max_schedule_error = 0.0;
 double g_max_param_element_error = 0.0;
-
-void Fail(const std::string& message) {
-  std::fprintf(stderr, "FAIL: %s\n", message.c_str());
-  ++g_failures;
-}
 
 std::string Format(const char* fmt, ...) {
   char buffer[512];
@@ -124,10 +123,11 @@ bool Within(double got, double want, double atol, double rtol) {
   return std::fabs(got - want) <= atol + rtol * std::fabs(want);
 }
 
-std::string LocateFile(int argc, char** argv, int index, const char* relative) {
+std::string LocateFile(int index, const char* relative) {
   std::vector<std::string> candidates;
-  if (argc > index && argv[index] != nullptr && argv[index][0] != '\0') {
-    candidates.emplace_back(argv[index]);
+  const std::vector<std::string>& arguments = nanochat::TestArguments();
+  if (static_cast<int>(arguments.size()) >= index) {
+    candidates.emplace_back(arguments[static_cast<std::size_t>(index) - 1]);
   }
   const auto env = [](const char* name) -> std::string {
     const char* value = std::getenv(name);
@@ -248,17 +248,19 @@ void StageParameters(const Checkpoint& checkpoint, Model* model) {
   for (const ParamView& view : model->params()) {
     const TensorRecord* record = checkpoint.Find(view.name);
     if (record == nullptr) {
-      Fail(std::string("the base checkpoint is missing '") + view.name + "'");
+      ADD_FAILURE() << std::string("the base checkpoint is missing '") +
+                           view.name + "'";
       continue;
     }
     if (record->dtype != nanochat::DType::kFp32) {
-      Fail(std::string(view.name) + ": the record is not float32");
+      ADD_FAILURE() << std::string(view.name) + ": the record is not float32";
       continue;
     }
     if (record->numel() != view.count) {
-      Fail(Format("%s: the checkpoint holds %lld values, the model %lld",
-                  view.name, static_cast<long long>(record->numel()),
-                  static_cast<long long>(view.count)));
+      ADD_FAILURE() << Format(
+          "%s: the checkpoint holds %lld values, the model %lld", view.name,
+          static_cast<long long>(record->numel()),
+          static_cast<long long>(view.count));
       continue;
     }
     std::vector<float> host(static_cast<std::size_t>(view.count));
@@ -268,28 +270,24 @@ void StageParameters(const Checkpoint& checkpoint, Model* model) {
     ++staged;
   }
   model->SyncCompute();
-  if (staged != static_cast<int>(model->params().size())) {
-    Fail(Format("staged %d of %d parameters", staged,
-                static_cast<int>(model->params().size())));
-  }
+  EXPECT_EQ(staged, static_cast<int>(model->params().size()))
+      << Format("staged %d of %d parameters", staged,
+                static_cast<int>(model->params().size()));
 }
 
 void CheckScalar(const Fixture& fixture, const std::string& record, double got,
                  double atol, double rtol, double* worst, const char* label) {
-  if (!fixture.Has(record)) {
-    Fail("fixture is missing record '" + record + "'");
-    return;
-  }
+  ASSERT_TRUE(fixture.Has(record))
+      << "fixture is missing record '" + record + "'";
   const double want = fixture.Get(record).scalar_f32();
   const double diff = std::fabs(got - want);
   *worst = std::max(*worst, diff);
-  if (!Within(got, want, atol, rtol)) {
-    Fail(Format("%s (%s): got %.9g want %.9g (|diff|=%.3g)", record.c_str(),
-                label, got, want, diff));
-  }
+  EXPECT_TRUE(Within(got, want, atol, rtol))
+      << Format("%s (%s): got %.9g want %.9g (|diff|=%.3g)", record.c_str(),
+                label, got, want, diff);
 }
 
-void Run(const std::string& step_path, const std::string& base_path) {
+void RunParity(const std::string& step_path, const std::string& base_path) {
   const Fixture fixture = Fixture::Load(step_path);
   if (fixture.Get("config/version").scalar_int() != 1) {
     throw std::runtime_error("unsupported SFT step fixture version");
@@ -317,10 +315,7 @@ void Run(const std::string& step_path, const std::string& base_path) {
   }
 
   absl::StatusOr<std::unique_ptr<Model>> model_created = Model::Create(config);
-  if (!model_created.ok()) {
-    Fail("cannot create the model: " +
-         std::string(model_created.status().message()));
-  }
+  ASSERT_THAT(model_created, IsOk());
   std::unique_ptr<Model> model =
       model_created.ok() ? std::move(*model_created) : nullptr;
   if (model == nullptr) throw std::runtime_error("cannot create the model");
@@ -332,16 +327,15 @@ void Run(const std::string& step_path, const std::string& base_path) {
   }
   // The moments of the warm start (design decision D5). The base checkpoint was
   // written at step 0, so they are the reference's zero state.
-  if (!nanochat::LoadOptimizerState(base, optimizer.get())) {
-    Fail("the base checkpoint carries no optimizer state to restore");
-  }
+  EXPECT_TRUE(nanochat::LoadOptimizerState(base, optimizer.get()))
+      << "the base checkpoint carries no optimizer state to restore";
 
   const std::vector<ParamView> params = model->params();
   std::vector<float> row_weights(
       static_cast<std::size_t>(batch) * static_cast<std::size_t>(seq), 1.0f);
 
   for (int step = 1; step <= steps; ++step) {
-    const int failures_before = g_failures;
+    const bool failed_before = ::testing::Test::HasFailure();
     const std::string data = "data/step/" + std::to_string(step);
     const Tensor& token_record = fixture.Get(data + "/tokens");
     const Tensor& target_record = fixture.Get(data + "/targets");
@@ -349,7 +343,8 @@ void Run(const std::string& step_path, const std::string& base_path) {
             static_cast<std::int64_t>(accumulate) * batch * seq ||
         target_record.numel() !=
             static_cast<std::int64_t>(accumulate) * batch * seq) {
-      Fail(data + ": the micro-batch shape does not match the run shape");
+      ADD_FAILURE()
+          << data + ": the micro-batch shape does not match the run shape";
       break;
     }
     const std::int32_t* tokens = token_record.i32();
@@ -401,7 +396,8 @@ void Run(const std::string& step_path, const std::string& base_path) {
     CheckScalar(fixture, prefix + "/param_l2", TotalParamL2(params),
                 kParamL2Atol, kParamL2Rtol, &g_max_param_l2_error, "param_l2");
 
-    if (g_stop_on_first_failure && g_failures > failures_before) {
+    if (g_stop_on_first_failure && ::testing::Test::HasFailure() &&
+        !failed_before) {
       std::printf("sft_step_parity: first divergence at step %d\n", step);
       break;
     }
@@ -426,12 +422,12 @@ void Run(const std::string& step_path, const std::string& base_path) {
   for (const ParamView& view : params) {
     const std::string record = prefix + view.name;
     if (!fixture.Has(record)) {
-      Fail("fixture is missing record '" + record + "'");
+      ADD_FAILURE() << "fixture is missing record '" + record + "'";
       continue;
     }
     const Tensor& want = fixture.Get(record);
     if (want.numel() != view.count) {
-      Fail(record + ": count mismatch");
+      ADD_FAILURE() << record + ": count mismatch";
       continue;
     }
     const std::vector<float> got = ReadCompute(view.value, view.count);
@@ -467,24 +463,25 @@ void Run(const std::string& step_path, const std::string& base_path) {
 
 }  // namespace
 
-int main(int argc, char** argv) {
-  if (nanochat::testutil::SkipFp32Golden("sft_step_parity")) return 0;
+TEST(SftStepParityTest, Harness) {
+  if (nanochat::testutil::SkipFp32Golden("golden")) {
+    GTEST_SKIP() << "the golden is an fp32 artifact";
+  }
   g_stop_on_first_failure = std::getenv("SFT_STEP_PARITY_STOP") != nullptr;
   try {
     const std::string step_path =
-        LocateFile(argc, argv, 1, "tests/data/sft_step_fixture.bin");
+        LocateFile(1, "tests/data/sft_step_fixture.bin");
     const std::string base_path =
-        LocateFile(argc, argv, 2, "tests/data/sft_base_fixture.ckpt");
-    Run(step_path, base_path);
+        LocateFile(2, "tests/data/sft_base_fixture.ckpt");
+    RunParity(step_path, base_path);
   } catch (const std::exception& error) {
-    std::fprintf(stderr, "sft_step_parity: %s\n", error.what());
-    return 1;
+    FAIL() << error.what();
   }
   std::printf(
       "sft_step_parity: max errors (loss %.3g, grad_norm %.3g, param_l2 %.3g, "
       "schedule %.3g, final_param %.3g)%s\n",
       g_max_loss_error, g_max_grad_norm_error, g_max_param_l2_error,
-      g_max_schedule_error, g_max_param_element_error,
-      g_failures == 0 ? "" : " [FAILED]");
-  return g_failures == 0 ? 0 : 1;
+      g_max_schedule_error, g_max_param_element_error, "");
 }
+
+int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

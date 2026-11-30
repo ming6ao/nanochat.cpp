@@ -8,6 +8,7 @@ load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 load(
     "//:nanochat.bzl",
     "cuda_library",
+    "gtest_deps",
     "nanochat_copts",
     "nanochat_cuda_copts",
     "precision_defines",
@@ -211,7 +212,7 @@ cc_test(
         ":cuda",
         ":launch_probe",
         "//include/nanochat:nanochat",
-    ],
+    ] + gtest_deps(),
     size = "small",
     tags = ["gpu"],
 )
@@ -246,7 +247,7 @@ cc_test(
         ":row_reduce",
         "//backends/cuda/kernels/testing:row_test_utils",
         "//include/nanochat:nanochat",
-    ],
+    ] + gtest_deps(),
     size = "small",
     tags = ["gpu"],
 )
@@ -260,7 +261,7 @@ cc_test(
         ":span_reduce",
         "//backends/cuda/kernels/testing:row_test_utils",
         "//include/nanochat:nanochat",
-    ],
+    ] + gtest_deps(),
     size = "small",
     tags = ["gpu"],
 )
@@ -281,7 +282,7 @@ cc_test(
         ":device",
         ":fused_overrides",
         "//include/nanochat:nanochat",
-    ],
+    ] + gtest_deps(),
     size = "small",
     tags = ["gpu"],
 )
@@ -303,7 +304,7 @@ cc_test(
         "//backends/cuda/kernels/testing:row_test_utils",
         "//backends/cuda/kernels/testing:sequence_test_utils",
         "//include/nanochat:nanochat",
-    ],
+    ] + gtest_deps(),
     size = "small",
     tags = ["gpu"],
 )

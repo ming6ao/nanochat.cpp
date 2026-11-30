@@ -93,3 +93,19 @@ def precision_defines():
         "//:bf16": ["NANOCHAT_PRECISION=1"],
         "//:fp8": ["NANOCHAT_PRECISION=2"],
     })
+
+def gtest_deps():
+    """The dependencies every test target adds to its own `deps`.
+
+    `//tests:test_main` supplies the entry point, so a test file holds no `main`
+    and no test can start outside the sandbox. The status matchers come from the
+    tree's abseil-cpp pin, so `EXPECT_THAT(status, IsOk())` needs no other
+    dependency (`docs/dependency-admission.md`, the GoogleTest record).
+    """
+    return [
+        "@abseil-cpp//absl/status:status_matchers",
+        # The one GoogleTest target: since release 1.18 the archive bundles the
+        # matcher library, so `gtest/gtest.h` and `gmock/gmock.h` come together.
+        "@googletest//:gtest",
+        "//tests:test_main",
+    ]

@@ -54,13 +54,18 @@
 #include <sys/wait.h>
 
 #include "absl/status/status.h"
+#include "absl/status/status_matchers.h"
+#include "gtest/gtest.h"
 #include "nanochat/checkpoint_metadata.h"
 #include "nanochat/data.h"
 #include "src/sft_shard.h"
 #include "tests/oracle_fixture.h"
 #include "tests/param_stage.h"
+#include "tests/test_main.h"
 
 namespace {
+
+using ::absl_testing::IsOk;
 
 using nanochat::Checkpoint;
 using nanochat::Config;
@@ -82,16 +87,10 @@ constexpr double kBpbRtol = 1e-2;
 constexpr double kParamL2Atol = 1e-3;
 constexpr double kParamL2Rtol = 5e-3;
 
-int g_failures = 0;
 double g_max_loss_error = 0.0;
 double g_max_schedule_error = 0.0;
 double g_max_bpb_error = 0.0;
 double g_max_param_l2_error = 0.0;
-
-void Fail(const std::string& message) {
-  std::fprintf(stderr, "FAIL: %s\n", message.c_str());
-  ++g_failures;
-}
 
 std::string Format(const char* fmt, ...) {
   char buffer[1024];
@@ -111,10 +110,11 @@ std::string Getenv(const char* name) {
   return value != nullptr ? std::string(value) : std::string();
 }
 
-std::string LocateFile(int argc, char** argv, int index, const char* relative) {
+std::string LocateFile(int index, const char* relative) {
   std::vector<std::string> candidates;
-  if (argc > index && argv[index] != nullptr && argv[index][0] != '\0') {
-    candidates.emplace_back(argv[index]);
+  const std::vector<std::string>& arguments = nanochat::TestArguments();
+  if (static_cast<int>(arguments.size()) >= index) {
+    candidates.emplace_back(arguments[static_cast<std::size_t>(index) - 1]);
   }
   const std::string src_dir = Getenv("TEST_SRCDIR");
   if (!src_dir.empty()) {
@@ -254,9 +254,10 @@ void WriteWarmStart(const std::string& source, const std::string& target,
   metadata.recipe.device_batch_size = 0;
   metadata.recipe.total_batch_size = 0;
   warm.set_metadata(metadata);
-  if (!warm.Save(target)) {
+  const absl::Status saved = warm.Save(target);
+  if (!saved.ok()) {
     throw std::runtime_error("cannot write the warm-start checkpoint: " +
-                             target);
+                             target + ": " + std::string(saved.message()));
   }
 }
 
@@ -313,8 +314,8 @@ void ParseLog(const std::string& path, std::vector<StepLine>* steps,
   }
 }
 
-void Run(const std::string& loop_path, const std::string& step_path,
-         const std::string& rows_path, const std::string& base_path) {
+void RunParity(const std::string& loop_path, const std::string& step_path,
+               const std::string& rows_path, const std::string& base_path) {
   const Fixture loop = Fixture::Load(loop_path);
   const Fixture step = Fixture::Load(step_path);
   if (ScalarInt(loop, "config/version") != 1 ||
@@ -340,10 +341,9 @@ void Run(const std::string& loop_path, const std::string& step_path,
     throw std::runtime_error("cannot read the packed shard: " +
                              std::string(shard_status.message()));
   }
-  if (shard.rows != static_cast<int>(ScalarInt(loop, "config/rows"))) {
-    Fail(Format("the shard holds %d rows, the fixture records %lld", shard.rows,
-                static_cast<long long>(ScalarInt(loop, "config/rows"))));
-  }
+  EXPECT_EQ(shard.rows, static_cast<int>(ScalarInt(loop, "config/rows")))
+      << Format("the shard holds %d rows, the fixture records %lld", shard.rows,
+                static_cast<long long>(ScalarInt(loop, "config/rows")));
 
   const std::string temp = TempDir();
   const std::string token_bytes_path = temp + "/sft_parity_token_bytes.bin";
@@ -378,9 +378,8 @@ void Run(const std::string& loop_path, const std::string& step_path,
     std::string line;
     while (std::getline(in, line))
       std::fprintf(stderr, "driver: %s\n", line.c_str());
-    Fail("sft_main did not run successfully (exit " + std::to_string(status) +
-         ")");
-    return;
+    ADD_FAILURE() << "sft_main did not run successfully (exit " +
+                         std::to_string(status) + ")";
   }
 
   std::vector<StepLine> lines;
@@ -390,24 +389,21 @@ void Run(const std::string& loop_path, const std::string& step_path,
   ParseLog(log_path, &lines, &evals, &chatcore, &written_step);
 
   // The loss curve, the counters, and the two schedules.
-  if (static_cast<int>(lines.size()) != num_iterations) {
-    Fail(Format("the driver printed %d step lines, the fixture records %d",
-                static_cast<int>(lines.size()), num_iterations));
-  }
+  EXPECT_EQ(static_cast<int>(lines.size()), num_iterations)
+      << Format("the driver printed %d step lines, the fixture records %d",
+                static_cast<int>(lines.size()), num_iterations);
   for (const StepLine& line : lines) {
     const int k = line.step;
     if (k < 1 || k > num_iterations) {
-      Fail(Format("the driver printed an out-of-range step %d", k));
+      ADD_FAILURE() << Format("the driver printed an out-of-range step %d", k);
       continue;
     }
     const std::string prefix = "loop/" + std::to_string(k);
-    if (k - 1 != static_cast<int>(ScalarInt(loop, prefix + "/step"))) {
-      Fail(Format("%s/step: the driver is at %d", prefix.c_str(), k - 1));
-    }
-    if (line.epoch != static_cast<int>(ScalarInt(loop, prefix + "/epoch"))) {
-      Fail(Format("%s/epoch: got %d want %lld", prefix.c_str(), line.epoch,
-                  static_cast<long long>(ScalarInt(loop, prefix + "/epoch"))));
-    }
+    EXPECT_EQ(k - 1, static_cast<int>(ScalarInt(loop, prefix + "/step")))
+        << Format("%s/step: the driver is at %d", prefix.c_str(), k - 1);
+    EXPECT_EQ(line.epoch, static_cast<int>(ScalarInt(loop, prefix + "/epoch")))
+        << Format("%s/epoch: got %d want %lld", prefix.c_str(), line.epoch,
+                  static_cast<long long>(ScalarInt(loop, prefix + "/epoch")));
     const double progress = ScalarF32(loop, prefix + "/progress");
     const double lr_multiplier = ScalarF32(loop, prefix + "/lr_multiplier");
     const double momentum = ScalarF32(loop, prefix + "/momentum");
@@ -416,26 +412,22 @@ void Run(const std::string& loop_path, const std::string& step_path,
         std::max(std::fabs(line.progress - progress),
                  std::max(std::fabs(line.lr_multiplier - lr_multiplier),
                           std::fabs(line.momentum - momentum))));
-    if (!Within(line.progress, progress, kScheduleAtol, kScheduleRtol)) {
-      Fail(Format("%s/progress: got %.9g want %.9g", prefix.c_str(),
-                  line.progress, progress));
-    }
-    if (!Within(line.lr_multiplier, lr_multiplier, kScheduleAtol,
-                kScheduleRtol)) {
-      Fail(Format("%s/lr_multiplier: got %.9g want %.9g", prefix.c_str(),
-                  line.lr_multiplier, lr_multiplier));
-    }
-    if (!Within(line.momentum, momentum, kScheduleAtol, kScheduleRtol)) {
-      Fail(Format("%s/momentum: got %.9g want %.9g", prefix.c_str(),
-                  line.momentum, momentum));
-    }
+    EXPECT_TRUE(Within(line.progress, progress, kScheduleAtol, kScheduleRtol))
+        << Format("%s/progress: got %.9g want %.9g", prefix.c_str(),
+                  line.progress, progress);
+    EXPECT_TRUE(
+        Within(line.lr_multiplier, lr_multiplier, kScheduleAtol, kScheduleRtol))
+        << Format("%s/lr_multiplier: got %.9g want %.9g", prefix.c_str(),
+                  line.lr_multiplier, lr_multiplier);
+    EXPECT_TRUE(Within(line.momentum, momentum, kScheduleAtol, kScheduleRtol))
+        << Format("%s/momentum: got %.9g want %.9g", prefix.c_str(),
+                  line.momentum, momentum);
     const double want_loss = ScalarF32(loop, "train/loss/" + std::to_string(k));
     const double diff = std::fabs(line.loss - want_loss);
     g_max_loss_error = std::max(g_max_loss_error, diff);
-    if (!Within(line.loss, want_loss, kLossAtol, kLossRtol)) {
-      Fail(Format("train/loss/%d: got %.9g want %.9g (|diff|=%.3g)", k,
-                  line.loss, want_loss, diff));
-    }
+    EXPECT_TRUE(Within(line.loss, want_loss, kLossAtol, kLossRtol))
+        << Format("train/loss/%d: got %.9g want %.9g (|diff|=%.3g)", k,
+                  line.loss, want_loss, diff);
   }
 
   // The evaluation (D6, section 5.4): bits-per-byte over the packed rows, one
@@ -443,20 +435,18 @@ void Run(const std::string& loop_path, const std::string& step_path,
   // the shard and the fixture's token-byte table, so the metric's two inputs
   // are checked as well as its value.
   if (evals.empty()) {
-    Fail("the driver reported no evaluation");
+    ADD_FAILURE() << "the driver reported no evaluation";
   } else {
     const EvalLine& eval = evals.back();
-    if (eval.step != num_iterations) {
-      Fail(Format("the evaluation ran at step %d, not the final step %d",
-                  eval.step, num_iterations));
-    }
+    EXPECT_EQ(eval.step, num_iterations)
+        << Format("the evaluation ran at step %d, not the final step %d",
+                  eval.step, num_iterations);
     const double want_bpb = ScalarF32(loop, "val/bpb/8");
     const double diff = std::fabs(eval.bpb - want_bpb);
     g_max_bpb_error = std::max(g_max_bpb_error, diff);
-    if (!Within(eval.bpb, want_bpb, kBpbAtol, kBpbRtol)) {
-      Fail(Format("val/bpb/8: got %.9g want %.9g (|diff|=%.3g)", eval.bpb,
-                  want_bpb, diff));
-    }
+    EXPECT_TRUE(Within(eval.bpb, want_bpb, kBpbAtol, kBpbRtol))
+        << Format("val/bpb/8: got %.9g want %.9g (|diff|=%.3g)", eval.bpb,
+                  want_bpb, diff);
     const Tensor& table = loop.Get("config/token_bytes");
     const std::int32_t* token_bytes = table.i32();
     long long valid_targets = 0;
@@ -467,26 +457,24 @@ void Run(const std::string& loop_path, const std::string& step_path,
       ++valid_targets;
       target_bytes += token_bytes[target];
     }
-    if (eval.valid_targets != valid_targets ||
-        eval.target_bytes != target_bytes) {
-      Fail(Format(
-          "the evaluation scored %lld targets in %lld bytes, the shard "
-          "holds %lld in %lld",
-          eval.valid_targets, eval.target_bytes, valid_targets, target_bytes));
-    }
+    EXPECT_FALSE(eval.valid_targets != valid_targets ||
+                 eval.target_bytes != target_bytes)
+        << Format(
+               "the evaluation scored %lld targets in %lld bytes, the shard "
+               "holds %lld in %lld",
+               eval.valid_targets, eval.target_bytes, valid_targets,
+               target_bytes);
   }
 
   // The ChatCORE cadence: the driver does not measure ChatCORE, so it reports
   // the same sentinel the fixture pins (D6, section 5.4).
   const double want_chatcore = ScalarF32(loop, "chatcore/8");
-  if (chatcore.empty()) {
-    Fail("the driver reported no ChatCORE cadence");
-  } else {
-    for (double value : chatcore) {
-      if (value != want_chatcore) {
-        Fail(Format("chatcore: got %.9g want %.9g", value, want_chatcore));
-        break;
-      }
+  ASSERT_TRUE(chatcore.empty()) << "the driver reported no ChatCORE cadence";
+  for (double value : chatcore) {
+    if (value != want_chatcore) {
+      ADD_FAILURE() << Format("chatcore: got %.9g want %.9g", value,
+                              want_chatcore);
+      break;
     }
   }
 
@@ -494,36 +482,26 @@ void Run(const std::string& loop_path, const std::string& step_path,
   // it ran (D7), and the reference's final parameters.
   Checkpoint written;
   const absl::Status load = written.Load(checkpoint_path);
-  if (!load.ok()) {
-    Fail("the driver wrote no readable checkpoint: " +
-         std::string(load.message()));
-    return;
-  }
+  ASSERT_THAT(load, IsOk());
   const nanochat::CheckpointMetadata metadata = written.metadata();
-  if (metadata.stage != nanochat::Stage::kSft) {
-    Fail("the driver's checkpoint does not record the SFT stage");
-  }
-  if (metadata.step != static_cast<std::uint64_t>(num_iterations)) {
-    Fail(Format("the driver's checkpoint records step %llu, want %d",
-                static_cast<unsigned long long>(metadata.step),
-                num_iterations));
-  }
-  if (written_step != num_iterations) {
-    Fail(Format("the driver reported writing step %d, want %d", written_step,
-                num_iterations));
-  }
+  EXPECT_EQ(metadata.stage, nanochat::Stage::kSft)
+      << "the driver's checkpoint does not record the SFT stage";
+  EXPECT_EQ(metadata.step, static_cast<std::uint64_t>(num_iterations))
+      << Format("the driver's checkpoint records step %llu, want %d",
+                static_cast<unsigned long long>(metadata.step), num_iterations);
+  EXPECT_EQ(written_step, num_iterations)
+      << Format("the driver reported writing step %d, want %d", written_step,
+                num_iterations);
   // The recipe this run recorded is the shape it actually ran: the accumulation
   // of section 5.1 back-derives from it.
   const nanochat::Recipe& recipe = metadata.recipe;
-  if (recipe.device_batch_size != batch) {
-    Fail(Format("the recorded device batch is %d, want %d",
-                recipe.device_batch_size, batch));
-  }
+  EXPECT_EQ(recipe.device_batch_size, batch)
+      << Format("the recorded device batch is %d, want %d",
+                recipe.device_batch_size, batch);
   const int expected_total = batch * config.seq_len * accumulate;
-  if (recipe.total_batch_size != expected_total) {
-    Fail(Format("the recorded total batch is %d, want %d",
-                recipe.total_batch_size, expected_total));
-  }
+  EXPECT_EQ(recipe.total_batch_size, expected_total)
+      << Format("the recorded total batch is %d, want %d",
+                recipe.total_batch_size, expected_total);
   // The final parameters. As in `//tests:sft_step_parity_test`, the gate is the
   // total L2 norm of the whole parameter set, which is the same reference run's
   // `step/8/param_l2`; a per-element bound cannot hold on this recipe.
@@ -539,29 +517,30 @@ void Run(const std::string& loop_path, const std::string& step_path,
   const double want_norm = ScalarF32(step, "step/8/param_l2");
   const double diff = std::fabs(norm - want_norm);
   g_max_param_l2_error = std::max(g_max_param_l2_error, diff);
-  if (!Within(norm, want_norm, kParamL2Atol, kParamL2Rtol)) {
-    Fail(Format("final parameter L2: got %.9g want %.9g (|diff|=%.3g)", norm,
-                want_norm, diff));
-  }
+  EXPECT_TRUE(Within(norm, want_norm, kParamL2Atol, kParamL2Rtol))
+      << Format("final parameter L2: got %.9g want %.9g (|diff|=%.3g)", norm,
+                want_norm, diff);
 }
 
 }  // namespace
 
-int main(int argc, char** argv) {
-  if (nanochat::testutil::SkipFp32Golden("sft_parity")) return 0;
+TEST(SftParityTest, Harness) {
+  if (nanochat::testutil::SkipFp32Golden("golden")) {
+    GTEST_SKIP() << "the golden is an fp32 artifact";
+  }
   try {
-    Run(LocateFile(argc, argv, 1, "tests/data/sft_loop_fixture.bin"),
-        LocateFile(argc, argv, 2, "tests/data/sft_step_fixture.bin"),
-        LocateFile(argc, argv, 3, "tests/data/sft_rows_fixture.nchsft"),
-        LocateFile(argc, argv, 4, "tests/data/sft_base_fixture.ckpt"));
+    RunParity(LocateFile(1, "tests/data/sft_loop_fixture.bin"),
+              LocateFile(2, "tests/data/sft_step_fixture.bin"),
+              LocateFile(3, "tests/data/sft_rows_fixture.nchsft"),
+              LocateFile(4, "tests/data/sft_base_fixture.ckpt"));
   } catch (const std::exception& error) {
-    std::fprintf(stderr, "sft_parity: %s\n", error.what());
-    return 1;
+    FAIL() << error.what();
   }
   std::printf(
       "sft_parity: max errors (loss %.3g, schedule %.3g, bpb %.3g, param_l2 "
       "%.3g)%s\n",
       g_max_loss_error, g_max_schedule_error, g_max_bpb_error,
-      g_max_param_l2_error, g_failures == 0 ? "" : " [FAILED]");
-  return g_failures == 0 ? 0 : 1;
+      g_max_param_l2_error, "");
 }
+
+int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

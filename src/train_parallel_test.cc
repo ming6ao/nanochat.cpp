@@ -23,7 +23,9 @@
 #include <utility>
 #include <vector>
 
+#include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
+#include "gtest/gtest.h"
 #include "nanochat/dataloader.h"
 #include "nanochat/model.h"
 #include "nanochat/optim.h"
@@ -36,8 +38,11 @@
 #include "src/tokenizer/split_pattern.h"
 #include "src/tokenizer/tokenizer_internal.h"
 #include "src/train.h"
+#include "tests/test_main.h"
 
 namespace {
+
+using ::absl_testing::IsOk;
 
 using nanochat::ComputeType;
 using nanochat::Config;
@@ -55,13 +60,6 @@ using nanochat::TrainConfig;
 using nanochat::TrainLoop;
 
 constexpr std::uint64_t kSeed = 20241001;
-int g_failures = 0;
-
-void Fail(const std::string& message) {
-  std::fprintf(stderr, "FAIL: %s\n", message.c_str());
-  ++g_failures;
-}
-
 std::string TempPath(const std::string& name) {
   const char* dir = std::getenv("TEST_TMPDIR");
   return std::string(dir != nullptr ? dir : "/tmp") + "/" + name;
@@ -105,10 +103,7 @@ void CompareParameters(const Model& a, const Model& b, const std::string& what,
                        double tolerance) {
   const std::vector<ParamView> pa = a.params();
   const std::vector<ParamView> pb = b.params();
-  if (pa.size() != pb.size()) {
-    Fail(what + ": parameter count mismatch");
-    return;
-  }
+  ASSERT_EQ(pa.size(), pb.size()) << what + ": parameter count mismatch";
   double worst = 0.0;
   for (std::size_t i = 0; i < pa.size(); ++i) {
     for (std::int64_t j = 0; j < pa[i].count; ++j) {
@@ -117,9 +112,8 @@ void CompareParameters(const Model& a, const Model& b, const std::string& what,
                            static_cast<double>(nanochat::AsF(pb[i].value[j]))));
     }
   }
-  if (worst > tolerance) {
-    Fail(what + ": parameter mismatch, worst = " + std::to_string(worst));
-  }
+  EXPECT_LE(worst, tolerance)
+      << what + ": parameter mismatch, worst = " + std::to_string(worst);
 }
 
 // Runs one rank of a fixed split batch: the forward mean over the rank's rows,
@@ -139,11 +133,10 @@ std::unique_ptr<Model> RunFixedBatchRank(const Config& config, int rank,
 
   absl::StatusOr<std::unique_ptr<Model>> model_created = Model::Create(config);
   if (!model_created.ok()) {
-    Fail("cannot create the model: " +
-         std::string(model_created.status().message()));
+    ADD_FAILURE() << model_created.status();
+    return nullptr;
   }
-  std::unique_ptr<Model> model =
-      model_created.ok() ? std::move(*model_created) : nullptr;
+  std::unique_ptr<Model> model = std::move(*model_created);
   model->InitWeights(kSeed);
   SchedulerConfig scheduler_config;
   scheduler_config.num_iterations = 1;
@@ -164,7 +157,7 @@ std::unique_ptr<Model> RunFixedBatchRank(const Config& config, int rank,
   return model;
 }
 
-void TestTwoRanksEqualOneRank() {
+TEST(TrainParallelTest, TwoRanksEqualOneRank) {
   const Config config = TinyConfig();
   const int batch = 4;
   const int seq = 8;
@@ -179,10 +172,7 @@ void TestTwoRanksEqualOneRank() {
   // Reference: one rank over the full batch.
   absl::StatusOr<std::unique_ptr<Model>> reference_created =
       Model::Create(config);
-  if (!reference_created.ok()) {
-    Fail("cannot create the model: " +
-         std::string(reference_created.status().message()));
-  }
+  ASSERT_THAT(reference_created, IsOk());
   std::unique_ptr<Model> reference =
       reference_created.ok() ? std::move(*reference_created) : nullptr;
   reference->InitWeights(kSeed);
@@ -198,10 +188,7 @@ void TestTwoRanksEqualOneRank() {
   optimizer->Step(1);
 
   const int port = FindFreePort();
-  if (port <= 0) {
-    Fail("cannot find a free port");
-    return;
-  }
+  ASSERT_GT(port, 0) << "cannot find a free port";
   const int half = batch / 2;
 
   std::unique_ptr<Model> rank1_model;
@@ -213,10 +200,8 @@ void TestTwoRanksEqualOneRank() {
       config, 0, port, tokens.data(), targets.data(), half, seq, 0);
   worker.join();
 
-  if (rank0_model == nullptr || rank1_model == nullptr) {
-    Fail("a rank did not join the gradient-sync group");
-    return;
-  }
+  ASSERT_FALSE(rank0_model == nullptr || rank1_model == nullptr)
+      << "a rank did not join the gradient-sync group";
   CompareParameters(*rank0_model, *reference, "rank 0 vs one rank", 1e-4);
   CompareParameters(*rank1_model, *reference, "rank 1 vs one rank", 1e-4);
 }
@@ -246,7 +231,7 @@ class VectorSource final : public DocumentSource {
 // Two `TrainLoop`s agree on the parameters after one step. The reduction gives
 // both the same summed gradient, so the optimizer steps agree even though the
 // two ranks read different document shards.
-void TestTrainLoopRanksAgree() {
+TEST(TrainParallelTest, TrainLoopRanksAgree) {
   Config config = TinyConfig();
   // The native tokenizer starts at 256 byte tokens, so the model vocab must be
   // larger than the tiny default.
@@ -255,11 +240,9 @@ void TestTrainLoopRanksAgree() {
   const int batch = 2;
   const int seq = 8;
   const std::string tokenizer_path = TempPath("train_parallel.nctoken");
-  if (!nanochat::SaveTokenizer(tokenizer_path, nanochat::NanochatSplitPattern(),
-                               {}, {{"<|bos|>", 256}})) {
-    Fail("train_parallel: SaveTokenizer failed");
-    return;
-  }
+  ASSERT_TRUE(nanochat::SaveTokenizer(
+      tokenizer_path, nanochat::NanochatSplitPattern(), {}, {{"<|bos|>", 256}}))
+      << "train_parallel: SaveTokenizer failed";
   auto documents = std::make_shared<std::vector<std::string>>(
       std::vector<std::string>{"alpha", "beta", "gamma", "delta", "epsilon",
                                "zeta", "eta", "theta", "iota", "kappa"});
@@ -269,10 +252,7 @@ void TestTrainLoopRanksAgree() {
   };
 
   const int port = FindFreePort();
-  if (port <= 0) {
-    Fail("cannot find a free port");
-    return;
-  }
+  ASSERT_GT(port, 0) << "cannot find a free port";
 
   TrainConfig base;
   base.model = config;
@@ -309,18 +289,16 @@ void TestTrainLoopRanksAgree() {
 // A resume from a mid-run checkpoint reproduces the uninterrupted run. The data
 // cursor sidecar must seek to the exact document, so the resumed leg continues
 // as if it had never stopped.
-void TestTrainLoopResume() {
+TEST(TrainParallelTest, TrainLoopResume) {
   Config config = TinyConfig();
   config.vocab_size = 512;
   config.padded_vocab_size = 512;
   const int batch = 2;
   const int seq = 8;
   const std::string tokenizer_path = TempPath("train_resume.nctoken");
-  if (!nanochat::SaveTokenizer(tokenizer_path, nanochat::NanochatSplitPattern(),
-                               {}, {{"<|bos|>", 256}})) {
-    Fail("train resume: SaveTokenizer failed");
-    return;
-  }
+  ASSERT_TRUE(nanochat::SaveTokenizer(
+      tokenizer_path, nanochat::NanochatSplitPattern(), {}, {{"<|bos|>", 256}}))
+      << "train resume: SaveTokenizer failed";
   auto documents = std::make_shared<std::vector<std::string>>();
   for (int i = 0; i < 64; ++i) {
     documents->push_back("resume" + std::to_string(i));
@@ -375,7 +353,7 @@ void TestTrainLoopResume() {
 // would have consumed next. The mesh driver is the reference: it primes the
 // loader the constructor builds from the cursor and never re-opens the epochs
 // before the stored one.
-void TestResumeKeepsTheEpochAndTheBuffer() {
+TEST(TrainParallelTest, ResumeKeepsTheEpochAndTheBuffer) {
   Config config = TinyConfig();
   config.vocab_size = 512;
   config.padded_vocab_size = 512;
@@ -383,11 +361,9 @@ void TestResumeKeepsTheEpochAndTheBuffer() {
   const int seq = 8;
   const std::size_t rows = static_cast<std::size_t>(batch) * seq;
   const std::string tokenizer_path = TempPath("train_epoch_resume.nctoken");
-  if (!nanochat::SaveTokenizer(tokenizer_path, nanochat::NanochatSplitPattern(),
-                               {}, {{"<|bos|>", 256}})) {
-    Fail("epoch resume: SaveTokenizer failed");
-    return;
-  }
+  ASSERT_TRUE(nanochat::SaveTokenizer(
+      tokenizer_path, nanochat::NanochatSplitPattern(), {}, {{"<|bos|>", 256}}))
+      << "epoch resume: SaveTokenizer failed";
   // Every document is longer than a row, so a row is one cropped document and a
   // step consumes exactly two documents. Forty documents and two per step make
   // an epoch twenty steps long, so step 21 crosses into the second epoch.
@@ -424,36 +400,28 @@ void TestResumeKeepsTheEpochAndTheBuffer() {
   stopped.Run();
 
   nanochat::DataLoaderState stored;
-  if (!nanochat::ReadDataCursor(checkpoint, &stored)) {
-    Fail("epoch resume: the first leg wrote no data cursor");
-    return;
-  }
-  if (stored.epoch != 1) {
-    Fail("epoch resume: the first leg stopped in epoch " +
-         std::to_string(stored.epoch) + ", so it did not cross an epoch");
-    return;
-  }
-  if (stored.documents.empty()) {
-    Fail("epoch resume: the first leg stopped with an empty document buffer");
-    return;
-  }
+  ASSERT_TRUE(nanochat::ReadDataCursor(checkpoint, &stored))
+      << "epoch resume: the first leg wrote no data cursor";
+  ASSERT_EQ(stored.epoch, 1)
+      << "epoch resume: the first leg stopped in epoch " +
+             std::to_string(stored.epoch) + ", so it did not cross an epoch";
+  ASSERT_FALSE(stored.documents.empty())
+      << "epoch resume: the first leg stopped with an empty document buffer";
 
   TrainConfig leg2 = base;
   leg2.num_iterations = 23;
   leg2.resume_path = checkpoint;
   TrainLoop resumed(std::move(leg2));
   const nanochat::DataLoaderState after = resumed.train_loader()->State();
-  if (after.epoch != stored.epoch) {
-    Fail("epoch resume: the resumed loader is in epoch " +
-         std::to_string(after.epoch) + ", the cursor stored " +
-         std::to_string(stored.epoch));
-  }
-  if (after.documents != stored.documents) {
-    Fail("epoch resume: the resumed loader holds " +
-         std::to_string(after.documents.size()) +
-         " buffered documents, the cursor stored " +
-         std::to_string(stored.documents.size()));
-  }
+  EXPECT_EQ(after.epoch, stored.epoch)
+      << "epoch resume: the resumed loader is in epoch " +
+             std::to_string(after.epoch) + ", the cursor stored " +
+             std::to_string(stored.epoch);
+  EXPECT_EQ(after.documents, stored.documents)
+      << "epoch resume: the resumed loader holds " +
+             std::to_string(after.documents.size()) +
+             " buffered documents, the cursor stored " +
+             std::to_string(stored.documents.size());
 
   // The batch the uninterrupted run consumes at this point is the batch the
   // resumed run must consume: the restored buffer packs first, then the source
@@ -464,54 +432,34 @@ void TestResumeKeepsTheEpochAndTheBuffer() {
   uninterrupted.Run();
   std::vector<int> expected_tokens(rows);
   std::vector<int> expected_targets(rows);
-  if (!uninterrupted.train_loader()->Next(expected_tokens.data(),
-                                          expected_targets.data())) {
-    Fail("epoch resume: the uninterrupted run has no next batch");
-    return;
-  }
+  ASSERT_TRUE(uninterrupted.train_loader()->Next(expected_tokens.data(),
+                                                 expected_targets.data()))
+      << "epoch resume: the uninterrupted run has no next batch";
   std::vector<int> got_tokens(rows);
   std::vector<int> got_targets(rows);
-  if (!resumed.train_loader()->Next(got_tokens.data(), got_targets.data())) {
-    Fail("epoch resume: the resumed run has no next batch");
-    return;
-  }
-  if (got_tokens != expected_tokens || got_targets != expected_targets) {
-    Fail(
-        "epoch resume: the first batch after the resume is not the batch the "
-        "uninterrupted run would have consumed");
-  }
+  ASSERT_TRUE(
+      resumed.train_loader()->Next(got_tokens.data(), got_targets.data()))
+      << "epoch resume: the resumed run has no next batch";
+  EXPECT_FALSE(got_tokens != expected_tokens || got_targets != expected_targets)
+      << "epoch resume: the first batch after the resume is not the batch the "
+         "uninterrupted run would have consumed";
 }
 
-void TestBackwardScale() {
+TEST(TrainParallelTest, BackwardScale) {
   // The micro-batch sum and the all-reduce sum give the global mean when the
   // backward carries 1/(grad_accum * world_size).
-  if (std::fabs(nanochat::DistributedBackwardScale(4, 1) - 0.25f) > 1e-7f) {
-    Fail("backward scale: world size 1 changed the accumulation scale");
-  }
-  if (std::fabs(nanochat::DistributedBackwardScale(4, 2) - 0.125f) > 1e-7f) {
-    Fail("backward scale: world size 2 did not average");
-  }
-  if (std::fabs(nanochat::DistributedBackwardScale(1, 2) - 0.5f) > 1e-7f) {
-    Fail("backward scale: one micro-batch did not average");
-  }
-  if (std::fabs(nanochat::DistributedBackwardScale(0, 0) - 1.0f) > 1e-7f) {
-    Fail("backward scale: the defaults are not a no-op");
-  }
+  EXPECT_LE(std::fabs(nanochat::DistributedBackwardScale(4, 1) - 0.25f), 1e-7f)
+      << "backward scale: world size 1 changed the accumulation scale";
+  EXPECT_LE(std::fabs(nanochat::DistributedBackwardScale(4, 2) - 0.125f), 1e-7f)
+      << "backward scale: world size 2 did not average";
+  EXPECT_LE(std::fabs(nanochat::DistributedBackwardScale(1, 2) - 0.5f), 1e-7f)
+      << "backward scale: one micro-batch did not average";
+  EXPECT_LE(std::fabs(nanochat::DistributedBackwardScale(0, 0) - 1.0f), 1e-7f)
+      << "backward scale: the defaults are not a no-op";
 }
 
 }  // namespace
 
-int main() {
-  nanochat::RequireSandboxOrDie("test");
-  TestBackwardScale();
-  TestTwoRanksEqualOneRank();
-  TestTrainLoopRanksAgree();
-  TestTrainLoopResume();
-  TestResumeKeepsTheEpochAndTheBuffer();
-  if (g_failures != 0) {
-    std::fprintf(stderr, "train_parallel_test: %d failure(s)\n", g_failures);
-    return 1;
-  }
-  std::printf("train_parallel_test: ok\n");
-  return 0;
-}
+TEST(TrainParallelTest, Harness) { nanochat::RequireSandboxOrDie("test"); }
+
+int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

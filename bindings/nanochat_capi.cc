@@ -1512,8 +1512,10 @@ nanochat_status nanochat_checkpoint_write(const char* path,
     nanochat::Checkpoint checkpoint;
     AppendRecords(records, record_count, &checkpoint.tensors());
     AppendRecords(optimizer, optimizer_count, &checkpoint.optimizer_state());
-    if (!checkpoint.Save(path)) {
-      throw std::runtime_error("cannot write checkpoint: " + std::string(path));
+    const absl::Status saved = checkpoint.Save(path);
+    if (!saved.ok()) {
+      throw std::runtime_error("cannot write checkpoint: " +
+                               std::string(saved.message()));
     }
     return NANOCHAT_STATUS_OK;
   });

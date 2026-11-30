@@ -22,23 +22,18 @@
 
 #include <cuda_runtime.h>
 
+#include "gtest/gtest.h"
 #include "nanochat/kernels.h"
 #include "nanochat/sandbox.h"
 #include "nanochat/tensor.h"
 #include "src/distributed.h"
+#include "tests/test_main.h"
 
 namespace {
 
 using nanochat::ComputeType;
 using nanochat::DistributedConfig;
 using nanochat::GradientSync;
-
-int g_failures = 0;
-
-void Fail(const std::string& message) {
-  std::fprintf(stderr, "FAIL: %s\n", message.c_str());
-  ++g_failures;
-}
 
 int FindFreePort() {
   const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
@@ -147,35 +142,26 @@ bool RunRank(int rank, int port, int count) {
   return true;
 }
 
-void TestTwoRankAllReduce() {
+TEST(NvlinkTest, TwoRankAllReduce) {
   const int port = FindFreePort();
-  if (port <= 0) {
-    Fail("cannot find a free port");
-    return;
-  }
+  ASSERT_GT(port, 0) << "cannot find a free port";
   constexpr int kCount = 64;
   const pid_t pid = ::fork();
-  if (pid < 0) {
-    Fail("fork failed");
-    return;
-  }
+  ASSERT_GE(pid, 0) << "fork failed";
   if (pid == 0) {
     const bool ok = RunRank(1, port, kCount);
     std::_Exit(ok ? 0 : 1);
   }
-  if (!RunRank(0, port, kCount)) {
-    Fail("rank 0 native all-reduce mismatch");
-  }
+  EXPECT_TRUE(RunRank(0, port, kCount)) << "rank 0 native all-reduce mismatch";
   int status = 0;
   ::waitpid(pid, &status, 0);
-  if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
-    Fail("rank 1 native all-reduce mismatch");
-  }
+  EXPECT_FALSE(!WIFEXITED(status) || WEXITSTATUS(status) != 0)
+      << "rank 1 native all-reduce mismatch";
 }
 
 }  // namespace
 
-int main() {
+TEST(NvlinkTest, Harness) {
   nanochat::RequireSandboxOrDie("test");
   const int devices = CountDevices();
   if (devices < 2) {
@@ -183,11 +169,6 @@ int main() {
                 devices);
     return 0;
   }
-  TestTwoRankAllReduce();
-  if (g_failures != 0) {
-    std::fprintf(stderr, "nvlink_test: %d failure(s)\n", g_failures);
-    return 1;
-  }
-  std::printf("nvlink_test: ok\n");
-  return 0;
 }
+
+int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

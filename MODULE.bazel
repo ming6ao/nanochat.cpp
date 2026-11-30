@@ -39,6 +39,14 @@ bazel_dep(name = "zstd", version = "1.5.7")
 # docs/dependency-admission.md states the cost of each one.
 bazel_dep(name = "abseil-cpp", version = "20260817.0")
 
+# GoogleTest is the test framework: `TEST`, `EXPECT_THAT`, and the matcher
+# library. It is a test-only dependency, because no non-test target links it,
+# and the record in docs/dependency-admission.md states that boundary. The
+# version is the Bazel Central Registry release, and the tree's abseil-cpp pin is
+# above the one this release requests, so the higher pin wins. The Abseil status
+# matchers (`IsOk`, `StatusIs`) come from the abseil-cpp pin above.
+bazel_dep(name = "googletest", version = "1.18.0.bcr.1")
+
 # CUDA kernel rules (cuda_library / cuda_binary / cuda_test) plus the
 # local-toolkit toolchain. The Debian/Ubuntu toolkit is detected in place, so
 # the empty toolkit_path is intentional; CUDA_HOME does not have to point at an

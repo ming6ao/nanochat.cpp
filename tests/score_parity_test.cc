@@ -33,14 +33,19 @@
 #include <vector>
 
 #include "absl/status/status.h"
+#include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
+#include "gtest/gtest.h"
 #include "nanochat/kernels.h"
 #include "nanochat/model.h"
 #include "src/train.h"
 #include "tests/oracle_fixture.h"
 #include "tests/param_stage.h"
+#include "tests/test_main.h"
 
 namespace {
+
+using ::absl_testing::IsOk;
 
 using nanochat::Checkpointer;
 using nanochat::ComputeType;
@@ -55,13 +60,6 @@ using nanochat::oracle::Tensor;
 // tiny graph; 1e-4 leaves ample headroom without hiding a real divergence.
 constexpr double kTolerance = 1e-4;
 
-int g_failures = 0;
-
-void Fail(const std::string& message) {
-  std::fprintf(stderr, "FAIL: %s\n", message.c_str());
-  ++g_failures;
-}
-
 std::string Format(const char* fmt, ...) {
   char buffer[512];
   va_list args;
@@ -72,9 +70,8 @@ std::string Format(const char* fmt, ...) {
 }
 
 void CheckClosed(double got, double want, const std::string& what) {
-  if (std::fabs(got - want) > kTolerance * (1.0 + std::fabs(want))) {
-    Fail(Format("%s: got %.9g want %.9g", what.c_str(), got, want));
-  }
+  EXPECT_LE(std::fabs(got - want), kTolerance * (1.0 + std::fabs(want)))
+      << Format("%s: got %.9g want %.9g", what.c_str(), got, want);
 }
 
 Config ConfigFromFixture(const Fixture& fixture) {
@@ -103,14 +100,15 @@ void LoadParameters(const Fixture& fixture, Model* model) {
   for (const ParamView& view : model->params()) {
     const std::string record = std::string("param/") + view.name;
     if (!fixture.Has(record)) {
-      Fail("fixture is missing parameter record '" + record + "'");
+      ADD_FAILURE() << "fixture is missing parameter record '" + record + "'";
       continue;
     }
     const Tensor& source = fixture.Get(record);
     if (source.numel() != view.count) {
-      Fail(Format("parameter '%s' count mismatch: model %lld fixture %lld",
-                  view.name, static_cast<long long>(view.count),
-                  static_cast<long long>(source.numel())));
+      ADD_FAILURE() << Format(
+          "parameter '%s' count mismatch: model %lld fixture %lld", view.name,
+          static_cast<long long>(view.count),
+          static_cast<long long>(source.numel()));
       continue;
     }
     std::vector<float> host(static_cast<std::size_t>(view.count));
@@ -135,11 +133,10 @@ std::string Getenv(const char* name) {
 
 // Locates `tests/data/core_eval.bin` in the runfiles tree, then relative to the
 // source tree for a manual run.
-std::string LocateFixture(int argc, char** argv) {
+std::string LocateFixture() {
   std::vector<std::string> candidates;
-  if (argc > 1 && argv[1] != nullptr && argv[1][0] != '\0') {
-    candidates.emplace_back(argv[1]);
-  }
+  const std::vector<std::string>& arguments = nanochat::TestArguments();
+  if (!arguments.empty()) candidates.emplace_back(arguments[0]);
   const std::string src_dir = Getenv("TEST_SRCDIR");
   const std::string workspace = Getenv("TEST_WORKSPACE");
   if (!src_dir.empty()) {
@@ -224,44 +221,39 @@ std::vector<Span> ReadSpans(const Fixture& fixture, int batch) {
 }
 
 void CheckSpanShapes(const Fixture& fixture, int batch) {
-  if (batch < 5) {
-    Fail(Format("the fixture has %d rows, expected the three span shapes",
-                batch));
-    return;
-  }
+  ASSERT_GE(batch, 5) << Format(
+      "the fixture has %d rows, expected the three span shapes", batch);
   const std::vector<Span> spans = ReadSpans(fixture, batch);
   for (int b = 0; b < batch; ++b) {
     const Span& span = spans[static_cast<std::size_t>(b)];
-    if (span.start < 0 || span.start > span.end || span.end > span.length) {
-      Fail(Format("row %d has an invalid span [%d, %d) over length %d", b,
-                  span.start, span.end, span.length));
-    }
-    if (span.start != span.end && span.start < 1) {
-      Fail(Format("row %d has a non-empty span starting before token 1", b));
-    }
+    EXPECT_FALSE(span.start < 0 || span.start > span.end ||
+                 span.end > span.length)
+        << Format("row %d has an invalid span [%d, %d) over length %d", b,
+                  span.start, span.end, span.length);
+    EXPECT_FALSE(span.start != span.end && span.start < 1)
+        << Format("row %d has a non-empty span starting before token 1", b);
   }
   // multiple_choice: a shared prefix (equal starts), different continuations.
-  if (!(spans[0].start == spans[1].start && spans[0].end != spans[1].end)) {
-    Fail("rows 0-1 do not have the multiple_choice shape");
-  }
+  EXPECT_FALSE(
+      !(spans[0].start == spans[1].start && spans[0].end != spans[1].end))
+      << "rows 0-1 do not have the multiple_choice shape";
   // schema: a shared suffix, so the candidate spans have equal length while
   // the contexts (and therefore the ends) differ.
-  if (!((spans[2].end - spans[2].start) == (spans[3].end - spans[3].start) &&
-        spans[2].end != spans[3].end)) {
-    Fail("rows 2-3 do not have the schema shape");
-  }
+  EXPECT_FALSE(
+      !((spans[2].end - spans[2].start) == (spans[3].end - spans[3].start) &&
+        spans[2].end != spans[3].end))
+      << "rows 2-3 do not have the schema shape";
   // language_modeling: the prompt alone is a strict prefix of the prompt with
   // the continuation.
-  if (!(spans[4].start < spans[4].end)) {
-    Fail("row 4 does not have the language_modeling shape");
-  }
+  EXPECT_TRUE((spans[4].start < spans[4].end))
+      << "row 4 does not have the language_modeling shape";
   const std::vector<int> focus_positions =
       ReadInts(fixture.Get("input/focus_positions"));
   int focused = 0;
   for (int position : focus_positions) {
     if (position >= 0) ++focused;
   }
-  if (focused == 0) Fail("the fixture carries no focus request");
+  EXPECT_NE(focused, 0) << "the fixture carries no focus request";
 }
 
 // `score_main` returns raw pre-softcap logits; the reference stores the
@@ -274,42 +266,33 @@ void CompareResults(const Fixture& reference, const Fixture& actual,
   const Tensor& got_nll = actual.Get("result/nll");
   const Tensor& want_argmax = reference.Get("result/argmax");
   const Tensor& got_argmax = actual.Get("result/argmax");
-  if (got_nll.numel() != want_nll.numel() ||
-      got_argmax.numel() != want_argmax.numel()) {
-    Fail("score_main wrote a result of the wrong shape");
-    return;
-  }
+  ASSERT_FALSE(got_nll.numel() != want_nll.numel() ||
+               got_argmax.numel() != want_argmax.numel())
+      << "score_main wrote a result of the wrong shape";
   for (std::int64_t i = 0; i < want_nll.numel(); ++i) {
     const int row = static_cast<int>(i / seq);
     const int position = static_cast<int>(i % seq);
     CheckClosed(got_nll.f32()[i], want_nll.f32()[i],
                 Format("nll row %d position %d", row, position));
-    if (got_argmax.i32()[i] != want_argmax.i32()[i]) {
-      Fail(Format("argmax row %d position %d: got %d want %d", row, position,
-                  got_argmax.i32()[i], want_argmax.i32()[i]));
-    }
+    EXPECT_EQ(got_argmax.i32()[i], want_argmax.i32()[i])
+        << Format("argmax row %d position %d: got %d want %d", row, position,
+                  got_argmax.i32()[i], want_argmax.i32()[i]);
   }
 
   const Tensor& want_offsets = reference.Get("result/focus_offsets");
   const Tensor& got_offsets = actual.Get("result/focus_offsets");
-  if (got_offsets.numel() != want_offsets.numel()) {
-    Fail("score_main wrote the wrong number of focus offsets");
-    return;
-  }
+  ASSERT_EQ(got_offsets.numel(), want_offsets.numel())
+      << "score_main wrote the wrong number of focus offsets";
   for (std::int64_t i = 0; i < want_offsets.numel(); ++i) {
-    if (got_offsets.i32()[i] != want_offsets.i32()[i]) {
-      Fail(Format("focus offset %lld: got %d want %d",
-                  static_cast<long long>(i), got_offsets.i32()[i],
-                  want_offsets.i32()[i]));
-    }
+    EXPECT_EQ(got_offsets.i32()[i], want_offsets.i32()[i]) << Format(
+        "focus offset %lld: got %d want %d", static_cast<long long>(i),
+        got_offsets.i32()[i], want_offsets.i32()[i]);
   }
 
   const Tensor& want_logits = reference.Get("result/focus_logits");
   const Tensor& got_logits = actual.Get("result/focus_logits");
-  if (got_logits.numel() != want_logits.numel()) {
-    Fail("score_main wrote the wrong number of focused logits");
-    return;
-  }
+  ASSERT_EQ(got_logits.numel(), want_logits.numel())
+      << "score_main wrote the wrong number of focused logits";
   for (std::int64_t i = 0; i < want_logits.numel(); ++i) {
     const double got = ApplySoftcap(got_logits.f32()[i], softcap);
     CheckClosed(got, want_logits.f32()[i],
@@ -318,7 +301,7 @@ void CompareResults(const Fixture& reference, const Fixture& actual,
   (void)batch;
 }
 
-void Run(const std::string& fixture_path) {
+void RunParity(const std::string& fixture_path) {
   const Fixture fixture = Fixture::Load(fixture_path);
   const int batch = static_cast<int>(fixture.Get("config/batch").scalar_int());
   const int seq = static_cast<int>(fixture.Get("config/seq").scalar_int());
@@ -334,10 +317,7 @@ void Run(const std::string& fixture_path) {
 
   const Config config = ConfigFromFixture(fixture);
   absl::StatusOr<std::unique_ptr<Model>> model_created = Model::Create(config);
-  if (!model_created.ok()) {
-    Fail("cannot create the model: " +
-         std::string(model_created.status().message()));
-  }
+  ASSERT_THAT(model_created, IsOk());
   std::unique_ptr<Model> model =
       model_created.ok() ? std::move(*model_created) : nullptr;
   if (model == nullptr) {
@@ -367,11 +347,9 @@ void Run(const std::string& fixture_path) {
       std::to_string(config.padded_vocab_size) + " --window-pattern " +
       ShellQuote(config.window_pattern);
   const int status = std::system(command.c_str());
-  if (status == -1 || !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
-    Fail("nanochat_cli score did not run successfully (exit " +
-         std::to_string(status) + ")");
-    return;
-  }
+  ASSERT_FALSE(status == -1 || !WIFEXITED(status) || WEXITSTATUS(status) != 0)
+      << "nanochat_cli score did not run successfully (exit " +
+             std::to_string(status) + ")";
 
   const Fixture actual = Fixture::Load(out_path);
   CompareResults(fixture, actual, softcap, batch, seq);
@@ -381,18 +359,16 @@ void Run(const std::string& fixture_path) {
 
 }  // namespace
 
-int main(int argc, char** argv) {
-  if (nanochat::testutil::SkipFp32Golden("score_parity")) return 0;
-  try {
-    Run(LocateFixture(argc, argv));
-  } catch (const std::exception& error) {
-    std::fprintf(stderr, "score_parity: %s\n", error.what());
-    return 1;
+TEST(ScoreParityTest, Harness) {
+  if (nanochat::testutil::SkipFp32Golden("golden")) {
+    GTEST_SKIP() << "the golden is an fp32 artifact";
   }
-  if (g_failures != 0) {
-    std::fprintf(stderr, "score_parity: %d check(s) failed\n", g_failures);
-    return 1;
+  try {
+    RunParity(LocateFixture());
+  } catch (const std::exception& error) {
+    FAIL() << error.what();
   }
   std::printf("score_parity: all checks passed\n");
-  return 0;
 }
+
+int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

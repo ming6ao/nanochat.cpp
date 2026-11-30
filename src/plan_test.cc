@@ -28,23 +28,15 @@
 #include <string>
 #include <vector>
 
+#include "gmock/gmock.h"
+#include "gtest/gtest.h"
 #include "nanochat/model_spec.h"
 #include "nanochat/plan.h"
 #include "nanochat/tensor.h"
 #include "src/plan_internal.h"
+#include "tests/test_main.h"
 
 namespace {
-
-int g_failures = 0;
-
-void Fail(const std::string& message) {
-  std::fprintf(stderr, "FAIL: %s\n", message.c_str());
-  ++g_failures;
-}
-
-void Check(bool ok, const std::string& what) {
-  if (!ok) Fail(what);
-}
 
 // The bits the reference declaration offers (`backends/cpu/caps.json`): the
 // mechanisms the flagship model's semantics need, the two stateful entries, and
@@ -86,7 +78,7 @@ bool Mentions(const std::vector<nanochat::DeclinedImpl>& declined,
 
 // Case 1: a complete reference mask, no device, every composition placed on the
 // composition path.
-void CheckReferenceMaskBuildsAPlan() {
+TEST(PlanTest, ReferenceMaskBuildsAPlan) {
   const nanochat::ModelSpec spec = nanochat::DefaultModelSpec();
   nanochat::PlanRequest request;
   request.model = &spec;
@@ -95,23 +87,25 @@ void CheckReferenceMaskBuildsAPlan() {
   std::string why_not;
   const nanochat::Plan plan = nanochat::BuildPlanWithDevice(
       request, FabricatedDevice(ReferenceMask()), nullptr, 0, &why_not);
-  Check(plan.ok, "a complete reference mask builds a plan: " + why_not);
-  Check(plan.gaps.empty(), "the reference mask leaves no composition unplaced");
-  Check(!plan.choices.empty(), "the plan carries one decision per composition");
-  Check(plan.spec_name == spec.name,
-        "the plan names the spec it was built for");
+  EXPECT_TRUE(plan.ok) << "a complete reference mask builds a plan: " + why_not;
+  EXPECT_TRUE(plan.gaps.empty())
+      << "the reference mask leaves no composition unplaced";
+  EXPECT_TRUE(!plan.choices.empty())
+      << "the plan carries one decision per composition";
+  EXPECT_TRUE(plan.spec_name == spec.name)
+      << "the plan names the spec it was built for";
 
   // Every composition resolves to the composition tier: `caps.json` declares no
   // override bit, so the composition path is what runs.
   for (const nanochat::CompositionChoice& choice : plan.choices) {
-    Check(!choice.fused,
-          std::string("composition ") +
-              nanochat::CompositionName(choice.composition) +
-              " runs the composition path when no override bit is declared");
-    Check(choice.implementation == "composition",
-          std::string("composition ") +
-              nanochat::CompositionName(choice.composition) +
-              " spells the composition tier");
+    EXPECT_TRUE(!choice.fused)
+        << std::string("composition ") +
+               nanochat::CompositionName(choice.composition) +
+               " runs the composition path when no override bit is declared";
+    EXPECT_TRUE(choice.implementation == "composition")
+        << std::string("composition ") +
+               nanochat::CompositionName(choice.composition) +
+               " spells the composition tier";
   }
 
   // A forward-only graph runs no optimizer composition.
@@ -119,29 +113,30 @@ void CheckReferenceMaskBuildsAPlan() {
   prefill.graph = nanochat::GraphKind::kPrefill;
   const nanochat::Plan inference = nanochat::BuildPlanWithDevice(
       prefill, FabricatedDevice(ReferenceMask()), nullptr, 0, nullptr);
-  Check(inference.ok, "the prefill graph builds a plan");
-  Check(FindChoice(inference, nanochat::CompositionKind::kAdamW) == nullptr,
-        "a forward-only graph places no adam_w composition");
+  EXPECT_TRUE(inference.ok) << "the prefill graph builds a plan";
+  EXPECT_TRUE(FindChoice(inference, nanochat::CompositionKind::kAdamW) ==
+              nullptr)
+      << "a forward-only graph places no adam_w composition";
 
   // The plan is a pure function of its inputs: two calls agree, decision for
   // decision.
   const nanochat::Plan again = nanochat::BuildPlanWithDevice(
       request, FabricatedDevice(ReferenceMask()), nullptr, 0, nullptr);
-  Check(again.choices.size() == plan.choices.size(),
-        "two calls with equal inputs return the same number of decisions");
+  EXPECT_TRUE(again.choices.size() == plan.choices.size())
+      << "two calls with equal inputs return the same number of decisions";
   for (std::size_t i = 0; i < again.choices.size() && i < plan.choices.size();
        ++i) {
-    Check(
-        again.choices[i].composition == plan.choices[i].composition &&
-            again.choices[i].implementation == plan.choices[i].implementation &&
-            again.choices[i].fused == plan.choices[i].fused,
-        "two calls with equal inputs agree on every decision");
+    EXPECT_TRUE(again.choices[i].composition == plan.choices[i].composition &&
+                again.choices[i].implementation ==
+                    plan.choices[i].implementation &&
+                again.choices[i].fused == plan.choices[i].fused)
+        << "two calls with equal inputs agree on every decision";
   }
 }
 
 // Case 2: a mask missing a required bit is a named rejection carrying the bit
 // and the consequence.
-void CheckMissingBitIsRejected() {
+TEST(PlanTest, MissingBitIsRejected) {
   nanochat::ModelSpec spec = nanochat::DefaultModelSpec();
   spec.name = "requires-bf16";
   spec.requires_features |= nanochat::kFeatureBf16;
@@ -153,33 +148,33 @@ void CheckMissingBitIsRejected() {
   std::string why_not;
   const nanochat::Plan plan = nanochat::BuildPlanWithDevice(
       request, FabricatedDevice(mask), nullptr, 0, &why_not);
-  Check(!plan.ok, "a mask missing bf16 is rejected");
-  Check(why_not.find("bf16") != std::string::npos,
-        "the rejection names the missing bit: " + why_not);
-  Check(why_not.find("consequence") != std::string::npos,
-        "the rejection states a consequence: " + why_not);
-  Check(why_not.find("bfloat16 path") != std::string::npos,
-        "the consequence is the vocabulary entry's, in the model's terms: " +
-            why_not);
-  Check(why_not.find("resolution") != std::string::npos,
-        "the rejection has the resolution line: " + why_not);
-  Check(why_not.find("unsupported device") == std::string::npos,
-        "the rejection never says \"unsupported device\"");
-  Check(
-      plan.choices.empty(),
-      "a rejected plan places nothing, because no composition can be trusted");
+  EXPECT_TRUE(!plan.ok) << "a mask missing bf16 is rejected";
+  EXPECT_TRUE(why_not.find("bf16") != std::string::npos)
+      << "the rejection names the missing bit: " + why_not;
+  EXPECT_TRUE(why_not.find("consequence") != std::string::npos)
+      << "the rejection states a consequence: " + why_not;
+  EXPECT_TRUE(why_not.find("bfloat16 path") != std::string::npos)
+      << "the consequence is the vocabulary entry's, in the model's terms: " +
+             why_not;
+  EXPECT_TRUE(why_not.find("resolution") != std::string::npos)
+      << "the rejection has the resolution line: " + why_not;
+  EXPECT_TRUE(why_not.find("unsupported device") == std::string::npos)
+      << "the rejection never says \"unsupported device\"";
+  EXPECT_TRUE(plan.choices.empty()) << "a rejected plan places nothing, "
+                                       "because no composition can be trusted";
 
   // The same model on the complete mask resolves, so the rejection is about the
   // bit and not about the model.
   const nanochat::Plan accepted = nanochat::BuildPlanWithDevice(
       request, FabricatedDevice(ReferenceMask() | nanochat::kFeatureBf16),
       nullptr, 0, nullptr);
-  Check(accepted.ok, "the same model resolves once the device declares bf16");
+  EXPECT_TRUE(accepted.ok)
+      << "the same model resolves once the device declares bf16";
 }
 
 // Case 3: a declared override bit selects the fused family and records the
 // composition as the declined fallback.
-void CheckOverrideBitSelectsTheFusedFamily() {
+TEST(PlanTest, OverrideBitSelectsTheFusedFamily) {
   const nanochat::FusedOverride registrations[] = {
       {"rms_norm", "rms_norm", nanochat::kFeatureOverrideRmsNorm},
   };
@@ -195,17 +190,18 @@ void CheckOverrideBitSelectsTheFusedFamily() {
       request,
       FabricatedDevice(ReferenceMask() | nanochat::kFeatureOverrideRmsNorm),
       registrations, 1, nullptr);
-  Check(fused.ok, "a mask declaring the override bit builds a plan");
+  EXPECT_TRUE(fused.ok) << "a mask declaring the override bit builds a plan";
   const nanochat::CompositionChoice* choice =
       FindChoice(fused, nanochat::CompositionKind::kRmsNorm);
-  Check(choice != nullptr, "the plan decides the rms_norm composition");
+  EXPECT_TRUE(choice != nullptr) << "the plan decides the rms_norm composition";
   if (choice != nullptr) {
-    Check(choice->fused, "the declared override bit selects the fused family");
-    Check(
-        choice->implementation == "rms_norm",
-        "the plan names the fused family that won: " + choice->implementation);
-    Check(Mentions(choice->declined, "composition"),
-          "the composition path is recorded as the declined fallback");
+    EXPECT_TRUE(choice->fused)
+        << "the declared override bit selects the fused family";
+    EXPECT_TRUE(choice->implementation == "rms_norm")
+        << "the plan names the fused family that won: " +
+               choice->implementation;
+    EXPECT_TRUE(Mentions(choice->declined, "composition"))
+        << "the composition path is recorded as the declined fallback";
     bool names_the_bit = false;
     for (const nanochat::DeclinedImpl& entry : choice->declined) {
       if (entry.implementation == "composition" &&
@@ -213,24 +209,26 @@ void CheckOverrideBitSelectsTheFusedFamily() {
         names_the_bit = true;
       }
     }
-    Check(names_the_bit,
-          "the declined entry names the capability bit that decided it");
+    EXPECT_TRUE(names_the_bit)
+        << "the declined entry names the capability bit that decided it";
   }
 
   // (b) The bit is absent: the registration is recorded as a declined fallback
   // and the composition runs, so a backend can land a family before its gate.
   const nanochat::Plan composed = nanochat::BuildPlanWithDevice(
       request, FabricatedDevice(ReferenceMask()), registrations, 1, nullptr);
-  Check(composed.ok, "the same plan builds with the override bit absent");
+  EXPECT_TRUE(composed.ok)
+      << "the same plan builds with the override bit absent";
   choice = FindChoice(composed, nanochat::CompositionKind::kRmsNorm);
-  Check(choice != nullptr, "the plan still decides the rms_norm composition");
+  EXPECT_TRUE(choice != nullptr)
+      << "the plan still decides the rms_norm composition";
   if (choice != nullptr) {
-    Check(!choice->fused,
-          "a clear override bit leaves the composition running");
-    Check(choice->implementation == "composition",
-          "the composition path is what runs with no override bit");
-    Check(Mentions(choice->declined, "rms_norm"),
-          "the unselected fused family is recorded as a declined fallback");
+    EXPECT_TRUE(!choice->fused)
+        << "a clear override bit leaves the composition running";
+    EXPECT_TRUE(choice->implementation == "composition")
+        << "the composition path is what runs with no override bit";
+    EXPECT_TRUE(Mentions(choice->declined, "rms_norm"))
+        << "the unselected fused family is recorded as a declined fallback";
   }
 
   // (c) A spec that forbids optimizations keeps the composition even when the
@@ -244,13 +242,13 @@ void CheckOverrideBitSelectsTheFusedFamily() {
       FabricatedDevice(ReferenceMask() | nanochat::kFeatureOverrideRmsNorm),
       registrations, 1, nullptr);
   choice = FindChoice(forced, nanochat::CompositionKind::kRmsNorm);
-  Check(choice != nullptr && !choice->fused,
-        "policy.allow_fused_overrides = false keeps the composition");
+  EXPECT_TRUE(choice != nullptr && !choice->fused)
+      << "policy.allow_fused_overrides = false keeps the composition";
 }
 
 // The plan's own name table: a caps file and a registration speak these
 // spellings, so a rename is a contract change and this check is what notices.
-void CheckCompositionNames() {
+TEST(PlanTest, CompositionNames) {
   const nanochat::CompositionKind kinds[] = {
       nanochat::CompositionKind::kEmbedding,
       nanochat::CompositionKind::kRmsNorm,
@@ -265,26 +263,16 @@ void CheckCompositionNames() {
   for (nanochat::CompositionKind kind : kinds) {
     const char* name = nanochat::CompositionName(kind);
     nanochat::CompositionKind parsed = nanochat::CompositionKind::kEmbedding;
-    Check(nanochat::ParseCompositionName(name, &parsed) && parsed == kind,
-          std::string("the composition name \"") + name + "\" parses back");
+    EXPECT_TRUE(nanochat::ParseCompositionName(name, &parsed) && parsed == kind)
+        << std::string("the composition name \"") + name + "\" parses back";
   }
   nanochat::CompositionKind unused = nanochat::CompositionKind::kEmbedding;
-  Check(!nanochat::ParseCompositionName("not_a_composition", &unused),
-        "an unknown composition name is refused, not rounded");
+  EXPECT_TRUE(!nanochat::ParseCompositionName("not_a_composition", &unused))
+      << "an unknown composition name is refused, not rounded";
 }
 
 }  // namespace
 
-int main() {
-  CheckReferenceMaskBuildsAPlan();
-  CheckMissingBitIsRejected();
-  CheckOverrideBitSelectsTheFusedFamily();
-  CheckCompositionNames();
+TEST(PlanTest, Harness) { std::printf("plan_test: all checks passed\n"); }
 
-  if (g_failures != 0) {
-    std::fprintf(stderr, "plan_test: %d check(s) failed\n", g_failures);
-    return 1;
-  }
-  std::printf("plan_test: all checks passed\n");
-  return 0;
-}
+int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

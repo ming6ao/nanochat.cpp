@@ -41,24 +41,22 @@
 #include <vector>
 
 #include "absl/status/status.h"
+#include "absl/status/status_matchers.h"
+#include "gtest/gtest.h"
 #include "nanochat/device_profile.h"
 #include "nanochat/mfu.h"
 #include "nanochat/sandbox.h"
 #include "nanochat/tensor.h"
 #include "src/json.h"
+#include "tests/test_main.h"
 
 namespace {
+
+using ::absl_testing::IsOk;
 
 using nanochat::Caps;
 using nanochat::ComputePrecision;
 using nanochat::DeviceProfile;
-
-int g_failures = 0;
-
-void Fail(const std::string& message) {
-  std::fprintf(stderr, "FAIL: %s\n", message.c_str());
-  ++g_failures;
-}
 
 std::string Format(const char* fmt, ...) {
   char buffer[512];
@@ -69,15 +67,10 @@ std::string Format(const char* fmt, ...) {
   return std::string(buffer);
 }
 
-void ExpectTrue(bool condition, const std::string& what) {
-  if (!condition) Fail(what);
-}
-
 void ExpectNear(double actual, double expected, double tolerance,
                 const std::string& what) {
-  if (!(std::fabs(actual - expected) <= tolerance)) {
-    Fail(Format("%s: got %.6g, want %.6g", what.c_str(), actual, expected));
-  }
+  EXPECT_TRUE((std::fabs(actual - expected) <= tolerance))
+      << Format("%s: got %.6g, want %.6g", what.c_str(), actual, expected);
 }
 
 // The declaration's path: the Bazel runfiles tree first, then the tree relative
@@ -136,57 +129,56 @@ const char* PrecisionNameOf(nanochat::BuildPrecision precision) {
   return "fp32";
 }
 
-void TestJoinKey() {
+TEST(DeviceProfileTest, JoinKey) {
   // Case-insensitive lookup: the join key is the lowercased device name.
   for (const DeviceProfile* profile : nanochat::AllDeviceProfiles()) {
     const DeviceProfile* found = nanochat::FindDeviceProfile(profile->name);
-    ExpectTrue(found == profile,
-               Format("FindDeviceProfile(\"%s\") resolves to the profile",
-                      profile->name));
+    EXPECT_TRUE(found == profile) << Format(
+        "FindDeviceProfile(\"%s\") resolves to the profile", profile->name);
   }
-  ExpectTrue(nanochat::FindDeviceProfile("H100") != nullptr,
-             "lookup is case-insensitive");
-  ExpectTrue(nanochat::FindDeviceProfile("h100") ==
-                 nanochat::FindDeviceProfile("H100"),
-             "H100 and h100 agree");
-  ExpectTrue(nanochat::FindDeviceProfile("NVIDIA H100") ==
-                 nanochat::FindDeviceProfile("h100"),
-             "a vendor spelling with spaces resolves");
-  ExpectTrue(nanochat::FindDeviceProfile("no such device") == nullptr,
-             "an unknown name has no profile");
-  ExpectTrue(nanochat::FindDeviceProfile("") == nullptr,
-             "the empty name has no profile");
+  EXPECT_TRUE(nanochat::FindDeviceProfile("H100") != nullptr)
+      << "lookup is case-insensitive";
+  EXPECT_TRUE(nanochat::FindDeviceProfile("h100") ==
+              nanochat::FindDeviceProfile("H100"))
+      << "H100 and h100 agree";
+  EXPECT_TRUE(nanochat::FindDeviceProfile("NVIDIA H100") ==
+              nanochat::FindDeviceProfile("h100"))
+      << "a vendor spelling with spaces resolves";
+  EXPECT_TRUE(nanochat::FindDeviceProfile("no such device") == nullptr)
+      << "an unknown name has no profile";
+  EXPECT_TRUE(nanochat::FindDeviceProfile("") == nullptr)
+      << "the empty name has no profile";
   // A vendor spelling that contains one declared key resolves to it, so a run
   // reports a GPU the table holds.
-  ExpectTrue(nanochat::FindDeviceProfile("NVIDIA H100 80GB HBM3") ==
-                 nanochat::FindDeviceProfile("h100"),
-             "a GPU's marketing name resolves to its declared row");
+  EXPECT_TRUE(nanochat::FindDeviceProfile("NVIDIA H100 80GB HBM3") ==
+              nanochat::FindDeviceProfile("h100"))
+      << "a GPU's marketing name resolves to its declared row";
 }
 
-void TestUnknownDeviceRefusal() {
+TEST(DeviceProfileTest, UnknownDeviceRefusal) {
   // One message and one device list for every command, so the roofline report,
   // the simulator, and the benchmark tool refuse an unknown device the same
   // way.
   const std::string list = nanochat::DeviceNameList();
-  ExpectTrue(!list.empty(), "the declared device list is not empty");
+  EXPECT_TRUE(!list.empty()) << "the declared device list is not empty";
   for (const DeviceProfile* profile : nanochat::AllDeviceProfiles()) {
-    ExpectTrue(list.find(profile->name) != std::string::npos,
-               Format("the device list names \"%s\"", profile->name));
+    EXPECT_TRUE(list.find(profile->name) != std::string::npos)
+        << Format("the device list names \"%s\"", profile->name);
   }
   const std::string error = nanochat::DeviceNameError("bogus");
-  ExpectTrue(error.find("bogus") != std::string::npos,
-             "the refusal message names the rejected device");
-  ExpectTrue(error.find("h100") != std::string::npos,
-             "the refusal message lists the declared devices");
+  EXPECT_TRUE(error.find("bogus") != std::string::npos)
+      << "the refusal message names the rejected device";
+  EXPECT_TRUE(error.find("h100") != std::string::npos)
+      << "the refusal message lists the declared devices";
   // The list is the declared set: a name it does not carry has no row, so a
   // command that validates against the list accepts exactly the declared set.
   for (const DeviceProfile* profile : nanochat::AllDeviceProfiles()) {
-    ExpectTrue(nanochat::FindDeviceProfile(profile->name) != nullptr,
-               Format("\"%s\" from the list resolves", profile->name));
+    EXPECT_TRUE(nanochat::FindDeviceProfile(profile->name) != nullptr)
+        << Format("\"%s\" from the list resolves", profile->name);
   }
 }
 
-void TestMfuConsistency() {
+TEST(DeviceProfileTest, MfuConsistency) {
   for (const DeviceProfile* profile : nanochat::AllDeviceProfiles()) {
     const std::string name = profile->name;
     // The reference rate is declared, and `PeakFlopsForDevice` reads the
@@ -195,32 +187,30 @@ void TestMfuConsistency() {
     // equal one of the declared rates, and it must be the rate the documented
     // rule selects.
     const ReferenceCandidate candidate = MfuReference(*profile);
-    ExpectTrue(
-        profile->reference_peak_flops > 0.0,
-        Format("profile \"%s\" declares a reference peak rate", name.c_str()));
-    ExpectTrue(std::string(PrecisionNameOf(profile->reference_precision)) ==
-                   candidate.precision,
-               Format("profile \"%s\" quotes its reference rate at %s",
-                      name.c_str(), candidate.precision));
+    EXPECT_TRUE(profile->reference_peak_flops > 0.0) << Format(
+        "profile \"%s\" declares a reference peak rate", name.c_str());
+    EXPECT_TRUE(std::string(PrecisionNameOf(profile->reference_precision)) ==
+                candidate.precision)
+        << Format("profile \"%s\" quotes its reference rate at %s",
+                  name.c_str(), candidate.precision);
     ExpectNear(
         profile->reference_peak_flops,
         nanochat::PeakFlopsFor(*profile, profile->reference_precision), 1.0,
         Format("profile \"%s\" reference rate is one of its declared rates",
                name.c_str()));
     const double mfu_peak = nanochat::PeakFlopsForDevice(name);
-    ExpectTrue(
-        mfu_peak > 0.0,
-        Format("profile \"%s\" resolves to one reference rate", name.c_str()));
+    EXPECT_TRUE(mfu_peak > 0.0) << Format(
+        "profile \"%s\" resolves to one reference rate", name.c_str());
     ExpectNear(mfu_peak, profile->reference_peak_flops, 1.0,
                Format("PeakFlopsForDevice(\"%s\") reads the declaration",
                       name.c_str()));
     // The fp32 rate is always recorded; a bf16 rate is recorded on a device
     // that has bf16, and it is the rate the reference line models there.
-    ExpectTrue(profile->peak_fp32_flops > 0.0,
-               Format("profile \"%s\" records an fp32 rate", name.c_str()));
+    EXPECT_TRUE(profile->peak_fp32_flops > 0.0)
+        << Format("profile \"%s\" records an fp32 rate", name.c_str());
     if (profile->supports_bf16) {
-      ExpectTrue(profile->peak_bf16_flops > 0.0,
-                 Format("profile \"%s\" records a bf16 rate", name.c_str()));
+      EXPECT_TRUE(profile->peak_bf16_flops > 0.0)
+          << Format("profile \"%s\" records a bf16 rate", name.c_str());
     }
   }
   // Every profile in the table is reachable by name, and the table has no
@@ -228,19 +218,19 @@ void TestMfuConsistency() {
   std::vector<std::string> seen;
   for (const DeviceProfile* profile : nanochat::AllDeviceProfiles()) {
     for (const std::string& name : seen) {
-      ExpectTrue(name != profile->name,
-                 Format("profile name \"%s\" is unique", profile->name));
+      EXPECT_TRUE(name != profile->name)
+          << Format("profile name \"%s\" is unique", profile->name);
     }
     seen.push_back(profile->name);
   }
-  ExpectTrue(seen.size() >= 1, "the table covers the declared GPU");
+  EXPECT_TRUE(seen.size() >= 1) << "the table covers the declared GPU";
 }
 
-void TestLimitTable() {
+TEST(DeviceProfileTest, LimitTable) {
   // The fp8 rate and the bandwidth column. Hopper carries both; the older
   // targets carry a bandwidth only, and a zero fp8 rate means "no fp8 path".
   const DeviceProfile* h100 = nanochat::FindDeviceProfile("h100");
-  ExpectTrue(h100 != nullptr, "h100 is in the table");
+  EXPECT_TRUE(h100 != nullptr) << "h100 is in the table";
   if (h100 != nullptr) {
     ExpectNear(h100->peak_fp8_flops, 1979e12, 1.0, "h100 fp8 rate");
     ExpectNear(h100->peak_bandwidth_bytes_per_second, 3.35e12, 1.0,
@@ -252,8 +242,8 @@ void TestLimitTable() {
   // exactly the profile field at every precision.
   for (const DeviceProfile* profile : nanochat::AllDeviceProfiles()) {
     const std::string name = profile->name;
-    ExpectTrue(profile->peak_bandwidth_bytes_per_second > 0.0,
-               Format("profile \"%s\" records a bandwidth", name.c_str()));
+    EXPECT_TRUE(profile->peak_bandwidth_bytes_per_second > 0.0)
+        << Format("profile \"%s\" records a bandwidth", name.c_str());
     ExpectNear(nanochat::PeakFlopsForCompute(name, ComputePrecision::kFp32),
                profile->peak_fp32_flops, 1.0,
                Format("%s explicit fp32 peak", name.c_str()));
@@ -270,25 +260,25 @@ void TestLimitTable() {
       0.0, 1e-9, "unknown device has no fp8 peak");
 }
 
-void TestCapsProjection() {
+TEST(DeviceProfileTest, CapsProjection) {
   const DeviceProfile* h100 = nanochat::FindDeviceProfile("h100");
-  ExpectTrue(h100 != nullptr, "h100 is in the table");
+  EXPECT_TRUE(h100 != nullptr) << "h100 is in the table";
   if (h100 == nullptr) return;
   const Caps caps = nanochat::CapsFromProfile(*h100);
-  ExpectTrue(caps.is_device, "a profile projects to a device");
-  ExpectTrue(caps.has_cublas, "a profile projects a GEMM library");
-  ExpectTrue(caps.has_tensor_cores, "h100 has tensor cores");
-  ExpectTrue(caps.compute_major == 9 && caps.compute_minor == 0,
-             "h100 is compute capability 9.0");
-  ExpectTrue(caps.total_memory_bytes == h100->total_memory_bytes,
-             "the memory budget is carried through");
-  ExpectTrue(caps.device_name == h100->name,
-             "the device name is the profile name");
-  ExpectTrue(caps.Supports(nanochat::DType::kFp32), "h100 supports fp32");
-  ExpectTrue(caps.Supports(nanochat::DType::kBf16), "h100 supports bf16");
+  EXPECT_TRUE(caps.is_device) << "a profile projects to a device";
+  EXPECT_TRUE(caps.has_cublas) << "a profile projects a GEMM library";
+  EXPECT_TRUE(caps.has_tensor_cores) << "h100 has tensor cores";
+  EXPECT_TRUE(caps.compute_major == 9 && caps.compute_minor == 0)
+      << "h100 is compute capability 9.0";
+  EXPECT_TRUE(caps.total_memory_bytes == h100->total_memory_bytes)
+      << "the memory budget is carried through";
+  EXPECT_TRUE(caps.device_name == h100->name)
+      << "the device name is the profile name";
+  EXPECT_TRUE(caps.Supports(nanochat::DType::kFp32)) << "h100 supports fp32";
+  EXPECT_TRUE(caps.Supports(nanochat::DType::kBf16)) << "h100 supports bf16";
 }
 
-void TestFp8Capability() {
+TEST(DeviceProfileTest, Fp8Capability) {
   // The fp8 rows. Three rules hold:
   //   1. A nonzero fp8 rate means `supports_fp8` is true, and the opposite.
   //   2. An fp8 device reports compute capability 8.9 or higher.
@@ -297,40 +287,40 @@ void TestFp8Capability() {
   for (const DeviceProfile* profile : nanochat::AllDeviceProfiles()) {
     const std::string name = profile->name;
     const bool has_rate = profile->peak_fp8_flops > 0.0;
-    ExpectTrue(
-        has_rate == profile->supports_fp8,
-        Format("profile \"%s\" ties its fp8 rate to the flag", name.c_str()));
+    EXPECT_TRUE(has_rate == profile->supports_fp8)
+        << Format("profile \"%s\" ties its fp8 rate to the flag", name.c_str());
     if (profile->supports_fp8) {
       const bool modern =
           profile->compute_major > 8 ||
           (profile->compute_major == 8 && profile->compute_minor >= 9);
-      ExpectTrue(modern, Format("profile \"%s\" with fp8 is compute capability "
-                                "8.9 or higher",
-                                name.c_str()));
+      EXPECT_TRUE(modern) << Format(
+          "profile \"%s\" with fp8 is compute capability "
+          "8.9 or higher",
+          name.c_str());
     }
     const Caps caps = nanochat::CapsFromProfile(*profile);
-    ExpectTrue(caps.Supports(nanochat::DType::kFp8E4M3) ==
-                   caps.HasFeature(nanochat::kFeatureFp8Storage),
-               Format("Supports(kFp8E4M3) reads fp8_storage for \"%s\"",
-                      name.c_str()));
-    ExpectTrue(caps.Supports(nanochat::DType::kFp8E5M2) ==
-                   caps.HasFeature(nanochat::kFeatureFp8Storage),
-               Format("Supports(kFp8E5M2) reads fp8_storage for \"%s\"",
-                      name.c_str()));
-    ExpectTrue(
-        caps.HasFeature(nanochat::kFeatureFp8Gemm) == profile->supports_fp8,
-        Format("the profile fp8 flag gates GEMM for \"%s\"", name.c_str()));
+    EXPECT_TRUE(caps.Supports(nanochat::DType::kFp8E4M3) ==
+                caps.HasFeature(nanochat::kFeatureFp8Storage))
+        << Format("Supports(kFp8E4M3) reads fp8_storage for \"%s\"",
+                  name.c_str());
+    EXPECT_TRUE(caps.Supports(nanochat::DType::kFp8E5M2) ==
+                caps.HasFeature(nanochat::kFeatureFp8Storage))
+        << Format("Supports(kFp8E5M2) reads fp8_storage for \"%s\"",
+                  name.c_str());
+    EXPECT_TRUE(caps.HasFeature(nanochat::kFeatureFp8Gemm) ==
+                profile->supports_fp8)
+        << Format("the profile fp8 flag gates GEMM for \"%s\"", name.c_str());
   }
   // An fp8 operand is one byte, and it is not a container storage code: the
   // checkpoint stays fp32.
-  ExpectTrue(nanochat::SizeOf(nanochat::DType::kFp8E4M3) == 1,
-             "E4M3 is one byte");
-  ExpectTrue(nanochat::SizeOf(nanochat::DType::kFp8E5M2) == 1,
-             "E5M2 is one byte");
-  ExpectTrue(!nanochat::IsStorageDType(nanochat::DType::kFp8E4M3),
-             "E4M3 is not a checkpoint storage dtype");
-  ExpectTrue(!nanochat::IsStorageDType(nanochat::DType::kFp8E5M2),
-             "E5M2 is not a checkpoint storage dtype");
+  EXPECT_TRUE(nanochat::SizeOf(nanochat::DType::kFp8E4M3) == 1)
+      << "E4M3 is one byte";
+  EXPECT_TRUE(nanochat::SizeOf(nanochat::DType::kFp8E5M2) == 1)
+      << "E5M2 is one byte";
+  EXPECT_TRUE(!nanochat::IsStorageDType(nanochat::DType::kFp8E4M3))
+      << "E4M3 is not a checkpoint storage dtype";
+  EXPECT_TRUE(!nanochat::IsStorageDType(nanochat::DType::kFp8E5M2))
+      << "E5M2 is not a checkpoint storage dtype";
 }
 
 // ---------------------------------------------------------------------------
@@ -369,7 +359,7 @@ bool NeedNumber(const nanochat::json::Value& entry, const char* key,
                 const std::string& where, double* out) {
   const nanochat::json::Value* value = entry.Find(key);
   if (value == nullptr || !value->is_number()) {
-    Fail(where + " declares no numeric \"" + key + "\"");
+    ADD_FAILURE() << where + " declares no numeric \"" + key + "\"";
     return false;
   }
   *out = value->number();
@@ -380,7 +370,7 @@ bool NeedInt(const nanochat::json::Value& entry, const char* key,
              const std::string& where, int* out) {
   const nanochat::json::Value* value = entry.Find(key);
   if (value == nullptr || !value->Integer(out)) {
-    Fail(where + " declares no integral \"" + key + "\"");
+    ADD_FAILURE() << where + " declares no integral \"" + key + "\"";
     return false;
   }
   return true;
@@ -390,7 +380,7 @@ bool NeedBool(const nanochat::json::Value& entry, const char* key,
               const std::string& where, bool* out) {
   const nanochat::json::Value* value = entry.Find(key);
   if (value == nullptr || !value->is_bool()) {
-    Fail(where + " declares no boolean \"" + key + "\"");
+    ADD_FAILURE() << where + " declares no boolean \"" + key + "\"";
     return false;
   }
   *out = value->boolean();
@@ -401,7 +391,7 @@ bool NeedFeature(const nanochat::json::Value& entry, const char* name,
                  const std::string& where, bool* out) {
   const nanochat::json::Value* features = entry.Find("features");
   if (features == nullptr || !features->is_array()) {
-    Fail(where + " declares no features array");
+    ADD_FAILURE() << where + " declares no features array";
     return false;
   }
   *out = false;
@@ -416,27 +406,25 @@ bool NeedFeature(const nanochat::json::Value& entry, const char* name,
 bool ReadDeclaredEntries(const char* backend, std::vector<DeclaredEntry>* out) {
   const std::string path = LocateCaps(backend);
   if (path.empty()) {
-    Fail(
-        Format("backends/%s/caps.json is not in the runfiles: the derivation "
-               "has no declaration to read",
-               backend));
+    ADD_FAILURE() << Format(
+        "backends/%s/caps.json is not in the runfiles: the derivation "
+        "has no declaration to read",
+        backend);
     return false;
   }
   nanochat::json::Value root;
   const absl::Status status = nanochat::json::ParseFile(path, &root);
-  if (!status.ok()) {
-    Fail(path + " does not parse: " + std::string(status.message()));
-    return false;
-  }
+  EXPECT_THAT(status, IsOk());
+  if (!status.ok()) return false;
   const nanochat::json::Value* devices = root.Find("devices");
   if (devices == nullptr || !devices->is_array()) {
-    Fail(path + " declares no devices array");
+    ADD_FAILURE() << path + " declares no devices array";
     return false;
   }
   for (const nanochat::json::Value& entry : devices->array()) {
     const nanochat::json::Value* name = entry.Find("name");
     if (name == nullptr || !name->is_string() || name->string().empty()) {
-      Fail(path + " has a devices[] entry with no name");
+      ADD_FAILURE() << path + " has a devices[] entry with no name";
       continue;
     }
     DeclaredEntry declared;
@@ -488,7 +476,7 @@ bool ReadDeclaredEntries(const char* backend, std::vector<DeclaredEntry>* out) {
     }
     const nanochat::json::Value* precision = entry.Find("reference_precision");
     if (precision == nullptr || !precision->is_string()) {
-      Fail(where + " declares no string \"reference_precision\"");
+      ADD_FAILURE() << where + " declares no string \"reference_precision\"";
       continue;
     }
     declared.reference_precision = precision->string();
@@ -519,12 +507,12 @@ std::string NormalizeName(const std::string& value) {
   return out;
 }
 
-void TestDeclarationsDeriveTheTable() {
+TEST(DeviceProfileTest, DeclarationsDeriveTheTable) {
   std::vector<DeclaredEntry> declared;
   const bool read_cpu = ReadDeclaredEntries("cpu", &declared);
   const bool read_cuda = ReadDeclaredEntries("cuda", &declared);
-  ExpectTrue(read_cpu, "the reference backend declares its devices");
-  ExpectTrue(read_cuda, "the CUDA backend declares its devices");
+  EXPECT_TRUE(read_cpu) << "the reference backend declares its devices";
+  EXPECT_TRUE(read_cuda) << "the CUDA backend declares its devices";
   if (!read_cpu || !read_cuda) return;
 
   std::vector<std::string> declared_devices;
@@ -537,40 +525,36 @@ void TestDeclarationsDeriveTheTable() {
       // nothing else. It has no launch cost, no HBM rate and no MFU rate, so it
       // contributes no row.
       declared_hosts.push_back(name);
-      ExpectTrue(profile == nullptr,
-                 Format("the declaration \"%s\" is not an accelerator, so it "
-                        "contributes no profile row",
-                        name.c_str()));
+      EXPECT_TRUE(profile == nullptr) << Format(
+          "the declaration \"%s\" is not an accelerator, so it "
+          "contributes no profile row",
+          name.c_str());
       continue;
     }
     // Rule 5: every declared field appears in the derived row, so a
     // declaration cannot drift from the table.
     declared_devices.push_back(name);
-    ExpectTrue(
-        profile != nullptr,
-        Format("the declared device \"%s\" has a derived row", name.c_str()));
+    EXPECT_TRUE(profile != nullptr)
+        << Format("the declared device \"%s\" has a derived row", name.c_str());
     if (profile == nullptr) continue;
-    ExpectTrue(profile->name == name,
-               Format("the row for \"%s\" carries the declaration's name",
-                      name.c_str()));
-    ExpectTrue(profile->compute_major == entry.compute_major &&
-                   profile->compute_minor == entry.compute_minor,
-               Format("%s: compute capability %d.%d derives from the "
-                      "declaration",
-                      name.c_str(), entry.compute_major, entry.compute_minor));
-    ExpectTrue(profile->total_memory_bytes ==
-                   static_cast<std::size_t>(entry.total_memory_bytes),
-               Format("%s: the memory budget derives from the declaration",
-                      name.c_str()));
-    ExpectTrue(profile->has_tensor_cores == entry.has_tensor_cores,
-               Format("%s: has_tensor_cores derives from the declaration",
-                      name.c_str()));
-    ExpectTrue(
-        profile->supports_bf16 == entry.supports_bf16,
-        Format("%s: supports_bf16 derives from the declaration", name.c_str()));
-    ExpectTrue(
-        profile->supports_fp8 == entry.supports_fp8,
-        Format("%s: supports_fp8 derives from the declaration", name.c_str()));
+    EXPECT_TRUE(profile->name == name) << Format(
+        "the row for \"%s\" carries the declaration's name", name.c_str());
+    EXPECT_TRUE(profile->compute_major == entry.compute_major &&
+                profile->compute_minor == entry.compute_minor)
+        << Format(
+               "%s: compute capability %d.%d derives from the "
+               "declaration",
+               name.c_str(), entry.compute_major, entry.compute_minor);
+    EXPECT_TRUE(profile->total_memory_bytes ==
+                static_cast<std::size_t>(entry.total_memory_bytes))
+        << Format("%s: the memory budget derives from the declaration",
+                  name.c_str());
+    EXPECT_TRUE(profile->has_tensor_cores == entry.has_tensor_cores) << Format(
+        "%s: has_tensor_cores derives from the declaration", name.c_str());
+    EXPECT_TRUE(profile->supports_bf16 == entry.supports_bf16) << Format(
+        "%s: supports_bf16 derives from the declaration", name.c_str());
+    EXPECT_TRUE(profile->supports_fp8 == entry.supports_fp8) << Format(
+        "%s: supports_fp8 derives from the declaration", name.c_str());
     ExpectNear(
         profile->peak_fp32_flops, entry.peak_fp32_flops, 1.0,
         Format("%s: the fp32 peak derives from the declaration", name.c_str()));
@@ -587,22 +571,21 @@ void TestDeclarationsDeriveTheTable() {
     ExpectNear(profile->reference_peak_flops, entry.reference_peak_flops, 1.0,
                Format("%s: the reference rate derives from the declaration",
                       name.c_str()));
-    ExpectTrue(
-        std::string(PrecisionNameOf(profile->reference_precision)) ==
-            entry.reference_precision,
-        Format("%s: the reference precision derives from the declaration",
-               name.c_str()));
-    ExpectTrue(
-        profile->warp_size == entry.warp_size,
-        Format("%s: the warp size derives from the declaration", name.c_str()));
-    ExpectTrue(profile->max_threads_per_block == entry.max_threads_per_block,
-               Format("%s: the thread bound derives from the declaration",
-                      name.c_str()));
-    ExpectTrue(profile->max_shared_memory_per_block ==
-                   static_cast<std::size_t>(entry.max_shared_memory_per_block),
-               Format("%s: the shared-memory bound derives from the "
-                      "declaration",
-                      name.c_str()));
+    EXPECT_TRUE(std::string(PrecisionNameOf(profile->reference_precision)) ==
+                entry.reference_precision)
+        << Format("%s: the reference precision derives from the declaration",
+                  name.c_str());
+    EXPECT_TRUE(profile->warp_size == entry.warp_size) << Format(
+        "%s: the warp size derives from the declaration", name.c_str());
+    EXPECT_TRUE(profile->max_threads_per_block == entry.max_threads_per_block)
+        << Format("%s: the thread bound derives from the declaration",
+                  name.c_str());
+    EXPECT_TRUE(profile->max_shared_memory_per_block ==
+                static_cast<std::size_t>(entry.max_shared_memory_per_block))
+        << Format(
+               "%s: the shared-memory bound derives from the "
+               "declaration",
+               name.c_str());
     ExpectNear(profile->launch_us, entry.launch_us, 1e-9,
                Format("%s: the launch cost derives from the declaration",
                       name.c_str()));
@@ -613,18 +596,18 @@ void TestDeclarationsDeriveTheTable() {
   // is a dropped declaration; both are failures rather than a smaller table.
   const std::vector<const DeviceProfile*>& table =
       nanochat::AllDeviceProfiles();
-  ExpectTrue(table.size() == declared_devices.size(),
-             Format("the derived table has one row per declared device "
-                    "(%zu rows, %zu declared)",
-                    table.size(), declared_devices.size()));
+  EXPECT_TRUE(table.size() == declared_devices.size()) << Format(
+      "the derived table has one row per declared device "
+      "(%zu rows, %zu declared)",
+      table.size(), declared_devices.size());
   for (const DeviceProfile* profile : table) {
     const auto count =
         std::count(declared_devices.begin(), declared_devices.end(),
                    std::string(profile->name));
-    ExpectTrue(count == 1,
-               Format("profile \"%s\" is declared exactly once across "
-                      "backends/*/caps.json",
-                      profile->name));
+    EXPECT_TRUE(count == 1) << Format(
+        "profile \"%s\" is declared exactly once across "
+        "backends/*/caps.json",
+        profile->name);
   }
 
   // The no-row-per-device rule stated the other way: a name no declaration
@@ -632,33 +615,22 @@ void TestDeclarationsDeriveTheTable() {
   // entry and not by editing a header.
   for (const char* undeclared :
        {"not-a-declared-device", "b200", "rtx5090", "mi300"}) {
-    ExpectTrue(nanochat::FindDeviceProfile(undeclared) == nullptr,
-               Format("the undeclared name \"%s\" has no row: a device is "
-                      "added by a declaration, never by a table edit",
-                      undeclared));
+    EXPECT_TRUE(nanochat::FindDeviceProfile(undeclared) == nullptr) << Format(
+        "the undeclared name \"%s\" has no row: a device is "
+        "added by a declaration, never by a table edit",
+        undeclared);
   }
   for (const std::string& host : declared_hosts) {
-    ExpectTrue(nanochat::FindDeviceProfile(host) == nullptr,
-               Format("the declared host \"%s\" has no accelerator row",
-                      host.c_str()));
+    EXPECT_TRUE(nanochat::FindDeviceProfile(host) == nullptr) << Format(
+        "the declared host \"%s\" has no accelerator row", host.c_str());
   }
 }
 
 }  // namespace
 
-int main() {
+TEST(DeviceProfileTest, Harness) {
   nanochat::RequireSandboxOrDie("test");
-  TestJoinKey();
-  TestUnknownDeviceRefusal();
-  TestMfuConsistency();
-  TestLimitTable();
-  TestCapsProjection();
-  TestFp8Capability();
-  TestDeclarationsDeriveTheTable();
-  if (g_failures != 0) {
-    std::printf("%d check(s) failed\n", g_failures);
-    return 1;
-  }
   std::printf("device profile: all checks passed\n");
-  return 0;
 }
+
+int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

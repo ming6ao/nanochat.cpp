@@ -35,6 +35,10 @@
 #include <cstdio>
 #include <vector>
 
+#include "gtest/gtest.h"
+#include "nanochat/sandbox.h"
+#include "tests/test_main.h"
+
 #include "nanochat/kernels.h"
 #include "nanochat/tensor.h"
 #include "tools/cuda_sim/emu/cuda_emu.h"
@@ -91,8 +95,6 @@ struct Case {
   bool head_major = false;
 };
 
-int g_failures = 0;
-
 //: A deterministic input. The values are small enough that no score saturates,
 //: and they vary enough that a wrong mask or a wrong lane map moves a gradient.
 std::vector<float> Pattern(std::size_t count, float scale, int seed) {
@@ -111,20 +113,19 @@ const char* OrderName() {
   return ::nanochat::emu::ReverseSchedule() ? "descending" : "ascending";
 }
 
-void Fail(const Case& kase, const char* what, std::size_t index, double got,
-          double want) {
-  ++g_failures;
-  if (g_failures > 8) return;
-  std::fprintf(stderr,
-               "attention_hopper_bwd: %s (%s): %s[%zu] emulated %.9g, "
-               "reference %.9g\n",
-               kase.name, OrderName(), what, index, got, want);
+::testing::AssertionResult Fail(const Case& kase, const char* what,
+                                std::size_t index, double got, double want) {
+  if (std::fabs(got - want) <= kTolerance * (1.0 + std::fabs(want))) {
+    return ::testing::AssertionSuccess();
+  }
+  return ::testing::AssertionFailure()
+         << kase.name << " (" << OrderName() << ") " << what << "[" << index
+         << "] emulated " << got << ", reference " << want;
 }
 
 void ExpectClose(const Case& kase, const char* what, std::size_t index,
                  double got, double want) {
-  if (std::fabs(got - want) <= kTolerance * (1.0 + std::fabs(want))) return;
-  Fail(kase, what, index, got, want);
+  EXPECT_TRUE(Fail(kase, what, index, got, want));
 }
 
 //: The linear layout of one query row, which is `[batch, heads, seq, dim]` in
@@ -243,7 +244,7 @@ void RunCase(const Case& kase) {
   const std::int64_t element_reads =
       ::nanochat::cuda_kernels::hopper::detail::ElementReads() - reads_before;
 
-  const int before = g_failures;
+  const bool failed_before = ::testing::Test::HasFailure();
   for (int b = 0; b < p.batch; ++b) {
     for (int t = 0; t < p.seq; ++t) {
       for (int h = 0; h < p.num_heads; ++h) {
@@ -270,16 +271,16 @@ void RunCase(const Case& kase) {
   // copy that fills it. A window read is therefore an operand that lost its
   // declaration, and the second kernel has no hand-written tile to explain one.
   const std::int64_t window_reads = ::nanochat::emu::WindowReads();
-  if (window_reads != 0) {
-    ++g_failures;
-    std::fprintf(stderr,
-                 "attention_hopper_bwd: %s (%s): %lld reads resolved through "
-                 "the window instead of a declaration\n",
-                 kase.name, OrderName(), static_cast<long long>(window_reads));
-  }
-  std::printf("attention_hopper_bwd: %-29s %-10s %-5s (element reads %lld)\n",
-              kase.name, OrderName(), g_failures == before ? "ok" : "WRONG",
-              static_cast<long long>(element_reads));
+  EXPECT_EQ(window_reads, 0)
+      << "attention_hopper_bwd: " << kase.name << " (" << OrderName()
+      << "): " << window_reads
+      << " reads resolved through the window instead of a "
+         "declaration";
+  std::printf(
+      "attention_hopper_bwd: %-29s %-10s %-5s (element reads %lld)\n",
+      kase.name, OrderName(),
+      (::testing::Test::HasFailure() && !failed_before) ? "WRONG" : "ok",
+      static_cast<long long>(element_reads));
 }
 
 //: The nine cases. The first three hold one query block and two key tiles and
@@ -303,7 +304,7 @@ constexpr Case kCases[] = {
 
 }  // namespace
 
-int main() {
+TEST(HopperAttentionEmuTest, Harness) {
   const auto start = std::chrono::steady_clock::now();
   // Both schedule orders, so a missing barrier is a mismatch and not a
   // coincidence: ascending runs each thread to its next barrier in thread
@@ -317,11 +318,7 @@ int main() {
   const double seconds =
       std::chrono::duration<double>(std::chrono::steady_clock::now() - start)
           .count();
-  if (g_failures != 0) {
-    std::fprintf(stderr, "attention_hopper_bwd: %d check(s) failed in %.1f s\n",
-                 g_failures, seconds);
-    return 1;
-  }
-  std::printf("attention_hopper_bwd: ok in %.1f s\n", seconds);
-  return 0;
+  std::printf("attention_hopper_bwd: %.1f s\n", seconds);
 }
+
+int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

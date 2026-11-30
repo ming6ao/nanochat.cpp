@@ -10,17 +10,15 @@
 #include <string>
 #include <vector>
 
+#include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
+#include "gtest/gtest.h"
 #include "src/parquet/reader.h"
+#include "tests/test_main.h"
 
 namespace {
 
-int g_failures = 0;
-
-void Fail(const std::string& message) {
-  std::fprintf(stderr, "FAIL: %s\n", message.c_str());
-  ++g_failures;
-}
+using ::absl_testing::IsOk;
 
 const std::vector<std::string>& Expected() {
   static const std::vector<std::string> kDocuments = {
@@ -62,30 +60,20 @@ const std::vector<std::string>& Expected() {
 void CheckBatching(const std::string& path, std::size_t batch_size) {
   std::vector<std::string> documents;
   const absl::Status read = ReadAll(path, batch_size, &documents);
-  if (!read.ok()) {
-    Fail("batching: " + std::string(read.message()));
-    return;
-  }
-  if (documents != Expected()) {
-    Fail("batching: document list mismatch");
-  }
+  ASSERT_THAT(read, IsOk());
+  EXPECT_EQ(documents, Expected()) << "batching: document list mismatch";
 }
 
 void CheckGlob(const std::string& path) {
   const std::size_t slash = path.find_last_of('/');
-  if (slash == std::string::npos) {
-    Fail("glob: no directory in the fixture path");
-    return;
-  }
+  ASSERT_NE(slash, std::string::npos)
+      << "glob: no directory in the fixture path";
   const std::string pattern = path.substr(0, slash + 1) + "*.parquet";
   std::vector<std::string> documents;
   if (const absl::Status read = ReadAll(pattern, 4, &documents); !read.ok()) {
-    Fail("glob: " + std::string(read.message()));
-    return;
+    ADD_FAILURE() << "glob: " + std::string(read.message());
   }
-  if (documents != Expected()) {
-    Fail("glob: document list mismatch");
-  }
+  EXPECT_EQ(documents, Expected()) << "glob: document list mismatch";
 }
 
 void CheckMissingColumn(const std::string& path) {
@@ -96,43 +84,51 @@ void CheckMissingColumn(const std::string& path) {
   const absl::StatusOr<std::unique_ptr<nanochat::ParquetReader>> opened =
       nanochat::ParquetReader::Open(options);
   if (opened.ok()) {
-    Fail("missing column: Open accepted the wrong column");
-  } else if (opened.status().message().empty()) {
-    Fail("missing column: Open did not report an error");
-  }
+    ADD_FAILURE() << "missing column: Open accepted the wrong column";
+  } else
+    EXPECT_FALSE(opened.status().message().empty())
+        << "missing column: Open did not report an error";
 }
 
-void CheckMissingFile() {
+// The three batch shapes over the committed fixture, then the glob expansion
+// and the missing-column rejection.
+TEST(ReaderTest, Fixture) {
+  ASSERT_FALSE(nanochat::TestArguments().empty())
+      << "the target names no parquet fixture";
+  const std::string& path = nanochat::TestArguments()[0];
+  CheckBatching(path, 3);
+  CheckBatching(path, 1);
+  CheckBatching(path, 256);
+  CheckGlob(path);
+  CheckMissingColumn(path);
+}
+
+// The three batch shapes over the committed fixture, then the glob expansion
+// and the missing-column rejection.
+TEST(ReaderTest, MissingFile) {
   nanochat::ParquetReader::Options options;
   options.files = {"/nonexistent/nanochat/missing.parquet"};
   std::string error;
   const absl::StatusOr<std::unique_ptr<nanochat::ParquetReader>> opened =
       nanochat::ParquetReader::Open(options);
   if (opened.ok()) {
-    Fail("missing file: Open accepted a missing file");
-  } else if (opened.status().message().empty()) {
-    Fail("missing file: Open did not report an error");
-  }
+    ADD_FAILURE() << "missing file: Open accepted a missing file";
+  } else
+    EXPECT_FALSE(opened.status().message().empty())
+        << "missing file: Open did not report an error";
 }
 
 }  // namespace
 
-int main(int argc, char** argv) {
-  if (argc < 2) {
-    std::fprintf(stderr, "reader_test: missing fixture path\n");
-    return 2;
-  }
-  const std::string path = argv[1];
+TEST(ReaderTest, Harness) {
+  ASSERT_GE(nanochat::TestArguments().size(), 1u)
+      << "the target names 1 fixture(s)";
+  const std::string path = nanochat::TestArguments()[0];
   CheckBatching(path, 3);
   CheckBatching(path, 1);
   CheckBatching(path, 256);
   CheckGlob(path);
   CheckMissingColumn(path);
-  CheckMissingFile();
-  if (g_failures != 0) {
-    std::fprintf(stderr, "reader_test: %d failure(s)\n", g_failures);
-    return 1;
-  }
-  std::printf("reader_test: ok\n");
-  return 0;
 }
+
+int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

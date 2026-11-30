@@ -23,14 +23,19 @@
 #include <string>
 #include <vector>
 
+#include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
+#include "gtest/gtest.h"
 #include "nanochat/kernels.h"
 #include "nanochat/model.h"
 #include "src/model_impl.h"
 #include "tests/oracle_fixture.h"
 #include "tests/param_stage.h"
+#include "tests/test_main.h"
 
 namespace {
+
+using ::absl_testing::IsOk;
 
 using nanochat::ComputeType;
 using nanochat::Config;
@@ -43,14 +48,8 @@ constexpr double kForwardTolerance = 1e-5;
 constexpr double kBackwardTolerance = 1e-5;
 constexpr float kSoftcap = 15.0f;
 
-int g_failures = 0;
 double g_max_forward_error = 0.0;
 double g_max_backward_error = 0.0;
-
-void Fail(const std::string& message) {
-  std::fprintf(stderr, "FAIL: %s\n", message.c_str());
-  ++g_failures;
-}
 
 std::string Format(const char* fmt, ...) {
   char buffer[1024];
@@ -72,10 +71,10 @@ std::string Join(const std::vector<std::string>& parts) {
   return joined;
 }
 
-std::string LocateFixture(int argc, char** argv) {
+std::string LocateFixture() {
   std::vector<std::string> candidates;
-  if (argc > 1 && argv[1] != nullptr && argv[1][0] != '\0') {
-    candidates.emplace_back(argv[1]);
+  if (!nanochat::TestArguments().empty()) {
+    candidates.emplace_back(nanochat::TestArguments()[0]);
   }
   if (const char* src_dir = std::getenv("TEST_SRCDIR")) {
     if (const char* workspace = std::getenv("TEST_WORKSPACE")) {
@@ -125,18 +124,19 @@ void LoadParameters(const Fixture& fixture, Model* model) {
   for (const nanochat::ParamView& view : views) {
     const std::string record = std::string("param/") + view.name;
     if (!fixture.Has(record)) {
-      Fail("fixture is missing parameter record '" + record + "'");
+      ADD_FAILURE() << "fixture is missing parameter record '" + record + "'";
       continue;
     }
     const Tensor& source = fixture.Get(record);
     if (source.numel() != view.count) {
-      Fail(Format("parameter '%s' count mismatch: model %lld fixture %lld",
-                  view.name, static_cast<long long>(view.count),
-                  static_cast<long long>(source.numel())));
+      ADD_FAILURE() << Format(
+          "parameter '%s' count mismatch: model %lld fixture %lld", view.name,
+          static_cast<long long>(view.count),
+          static_cast<long long>(source.numel()));
       continue;
     }
     if (source.dtype != nanochat::oracle::DType::kFp32) {
-      Fail("parameter '" + record + "' is not fp32 in the fixture");
+      ADD_FAILURE() << "parameter '" + record + "' is not fp32 in the fixture";
       continue;
     }
     const float* src = source.f32();
@@ -188,10 +188,7 @@ void RunChecks(const Fixture& fixture) {
   // built (a plan is the spec selector's property). The graph still runs the
   // composition tier for every piece.
   absl::StatusOr<std::unique_ptr<Model>> model_created = Model::Create(config);
-  if (!model_created.ok()) {
-    Fail("cannot create the model: " +
-         std::string(model_created.status().message()));
-  }
+  ASSERT_THAT(model_created, IsOk());
   std::unique_ptr<Model> model =
       model_created.ok() ? std::move(*model_created) : nullptr;
   auto* impl = static_cast<TrainModel*>(model.get());
@@ -205,12 +202,11 @@ void RunChecks(const Fixture& fixture) {
 
   const float loss = model->ForwardLoss(token_data, target_data, batch, seq);
   const float want_loss = fixture.Get("forward/loss").scalar_f32();
-  if (std::fabs(static_cast<double>(loss) - static_cast<double>(want_loss)) >
-      kForwardTolerance) {
-    Fail(Format(
-        "loss: got %.9g want %.9g (|diff|=%.3g)", loss, want_loss,
-        std::fabs(static_cast<double>(loss) - static_cast<double>(want_loss))));
-  }
+  EXPECT_FALSE(std::fabs(static_cast<double>(loss) -
+                         static_cast<double>(want_loss)) > kForwardTolerance)
+      << Format("loss: got %.9g want %.9g (|diff|=%.3g)", loss, want_loss,
+                std::fabs(static_cast<double>(loss) -
+                          static_cast<double>(want_loss)));
   g_max_forward_error = std::max(
       g_max_forward_error,
       std::fabs(static_cast<double>(loss) - static_cast<double>(want_loss)));
@@ -242,9 +238,8 @@ void RunChecks(const Fixture& fixture) {
                     static_cast<double>(want_raw.f32()[i])));
     }
     g_max_forward_error = std::max(g_max_forward_error, max_error);
-    if (max_error > kForwardTolerance) {
-      Fail(Format("forward/raw_logits: max |diff| = %.3g", max_error));
-    }
+    EXPECT_LE(max_error, kForwardTolerance)
+        << Format("forward/raw_logits: max |diff| = %.3g", max_error);
   }
 
   // Post-softcap logits, reconstructed the same way gpt.py produces them.
@@ -260,9 +255,8 @@ void RunChecks(const Fixture& fixture) {
                                static_cast<double>(want_logits.f32()[i])));
     }
     g_max_forward_error = std::max(g_max_forward_error, max_error);
-    if (max_error > kForwardTolerance) {
-      Fail(Format("forward/logits: max |diff| = %.3g", max_error));
-    }
+    EXPECT_LE(max_error, kForwardTolerance)
+        << Format("forward/logits: max |diff| = %.3g", max_error);
   }
 
   // Backward and per-parameter gradient comparison.
@@ -271,14 +265,15 @@ void RunChecks(const Fixture& fixture) {
   for (const nanochat::ParamView& view : views) {
     const std::string record = std::string("grad/") + view.name;
     if (!fixture.Has(record)) {
-      Fail("fixture is missing gradient record '" + record + "'");
+      ADD_FAILURE() << "fixture is missing gradient record '" + record + "'";
       continue;
     }
     const Tensor& want = fixture.Get(record);
     if (want.numel() != view.count) {
-      Fail(Format("gradient '%s' count mismatch: model %lld fixture %lld",
-                  view.name, static_cast<long long>(view.count),
-                  static_cast<long long>(want.numel())));
+      ADD_FAILURE() << Format(
+          "gradient '%s' count mismatch: model %lld fixture %lld", view.name,
+          static_cast<long long>(view.count),
+          static_cast<long long>(want.numel()));
       continue;
     }
     std::vector<float> got;
@@ -294,33 +289,32 @@ void RunChecks(const Fixture& fixture) {
       }
     }
     g_max_backward_error = std::max(g_max_backward_error, max_error);
-    if (max_error > kBackwardTolerance) {
-      Fail(Format("grad/%s: max |diff| = %.3g at %lld (got %.9g want %.9g)",
+    EXPECT_LE(max_error, kBackwardTolerance)
+        << Format("grad/%s: max |diff| = %.3g at %lld (got %.9g want %.9g)",
                   view.name, max_error, static_cast<long long>(worst),
                   static_cast<double>(got[worst]),
-                  static_cast<double>(want.f32()[worst])));
-    }
+                  static_cast<double>(want.f32()[worst]));
   }
 }
 
 }  // namespace
 
-int main(int argc, char** argv) {
-  if (nanochat::testutil::SkipFp32Golden("model_oracle")) return 0;
+TEST(ModelOracleTest, Harness) {
+  if (nanochat::testutil::SkipFp32Golden("golden")) {
+    GTEST_SKIP() << "the golden is an fp32 artifact";
+  }
   std::string path;
   try {
-    path = LocateFixture(argc, argv);
+    path = LocateFixture();
   } catch (const std::exception& error) {
-    std::fprintf(stderr, "FAIL: %s\n", error.what());
-    return 1;
+    FAIL() << error.what();
   }
 
   Fixture fixture;
   try {
     fixture = Fixture::Load(path);
   } catch (const std::exception& error) {
-    std::fprintf(stderr, "FAIL: %s\n", error.what());
-    return 1;
+    FAIL() << error.what();
   }
 
   std::printf("model_oracle_test: loaded %s (%zu records)\n", path.c_str(),
@@ -330,10 +324,7 @@ int main(int argc, char** argv) {
   std::printf(
       "model_oracle_test: max forward error %.3g, max backward error %.3g\n",
       g_max_forward_error, g_max_backward_error);
-  if (g_failures != 0) {
-    std::fprintf(stderr, "model_oracle_test: %d check(s) failed\n", g_failures);
-    return 1;
-  }
   std::printf("model_oracle_test: all checks passed\n");
-  return 0;
 }
+
+int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

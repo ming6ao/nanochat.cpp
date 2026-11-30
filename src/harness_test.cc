@@ -22,7 +22,9 @@
 #include <vector>
 
 #include "absl/status/status.h"
+#include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
+#include "gtest/gtest.h"
 #include "nanochat/data.h"
 #include "nanochat/dataloader.h"
 #include "nanochat/logger.h"
@@ -37,8 +39,11 @@
 #include "src/tokenizer/split_pattern.h"
 #include "src/tokenizer/tokenizer_internal.h"
 #include "src/train.h"
+#include "tests/test_main.h"
 
 namespace {
+
+using ::absl_testing::IsOk;
 
 using nanochat::Checkpointer;
 using nanochat::ComputeType;
@@ -56,27 +61,9 @@ using nanochat::TrainLoop;
 using HwCheck = nanochat::TrainConfig::HwCheck;
 
 constexpr std::uint64_t kSeed = 20241001;
-int g_failures = 0;
-
-void Fail(const std::string& message) {
-  std::fprintf(stderr, "FAIL: %s\n", message.c_str());
-  ++g_failures;
-}
-
-void ExpectTrue(bool value, const std::string& what) {
-  if (!value) {
-    std::fprintf(stderr, "FAIL: %s\n", what.c_str());
-    ++g_failures;
-  }
-}
-
 void ExpectNear(double actual, double expected, double tolerance,
                 const std::string& what) {
-  if (std::fabs(actual - expected) > tolerance) {
-    std::fprintf(stderr, "FAIL: %s: got %.10g want %.10g\n", what.c_str(),
-                 actual, expected);
-    ++g_failures;
-  }
+  EXPECT_NEAR(actual, expected, tolerance) << what;
 }
 
 std::string TempPath(const std::string& name) {
@@ -97,7 +84,7 @@ Config TinyConfig() {
   return config;
 }
 
-void TestMfu() {
+TEST(HarnessTest, Mfu) {
   const Config config = TinyConfig();
   // Hand-computed for the tiny architecture. See the node spec:
   // 23600 matmul parameters; 6 * 23600 + 12 * 8 * 4 * 8 * 2 = 147744.
@@ -145,7 +132,7 @@ void TestMfu() {
 // The shape is not written here. It comes from `ReferenceThroughputConfig`,
 // which is also the default of `tools/nanochat roofline`, so the numbers below
 // pin the default report and not a private copy of it.
-void TestBigShapeRoofline() {
+TEST(HarnessTest, BigShapeRoofline) {
   const Config config = nanochat::ReferenceThroughputConfig();
   ExpectNear(static_cast<double>(config.num_layers), 20.0, 1e-9,
              "reference shape layers");
@@ -159,12 +146,12 @@ void TestBigShapeRoofline() {
              "reference shape seq");
   ExpectNear(static_cast<double>(config.padded_vocab_size), 32768.0, 1e-9,
              "reference shape padded vocab");
-  ExpectTrue(config.window_pattern == "SSL", "reference shape window");
+  EXPECT_TRUE(config.window_pattern == "SSL") << "reference shape window";
 
   nanochat::ModelPlan plan = nanochat::ReferenceThroughputPlan();
   ExpectNear(static_cast<double>(plan.batch), 16.0, 1e-9,
              "reference shape batch");
-  ExpectTrue(plan.device_name == "h100", "reference shape device");
+  EXPECT_TRUE(plan.device_name == "h100") << "reference shape device";
   ExpectNear(static_cast<double>(plan.total_tokens), 5.84e9, 1.0,
              "reference run length");
   plan.build = nanochat::ComputePrecision::kBf16;
@@ -204,7 +191,7 @@ void TestBigShapeRoofline() {
              "big shape roofline MFU without the Muon arithmetic");
 }
 
-void TestMuonFlops() {
+TEST(HarnessTest, MuonFlops) {
   // The optimizer's arithmetic is a property of the shape and the iteration
   // count, so it is linear in the count and zero without it.
   Config config = TinyConfig();
@@ -234,7 +221,7 @@ void TestMuonFlops() {
              "Muon FLOPs at the h100 profile");
 }
 
-void TestLogger() {
+TEST(HarnessTest, Logger) {
   const std::string path = TempPath("harness.log");
   {
     Logger logger(path);
@@ -259,14 +246,13 @@ void TestLogger() {
   std::ifstream in(path);
   std::string contents((std::istreambuf_iterator<char>(in)),
                        std::istreambuf_iterator<char>());
-  if (contents.find("step 000007") == std::string::npos ||
-      contents.find("loss 1.500000") == std::string::npos ||
-      contents.find("mfu 50.00%") == std::string::npos ||
-      contents.find("step_ms 21000.000") == std::string::npos ||
-      contents.find("sync_ms 1200.000") == std::string::npos ||
-      contents.find("[nanochat] hello") == std::string::npos) {
-    Fail("Logger output missing an expected field: " + contents);
-  }
+  EXPECT_FALSE(contents.find("step 000007") == std::string::npos ||
+               contents.find("loss 1.500000") == std::string::npos ||
+               contents.find("mfu 50.00%") == std::string::npos ||
+               contents.find("step_ms 21000.000") == std::string::npos ||
+               contents.find("sync_ms 1200.000") == std::string::npos ||
+               contents.find("[nanochat] hello") == std::string::npos)
+      << "Logger output missing an expected field: " + contents;
 }
 
 // A fixed in-memory document source for the harness test: it yields each
@@ -292,7 +278,7 @@ class VectorSource : public nanochat::DocumentSource {
   std::size_t index_ = 0;
 };
 
-void TestTrainLoopMatchesHandRun() {
+TEST(HarnessTest, TrainLoopMatchesHandRun) {
   Config config = TinyConfig();
   // The native tokenizer starts at 256 byte tokens, so the model vocab must be
   // larger than the tiny default.
@@ -302,17 +288,12 @@ void TestTrainLoopMatchesHandRun() {
   const int seq = 8;
 
   const std::string tokenizer_path = TempPath("harness.nctoken");
-  if (!nanochat::SaveTokenizer(tokenizer_path, nanochat::NanochatSplitPattern(),
-                               {}, {{"<|bos|>", 256}})) {
-    Fail("harness: SaveTokenizer failed");
-    return;
-  }
+  ASSERT_TRUE(nanochat::SaveTokenizer(
+      tokenizer_path, nanochat::NanochatSplitPattern(), {}, {{"<|bos|>", 256}}))
+      << "harness: SaveTokenizer failed";
   std::unique_ptr<nanochat::Tokenizer> tokenizer =
       nanochat::LoadTokenizer(tokenizer_path);
-  if (tokenizer == nullptr) {
-    Fail("harness: LoadTokenizer failed");
-    return;
-  }
+  ASSERT_NE(tokenizer, nullptr) << "harness: LoadTokenizer failed";
   auto documents = std::make_shared<std::vector<std::string>>(
       std::vector<std::string>{"alpha", "beta", "gamma", "delta", "epsilon",
                                "zeta", "eta", "theta", "iota", "kappa"});
@@ -327,17 +308,12 @@ void TestTrainLoopMatchesHandRun() {
                              16);
   std::vector<int> tokens(static_cast<std::size_t>(batch) * seq);
   std::vector<int> targets(static_cast<std::size_t>(batch) * seq);
-  if (!probe.Next(tokens.data(), targets.data())) {
-    Fail("harness: the probe loader produced no batch");
-    return;
-  }
+  ASSERT_TRUE(probe.Next(tokens.data(), targets.data()))
+      << "harness: the probe loader produced no batch";
 
   // Hand-run: one TrainStep with the same weights and the same first batch.
   absl::StatusOr<std::unique_ptr<Model>> hand_created = Model::Create(config);
-  if (!hand_created.ok()) {
-    Fail("cannot create the model: " +
-         std::string(hand_created.status().message()));
-  }
+  ASSERT_THAT(hand_created, IsOk());
   std::unique_ptr<Model> hand =
       hand_created.ok() ? std::move(*hand_created) : nullptr;
   hand->InitWeights(kSeed);
@@ -371,24 +347,20 @@ void TestTrainLoopMatchesHandRun() {
   const std::string checkpoint = TempPath("harness.ckpt");
   if (const absl::Status saved = Checkpointer::SaveModel(*hand, checkpoint);
       !saved.ok()) {
-    Fail("Checkpointer::SaveModel failed: " + std::string(saved.message()));
+    FAIL() << "Checkpointer::SaveModel failed: " + std::string(saved.message());
   }
   absl::StatusOr<std::unique_ptr<Model>> reloaded_created =
       Model::Create(config);
-  if (!reloaded_created.ok()) {
-    Fail("cannot create the model: " +
-         std::string(reloaded_created.status().message()));
-  }
+  ASSERT_THAT(reloaded_created, IsOk());
   std::unique_ptr<Model> reloaded =
       reloaded_created.ok() ? std::move(*reloaded_created) : nullptr;
   reloaded->InitWeights(kSeed + 99);
-  if (!Checkpointer::LoadModel(reloaded.get(), checkpoint)) {
-    Fail("Checkpointer::LoadModel failed");
-  }
+  EXPECT_TRUE(Checkpointer::LoadModel(reloaded.get(), checkpoint))
+      << "Checkpointer::LoadModel failed";
   const std::vector<nanochat::ParamView> a = hand->params();
   const std::vector<nanochat::ParamView> b = reloaded->params();
   if (a.size() != b.size()) {
-    Fail("Checkpointer parameter count mismatch");
+    FAIL() << "Checkpointer parameter count mismatch";
   } else {
     double worst = 0.0;
     for (std::size_t i = 0; i < a.size(); ++i) {
@@ -399,7 +371,7 @@ void TestTrainLoopMatchesHandRun() {
                       static_cast<double>(nanochat::AsF(b[i].value[j]))));
       }
     }
-    if (worst > 0.0) Fail("Checkpointer round-trip changed a parameter");
+    EXPECT_LE(worst, 0.0) << "Checkpointer round-trip changed a parameter";
   }
 
   // A bf16-stored file loads into the fp32 build: the reader converts each
@@ -407,9 +379,7 @@ void TestTrainLoopMatchesHandRun() {
   {
     nanochat::Checkpoint stored;
     const absl::Status load = stored.Load(checkpoint);
-    if (!load.ok()) {
-      Fail("Checkpoint::Load failed: " + std::string(load.message()));
-    }
+    ASSERT_THAT(load, IsOk());
     bool saw_matrix_shape = false;
     for (nanochat::TensorRecord& record : stored.tensors()) {
       if (record.shape.size() == 2) saw_matrix_shape = true;
@@ -425,24 +395,21 @@ void TestTrainLoopMatchesHandRun() {
       record.dtype = nanochat::DType::kBf16;
       record.data = std::move(narrowed);
     }
-    if (!saw_matrix_shape) Fail("the writer did not store a matrix shape");
+    EXPECT_TRUE(saw_matrix_shape) << "the writer did not store a matrix shape";
     const std::string narrow_path = TempPath("harness_bf16.ckpt");
-    if (!stored.Save(narrow_path)) Fail("bf16 Checkpoint::Save failed");
+    EXPECT_TRUE(stored.Save(narrow_path).ok())
+        << "bf16 Checkpoint::Save failed";
     absl::StatusOr<std::unique_ptr<Model>> narrow_created =
         Model::Create(config);
-    if (!narrow_created.ok()) {
-      Fail("cannot create the model: " +
-           std::string(narrow_created.status().message()));
-    }
+    ASSERT_THAT(narrow_created, IsOk());
     std::unique_ptr<Model> narrow =
         narrow_created.ok() ? std::move(*narrow_created) : nullptr;
     narrow->InitWeights(kSeed + 7);
-    if (!Checkpointer::LoadModel(narrow.get(), narrow_path)) {
-      Fail("bf16 Checkpointer::LoadModel failed");
-    }
+    EXPECT_TRUE(Checkpointer::LoadModel(narrow.get(), narrow_path))
+        << "bf16 Checkpointer::LoadModel failed";
     const std::vector<nanochat::ParamView> c = narrow->params();
     if (c.size() != a.size()) {
-      Fail("bf16 load parameter count mismatch");
+      FAIL() << "bf16 load parameter count mismatch";
     } else {
       double worst_relative = 0.0;
       for (std::size_t i = 0; i < a.size(); ++i) {
@@ -455,7 +422,7 @@ void TestTrainLoopMatchesHandRun() {
         }
       }
       // bf16 keeps seven mantissa bits, so the relative error is under 2^-8.
-      if (worst_relative > 0.01) Fail("bf16 load error is too large");
+      EXPECT_LE(worst_relative, 0.01) << "bf16 load error is too large";
     }
   }
 
@@ -463,12 +430,11 @@ void TestTrainLoopMatchesHandRun() {
   nanochat::DataLoader loader(factory, tokenizer.get(), batch, seq, kSeed, 1,
                               16);
   const float bpb = nanochat::EvalBpb(reloaded.get(), &loader, 1);
-  if (!std::isfinite(bpb) || bpb <= 0.0f) {
-    Fail("EvalBpb did not return a finite positive value");
-  }
+  EXPECT_FALSE(!std::isfinite(bpb) || bpb <= 0.0f)
+      << "EvalBpb did not return a finite positive value";
 }
 
-void TestGradientAccumulation() {
+TEST(HarnessTest, GradientAccumulation) {
   const Config config = TinyConfig();
   const int micro_batch = 2;
   const int seq = 8;
@@ -487,10 +453,7 @@ void TestGradientAccumulation() {
   // Reference: one backward over the concatenated batch.
   absl::StatusOr<std::unique_ptr<Model>> reference_created =
       Model::Create(config);
-  if (!reference_created.ok()) {
-    Fail("cannot create the model: " +
-         std::string(reference_created.status().message()));
-  }
+  ASSERT_THAT(reference_created, IsOk());
   std::unique_ptr<Model> reference =
       reference_created.ok() ? std::move(*reference_created) : nullptr;
   reference->InitWeights(kSeed);
@@ -504,10 +467,7 @@ void TestGradientAccumulation() {
   // Accumulated: two micro-batches, each scaled by 1/2, summed.
   absl::StatusOr<std::unique_ptr<Model>> accumulated_created =
       Model::Create(config);
-  if (!accumulated_created.ok()) {
-    Fail("cannot create the model: " +
-         std::string(accumulated_created.status().message()));
-  }
+  ASSERT_THAT(accumulated_created, IsOk());
   std::unique_ptr<Model> accumulated =
       accumulated_created.ok() ? std::move(*accumulated_created) : nullptr;
   accumulated->InitWeights(kSeed);
@@ -519,10 +479,8 @@ void TestGradientAccumulation() {
 
   const std::vector<nanochat::ParamView> ra = reference->params();
   const std::vector<nanochat::ParamView> aa = accumulated->params();
-  if (ra.size() != aa.size()) {
-    Fail("gradient accumulation: parameter count mismatch");
-    return;
-  }
+  ASSERT_EQ(ra.size(), aa.size())
+      << "gradient accumulation: parameter count mismatch";
   double worst = 0.0;
   for (std::size_t i = 0; i < ra.size(); ++i) {
     for (std::int64_t j = 0; j < ra[i].count; ++j) {
@@ -531,44 +489,42 @@ void TestGradientAccumulation() {
                            static_cast<double>(nanochat::AsF(aa[i].grad[j]))));
     }
   }
-  if (worst > 1e-4) {
-    Fail("gradient accumulation gradient mismatch: worst = " +
-         std::to_string(worst));
-  }
+  EXPECT_LE(worst, 1e-4)
+      << "gradient accumulation gradient mismatch: worst = " +
+             std::to_string(worst);
 }
 
-void TestModelFlagParsing() {
+TEST(HarnessTest, ModelFlagParsing) {
   Config config;
-  if (!nanochat::cli::ApplyModelFlag("--layers", "3", &config) ||
-      config.num_layers != 3) {
-    Fail("ApplyModelFlag --layers failed");
-  }
-  if (!nanochat::cli::ApplyModelFlag("--window-pattern", "SSSL", &config) ||
-      config.window_pattern != "SSSL") {
-    Fail("ApplyModelFlag --window-pattern failed");
-  }
-  if (nanochat::cli::ApplyModelFlag("--layers", "not-a-number", &config)) {
-    Fail("ApplyModelFlag accepted a bad integer");
-  }
+  EXPECT_FALSE(!nanochat::cli::ApplyModelFlag("--layers", "3", &config) ||
+               config.num_layers != 3)
+      << "ApplyModelFlag --layers failed";
+  EXPECT_FALSE(
+      !nanochat::cli::ApplyModelFlag("--window-pattern", "SSSL", &config) ||
+      config.window_pattern != "SSSL")
+      << "ApplyModelFlag --window-pattern failed";
+  EXPECT_FALSE(
+      nanochat::cli::ApplyModelFlag("--layers", "not-a-number", &config))
+      << "ApplyModelFlag accepted a bad integer";
 
   // `--value-embedding` is the model field that had no flag, so no stage
   // command line could reproduce a base run with value embeddings off. A
   // boolean field takes exactly 0 or 1; a start value opposite to the one
   // under test proves the write and not only the return value.
   Config embedding;
-  if (!nanochat::cli::ApplyModelFlag("--value-embedding", "0", &embedding) ||
-      embedding.value_embedding) {
-    Fail("ApplyModelFlag --value-embedding 0 failed");
-  }
-  if (!nanochat::cli::ApplyModelFlag("--value-embedding", "1", &embedding) ||
-      !embedding.value_embedding) {
-    Fail("ApplyModelFlag --value-embedding 1 failed");
-  }
-  if (nanochat::cli::ApplyModelFlag("--value-embedding", "true", &embedding) ||
+  EXPECT_FALSE(
+      !nanochat::cli::ApplyModelFlag("--value-embedding", "0", &embedding) ||
+      embedding.value_embedding)
+      << "ApplyModelFlag --value-embedding 0 failed";
+  EXPECT_FALSE(
+      !nanochat::cli::ApplyModelFlag("--value-embedding", "1", &embedding) ||
+      !embedding.value_embedding)
+      << "ApplyModelFlag --value-embedding 1 failed";
+  EXPECT_FALSE(
+      nanochat::cli::ApplyModelFlag("--value-embedding", "true", &embedding) ||
       nanochat::cli::ApplyModelFlag("--value-embedding", "2", &embedding) ||
-      nanochat::cli::ApplyModelFlag("--value-embedding", "", &embedding)) {
-    Fail("ApplyModelFlag --value-embedding accepted a value other than 0 or 1");
-  }
+      nanochat::cli::ApplyModelFlag("--value-embedding", "", &embedding))
+      << "ApplyModelFlag --value-embedding accepted a value other than 0 or 1";
 
   // Every name `IsModelFlag` knows must also be a name `ApplyModelFlag` accepts
   // with a value it can parse: a flag one function knows and the other does not
@@ -588,30 +544,27 @@ void TestModelFlagParsing() {
   for (const ModelFlagCase& item : cases) {
     Config parsed;
     if (!nanochat::cli::IsModelFlag(item.flag)) {
-      Fail(std::string("IsModelFlag does not know ") + item.flag);
+      ADD_FAILURE() << std::string("IsModelFlag does not know ") + item.flag;
       continue;
     }
-    if (!nanochat::cli::ApplyModelFlag(item.flag, item.value, &parsed)) {
-      Fail(std::string("IsModelFlag knows ") + item.flag +
-           " but ApplyModelFlag rejects it");
-    }
+    EXPECT_TRUE(nanochat::cli::ApplyModelFlag(item.flag, item.value, &parsed))
+        << std::string("IsModelFlag knows ") + item.flag +
+               " but ApplyModelFlag rejects it";
   }
   Config untouched;
-  if (nanochat::cli::IsModelFlag("--temperature") ||
-      nanochat::cli::ApplyModelFlag("--temperature", "1", &untouched)) {
-    Fail("the model flag table claims a flag that is not a model field");
-  }
+  EXPECT_FALSE(nanochat::cli::IsModelFlag("--temperature") ||
+               nanochat::cli::ApplyModelFlag("--temperature", "1", &untouched))
+      << "the model flag table claims a flag that is not a model field";
 
   const std::vector<std::string> parts = nanochat::cli::SplitCsv("a,b,,c");
-  if (parts != std::vector<std::string>({"a", "b", "c"})) {
-    Fail("SplitCsv mismatch");
-  }
+  EXPECT_EQ(parts, std::vector<std::string>({"a", "b", "c"}))
+      << "SplitCsv mismatch";
 }
 
 // `--hw-check` takes three words and rejects anything else. The mode starts at
 // a value no enumerator holds, so each row proves the write and not only the
 // return value.
-void TestHwCheckParsing() {
+TEST(HarnessTest, HwCheckParsing) {
   struct Case {
     const char* text;
     HwCheck want;
@@ -623,34 +576,32 @@ void TestHwCheckParsing() {
   };
   for (const Case& item : cases) {
     HwCheck mode = static_cast<HwCheck>(-1);
-    if (!nanochat::ParseHwCheck(item.text, &mode) || mode != item.want) {
-      Fail(std::string("ParseHwCheck rejected ") + item.text);
-    }
+    EXPECT_FALSE(!nanochat::ParseHwCheck(item.text, &mode) || mode != item.want)
+        << std::string("ParseHwCheck rejected ") + item.text;
   }
   HwCheck mode = HwCheck::kOn;
-  if (nanochat::ParseHwCheck("sometimes", &mode) || mode != HwCheck::kOn) {
-    Fail("ParseHwCheck accepted an unknown word, or changed the mode");
-  }
+  EXPECT_FALSE(nanochat::ParseHwCheck("sometimes", &mode) ||
+               mode != HwCheck::kOn)
+      << "ParseHwCheck accepted an unknown word, or changed the mode";
 }
 
 // The Track 3 preset: dense attention, no value embeddings, and the AdamW/Muon
 // rates and schedule.
-void TestTrackThreeBaseline() {
+TEST(HarnessTest, TrackThreeBaseline) {
   const TrainConfig config = nanochat::TrackThreeBaseline();
-  if (config.model.num_layers != 12 || config.model.num_heads != 6 ||
+  EXPECT_FALSE(
+      config.model.num_layers != 12 || config.model.num_heads != 6 ||
       config.model.num_kv_heads != 6 || config.model.hidden_dim != 768 ||
       config.model.seq_len != 1024 || config.model.vocab_size != 32768 ||
       config.model.padded_vocab_size != 32768 ||
-      config.model.window_pattern != "L" || config.model.value_embedding) {
-    Fail("TrackThreeBaseline: model fields");
-  }
-  if (config.model.window_left(0) != -1 || config.model.window_left(5) != -1) {
-    Fail("TrackThreeBaseline: the attention is not dense");
-  }
-  if (config.model.has_value_embedding(0) ||
-      config.model.has_value_embedding(config.model.num_layers - 1)) {
-    Fail("TrackThreeBaseline: value embeddings are enabled");
-  }
+      config.model.window_pattern != "L" || config.model.value_embedding)
+      << "TrackThreeBaseline: model fields";
+  EXPECT_FALSE(config.model.window_left(0) != -1 ||
+               config.model.window_left(5) != -1)
+      << "TrackThreeBaseline: the attention is not dense";
+  EXPECT_FALSE(config.model.has_value_embedding(0) ||
+               config.model.has_value_embedding(config.model.num_layers - 1))
+      << "TrackThreeBaseline: value embeddings are enabled";
   ExpectNear(config.optimizer.embedding_lr, 0.7, 1e-6,
              "TrackThree embedding_lr");
   ExpectNear(config.optimizer.unembedding_lr, 0.004, 1e-6,
@@ -671,21 +622,16 @@ void TestTrackThreeBaseline() {
 // A legacy `NCMDL001` file still loads through `Checkpointer::LoadModel`. The
 // project writes only the checkpoint container now, so this is the read-only
 // path.
-void TestLegacyCheckpoint() {
+TEST(HarnessTest, LegacyCheckpoint) {
   const Config config = TinyConfig();
   absl::StatusOr<std::unique_ptr<Model>> writer_created = Model::Create(config);
-  if (!writer_created.ok()) {
-    Fail("cannot create the model: " +
-         std::string(writer_created.status().message()));
-  }
+  ASSERT_THAT(writer_created, IsOk());
   std::unique_ptr<Model> writer =
       writer_created.ok() ? std::move(*writer_created) : nullptr;
   writer->InitWeights(kSeed);
   const std::vector<nanochat::ParamView> views = writer->params();
-  if (views.empty()) {
-    Fail("legacy checkpoint: the model has no parameters");
-    return;
-  }
+  ASSERT_FALSE(views.empty())
+      << "legacy checkpoint: the model has no parameters";
   const nanochat::ParamView& first = views[0];
   const std::string name = first.name != nullptr ? first.name : "";
   const std::vector<float> values(static_cast<std::size_t>(first.count), 0.25f);
@@ -693,10 +639,7 @@ void TestLegacyCheckpoint() {
   const std::string path = TempPath("legacy.ncmdl");
   {
     std::ofstream out(path, std::ios::binary);
-    if (!out) {
-      Fail("legacy checkpoint: cannot write the file");
-      return;
-    }
+    ASSERT_TRUE(out) << "legacy checkpoint: cannot write the file";
     out.write("NCMDL001", 8);
     const std::uint32_t count = 1;
     out.write(reinterpret_cast<const char*>(&count), sizeof(count));
@@ -710,17 +653,12 @@ void TestLegacyCheckpoint() {
   }
 
   absl::StatusOr<std::unique_ptr<Model>> reader_created = Model::Create(config);
-  if (!reader_created.ok()) {
-    Fail("cannot create the model: " +
-         std::string(reader_created.status().message()));
-  }
+  ASSERT_THAT(reader_created, IsOk());
   std::unique_ptr<Model> reader =
       reader_created.ok() ? std::move(*reader_created) : nullptr;
   reader->InitWeights(kSeed + 13);
-  if (!Checkpointer::LoadModel(reader.get(), path)) {
-    Fail("legacy checkpoint: LoadModel failed");
-    return;
-  }
+  ASSERT_TRUE(Checkpointer::LoadModel(reader.get(), path))
+      << "legacy checkpoint: LoadModel failed";
   const std::vector<nanochat::ParamView> loaded = reader->params();
   for (const nanochat::ParamView& view : loaded) {
     if (view.name == nullptr || name != view.name) continue;
@@ -731,7 +669,7 @@ void TestLegacyCheckpoint() {
           std::fabs(static_cast<double>(nanochat::AsF(view.value[j])) -
                     static_cast<double>(values[static_cast<std::size_t>(j)])));
     }
-    if (worst > 0.01) Fail("legacy checkpoint: a value did not load");
+    EXPECT_LE(worst, 0.01) << "legacy checkpoint: a value did not load";
     break;
   }
 
@@ -742,32 +680,11 @@ void TestLegacyCheckpoint() {
     out.write("NOTACHKP", 8);
   }
   absl::StatusOr<std::unique_ptr<Model>> other_created = Model::Create(config);
-  if (!other_created.ok()) {
-    Fail("cannot create the model: " +
-         std::string(other_created.status().message()));
-  }
+  ASSERT_THAT(other_created, IsOk());
   std::unique_ptr<Model> other =
       other_created.ok() ? std::move(*other_created) : nullptr;
-  if (Checkpointer::LoadModel(other.get(), bad)) {
-    Fail("legacy checkpoint: a bad file loaded");
-  }
+  EXPECT_FALSE(Checkpointer::LoadModel(other.get(), bad))
+      << "legacy checkpoint: a bad file loaded";
 }
 
-int main() {
-  TestMfu();
-  TestBigShapeRoofline();
-  TestMuonFlops();
-  TestLogger();
-  TestModelFlagParsing();
-  TestHwCheckParsing();
-  TestTrackThreeBaseline();
-  TestTrainLoopMatchesHandRun();
-  TestGradientAccumulation();
-  TestLegacyCheckpoint();
-  if (g_failures != 0) {
-    std::fprintf(stderr, "harness_test: %d failure(s)\n", g_failures);
-    return 1;
-  }
-  std::printf("harness_test: ok\n");
-  return 0;
-}
+int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

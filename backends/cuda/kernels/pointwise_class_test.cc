@@ -17,8 +17,10 @@
 #include <string>
 
 #include "backends/cuda/kernels/pointwise_class.h"  // IWYU pragma: keep
+#include "gtest/gtest.h"
 #include "nanochat/kernels.h"
 #include "nanochat/tensor.h"
+#include "tests/test_main.h"
 
 namespace {
 
@@ -36,12 +38,8 @@ using nanochat::kernels::pointwise_class::Refusal;
 using nanochat::kernels::pointwise_class::RefusalName;
 using nanochat::kernels::pointwise_class::Verdict;
 
-int g_failures = 0;
-
 void Expect(bool condition, const std::string& what, const char* case_name) {
-  if (condition) return;
-  std::fprintf(stderr, "FAIL: %s (%s)\n", what.c_str(), case_name);
-  ++g_failures;
+  EXPECT_TRUE(condition) << what << " (" << case_name << ")";
 }
 
 void ExpectNear(double got, double want, double tolerance,
@@ -80,7 +78,7 @@ double ElementBytes() { return static_cast<double>(sizeof(ComputeType)); }
 
 // One launch moves `launch_us * bandwidth`, and a pass below that floor reports
 // the dispatch and not the memory rate.
-void CheckTheFloorIsOne() {
+TEST(PointwiseClassTest, TheFloorIsOne) {
   const char* kCase = "the traffic floor is one launch";
   const Budget budget = H100();
   const double one_launch_mb =
@@ -94,7 +92,7 @@ void CheckTheFloorIsOne() {
 // A pass moves each element once for each tensor it touches: one input and one
 // output for a single-input code, and two inputs and one output for `kScaleAdd`
 // or `kGateMul`.
-void CheckTheBytes() {
+TEST(PointwiseClassTest, TheBytes) {
   const char* kCase = "the bytes a pass moves";
   ExpectNear(PassBytes(PointwiseOp::kReluSquare, 1000, 0),
              2000.0 * ElementBytes(), 1e-9, "one read and one write an element",
@@ -127,7 +125,7 @@ double LaunchesOf(const PointwiseParams& params, const Budget& budget) {
 // The `big` MLP activation: 16,384 rows by a 5,120-wide expansion. It clears
 // the floor by more than thirty times at bf16, which is what a shape worth
 // fusing into looks like.
-void CheckTheBigActivationClears() {
+TEST(PointwiseClassTest, TheBigActivationClears) {
   const char* kCase = "the big activation clears";
   const Budget budget = H100();
   const long long count = 16384LL * 5120;
@@ -141,7 +139,7 @@ void CheckTheBigActivationClears() {
 
 // The `h100` leg's activation: 4,096 rows by a 2,048-wide expansion. It clears
 // the floor by about three times at bf16, so the leg's passes are legal.
-void CheckTheH100ActivationClears() {
+TEST(PointwiseClassTest, TheH100ActivationClears) {
   const char* kCase = "the h100 activation clears";
   const Budget budget = H100();
   const long long count = 4096LL * 2048;
@@ -154,7 +152,7 @@ void CheckTheH100ActivationClears() {
 // A toy shape: 64 rows by a 2,048-wide expansion, which is the `standard`
 // profile's activation. It is refused, because the pass would report one launch
 // and not the memory rate.
-void CheckTheToyActivationIsRefused() {
+TEST(PointwiseClassTest, TheToyActivationIsRefused) {
   const char* kCase = "a toy activation is refused";
   const Budget budget = H100();
   const Verdict trial = Judge(ReluSquare(64LL * 2048), budget);
@@ -168,7 +166,7 @@ void CheckTheToyActivationIsRefused() {
 }
 
 // The element count the floor asks for, at this build's width.
-void CheckTheFloorStatesACount() {
+TEST(PointwiseClassTest, TheFloorStatesACount) {
   const char* kCase = "the floor states a count";
   const Budget budget = H100();
   const Verdict verdict = Judge(ReluSquare(1024), budget);
@@ -188,7 +186,7 @@ void CheckTheFloorStatesACount() {
 // asks for 148. The two are three orders apart, which is why one threshold
 // cannot serve both families: a pass that clears its own memory floor would
 // fail a reuse measure by a factor of about 300.
-void CheckTheFamiliesAreFarApart() {
+TEST(PointwiseClassTest, TheFamiliesAreFarApart) {
   const char* kCase = "the two families are far apart";
   const Budget budget = H100();
   const Verdict verdict = Judge(ReluSquare(16384LL * 5120), budget);
@@ -204,7 +202,7 @@ void CheckTheFamiliesAreFarApart() {
 // --- 4. The verdict's own edges ----------------------------------------------
 
 // A budget with no rate has no floor, and then nothing is refused.
-void CheckAnUnstatedBudgetAccepts() {
+TEST(PointwiseClassTest, AnUnstatedBudgetAccepts) {
   const char* kCase = "an unstated budget accepts";
   const Verdict verdict = Judge(ReluSquare(64), Budget{});
   Expect(verdict.Accepted(), "no rate refuses nothing", kCase);
@@ -213,7 +211,7 @@ void CheckAnUnstatedBudgetAccepts() {
 
 // The message states the numbers and offers fusion as the lever, which is the
 // change that clears the rule without moving a byte.
-void CheckTheMessageNamesTheLever() {
+TEST(PointwiseClassTest, TheMessageNamesTheLever) {
   const char* kCase = "the message names the lever";
   const Budget budget = H100();
   const PointwiseParams params = ReluSquare(64);
@@ -231,21 +229,8 @@ void CheckTheMessageNamesTheLever() {
 
 }  // namespace
 
-int main() {
-  CheckTheFloorIsOne();
-  CheckTheBytes();
-  CheckTheBigActivationClears();
-  CheckTheH100ActivationClears();
-  CheckTheToyActivationIsRefused();
-  CheckTheFloorStatesACount();
-  CheckTheFamiliesAreFarApart();
-  CheckAnUnstatedBudgetAccepts();
-  CheckTheMessageNamesTheLever();
-
-  if (g_failures == 0) {
-    std::fprintf(stdout, "PASS: the pointwise performance class\n");
-    return 0;
-  }
-  std::fprintf(stderr, "%d failure(s)\n", g_failures);
-  return 1;
+TEST(PointwiseClassTest, Harness) {
+  std::printf("the pointwise performance class\n");
 }
+
+int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

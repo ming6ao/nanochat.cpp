@@ -27,8 +27,10 @@
 #include <string>
 #include <vector>
 
+#include "gtest/gtest.h"
 #include "nanochat/tensor.h"
 #include "tests/numerics_trace.h"
+#include "tests/test_main.h"
 
 namespace {
 
@@ -46,17 +48,11 @@ using nanochat::numerics::TraceShape;
 using nanochat::numerics::TraceStats;
 using nanochat::oracle::Fixture;
 
-int g_failures = 0;
-
-void Fail(const std::string& message) {
-  std::fprintf(stderr, "FAIL: %s\n", message.c_str());
-  ++g_failures;
-}
-
-std::string LocateFile(int argc, char** argv, int index, const char* relative) {
+std::string LocateFile(int index, const char* relative) {
   std::vector<std::string> candidates;
-  if (argc > index && argv[index] != nullptr && argv[index][0] != '\0') {
-    candidates.emplace_back(argv[index]);
+  const std::vector<std::string>& arguments = nanochat::TestArguments();
+  if (static_cast<int>(arguments.size()) >= index) {
+    candidates.emplace_back(arguments[static_cast<std::size_t>(index) - 1]);
   }
   if (const char* src_dir = std::getenv("TEST_SRCDIR")) {
     if (const char* workspace = std::getenv("TEST_WORKSPACE")) {
@@ -85,11 +81,9 @@ std::string LocateFile(int argc, char** argv, int index, const char* relative) {
 // identifiers exactly against the section of its own build.
 void CheckMargin(const std::string& what, double margin) {
   const bool peaked = nanochat::kComputeIsBf16 || margin > kMinMargin;
-  if (!peaked) {
-    Fail(what + ": the logit margin " + std::to_string(margin) +
-         " does not clear the tie threshold " + std::to_string(kMinMargin));
-    return;
-  }
+  ASSERT_TRUE(peaked) << what + ": the logit margin " + std::to_string(margin) +
+                             " does not clear the tie threshold " +
+                             std::to_string(kMinMargin);
   std::printf("  %-24s min logit margin %.6g (threshold %.1g)\n", what.c_str(),
               margin, kMinMargin);
 }
@@ -100,8 +94,8 @@ void CheckMargin(const std::string& what, double margin) {
 int CompareRuns(const std::vector<Record>& first,
                 const std::vector<Record>& second, const std::string& label) {
   if (first.size() != second.size()) {
-    Fail(label + ": record count " + std::to_string(first.size()) +
-         " differs from " + std::to_string(second.size()));
+    ADD_FAILURE() << label + ": record count " + std::to_string(first.size()) +
+                         " differs from " + std::to_string(second.size());
     return 1;
   }
   int failures = 0;
@@ -110,18 +104,19 @@ int CompareRuns(const std::vector<Record>& first,
     const Record& b = second[i];
     if (a.name != b.name || a.dtype != b.dtype || a.shape != b.shape ||
         a.payload != b.payload) {
-      Fail(label + ": record '" + a.name + "' differs between two runs");
+      ADD_FAILURE() << label + ": record '" + a.name +
+                           "' differs between two runs";
       ++failures;
     }
   }
   return failures;
 }
 
-int Run(int argc, char** argv) {
+void RunTrace() {
   const std::string golden_path =
-      LocateFile(argc, argv, 1, "tests/data/numerics_golden_10l.bin");
+      LocateFile(1, "tests/data/numerics_golden_10l.bin");
   const std::string tokenizer_path =
-      LocateFile(argc, argv, 2, "tests/data/loader_tokenizer.nctoken");
+      LocateFile(2, "tests/data/loader_tokenizer.nctoken");
 
   const Fixture golden = Fixture::Load(golden_path);
   const Config config = ReferenceConfig();
@@ -173,12 +168,13 @@ int Run(int argc, char** argv) {
 
 }  // namespace
 
-int main(int argc, char** argv) {
+TEST(NumericsTraceTest, Harness) {
   nanochat::numerics::PinSingleThreaded();
   try {
-    return Run(argc, argv);
+    RunTrace();
   } catch (const std::exception& error) {
-    std::fprintf(stderr, "numerics_trace: %s\n", error.what());
-    return 1;
+    FAIL() << error.what();
   }
 }
+
+int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

@@ -20,9 +20,11 @@
 
 #include "backends/cuda/device.h"
 #include "backends/cuda/launch_probe.h"
+#include "gtest/gtest.h"
 #include "nanochat/kernels.h"
 #include "nanochat/sandbox.h"
 #include "nanochat/tensor.h"
+#include "tests/test_main.h"
 
 namespace {
 
@@ -56,14 +58,6 @@ double g_worst_error = 0.0;
 bool Simulated() {
   const char* profile = std::getenv("NANOCHAT_PROFILE");
   return profile != nullptr && *profile != '\0';
-}
-
-int g_failures = 0;
-
-void Expect(bool condition, const char* what) {
-  if (condition) return;
-  std::printf("FAIL: %s\n", what);
-  ++g_failures;
 }
 
 // Stores A and B in the layout the transpose flags imply, computes the host
@@ -175,7 +169,7 @@ bool RunCase(GemmMode mode, bool ta, bool tb, int m, int n, int k, int batch,
 // the cooperative-launch attribute the simulator answers 0. The second block
 // asks the device, and checks the three quantities the design sizes the
 // persistent grid: the active blocks per SM, the SM count, and their product.
-void CheckLaunchSurface() {
+TEST(CudaRuntimeTest, LaunchSurface) {
   using nanochat::cuda_backend::ActiveBlocksPerMultiprocessor;
   using nanochat::cuda_backend::ClassifyCooperativeLaunch;
   using nanochat::cuda_backend::CooperativeLaunchOutcome;
@@ -192,31 +186,31 @@ void CheckLaunchSurface() {
   // --- the typed outcome, without provoking a failure ----------------------
   const CooperativeLaunchOutcome classified_ok =
       ClassifyCooperativeLaunch(cudaSuccess);
-  Expect(classified_ok == CooperativeLaunchOutcome::kLaunched,
-         "cudaSuccess classifies as kLaunched");
+  EXPECT_TRUE(classified_ok == CooperativeLaunchOutcome::kLaunched)
+      << "cudaSuccess classifies as kLaunched";
   const CooperativeLaunchOutcome classified_too_large =
       ClassifyCooperativeLaunch(cudaErrorCooperativeLaunchTooLarge);
-  Expect(classified_too_large == CooperativeLaunchOutcome::kTooLarge,
-         "cudaErrorCooperativeLaunchTooLarge classifies as kTooLarge");
-  Expect(ClassifyCooperativeLaunch(cudaErrorInvalidConfiguration) ==
-             CooperativeLaunchOutcome::kFailed,
-         "any other launch error classifies as kFailed");
+  EXPECT_TRUE(classified_too_large == CooperativeLaunchOutcome::kTooLarge)
+      << "cudaErrorCooperativeLaunchTooLarge classifies as kTooLarge";
+  EXPECT_TRUE(ClassifyCooperativeLaunch(cudaErrorInvalidConfiguration) ==
+              CooperativeLaunchOutcome::kFailed)
+      << "any other launch error classifies as kFailed";
   // The three names are distinct, so a log line cannot say the wrong thing.
-  Expect(std::string(CooperativeLaunchOutcomeName(classified_ok)) !=
-             std::string(CooperativeLaunchOutcomeName(classified_too_large)),
-         "kLaunched and kTooLarge have distinct names");
-  Expect(std::string(CooperativeLaunchOutcomeName(classified_too_large)) !=
-             std::string(CooperativeLaunchOutcomeName(
-                 CooperativeLaunchOutcome::kFailed)),
-         "kTooLarge and kFailed have distinct names");
+  EXPECT_TRUE(std::string(CooperativeLaunchOutcomeName(classified_ok)) !=
+              std::string(CooperativeLaunchOutcomeName(classified_too_large)))
+      << "kLaunched and kTooLarge have distinct names";
+  EXPECT_TRUE(std::string(CooperativeLaunchOutcomeName(classified_too_large)) !=
+              std::string(CooperativeLaunchOutcomeName(
+                  CooperativeLaunchOutcome::kFailed)))
+      << "kTooLarge and kFailed have distinct names";
 
   // The simulator answers 0 for `cudaDevAttrCooperativeLaunch` and the fused
   // build then takes the phase loop, so a 0 must read as "no" and
   // only a non-zero as "yes".
-  Expect(!CooperativeLaunchSupported(0), "attribute 0 is a refusal");
-  Expect(CooperativeLaunchSupported(1), "attribute 1 is support");
-  Expect(CooperativeLaunchSupported(2),
-         "a truthy attribute other than 1 is still support");
+  EXPECT_TRUE(!CooperativeLaunchSupported(0)) << "attribute 0 is a refusal";
+  EXPECT_TRUE(CooperativeLaunchSupported(1)) << "attribute 1 is support";
+  EXPECT_TRUE(CooperativeLaunchSupported(2))
+      << "a truthy attribute other than 1 is still support";
 
   // --- what the device answers --------------------------------------------
   const bool simulated = Simulated();
@@ -231,15 +225,15 @@ void CheckLaunchSurface() {
   }
 
   const int multiprocessors = MultiprocessorCount();
-  Expect(multiprocessors > 0, "the device reports at least one SM");
+  EXPECT_TRUE(multiprocessors > 0) << "the device reports at least one SM";
   const int blocks_per_sm = ActiveBlocksPerMultiprocessor(
       ProbeKernel(), kProbeBlockThreads, kProbeDynamicSharedBytes);
-  Expect(blocks_per_sm >= 1,
-         "the fused kernel's resources leave at least one block per SM");
+  EXPECT_TRUE(blocks_per_sm >= 1)
+      << "the fused kernel's resources leave at least one block per SM";
   const int resident = ResidentBlocks(ProbeKernel(), kProbeBlockThreads,
                                       kProbeDynamicSharedBytes);
-  Expect(resident == blocks_per_sm * multiprocessors,
-         "the resident-block count is the per-SM count times the SM count");
+  EXPECT_TRUE(resident == blocks_per_sm * multiprocessors)
+      << "the resident-block count is the per-SM count times the SM count";
   std::printf(
       "cuda_runtime: %d blocks per SM at %d threads and %zu bytes of dynamic "
       "shared memory, %d resident blocks\n",
@@ -257,20 +251,20 @@ void CheckLaunchSurface() {
   int blocks_ran = -1;
   const CooperativeLaunchOutcome launched =
       ProbeCooperativeLaunch(resident, &blocks_ran);
-  Expect(launched == CooperativeLaunchOutcome::kLaunched,
-         "a cooperative launch of the whole persistent grid is accepted");
-  Expect(blocks_ran == resident,
-         "every resident block of that launch ran to completion");
+  EXPECT_TRUE(launched == CooperativeLaunchOutcome::kLaunched)
+      << "a cooperative launch of the whole persistent grid is accepted";
+  EXPECT_TRUE(blocks_ran == resident)
+      << "every resident block of that launch ran to completion";
 
   // The forced refusal: a grid four times the device's resident capacity. The
   // typed outcome must say so, one launch later, and nothing may run.
   blocks_ran = -1;
   const CooperativeLaunchOutcome refused =
       ProbeCooperativeLaunch(resident * 4 + 1, &blocks_ran);
-  Expect(refused == CooperativeLaunchOutcome::kTooLarge,
-         "a grid past the resident capacity returns kTooLarge, not a fatal "
-         "error");
-  Expect(blocks_ran == 0, "a refused cooperative launch runs no block");
+  EXPECT_TRUE(refused == CooperativeLaunchOutcome::kTooLarge)
+      << "a grid past the resident capacity returns kTooLarge, not a fatal "
+         "error";
+  EXPECT_TRUE(blocks_ran == 0) << "a refused cooperative launch runs no block";
   std::printf(
       "cuda_runtime: cooperative launch outcome %s for a grid of %d, "
       "%s for a grid of %d\n",
@@ -280,17 +274,15 @@ void CheckLaunchSurface() {
 
 }  // namespace
 
-int main() {
+TEST(CudaRuntimeTest, Harness) {
   nanochat::RequireSandboxOrDie("test");
 
   const nanochat::Caps caps = GetCaps();
   if (!caps.is_device || !caps.has_cublas) {
-    std::fprintf(stderr, "cuda_runtime: no device or cuBLAS available\n");
-    return 1;
+    GTEST_SKIP() << "no device or cuBLAS on this host";
   }
   if (!caps.Supports(kComputeDType)) {
-    std::fprintf(stderr, "cuda_runtime: build precision not supported\n");
-    return 1;
+    GTEST_SKIP() << "the build precision is not supported by this device";
   }
   std::printf("cuda_runtime: device %s, compute capability %d.%d\n",
               caps.device_name, caps.compute_major, caps.compute_minor);
@@ -307,10 +299,7 @@ int main() {
     Free(buffer);
     Synchronize();
     for (std::size_t i = 0; i < kCount; ++i) {
-      if (ToFloat(host[i]) != 0.0f) {
-        std::fprintf(stderr, "cuda_runtime: memset round trip failed\n");
-        return 1;
-      }
+      ASSERT_EQ(ToFloat(host[i]), 0.0f) << "memset round trip failed";
     }
   }
 
@@ -336,23 +325,17 @@ int main() {
   };
 
   for (const Case& c : cases) {
-    if (!RunCase(c.mode, c.ta, c.tb, c.m, c.n, c.k, c.batch, c.alpha, c.beta)) {
-      return 1;
-    }
+    ASSERT_TRUE(
+        RunCase(c.mode, c.ta, c.tb, c.m, c.n, c.k, c.batch, c.alpha, c.beta));
   }
 
   // The launch surface the fused Muon driver is built on. It reports its own
   // failures and counts them, so the GEMM cases above keep their exit code.
-  CheckLaunchSurface();
-  if (g_failures != 0) {
-    std::fprintf(stderr, "cuda_runtime: %d launch-surface check(s) failed\n",
-                 g_failures);
-    return 1;
-  }
 
   std::printf("cuda_runtime: ok, %zu gemm cases verified",
               sizeof(cases) / sizeof(cases[0]));
   std::printf(" (max abs error %.3g, tolerance %.3g)\n", g_worst_error,
               kTolerance);
-  return 0;
 }
+
+int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

@@ -37,7 +37,8 @@
 //    may depend on them, so a re-save with a new timestamp or a new revision
 //    cannot change how a file loads.
 // 5. A bad value is a hard error: no partial load, and `Checkpoint::Load`
-//    returns false with the field that failed in its error string.
+//    returns a status that names the field. The writer is strict for the same
+//    reason: `Checkpoint::Save` returns a status and writes no partial block.
 //
 // The `Recipe` block declared below (design decision D7) is the first field
 // appended after that list was frozen, so it is the worked example of rule 1: a

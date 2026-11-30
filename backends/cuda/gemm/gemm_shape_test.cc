@@ -20,7 +20,9 @@
 #include <string>
 
 #include "backends/cuda/gemm/gemm_shape.h"
+#include "gtest/gtest.h"
 #include "nanochat/kernels.h"
+#include "tests/test_main.h"
 
 namespace {
 
@@ -31,12 +33,8 @@ using nanochat::kernels::ResolveGemm;
 using nanochat::kernels::WgmmaRefusal;
 using nanochat::kernels::WgmmaRefusalName;
 
-int g_failures = 0;
-
 void Expect(bool condition, const std::string& what, const char* case_name) {
-  if (condition) return;
-  std::fprintf(stderr, "FAIL: %s (%s)\n", what.c_str(), case_name);
-  ++g_failures;
+  EXPECT_TRUE(condition) << what << " (" << case_name << ")";
 }
 
 // One aligned block stands for the three pointers: the judge reads them only
@@ -79,7 +77,7 @@ WgmmaRefusal Judge(const ResolvedGemm& gemm, bool device_ok) {
 
 // The forms the build instantiates, and the store type each one pairs with. A
 // call of one of them at its own store type is served.
-void CheckTheThreeFormsHold() {
+TEST(GemmShapeTest, TheThreeFormsHold) {
   const char* kCase = "the three forms hold";
   Expect(Judge(ResolveGemm(Forward(), /*fp32_c=*/false), true) ==
              WgmmaRefusal::kNone,
@@ -105,7 +103,7 @@ void CheckTheThreeFormsHold() {
 // A form the build does not hold: the two flags and the store type state which
 // of the four bodies the call asks for, so a pair outside those four is a
 // refusal and not a slow answer.
-void CheckTheFormIsRefused() {
+TEST(GemmShapeTest, TheFormIsRefused) {
   const char* kCase = "a form outside the four";
   // The forward orientation at an fp32 store, which is the pair the benchmark's
   // `form:fp32-c` row used to state.
@@ -126,7 +124,7 @@ void CheckTheFormIsRefused() {
 }
 
 // A batch above one: the body maps one problem and holds no slice base.
-void CheckTheBatchIsRefused() {
+TEST(GemmShapeTest, TheBatchIsRefused) {
   const char* kCase = "a batch above one";
   GemmParams batched = Forward();
   batched.batch_count = 40;
@@ -139,7 +137,7 @@ void CheckTheBatchIsRefused() {
 
 // The two extent rules: the epilogue writes whole tiles and the instruction
 // takes whole k atoms, so a partial tile row or a partial k atom is refused.
-void CheckTheTileIsRefused() {
+TEST(GemmShapeTest, TheTileIsRefused) {
   const char* kCase = "a ragged extent";
   GemmParams ragged_m = Forward();
   ragged_m.m = 1000;
@@ -167,7 +165,7 @@ void CheckTheTileIsRefused() {
 
 // The sixteen-byte boundary of the copy engine, at the leading dimensions and
 // at the pointers.
-void CheckTheBoundaryIsRefused() {
+TEST(GemmShapeTest, TheBoundaryIsRefused) {
   const char* kCase = "a boundary off sixteen bytes";
   GemmParams off_lda = Forward();
   off_lda.lda = 1281;
@@ -197,7 +195,7 @@ void CheckTheBoundaryIsRefused() {
 
 // The device floor, which the caller reads from the driver and the judge takes
 // as an argument, so the rule stays device free.
-void CheckTheDeviceIsRefused() {
+TEST(GemmShapeTest, TheDeviceIsRefused) {
   const char* kCase = "a device below the floor";
   Expect(Judge(ResolveGemm(Forward(), /*fp32_c=*/false), /*device_ok=*/false) ==
              WgmmaRefusal::kDevice,
@@ -210,7 +208,7 @@ void CheckTheDeviceIsRefused() {
 // with two defects prints. The benchmark's refusal column and the stop's line
 // both read one name, so a reordering is a change a reader sees. The order is
 // the stated one: callable, form, batch, extent, boundary, pointer, device.
-void CheckTheOrderOfTheConditions() {
+TEST(GemmShapeTest, TheOrderOfTheConditions) {
   const char* kCase = "the order of the conditions";
   // An empty extent is a tile refusal, and it answers before every other
   // condition.
@@ -263,19 +261,6 @@ void CheckTheOrderOfTheConditions() {
 
 }  // namespace
 
-int main() {
-  CheckTheThreeFormsHold();
-  CheckTheFormIsRefused();
-  CheckTheBatchIsRefused();
-  CheckTheTileIsRefused();
-  CheckTheBoundaryIsRefused();
-  CheckTheDeviceIsRefused();
-  CheckTheOrderOfTheConditions();
+TEST(GemmShapeTest, Harness) { std::printf("gemm_shape: ok\n"); }
 
-  if (g_failures != 0) {
-    std::fprintf(stderr, "gemm_shape: %d check(s) failed\n", g_failures);
-    return 1;
-  }
-  std::printf("gemm_shape: ok\n");
-  return 0;
-}
+int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

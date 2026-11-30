@@ -40,21 +40,12 @@
 #include <string>
 #include <vector>
 
+#include "gtest/gtest.h"
 #include "nanochat/sandbox.h"
+#include "tests/test_main.h"
 #include "tools/cuda_sim/cuda_sim_abi.h"
 
 namespace {
-
-int g_failures = 0;
-
-void Fail(const std::string& message) {
-  std::fprintf(stderr, "FAIL: %s\n", message.c_str());
-  ++g_failures;
-}
-
-void ExpectTrue(bool condition, const std::string& what) {
-  if (!condition) Fail(what);
-}
 
 std::vector<std::string> Lines(const std::string& log) {
   std::vector<std::string> lines;
@@ -106,43 +97,43 @@ bool CanaryNamesProfile(const std::string& log, const std::string& profile) {
          std::string::npos;
 }
 
-void TestCanary() {
+TEST(CudaSimTest, Canary) {
   const std::vector<std::string> lines = Lines(nanochat_sim_log());
-  ExpectTrue(!lines.empty(), "the log holds a record");
+  EXPECT_TRUE(!lines.empty()) << "the log holds a record";
   if (lines.empty()) return;
-  ExpectTrue(lines.front().find("\"kind\":\"canary\"") != std::string::npos,
-             "the first record is the binding canary");
-  ExpectTrue(CanaryNamesProfile(nanochat_sim_log(), "h100"),
-             "the canary names NANOCHAT_PROFILE");
+  EXPECT_TRUE(lines.front().find("\"kind\":\"canary\"") != std::string::npos)
+      << "the first record is the binding canary";
+  EXPECT_TRUE(CanaryNamesProfile(nanochat_sim_log(), "h100"))
+      << "the canary names NANOCHAT_PROFILE";
   // The negative case: a canary for a different profile must not be accepted.
-  ExpectTrue(!CanaryNamesProfile(nanochat_sim_log(), "t4"),
-             "a canary for another profile is not accepted");
-  ExpectTrue(std::string(nanochat_sim_profile()) == "h100",
-             "the interposer reports the profile");
+  EXPECT_TRUE(!CanaryNamesProfile(nanochat_sim_log(), "t4"))
+      << "a canary for another profile is not accepted";
+  EXPECT_TRUE(std::string(nanochat_sim_profile()) == "h100")
+      << "the interposer reports the profile";
 }
 
-void TestFamilyCoverage() {
+TEST(CudaSimTest, FamilyCoverage) {
   const std::string log = nanochat_sim_log();
-  ExpectTrue(log.find("\"call\":\"cudaMalloc\"") != std::string::npos,
-             "the log holds a cudaMalloc");
-  ExpectTrue(log.find("\"call\":\"cudaLaunchKernel\"") != std::string::npos,
-             "the log holds a kernel launch");
-  ExpectTrue(
-      log.find("\"call\":\"cublasGemmStridedBatchedEx\"") != std::string::npos,
-      "the log holds a batched cuBLAS call");
-  ExpectTrue(log.find("\"call\":\"cublasGemmEx\"") != std::string::npos,
-             "the log holds a single-batch cuBLAS call");
+  EXPECT_TRUE(log.find("\"call\":\"cudaMalloc\"") != std::string::npos)
+      << "the log holds a cudaMalloc";
+  EXPECT_TRUE(log.find("\"call\":\"cudaLaunchKernel\"") != std::string::npos)
+      << "the log holds a kernel launch";
+  EXPECT_TRUE(log.find("\"call\":\"cublasGemmStridedBatchedEx\"") !=
+              std::string::npos)
+      << "the log holds a batched cuBLAS call";
+  EXPECT_TRUE(log.find("\"call\":\"cublasGemmEx\"") != std::string::npos)
+      << "the log holds a single-batch cuBLAS call";
 }
 
-void TestNoPointerValues() {
+TEST(CudaSimTest, NoPointerValues) {
   const std::string log = nanochat_sim_log();
   // A pointer value would print as a `0x`-prefixed hexadecimal run. The log
   // must stay comparable across runs, so no address may appear.
-  ExpectTrue(log.find("0x") == std::string::npos,
-             "no pointer value appears in the log");
+  EXPECT_TRUE(log.find("0x") == std::string::npos)
+      << "no pointer value appears in the log";
 }
 
-void TestTensorCoreComputeType() {
+TEST(CudaSimTest, TensorCoreComputeType) {
   const std::vector<std::string> lines = Lines(nanochat_sim_log());
   bool checked = false;
   bool single_batch_checked = false;
@@ -161,20 +152,64 @@ void TestTensorCoreComputeType() {
       single_batch_checked = true;
       // `cublasGemmEx` is the one-batch form, so the recorded batch count is
       // fixed.
-      ExpectTrue(line.find("\"batch_count\":1") != std::string::npos,
-                 "cublasGemmEx records a single batch");
+      EXPECT_TRUE(line.find("\"batch_count\":1") != std::string::npos)
+          << "cublasGemmEx records a single batch";
     }
-    ExpectTrue(line.find("\"compute_type\":68") != std::string::npos,
-               "a tensor-core GEMM accumulates with CUBLAS_COMPUTE_32F");
+    EXPECT_TRUE(line.find("\"compute_type\":68") != std::string::npos)
+        << "a tensor-core GEMM accumulates with CUBLAS_COMPUTE_32F";
   }
-  ExpectTrue(checked, "at least one tensor-core GEMM was recorded");
-  ExpectTrue(single_batch_checked,
-             "at least one tensor-core single-batch GEMM was recorded");
+  EXPECT_TRUE(checked) << "at least one tensor-core GEMM was recorded";
+  EXPECT_TRUE(single_batch_checked)
+      << "at least one tensor-core single-batch GEMM was recorded";
 }
 
 // Invariant 8: no launch above the 48 KB default is accepted unless a
 // cudaFuncSetAttribute for that function came first.
-void TestSharedMemoryRule() {
+
+TEST(CudaSimTest, HandleContracts) {
+  EXPECT_TRUE(std::string(cublasGetStatusString(kCublasStatusSuccess)) ==
+              "CUBLAS_STATUS_SUCCESS")
+      << "cublasGetStatusString resolves";
+
+  // The fat-binary token is non-null, which is what the registration hooks
+  // pass back.
+  int marker = 0;
+  void** token = __cudaRegisterFatBinary(&marker);
+  EXPECT_TRUE(token != nullptr) << "__cudaRegisterFatBinary returns a token";
+  EXPECT_TRUE(*token != nullptr) << "the token is non-null";
+  __cudaRegisterFunction(token, reinterpret_cast<const void*>(&DummyKernel),
+                         nullptr, "dummy_kernel", 0, nullptr, nullptr, nullptr,
+                         nullptr, nullptr);
+  __cudaRegisterFatBinaryEnd(token);
+}
+
+// The synthetic case of section 12.2 (invariant 9): a launch above the 48 KB
+// default must fail until the matching attribute is set.
+TEST(CudaSimTest, SharedMemoryOrdering) {
+  const void* func = reinterpret_cast<const void*>(&DummyKernel);
+  const dim3 grid(1);
+  const dim3 block(64);
+  const cudaError_t before =
+      cudaLaunchKernel(func, grid, block, nullptr, 65536, nullptr);
+  EXPECT_TRUE(before != kCudaSuccess)
+      << "a 64 KB launch without the attribute is rejected";
+  EXPECT_TRUE(cudaFuncSetAttribute(func,
+                                   kCudaFuncAttributeMaxDynamicSharedMemorySize,
+                                   65536) == kCudaSuccess)
+      << "the attribute is accepted within the profile limit";
+  const cudaError_t after =
+      cudaLaunchKernel(func, grid, block, nullptr, 65536, nullptr);
+  EXPECT_TRUE(after == kCudaSuccess)
+      << "the same launch is accepted once the attribute is set";
+
+  // The profile's own limit still bounds the attribute.
+  EXPECT_TRUE(cudaFuncSetAttribute(func,
+                                   kCudaFuncAttributeMaxDynamicSharedMemorySize,
+                                   1 << 30) != kCudaSuccess)
+      << "an attribute above the profile limit is rejected";
+}
+
+TEST(CudaSimTest, SharedMemoryRule) {
   const std::vector<std::string> lines = Lines(nanochat_sim_log());
   bool attribute_seen = false;
   int rejected = 0;
@@ -189,70 +224,28 @@ void TestSharedMemoryRule() {
     if (line.find("\"shared_bytes\":65536") == std::string::npos) continue;
     if (line.find("\"verdict\":\"ok\"") != std::string::npos) {
       ++accepted;
-      ExpectTrue(attribute_seen,
-                 "an above-48 KB launch follows cudaFuncSetAttribute");
+      EXPECT_TRUE(attribute_seen)
+          << "an above-48 KB launch follows cudaFuncSetAttribute";
     } else {
       ++rejected;
     }
   }
-  ExpectTrue(rejected >= 1,
-             "the 64 KB launch without the attribute is rejected");
-  ExpectTrue(accepted >= 1, "the 64 KB launch after the attribute is accepted");
+  EXPECT_TRUE(rejected >= 1)
+      << "the 64 KB launch without the attribute is rejected";
+  EXPECT_TRUE(accepted >= 1)
+      << "the 64 KB launch after the attribute is accepted";
 }
 
-void TestHandleContracts() {
-  ExpectTrue(std::string(cublasGetStatusString(kCublasStatusSuccess)) ==
-                 "CUBLAS_STATUS_SUCCESS",
-             "cublasGetStatusString resolves");
-
-  // The fat-binary token is non-null, which is what the registration hooks
-  // pass back.
-  int marker = 0;
-  void** token = __cudaRegisterFatBinary(&marker);
-  ExpectTrue(token != nullptr, "__cudaRegisterFatBinary returns a token");
-  ExpectTrue(*token != nullptr, "the token is non-null");
-  __cudaRegisterFunction(token, reinterpret_cast<const void*>(&DummyKernel),
-                         nullptr, "dummy_kernel", 0, nullptr, nullptr, nullptr,
-                         nullptr, nullptr);
-  __cudaRegisterFatBinaryEnd(token);
-}
-
-// The synthetic case of section 12.2 (invariant 9): a launch above the 48 KB
-// default must fail until the matching attribute is set.
-void TestSharedMemoryOrdering() {
-  const void* func = reinterpret_cast<const void*>(&DummyKernel);
-  const dim3 grid(1);
-  const dim3 block(64);
-  const cudaError_t before =
-      cudaLaunchKernel(func, grid, block, nullptr, 65536, nullptr);
-  ExpectTrue(before != kCudaSuccess,
-             "a 64 KB launch without the attribute is rejected");
-  ExpectTrue(
-      cudaFuncSetAttribute(func, kCudaFuncAttributeMaxDynamicSharedMemorySize,
-                           65536) == kCudaSuccess,
-      "the attribute is accepted within the profile limit");
-  const cudaError_t after =
-      cudaLaunchKernel(func, grid, block, nullptr, 65536, nullptr);
-  ExpectTrue(after == kCudaSuccess,
-             "the same launch is accepted once the attribute is set");
-
-  // The profile's own limit still bounds the attribute.
-  ExpectTrue(
-      cudaFuncSetAttribute(func, kCudaFuncAttributeMaxDynamicSharedMemorySize,
-                           1 << 30) != kCudaSuccess,
-      "an attribute above the profile limit is rejected");
-}
-
-void TestBlockLimit() {
+TEST(CudaSimTest, BlockLimit) {
   const void* func = reinterpret_cast<const void*>(&DummyKernel);
   const dim3 grid(1);
   // h100 allows 1024 threads per block; 2048 must be refused.
-  ExpectTrue(cudaLaunchKernel(func, grid, dim3(2048), nullptr, 0, nullptr) !=
-                 kCudaSuccess,
-             "a block above the profile limit is rejected");
-  ExpectTrue(cudaLaunchKernel(func, grid, dim3(0), nullptr, 0, nullptr) !=
-                 kCudaSuccess,
-             "a zero-sized block is rejected");
+  EXPECT_TRUE(cudaLaunchKernel(func, grid, dim3(2048), nullptr, 0, nullptr) !=
+              kCudaSuccess)
+      << "a block above the profile limit is rejected";
+  EXPECT_TRUE(cudaLaunchKernel(func, grid, dim3(0), nullptr, 0, nullptr) !=
+              kCudaSuccess)
+      << "a zero-sized block is rejected";
 }
 
 // The fused Muon driver's three runtime entry points. A fused build asks all
@@ -260,94 +253,97 @@ void TestBlockLimit() {
 // mock has to answer them and record what it was told: a missing export is a
 // symbol gate failure, and a silent stub would hide the launch the driver did
 // make.
-void TestFusedRuntimeNames() {
+TEST(CudaSimTest, FusedRuntimeNames) {
   // `cudaDevAttrCooperativeLaunch` is the answer that decides the driver. Zero
   // is "no", so a run on the simulator takes the phase loop.
   int cooperative = -1;
-  ExpectTrue(cudaDeviceGetAttribute(&cooperative, kCudaDevAttrCooperativeLaunch,
-                                    0) == kCudaSuccess,
-             "cudaDeviceGetAttribute(cudaDevAttrCooperativeLaunch) succeeds");
-  ExpectTrue(cooperative == 0,
-             "cudaDevAttrCooperativeLaunch answers 0 on the simulator");
-  ExpectTrue(cudaDeviceGetAttribute(nullptr, kCudaDevAttrCooperativeLaunch,
-                                    0) != kCudaSuccess,
-             "a null attribute pointer is rejected");
-  ExpectTrue(cudaDeviceGetAttribute(&cooperative, kCudaDevAttrCooperativeLaunch,
-                                    1) != kCudaSuccess,
-             "an attribute query about a device the simulator lacks is "
-             "rejected");
+  EXPECT_TRUE(cudaDeviceGetAttribute(&cooperative,
+                                     kCudaDevAttrCooperativeLaunch,
+                                     0) == kCudaSuccess)
+      << "cudaDeviceGetAttribute(cudaDevAttrCooperativeLaunch) succeeds";
+  EXPECT_TRUE(cooperative == 0)
+      << "cudaDevAttrCooperativeLaunch answers 0 on the simulator";
+  EXPECT_TRUE(cudaDeviceGetAttribute(nullptr, kCudaDevAttrCooperativeLaunch,
+                                     0) != kCudaSuccess)
+      << "a null attribute pointer is rejected";
+  EXPECT_TRUE(cudaDeviceGetAttribute(&cooperative,
+                                     kCudaDevAttrCooperativeLaunch,
+                                     1) != kCudaSuccess)
+      << "an attribute query about a device the simulator lacks is "
+         "rejected";
 
   // The occupancy query sizes the persistent grid. One block per
   // multiprocessor over one multiprocessor is a one-block grid, so nothing
   // sizes a cooperative grid off the mock and no barrier is ever asked for.
   const void* func = reinterpret_cast<const void*>(&DummyKernel);
   int blocks = -1;
-  ExpectTrue(cudaOccupancyMaxActiveBlocksPerMultiprocessor(&blocks, func, 256,
-                                                           0) == kCudaSuccess,
-             "the occupancy query succeeds");
-  ExpectTrue(blocks == 1, "the occupancy query answers one block per SM");
+  EXPECT_TRUE(cudaOccupancyMaxActiveBlocksPerMultiprocessor(&blocks, func, 256,
+                                                            0) == kCudaSuccess)
+      << "the occupancy query succeeds";
+  EXPECT_TRUE(blocks == 1) << "the occupancy query answers one block per SM";
   // The documented "cannot run that configuration" answer, reported as it is
   // rather than rounded up to one block.
   int unrunnable = -1;
-  ExpectTrue(cudaOccupancyMaxActiveBlocksPerMultiprocessor(&unrunnable, func, 0,
-                                                           0) == kCudaSuccess,
-             "the occupancy query answers a zero-thread block");
-  ExpectTrue(unrunnable == 0,
-             "a configuration the profile cannot run answers 0 blocks");
-  ExpectTrue(cudaOccupancyMaxActiveBlocksPerMultiprocessor(nullptr, func, 256,
-                                                           0) != kCudaSuccess,
-             "a null block-count pointer is rejected");
+  EXPECT_TRUE(cudaOccupancyMaxActiveBlocksPerMultiprocessor(
+                  &unrunnable, func, 0, 0) == kCudaSuccess)
+      << "the occupancy query answers a zero-thread block";
+  EXPECT_TRUE(unrunnable == 0)
+      << "a configuration the profile cannot run answers 0 blocks";
+  EXPECT_TRUE(cudaOccupancyMaxActiveBlocksPerMultiprocessor(nullptr, func, 256,
+                                                            0) != kCudaSuccess)
+      << "a null block-count pointer is rejected";
 
   // A cooperative launch is recorded like every other launch: the record is
   // what a simulator run reports, so it carries the geometry the driver gave.
   const std::size_t shared_bytes = 2048;
-  ExpectTrue(cudaLaunchCooperativeKernel(func, dim3(1), dim3(256), nullptr,
-                                         shared_bytes, nullptr) == kCudaSuccess,
-             "a cooperative launch within the mock's residency is accepted");
+  EXPECT_TRUE(cudaLaunchCooperativeKernel(func, dim3(1), dim3(256), nullptr,
+                                          shared_bytes,
+                                          nullptr) == kCudaSuccess)
+      << "a cooperative launch within the mock's residency is accepted";
   const std::string accepted =
       FindRecord(nanochat_sim_log(), "cudaLaunchCooperativeKernel",
                  {"\"verdict\":\"ok\""});
-  ExpectTrue(!accepted.empty(), "the cooperative launch is recorded");
-  ExpectTrue(accepted.find("\"grid_x\":1") != std::string::npos,
-             "the record carries the grid the driver asked for");
-  ExpectTrue(accepted.find("\"block_threads\":256") != std::string::npos,
-             "the record carries the block size the driver asked for");
-  ExpectTrue(accepted.find("\"shared_bytes\":" +
-                           std::to_string(shared_bytes)) != std::string::npos,
-             "the record carries the shared-memory request");
-  ExpectTrue(accepted.find("\"cooperative\":true") != std::string::npos,
-             "the record marks the launch cooperative");
+  EXPECT_TRUE(!accepted.empty()) << "the cooperative launch is recorded";
+  EXPECT_TRUE(accepted.find("\"grid_x\":1") != std::string::npos)
+      << "the record carries the grid the driver asked for";
+  EXPECT_TRUE(accepted.find("\"block_threads\":256") != std::string::npos)
+      << "the record carries the block size the driver asked for";
+  EXPECT_TRUE(accepted.find("\"shared_bytes\":" +
+                            std::to_string(shared_bytes)) != std::string::npos)
+      << "the record carries the shared-memory request";
+  EXPECT_TRUE(accepted.find("\"cooperative\":true") != std::string::npos)
+      << "the record marks the launch cooperative";
 
   // A grid above what the mock keeps resident is the refusal that sends the
   // fused driver to its phase fallback, and it is recorded as such.
-  ExpectTrue(cudaLaunchCooperativeKernel(func, dim3(2), dim3(256), nullptr, 0,
-                                         nullptr) ==
-                 kCudaErrorCooperativeLaunchTooLarge,
-             "a grid above the resident capacity reports "
-             "cudaErrorCooperativeLaunchTooLarge");
+  EXPECT_TRUE(cudaLaunchCooperativeKernel(func, dim3(2), dim3(256), nullptr, 0,
+                                          nullptr) ==
+              kCudaErrorCooperativeLaunchTooLarge)
+      << "a grid above the resident capacity reports "
+         "cudaErrorCooperativeLaunchTooLarge";
   const std::string refused =
       FindRecord(nanochat_sim_log(), "cudaLaunchCooperativeKernel",
                  {"\"grid_blocks\":2", "\"resident_blocks\":1"});
-  ExpectTrue(!refused.empty(),
-             "the refusal is recorded with both block counts");
-  ExpectTrue(refused.find("\"verdict\":\"ok\"") == std::string::npos,
-             "the refusal is not recorded as an accepted launch");
+  EXPECT_TRUE(!refused.empty())
+      << "the refusal is recorded with both block counts";
+  EXPECT_TRUE(refused.find("\"verdict\":\"ok\"") == std::string::npos)
+      << "the refusal is not recorded as an accepted launch";
 }
 
-void TestAllocationBounds() {
+TEST(CudaSimTest, AllocationBounds) {
   // Freeing an untracked pointer is an error, not a crash.
   int on_the_stack = 0;
-  ExpectTrue(cudaFree(&on_the_stack) != kCudaSuccess,
-             "freeing an untracked pointer is rejected");
+  EXPECT_TRUE(cudaFree(&on_the_stack) != kCudaSuccess)
+      << "freeing an untracked pointer is rejected";
 
   // A memset outside a live allocation is rejected, not silently applied. The
   // stack range is not tracked.
   int host_buffer[8] = {};
-  ExpectTrue(cudaMemset(host_buffer, 0, sizeof(host_buffer)) != kCudaSuccess,
-             "a memset outside a live allocation is rejected");
+  EXPECT_TRUE(cudaMemset(host_buffer, 0, sizeof(host_buffer)) != kCudaSuccess)
+      << "a memset outside a live allocation is rejected";
 }
 
-void TestHandleOrder() {
+TEST(CudaSimTest, HandleOrder) {
   // A cuBLAS call before any create is rejected (the mock only accepts a live
   // handle), and a destroyed handle is not reused: `gemm.cu` creates the handle
   // lazily, so the null-handle case is its first call.
@@ -357,126 +353,131 @@ void TestHandleOrder() {
   float b = 0.0f;
   float c = 0.0f;
   const int before = nanochat_sim_record_count();
-  ExpectTrue(
-      cublasGemmStridedBatchedEx(
-          nullptr, kCublasOpN, kCublasOpN, 1, 1, 1, &alpha, &a, kCudaR32F, 4, 0,
-          &b, kCudaR32F, 4, 0, &beta, &c, kCudaR32F, 4, 0, 1, kCublasCompute32F,
-          kCublasGemmDefaultTensorOp) != kCublasStatusSuccess,
-      "a cuBLAS call before cublasCreate_v2 is rejected");
-  ExpectTrue(cublasGemmEx(nullptr, kCublasOpN, kCublasOpN, 1, 1, 1, &alpha, &a,
-                          kCudaR32F, 4, &b, kCudaR32F, 4, &beta, &c, kCudaR32F,
-                          4, kCublasCompute32F,
-                          kCublasGemmDefault) != kCublasStatusSuccess,
-             "a single-batch cuBLAS call before cublasCreate_v2 is rejected");
-  ExpectTrue(nanochat_sim_record_count() > before, "the rejection is recorded");
+  EXPECT_TRUE(cublasGemmStridedBatchedEx(
+                  nullptr, kCublasOpN, kCublasOpN, 1, 1, 1, &alpha, &a,
+                  kCudaR32F, 4, 0, &b, kCudaR32F, 4, 0, &beta, &c, kCudaR32F, 4,
+                  0, 1, kCublasCompute32F,
+                  kCublasGemmDefaultTensorOp) != kCublasStatusSuccess)
+      << "a cuBLAS call before cublasCreate_v2 is rejected";
+  EXPECT_TRUE(cublasGemmEx(nullptr, kCublasOpN, kCublasOpN, 1, 1, 1, &alpha, &a,
+                           kCudaR32F, 4, &b, kCudaR32F, 4, &beta, &c, kCudaR32F,
+                           4, kCublasCompute32F,
+                           kCublasGemmDefault) != kCublasStatusSuccess)
+      << "a single-batch cuBLAS call before cublasCreate_v2 is rejected";
+  EXPECT_TRUE(nanochat_sim_record_count() > before)
+      << "the rejection is recorded";
 
   cublasHandle_t handle = nullptr;
-  ExpectTrue(cublasCreate_v2(&handle) == kCublasStatusSuccess,
-             "cublasCreate_v2 succeeds");
-  ExpectTrue(handle != nullptr, "cublasCreate_v2 writes a non-null handle");
-  ExpectTrue(cublasDestroy(handle) == kCublasStatusSuccess,
-             "cublasDestroy succeeds");
-  ExpectTrue(
-      cublasGemmStridedBatchedEx(
-          handle, kCublasOpN, kCublasOpN, 1, 1, 1, &alpha, &a, kCudaR32F, 4, 0,
-          &b, kCudaR32F, 4, 0, &beta, &c, kCudaR32F, 4, 0, 1, kCublasCompute32F,
-          kCublasGemmDefaultTensorOp) != kCublasStatusSuccess,
-      "a destroyed handle is not reused");
-  ExpectTrue(cublasGemmEx(handle, kCublasOpN, kCublasOpN, 1, 1, 1, &alpha, &a,
-                          kCudaR32F, 4, &b, kCudaR32F, 4, &beta, &c, kCudaR32F,
-                          4, kCublasCompute32F,
-                          kCublasGemmDefault) != kCublasStatusSuccess,
-             "a destroyed handle is not reused by cublasGemmEx");
+  EXPECT_TRUE(cublasCreate_v2(&handle) == kCublasStatusSuccess)
+      << "cublasCreate_v2 succeeds";
+  EXPECT_TRUE(handle != nullptr) << "cublasCreate_v2 writes a non-null handle";
+  EXPECT_TRUE(cublasDestroy(handle) == kCublasStatusSuccess)
+      << "cublasDestroy succeeds";
+  EXPECT_TRUE(cublasGemmStridedBatchedEx(
+                  handle, kCublasOpN, kCublasOpN, 1, 1, 1, &alpha, &a,
+                  kCudaR32F, 4, 0, &b, kCudaR32F, 4, 0, &beta, &c, kCudaR32F, 4,
+                  0, 1, kCublasCompute32F,
+                  kCublasGemmDefaultTensorOp) != kCublasStatusSuccess)
+      << "a destroyed handle is not reused";
+  EXPECT_TRUE(cublasGemmEx(handle, kCublasOpN, kCublasOpN, 1, 1, 1, &alpha, &a,
+                           kCudaR32F, 4, &b, kCudaR32F, 4, &beta, &c, kCudaR32F,
+                           4, kCublasCompute32F,
+                           kCublasGemmDefault) != kCublasStatusSuccess)
+      << "a destroyed handle is not reused by cublasGemmEx";
 }
 
 // The tensor-core compute-type rule: a GEMM on a tensor-core profile must
 // accumulate in fp32, so `CUBLAS_COMPUTE_16F` -- the pre-tensor-core compute
 // type -- is rejected.
-void TestTensorCoreComputeTypeRule() {
+TEST(CudaSimTest, TensorCoreComputeTypeRule) {
   cublasHandle_t handle = nullptr;
-  ExpectTrue(cublasCreate_v2(&handle) == kCublasStatusSuccess,
-             "cublasCreate_v2 succeeds");
+  EXPECT_TRUE(cublasCreate_v2(&handle) == kCublasStatusSuccess)
+      << "cublasCreate_v2 succeeds";
   const float alpha = 1.0f;
   const float beta = 0.0f;
   float a = 0.0f;
   float b = 0.0f;
   float c = 0.0f;
   const int before = nanochat_sim_record_count();
-  ExpectTrue(cublasGemmStridedBatchedEx(
-                 handle, kCublasOpN, kCublasOpN, 8, 8, 8, &alpha, &a, kCudaR32F,
-                 8, 64, &b, kCudaR32F, 8, 64, &beta, &c, kCudaR32F, 8, 64, 2,
-                 kCublasCompute16F, kCublasGemmDefault) != kCublasStatusSuccess,
-             "CUBLAS_COMPUTE_16F is rejected on a tensor-core profile");
-  ExpectTrue(nanochat_sim_record_count() > before, "the rejection is recorded");
+  EXPECT_TRUE(cublasGemmStridedBatchedEx(
+                  handle, kCublasOpN, kCublasOpN, 8, 8, 8, &alpha, &a,
+                  kCudaR32F, 8, 64, &b, kCudaR32F, 8, 64, &beta, &c, kCudaR32F,
+                  8, 64, 2, kCublasCompute16F,
+                  kCublasGemmDefault) != kCublasStatusSuccess)
+      << "CUBLAS_COMPUTE_16F is rejected on a tensor-core profile";
+  EXPECT_TRUE(nanochat_sim_record_count() > before)
+      << "the rejection is recorded";
   const int after_batched = nanochat_sim_record_count();
-  ExpectTrue(cublasGemmEx(handle, kCublasOpN, kCublasOpN, 8, 8, 8, &alpha, &a,
-                          kCudaR32F, 8, &b, kCudaR32F, 8, &beta, &c, kCudaR32F,
-                          8, kCublasCompute16F,
-                          kCublasGemmDefault) != kCublasStatusSuccess,
-             "CUBLAS_COMPUTE_16F is rejected by cublasGemmEx too");
-  ExpectTrue(nanochat_sim_record_count() > after_batched,
-             "the single-batch rejection is recorded");
-  ExpectTrue(cublasDestroy(handle) == kCublasStatusSuccess,
-             "cublasDestroy succeeds");
+  EXPECT_TRUE(cublasGemmEx(handle, kCublasOpN, kCublasOpN, 8, 8, 8, &alpha, &a,
+                           kCudaR32F, 8, &b, kCudaR32F, 8, &beta, &c, kCudaR32F,
+                           8, kCublasCompute16F,
+                           kCublasGemmDefault) != kCublasStatusSuccess)
+      << "CUBLAS_COMPUTE_16F is rejected by cublasGemmEx too";
+  EXPECT_TRUE(nanochat_sim_record_count() > after_batched)
+      << "the single-batch rejection is recorded";
+  EXPECT_TRUE(cublasDestroy(handle) == kCublasStatusSuccess)
+      << "cublasDestroy succeeds";
 }
 
 // A representative sequence: an allocation, a launch, and a GEMM under the
 // simulated profile, all of which the invariant checks above then read.
 void DriveTheBackend() {
   void* device_buffer = nullptr;
-  ExpectTrue(cudaMalloc(&device_buffer, 4096) == kCudaSuccess,
-             "cudaMalloc succeeds");
-  ExpectTrue(device_buffer != nullptr, "cudaMalloc returns memory");
+  EXPECT_TRUE(cudaMalloc(&device_buffer, 4096) == kCudaSuccess)
+      << "cudaMalloc succeeds";
+  EXPECT_TRUE(device_buffer != nullptr) << "cudaMalloc returns memory";
   const std::vector<float> host(16, 1.5f);
-  ExpectTrue(cudaMemcpy(device_buffer, host.data(), 16 * sizeof(float),
-                        kCudaMemcpyHostToDevice) == kCudaSuccess,
-             "the host-to-device copy succeeds");
-  ExpectTrue(cudaMemset(device_buffer, 0, 16 * sizeof(float)) == kCudaSuccess,
-             "cudaMemset succeeds");
+  EXPECT_TRUE(cudaMemcpy(device_buffer, host.data(), 16 * sizeof(float),
+                         kCudaMemcpyHostToDevice) == kCudaSuccess)
+      << "the host-to-device copy succeeds";
+  EXPECT_TRUE(cudaMemset(device_buffer, 0, 16 * sizeof(float)) == kCudaSuccess)
+      << "cudaMemset succeeds";
 
   cudaDevicePropPrefix prop;
-  ExpectTrue(cudaGetDeviceProperties_v2(&prop, 0) == kCudaSuccess,
-             "cudaGetDeviceProperties_v2 succeeds");
-  ExpectTrue(std::string(prop.name) == "h100",
-             "the fabricated property names the profile");
-  ExpectTrue(prop.major == 9 && prop.minor == 0,
-             "the fabricated property reports compute capability 9.0");
+  EXPECT_TRUE(cudaGetDeviceProperties_v2(&prop, 0) == kCudaSuccess)
+      << "cudaGetDeviceProperties_v2 succeeds";
+  EXPECT_TRUE(std::string(prop.name) == "h100")
+      << "the fabricated property names the profile";
+  EXPECT_TRUE(prop.major == 9 && prop.minor == 0)
+      << "the fabricated property reports compute capability 9.0";
   int device = -1;
-  ExpectTrue(cudaGetDevice(&device) == kCudaSuccess && device == 0,
-             "cudaGetDevice reports device 0");
+  EXPECT_TRUE(cudaGetDevice(&device) == kCudaSuccess && device == 0)
+      << "cudaGetDevice reports device 0";
 
   const void* func = reinterpret_cast<const void*>(&DummyKernel);
-  ExpectTrue(cudaLaunchKernel(func, dim3(4), dim3(64), nullptr, 0, nullptr) ==
-                 kCudaSuccess,
-             "an in-limits launch succeeds");
+  EXPECT_TRUE(cudaLaunchKernel(func, dim3(4), dim3(64), nullptr, 0, nullptr) ==
+              kCudaSuccess)
+      << "an in-limits launch succeeds";
 
   cublasHandle_t handle = nullptr;
-  ExpectTrue(cublasCreate_v2(&handle) == kCublasStatusSuccess,
-             "cublasCreate_v2 succeeds");
+  EXPECT_TRUE(cublasCreate_v2(&handle) == kCublasStatusSuccess)
+      << "cublasCreate_v2 succeeds";
   const float alpha = 1.0f;
   const float beta = 0.0f;
-  ExpectTrue(cublasGemmStridedBatchedEx(
-                 handle, kCublasOpN, kCublasOpN, 8, 8, 8, &alpha, device_buffer,
-                 kCudaR32F, 8, 64, device_buffer, kCudaR32F, 8, 64, &beta,
-                 device_buffer, kCudaR32F, 8, 64, 2, kCublasCompute32F,
-                 kCublasGemmDefaultTensorOp) == kCublasStatusSuccess,
-             "the tensor-core GEMM is accepted");
+  EXPECT_TRUE(cublasGemmStridedBatchedEx(
+                  handle, kCublasOpN, kCublasOpN, 8, 8, 8, &alpha,
+                  device_buffer, kCudaR32F, 8, 64, device_buffer, kCudaR32F, 8,
+                  64, &beta, device_buffer, kCudaR32F, 8, 64, 2,
+                  kCublasCompute32F,
+                  kCublasGemmDefaultTensorOp) == kCublasStatusSuccess)
+      << "the tensor-core GEMM is accepted";
   // The single-batch form the bf16 mixed path uses (`gemm.cu` routes a
   // one-batch GEMM whose operands are not all fp32 here), so invariant 8 covers
   // both entry points.
-  ExpectTrue(
-      cublasGemmEx(handle, kCublasOpN, kCublasOpN, 8, 8, 8, &alpha,
-                   device_buffer, kCudaR16F, 8, device_buffer, kCudaR16F, 8,
-                   &beta, device_buffer, kCudaR32F, 8, kCublasCompute32F,
-                   kCublasGemmDefault) == kCublasStatusSuccess,
-      "the single-batch mixed GEMM is accepted");
-  ExpectTrue(cublasDestroy(handle) == kCublasStatusSuccess,
-             "cublasDestroy succeeds");
+  EXPECT_TRUE(cublasGemmEx(handle, kCublasOpN, kCublasOpN, 8, 8, 8, &alpha,
+                           device_buffer, kCudaR16F, 8, device_buffer,
+                           kCudaR16F, 8, &beta, device_buffer, kCudaR32F, 8,
+                           kCublasCompute32F,
+                           kCublasGemmDefault) == kCublasStatusSuccess)
+      << "the single-batch mixed GEMM is accepted";
+  EXPECT_TRUE(cublasDestroy(handle) == kCublasStatusSuccess)
+      << "cublasDestroy succeeds";
 
-  ExpectTrue(cudaFree(device_buffer) == kCudaSuccess, "cudaFree succeeds");
-  ExpectTrue(cudaDeviceSynchronize() == kCudaSuccess,
-             "cudaDeviceSynchronize succeeds");
-  ExpectTrue(cudaGetLastError() == kCudaSuccess, "cudaGetLastError is clear");
+  EXPECT_TRUE(cudaFree(device_buffer) == kCudaSuccess) << "cudaFree succeeds";
+  EXPECT_TRUE(cudaDeviceSynchronize() == kCudaSuccess)
+      << "cudaDeviceSynchronize succeeds";
+  EXPECT_TRUE(cudaGetLastError() == kCudaSuccess)
+      << "cudaGetLastError is clear";
 }
 
 }  // namespace
@@ -485,47 +486,36 @@ void DriveTheBackend() {
 // profile. This exercises the negative canary case: the log-scan checks accept
 // only the profile named by `NANOCHAT_PROFILE`. It resets the log, so it
 // runs last.
-void TestCanaryNegative() {
+TEST(CudaSimTest, CanaryNegative) {
   setenv("NANOCHAT_PROFILE", "t4", 1);
   nanochat_sim_reset();
   void* pointer = nullptr;
-  ExpectTrue(cudaMalloc(&pointer, 64) == kCudaSuccess,
-             "cudaMalloc under the t4 profile");
-  ExpectTrue(CanaryNamesProfile(nanochat_sim_log(), "t4"),
-             "the canary names the profile in effect for this run");
-  ExpectTrue(!CanaryNamesProfile(nanochat_sim_log(), "h100"),
-             "a canary for h100 is not accepted under t4");
+  EXPECT_TRUE(cudaMalloc(&pointer, 64) == kCudaSuccess)
+      << "cudaMalloc under the t4 profile";
+  EXPECT_TRUE(CanaryNamesProfile(nanochat_sim_log(), "t4"))
+      << "the canary names the profile in effect for this run";
+  EXPECT_TRUE(!CanaryNamesProfile(nanochat_sim_log(), "h100"))
+      << "a canary for h100 is not accepted under t4";
   cudaFree(pointer);
   setenv("NANOCHAT_PROFILE", "h100", 1);
   nanochat_sim_reset();
 }
 
-int main() {
-  nanochat::RequireSandboxOrDie("test");
-  setenv("NANOCHAT_PROFILE", "h100", 1);
-  nanochat_sim_reset();
-
-  TestHandleContracts();
-  DriveTheBackend();
-  TestFusedRuntimeNames();
-  TestSharedMemoryOrdering();
-  TestBlockLimit();
-  TestAllocationBounds();
-  TestHandleOrder();
-  TestTensorCoreComputeTypeRule();
-
-  TestCanary();
-  TestFamilyCoverage();
-  TestNoPointerValues();
-  TestTensorCoreComputeType();
-  TestSharedMemoryRule();
-  TestCanaryNegative();
-
-  if (g_failures != 0) {
-    std::printf("%d check(s) failed\n", g_failures);
-    return 1;
+// The profile and the reset must reach every case, so they run once before the
+// first one: a global environment runs `SetUp` before any test body. The
+// backend pass writes the log every case reads, so it runs first too.
+class SimEnvironment : public ::testing::Environment {
+ public:
+  void SetUp() override {
+    setenv("NANOCHAT_PROFILE", "h100", 1);
+    nanochat_sim_reset();
+    DriveTheBackend();
+    std::printf("cuda sim interposer: %d records\n",
+                nanochat_sim_record_count());
   }
-  std::printf("cuda sim interposer: all checks passed (%d records)\n",
-              nanochat_sim_record_count());
-  return 0;
-}
+};
+
+::testing::Environment* const kSimEnvironment =
+    ::testing::AddGlobalTestEnvironment(new SimEnvironment);
+
+int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

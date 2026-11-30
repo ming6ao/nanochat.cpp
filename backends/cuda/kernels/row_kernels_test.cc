@@ -9,9 +9,11 @@
 #include <vector>
 
 #include "backends/cuda/kernels/rms_norm.h"
+#include "gtest/gtest.h"
 #include "nanochat/kernels.h"
 #include "nanochat/sandbox.h"
 #include "nanochat/tensor.h"
+#include "tests/test_main.h"
 
 namespace {
 
@@ -29,13 +31,8 @@ float U(T value) {
 }
 constexpr double kOutTol = 1e-4;
 
-int g_failures = 0;
-
 void CheckClose(double got, double want, double tol, const char* what) {
-  if (std::fabs(got - want) > tol * (1.0 + std::fabs(want))) {
-    std::printf("FAIL: %s (got %.8g want %.8g)\n", what, got, want);
-    ++g_failures;
-  }
+  EXPECT_NEAR(got, want, tol * (1.0 + std::fabs(want))) << what;
 }
 
 // Device buffer that uploads on construction and downloads on demand.
@@ -58,7 +55,7 @@ struct DevBuf {
 
 }  // namespace
 
-int main() {
+TEST(RowKernelsTest, Harness) {
   nanochat::RequireSandboxOrDie("test");
 
   // RmsNorm forward: {3, 4} with eps = 0 normalizes to unit RMS.
@@ -161,11 +158,7 @@ int main() {
     CheckClose(U(oh[0]), 3.0f * r, kOutTol, "fused out0");
     CheckClose(U(oh[1]), 4.0f * r, kOutTol, "fused out1");
   }
-
-  if (g_failures != 0) {
-    std::printf("row kernels: %d check(s) failed\n", g_failures);
-    return 1;
-  }
   std::printf("row kernels: smoke checks passed\n");
-  return 0;
 }
+
+int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

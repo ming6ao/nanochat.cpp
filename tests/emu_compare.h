@@ -19,6 +19,7 @@
 #include <string>
 #include <vector>
 
+#include "gtest/gtest.h"
 #include "nanochat/kernels.h"
 #include "nanochat/tensor.h"
 #include "tools/cuda_sim/emu/cuda_emu.h"
@@ -27,17 +28,9 @@ namespace nanochat {
 namespace test {
 namespace emu {
 
-//: The failures of the checks in this translation unit.
-inline int& Failures() {
-  static int failures = 0;
-  return failures;
-}
-
-inline void Fail(const std::string& message) {
-  std::fprintf(stderr, "FAIL [schedule=%s]: %s\n",
-               ::nanochat::emu::ReverseSchedule() ? "descending" : "ascending",
-               message.c_str());
-  ++Failures();
+//: The schedule order in effect, for a failure message.
+inline const char* ScheduleName() {
+  return ::nanochat::emu::ReverseSchedule() ? "descending" : "ascending";
 }
 
 inline std::string Format(const char* fmt, ...) {
@@ -62,10 +55,8 @@ inline double Rtol() { return kComputeIsBf16 ? 0.03 : 1e-4; }
 inline void ExpectClose(const std::vector<float>& got,
                         const std::vector<float>& want,
                         const std::string& what) {
-  if (got.size() != want.size()) {
-    Fail(Format("%s: size %zu vs %zu", what.c_str(), got.size(), want.size()));
-    return;
-  }
+  ASSERT_EQ(got.size(), want.size())
+      << what << " [schedule=" << ScheduleName() << "]";
   for (std::size_t i = 0; i < got.size(); ++i) {
     // An exact match is a match, which covers the two infinities a masked
     // reduction leaves behind: `inf - inf` is a NaN and not a difference.
@@ -75,8 +66,9 @@ inline void ExpectClose(const std::vector<float>& got,
         Rtol() * std::max<double>({std::fabs(got[i]), std::fabs(want[i])});
     if (!(std::fabs(static_cast<double>(got[i]) -
                     static_cast<double>(want[i])) <= limit)) {
-      Fail(Format("%s[%zu]: emulated %.9g vs reference %.9g", what.c_str(), i,
-                  got[i], want[i]));
+      ADD_FAILURE() << what << "[" << i << "]: emulated " << got[i]
+                    << " vs reference " << want[i]
+                    << " [schedule=" << ScheduleName() << "]";
       return;
     }
   }
@@ -112,18 +104,17 @@ inline std::vector<ComputeType> ToStorage(const std::vector<float>& values) {
   return out;
 }
 
-//: Runs `cases` in both schedule orders and answers the failure count.
+//: Runs `cases` in both schedule orders.
 //: Ascending runs each thread up to its next barrier in thread order, so a
 //: reader whose index is above the writer's happens to see the write;
 //: descending runs it before the write and sees the previous phase. A family
 //: that passes one order and fails the other is missing a barrier.
-inline int RunBothOrders(void (*cases)()) {
+inline void RunBothOrders(void (*cases)()) {
   for (bool reverse : {false, true}) {
     ::nanochat::emu::SetReverseSchedule(reverse);
     cases();
   }
   ::nanochat::emu::SetReverseSchedule(false);
-  return Failures();
 }
 
 }  // namespace emu

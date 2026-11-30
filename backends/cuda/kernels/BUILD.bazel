@@ -10,6 +10,7 @@ load(
     "cuda_binary",
     "cuda_library",
     "cuda_test",
+    "gtest_deps",
     "nanochat_copts",
     "nanochat_cuda_copts",
     "precision_defines",
@@ -132,7 +133,7 @@ cc_test(
     deps = [
         ":pointwise_class",
         "//include/nanochat:nanochat",
-    ],
+    ] + gtest_deps(),
     size = "small",
 )
 
@@ -380,7 +381,7 @@ cuda_test(
         "//backends/cuda:device",
         "//backends/cuda/kernels/testing:sequence_test_utils",
         "//include/nanochat:nanochat",
-    ],
+    ] + gtest_deps(),
 )
 
 # Classifier: logit softcap + cross-entropy over the vocab slice.
@@ -574,7 +575,7 @@ cc_test(
     deps = [
         ":row_kernels",
         "//include/nanochat:nanochat",
-    ],
+    ] + gtest_deps(),
     size = "small",
     tags = ["gpu"],
 )
@@ -590,7 +591,7 @@ cc_test(
         ":row_kernels",
         ":sequence_kernels",
         "//include/nanochat:nanochat",
-    ],
+    ] + gtest_deps(),
     size = "small",
     tags = ["gpu"],
 )
@@ -613,7 +614,7 @@ cc_test(
         ":row_kernels",
         "//backends/cuda/kernels/testing:row_test_utils",
         "//include/nanochat:nanochat",
-    ],
+    ] + gtest_deps(),
     size = "small",
     tags = ["gpu"],
 )
@@ -628,7 +629,7 @@ cc_test(
         "//backends/cuda:device",
         "//backends/cuda/kernels/testing:smear_test_utils",
         "//include/nanochat:nanochat",
-    ],
+    ] + gtest_deps(),
     size = "small",
     tags = ["gpu"],
 )
@@ -642,7 +643,7 @@ cc_test(
         ":row_kernels",
         "//backends/cuda/kernels/testing:row_test_utils",
         "//include/nanochat:nanochat",
-    ],
+    ] + gtest_deps(),
     size = "small",
     tags = ["gpu"],
 )
@@ -656,7 +657,7 @@ cc_test(
         ":row_kernels",
         "//backends/cuda/kernels/testing:row_test_utils",
         "//include/nanochat:nanochat",
-    ],
+    ] + gtest_deps(),
     size = "small",
     tags = ["gpu"],
 )
@@ -670,7 +671,7 @@ cc_test(
         ":row_kernels",
         "//backends/cuda/kernels/testing:row_test_utils",
         "//include/nanochat:nanochat",
-    ],
+    ] + gtest_deps(),
     size = "small",
     tags = ["gpu"],
 )
@@ -687,7 +688,7 @@ cc_test(
         ":sequence_kernels",
         "//backends/cuda/kernels/testing:sequence_test_utils",
         "//include/nanochat:nanochat",
-    ],
+    ] + gtest_deps(),
     size = "small",
     tags = ["gpu"],
 )
@@ -701,7 +702,7 @@ cc_test(
         ":sequence_kernels",
         "//backends/cuda/kernels/testing:sequence_test_utils",
         "//include/nanochat:nanochat",
-    ],
+    ] + gtest_deps(),
     size = "small",
     tags = ["gpu"],
 )
@@ -715,7 +716,7 @@ cc_test(
         ":sequence_kernels",
         "//backends/cuda/kernels/testing:sequence_test_utils",
         "//include/nanochat:nanochat",
-    ],
+    ] + gtest_deps(),
     size = "small",
     tags = ["gpu"],
 )
@@ -732,7 +733,7 @@ cc_test(
         "//backends/cuda/kernels/testing:sequence_test_utils",
         "//include/nanochat:nanochat",
         "//tests:oracle_fixture",
-    ],
+    ] + gtest_deps(),
     size = "small",
     tags = ["gpu"],
 )
@@ -746,7 +747,7 @@ cc_test(
         ":optimizer_kernels",
         "//backends/cuda/kernels/testing:optim_test_utils",
         "//include/nanochat:nanochat",
-    ],
+    ] + gtest_deps(),
     size = "small",
     tags = ["gpu"],
 )
@@ -760,7 +761,7 @@ cc_test(
         ":optimizer_kernels",
         "//backends/cuda/kernels/testing:optim_test_utils",
         "//include/nanochat:nanochat",
-    ],
+    ] + gtest_deps(),
     size = "small",
     tags = ["gpu"],
 )
@@ -781,7 +782,7 @@ cc_test(
         ":optimizer_kernels",
         "//backends/cuda/kernels/testing:optim_test_utils",
         "//include/nanochat:nanochat",
-    ],
+    ] + gtest_deps(),
     size = "small",
     tags = ["gpu"],
 )

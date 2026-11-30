@@ -56,6 +56,10 @@
 #include <cstdio>
 #include <vector>
 
+#include "gtest/gtest.h"
+#include "nanochat/sandbox.h"
+#include "tests/test_main.h"
+
 #include "nanochat/kernels.h"
 #include "nanochat/tensor.h"
 #include "tools/cuda_sim/emu/cuda_emu.h"
@@ -114,8 +118,6 @@ struct Case {
   bool head_major = false;
 };
 
-int g_failures = 0;
-
 //: A deterministic input. The values are small enough that no score saturates,
 //: and the row maximum is large enough that the bound of the statistics can see
 //: a unit error in them. They vary enough that a wrong mask or a wrong lane map
@@ -136,20 +138,19 @@ const char* OrderName() {
   return ::nanochat::emu::ReverseSchedule() ? "descending" : "ascending";
 }
 
-void Fail(const Case& kase, const char* what, std::size_t index, double got,
-          double want) {
-  ++g_failures;
-  if (g_failures > 8) return;
-  std::fprintf(stderr,
-               "attention_hopper: %s (%s): %s[%zu] emulated %.9g, reference "
-               "%.9g\n",
-               kase.name, OrderName(), what, index, got, want);
+::testing::AssertionResult Fail(const Case& kase, const char* what,
+                                std::size_t index, double got, double want) {
+  if (std::fabs(got - want) <= kTolerance * (1.0 + std::fabs(want))) {
+    return ::testing::AssertionSuccess();
+  }
+  return ::testing::AssertionFailure()
+         << kase.name << " (" << OrderName() << ") " << what << "[" << index
+         << "] emulated " << got << ", reference " << want;
 }
 
 void ExpectClose(const Case& kase, const char* what, std::size_t index,
                  double got, double want) {
-  if (std::fabs(got - want) <= kTolerance * (1.0 + std::fabs(want))) return;
-  Fail(kase, what, index, got, want);
+  EXPECT_TRUE(Fail(kase, what, index, got, want));
 }
 
 //: The mask of one query row, which is the family's own rule and the tile's
@@ -332,7 +333,7 @@ void RunCase(const Case& kase) {
   const std::int64_t element_reads =
       ::nanochat::cuda_kernels::hopper::detail::ElementReads() - reads_before;
 
-  const int before = g_failures;
+  const bool failed_before = ::testing::Test::HasFailure();
   for (int i = 0; i < q_count; ++i) {
     ExpectClose(kase, "out", static_cast<std::size_t>(i),
                 ComputeToFloat(out[i]), reference.out[i]);
@@ -362,22 +363,16 @@ void RunCase(const Case& kase) {
           for (int d = 0; d < kDim; ++d) {
             const double got = ComputeToFloat(out[o_base + d]);
             const double want = ComputeToFloat(v[v_base + d]);
-            if (got == want) continue;
-            Fail(kase, "exact", o_base + d, got, want);
+            EXPECT_TRUE(Fail(kase, "exact", o_base + d, got, want));
           }
         }
       }
     }
   }
   const std::int64_t window_reads = ::nanochat::emu::WindowReads();
-  if (window_reads <= 0) {
-    ++g_failures;
-    std::fprintf(
-        stderr,
-        "attention_hopper: %s (%s): the value ring resolved through no "
-        "window read\n",
-        kase.name, OrderName());
-  }
+  EXPECT_GT(window_reads, 0)
+      << "attention_hopper: " << kase.name << " (" << OrderName()
+      << "): the value ring resolved through no window read";
   // A read the window answered is a read no declaration bounded. The tile
   // declares its two query panels and its key ring registers the boxes a tiled
   // copy fills, so the one operand the window answers for is the value tile it
@@ -385,19 +380,16 @@ void RunCase(const Case& kase) {
   // and a third of the reads. A declared operand that took the window stops the
   // run before this point, so a wrong number here is a read count that moved or
   // an operand that lost its declaration.
-  if (element_reads != 3 * window_reads) {
-    ++g_failures;
-    std::fprintf(
-        stderr,
-        "attention_hopper: %s (%s): %lld element reads and %lld window "
-        "reads, which is not the three-one split of the tile's operands\n",
-        kase.name, OrderName(), static_cast<long long>(element_reads),
-        static_cast<long long>(window_reads));
-  }
+  EXPECT_EQ(element_reads, 3 * window_reads)
+      << "attention_hopper: " << kase.name << " (" << OrderName()
+      << "): " << element_reads << " element reads and " << window_reads
+      << " window reads, which is not the three-one split of the "
+         "tile's operands";
   std::printf(
       "attention_hopper: %-29s %-10s %-5s (window reads %lld, element reads "
       "%lld)\n",
-      kase.name, OrderName(), g_failures == before ? "ok" : "WRONG",
+      kase.name, OrderName(),
+      (::testing::Test::HasFailure() && !failed_before) ? "WRONG" : "ok",
       static_cast<long long>(window_reads),
       static_cast<long long>(element_reads));
 }
@@ -424,7 +416,7 @@ constexpr Case kCases[] = {
 
 }  // namespace
 
-int main() {
+TEST(HopperAttentionEmuTest, Harness) {
   const auto start = std::chrono::steady_clock::now();
   // Both schedule orders, so a missing barrier is a mismatch and not a
   // coincidence: ascending runs each thread to its next barrier in thread
@@ -438,11 +430,7 @@ int main() {
   const double seconds =
       std::chrono::duration<double>(std::chrono::steady_clock::now() - start)
           .count();
-  if (g_failures != 0) {
-    std::fprintf(stderr, "attention_hopper: %d check(s) failed in %.1f s\n",
-                 g_failures, seconds);
-    return 1;
-  }
-  std::printf("attention_hopper: ok in %.1f s\n", seconds);
-  return 0;
+  std::printf("attention_hopper: %.1f s\n", seconds);
 }
+
+int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

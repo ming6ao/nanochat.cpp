@@ -58,9 +58,11 @@
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "gtest/gtest.h"
 #include "nanochat/model_spec.h"
 #include "src/json.h"
 #include "tests/oracle_fixture.h"
+#include "tests/test_main.h"
 
 namespace {
 
@@ -83,17 +85,6 @@ constexpr const char* kProbeModel = "isolation-probe";
 //: flagship's 2048 so the two models derive different `Config`s, which is what
 //: makes "a second model" a fact rather than a rename.
 constexpr int kProbeSeqLen = 1024;
-
-int g_failures = 0;
-
-void Fail(const std::string& message) {
-  std::fprintf(stderr, "FAIL: %s\n", message.c_str());
-  ++g_failures;
-}
-
-void Check(bool condition, const std::string& what) {
-  if (!condition) Fail(what);
-}
 
 std::string Format(const char* fmt, ...) {
   char buffer[1024];
@@ -149,9 +140,7 @@ std::uint32_t ReadU32(const std::uint8_t* p) {
 const Value* Member(const Value& object, const char* key,
                     const std::string& where) {
   const Value* value = object.Find(key);
-  if (value == nullptr) {
-    Fail(where + ": no \"" + key + "\"");
-  }
+  EXPECT_NE(value, nullptr) << where + ": no \"" + key + "\"";
   return value;
 }
 
@@ -160,7 +149,7 @@ std::string WantString(const Value& object, const char* key,
   const Value* value = Member(object, key, where);
   if (value == nullptr) return std::string();
   if (!value->is_string()) {
-    Fail(where + ": \"" + key + "\" is not a string");
+    ADD_FAILURE() << where + ": \"" + key + "\" is not a string";
     return std::string();
   }
   return value->string();
@@ -172,7 +161,7 @@ int WantInt(const Value& object, const char* key, const std::string& where,
   if (value == nullptr) return fallback;
   int out = fallback;
   if (!value->Integer(&out)) {
-    Fail(where + ": \"" + key + "\" is not an integer");
+    ADD_FAILURE() << where + ": \"" + key + "\" is not an integer";
     return fallback;
   }
   return out;
@@ -183,7 +172,7 @@ bool WantBool(const Value& object, const char* key, const std::string& where,
   const Value* value = Member(object, key, where);
   if (value == nullptr) return fallback;
   if (!value->is_bool()) {
-    Fail(where + ": \"" + key + "\" is not a boolean");
+    ADD_FAILURE() << where + ": \"" + key + "\" is not a boolean";
     return fallback;
   }
   return value->boolean();
@@ -195,7 +184,7 @@ const std::vector<Value>& WantArray(const Value& object, const char* key,
   const Value* value = Member(object, key, where);
   if (value == nullptr) return kEmpty;
   if (!value->is_array()) {
-    Fail(where + ": \"" + key + "\" is not an array");
+    ADD_FAILURE() << where + ": \"" + key + "\" is not an array";
     return kEmpty;
   }
   return value->array();
@@ -341,67 +330,68 @@ void CheckFixtureIsSelfDescribing(const std::string& model_dir,
   const std::string file = WantString(manifest_entry, "file", "manifest");
   const std::string where = kModel + std::string("/") + file;
   const std::string path = model_dir + "/" + file;
-  Check(FileExists(path), where + ": the committed fixture exists");
+  EXPECT_TRUE(FileExists(path)) << where + ": the committed fixture exists";
   if (!FileExists(path)) return;
 
   const std::vector<std::uint8_t> bytes = ReadBytes(path);
   const int size = WantInt(manifest_entry, "size_bytes", where,
                            static_cast<int>(bytes.size()));
-  Check(static_cast<std::size_t>(size) == bytes.size(),
-        Format("%s: size %zu matches the manifest's %d", where.c_str(),
-               bytes.size(), size));
-  Check(Fnv1a64(bytes) == WantString(manifest_entry, "fnv1a64", where),
-        where + ": fnv1a64 re-derives from the bytes");
-  Check(WantInt(manifest_entry, "record_count", where) ==
-            WantInt(tolerance_entry, "record_count", where),
-        where + ": the manifest and tolerances.json agree on the record count");
-  Check(WantString(manifest_entry, "sha256", where) ==
-            WantString(tolerance_entry, "sha256", where),
-        where + ": the manifest and tolerances.json pin the same sha256");
-  Check(!WantString(tolerance_entry, "precision", where).empty(),
-        where +
-            ": the tolerance contract names the precision it was recorded "
-            "at");
+  EXPECT_TRUE(static_cast<std::size_t>(size) == bytes.size())
+      << Format("%s: size %zu matches the manifest's %d", where.c_str(),
+                bytes.size(), size);
+  EXPECT_TRUE(Fnv1a64(bytes) == WantString(manifest_entry, "fnv1a64", where))
+      << where + ": fnv1a64 re-derives from the bytes";
+  EXPECT_TRUE(WantInt(manifest_entry, "record_count", where) ==
+              WantInt(tolerance_entry, "record_count", where))
+      << where + ": the manifest and tolerances.json agree on the record count";
+  EXPECT_TRUE(WantString(manifest_entry, "sha256", where) ==
+              WantString(tolerance_entry, "sha256", where))
+      << where + ": the manifest and tolerances.json pin the same sha256";
+  EXPECT_TRUE(!WantString(tolerance_entry, "precision", where).empty())
+      << where +
+             ": the tolerance contract names the precision it was recorded "
+             "at";
 
   // The container's own words: magic and version. A fixture whose version is
   // not in the reader's acceptance set throws here rather than comparing.
   const std::string magic = WantString(manifest_entry, "magic", where);
-  Check(
-      bytes.size() >= 12 &&
-          std::string(reinterpret_cast<const char*>(bytes.data()), 8) == magic,
-      where + ": the bytes carry the manifest's magic (" + magic + ")");
+  EXPECT_TRUE(bytes.size() >= 12 &&
+              std::string(reinterpret_cast<const char*>(bytes.data()), 8) ==
+                  magic)
+      << where + ": the bytes carry the manifest's magic (" + magic + ")";
   const int declared_version = WantInt(manifest_entry, "format_version", where);
-  Check(bytes.size() >= 12 &&
-            static_cast<int>(ReadU32(bytes.data() + 8)) == declared_version,
-        where + ": the bytes carry the manifest's format version");
-  Check(nanochat::oracle::AcceptFixtureVersion(
-            static_cast<std::uint32_t>(declared_version))
-            .ok(),
-        where +
-            ": the declared format version is in the reader's acceptance "
-            "set");
+  EXPECT_TRUE(bytes.size() >= 12 &&
+              static_cast<int>(ReadU32(bytes.data() + 8)) == declared_version)
+      << where + ": the bytes carry the manifest's format version";
+  EXPECT_TRUE(nanochat::oracle::AcceptFixtureVersion(
+                  static_cast<std::uint32_t>(declared_version))
+                  .ok())
+      << where +
+             ": the declared format version is in the reader's acceptance "
+             "set";
 
   const Fixture fixture = Fixture::Load(origin, path);
-  Check(fixture.magic() == magic, where + ": the reader reports the magic");
-  Check(static_cast<int>(fixture.format_version()) == declared_version,
-        where + ": the reader reports the format version");
-  Check(static_cast<int>(fixture.size()) ==
-            WantInt(tolerance_entry, "record_count", where),
-        where + ": the reader counts the records the model declares");
+  EXPECT_TRUE(fixture.magic() == magic)
+      << where + ": the reader reports the magic";
+  EXPECT_TRUE(static_cast<int>(fixture.format_version()) == declared_version)
+      << where + ": the reader reports the format version";
+  EXPECT_TRUE(static_cast<int>(fixture.size()) ==
+              WantInt(tolerance_entry, "record_count", where))
+      << where + ": the reader counts the records the model declares";
 
   // Record names and their order are part of the fixture: a reordered file is
   // a different fixture.
   const std::vector<Value>& names =
       WantArray(manifest_entry, "record_names", where);
-  Check(names.size() == fixture.size(),
-        where + ": the manifest lists one name per record");
+  EXPECT_TRUE(names.size() == fixture.size())
+      << where + ": the manifest lists one name per record";
   for (std::size_t i = 0; i < names.size() && i < fixture.names().size(); ++i) {
     if (!names[i].is_string() || names[i].string() != fixture.names()[i]) {
-      Fail(
-          Format("%s: record %zu is \"%s\" in the bytes but \"%s\" in the "
-                 "manifest",
-                 where.c_str(), i, fixture.names()[i].c_str(),
-                 names[i].is_string() ? names[i].string().c_str() : "?"));
+      ADD_FAILURE() << Format(
+          "%s: record %zu is \"%s\" in the bytes but \"%s\" in the "
+          "manifest",
+          where.c_str(), i, fixture.names()[i].c_str(),
+          names[i].is_string() ? names[i].string().c_str() : "?");
       break;
     }
   }
@@ -414,8 +404,8 @@ void CheckFixtureIsSelfDescribing(const std::string& model_dir,
       WantArray(tolerance_entry, "records", where);
   for (const std::string& name : fixture.names()) {
     if (SelectBound(tolerance_entry, name) == nullptr) {
-      Fail(where + ": record \"" + name +
-           "\" has no tolerance selector in tolerances.json");
+      ADD_FAILURE() << where + ": record \"" + name +
+                           "\" has no tolerance selector in tolerances.json";
       continue;
     }
     for (std::size_t i = 0; i < selectors.size(); ++i) {
@@ -423,27 +413,26 @@ void CheckFixtureIsSelfDescribing(const std::string& model_dir,
     }
   }
   for (std::size_t i = 0; i < selectors.size(); ++i) {
-    if (!used[i]) {
-      Fail(where + ": selector \"" + SelectorPattern(selectors[i]) +
-           "\" matches no record; the coverage claim in tolerances.json is "
-           "false");
-    }
+    EXPECT_TRUE(used[i])
+        << where + ": selector \"" + SelectorPattern(selectors[i]) +
+               "\" matches no record; the coverage claim in tolerances.json is "
+               "false";
   }
 
   // The source the package was copied from, and the copy's identity. This
   // release keeps both directories (`models/<name>/fixtures` and `tests/data`)
   // and pins them equal, so a divergence is a failure rather than a preference.
   const std::string source = WantString(tolerance_entry, "source", where);
-  Check(source == WantString(manifest_entry, "source", where),
-        where + ": the manifest and tolerances.json name the same source");
+  EXPECT_TRUE(source == WantString(manifest_entry, "source", where))
+      << where + ": the manifest and tolerances.json name the same source";
   if (WantBool(manifest_entry, "byte_identical_to_source", where)) {
     const std::string source_path = model_dir + "/../../" + source;
     const bool exists = FileExists(source_path);
-    Check(exists, where + ": the source " + source + " still exists");
+    EXPECT_TRUE(exists) << where + ": the source " + source + " still exists";
     if (exists) {
-      Check(
-          ReadBytes(source_path) == bytes,
-          where + ": the model package's copy is byte-identical to " + source);
+      EXPECT_TRUE(ReadBytes(source_path) == bytes)
+          << where + ": the model package's copy is byte-identical to " +
+                 source;
     }
   }
 }
@@ -465,38 +454,38 @@ void CheckFixtureWithinTolerances(const std::string& model_dir,
   const Fixture committed = Fixture::Load(origin, committed_path);
   const Fixture generated = Fixture::Load(
       FixtureOrigin{std::string("regenerated"), source}, generated_path);
-  Check(committed.magic() == generated.magic(),
-        where + ": the regenerated container carries the same magic");
-  Check(committed.format_version() == generated.format_version(),
-        where + ": the regenerated container carries the same format version");
-  if (committed.names() != generated.names()) {
-    Fail(where +
-         ": the regenerated record names or their order differ from "
-         "the committed fixture");
-    return;
-  }
+  EXPECT_TRUE(committed.magic() == generated.magic())
+      << where + ": the regenerated container carries the same magic";
+  EXPECT_TRUE(committed.format_version() == generated.format_version())
+      << where + ": the regenerated container carries the same format version";
+  ASSERT_EQ(committed.names(), generated.names())
+      << where +
+             ": the regenerated record names or their order differ from "
+             "the committed fixture";
   for (const std::string& name : committed.names()) {
     const Tensor& want = committed.Get(name);
     const Tensor& got = generated.Get(name);
     if (want.dtype != got.dtype || want.shape != got.shape) {
-      Fail(where + ": record \"" + name + "\" changed dtype or shape");
+      ADD_FAILURE() << where + ": record \"" + name +
+                           "\" changed dtype or shape";
       continue;
     }
     const Value* selector = SelectBound(tolerance_entry, name);
     if (selector == nullptr) {
-      Fail(where + ": record \"" + name + "\" has no tolerance selector");
+      ADD_FAILURE() << where + ": record \"" + name +
+                           "\" has no tolerance selector";
       continue;
     }
     const Value* bound = selector->Find("bound");
     if (bound == nullptr || !bound->is_object()) {
-      Fail(where + ": record \"" + name + "\" names a selector with no bound");
+      ADD_FAILURE() << where + ": record \"" + name +
+                           "\" names a selector with no bound";
       continue;
     }
     const std::string detail =
         ComparePayload(want, got, *bound, where + ": record \"" + name + "\"");
-    if (!detail.empty()) {
-      Fail(where + ": record \"" + name + "\": " + detail);
-    }
+    EXPECT_TRUE(detail.empty())
+        << where + ": record \"" + name + "\": " + detail;
   }
 }
 
@@ -614,106 +603,109 @@ void CheckSecondModelIsIsolated(const std::string& model_dir,
     before[file] = Fnv1a64(bytes);
     before_size[file] = bytes.size();
   }
-  Check(!before.empty(),
-        "the flagship package has committed fixtures to protect");
+  EXPECT_TRUE(!before.empty())
+      << "the flagship package has committed fixtures to protect";
 
   // Build the second model, in a scratch directory that is not the repository.
   const std::string scratch = CreateScratchDirectory();
   const std::string probe_path = scratch + "/spec.json";
   WriteFile(probe_path, ProbeSpecJson());
-  Check(Contains(scratch, "nanochat-isolation-") &&
-            !Contains(probe_path, model_dir),
-        "the fabricated spec is written into the test's scratch directory, not "
-        "into a model package: the second model is not committed (section 2)");
+  EXPECT_TRUE(Contains(scratch, "nanochat-isolation-") &&
+              !Contains(probe_path, model_dir))
+      << "the fabricated spec is written into the test's scratch directory, "
+         "not "
+         "into a model package: the second model is not committed (section 2)";
 
   const absl::StatusOr<nanochat::ModelSpec> parsed =
       nanochat::ParseModelSpec(probe_path);
-  Check(parsed.ok(), "the fabricated spec parses through the real reader: " +
-                         std::string(parsed.status().message()));
+  EXPECT_TRUE(parsed.ok())
+      << "the fabricated spec parses through the real reader: " +
+             std::string(parsed.status().message());
   if (!parsed.ok()) return;
   const nanochat::ModelSpec& probe = *parsed;
-  Check(probe.name == kProbeModel,
-        "the fabricated spec names its own model: " + probe.name);
+  EXPECT_TRUE(probe.name == kProbeModel)
+      << "the fabricated spec names its own model: " + probe.name;
   const absl::Status probe_valid = nanochat::ValidateModelSpec(probe);
-  Check(probe_valid.ok(),
-        "the fabricated spec passes the closed-field-set validation: " +
-            std::string(probe_valid.message()));
+  EXPECT_TRUE(probe_valid.ok())
+      << "the fabricated spec passes the closed-field-set validation: " +
+             std::string(probe_valid.message());
 
   // The two models are different models: same mechanisms, different derived
   // dimensions. A rename would prove nothing.
   const nanochat::ModelSpec& flagship = nanochat::DefaultModelSpec();
-  Check(probe.requires_features == flagship.requires_features,
-        "the fabricated model requires the same mechanisms as the flagship");
+  EXPECT_TRUE(probe.requires_features == flagship.requires_features)
+      << "the fabricated model requires the same mechanisms as the flagship";
   const absl::StatusOr<nanochat::Config> probe_derived =
       nanochat::ModelSpecToConfig(probe);
   const absl::StatusOr<nanochat::Config> flagship_derived =
       nanochat::ModelSpecToConfig(flagship);
-  Check(probe_derived.ok(), "the fabricated spec derives a Config: " +
-                                std::string(probe_derived.status().message()));
-  Check(flagship_derived.ok(),
-        "the flagship spec derives a Config: " +
-            std::string(flagship_derived.status().message()));
+  EXPECT_TRUE(probe_derived.ok())
+      << "the fabricated spec derives a Config: " +
+             std::string(probe_derived.status().message());
+  EXPECT_TRUE(flagship_derived.ok())
+      << "the flagship spec derives a Config: " +
+             std::string(flagship_derived.status().message());
   if (!probe_derived.ok() || !flagship_derived.ok()) return;
   const nanochat::Config& probe_config = *probe_derived;
   const nanochat::Config& flagship_config = *flagship_derived;
-  Check(probe_config.seq_len == kProbeSeqLen,
-        Format("the fabricated model keeps its own context (%d)",
-               probe_config.seq_len));
-  Check(flagship_config.seq_len == 2048,
-        Format("the flagship model keeps its own context (%d)",
-               flagship_config.seq_len));
-  Check(probe_config.seq_len != flagship_config.seq_len,
-        "the two models derive different contexts");
-  Check(probe.blocks.size() != flagship.blocks.size(),
-        "the fabricated model's block list is its own");
+  EXPECT_TRUE(probe_config.seq_len == kProbeSeqLen) << Format(
+      "the fabricated model keeps its own context (%d)", probe_config.seq_len);
+  EXPECT_TRUE(flagship_config.seq_len == 2048) << Format(
+      "the flagship model keeps its own context (%d)", flagship_config.seq_len);
+  EXPECT_TRUE(probe_config.seq_len != flagship_config.seq_len)
+      << "the two models derive different contexts";
+  EXPECT_TRUE(probe.blocks.size() != flagship.blocks.size())
+      << "the fabricated model's block list is its own";
 
   // Nothing about the second model is committed, and its fixtures are
   // unreachable: a fixture is resolved from a model package, so a model with no
   // package can never hand back another model's bytes.
   const std::string probe_models = ParentDirectory(model_dir);
   const std::vector<std::string> packages = ModelPackages(probe_models);
-  Check(packages.size() == 1 && packages[0] == kModel,
-        "the tree holds exactly one model package, the flagship");
-  Check(nanochat::oracle::FindModelPackageDirectory(kProbeModel).empty(),
-        "no models/isolation-probe/spec.json was committed");
-  Check(nanochat::oracle::FindModelFixturesDirectory(kProbeModel).empty(),
-        "no models/isolation-probe/fixtures directory was committed");
+  EXPECT_TRUE(packages.size() == 1 && packages[0] == kModel)
+      << "the tree holds exactly one model package, the flagship";
+  EXPECT_TRUE(nanochat::oracle::FindModelPackageDirectory(kProbeModel).empty())
+      << "no models/isolation-probe/spec.json was committed";
+  EXPECT_TRUE(nanochat::oracle::FindModelFixturesDirectory(kProbeModel).empty())
+      << "no models/isolation-probe/fixtures directory was committed";
   bool threw = false;
   try {
     FixtureSet::ForModel(kProbeModel);
   } catch (const std::runtime_error&) {
     threw = true;
   }
-  Check(threw,
-        "FixtureSet::ForModel refuses a model with no package instead of "
-        "resolving a fixture by shape");
+  EXPECT_TRUE(threw)
+      << "FixtureSet::ForModel refuses a model with no package instead of "
+         "resolving a fixture by shape";
 
   // The default model's fixtures are unchanged, byte for byte.
   for (const std::pair<const std::string, std::string>& entry : before) {
     const std::string path = model_dir + "/" + entry.first;
-    Check(FileExists(path),
-          entry.first + ": the committed fixture is still there");
+    EXPECT_TRUE(FileExists(path))
+        << entry.first + ": the committed fixture is still there";
     if (!FileExists(path)) continue;
     const std::vector<std::uint8_t> bytes = ReadBytes(path);
-    Check(bytes.size() == before_size[entry.first],
-          Format("%s: size %zu is unchanged after the second model was built",
-                 entry.first.c_str(), bytes.size()));
-    Check(Fnv1a64(bytes) == entry.second,
-          entry.first +
-              ": fnv1a64 is unchanged after the second model was "
-              "built");
+    EXPECT_TRUE(bytes.size() == before_size[entry.first])
+        << Format("%s: size %zu is unchanged after the second model was built",
+                  entry.first.c_str(), bytes.size());
+    EXPECT_TRUE(Fnv1a64(bytes) == entry.second)
+        << entry.first +
+               ": fnv1a64 is unchanged after the second model was "
+               "built";
   }
 
   // And the flagship's own spec still parses as the flagship: building a second
   // model rewrote nothing on the first model's axis.
   const absl::StatusOr<nanochat::ModelSpec> reread =
       nanochat::ParseModelSpec(model_dir + "/spec.json");
-  Check(reread.ok(), "models/nanochat-default/spec.json still parses: " +
-                         std::string(reread.status().message()));
-  Check(reread.ok() && reread->name == kModel,
-        "models/nanochat-default/spec.json still names the flagship");
-  Check(reread.ok() && reread->dimensions.seq_len == flagship_config.seq_len,
-        "the flagship spec's dimensions are unchanged");
+  EXPECT_TRUE(reread.ok())
+      << "models/nanochat-default/spec.json still parses: " +
+             std::string(reread.status().message());
+  EXPECT_TRUE(reread.ok() && reread->name == kModel)
+      << "models/nanochat-default/spec.json still names the flagship";
+  EXPECT_TRUE(reread.ok() &&
+              reread->dimensions.seq_len == flagship_config.seq_len)
+      << "the flagship spec's dimensions are unchanged";
 }
 
 // The fixture set of the flagship resolves through the model package and
@@ -721,56 +713,52 @@ void CheckSecondModelIsIsolated(const std::string& model_dir,
 // keyed by its model rather than by its shape.
 void CheckFixtureSetIsKeyedByModel(const std::string& model_dir) {
   FixtureSet set = FixtureSet::ForModel(kModel);
-  Check(set.model() == kModel,
-        "the fixture set names the model it was built for");
-  Check(set.directory() == model_dir || Contains(set.directory(), kModel),
-        "the fixture set resolved models/nanochat-default/fixtures: " +
-            set.directory());
-  Check(set.Has("debug_state.bin"), "the fixture set finds the oracle fixture");
+  EXPECT_TRUE(set.model() == kModel)
+      << "the fixture set names the model it was built for";
+  EXPECT_TRUE(set.directory() == model_dir || Contains(set.directory(), kModel))
+      << "the fixture set resolved models/nanochat-default/fixtures: " +
+             set.directory();
+  EXPECT_TRUE(set.Has("debug_state.bin"))
+      << "the fixture set finds the oracle fixture";
   const Fixture& fixture = set.Load("debug_state.bin");
-  Check(fixture.origin().model == kModel,
-        "a fixture loaded through the set carries its model");
-  Check(fixture.origin().file == "debug_state.bin",
-        "a fixture loaded through the set carries its file");
-  Check(set.Record("debug_state.bin", "config/layers").scalar_int() > 0,
-        "a record is reached as (model, file, record)");
+  EXPECT_TRUE(fixture.origin().model == kModel)
+      << "a fixture loaded through the set carries its model";
+  EXPECT_TRUE(fixture.origin().file == "debug_state.bin")
+      << "a fixture loaded through the set carries its file";
+  EXPECT_TRUE(set.Record("debug_state.bin", "config/layers").scalar_int() > 0)
+      << "a record is reached as (model, file, record)";
   bool threw = false;
   try {
     set.Path("../debug_state.bin");
   } catch (const std::runtime_error&) {
     threw = true;
   }
-  Check(threw, "a fixture path may not escape its model package");
+  EXPECT_TRUE(threw) << "a fixture path may not escape its model package";
 }
 
 }  // namespace
 
-int main() {
+TEST(ModelIsolationTest, Harness) {
   try {
     const std::string model_dir =
         nanochat::oracle::FindModelPackageDirectory(kModel);
-    if (model_dir.empty()) {
-      std::fprintf(stderr,
-                   "FAIL: models/%s is not in the runfiles; the gate cannot "
-                   "read a model package\n",
-                   kModel);
-      return 1;
-    }
+    ASSERT_FALSE(model_dir.empty())
+        << "models/" << kModel
+        << " is not in the runfiles; the gate cannot read a model package";
     const Value manifest = ParseJsonFile(model_dir + "/fixtures/manifest.json");
     const Value tolerances = ParseJsonFile(model_dir + "/tolerances.json");
-    Check(WantString(manifest, "model", "manifest") == kModel,
-          "the manifest names the model it belongs to");
-    Check(WantString(tolerances, "model", "tolerances") == kModel,
-          "tolerances.json names the model it belongs to");
+    EXPECT_TRUE(WantString(manifest, "model", "manifest") == kModel)
+        << "the manifest names the model it belongs to";
+    EXPECT_TRUE(WantString(tolerances, "model", "tolerances") == kModel)
+        << "tolerances.json names the model it belongs to";
 
     // The two files describe the same fixture set. A fixture in one and not the
     // other is a gate that cannot decide.
     std::map<std::string, const Value*> manifest_by_file;
     for (const Value& entry : WantArray(manifest, "fixtures", "manifest")) {
       const std::string file = WantString(entry, "file", "manifest");
-      if (manifest_by_file.count(file) != 0) {
-        Fail(file + ": the manifest lists the fixture twice");
-      }
+      EXPECT_EQ(manifest_by_file.count(file), 0u)
+          << file + ": the manifest lists the fixture twice";
       manifest_by_file[file] = &entry;
     }
     std::size_t tolerance_entries = 0;
@@ -778,29 +766,23 @@ int main() {
       ++tolerance_entries;
       const std::string file = WantString(entry, "file", "tolerances");
       const auto found = manifest_by_file.find(file);
-      Check(found != manifest_by_file.end(),
-            file + ": tolerances.json names a fixture the manifest does not");
+      EXPECT_TRUE(found != manifest_by_file.end())
+          << file + ": tolerances.json names a fixture the manifest does not";
       if (found == manifest_by_file.end()) continue;
       const FixtureOrigin origin{kModel, file};
       CheckFixtureIsSelfDescribing(model_dir, *found->second, entry, origin);
       CheckFixtureWithinTolerances(model_dir, entry, origin);
     }
-    Check(tolerance_entries == manifest_by_file.size(),
-          Format("every committed fixture has a tolerance entry (%zu of %zu)",
-                 tolerance_entries, manifest_by_file.size()));
+    EXPECT_TRUE(tolerance_entries == manifest_by_file.size())
+        << Format("every committed fixture has a tolerance entry (%zu of %zu)",
+                  tolerance_entries, manifest_by_file.size());
 
     CheckFixtureSetIsKeyedByModel(model_dir);
     CheckSecondModelIsIsolated(model_dir, manifest);
   } catch (const std::exception& error) {
-    std::fprintf(stderr, "FAIL: %s\n", error.what());
-    ++g_failures;
-  }
-
-  if (g_failures != 0) {
-    std::fprintf(stderr, "model_isolation_test: %d check(s) failed\n",
-                 g_failures);
-    return 1;
+    FAIL() << error.what();
   }
   std::printf("model_isolation_test: %s is isolated\n", kModel);
-  return 0;
 }
+
+int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }
