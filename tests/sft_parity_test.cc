@@ -37,8 +37,10 @@
 //
 // The test is a whole-driver gate on the CPU reference backend, so it carries
 // no tag at all: it costs about 40 ms, the T0 loop runs it, and
-// `tools/nanochat test //tests:sft_parity_test` is the named run. It is
-// fp32-only and needs no torch, no network, and no reference checkout.
+// `tools/nanochat test //tests:sft_parity_test` is the named run. It needs no
+// torch, no network, and no reference checkout. A bf16 build compares the same
+// fp32 fixture through a cross-precision band, and it states that it does not
+// compare the final parameter record.
 
 #include <algorithm>
 #include <cmath>
@@ -79,14 +81,33 @@ using nanochat::oracle::Tensor;
 // `//tests:sft_step_parity_test` documents: the reference is an fp32 torch run
 // and this recipe's `adam_eps = 1e-10` amplifies the last bits of a near-zero
 // gradient, so the trajectory agrees to about a thousandth and not to `1e-5`.
-constexpr double kLossAtol = 2e-3;
-constexpr double kLossRtol = 2e-3;
-constexpr double kScheduleAtol = 1e-5;
-constexpr double kScheduleRtol = 1e-5;
+constexpr double kFp32LossAtol = 2e-3;
+constexpr double kFp32LossRtol = 2e-3;
+constexpr double kFp32ParamL2Atol = 1e-3;
+constexpr double kFp32ParamL2Rtol = 5e-3;
+
+// A bf16 build drives the same driver against the same fp32 loop fixture,
+// through a cross-precision band, as `//tests:train_parity_test` does. The
+// measured maxima of the loss curve are `1.03e-3` in fp32 and `4.06e-3` in
+// bf16, so the bf16 band is `5e-3` absolute; the relative term stays as it is.
+constexpr double kBf16LossAtol = 5e-3;
+constexpr double kBf16LossRtol = 2e-3;
+
+// The bits per byte is a mean over the whole validation set, so a coarse
+// precision barely moves it: the measured maxima are `1.48e-4` in fp32 and
+// `9.73e-5` in bf16, against a bound that keeps sixty times the larger.
 constexpr double kBpbAtol = 1e-3;
 constexpr double kBpbRtol = 1e-2;
-constexpr double kParamL2Atol = 1e-3;
-constexpr double kParamL2Rtol = 5e-3;
+
+// The schedule is computed from the progress counter and not from the
+// arithmetic, so one bound holds in every precision: the measured maximum is
+// `3.58e-7`.
+constexpr double kScheduleAtol = 1e-5;
+constexpr double kScheduleRtol = 1e-5;
+
+inline bool Fp32Build() { return nanochat::testutil::kFp32Compute; }
+inline double LossAtol() { return Fp32Build() ? kFp32LossAtol : kBf16LossAtol; }
+inline double LossRtol() { return Fp32Build() ? kFp32LossRtol : kBf16LossRtol; }
 
 double g_max_loss_error = 0.0;
 double g_max_schedule_error = 0.0;
@@ -433,7 +454,7 @@ void RunParity(const std::string& loop_path, const std::string& step_path,
     const double want_loss = ScalarF32(loop, "train/loss/" + std::to_string(k));
     const double diff = std::fabs(line.loss - want_loss);
     g_max_loss_error = std::max(g_max_loss_error, diff);
-    EXPECT_TRUE(Within(line.loss, want_loss, kLossAtol, kLossRtol))
+    EXPECT_TRUE(Within(line.loss, want_loss, LossAtol(), LossRtol()))
         << Format("train/loss/%d: got %.9g want %.9g (|diff|=%.3g)", k,
                   line.loss, want_loss, diff);
   }
@@ -508,7 +529,15 @@ void RunParity(const std::string& loop_path, const std::string& step_path,
                 recipe.total_batch_size, expected_total);
   // The final parameters. As in `//tests:sft_step_parity_test`, the gate is the
   // total L2 norm of the whole parameter set, which is the same reference run's
-  // `step/8/param_l2`; a per-element bound cannot hold on this recipe.
+  // `step/8/param_l2`; a per-element bound cannot hold on this recipe. It is
+  // the end of an eight-step trajectory, so a low-precision build states that
+  // it does not compare it (`tests/param_stage.h`).
+  if (!Fp32Build()) {
+    std::printf(
+        "sft_parity: the final parameter L2 is not compared in a "
+        "low-precision build (it is the end of an fp32 trajectory)\n");
+    return;
+  }
   double total = 0.0;
   for (const TensorRecord& record : written.tensors()) {
     const std::size_t count = record.data.size() / sizeof(float);
@@ -521,7 +550,7 @@ void RunParity(const std::string& loop_path, const std::string& step_path,
   const double want_norm = ScalarF32(step, "step/8/param_l2");
   const double diff = std::fabs(norm - want_norm);
   g_max_param_l2_error = std::max(g_max_param_l2_error, diff);
-  EXPECT_TRUE(Within(norm, want_norm, kParamL2Atol, kParamL2Rtol))
+  EXPECT_TRUE(Within(norm, want_norm, kFp32ParamL2Atol, kFp32ParamL2Rtol))
       << Format("final parameter L2: got %.9g want %.9g (|diff|=%.3g)", norm,
                 want_norm, diff);
 }
@@ -530,13 +559,10 @@ void RunParity(const std::string& loop_path, const std::string& step_path,
 
 TEST(SftParityTest, Harness) {
   // This fixture is a whole loop: it drives every iteration and compares the
-  // end of the run, its bits per byte, and its log. A low-precision build
-  // separates from that trajectory, so this leg states that it did not run. The
-  // per-step gate is `//tests:sft_step_parity_test`, which compares the first
-  // step in every precision.
-  if (nanochat::testutil::SkipFp32Golden("golden")) {
-    GTEST_SKIP() << "the golden is an fp32 loop trajectory";
-  }
+  // end of the run, its bits per byte, and its log. A bf16 build compares the
+  // same fp32 fixture through a cross-precision band, and it states that it
+  // does not compare the final parameter record, which is the end of the
+  // trajectory. The per-step gate is `//tests:sft_step_parity_test`.
   const absl::Status gate1 = nanochat::RunCatching([&] {
     RunParity(LocateFile(1, "tests/data/sft_loop_fixture.bin"),
               LocateFile(2, "tests/data/sft_step_fixture.bin"),

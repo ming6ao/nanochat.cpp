@@ -179,7 +179,7 @@
       "sha256": "28f6f8f174a471fd6772c0ab947bde02a282ce307acf7687d27a6f9bbf7d4e6e",
       "precision": "fp32",
       "record_count": 43,
-      "coverage": "every record name in manifest.json resolves to exactly one bound; the first matching entry wins",
+      "coverage": "every record name in manifest.json resolves to exactly one bound; the first matching entry wins. The numbers are the fp32 bounds, and a bf16 build compares this file through the cross-precision band that each result entry states in its source",
       "records": [
         {
           "match": "config/*",
@@ -208,7 +208,7 @@
             "mode": "absolute",
             "atol": 0.0001,
             "rtol": 0.0001,
-            "source": "tests/score_parity_test.cc kTolerance"
+            "source": "tests/score_parity_test.cc: kFp32Tolerance for an fp32 build, and kBf16Tolerance for a bf16 build, which compares this fp32 golden through a measured cross-precision band (worst |diff| / (1 + |want|) of 0.00268 on the nll and 0.0068 on the focused logits)"
           }
         },
         {
@@ -217,14 +217,14 @@
             "mode": "absolute",
             "atol": 0.0001,
             "rtol": 0.0001,
-            "source": "tests/score_parity_test.cc kTolerance"
+            "source": "tests/score_parity_test.cc: kFp32Tolerance for an fp32 build, and kBf16Tolerance for a bf16 build, which compares this fp32 golden through a measured cross-precision band (worst |diff| / (1 + |want|) of 0.00268 on the nll and 0.0068 on the focused logits)"
           }
         },
         {
           "match": "result/argmax",
           "bound": {
             "mode": "exact",
-            "source": "tests/score_parity_test.cc: argmax is exact"
+            "source": "tests/score_parity_test.cc: the argmax is exact in an fp32 build, and a bf16 build allows at most kArgmaxMoveBudget moved positions; the committed bf16 run moves none"
           }
         },
         {

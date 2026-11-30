@@ -158,8 +158,8 @@ The mechanism:
 A bf16 build cannot reproduce a committed fp32 *trajectory*: each step of a
 parity fixture trains from the previous step's parameters, so a build that
 rounds differently separates from the record and never returns. The measured
-bf16 error is a parameter L2 of `0.552` after five steps against a bound of
-`1e-3`.
+bf16 error is a parameter L2 of `0.552` after the fixture's twenty steps,
+against a bound of `1e-3`.
 
 The first step is different in kind, because it starts from the fixture's own
 parameters. A bf16 build therefore compares step 0 and the first step of
@@ -168,35 +168,53 @@ twice the measured first-step error, and it states that it does not compare the
 final-parameter record. `tests/param_stage.h` states the rule and
 `//tests:precision_bf16` runs the legs.
 
-Two gates cover a low precision. The numeric trace carries a bf16 and an fp8
-section, and it compares each through the record classes of
-[testing.md](testing.md#record-classes-and-where-the-bounds-live). The second
-gate is a reference bf16 golden, which the next paragraph states.
+Two schemes give a low-precision build a verdict. The tree uses the cheaper one
+wherever it holds.
 
-The oracle phase has a bf16 golden beside the fp32 one: `debug_state_bf16.bin`
-is written by `tools/dump_fixtures.py oracle --precision bf16`, from the
-reference's own bf16 path on the CPU. It records the same forward, backward, and
-optimizer trajectory, and `//tests:oracle_test` compares the golden of its own
-build precision, so a bf16 build now carries a reference verdict on this phase
-instead of a skip. The measured bf16 maxima are a forward of `1.22e-4`, a
-backward of `1.71e-3`, an optimizer step of `7.76e-3`, a first-step loss of
-`4.68e-4`, and a first-step parameter set of `4.55e-2`. Each bound is at least
-twice its measurement, and the test prints every maximum on every run.
+The first scheme is a reference golden of the same precision. The oracle phase
+has one. `debug_state_bf16.bin` is written by `tools/dump_fixtures.py oracle
+--precision bf16` from the reference's own bf16 path on the CPU, and
+`//tests:oracle_test` and `//src:model_oracle_test` compare it.
 
-A low-precision build compares step 0 and the first step of that trajectory, as
-it does for the training parity, and it prints that the later steps are recorded
-and not compared. The remaining five phases still compare an fp32 golden and
-state their skip. `--precision fp8` is refused by the generator, and it says
-why: the reference path needs compute capability 8.9 or 9.0, and the fixture
-model has no matrix multiply that `src/fp8_policy.h` would convert.
+The second scheme needs no new bytes. A low-precision build compares the fp32
+golden through a measured cross-precision band, and it states what it does not
+compare. A trajectory is the part that cannot cross, because each step trains
+from the previous step's parameters. A low-precision build therefore compares
+step 0 and the first step, and it prints the rest of the record set as recorded
+and not compared.
 
-`//tests:sft_parity_test` is a whole-loop fixture, and it states its skip. It
-needs no GPU, it costs about 40 ms, and it carries no tag, so the T0 loop runs
-`tools/nanochat test //tests:sft_parity_test` at every precision.
+| Phase | Gate | How a bf16 build earns its verdict | Measured |
+|---|---|---|---|
+| Oracle | `//tests:oracle_test`, `//src:model_oracle_test` | a bf16 golden of its own | forward `1.22e-4`, backward `1.71e-3` |
+| Training | `//tests:train_parity_test` | cross-precision band, first step | loss `2.98e-4`, parameter L2 `4.99e-3`, gradient norm `1.1e-3` |
+| Evaluation | `//tests:score_parity_test` | cross-precision band | negative-log-likelihood ratio `2.68e-3`, focused-logit ratio `6.8e-3` |
+| Generation | `//tests:generate_parity_test` | exact identifiers | identical on every committed step |
+| Reinforcement | `//tests:rl_parity_test` | recomputed from the fixture's own integers | loss and gradient norm exact |
+| Supervised step | `//tests:sft_step_parity_test` | cross-precision band, first step | loss `3.1e-6`, parameter L2 `4.13e-3`, gradient norm `2.5e-3` |
+| Supervised loop | `//tests:sft_loop_parity_test` | recomputed from the fixture's own integers | schedule `5.96e-8` |
+| Supervised driver | `//tests:sft_parity_test` | cross-precision band | loss `4.06e-3`, bits per byte `9.73e-5` |
 
-A bf16 build still runs every one of those code paths through the tests that
-do not compare against a golden. The in-build two-path checks run in both
-builds with a precision-aware bound.
+So one golden of the cube exists: five phases compare the fp32 file, and one
+phase has a golden of its own. `tools/nanochat test //tests:precision_bf16
+--config bf16` runs every row of that table.
+
+fp8 takes no parity golden. The reference converts nothing on the fixture model:
+`src/fp8_policy.h` converts a matrix multiply only when both dimensions are
+divisible by 16 with the smaller at least 128, and this model is hidden 32 with
+vocabulary 64. An fp8 golden would be a byte-for-byte duplicate of a bf16 one,
+which is a duplicate and not a case. The fp8 verdict is the fp8 section of the
+numeric trace, whose model of hidden 384 and vocabulary 512 has every multiply
+eligible. `tools/dump_fixtures.py --precision fp8` refuses, and it names both
+facts.
+
+`//tests:sft_parity_test` drives the whole loop through the real binary. A bf16
+build compares the loss curve and the bits per byte through the band above, and
+it prints that it does not compare the final parameter record. It needs no GPU,
+it costs about 40 ms, and it carries no tag, so the T0 loop runs it in every
+precision.
+
+The in-build two-path checks run in both builds with a precision-aware bound, so
+they need no golden at all.
 
 The integration leg is the chain:
 `python/nanochat_cpp/pipeline.py` runs base, SFT, RL, and eval on a bf16

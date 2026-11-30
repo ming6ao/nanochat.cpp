@@ -8,9 +8,11 @@
 //   4. run Backward and compare every `grad/<name>`.
 //
 // The fixture came from nanochat's `gpt.py` (PyTorch, CPU). The model mirrors
-// its math and is expected to agree to fp32 roundoff (well under 1e-5). This is
-// the proof the P0 model-skeleton node requires; //tests:oracle_test only
-// checks the fixture's own algebra.
+// its math, and an fp32 build is expected to agree to fp32 roundoff (well under
+// `1e-5`). A bf16 build compares the bf16 golden of the same phase, with the
+// measured bound of that golden (`docs/precision.md`). This is the proof the P0
+// model-skeleton node requires; //tests:oracle_test checks the rest of the
+// fixture.
 
 #include <algorithm>
 #include <cmath>
@@ -44,8 +46,14 @@ using nanochat::TrainModel;
 using nanochat::oracle::Fixture;
 using nanochat::oracle::Tensor;
 
-constexpr double kForwardTolerance = 1e-5;
-constexpr double kBackwardTolerance = 1e-5;
+// The fp32 bounds are the reference's single-precision roundoff. A bf16 build
+// compares the bf16 golden of this phase, and it rounds every stored
+// activation, so it carries the measured bounds of that golden: a forward of
+// `1.22e-4` and a backward of `1.71e-3`, each bound at least twice its
+// measurement. `models/nanochat-default/tolerances.json` states the same pair.
+inline bool Fp32Build() { return nanochat::testutil::kFp32Compute; }
+inline double ForwardTolerance() { return Fp32Build() ? 1e-5 : 2.5e-4; }
+inline double BackwardTolerance() { return Fp32Build() ? 1e-5 : 3.5e-3; }
 constexpr float kSoftcap = 15.0f;
 
 double g_max_forward_error = 0.0;
@@ -101,6 +109,22 @@ std::string LocateFixture() {
   }
   throw std::runtime_error("oracle fixture not found; tried: " +
                            Join(candidates));
+}
+
+// The golden of this build's precision. A bf16 build reads
+// `debug_state_bf16.bin` beside the fp32 file, because a bf16 golden is a
+// different artifact with its own bound (`docs/precision.md`).
+std::string PrecisionGoldenPath(const std::string& fp32_path) {
+  const std::string precision = nanochat::testutil::BuildPrecisionName();
+  if (precision == "fp32") return fp32_path;
+  const std::string suffix = ".bin";
+  if (fp32_path.size() <= suffix.size() ||
+      fp32_path.compare(fp32_path.size() - suffix.size(), suffix.size(),
+                        suffix) != 0) {
+    return fp32_path;
+  }
+  return fp32_path.substr(0, fp32_path.size() - suffix.size()) + "_" +
+         precision + suffix;
 }
 
 Config ConfigFromFixture(const Fixture& fixture) {
@@ -201,7 +225,7 @@ void RunChecks(const Fixture& fixture) {
   const float loss = model->ForwardLoss(token_data, target_data, batch, seq);
   const float want_loss = fixture.Get("forward/loss").scalar_f32();
   EXPECT_FALSE(std::fabs(static_cast<double>(loss) -
-                         static_cast<double>(want_loss)) > kForwardTolerance)
+                         static_cast<double>(want_loss)) > ForwardTolerance())
       << Format("loss: got %.9g want %.9g (|diff|=%.3g)", loss, want_loss,
                 std::fabs(static_cast<double>(loss) -
                           static_cast<double>(want_loss)));
@@ -236,7 +260,7 @@ void RunChecks(const Fixture& fixture) {
                     static_cast<double>(want_raw.f32()[i])));
     }
     g_max_forward_error = std::max(g_max_forward_error, max_error);
-    EXPECT_LE(max_error, kForwardTolerance)
+    EXPECT_LE(max_error, ForwardTolerance())
         << Format("forward/raw_logits: max |diff| = %.3g", max_error);
   }
 
@@ -253,7 +277,7 @@ void RunChecks(const Fixture& fixture) {
                                static_cast<double>(want_logits.f32()[i])));
     }
     g_max_forward_error = std::max(g_max_forward_error, max_error);
-    EXPECT_LE(max_error, kForwardTolerance)
+    EXPECT_LE(max_error, ForwardTolerance())
         << Format("forward/logits: max |diff| = %.3g", max_error);
   }
 
@@ -282,7 +306,7 @@ void RunChecks(const Fixture& fixture) {
       }
     }
     g_max_backward_error = std::max(g_max_backward_error, max_error);
-    EXPECT_LE(max_error, kBackwardTolerance)
+    EXPECT_LE(max_error, BackwardTolerance())
         << Format("grad/%s: max |diff| = %.3g at %lld (got %.9g want %.9g)",
                   view.name, max_error, static_cast<long long>(worst),
                   static_cast<double>(got[worst]),
@@ -293,12 +317,19 @@ void RunChecks(const Fixture& fixture) {
 }  // namespace
 
 TEST(ModelOracleTest, Harness) {
-  if (nanochat::testutil::SkipFp32Golden("golden")) {
-    GTEST_SKIP() << "the golden is an fp32 artifact";
-  }
   std::string path;
-  const absl::Status gate1 =
-      nanochat::RunCatching([&] { path = LocateFixture(); });
+  const absl::Status gate1 = nanochat::RunCatching([&] {
+    path = PrecisionGoldenPath(LocateFixture());
+    // A missing low-precision golden is a named failure and not a skip: the
+    // generator writes it from the reference environment.
+    std::ifstream in(path, std::ios::binary);
+    if (!in.good()) {
+      throw std::runtime_error(
+          "missing precision golden '" + path +
+          "'; generate it with 'tools/dump_fixtures.py oracle --precision " +
+          nanochat::testutil::BuildPrecisionName() + "'");
+    }
+  });
   ASSERT_THAT(gate1, IsOk());
 
   Fixture fixture;

@@ -58,7 +58,27 @@ using nanochat::oracle::Tensor;
 
 // fp32 roundoff between the reference and the CPU backend is ~1e-8 for this
 // tiny graph; 1e-4 leaves ample headroom without hiding a real divergence.
-constexpr double kTolerance = 1e-4;
+//
+// A bf16 build compares this fp32 golden through a cross-precision band, which
+// is the scheme `//tests:train_parity_test` already uses. The tolerance
+// multiplies `1 + |want|`, so the quantity the measurement states is the worst
+// `|got - want| / (1 + |want|)`. The measured bf16 maxima are `0.00268` on the
+// per-position negative log-likelihood and `0.0068` on the focused logits, and
+// the bound is twice the larger. Every run prints both.
+constexpr double kFp32Tolerance = 1e-4;
+constexpr double kBf16Tolerance = 0.015;
+
+// The most positions whose argmax may move in a low-precision build. The
+// committed bf16 run moves none, so a broad drift fails.
+constexpr int kArgmaxMoveBudget = 8;
+
+inline double Tolerance() {
+  return nanochat::testutil::kFp32Compute ? kFp32Tolerance : kBf16Tolerance;
+}
+
+double g_max_nll_ratio = 0.0;
+double g_max_logit_ratio = 0.0;
+int g_argmax_moves = 0;
 
 std::string Format(const char* fmt, ...) {
   char buffer[512];
@@ -69,8 +89,15 @@ std::string Format(const char* fmt, ...) {
   return std::string(buffer);
 }
 
-void CheckClosed(double got, double want, const std::string& what) {
-  EXPECT_LE(std::fabs(got - want), kTolerance * (1.0 + std::fabs(want)))
+// The largest `|got - want| / (1 + |want|)` of one run: the quantity the
+// tolerance multiplies. A bound twice this value holds every element.
+void CheckClosed(double got, double want, const std::string& what,
+                 double* worst_ratio) {
+  const double closed = Tolerance() * (1.0 + std::fabs(want));
+  const double difference = std::fabs(got - want);
+  const double ratio = difference / (1.0 + std::fabs(want));
+  *worst_ratio = std::max(*worst_ratio, ratio);
+  EXPECT_LE(difference, closed)
       << Format("%s: got %.9g want %.9g", what.c_str(), got, want);
 }
 
@@ -271,10 +298,16 @@ void CompareResults(const Fixture& reference, const Fixture& actual,
     const int row = static_cast<int>(i / seq);
     const int position = static_cast<int>(i % seq);
     CheckClosed(got_nll.f32()[i], want_nll.f32()[i],
-                Format("nll row %d position %d", row, position));
-    EXPECT_EQ(got_argmax.i32()[i], want_argmax.i32()[i])
-        << Format("argmax row %d position %d: got %d want %d", row, position,
-                  got_argmax.i32()[i], want_argmax.i32()[i]);
+                Format("nll row %d position %d", row, position),
+                &g_max_nll_ratio);
+    if (got_argmax.i32()[i] != want_argmax.i32()[i]) {
+      ++g_argmax_moves;
+      if (nanochat::testutil::kFp32Compute) {
+        EXPECT_EQ(got_argmax.i32()[i], want_argmax.i32()[i])
+            << Format("argmax row %d position %d: got %d want %d", row,
+                      position, got_argmax.i32()[i], want_argmax.i32()[i]);
+      }
+    }
   }
 
   const Tensor& want_offsets = reference.Get("result/focus_offsets");
@@ -294,7 +327,8 @@ void CompareResults(const Fixture& reference, const Fixture& actual,
   for (std::int64_t i = 0; i < want_logits.numel(); ++i) {
     const double got = ApplySoftcap(got_logits.f32()[i], softcap);
     CheckClosed(got, want_logits.f32()[i],
-                Format("focus logit %lld", static_cast<long long>(i)));
+                Format("focus logit %lld", static_cast<long long>(i)),
+                &g_max_logit_ratio);
   }
   (void)batch;
 }
@@ -353,14 +387,21 @@ void RunParity(const std::string& fixture_path) {
   CompareResults(fixture, actual, softcap, batch, seq);
   std::printf("score_parity: matched %d x %d reference positions\n", batch,
               seq);
+  std::printf(
+      "score_parity: max nll ratio %.3g, max focused-logit ratio %.3g, "
+      "argmax moves %d\n",
+      g_max_nll_ratio, g_max_logit_ratio, g_argmax_moves);
+  if (!nanochat::testutil::kFp32Compute) {
+    EXPECT_LE(g_argmax_moves, kArgmaxMoveBudget)
+        << "the argmax moved in more positions than the budget allows";
+  }
 }
 
 }  // namespace
 
 TEST(ScoreParityTest, Harness) {
-  if (nanochat::testutil::SkipFp32Golden("golden")) {
-    GTEST_SKIP() << "the golden is an fp32 artifact";
-  }
+  // No skip: a low-precision build compares this fp32 golden through the
+  // band above, which is the scheme `tests/param_stage.h` states.
   const absl::Status gate1 =
       nanochat::RunCatching([&] { RunParity(LocateFixture()); });
   ASSERT_THAT(gate1, IsOk());

@@ -248,6 +248,11 @@ parameter and gradient L2 `1e-3`/`5e-3`), `tests/score_parity_test.cc` for
 argmax and offsets exact), and exact input/reference comparisons for
 `generate_parity.bin` and `rl_parity.bin`.
 
+Those bounds are written for the fp32 build, and the numbers above are the fp32
+ones. A bf16 build compares the same file through a wider band that each test
+states beside its own constants; `docs/precision.md` lists the band of every
+phase. Only `debug_state_bf16.bin` is a golden of the bf16 precision itself.
+
 A tolerance change is a **contract-owner review**, not a model-owner decision.
 A loosened tolerance turns the isolation gate into self-certification
 (`docs/model-bringup.md`), so loosening one is not an edit this

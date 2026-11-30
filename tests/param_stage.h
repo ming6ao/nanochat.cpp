@@ -14,7 +14,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
 #include <cstdlib>
 #include <string>
 
@@ -47,6 +46,12 @@ namespace testutil {
 // trace: its fixture carries a bf16 and an fp8 section, and
 // `//tests:numerics_trace_test` compares its own section through the near-tie
 // rule of `tests/numerics_trace.h`.
+//
+// So a low-precision build never skips a parity test. It compares the fp32
+// golden through a band it states, compares the first step of a trajectory, and
+// prints what it does not compare. The oracle phase is the one exception in
+// kind: it compares a reference bf16 golden of its own, because the reference
+// environment can produce one (`docs/precision.md`).
 inline constexpr bool kFp32Compute = !nanochat::kComputeIsBf16;
 
 // The optimizer steps this build compares against the fixture. A low-precision
@@ -85,18 +90,6 @@ inline std::string ExpectedPrecisionMismatch() {
   return "this artifact computes in " + got + " and the caller asked for " +
          expected + "; rebuild with --config=" + expected +
          " (the three precisions share one output tree)";
-}
-
-// Returns true when a trajectory-fixture parity test must stop without running.
-// The skip is printed, so a low-precision run records why the leg was not
-// exercised and the reason is not mistaken for a pass.
-inline bool SkipFp32Golden(const char* test_name) {
-  if (kFp32Compute) return false;
-  std::printf(
-      "%s: skipped (low-precision build; the committed fixture is an fp32 "
-      "trajectory)\n",
-      test_name);
-  return true;
 }
 
 // Writes `values` (length `view.count`) into the parameter's fp32 master.
