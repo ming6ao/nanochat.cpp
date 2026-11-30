@@ -122,10 +122,7 @@ void ExpectSameOptimizerState(const std::string& a, const std::string& b) {
   ASSERT_EQ(sa.size(), sb.size()) << "optimizer state: record count mismatch";
   for (const TensorRecord& ra : sa) {
     const TensorRecord* rb = cb.FindOptimizerState(ra.name);
-    if (rb == nullptr) {
-      ADD_FAILURE() << "optimizer state: missing record " + ra.name;
-      continue;
-    }
+    ASSERT_NE(rb, nullptr) << "optimizer state: missing record " + ra.name;
     EXPECT_FALSE(ra.dtype != rb->dtype || ra.shape != rb->shape ||
                  ra.data != rb->data)
         << "optimizer state: record mismatch " + ra.name;

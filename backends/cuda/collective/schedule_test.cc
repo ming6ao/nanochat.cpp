@@ -48,8 +48,14 @@ float RankValue(int rank, std::int64_t index) {
   return static_cast<float>(rank) * 1000.0f + static_cast<float>(index) * 0.5f;
 }
 
-// Runs one ring all-reduce across `world` logical ranks in one process.
-void RunWorld(int world, int count) {
+// One ring all-reduce across `world` logical ranks in one process. The world
+// size and the element count are the variables under test, so they are the
+// parameter of one case rather than six calls of a helper.
+class RunWorldTest : public ::testing::TestWithParam<std::tuple<int, int>> {};
+
+TEST_P(RunWorldTest, MatchesTheReference) {
+  const int world = std::get<0>(GetParam());
+  const int count = std::get<1>(GetParam());
   auto bus = std::make_shared<MemoryBus>();
   std::vector<std::vector<GradientType>> buffers(
       static_cast<std::size_t>(world));
@@ -96,24 +102,17 @@ void RunWorld(int world, int count) {
   for (std::thread& thread : threads) thread.join();
 
   for (int r = 0; r < world; ++r) {
-    if (!ok[static_cast<std::size_t>(r)]) {
-      ADD_FAILURE() << "world " + std::to_string(world) + " rank " +
-                           std::to_string(r) + ": ring returned failure";
-      continue;
-    }
+    ASSERT_TRUE(ok[static_cast<std::size_t>(r)])
+        << "world " + std::to_string(world) + " rank " + std::to_string(r) +
+               ": ring returned failure";
     for (int i = 0; i < count; ++i) {
       float expected = 0.0f;
       for (int k = 0; k < world; ++k) expected += RankValue(k, i);
       const float got =
           buffers[static_cast<std::size_t>(r)][static_cast<std::size_t>(i)];
-      if (std::fabs(got - expected) > 1e-4f * (1.0f + std::fabs(expected))) {
-        ADD_FAILURE() << "world " + std::to_string(world) + " rank " +
-                             std::to_string(r) + " element " +
-                             std::to_string(i) + ": got " +
-                             std::to_string(got) + " want " +
-                             std::to_string(expected);
-        break;
-      }
+      ASSERT_NEAR(got, expected, 1e-4f * (1.0f + std::fabs(expected)))
+          << "world " + std::to_string(world) + " rank " + std::to_string(r) +
+                 " element " + std::to_string(i);
     }
   }
 
@@ -174,15 +173,14 @@ void RunTokenLifetime() {
 
 }  // namespace
 
+// An odd count exercises uneven chunks.
+INSTANTIATE_TEST_SUITE_P(
+    World, RunWorldTest,
+    ::testing::Values(std::make_tuple(1, 16), std::make_tuple(2, 16),
+                      std::make_tuple(4, 16), std::make_tuple(8, 16),
+                      std::make_tuple(4, 10), std::make_tuple(8, 10)));
+
 TEST(ScheduleTest, Harness) {
-  nanochat::RequireSandboxOrDie("test");
-  RunWorld(1, 16);
-  RunWorld(2, 16);
-  RunWorld(4, 16);
-  RunWorld(8, 16);
-  // An odd count exercises uneven chunks.
-  RunWorld(4, 10);
-  RunWorld(8, 10);
   RunTimeout();
   RunTokenLifetime();
 }

@@ -52,6 +52,7 @@
 namespace {
 
 using ::absl_testing::IsOk;
+using ::absl_testing::IsOkAndHolds;
 
 using nanochat::Checkpoint;
 using nanochat::TensorRecord;
@@ -122,13 +123,8 @@ void CheckRecord(const Fixture& fixture, const ExpectedRecord& expected) {
       << std::string(expected.name) + ": dtype " +
              std::to_string(static_cast<int>(got.dtype)) + ", want " +
              std::to_string(static_cast<int>(expected.dtype));
-  if (got.shape != expected.shape) {
-    std::string got_shape;
-    for (std::int64_t extent : got.shape) {
-      got_shape += (got_shape.empty() ? "" : "x") + std::to_string(extent);
-    }
-    ADD_FAILURE() << std::string(expected.name) + ": shape " + got_shape;
-  }
+  EXPECT_EQ(got.shape, expected.shape)
+      << std::string(expected.name) + ": the shape changed";
 }
 
 void CheckInt(const Fixture& fixture, const char* name, std::int64_t want) {
@@ -578,25 +574,26 @@ void CheckPackFixture(const std::string& path) {
   // The settings of section 5.5.
   const nanochat::json::Value* settings = root.Find("settings");
   if (settings != nullptr) {
-    const auto number = [&](const char* key) {
+    const auto number = [&](const char* key) -> absl::StatusOr<int> {
       const nanochat::json::Value* value = settings->Find(key);
       int out = 0;
       if (value == nullptr || !value->Integer(&out)) {
-        ADD_FAILURE() << std::string("settings/") + key +
-                             " is missing or not an integer";
-        return 0;
+        return absl::InvalidArgumentError(std::string("settings/") + key +
+                                          " is missing or not an integer");
       }
       return out;
     };
-    EXPECT_TRUE(number("buffer_size") == 100) << "settings/buffer_size";
-    EXPECT_TRUE(number("render_max_tokens") == 2048)
+    EXPECT_THAT(number("buffer_size"), IsOkAndHolds(100))
+        << "settings/buffer_size";
+    EXPECT_THAT(number("render_max_tokens"), IsOkAndHolds(2048))
         << "settings/render_max_tokens";
-    EXPECT_TRUE(number("conversations") == 8) << "settings/conversations";
-    EXPECT_TRUE(number("rank") == 0) << "settings/rank";
-    EXPECT_TRUE(number("rows") == 4) << "settings/rows";
-    EXPECT_TRUE(number("seed") == 1234) << "settings/seed";
-    EXPECT_TRUE(number("seq_len") == 32) << "settings/seq_len";
-    EXPECT_TRUE(number("world_size") == 1) << "settings/world_size";
+    EXPECT_THAT(number("conversations"), IsOkAndHolds(8))
+        << "settings/conversations";
+    EXPECT_THAT(number("rank"), IsOkAndHolds(0)) << "settings/rank";
+    EXPECT_THAT(number("rows"), IsOkAndHolds(4)) << "settings/rows";
+    EXPECT_THAT(number("seed"), IsOkAndHolds(1234)) << "settings/seed";
+    EXPECT_THAT(number("seq_len"), IsOkAndHolds(32)) << "settings/seq_len";
+    EXPECT_THAT(number("world_size"), IsOkAndHolds(1)) << "settings/world_size";
     const nanochat::json::Value* stop = settings->Find("stop_rule");
     EXPECT_TRUE(stop != nullptr && stop->is_string() &&
                 stop->string() == "last_step")

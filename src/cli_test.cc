@@ -645,11 +645,9 @@ TEST(CliTest, CommandFlagTables) {
       CheckExpectedDefault(spec, command);
       if (spec.kind == nanochat::cli::FlagKind::kAlias) continue;
       TestBinding* binding = FindBinding(&targets, spec.name);
-      if (binding == nullptr) {
-        ADD_FAILURE() << std::string(command) + " has no test binding for " +
-                             std::string(spec.name);
-        continue;
-      }
+      ASSERT_NE(binding, nullptr) << std::string(command) +
+                                         " has no test binding for " +
+                                         std::string(spec.name);
       CheckFlagDefault(spec, command, *binding);
     }
     if (FindExpectedModelDefaults(command) != nullptr) {
@@ -743,10 +741,9 @@ TEST(CliTest, FlagTableAliases) {
     ExpectStatus(flags.Parse(static_cast<int>(argv.size()), argv.data()), -1,
                  (context + " parses").c_str());
     TestBinding* target = FindBinding(&targets, canonical->name);
-    if (target == nullptr || target->kind != nanochat::cli::FlagKind::kString) {
-      ADD_FAILURE() << context + " has no string target for the canonical flag";
-      continue;
-    }
+    ASSERT_TRUE(target != nullptr &&
+                target->kind == nanochat::cli::FlagKind::kString)
+        << context + " has no string target for the canonical flag";
     EXPECT_TRUE(*static_cast<std::string*>(target->target) == "alias-probe")
         << (context + " writes the canonical target").c_str();
     EXPECT_TRUE(flags.Saw(expected.canonical))

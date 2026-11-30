@@ -539,10 +539,8 @@ TEST(HarnessTest, ModelFlagParsing) {
   };
   for (const ModelFlagCase& item : cases) {
     Config parsed;
-    if (!nanochat::cli::IsModelFlag(item.flag)) {
-      ADD_FAILURE() << std::string("IsModelFlag does not know ") + item.flag;
-      continue;
-    }
+    ASSERT_TRUE(nanochat::cli::IsModelFlag(item.flag))
+        << std::string("IsModelFlag does not know ") + item.flag;
     EXPECT_TRUE(nanochat::cli::ApplyModelFlag(item.flag, item.value, &parsed))
         << std::string("IsModelFlag knows ") + item.flag +
                " but ApplyModelFlag rejects it";

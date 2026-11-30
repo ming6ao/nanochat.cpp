@@ -138,8 +138,11 @@ ExpectedRow ExpectedFromStop(const std::vector<int>& prompt,
   return row;
 }
 
-void CheckRow(const std::string& label, const GeneratedSequence& got,
-              const ExpectedRow& want) {
+// Answers an `AssertionResult`, so the caller states the expectation.
+::testing::AssertionResult CheckRow(const std::string& label,
+                                    const GeneratedSequence& got,
+                                    const ExpectedRow& want) {
+  ::testing::AssertionResult result = ::testing::AssertionSuccess();
   if (got.tokens != want.tokens) {
     std::string detail;
     for (std::size_t i = 0; i < std::max(got.tokens.size(), want.tokens.size());
@@ -152,12 +155,18 @@ void CheckRow(const std::string& label, const GeneratedSequence& got,
         break;
       }
     }
-    ADD_FAILURE() << label + ": token ids differ from the reference" + detail;
+    result = ::testing::AssertionFailure()
+             << label + ": token ids differ from the reference" + detail;
   }
-  EXPECT_EQ(got.mask, want.mask)
-      << label + ": per-position mask differs from the reference";
-  EXPECT_EQ(got.tokens.size(), got.mask.size())
-      << label + ": mask and tokens are not aligned";
+  if (got.mask != want.mask) {
+    result = ::testing::AssertionFailure()
+             << label + ": per-position mask differs from the reference";
+  }
+  if (got.tokens.size() != got.mask.size()) {
+    result = ::testing::AssertionFailure()
+             << label + ": mask and tokens are not aligned";
+  }
+  return result;
 }
 
 void RunParity(const std::string& path) {
@@ -218,7 +227,7 @@ void RunParity(const std::string& path) {
       ExpectedRow want;
       want.tokens = effective;
       want.mask = mask;
-      CheckRow("greedy batch", rows[0], want);
+      EXPECT_TRUE(CheckRow("greedy batch", rows[0], want));
     }
   }
 
@@ -253,8 +262,9 @@ void RunParity(const std::string& path) {
       ADD_FAILURE() << Format("global-stop batch produced %zu rows, want 1",
                               rows.size());
     } else {
-      CheckRow("global-stop batch", rows[0],
-               ExpectedFromStop(prompt, generated, last_generated));
+      EXPECT_TRUE(
+          CheckRow("global-stop batch", rows[0],
+                   ExpectedFromStop(prompt, generated, last_generated)));
     }
   }
 
@@ -272,8 +282,9 @@ void RunParity(const std::string& path) {
                               rows.size());
     } else {
       for (std::size_t r = 0; r < rows.size(); ++r) {
-        CheckRow("per-row-stop batch row " + std::to_string(r), rows[r],
-                 ExpectedFromStop(prompt, generated, stops[r]));
+        EXPECT_TRUE(CheckRow("per-row-stop batch row " + std::to_string(r),
+                             rows[r],
+                             ExpectedFromStop(prompt, generated, stops[r])));
       }
     }
   }

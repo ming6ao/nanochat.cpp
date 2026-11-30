@@ -311,24 +311,24 @@ std::vector<float> ReferenceValue(const std::vector<float>& probability,
 
 // --- The checks -------------------------------------------------------------
 
-void Compare(const std::vector<float>& got, const std::vector<float>& want,
-             const char* case_name) {
-  ASSERT_EQ(got.size(), want.size())
-      << "result size" << " (" << case_name << ")";
-  int bad = 0;
+// Answers an `AssertionResult`, so the caller states the expectation and the
+// first differing element prints on the false path.
+::testing::AssertionResult Compare(const std::vector<float>& got,
+                                   const std::vector<float>& want,
+                                   const char* case_name) {
+  if (got.size() != want.size()) {
+    return ::testing::AssertionFailure()
+           << "result size (" << case_name << "): " << got.size() << " vs "
+           << want.size();
+  }
   for (std::size_t i = 0; i < got.size(); ++i) {
     if (got[i] != want[i]) {
-      if (bad == 0) {
-        std::fprintf(stderr, "  first differs at %zu: %g against %g\n", i,
-                     static_cast<double>(got[i]), static_cast<double>(want[i]));
-      }
-      ++bad;
+      return ::testing::AssertionFailure()
+             << "element check (" << case_name << "): element " << i << " is "
+             << got[i] << ", want " << want[i];
     }
   }
-  if (bad != 0) {
-    std::fprintf(stderr, "  %d of %zu elements differ\n", bad, got.size());
-    ADD_FAILURE() << "element check" << " (" << case_name << ")";
-  }
+  return ::testing::AssertionSuccess();
 }
 
 void RunInterleavedCase() {
@@ -342,8 +342,8 @@ void RunInterleavedCase() {
   ::nanochat::cuda_backend::Launch(
       ScoreInterleavedKernel, dim3(1u), dim3(hopper::kWarpgroupThreads), 0,
       query_bits.data(), key_bits.data(), out.data());
-  Compare(out, ReferenceScore(query, key, kKeys),
-          "score product, interleaved form");
+  EXPECT_TRUE(Compare(out, ReferenceScore(query, key, kKeys),
+                      "score product, interleaved form"));
 }
 
 void RunSwizzledCase() {
@@ -382,8 +382,8 @@ void RunSwizzledCase() {
   ::nanochat::cuda_backend::Launch(
       ScoreSwizzledKernel, dim3(1u), dim3(2 * hopper::kWarpgroupThreads), 0,
       query_bits.data(), out.data(), &panel_low, &panel_high);
-  Compare(out, ReferenceScore(query, key, kKeys),
-          "score product, swizzled form");
+  EXPECT_TRUE(Compare(out, ReferenceScore(query, key, kKeys),
+                      "score product, swizzled form"));
 }
 
 // The staged transposed tile, read back through the descriptor one element at a
@@ -443,7 +443,8 @@ void RunValueCase() {
   ::nanochat::cuda_backend::Launch(
       ValueKernel, dim3(1u), dim3(hopper::kWarpgroupThreads), 0,
       probability_bits.data(), value_bits.data(), out.data(), accum.data());
-  Compare(out, ReferenceValue(probability, value), "value product");
+  EXPECT_TRUE(
+      Compare(out, ReferenceValue(probability, value), "value product"));
 }
 
 // --- The emulator's own property: a local array across a shuffle -------------

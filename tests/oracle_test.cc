@@ -263,24 +263,28 @@ Config ConfigFromFixture(const Fixture& fixture) {
   return config;
 }
 
-void LoadParameters(const Fixture& fixture, Model* model) {
+// Answers an `AssertionResult`, so the caller states the expectation. The first
+// four rejected records reach the message.
+::testing::AssertionResult LoadParameters(const Fixture& fixture,
+                                          Model* model) {
+  std::vector<std::string> issues;
   std::vector<nanochat::ParamView> views = model->params();
   for (const nanochat::ParamView& view : views) {
     const std::string record = std::string("param/") + view.name;
     if (!fixture.Has(record)) {
-      ADD_FAILURE() << "fixture is missing parameter record '" + record + "'";
+      issues.push_back("fixture is missing parameter record '" + record + "'");
       continue;
     }
     const Tensor& source = fixture.Get(record);
     if (source.numel() != view.count) {
-      ADD_FAILURE() << Format(
-          "parameter '%s' count mismatch: model %lld fixture %lld", view.name,
-          static_cast<long long>(view.count),
-          static_cast<long long>(source.numel()));
+      issues.push_back(
+          Format("parameter '%s' count mismatch: model %lld fixture %lld",
+                 view.name, static_cast<long long>(view.count),
+                 static_cast<long long>(source.numel())));
       continue;
     }
     if (source.dtype != nanochat::oracle::DType::kFp32) {
-      ADD_FAILURE() << "parameter '" + record + "' is not fp32 in the fixture";
+      issues.push_back("parameter '" + record + "' is not fp32 in the fixture");
       continue;
     }
     const float* src = source.f32();
@@ -292,6 +296,13 @@ void LoadParameters(const Fixture& fixture, Model* model) {
   }
   // The write landed in the fp32 master, so rebuild every compute copy.
   model->SyncCompute();
+  if (issues.empty()) return ::testing::AssertionSuccess();
+  ::testing::AssertionResult failure = ::testing::AssertionFailure();
+  for (std::size_t i = 0; i < issues.size() && i < 4; ++i) {
+    failure << (i == 0 ? "" : "; ") << issues[i];
+  }
+  if (issues.size() > 4) failure << "; and " << issues.size() - 4 << " more";
+  return failure;
 }
 
 // Compares one device buffer against a fixture record and folds the maximum
@@ -576,7 +587,7 @@ void RunModelParity(const Fixture& fixture) {
   std::unique_ptr<Model> model =
       model_created.ok() ? std::move(*model_created) : nullptr;
   auto* impl = static_cast<TrainModel*>(model.get());
-  LoadParameters(fixture, model.get());
+  EXPECT_TRUE(LoadParameters(fixture, model.get()));
 
   const Tensor& tokens = fixture.Get("input/tokens");
   const Tensor& targets = fixture.Get("input/targets");
@@ -680,15 +691,14 @@ void RunModelParity(const Fixture& fixture) {
   sched.muon_momentum_final = 0.95f;
   const Scheduler scheduler(sched);
 
-  auto make_model = [&]() -> std::unique_ptr<Model> {
+  auto make_model = [&]() -> absl::StatusOr<std::unique_ptr<Model>> {
     absl::StatusOr<std::unique_ptr<Model>> fresh_created =
         Model::Create(config);
-    if (!fresh_created.ok()) {
-      ADD_FAILURE() << fresh_created.status();
-      return nullptr;
-    }
+    if (!fresh_created.ok()) return fresh_created.status();
     std::unique_ptr<Model> fresh = std::move(*fresh_created);
-    LoadParameters(fixture, fresh.get());
+    if (!LoadParameters(fixture, fresh.get())) {
+      return absl::InternalError("the fixture does not describe the model");
+    }
     return fresh;
   };
 
@@ -731,7 +741,11 @@ void RunModelParity(const Fixture& fixture) {
   // 3b. The full `TrainStep` loop on a fresh model. `TrainStep` zeroes the
   // gradient, runs forward/backward, then applies the 1-based optimizer step,
   // matching the fixture's `optimizer.step()` order.
-  model = make_model();
+  {
+    absl::StatusOr<std::unique_ptr<Model>> made = make_model();
+    ASSERT_THAT(made, IsOk());
+    model = std::move(*made);
+  }
   std::unique_ptr<Optimizer> optimizer =
       nanochat::CreateOptimizer(model.get(), opt, scheduler);
 

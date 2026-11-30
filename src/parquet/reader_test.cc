@@ -85,11 +85,10 @@ void CheckMissingColumn(const std::string& path) {
   std::string error;
   const absl::StatusOr<std::unique_ptr<nanochat::ParquetReader>> opened =
       nanochat::ParquetReader::Open(options);
-  if (opened.ok()) {
-    ADD_FAILURE() << "missing column: Open accepted the wrong column";
-  } else
-    EXPECT_FALSE(opened.status().message().empty())
-        << "missing column: Open did not report an error";
+  ASSERT_THAT(opened, Not(IsOk()))
+      << "missing column: Open accepted the wrong column";
+  EXPECT_FALSE(opened.status().message().empty())
+      << "missing column: Open did not report an error";
 }
 
 // The three batch shapes over the committed fixture, then the glob expansion

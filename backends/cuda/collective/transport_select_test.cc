@@ -134,10 +134,9 @@ TEST(TransportSelectTest, MixedGroup) {
         return std::make_unique<FakeTransport>(kind, self, peer);
       };
       RingTransports ring;
-      if (!ring.Connect(config, nullptr, {test.prev, test.next}, factory)) {
-        ADD_FAILURE() << std::string(test.label) + ": connect failed";
-        continue;
-      }
+      ASSERT_TRUE(
+          ring.Connect(config, nullptr, {test.prev, test.next}, factory))
+          << std::string(test.label) + ": connect failed";
       CheckKind(ring.prev_kind(), test.want_prev, test.label);
       CheckKind(ring.next_kind(), test.want_next, test.label);
       // The prev transport is built first, then the next.

@@ -26,11 +26,10 @@ TEST(ThriftTest, ScalarFields) {
               type == CompactType::kI32)
       << "scalar: bad field 1 header";
   EXPECT_EQ(reader.ReadInt(), 7) << "scalar: field 1 value";
-  if (!reader.NextField(&id, &type) || id != 2 ||
-      type != CompactType::kBinary) {
-    ADD_FAILURE() << "scalar: bad field 2 header";
-  } else
-    EXPECT_EQ(reader.ReadBinary(), "abc") << "scalar: field 2 value";
+  ASSERT_TRUE(reader.NextField(&id, &type) && id == 2 &&
+              type == CompactType::kBinary)
+      << "scalar: bad field 2 header";
+  EXPECT_EQ(reader.ReadBinary(), "abc") << "scalar: field 2 value";
   EXPECT_FALSE(reader.NextField(&id, &type)) << "scalar: expected STOP";
   EXPECT_TRUE(reader.ok()) << "scalar: reader error: " +
                                   std::string(reader.status().message());
@@ -83,11 +82,10 @@ TEST(ThriftTest, SkipNestedStructAndMap) {
                type != CompactType::kStruct)
       << "struct: bad field header";
   reader.Skip(type);
-  if (!reader.NextField(&id, &type) || id != 2 ||
-      type != CompactType::kBinary) {
-    ADD_FAILURE() << "struct: skipped too far";
-  } else
-    EXPECT_EQ(reader.ReadBinary(), "hi") << "struct: field after skip";
+  ASSERT_TRUE(reader.NextField(&id, &type) && id == 2 &&
+              type == CompactType::kBinary)
+      << "struct: skipped too far";
+  EXPECT_EQ(reader.ReadBinary(), "hi") << "struct: field after skip";
   EXPECT_FALSE(reader.NextField(&id, &type)) << "struct: expected STOP";
   EXPECT_TRUE(reader.ok()) << "struct: reader error: " +
                                   std::string(reader.status().message());

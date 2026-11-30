@@ -17,11 +17,12 @@ namespace {
 using ::absl_testing::IsOk;
 using ::testing::Not;
 
-bool Expect(const std::vector<std::uint32_t>& got,
-            const std::vector<std::uint32_t>& want, const std::string& name) {
-  if (got == want) return true;
-  ADD_FAILURE() << name + ": value mismatch";
-  return false;
+// Answers an `AssertionResult`, so the caller states the expectation.
+::testing::AssertionResult ValuesAre(const std::vector<std::uint32_t>& got,
+                                     const std::vector<std::uint32_t>& want,
+                                     const std::string& name) {
+  if (got == want) return ::testing::AssertionSuccess();
+  return ::testing::AssertionFailure() << name + ": value mismatch";
 }
 
 TEST(LevelsTest, RepeatedRun) {
@@ -31,7 +32,7 @@ TEST(LevelsTest, RepeatedRun) {
   const absl::Status decoded1 =
       nanochat::parquet::DecodeRleBitPacked(bytes, sizeof(bytes), 1, 5, &out);
   ASSERT_THAT(decoded1, IsOk());
-  Expect(out, {1, 1, 1, 1, 1}, "repeated run");
+  EXPECT_TRUE(ValuesAre(out, {1, 1, 1, 1, 1}, "repeated run"));
 }
 
 TEST(LevelsTest, BitPackedRun) {
@@ -41,7 +42,7 @@ TEST(LevelsTest, BitPackedRun) {
   const absl::Status decoded2 =
       nanochat::parquet::DecodeRleBitPacked(bytes, sizeof(bytes), 1, 8, &out);
   ASSERT_THAT(decoded2, IsOk());
-  Expect(out, {1, 0, 1, 0, 1, 0, 1, 0}, "bit-packed run");
+  EXPECT_TRUE(ValuesAre(out, {1, 0, 1, 0, 1, 0, 1, 0}, "bit-packed run"));
 }
 
 TEST(LevelsTest, MixedRuns) {
@@ -51,7 +52,7 @@ TEST(LevelsTest, MixedRuns) {
   const absl::Status decoded3 =
       nanochat::parquet::DecodeRleBitPacked(bytes, sizeof(bytes), 1, 10, &out);
   ASSERT_THAT(decoded3, IsOk());
-  Expect(out, {0, 0, 1, 0, 1, 0, 1, 0, 1, 0}, "mixed runs");
+  EXPECT_TRUE(ValuesAre(out, {0, 0, 1, 0, 1, 0, 1, 0, 1, 0}, "mixed runs"));
 }
 
 TEST(LevelsTest, TwoBitWidth) {
@@ -61,7 +62,7 @@ TEST(LevelsTest, TwoBitWidth) {
   const absl::Status decoded4 =
       nanochat::parquet::DecodeRleBitPacked(bytes, sizeof(bytes), 2, 8, &out);
   ASSERT_THAT(decoded4, IsOk());
-  Expect(out, {0, 1, 2, 3, 0, 1, 2, 3}, "two-bit width");
+  EXPECT_TRUE(ValuesAre(out, {0, 1, 2, 3, 0, 1, 2, 3}, "two-bit width"));
 }
 
 TEST(LevelsTest, ZeroBitWidth) {
@@ -69,7 +70,7 @@ TEST(LevelsTest, ZeroBitWidth) {
   const absl::Status decoded5 =
       nanochat::parquet::DecodeRleBitPacked(nullptr, 0, 0, 4, &out);
   ASSERT_THAT(decoded5, IsOk());
-  Expect(out, {0, 0, 0, 0}, "zero-bit width");
+  EXPECT_TRUE(ValuesAre(out, {0, 0, 0, 0}, "zero-bit width"));
 }
 
 TEST(LevelsTest, Truncation) {

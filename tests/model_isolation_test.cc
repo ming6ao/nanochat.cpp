@@ -57,7 +57,9 @@
 #include <vector>
 
 #include "absl/status/status.h"
+#include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
+#include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "nanochat/model_spec.h"
 #include "src/json.h"
@@ -65,6 +67,8 @@
 #include "tests/test_main.h"
 
 namespace {
+
+using ::absl_testing::IsOk;
 
 using nanochat::json::Value;
 using nanochat::oracle::DType;
@@ -167,13 +171,14 @@ int WantInt(const Value& object, const char* key, const std::string& where,
   return out;
 }
 
-bool WantBool(const Value& object, const char* key, const std::string& where,
-              bool fallback = false) {
+// Answers a status when the value decides a branch: the miss and the value are
+// two different facts, so a status carries the first and the result the second.
+absl::StatusOr<bool> WantBool(const Value& object, const char* key,
+                              const std::string& where) {
   const Value* value = Member(object, key, where);
-  if (value == nullptr) return fallback;
-  if (!value->is_bool()) {
-    ADD_FAILURE() << where + ": \"" + key + "\" is not a boolean";
-    return fallback;
+  if (value == nullptr || !value->is_bool()) {
+    return absl::InvalidArgumentError(where + ": \"" + key +
+                                      "\" is not a boolean");
   }
   return value->boolean();
 }
@@ -425,7 +430,10 @@ void CheckFixtureIsSelfDescribing(const std::string& model_dir,
   const std::string source = WantString(tolerance_entry, "source", where);
   EXPECT_TRUE(source == WantString(manifest_entry, "source", where))
       << where + ": the manifest and tolerances.json name the same source";
-  if (WantBool(manifest_entry, "byte_identical_to_source", where)) {
+  const absl::StatusOr<bool> identical =
+      WantBool(manifest_entry, "byte_identical_to_source", where);
+  ASSERT_THAT(identical, IsOk());
+  if (*identical) {
     const std::string source_path = model_dir + "/../../" + source;
     const bool exists = FileExists(source_path);
     EXPECT_TRUE(exists) << where + ": the source " + source + " still exists";

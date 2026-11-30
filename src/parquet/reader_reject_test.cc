@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "absl/status/status_matchers.h"
+#include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "src/parquet/reader.h"
 #include "tests/test_main.h"
@@ -21,6 +22,7 @@
 namespace {
 
 using ::absl_testing::IsOk;
+using ::testing::Not;
 
 std::string TempPath(const std::string& name) {
   const char* dir = std::getenv("TEST_TMPDIR");
@@ -54,11 +56,9 @@ void ExpectReject(const std::string& path, const std::string& name) {
   std::string error;
   const absl::StatusOr<std::unique_ptr<nanochat::ParquetReader>> opened =
       nanochat::ParquetReader::Open(options);
-  if (opened.ok()) {
-    ADD_FAILURE() << name + ": Open accepted a bad file";
-  } else
-    EXPECT_FALSE(opened.status().message().empty())
-        << name + ": Open did not report an error";
+  ASSERT_THAT(opened, Not(IsOk())) << name + ": Open accepted a bad file";
+  EXPECT_FALSE(opened.status().message().empty())
+      << name + ": Open did not report an error";
 }
 
 void CheckValid(const std::vector<std::uint8_t>& base) {

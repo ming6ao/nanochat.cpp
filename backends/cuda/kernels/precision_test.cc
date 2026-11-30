@@ -46,25 +46,28 @@ constexpr double kTol = 1e-4;
 int g_checks = 0;
 
 // Compares a device vector against the float reference, printing the worst
-// absolute error so the recorded tolerance stays honest.
-void CheckVectorClose(const std::vector<float>& got,
-                      const std::vector<float>& want, const char* what) {
+// absolute error so the recorded tolerance stays honest. It answers an
+// `AssertionResult`, so the caller states the expectation and a mismatch prints
+// on the false path.
+::testing::AssertionResult CheckVectorClose(const std::vector<float>& got,
+                                            const std::vector<float>& want,
+                                            const char* what) {
   if (got.size() != want.size()) {
-    ADD_FAILURE() << what << " size " << got.size() << " vs " << want.size();
-    return;
+    return ::testing::AssertionFailure()
+           << what << " size " << got.size() << " vs " << want.size();
   }
   double worst = 0.0;
   for (std::size_t i = 0; i < got.size(); ++i) {
     const double diff = std::fabs(got[i] - want[i]);
     if (diff > worst) worst = diff;
     if (diff > kTol * (1.0 + std::fabs(want[i]))) {
-      ADD_FAILURE() << what << "[" << i << "] got " << got[i] << " want "
-                    << want[i];
-      return;
+      return ::testing::AssertionFailure()
+             << what << "[" << i << "] got " << got[i] << " want " << want[i];
     }
   }
   ++g_checks;
   std::printf("  %-22s max abs error %.3g\n", what, worst);
+  return ::testing::AssertionSuccess();
 }
 
 // Device buffer that owns its allocation and converts on upload/download.
@@ -153,8 +156,9 @@ TEST(PrecisionTest, RmsNorm) {
     }
   }
 
-  CheckVectorClose(FromStorage(dout.Download()), ref_out, "rmsnorm out");
-  CheckVectorClose(drstd.Download(), ref_rstd, "rmsnorm rstd");
+  EXPECT_TRUE(
+      CheckVectorClose(FromStorage(dout.Download()), ref_out, "rmsnorm out"));
+  EXPECT_TRUE(CheckVectorClose(drstd.Download(), ref_rstd, "rmsnorm rstd"));
 }
 
 // ---------------------------------------------------------------------------
@@ -181,7 +185,8 @@ TEST(PrecisionTest, Pointwise) {
     const float relu = af[i] > 0.0f ? af[i] : 0.0f;
     ref[i] = relu * relu;
   }
-  CheckVectorClose(FromStorage(dout.Download()), ref, "pointwise relu^2");
+  EXPECT_TRUE(
+      CheckVectorClose(FromStorage(dout.Download()), ref, "pointwise relu^2"));
 
   nanochat::PointwiseParams scale_add;
   scale_add.op = PointwiseOp::kScaleAdd;
@@ -193,7 +198,8 @@ TEST(PrecisionTest, Pointwise) {
   for (int i = 0; i < n; ++i) {
     ref[i] = scale_add.alpha.host() * af[i] + scale_add.beta.host() * bf[i];
   }
-  CheckVectorClose(FromStorage(dout.Download()), ref, "pointwise scale-add");
+  EXPECT_TRUE(CheckVectorClose(FromStorage(dout.Download()), ref,
+                               "pointwise scale-add"));
 }
 
 // ---------------------------------------------------------------------------
@@ -223,7 +229,8 @@ TEST(PrecisionTest, Embedding) {
       ref_out[t * dim + d] = tablef[ids[t] * dim + d];
     }
   }
-  CheckVectorClose(FromStorage(out_dev.Download()), ref_out, "embedding fwd");
+  EXPECT_TRUE(CheckVectorClose(FromStorage(out_dev.Download()), ref_out,
+                               "embedding fwd"));
 
   // Backward: the kernel scatter-adds dout onto the persistent gradient
   // buffer. With a repeated id the two contributions add (the atomic path),
@@ -241,7 +248,8 @@ TEST(PrecisionTest, Embedding) {
       ref_grad[ids[t] * dim + d] += doutf[t * dim + d];
     }
   }
-  CheckVectorClose(dtable_grad.Download(), ref_grad, "embedding bwd");
+  EXPECT_TRUE(
+      CheckVectorClose(dtable_grad.Download(), ref_grad, "embedding bwd"));
 }
 
 // ---------------------------------------------------------------------------
@@ -360,8 +368,10 @@ TEST(PrecisionTest, Attention) {
       }
     }
   }
-  CheckVectorClose(FromStorage(dout.Download()), ref_out, "attention out");
-  CheckVectorClose(dstats.Download(), ref_stats, "attention stats");
+  EXPECT_TRUE(
+      CheckVectorClose(FromStorage(dout.Download()), ref_out, "attention out"));
+  EXPECT_TRUE(
+      CheckVectorClose(dstats.Download(), ref_stats, "attention stats"));
 
   // Backward against the reference statistics.
   const std::vector<ComputeType> dout_h = ToStorage(RandomVec(q_count));
@@ -445,9 +455,12 @@ TEST(PrecisionTest, Attention) {
       }
     }
   }
-  CheckVectorClose(FromStorage(ddq.Download()), ref_dq, "attention dq");
-  CheckVectorClose(FromStorage(ddk.Download()), ref_dk, "attention dk");
-  CheckVectorClose(FromStorage(ddv.Download()), ref_dv, "attention dv");
+  EXPECT_TRUE(
+      CheckVectorClose(FromStorage(ddq.Download()), ref_dq, "attention dq"));
+  EXPECT_TRUE(
+      CheckVectorClose(FromStorage(ddk.Download()), ref_dk, "attention dk"));
+  EXPECT_TRUE(
+      CheckVectorClose(FromStorage(ddv.Download()), ref_dv, "attention dv"));
 }
 
 }  // namespace

@@ -179,13 +179,10 @@ void CheckBatchMatchesNaive(Model* model, const Config& config,
     EXPECT_EQ(rows[r].mask.size(), rows[r].tokens.size())
         << label + ": row " + std::to_string(r) +
                " mask and tokens are not aligned";
-    for (std::size_t i = 0; i < rows[r].mask.size(); ++i) {
-      if (rows[r].mask[i] != 0 && rows[r].mask[i] != 1) {
-        ADD_FAILURE() << label + ": row " + std::to_string(r) + " mask entry " +
-                             std::to_string(i) + " is not 0 or 1";
-        break;
-      }
-    }
+    EXPECT_TRUE(std::all_of(rows[r].mask.begin(), rows[r].mask.end(),
+                            [](int entry) { return entry == 0 || entry == 1; }))
+        << label + ": row " + std::to_string(r) +
+               " mask has an entry that is not 0 or 1";
     // The terminal id must never be appended to the generated span: stopping
     // happens before the id is written. It may legitimately appear in the
     // effective prompt, which is input rather than output, so only the masked
@@ -193,13 +190,12 @@ void CheckBatchMatchesNaive(Model* model, const Config& config,
     // emission and must not be counted as one.
     const int stop = stops[r];
     if (stop >= 0) {
+      bool emitted = false;
       for (std::size_t i = 0; i < rows[r].tokens.size(); ++i) {
-        if (rows[r].mask[i] == 1 && rows[r].tokens[i] == stop) {
-          ADD_FAILURE() << label + ": row " + std::to_string(r) +
-                               " emitted its terminal id";
-          break;
-        }
+        if (rows[r].mask[i] == 1 && rows[r].tokens[i] == stop) emitted = true;
       }
+      EXPECT_FALSE(emitted)
+          << label + ": row " + std::to_string(r) + " emitted its terminal id";
     }
   }
   std::printf("generate_test: %s matched the naive single-row loop\n",
@@ -643,9 +639,9 @@ TEST(GenerateTest, MatchesNaive) {
   const std::size_t probe_prefix =
       static_cast<std::size_t>(batched_prompt_len) +
       (greedy_probe.bos_id >= 0 ? 1 : 0);
-  if (probe_row.tokens.size() < probe_prefix + 4) {
-    ADD_FAILURE() << "greedy probe did not produce enough tokens";
-  } else {
+  ASSERT_GE(probe_row.tokens.size(), probe_prefix + 4)
+      << "greedy probe did not produce enough tokens";
+  {
     // Greedy with a prepended beginning-of-sequence id and a different terminal
     // id per row, so the rows stop at different lengths.
     const std::vector<int> greedy_stops = {probe_row.tokens[probe_prefix + 1],
