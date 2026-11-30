@@ -92,8 +92,13 @@ it will run on.
 
 ## 2. Commits, worktrees, and one writer per tree
 
-- **An agent commits to `main`.** There is no `agent/<workstream>` branch and no
-  merge queue. The change lands on `main` when its author commits it.
+- **A worktree on `main` is never committed in.** Leave every change in the
+  working tree, uncommitted. Ask the operator for explicit approval before a
+  commit, and wait for that approval. Do not commit because a task looks
+  finished, and do not commit because a gate passed.
+- **A worker subagent may commit in its own worktree.** One tree has one writer,
+  so a subagent that needs a commit takes a worktree of its own and commits
+  there. The rule above is about the worktree the operator shares.
 - **A commit on `main` is not a grant.** Section 1 still states the owner of
   every directory, and the frozen headers below it are still the architect's.
 - **A separate worktree is a tool for isolation, and it is optional.** Use one
@@ -353,6 +358,8 @@ This keeps GPU time bounded and predictable.
   [docs/command-line.md](docs/command-line.md#the-entry-point).
 - Using the GPU as the first place to test logic instead of the CPU reference.
 - Two agents editing the same file "because it was small".
+- Committing in the worktree the operator shares, or committing without
+  explicit approval. §2 states the rule and the one exception.
 - Adding a third-party runtime dependency without an admission record in
   `docs/dependency-admission.md`.
 - Building a compiler/IR/autograd engine — see `README.md` § What this is not.

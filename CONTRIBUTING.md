@@ -38,10 +38,11 @@ A new third-party dependency needs an admission record in
 dependency reaches a frozen header, the kernel seam, a device pass, or the C
 ABI.
 
-Run `tools/nanochat lint` before a commit. It runs `clang-format` in check mode
-plus the text checks: no using-directive, project-relative includes, no C-style
-cast, ASCII only, and no preprocessor test of the build precision. The project
-skill `.agents/skills/google-cpp-style/` carries the same rules.
+Run `tools/nanochat lint` before you ask for a commit. It runs `clang-format`
+in check mode plus the text checks: no using-directive, project-relative
+includes, no C-style cast, ASCII only, and no preprocessor test of the build
+precision. The project skill `.agents/skills/google-cpp-style/` carries the
+same rules.
 
 ## Definition of done
 
