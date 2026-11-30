@@ -46,7 +46,6 @@ the path, or the run has no such record at all.
 | Variable | Axis | Kind | Default | Note |
 |---|---|---|---|---|
 | `NANOCHAT_ALLOW_UNSANDBOXED` | `sandbox` | `harness` | — | a test that proves the guard refuses an unsandboxed run |
-| `NANOCHAT_ATTENTION_BWD` | `knob` | `knob` | `hand` | the attention backward arm |
 | `NANOCHAT_ATTENTION_LIB` | `knob` | `knob` | — | the attention forward arm |
 | `NANOCHAT_BASE_DIR` | `paths` | `setting` | `~/.cache/nanochat_cpp` | the checkpoint root |
 | `NANOCHAT_BAZEL_OUTPUT_ROOT` | `cache` | `harness` | — | the output base the prune tool walks |

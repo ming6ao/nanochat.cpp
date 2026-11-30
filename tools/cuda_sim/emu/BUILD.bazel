@@ -35,18 +35,15 @@ cc_library(
         # resolves it.
         "mma.h",
         "//backends/cuda:device.h",
-        # `attention.cu` includes the dispatch predicates and the two answers of
-        # the bf16 tile. The tile itself is a device source, so it is not here:
-        # the host compiler has no `wmma` primitive, and the emulated bf16
-        # windowed forward takes the cuBLAS path through the stand-in.
+        # `attention.cu` includes the dispatch predicate and the answers of the
+        # bf16 tile. The tile itself is a device source, so it is not here: the
+        # host compiler has no warpgroup instruction, and the emulated bf16
+        # backward takes the batched path through the stand-in.
         "//backends/cuda/kernels:attention_dispatch.h",
-        # `attention.cu` includes the flash tile's declarations, and the sandbox
-        # shows this action only the inputs named here.
-        "//backends/cuda/kernels:attention_flash.h",
-        # `attention.cu` now states the per-row dot product of the Hopper
-        # backward before it launches that backward, and the emulated tile's
-        # stand-in answers false and reaches neither call. The declarations are
-        # still inputs of this action, and the pass itself is emulated beside
+        # `attention.cu` states the per-row dot product of the Hopper backward
+        # before it launches that backward, and the emulated tile's stand-in
+        # answers false and reaches neither call. The declarations are still
+        # inputs of this action, and the pass itself is emulated beside
         # `attention.cu` for the same reason the forward tile is.
         "//backends/cuda/kernels:attention_row_dot.h",
         "//backends/cuda/kernels:device_utils.cuh",
@@ -218,19 +215,14 @@ cc_library(
         # The Muon step's one library call. `muon_gemm.cu` is a cuBLAS call and no
         # device code, so the engine supplies the seam's `Gemm` in its place.
         ":muon_gemm_emu",
-        # `attention.cu` asks the Hopper tile and the flash family's backward
-        # whether they cover the shape and then launches one. The emulator maps
-        # the tiled copy and the warpgroup product for addressing and not for a
-        # rate, so it links both stand-ins, which answer false and launch
-        # `attention.cu` asks the Hopper tile and the flash family's backward
-        # whether they cover the shape and then launches one. The emulator maps
-        # the tiled copy and the warpgroup product for addressing and not for a
-        # rate, so it links both stand-ins, which answer false and launch
-        # nothing. They are compiled at the workspace precision, which is what
-        # this library compiles at too.
-        "//backends/cuda/kernels:attention_flash_absent",
-        # The tile's stand-in, compiled with the prelude so the launcher it
-        # defines carries the renamed symbol an emulated `attention.cu` calls.
+        # `attention.cu` asks the Hopper tile whether it covers the shape and
+        # then launches it. The emulator maps the tiled copy and the warpgroup
+        # product for addressing and not for a rate, so it links the stand-in,
+        # which answers false and launches nothing. It is compiled at the
+        # workspace precision, which is what this library compiles at too.
+        #
+        # The stand-in is compiled with the prelude so the launcher it defines
+        # carries the renamed symbol an emulated `attention.cu` calls.
         ":emulated_attention_hopper_absent",
         "//include/nanochat:nanochat",
     ],
@@ -250,6 +242,9 @@ cc_library(
 # `//tests:kernel_emu_test`.
 # The Hopper attention backward against `dev::seqref::AttentionBackward`, which
 # is the reference the device gate uses. CPU only, so it carries the `sim` tag.
+# It is a `medium` test and not a `small` one: nine shapes in two schedule
+# orders run the real kernels through the host arm, and a loaded machine takes
+# the last few seconds of a `small` budget for the compile beside it.
 cc_test(
     name = "attention_hopper_bwd_emu_test",
     srcs = ["attention_hopper_bwd_emu_test.cc"],
@@ -268,7 +263,7 @@ cc_test(
         "//backends/cuda/kernels/testing:sequence_test_utils",
         "//include/nanochat:nanochat",
     ],
-    size = "small",
+    size = "medium",
     tags = ["sim"],
 )
 

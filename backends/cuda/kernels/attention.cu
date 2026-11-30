@@ -47,7 +47,6 @@
 
 #include "backends/cuda/device.h"
 #include "backends/cuda/kernels/attention_dispatch.h"
-#include "backends/cuda/kernels/attention_flash.h"
 #include "backends/cuda/kernels/attention_hopper.h"
 #include "backends/cuda/kernels/attention_row_dot.h"
 #include "backends/cuda/kernels/device_utils.cuh"
@@ -1163,10 +1162,10 @@ void AttentionBackwardWindowed(const AttentionParams& params,
   TransposeFromHeads(batch, seq, heads, kv_heads, dim, dvT, dv);
 }
 
-// The seam carries the forward output for the row dot of decision H6, which is
-// phase H5 ofThe flash family reads it with the preprocess pass of
-// `attention_flash.cu`, and the other two paths recover `sum(dO * O)` from
-// `dout`, the probabilities, and the saved statistics inside their own pass.
+// The seam carries the forward output for the row dot of decision H6. The two
+// warpgroup kernels read it with the preprocess pass of `attention_row_dot.cu`.
+// The two batched paths recover `sum(dO * O)` from `dout`, the probabilities,
+// and the saved statistics inside their own pass.
 void AttentionBackward(const AttentionParams& params, const ComputeType* q,
                        const ComputeType* k, const ComputeType* v,
                        const float* stats, const ComputeType* dout,
@@ -1188,25 +1187,18 @@ void AttentionBackward(const AttentionParams& params, const ComputeType* q,
 
   // The banded backward never builds the dense `seq x seq` score matrix, so it
   // dispatches before that scratch is requested. The Hopper backward comes
-  // first: it is the warpgroup partner of the Hopper forward, and on the shapes
-  // it covers it measures `--paths bwd_tile` against the family's
-  // `--paths bwd_family` in one run of `attention_bench`.
+  // first: it is the warpgroup partner of the Hopper forward, and the only
+  // fused backward in the tree.
   //
   // The two kernels read the per-row dot product of decision H6 instead of
   // walking their key ring twice, so the caller states it with one pass over
-  // the forward output and its gradient. A caller that states no output keeps
-  // the family, which recovers the same value inside its own pass.
+  // the forward output and its gradient. A caller that states no output takes
+  // a batched path, which recovers the same value inside its own pass.
   if (UseHopperAttentionBackward(params, out != nullptr)) {
     float* row_dot = AttentionRowDotScratch(params);
     LaunchAttentionRowDot(params, out, dout, row_dot);
     LaunchHopperAttentionBackward(params, q, k, v, stats, dout, row_dot, dq, dk,
                                   dv);
-    return;
-  }
-  // The flash family comes next: it is the fused partner of the flash forward
-  // and it needs no score, probability, or transposed head buffer at all.
-  if (UseFusedAttentionBackward(params)) {
-    LaunchFlashAttentionBackward(params, q, k, v, stats, dout, out, dq, dk, dv);
     return;
   }
   if (UseWindowedBackward(params)) {

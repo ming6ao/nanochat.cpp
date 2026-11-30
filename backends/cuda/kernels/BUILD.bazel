@@ -188,7 +188,6 @@ cuda_library(
     srcs = ["attention.cu"],
     hdrs = [
         "attention_dispatch.h",
-        "attention_flash.h",
         "attention_hopper.h",
         "attention_hopper_tile.cuh",
         "attention_row_dot.h",
@@ -202,19 +201,16 @@ cuda_library(
         "//include/nanochat:nanochat",
     ] + select({
         "//:bf16": [
-            ":attention_flash",
             ":attention_hopper",
             ":attention_hopper_bwd",
             ":attention_row_dot",
         ],
         "//:fp8": [
-            ":attention_flash",
             ":attention_hopper",
             ":attention_hopper_bwd",
             ":attention_row_dot",
         ],
         "//conditions:default": [
-            ":attention_flash_absent",
             ":attention_hopper_absent",
             ":attention_row_dot_absent",
         ],
@@ -222,11 +218,10 @@ cuda_library(
     alwayslink = True,
 )
 
-# The row dot product of the attention backward, `docs/attention.md` Part 7
-# section 4.1 and Part 8 sections 9.6 and 10.5. It has its own target because two
-# geometries read it: the family of Part 7 under `NANOCHAT_ATTENTION_BWD=rowdot`,
-# and the warpgroup backward of Section 10 in every case. Only a bf16 or fp8
-# build compiles it, and nothing else refers to it, so it needs no stand-in.
+# The row dot product of the attention backward, `docs/attention.md` Part 8
+# section 10.5. It has its own target because the two warpgroup kernels read it
+# and they are the only readers. Only a bf16 or fp8 build compiles it, so a
+# build that compiles no device source links `attention_row_dot_absent`.
 cuda_library(
     name = "attention_row_dot",
     srcs = select({
@@ -237,8 +232,8 @@ cuda_library(
     hdrs = ["attention_row_dot.h"],
     copts = nanochat_cuda_copts() + [
         # Every body sits behind `__CUDA_ARCH__ >= 800`, on the terms of
-        # `:attention_flash`: an older build drops it and the constants become
-        # dead by design, which `-Werror` would otherwise fail on.
+        # `:attention`: an older build drops it and the constants become dead by
+        # design, which `-Werror` would otherwise fail on.
         "-Xcudafe",
         "--diag_suppress=177",
     ],
@@ -258,55 +253,6 @@ cc_library(
     name = "attention_row_dot_absent",
     srcs = ["attention_row_dot_absent.cc"],
     hdrs = ["attention_row_dot.h"],
-    copts = nanochat_copts(),
-    local_defines = precision_defines(),
-    deps = ["//include/nanochat:nanochat"],
-)
-
-# The flash attention family of `docs/attention.md` Part 7: one `mma.sync`
-# forward tile, both query layouts, the full-causal case, and the two backward
-# kernels. Only a bf16 or fp8 build compiles it, because every operand and
-# every accumulator of the micro-tile is a two-byte element.
-cuda_library(
-    name = "attention_flash",
-    # The comment above is the build rule: an fp32 build compiles the stand-in
-    # and not this source, so the instantiation has no dead tile helpers to
-    # report. `:attention` selects the pair, and `//...` builds this label
-    # directly in every configuration.
-    srcs = select({
-        "//:bf16": ["attention_flash.cu"],
-        "//:fp8": ["attention_flash.cu"],
-        "//conditions:default": [],
-    }),
-    hdrs = [
-        "attention_dispatch.h",
-        "attention_flash.h",
-    ],
-    copts = nanochat_cuda_copts() + [
-        # Every body of the tile sits behind `__CUDA_ARCH__ >= 800`, so a build
-        # for an older GPU drops the tile and its helpers and constants become
-        # dead by design. `-Werror` turns nvcc's "declared but never referenced"
-        # into a failure; this one target suppresses that diagnosis. Such a
-        # build still fails honestly at model creation, where the message names
-        # the device.
-        "-Xcudafe",
-        "--diag_suppress=177",
-    ],
-    defines = precision_defines(),
-    deps = [
-        ":attention_row_dot",
-        ":device_utils",
-        "//backends/cuda:device",
-        "//include/nanochat:nanochat",
-    ],
-    alwayslink = True,
-)
-
-# The stand-in for the flash family's backward (`attention_flash.h`).
-cc_library(
-    name = "attention_flash_absent",
-    srcs = ["attention_flash_absent.cc"],
-    hdrs = ["attention_flash.h"],
     copts = nanochat_copts(),
     local_defines = precision_defines(),
     deps = ["//include/nanochat:nanochat"],
@@ -952,10 +898,12 @@ cuda_binary(
         "manual",
     ],
     deps = [
-        # The tile and the two arms the report compares: the family's own
-        # predicate, and the tile's.
-        ":attention_flash",
+        # The tile and the two arms the report compares: the tile's forward
+        # against cuBLAS, and its backward against the banded and dense paths
+        # that `attention.cu` states.
+        ":attention",
         ":attention_hopper",
+        ":attention_hopper_bwd",
         ":sequence_kernels",
         "//backends/cuda/kernels/testing:bench_utils",
         "//backends/cuda/kernels/testing:sequence_test_utils",

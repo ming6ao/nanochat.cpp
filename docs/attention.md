@@ -4,26 +4,28 @@ Attention has two forward paths and two backward paths. The forward is the
 Hopper tile of [the Hopper path](#the-hopper-path) where the GPU and the
 shape take it. Every other forward shape takes the batched cuBLAS
 decomposition, which is also the baseline every measurement of the tile
-compares against. The backward is the flash family's two kernels of [the flash
-kernel](#the-flash-kernel) where the family covers the shape, and the batched
-decomposition otherwise.
+compares against. The backward is the same tile's two warpgroup kernels,
+`attention_hopper_bwd.cu`, where the tile covers the shape. Every other backward
+shape takes the banded loop or the batched decomposition.
 
 | Path | Covers | Engine |
 |---|---|---|
-| Hopper tile | a compute capability 9.0 GPU in a bf16 or fp8 build, head width 128, the family's shape rule | warpgroups and the copy engine |
+| Hopper tile | a compute capability 9.0 GPU in a bf16 or fp8 build, head width 128, a one-sided window | warpgroups and the copy engine |
 | fp32 tile | a windowed shape at head width 128, fp32 build | CUDA cores |
 | cuBLAS | every other forward shape, a decode step, and the whole backward of an fp32 build | cuBLAS |
-| flash backward | a bf16 or fp8 build, a tensor-core device, head width 64 or 128, a one-sided window | tensor cores |
+| Hopper backward | the same shape rule as the forward tile | tensor cores |
 
-The predicates live in `backends/cuda/kernels/attention_dispatch.h`. The
-forward tile is `attention_hopper.cu`, and the fp32 tile and the two backward
-kernels are `attention.cu` and `attention_flash.cu`. The measured rows are the
-`attention_tile` entry of [baselines.json](baselines.json).
+The predicate lives in `backends/cuda/kernels/attention_dispatch.h`. The two
+tiles are `attention_hopper.cu` and `attention_hopper_bwd.cu`, and the fp32 tile
+with the banded and dense backward is `attention.cu`. The measured rows are the
+`attention_tile` and `attention_tile_bwd` entries of
+[baselines.json](baselines.json).
 
-Two designs in this document did not land. The bf16 `wmma` tile and the fused
-forward of the flash family left the tree when the Hopper tile was promoted,
-because the tile replaces them on every shape either covered. The flash
-backward still ships. The table above states what the tree runs today.
+Three designs in this document did not land. The bf16 `wmma` tile, the fused
+forward of the flash family, and then the flash family's two backward kernels
+left the tree, because a path of the Hopper tile replaces each of them on every
+shape it covered. [The flash kernel](#the-flash-kernel) is a record. The table
+above states what the tree runs today.
 
 Read [profiling.md](profiling.md) for the measurement protocol and
 [kernels.md](kernels.md) for the family inventory.
@@ -322,10 +324,13 @@ The rows land in the `attention_bf16` entry of [baselines.json](baselines.json).
 
 ## The flash kernel
 
-**The forward of this family is a record; the backward ships.** The family's
-forward left the tree with the Hopper tile's promotion, for the same reason as
-The bf16 tile's tile. The two backward kernels stay, because the tile of the Hopper path is
-forward only, and `FusedAttentionFlashCovers` now gates them and nothing else.
+**This family is a record.** Its forward left the tree with the Hopper tile's
+promotion, and its two backward kernels left it when the tile's warpgroup pair
+replaced them. Nothing in the tree compiles this design: `attention_flash.cu`,
+`FusedAttentionFlashCovers`, and the `NANOCHAT_ATTENTION_BWD` knob are gone. The
+section stays because it is the argument the tile's two kernels answer, and
+because the rows it measured are the baselines those kernels are compared
+against.
 
 The bf16 tile fuses the windowed forward. The tree still spends at least 52
 milliseconds of attention in one step of the production shape. Two causes
@@ -980,9 +985,10 @@ backward takes. That is why the statistics layout stays as [the risks](#the-risk
 ### The risks
 
 - **The instruction is architecture conditional.** The file compiles at
-  `sm_90a` only, so the default `//...` build and the emulation engine never
-  compile or run it. The pattern of `attention_flash_absent.cc` keeps the other
-  builds linking, and the gate is the GPU test of the H100 leg. The cubin a
+  `sm_90a` only, so the default `//...` build never compiles it and links
+  `attention_hopper_absent.cc` instead. The emulation engine reaches the same
+  two kernels through the launchers of `attention_hopper_bwd.cu`, and the gate
+  on a device is the H100 leg. The cubin a
   build holds names one generation, so `UseHopperAttention` asks for compute
   capability 9.0 exactly and every other GPU keeps the family: a launch of this
   module anywhere else would fail, and a fallback cannot fail.

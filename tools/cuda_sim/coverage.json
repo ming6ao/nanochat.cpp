@@ -27,8 +27,8 @@
     "AttentionBackward": {
       "status": "partial",
       "emulated": "EmuAttentionBackward",
-      "reason": "the emulated unit compiles `attention.cu`, so the comparison covers the plain backward and the windowed backward; the arm a bf16 Hopper run takes is the flash family in `attention_flash.cu`, which the engine does not compile",
-      "gate": "the flash family's device tests, and the two-step loss and gradient check of the hardware correctness gate"
+      "reason": "the emulated unit compiles `attention.cu`, so the comparison covers the dense and the banded backward that this file states; a bf16 Hopper run takes the two warpgroup kernels of `attention_hopper_bwd.cu` instead, and those are compared on their own launcher",
+      "gate": "`//tools/cuda_sim/emu:attention_hopper_bwd_emu_test` for the warpgroup pair, and `//backends/cuda/kernels:attention_hopper_test` for the same two kernels on the device"
     },
     "AttentionForward": {
       "status": "partial",

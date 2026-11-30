@@ -159,7 +159,6 @@ py_test(
         "//backends/cuda/gemm:gemm_gpu_test.cc",
         "//backends/cuda/gemm:gemm_wgmma.cu",
         "//backends/cuda/kernels:attention_benchmark.cc",
-        "//backends/cuda/kernels:attention_flash.cu",
         "//backends/cuda/kernels:attention_hopper.cu",
         "//backends/cuda/kernels:attention_test.cc",
         "//backends/cuda:cuda_runtime_test.cc",

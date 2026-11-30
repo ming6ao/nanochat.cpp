@@ -2,19 +2,19 @@
 #define NANOCHAT_BACKENDS_CUDA_KERNELS_ATTENTION_ROW_DOT_H_
 
 // The per-row dot product of the attention backward, `sum over the head width
-// of dO * O`, from the forward output the seam carries.section 4.1 states the
-// identity, and Part 8 sections 9.6 and 10.5 state what the two backward
-// geometries read it.
+// of dO * O`, from the forward output the seam carries. Part 8 section 10.5
+// states what the warpgroup backward reads it for.
 //
 // One pass states the value, so a query gradient needs one pass over its key
-// tiles and not two. The family of Part 7 reads it when
-// `NANOCHAT_ATTENTION_BWD=rowdot`, and the warpgroup backward of section 10
-// reads it in every case, because that geometry has no second pass to fall back
-// on.
+// tiles and not two. The two kernels of `attention_hopper_bwd.cu` read it in
+// every case, because that geometry has no second pass to fall back on. The
+// batched backward of `attention.cu` states the same value inside its own pass,
+// where the score matrix is already in memory.
 //
 // The device source is `attention_row_dot.cu`, which only a bf16 or fp8 build
-// compiles. No other build references these two symbols, because every caller
-// lives in a source that build selects as well.
+// compiles. A build that compiles neither it nor the tile links
+// `attention_row_dot_absent.cc`, which answers the two calls the shape answer
+// guards.
 
 #include <cstddef>
 

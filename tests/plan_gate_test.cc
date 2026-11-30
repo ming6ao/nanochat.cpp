@@ -180,6 +180,21 @@ void CheckReferenceMaskBuildsAPlan() {
   }
 }
 
+// The head width is a conformance rule of the closed spec and not a schedule
+// choice: the attention tile's value product states one `n`, so a model that
+// asks for another width is refused before a plan places anything.
+void CheckHeadWidthIsRejected() {
+  nanochat::ModelSpec spec = nanochat::DefaultModelSpec();
+  spec.dimensions.num_heads = 12;
+  spec.dimensions.num_kv_heads = 12;
+  spec.dimensions.hidden_dim = 768;  // head width 64
+  std::string error;
+  Check(!nanochat::ValidateModelSpec(spec, &error),
+        "a model with head width 64 is refused");
+  Check(Contains(error, "head_dim must be 128"),
+        "the refusal names the one width the tile states: " + error);
+}
+
 //   2. A mask that does not satisfy the spec's `requires` is a named rejection.
 void CheckMissingBitIsRejected() {
   nanochat::ModelSpec spec = nanochat::DefaultModelSpec();
@@ -400,6 +415,7 @@ void CheckCompositionNames() {
 
 int main() {
   CheckReferenceMaskBuildsAPlan();
+  CheckHeadWidthIsRejected();
   CheckMissingBitIsRejected();
   CheckUnplacedCompositionNamesItsGap();
   CheckOverrideBitSelectsTheFusedFamily();

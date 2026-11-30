@@ -34,8 +34,6 @@ class EnvVar:
 ENV_VARS = (
     EnvVar("NANOCHAT_ALLOW_UNSANDBOXED", "sandbox", "harness", '',
             "a test that proves the guard refuses an unsandboxed run"),
-    EnvVar("NANOCHAT_ATTENTION_BWD", "knob", "knob", 'hand',
-            "the attention backward arm"),
     EnvVar("NANOCHAT_ATTENTION_LIB", "knob", "knob", '',
             "the attention forward arm"),
     EnvVar("NANOCHAT_BASE_DIR", "paths", "setting", '~/.cache/nanochat_cpp',

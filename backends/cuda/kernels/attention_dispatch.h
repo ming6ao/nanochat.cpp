@@ -14,16 +14,15 @@
 //   3. the cuBLAS decomposition, for every other shape, and the baseline every
 //      measurement of the tile compares against.
 //
-// The forward of the flash family and the bf16 `wmma` tile
-// left the tree when the Hopper tile was promoted: the tile replaces both on
-// the shapes either of them covered, and a shape neither takes is cheaper
-// batched. The family's **backward** stays, and `FusedAttentionFlashCovers` now
-// gates it.
+// The forward of the flash family, the bf16 `wmma` tile, and then the family's
+// two backward kernels left the tree. The Hopper tile replaced the first two on
+// the shapes either of them covered, and the warpgroup backward of
+// `attention_hopper_bwd.cu` replaced the third. A shape no fused path takes is
+// cheaper batched, and that is the answer now: the banded backward, or the
+// dense decomposition, and not a third fused arm.
 //
 // The fp32 tile reads the query in the model stream, so a head-major query
-// keeps the batched path. The Hopper tile reads either layout, and its
-// predicate is a subset of the flash one, so the tile can only take a shape the
-// family's backward would have taken.
+// keeps the batched path. The Hopper tile reads either layout.
 
 #include "nanochat/kernels.h"
 #include "nanochat/tensor.h"
@@ -38,28 +37,20 @@ inline bool FusedAttentionFp32Covers(const AttentionParams& p) {
          p.head_dim == 128;
 }
 
-// Whether the flash family covers this shape. It gates the family's two
-// backward kernels, and it is the base of the Hopper tile's predicate. It holds
-// for a bf16 build on a device with tensor cores: it reads the head-major query
-// the fused `qk_prep` writes, it keeps the window in the mask so a full-causal
-// layer takes it too, and it covers the two head widths the tree runs. A decode
-// step keeps cuBLAS, because `kv_len > seq` needs the cache path and a
-// different tile split.
-inline bool FusedAttentionFlashCovers(const AttentionParams& p,
-                                      bool tensor_cores) {
-  const int width = p.head_dim;
-  return kComputeIsBf16 && tensor_cores && (width == 64 || width == 128) &&
-         p.window_right == 0 && p.kv_len <= p.seq;
-}
-
-// Whether the Hopper forward tile covers this shape. It is a strict subset of
-// the flash predicate: the tile's key width is the instruction's, so the head
-// width is 128 and no other, and the rest of the family's conditions hold
-// unchanged. A shape it refuses keeps the family, which is why this predicate
-// can only narrow the answer.
+// Whether the Hopper tile covers this shape, for the forward and for the
+// backward. It holds for a bf16 build on a device with tensor cores. It reads
+// the head-major query the fused `qk_prep` writes and the model stream beside
+// it, it keeps the window in the mask so a full-causal layer takes it too, and
+// the tile's key width is the instruction's, so the head width is 128 and no
+// other. A decode step keeps the batched path, because `kv_len > seq` needs the
+// cache path and a different tile split.
+//
+// A shape this predicate refuses has no fused backward at all: it runs the
+// banded backward or the dense decomposition of `attention.cu`.
 inline bool FusedAttentionHopperCovers(const AttentionParams& p,
                                        bool tensor_cores) {
-  return FusedAttentionFlashCovers(p, tensor_cores) && p.head_dim == 128;
+  return kComputeIsBf16 && tensor_cores && p.head_dim == 128 &&
+         p.window_right == 0 && p.kv_len <= p.seq;
 }
 
 }  // namespace kernels

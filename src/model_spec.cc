@@ -600,6 +600,18 @@ bool ValidateModelSpec(const ModelSpec& spec, std::string* error) {
   if (head_dim % 2 != 0) {
     return Fail(error, "head_dim must be even for rotary positions");
   }
+  // **One head width, and it is 128.** The attention tile's value and gradient
+  // products are `m64n128k16`: their `n` is the head width, and their
+  // accumulator is 64 rows by the head width. A width of 128 is the widest
+  // whose two accumulators, the score tile, and the operand words fit the
+  // register file, and no narrower width is instantiated. A model that states
+  // another width would take the batched path at five times the cost, or stop
+  // in the seam where that path states a form the tensor-core tile lacks. So
+  // the width is a conformance rule and not a schedule choice.
+  if (head_dim != 128) {
+    return Fail(error,
+                "head_dim must be 128: the attention tile states one width");
+  }
   if (dims.num_heads % dims.num_kv_heads != 0) {
     return Fail(error, "num_heads must be divisible by num_kv_heads");
   }

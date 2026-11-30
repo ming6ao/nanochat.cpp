@@ -198,30 +198,6 @@ void RunCase(const AttentionParams& p, const char* name,
   CheckVectorClose(FromStorage(dv.Download()), ref_dv, kFamilyTolerance,
                    (std::string(name) + " bwd dv").c_str());
 
-  // The row-dot form states the per-row dot product as `dO. O` from the forward
-  // output, so the query kernel takes one pass over its key tiles instead of
-  // two. It sums the same quantity in another order, so it is compared with the
-  // reference at the tolerance of this build and not with the two-pass form.
-  setenv("NANOCHAT_ATTENTION_BWD", "rowdot", 1);
-  DevBuf<ComputeType> dq_dot(q_count);
-  DevBuf<ComputeType> dk_dot(kv_count);
-  DevBuf<ComputeType> dv_dot(kv_count);
-  nanochat::kernels::AttentionBackward(device_p, q.ptr, k.ptr, v.ptr, stats.ptr,
-                                       dout.ptr, out.ptr, dq_dot.ptr,
-                                       dk_dot.ptr, dv_dot.ptr);
-  nanochat::kernels::Synchronize();
-  unsetenv("NANOCHAT_ATTENTION_BWD");
-  const std::vector<float> dq_dot_device =
-      q_head_major ? PermuteQuery(FromStorage(dq_dot.Download()), p.batch,
-                                  p.seq, heads, dim, /*to_heads=*/false)
-                   : FromStorage(dq_dot.Download());
-  CheckVectorClose(dq_dot_device, ref_dq, kFamilyTolerance,
-                   (std::string(name) + " rowdot dq").c_str());
-  CheckVectorClose(FromStorage(dk_dot.Download()), ref_dk, kFamilyTolerance,
-                   (std::string(name) + " rowdot dk").c_str());
-  CheckVectorClose(FromStorage(dv_dot.Download()), ref_dv, kFamilyTolerance,
-                   (std::string(name) + " rowdot dv").c_str());
-
   if (!differentiate) return;
   // A bf16 build stores the loss output, so a central difference of 1e-2 over
   // it measures the rounding, not the gradient. The fp32 build is the one that
@@ -298,8 +274,9 @@ void Expect(bool condition, const char* what) {
   }
 }
 
-// The branch conditions ofand Part 7 section 5. The build chooses which family
-// is live, so the check states the invariants that hold in either build.
+// The branch conditions of the two fused arms that remain. The build chooses
+// which of them is live, so the check states the invariants that hold in either
+// build.
 void RunDispatchCase() {
   AttentionParams p;
   p.batch = 1;
@@ -318,48 +295,48 @@ void RunDispatchCase() {
       fp32_tile == !nanochat::kComputeIsBf16,
       "the fp32 tile covers a windowed head-width-128 shape in an fp32 build");
 
-  // The flash family of Part 7 gates the backward, and it is the base of the
-  // Hopper tile's predicate.
-  const bool flash = nanochat::kernels::FusedAttentionFlashCovers(p, true);
-  Expect(flash == nanochat::kComputeIsBf16,
-         "the flash family covers the windowed head-width-128 shape");
-  Expect(!nanochat::kernels::FusedAttentionFlashCovers(p, false),
-         "a device without tensor cores keeps the cuBLAS path");
+  // The Hopper tile gates the forward and the backward both, so one predicate
+  // states the fused answer of a bf16 build.
+  const bool tile = nanochat::kernels::FusedAttentionHopperCovers(p, true);
+  Expect(tile == nanochat::kComputeIsBf16,
+         "the Hopper tile covers the windowed head-width-128 shape");
+  Expect(!nanochat::kernels::FusedAttentionHopperCovers(p, false),
+         "a device without tensor cores keeps the batched path");
 
   AttentionParams other = p;
   other.head_dim = 64;
   Expect(!nanochat::kernels::FusedAttentionFp32Covers(other),
          "head width 64 stays on cuBLAS in an fp32 build");
-  Expect(nanochat::kernels::FusedAttentionFlashCovers(other, true) ==
-             nanochat::kComputeIsBf16,
-         "the flash family covers head width 64");
+  Expect(!nanochat::kernels::FusedAttentionHopperCovers(other, true),
+         "head width 64 has no fused arm, because the tile's key width is the "
+         "instruction's");
 
   other = p;
   other.window_left = -1;
   Expect(!nanochat::kernels::FusedAttentionFp32Covers(other),
          "full-causal attention stays on cuBLAS for the fp32 tile");
-  Expect(nanochat::kernels::FusedAttentionFlashCovers(other, true) ==
+  Expect(nanochat::kernels::FusedAttentionHopperCovers(other, true) ==
              nanochat::kComputeIsBf16,
-         "the flash family covers full-causal attention");
+         "the Hopper tile covers full-causal attention");
 
   other = p;
   other.q_head_major = true;
   Expect(!nanochat::kernels::FusedAttentionFp32Covers(other),
          "a head-major query keeps the batched path for the fp32 tile");
-  Expect(nanochat::kernels::FusedAttentionFlashCovers(other, true) ==
+  Expect(nanochat::kernels::FusedAttentionHopperCovers(other, true) ==
              nanochat::kComputeIsBf16,
-         "the flash family reads the head-major query");
+         "the Hopper tile reads the head-major query");
 
   other = p;
   other.kv_len = 16;
-  Expect(!nanochat::kernels::FusedAttentionFlashCovers(other, true),
-         "a decode step keeps the cuBLAS path");
+  Expect(!nanochat::kernels::FusedAttentionHopperCovers(other, true),
+         "a decode step keeps the batched path");
 
   other = p;
   other.causal = false;
   other.window_right = -1;
-  Expect(!nanochat::kernels::FusedAttentionFlashCovers(other, true),
-         "a two-sided window keeps the cuBLAS path");
+  Expect(!nanochat::kernels::FusedAttentionHopperCovers(other, true),
+         "a two-sided window keeps the batched path");
 }
 
 }  // namespace
@@ -428,11 +405,21 @@ int main() {
   // takes it and every shorter case above takes it too. This case sits exactly
   // on the bound, where an off-by-one in the unrolled loop would drop the last
   // element of the row and leave the sum of the weights below one.
+  //
+  // The head width is 8 and not the base case's 4. The dense backward states
+  // `dK = dS^T Q` as a product of `m = seq` by `n = head width` by `k =
+  // kv_len`, and at 1024 by 4 by 1024 that call is inside the warpgroup GEMM
+  // tile's class with a leading dimension of four elements. That is eight
+  // bytes, off the sixteen-byte boundary of the copy engine, so the seam stops
+  // it. A head width of 8 states sixteen. No model in the tree has a head
+  // width below 64, and the case is about the length of a row and not about
+  // the width, so it moves rather than a padding rule landing here.
   AttentionParams bound = base;
   bound.batch = 1;
   bound.seq = 1024;
   bound.num_heads = 1;
   bound.num_kv_heads = 1;
+  bound.head_dim = 8;
   RunCase(bound, "softmax-register-bound",
           /*differentiate=*/false);
 
@@ -484,12 +471,11 @@ int main() {
   wide_tail.window_left = 6;
   RunForwardCase(wide_tail, "window-d128-tile-tail", fused_tol);
 
-  // The flash family ofcovers both passes. A bf16 build routes these cases to
-  // the flash forward tile and the two flash backward kernels; an fp32 build
-  // keeps the `wmma` tile, the banded backward, and the dense decomposition, so
-  // every case covers whichever the build has. The bf16 build never
-  // differentiates, because a finite difference over a bf16 output measures the
-  // rounding.
+  // The fused arms cover both passes. A bf16 build routes the head-width-128
+  // cases to the Hopper tile and its two backward kernels; an fp32 build keeps
+  // the fp32 tile, the banded backward, and the dense decomposition. So every
+  // case covers whichever the build has, and a bf16 build never differentiates,
+  // because a finite difference over a bf16 output measures the rounding.
   RunCase(wide, "window-d128-fwd-bwd", /*differentiate=*/false);
   RunCase(wide_full, "window-d128-near-full-bwd", /*differentiate=*/false);
   RunCase(wide_gqa, "gqa-window-d128-fwd-bwd", /*differentiate=*/false);
@@ -498,8 +484,8 @@ int main() {
   RunCase(wide_gqa, "gqa-window-d128-head-major-bwd",
           /*differentiate=*/false, /*q_head_major=*/true);
 
-  // Full causal attention is a flash case too: the family keeps the window in
-  // the mask, so a window of -1 needs no other path.
+  // Full causal attention is a tile case too: the tile keeps the window in the
+  // mask, so a window of -1 needs no other path.
   AttentionParams wide_causal = wide;
   wide_causal.window_left = -1;
   RunCase(wide_causal, "causal-d128-fwd-bwd", /*differentiate=*/false);
@@ -511,7 +497,7 @@ int main() {
   wide_left.window_left = 5;
   RunCase(wide_left, "left-window-d128-fwd-bwd", /*differentiate=*/false);
 
-  // Head width 64, the other width the family covers.
+  // Head width 64, which no fused arm covers now: it takes the batched path.
   AttentionParams narrow = wide;
   narrow.head_dim = 64;
   RunCase(narrow, "window-d64-fwd-bwd", /*differentiate=*/false);

@@ -46,10 +46,11 @@ Six rules hold the whole.
 6. **A kernel reaches an accelerator instruction through a named header, and
    the engine maps that header.**
 
-Rule 6 keeps the vocabulary at about a dozen names. The tree holds one
-exception: the bf16 flash backward states its own `mma.sync` and `ldmatrix`.
-That exception is why the flash family has no emulated comparison
-([Coverage](#coverage)).
+Rule 6 keeps the vocabulary at about a dozen names. The tree now holds no
+exception. The last one was the bf16 flash backward, which stated its own
+`mma.sync` and `ldmatrix`; that family left the tree, and the two kernels that
+replaced it reach the warpgroup instruction through `hopper_ops.cuh`. So every
+fused family has an emulated comparison ([Coverage](#coverage)).
 
 ## The device answer
 
@@ -391,10 +392,11 @@ The two entry points that are not `compared` are one item.
 
 | Entry point | Why |
 |---|---|
-| `AttentionForward`, `AttentionBackward` | `attention_flash.cu` and `attention_hopper.cu` state their own instructions, so they never compile here, and the emulated forward takes the cuBLAS arm |
+| `AttentionForward`, `AttentionBackward` | the emulated `attention.cu` links the tile's stand-in, so the seam entry takes the batched arm here. The tile's arithmetic is compared through its own two launchers, which are rows of the auxiliary table |
 
-Two sources also have a comparison target of their own and no comparison at the
-seam: `gemm_wgmma.cu` and `attention_hopper.cu`. `collective/native_sync.cu` has
+Three sources also have a comparison target of their own and no comparison at
+the seam: `gemm_wgmma.cu`, `attention_hopper.cu`, and
+`attention_hopper_bwd.cu`. `collective/native_sync.cu` has
 neither.
 
 So the engine proves the seam. `--config=cudasim` links

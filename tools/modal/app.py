@@ -1293,10 +1293,11 @@ def check_attention_tile_h100(argv_json: str = "[]") -> str:
 def bench_attention_h100(argv_json: str = "[]") -> str:
     """Build and run the attention benchmark on the H100 leg.
 
-    One binary states the family's forward on the Hopper tile and on the cuBLAS
-    decomposition, and the backward on the family of Part 7. The target states
-    ``archs = ["sm_90a"]`` and compiles only at bf16, and the image's own build
-    emits ``sm_90``, so the build comes first and inside the container.
+    One binary states the forward on the Hopper tile and on the cuBLAS
+    decomposition, and the backward on the tile's two warpgroup kernels. The
+    target states ``archs = ["sm_90a"]`` and compiles only at bf16, and the
+    image's own build emits ``sm_90``, so the build comes first and inside the
+    container.
 
     ``argv_json`` is a JSON list of the benchmark's own arguments, such as
     ``["--paths", "tile,cublas", "--json"]``, so a caller selects the arms and
