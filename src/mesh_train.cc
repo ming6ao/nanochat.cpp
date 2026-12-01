@@ -165,7 +165,11 @@ std::string SummaryJson(const MeshTrainSummary& summary) {
   std::string out = "{";
   out += "\"checkpoint\":" + JsonString(summary.checkpoint) + ",";
   out += "\"mean_loss\":" + JsonDouble(summary.mean_loss) + ",";
-  out += "\"replica_digests\":" + digests + ",";
+  // One entry per rank, and no key at all for a run of one rank: the digest
+  // proves the replicas agree, which one replica cannot show.
+  if (!summary.replica_digests.empty()) {
+    out += "\"replica_digests\":" + digests + ",";
+  }
   out += "\"steady_mfu\":" + JsonDouble(summary.steady_mfu) + ",";
   out += "\"steps\":" + std::to_string(summary.steps) + ",";
   out += "\"version\":" + std::to_string(kMeshTrainSchemaVersion);
@@ -400,8 +404,12 @@ void MeshTrainDriver::WriteSummary() {
           ? tail_sum / static_cast<double>(records_.size() - half)
           : 0.0;
 
+  // The digest proves that the replicas agree, so a run of one rank states
+  // none: there is no second replica to agree with, and the digest reads every
+  // parameter back to the host. A field that says nothing is worse than an
+  // absent one, so `SummaryJson` writes the key only when it holds an entry.
   summary_.replica_digests.clear();
-  if (runtime_ != nullptr) {
+  if (runtime_ != nullptr && runtime_->world_size() > 1) {
     for (int rank = 0; rank < runtime_->world_size(); ++rank) {
       try {
         summary_.replica_digests.push_back(runtime_->ParamDigest(rank));

@@ -248,29 +248,24 @@ std::uint64_t MeshRuntime::ParamDigest(int replica) const {
     throw std::out_of_range("the replica index is out of range");
   }
   // FNV-1a over the raw parameter bytes. The replicas are byte-identical, so
-  // the digest is exact. The chunk bounds the host staging buffer.
-  constexpr std::size_t kChunk = 4096;
+  // the digest is exact. One transfer a parameter: the staging buffer grows to
+  // the widest tensor and is reused, so a model of 1.25 GB costs one copy a
+  // parameter and not one copy a 4,096 elements (`docs/mesh.md`, the summary).
   constexpr std::uint64_t kOffsetBasis = 1469598103934665603ULL;
   constexpr std::uint64_t kPrime = 1099511628211ULL;
-  std::vector<ComputeType> host(kChunk);
+  std::vector<ComputeType> host;
   std::uint64_t hash = kOffsetBasis;
   for (const ParamView& parameter : replica_model->params()) {
     if (parameter.value == nullptr || parameter.count <= 0) continue;
-    std::int64_t remaining = parameter.count;
-    std::int64_t offset = 0;
-    while (remaining > 0) {
-      const std::size_t count = static_cast<std::size_t>(
-          std::min<std::int64_t>(remaining, static_cast<std::int64_t>(kChunk)));
-      kernels::Memcpy(host.data(), parameter.value + offset,
-                      count * sizeof(ComputeType), CopyDir::kDeviceToHost);
-      const auto* bytes = reinterpret_cast<const unsigned char*>(host.data());
-      const std::size_t byte_count = count * sizeof(ComputeType);
-      for (std::size_t i = 0; i < byte_count; ++i) {
-        hash ^= bytes[i];
-        hash *= kPrime;
-      }
-      offset += static_cast<std::int64_t>(count);
-      remaining -= static_cast<std::int64_t>(count);
+    const std::size_t count = static_cast<std::size_t>(parameter.count);
+    if (host.size() < count) host.resize(count);
+    kernels::Memcpy(host.data(), parameter.value, count * sizeof(ComputeType),
+                    CopyDir::kDeviceToHost);
+    const auto* bytes = reinterpret_cast<const unsigned char*>(host.data());
+    const std::size_t byte_count = count * sizeof(ComputeType);
+    for (std::size_t i = 0; i < byte_count; ++i) {
+      hash ^= bytes[i];
+      hash *= kPrime;
     }
   }
   return hash;

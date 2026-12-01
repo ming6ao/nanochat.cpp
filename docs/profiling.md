@@ -362,8 +362,8 @@ without computing a record of its own.
   `compute_seconds` is the training call.
 - `summary.json` is one object, written when the run stops. It holds the
   schema `version`, the `checkpoint` path, the `steps` the run took,
-  `mean_loss`, `steady_mfu`, and one `replica_digests` entry per rank. A run
-  that a signal stopped still writes it.
+  `mean_loss`, `steady_mfu`, and one `replica_digests` entry per rank on a run
+  of more than one rank. A run that a signal stopped still writes it.
 
 The three files are siblings, so one directory is one run and a run is never
 split across two. A field a consumer does not know is ignored, and an unknown

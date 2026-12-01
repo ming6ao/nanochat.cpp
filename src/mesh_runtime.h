@@ -79,8 +79,10 @@ class MeshRuntime {
 
   // A 64-bit FNV-1a digest of every parameter of `replica`. The two replicas
   // return the same digest after a step, so a client can check the gradient
-  // reduce without copying the whole model to the host. Throws on a bad
-  // replica index.
+  // reduce without comparing the whole model. It reads every parameter to the
+  // host, one transfer a parameter, so a caller runs it when it has something
+  // to compare: `src/mesh_train.cc` states one only for a run of more than one
+  // rank. Throws on a bad replica index.
   std::uint64_t ParamDigest(int replica) const;
 
   // Writes the canonical checkpoint from replica 0, including the optimizer
