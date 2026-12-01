@@ -1058,10 +1058,8 @@ TEST(OracleTest, Harness) {
     // generator writes it from the reference environment.
     std::ifstream in(path, std::ios::binary);
     if (!in.good()) {
-      throw std::runtime_error(
-          "missing precision golden '" + path +
-          "'; generate it with 'tools/dump_fixtures.py oracle --precision " +
-          nanochat::testutil::BuildPrecisionName() + "'");
+      throw std::runtime_error("missing precision golden '" + path +
+                               "'; see docs/precision.md");
     }
   });
   ASSERT_THAT(gate1, IsOk());

@@ -348,11 +348,17 @@ withdrawn: a call reaches that arm only when the run names it through
 computes its only numeric answer. The fp8 layer set is the eligible matrix
 multiplies of [precision.md](precision.md), and `src/fp8_policy.h` states the rule.
 
-`backends/cuda/caps.json` declares the fp8 support of each device and its three
-dense rates, so this document states the rule and not the numbers.
-`//tests:device_profile_test` holds three of those rules. A nonzero fp8 rate means
-the support bit is set, and the opposite. An fp8 device reports compute capability
-8.9 or higher. A device without fp8 support rejects an fp8 build at startup.
+`backends/cuda/caps.json` records each device's dense rates and the features this
+backend promises on it. `//tests:device_profile_test` holds three rules over that
+declaration. A device that promises fp8 records its rate; a recorded rate does not
+imply the promise, because a rate is what the silicon can do and a feature is what
+the backend offers. An fp8 device reports compute capability 8.9 or higher. An
+fp8 build on a device is refused at startup by `BuildPrecisionRefusal`, which
+`src/commands.cc` applies to every subcommand before the first step, so the run
+stops with a message instead of dying inside an eligible multiply. A run that
+names its arm through `NANOCHAT_GEMM_FP8` is the one exception. The `fp8_storage`
+and `fp8_gemm` pair is absent from every entry, because this revision withdrew
+the tier and a declaration may not promise what the tree does not serve.
 
 ### The numeric trace
 

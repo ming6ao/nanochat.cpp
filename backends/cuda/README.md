@@ -81,9 +81,11 @@ mask = (caps.json features, minus build-owned and precision bits)
   the fp8 pair from sm_89 when the fp8 path is built. A profile cannot grant
   precision the GPU lacks.
 - `Caps::Supports(DType)` reads precision support from the mask. The fp8 dtype
-  tags read `fp8_storage`; the scaled GEMM gate reads `fp8_gemm`.
-  `has_tensor_cores` stays a plain boolean: it is a fact about the part, not a
-  promise the backend makes (`docs/contract.md`, what is not a bit).
+  tags read `fp8_storage`; the scaled GEMM gate reads `fp8_gemm`, and this
+  revision promises neither: `caps.json` names both on no device, while the h100
+  keeps its rate. `has_tensor_cores` stays a plain boolean: it is a fact about
+  the part, not a promise the backend makes (`docs/contract.md`, what is not a
+  bit).
 
 If the `caps.json` profile cannot load, the mask has only the silicon's
 precision bits. The planner then rejects the missing tier and build offers by

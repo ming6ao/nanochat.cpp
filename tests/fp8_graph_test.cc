@@ -3,7 +3,9 @@
 // The small model tests use shapes below the fp8 threshold, so they never
 // exercise the fp8 branch of `ops::LinearForward`. This test uses an eligible
 // shape (`min(out,) >= 128`) and compares the fp8 forward against the dense
-// forward in the same build:
+// forward in the same build. It also states the boundary over the committed
+// fixture model's own matrix shapes, which is why the parity phases take no
+// fp8 golden (`docs/precision.md`):
 //
 //   1. The fp8 linear output matches the dense output within the fp8 tolerance.
 //   2. The block forward runs with an fp8 scratch and stays finite.
@@ -22,7 +24,9 @@
 #include "nanochat/kernels.h"
 #include "nanochat/sandbox.h"
 #include "nanochat/tensor.h"
+#include "src/fp8_policy.h"
 #include "src/ops.h"
+#include "tests/oracle_fixture.h"
 #include "tests/test_main.h"
 
 namespace {
@@ -250,6 +254,39 @@ TEST(Fp8GraphTest, BackwardFp8AgainstDense) {
 }
 
 }  // namespace
+
+// The eligibility boundary of the committed fixture family. It is the reason
+// the parity phases take no fp8 golden: on this model nothing converts, so an
+// fp8 build is a bf16 build, by rule and not by accident. The check reads the
+// fixture's own matrix shapes, so a change to the model or to the rule breaks
+// it loudly.
+TEST(Fp8GraphTest, FixtureModelHasNoEligibleMultiply) {
+  const std::vector<std::string>& arguments = nanochat::TestArguments();
+  ASSERT_FALSE(arguments.empty())
+      << "the fixture path is argument 1 (tests/BUILD.bazel passes it)";
+  const nanochat::oracle::Fixture fixture =
+      nanochat::oracle::Fixture::Load(arguments[0]);
+
+  int matrices = 0;
+  std::string first_eligible;
+  for (const std::string& name : fixture.names()) {
+    if (name.compare(0, 6, "param/") != 0) continue;
+    const nanochat::oracle::Tensor& tensor = fixture.Get(name);
+    if (tensor.shape.size() != 2) continue;
+    ++matrices;
+    if (nanochat::Fp8Eligible(tensor.shape[0], tensor.shape[1]) &&
+        first_eligible.empty()) {
+      first_eligible = name;
+    }
+  }
+  ASSERT_GT(matrices, 0) << "the fixture carries matrix parameters";
+  std::printf(
+      "fp8 graph: the fixture model converts %s of its %d matrix parameters\n",
+      first_eligible.empty() ? "none" : "some", matrices);
+  EXPECT_TRUE(first_eligible.empty())
+      << "the fixture model converts '" + first_eligible +
+             "', so an fp8 golden of it is a case and not a duplicate";
+}
 
 TEST(Fp8GraphTest, Harness) {
   nanochat::RequireSandboxOrDie("test");

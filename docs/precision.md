@@ -231,7 +231,8 @@ the job sets.
 - **The attention kernel does not use tensor cores today.** It runs at the fp32
   rate in either build, so the realized T4 loss is below 8 times.
 - **The fp32 build stays the correctness gate.** Every fp32 test keeps its
-  recorded tolerance, and a bf16 golden is a skip and not a pass.
+  recorded tolerance. A bf16 build now carries a verdict of its own in every
+  phase, and it never skips.
 - **The precision is a build decision.** There is no runtime precision switch
   ([../README.md](../README.md) § What this is not).
 
@@ -254,6 +255,12 @@ function. `GemmScaledFp8` runs through `cublasLt` in `backends/cuda/gemm.cu`.
 `src/fp8_policy.h` decides which operation is eligible. The CPU backend rounds
 fp8 values without a GPU
 ([emulation-engine.md](emulation-engine.md#bf16-and-fp8)).
+
+That GEMM tier is withdrawn in this revision, and its call states the
+withdrawal. No device promises it, and an fp8 build on a device is refused at
+startup, before its first step ([emulation-engine.md](emulation-engine.md), the
+device axis rules). So the fp8 verdict of this tree is the CPU reference's, which
+the numeric trace carries, and it is not a device claim.
 
 ### The precision tier
 

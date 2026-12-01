@@ -3,8 +3,11 @@
 #include "src/command.h"
 
 #include <cstdio>
+#include <string>
 #include <string_view>
 
+#include "nanochat/device_profile.h"
+#include "nanochat/kernels.h"
 #include "nanochat/sandbox.h"
 
 namespace nanochat {
@@ -44,6 +47,16 @@ int RunCommandByName(std::string_view name, int argc, char** argv) {
     // One guard for every subcommand. `SandboxProfile` reads the environment,
     // so the task name only labels the failure message.
     RequireSandboxOrDie(command->log_prefix);
+    // And one build-precision guard for every subcommand: a precision this
+    // device cannot serve is refused before the first step, not inside it
+    // (`docs/precision.md`, `docs/contract.md`).
+    const std::string refusal =
+        BuildPrecisionRefusal(nanochat::kernels::GetCaps());
+    if (!refusal.empty()) {
+      std::fprintf(stderr, "nanochat_cli %.*s: %s\n",
+                   static_cast<int>(name.size()), name.data(), refusal.c_str());
+      return 3;
+    }
     return command->run(argc, argv);
   }
   std::fprintf(stderr, "nanochat_cli: unknown command \"%.*s\"\n",

@@ -846,9 +846,14 @@ cc_test(
     srcs = ["fp8_graph_test.cc"],
     copts = nanochat_copts(),
     defines = precision_defines(),
+    # The fixture model's matrix shapes are data, and the eligibility statement
+    # for that model is one of this target's checks.
+    data = ["data/models/nanochat-default/debug_state.bin"],
+    args = ["$(rootpath data/models/nanochat-default/debug_state.bin)"],
     deps = [
         "//include/nanochat:nanochat",
         "//src:model",
+        ":oracle_fixture",
     ] + gtest_deps(),
     size = "small",
     tags = ["sim"],

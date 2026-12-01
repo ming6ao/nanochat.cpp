@@ -227,8 +227,10 @@ TEST(DeviceProfileTest, MfuConsistency) {
 }
 
 TEST(DeviceProfileTest, LimitTable) {
-  // The fp8 rate and the bandwidth column. Hopper carries both; the older
-  // targets carry a bandwidth only, and a zero fp8 rate means "no fp8 path".
+  // The fp8 rate and the bandwidth column. The rate is what the tensor core can
+  // do, which Hopper records and the older targets do not, so it stays on the
+  // table after the backend stops promising the tier. A zero rate means no fp8
+  // silicon at all.
   const DeviceProfile* h100 = nanochat::FindDeviceProfile("h100");
   EXPECT_TRUE(h100 != nullptr) << "h100 is in the table";
   if (h100 != nullptr) {
@@ -280,15 +282,18 @@ TEST(DeviceProfileTest, CapsProjection) {
 
 TEST(DeviceProfileTest, Fp8Capability) {
   // The fp8 rows. Three rules hold:
-  //   1. A nonzero fp8 rate means `supports_fp8` is true, and the opposite.
+  //   1. A device that declares fp8 support records its rate. The converse does
+  //      not hold: the rate is a fact about the silicon and `supports_fp8` is
+  //      the backend's promise, and this revision withdrew the promise while
+  //      the rate stayed (`backends/cuda/caps.json`).
   //   2. An fp8 device reports compute capability 8.9 or higher.
   //   3. `Caps::Supports` reads the storage bit, and the scaled GEMM bit stays
   //      a separate arithmetic promise.
   for (const DeviceProfile* profile : nanochat::AllDeviceProfiles()) {
     const std::string name = profile->name;
     const bool has_rate = profile->peak_fp8_flops > 0.0;
-    EXPECT_TRUE(has_rate == profile->supports_fp8)
-        << Format("profile \"%s\" ties its fp8 rate to the flag", name.c_str());
+    EXPECT_TRUE(!profile->supports_fp8 || has_rate) << Format(
+        "profile \"%s\" declares fp8 and records its rate", name.c_str());
     if (profile->supports_fp8) {
       const bool modern =
           profile->compute_major > 8 ||
@@ -641,6 +646,38 @@ TEST(DeviceProfileTest, DeclarationsDeriveTheTable) {
 TEST(DeviceProfileTest, Harness) {
   nanochat::RequireSandboxOrDie("test");
   std::printf("device profile: all checks passed\n");
+}
+
+// The build-precision gate. The fp8 GEMM tier is withdrawn, so an fp8 build on
+// a device is refused before its first step; a CPU build and a named arm are
+// the two ways through. Only the branch of the running build is exercised, so
+// `//tests:precision_fp8` runs the refusing one.
+TEST(DeviceProfileTest, BuildPrecisionGate) {
+  // The gate reads two things: whether the build is a device build, and the
+  // device's name for its message.
+  nanochat::Caps device;
+  device.is_device = true;
+  device.device_name = "h100";
+  const nanochat::Caps reference;  // a CPU build: not a device
+
+  const char* arm = std::getenv("NANOCHAT_GEMM_FP8");
+  const bool armed = arm != nullptr && *arm != '\0';
+
+  // A CPU build is never refused: the reference backend serves the precision it
+  // was built with.
+  EXPECT_TRUE(nanochat::BuildPrecisionRefusal(reference).empty());
+
+  // An fp8 build on a device is refused, unless an arm is named.
+  const std::string refusal = nanochat::BuildPrecisionRefusal(device);
+  const bool refuses = nanochat::kFp8Build && !armed;
+  EXPECT_EQ(!refusal.empty(), refuses)
+      << "the gate answers the build it was compiled for";
+  if (refuses) {
+    EXPECT_NE(refusal.find("withdrawn"), std::string::npos) << refusal;
+    EXPECT_NE(refusal.find("NANOCHAT_GEMM_FP8"), std::string::npos) << refusal;
+  }
+  std::printf("device_profile: build-precision gate: %s\n",
+              refusal.empty() ? "open" : refusal.c_str());
 }
 
 int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }
