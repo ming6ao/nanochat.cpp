@@ -66,6 +66,7 @@ the path, or the run has no such record at all.
 | `NANOCHAT_GPU_QUEUED` | `queue` | `harness` | — | a job already placed in the queue |
 | `NANOCHAT_GPU_QUEUE_DIR` | `queue` | `harness` | `~/.cache/nanochat_cpp/gpuq` | the queue state directory |
 | `NANOCHAT_GPU_QUEUE_FORCE` | `queue` | `harness` | — | the queue's override for a blocked device |
+| `NANOCHAT_LOCAL_DIR` | `paths` | `setting` | — | the repository-local directory a host writes into |
 | `NANOCHAT_LOCAL_RANK` | `launcher` | `harness` | `0` | the rank inside one node |
 | `NANOCHAT_MASTER_ADDR` | `launcher` | `harness` | — | the rendezvous address |
 | `NANOCHAT_MASTER_PORT` | `launcher` | `harness` | — | the rendezvous port |

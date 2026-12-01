@@ -6,3 +6,8 @@
 # `bazel build //...` treats every nested copy as a package of this workspace
 # and compiles it (failing on nested-relative includes). Ignore the plane.
 .sliceme
+
+# The repository-local directory of docs/prerequisites.md: the host toolchain,
+# and the host artifacts that follow it. It holds binaries, never a BUILD file,
+# and Bazel must not walk it.
+.nanochat

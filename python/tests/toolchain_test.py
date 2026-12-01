@@ -25,8 +25,9 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from nanochat_cpp import _entry, toolchain
+from nanochat_cpp import _entry, paths, toolchain
 
 #: Why a fused family won its composition (``src/plan.cc``): the device
 #: declares the bit that gates it, so the composition path is what lost.
@@ -378,6 +379,34 @@ class ToolchainTest(unittest.TestCase):
         self.assertEqual([(entry["implementation"], entry["reason"])
                           for entry in declined["declined"]],
                          [("qk_prep", REASON_BIT_CLEAR)])
+
+
+class LocalDirectoryTest(unittest.TestCase):
+    """The repository-local directory: one default, one variable.
+
+    A host writes the toolchain into the tree, so the tree needs one name for
+    that directory. The bootstrap carries its own copy of the pair, because it
+    runs before the package exists; `bootstrap_test.py` compares the two.
+    """
+
+    def test_the_default_lands_beside_the_checkout(self) -> None:
+        with mock.patch.dict(os.environ, {paths.LOCAL_DIR_ENV: ""}):
+            self.assertEqual(paths.local_dir(Path("/w")),
+                             Path("/w") / paths.LOCAL_DIR_DEFAULT)
+
+    def test_the_variable_names_the_directory(self) -> None:
+        with mock.patch.dict(os.environ, {paths.LOCAL_DIR_ENV: "/shared"}):
+            self.assertEqual(paths.local_dir(Path("/w")), Path("/shared"))
+
+    def test_a_relative_value_lands_beside_the_checkout(self) -> None:
+        with mock.patch.dict(os.environ, {paths.LOCAL_DIR_ENV: "out"}):
+            self.assertEqual(paths.local_dir(Path("/w")), Path("/w/out"))
+
+    def test_the_toolchain_sits_inside_that_directory(self) -> None:
+        """One parent, so the installer and the entry point name one path."""
+        with mock.patch.dict(os.environ, {paths.LOCAL_DIR_ENV: ""}):
+            self.assertEqual(paths.toolchain_bin(Path("/w")),
+                             Path("/w/.nanochat/toolchain/bin"))
 
 
 if __name__ == "__main__":

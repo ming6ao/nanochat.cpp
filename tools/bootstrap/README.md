@@ -27,7 +27,7 @@ repeats one of those is a defect.
 | `enforce` | `exact` compares for equality; `minimum` accepts that version or later |
 | `needed_by` | The `tools/nanochat` command that needs it; the test refuses a name the command table does not hold |
 | `detect` | `binary`, resolved on `PATH`; optional `args` and `pattern`, where the first match group is the version |
-| `download` | A user-space install: `url`, `sha256`, `dest`, and for an archive `unpack = "zip"` with a `member` |
+| `download` | A user-space install: `url`, `sha256`, `dest`, and for an archive `unpack = "zip"` with a `member`. A `dest` states `{local}` for the repository-local directory |
 | `root` | Recipe lines that the script prints and never runs |
 
 Two rules hold the file honest. Every `download` carries a sha256, and every
@@ -43,9 +43,21 @@ python3 tools/bootstrap/bootstrap.py install --from /media/usb
 python3 tools/bootstrap/bootstrap.py install --dry-run --json
 ```
 
-`--write-profile` appends the install prefix to `~/.profile` once, and
 `--warm` runs one build through `tools/nanochat` afterwards, so the sandbox and
 the build lock still apply.
+
+## Where an install writes
+
+One directory per checkout: `.nanochat/` at the top of the tree, holding
+`toolchain/bin` and this script's log. `NANOCHAT_LOCAL_DIR` names another
+directory, which is the repair for a read-only checkout, a `noexec` mount, or a
+host that shares one directory across checkouts. The script installs, then
+reads that directory before `PATH`, so a fresh install never reports `missing`.
+
+`tools/nanochat` prepends the same directory to `PATH`, so no caller edits a
+shell file. `python/nanochat_cpp/paths.py` states the default and the variable a
+second time, because this script imports nothing from the tree;
+`bootstrap_test.py` compares the two and fails when they drift.
 
 ## Why this is not a `tools/nanochat` command
 

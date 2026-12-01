@@ -74,6 +74,8 @@ ENV_VARS = (
             "the queue state directory"),
     EnvVar("NANOCHAT_GPU_QUEUE_FORCE", "queue", "harness", '',
             "the queue's override for a blocked device"),
+    EnvVar("NANOCHAT_LOCAL_DIR", "paths", "setting", '',
+            "the repository-local directory a host writes into"),
     EnvVar("NANOCHAT_LOCAL_RANK", "launcher", "harness", '0',
             "the rank inside one node"),
     EnvVar("NANOCHAT_MASTER_ADDR", "launcher", "harness", '',

@@ -2,6 +2,10 @@
 /bazel-*
 # Per-host Bazel options (compiler, arch, resource budget).
 /.bazelrc.local
+# Everything a host writes into the tree: the host toolchain, and the profile
+# artifacts and editor database that follow it. One parent, so one line hides
+# all of it and `git status` stays clean. docs/prerequisites.md states it.
+/.nanochat/
 # Kaggle session scratch.
 /.nanochat.env
 # Profile artifacts: traces, measurements, and the reports of a loop run. They

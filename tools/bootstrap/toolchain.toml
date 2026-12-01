@@ -25,6 +25,11 @@
 #
 # `download` is a user-space install: one URL, one digest, one destination.
 # `root` is a recipe this script prints and never runs.
+#
+# A `dest` that names `{local}` writes into the repository-local directory:
+# `NANOCHAT_LOCAL_DIR` when the environment names one, and `.nanochat/` beside
+# this checkout otherwise. One parent holds everything a host writes into the
+# tree, so no caller edits `PATH` and `git status` stays clean.
 version = 1
 
 [bazelisk]
@@ -33,7 +38,7 @@ pin = "1.31.0"
 enforce = "minimum"
 needed_by = ["build", "test", "lint"]
 detect = { binary = "bazelisk" }
-download = { url = "https://github.com/bazelbuild/bazelisk/releases/download/v1.31.0/bazelisk-linux-amd64", sha256 = "37c6c243a5a0d2cb6a16a74012c108c47ae9eb5c0455251881e66e7f393a4ce1", dest = "~/.local/bin/bazelisk" }
+download = { url = "https://github.com/bazelbuild/bazelisk/releases/download/v1.31.0/bazelisk-linux-amd64", sha256 = "37c6c243a5a0d2cb6a16a74012c108c47ae9eb5c0455251881e66e7f393a4ce1", dest = "{local}/toolchain/bin/bazelisk" }
 note = "The Bazel launcher. Any recent release honors `.bazelversion`, so the pin is a floor and not an equality."
 
 [clang_format]
@@ -42,7 +47,7 @@ pin = "23.1.2"
 enforce = "exact"
 needed_by = ["lint"]
 detect = { binary = "clang-format", args = ["--version"], pattern = "([0-9]+\\.[0-9]+\\.[0-9]+)" }
-download = { url = "https://files.pythonhosted.org/packages/bf/4c/45eb711a171e20ee8954e1096d2b3e56c947dcf8a3c139fb3f9f91dc8529/clang_format-23.1.2-py2.py3-none-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", sha256 = "af35ba85532f1ba5b7790d936ecf85de48b10b0d9a8ef3b997c6b284841c5d04", unpack = "zip", member = "clang_format/data/bin/clang-format", dest = "~/.local/bin/clang-format" }
+download = { url = "https://files.pythonhosted.org/packages/bf/4c/45eb711a171e20ee8954e1096d2b3e56c947dcf8a3c139fb3f9f91dc8529/clang_format-23.1.2-py2.py3-none-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", sha256 = "af35ba85532f1ba5b7790d936ecf85de48b10b0d9a8ef3b997c6b284841c5d04", unpack = "zip", member = "clang_format/data/bin/clang-format", dest = "{local}/toolchain/bin/clang-format" }
 note = "The style gate reads this version as a constant and refuses another one, because a different release can reformat files nobody touched. The wheel is unpacked, not installed: the tree gains no package."
 
 [gcc12]

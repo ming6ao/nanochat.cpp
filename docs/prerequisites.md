@@ -15,9 +15,24 @@ python3 tools/bootstrap/bootstrap.py check      # report only
 python3 tools/bootstrap/bootstrap.py install    # install without root
 ```
 
-`install` writes only under `~/.local`, verifies every digest, and is safe to
-run twice. It never calls a command that needs root. When an entry needs root,
-the script prints the recipe as text and stops there.
+`install` writes into one directory in the checkout, `.nanochat/`, and verifies
+every digest. That directory holds `toolchain/bin` for the two binaries this
+script installs, and the script's own log. Git ignores it, so no host artifact
+appears in `git status`.
+
+A caller never edits `PATH`. `tools/nanochat` puts `.nanochat/toolchain/bin`
+first on `PATH` before it runs a command, so every project run and every child
+it starts finds the pinned Bazelisk and formatter.
+
+`NANOCHAT_LOCAL_DIR` names another directory. Set it when the checkout is read
+only, or when the filesystem that holds it is mounted `noexec`, or to share one
+directory across checkouts whose pins agree:
+
+```bash
+export NANOCHAT_LOCAL_DIR="$HOME/.cache/nanochat/local"
+```
+
+`git clean -xdf` removes `.nanochat/`. Run `install` again to restore it.
 
 A host with no network reads the artifacts from a directory instead:
 

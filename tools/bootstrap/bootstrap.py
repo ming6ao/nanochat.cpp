@@ -7,6 +7,11 @@ usage: python3 tools/bootstrap/bootstrap.py [check|install] [options]
 needs root: an entry that needs root carries a ``root`` recipe, and this script
 prints that recipe as text for the caller to run.
 
+Both commands write into one place: the repository-local directory, which is
+``.nanochat`` beside this checkout or the directory ``NANOCHAT_LOCAL_DIR``
+names. One parent holds the host toolchain and the log, so no caller edits
+``PATH`` and a reader has one directory to look in.
+
 The pins live in ``toolchain.toml`` beside this file, and that file states why
 it holds four entries. ``docs/prerequisites.md`` is the document a person reads,
 and ``bootstrap_test.py`` holds the three together.
@@ -56,17 +61,27 @@ MANIFEST = HERE / "toolchain.toml"
 #: The host file the tracked ``.bazelrc`` imports. Written once, never tracked.
 BAZELRC_LOCAL = REPO_ROOT / ".bazelrc.local"
 
-#: The user-space prefix every install writes under. A binary lands in ``bin``
-#: and a log in ``state``, so one directory explains the whole footprint. The
-#: home directory is read per call, so a caller that sets ``HOME`` moves it.
-def local_prefix() -> Path:
-    """The user prefix: ``~/.local``."""
-    return Path.home() / ".local"
+#: The repository-local directory, relative to the checkout root, when the
+#: environment names none. ``python/nanochat_cpp/paths.py`` states the same pair
+#: and ``bootstrap_test.py`` compares the two, so one directory has one name.
+LOCAL_DIR_DEFAULT = ".nanochat"
+
+#: The variable that names that directory instead. It is the repair a host needs
+#: when the checkout is read-only or its filesystem is mounted ``noexec``.
+LOCAL_DIR_ENV = "NANOCHAT_LOCAL_DIR"
+
+def local_dir() -> Path:
+    """The repository-local directory: ``NANOCHAT_LOCAL_DIR`` or `.nanochat`."""
+    value = os.environ.get(LOCAL_DIR_ENV, "").strip()
+    if not value:
+        return REPO_ROOT / LOCAL_DIR_DEFAULT
+    named = Path(value).expanduser()
+    return named if named.is_absolute() else REPO_ROOT / named
 
 
 def log_path() -> Path:
-    """The log file, under the user prefix."""
-    return local_prefix() / "state" / "nanochat" / "bootstrap.log"
+    """The log file: one per checkout, beside the artifacts it describes."""
+    return local_dir() / "bootstrap.log"
 
 #: The entry-point commands a manifest row may name. The test compares this set
 #: with the command table of ``python/nanochat_cpp/_entry.py``.
@@ -109,6 +124,11 @@ def warn(message: str) -> None:
 def expand(text: str) -> Path:
     """A manifest path with ``~`` expanded."""
     return Path(text).expanduser()
+
+
+def expand_local(text: str) -> Path:
+    """A manifest path with ``{local}`` and ``~`` expanded."""
+    return expand(text.replace("{local}", str(local_dir())))
 
 
 def load_manifest(path: Path | None = None) -> list[dict]:
@@ -159,6 +179,27 @@ def compare(found: str, entry: dict) -> bool:
     raise Failure(f"{entry.get('name')}: unknown enforce rule '{rule}'")
 
 
+def installed(entry: dict) -> Path | None:
+    """Where this script writes the entry's binary, or None when it writes none."""
+    recipe = entry.get("download")
+    return expand_local(recipe["dest"]) if recipe else None
+
+
+def resolve(entry: dict) -> str | None:
+    """The binary this host runs: the install directory first, then ``PATH``.
+
+    The destination comes first, because a pinned tool must win over a copy
+    another project left on ``PATH``. That order is also what keeps a host from
+    editing a shell file: the directory this script installs into is searched
+    without help from the environment.
+    """
+    destination = installed(entry)
+    if destination is not None and destination.is_file():
+        return str(destination)
+    binary = entry.get("detect", {}).get("binary", "")
+    return shutil.which(binary) if binary else None
+
+
 def probe(entry: dict) -> tuple[str, str]:
     """The state of one entry on this host: its status and the version found.
 
@@ -166,8 +207,7 @@ def probe(entry: dict) -> tuple[str, str]:
     binary is absent. ``mismatch`` means it is present with another version.
     """
     detect = entry.get("detect", {})
-    binary = detect.get("binary", "")
-    path = shutil.which(binary) if binary else None
+    path = resolve(entry)
     if not path:
         return "missing", ""
     arguments = detect.get("args", [])
@@ -218,17 +258,21 @@ def fetch(url: str, into: Path, source: Path | None) -> None:
 
 
 def install_binary(entry: dict, offline: Path | None) -> bool:
-    """Install one entry into the user prefix. True when it changed the host."""
+    """Install one entry into the local directory. True when it wrote one."""
     recipe = entry.get("download")
     if not recipe:
         return False
     url = recipe["url"]
-    destination = expand(recipe["dest"])
+    destination = installed(entry)
     if entry.get("name") and probe(entry)[0] == "ok":
         return False
     name = Path(urllib.parse.urlparse(url).path).name
     source = (offline / name) if offline else None
-    destination.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        destination.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as failure:
+        raise Failure(f"cannot write {destination.parent}: {failure}; "
+                      f"set {LOCAL_DIR_ENV} to a writable directory") from None
     # Stage beside the destination: a rename cannot cross a filesystem.
     with tempfile.TemporaryDirectory(prefix=".nanochat_bootstrap_",
                                      dir=destination.parent) as scratch:
@@ -259,7 +303,11 @@ def install_binary(entry: dict, offline: Path | None) -> bool:
             mode = 0o755
         staged.chmod(stat.S_IRWXU | stat.S_IRGRP | stat.S_IXGRP |
                      stat.S_IROTH | stat.S_IXOTH)
-        os.replace(staged, destination)
+        try:
+            os.replace(staged, destination)
+        except OSError as failure:
+            raise Failure(f"cannot write {destination}: {failure}; set "
+                          f"{LOCAL_DIR_ENV} to a writable directory") from None
     return True
 
 
@@ -283,28 +331,6 @@ def root_block(entries: list[dict]) -> list[str]:
         lines.append(f"  # {entry.get('name')} {entry.get('pin')}")
         lines += [f"  {line}" for line in recipe]
     return lines
-
-
-def path_hint() -> str:
-    """The export line a caller needs when the prefix is not on PATH."""
-    prefix = str(local_prefix() / "bin")
-    if prefix in os.environ.get("PATH", "").split(os.pathsep):
-        return ""
-    return f'  export PATH="{prefix}:$PATH"'
-
-
-def write_profile() -> bool:
-    """Append the prefix to ``~/.profile`` once. True when the file changed."""
-    prefix = local_prefix() / "bin"
-    profile = Path.home() / ".profile"
-    line = f'export PATH="{prefix}:$PATH"\n'
-    existing = profile.read_text(encoding="utf-8") if profile.is_file() else ""
-    if str(prefix) in existing:
-        return False
-    with open(profile, "a", encoding="utf-8") as handle:
-        handle.write(("" if existing.endswith("\n") or not existing else "\n")
-                     + line)
-    return True
 
 
 def write_bazelrc(entries: list[dict]) -> bool:
@@ -383,8 +409,6 @@ def main(argv: list[str] | None = None) -> int:
                              "network")
     parser.add_argument("--dry-run", action="store_true",
                         help="report what install would do, and change nothing")
-    parser.add_argument("--write-profile", action="store_true",
-                        help="append the install prefix to ~/.profile once")
     parser.add_argument("--write-bazelrc", action="store_true",
                         help="write the compiler pin to .bazelrc.local, once")
     parser.add_argument("--warm", action="store_true",
@@ -404,6 +428,7 @@ def main(argv: list[str] | None = None) -> int:
                     "status": status,
                     "found": found,
                     "pin": str(entry.get("pin", "")),
+                    "path": resolve(entry) or "",
                     "root": [str(line) for line in entry.get("root", [])],
                 }
             print(json.dumps(state, indent=2))
@@ -416,18 +441,11 @@ def main(argv: list[str] | None = None) -> int:
                         say(describe(entry, status, found))
                     continue
                 install_binary(entry, offline)
-            if arguments.write_profile and not arguments.dry_run:
-                if write_profile():
-                    say(f"install   PATH prefix appended to "
-                        f"{Path.home() / '.profile'}")
             if arguments.write_bazelrc and not arguments.dry_run:
                 if write_bazelrc(entries):
                     say(f"install   compiler pin written to {BAZELRC_LOCAL}")
         status = report(entries,
                         only_installable=arguments.action == "install")
-        hint = path_hint()
-        if hint:
-            print(hint)
         block = root_block(entries)
         if block:
             print("\nWith root, which this script never runs:")

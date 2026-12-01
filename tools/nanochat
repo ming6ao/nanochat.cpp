@@ -22,6 +22,12 @@ declares.
 
 This file keeps its name. ``include/nanochat/sandbox.h`` prints
 ``run: tools/nanochat help``, and every document names the path.
+
+The host toolchain the bootstrap installs sits in the repository-local
+directory, and this script puts it first on ``PATH`` before it runs a command.
+That is why a host installs Bazelisk and the formatter without editing a shell
+file: every project run starts here, so every child inherits the pinned tools.
+See ``docs/prerequisites.md``.
 """
 
 from __future__ import annotations
@@ -38,7 +44,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "python"))
 
-from nanochat_cpp import _entry, cli  # noqa: E402
+from nanochat_cpp import _entry, cli, paths  # noqa: E402
 
 #: The one command this host adds to the core table.
 PARITY = "parity"
@@ -312,8 +318,23 @@ def _report_parity(argv: list[str]) -> int:
         return 2
 
 
+def pin_toolchain() -> None:
+    """Put the repository-local toolchain first on ``PATH``, once.
+
+    The directory leads, so the pinned Bazelisk and formatter win over a copy
+    another project left on ``PATH``. An empty entry is dropped, because an
+    empty entry means the current directory.
+    """
+    directory = str(paths.toolchain_bin())
+    entries = [entry for entry in os.environ.get("PATH", "").split(os.pathsep)
+               if entry]
+    if directory not in entries:
+        os.environ["PATH"] = os.pathsep.join([directory, *entries])
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run one command. ``cli.main`` reports an argument error as code 2."""
+    pin_toolchain()
     arguments = list(sys.argv[1:] if argv is None else argv)
     if arguments and arguments[0] == PARITY:
         return _report_parity(arguments[1:])

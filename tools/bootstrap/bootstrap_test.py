@@ -117,6 +117,36 @@ class DocumentTest(unittest.TestCase):
             self.assertIn(owner, self.text)
 
 
+class LocalDirectoryTest(unittest.TestCase):
+    """The repository-local directory: one name, stated twice on purpose.
+
+    This script is standard-library only, so it cannot import the package that
+    states the same pair. A text comparison is what keeps the two equal, and
+    the destination check keeps the installer and the entry point in one
+    directory.
+    """
+
+    PACKAGE = "python/nanochat_cpp/paths.py"
+
+    def test_the_installer_and_the_package_state_one_name(self) -> None:
+        text = (ROOT / self.PACKAGE).read_text(encoding="utf-8")
+        default = re.search(r'LOCAL_DIR_DEFAULT\s*=\s*"([^"]+)"', text)
+        variable = re.search(r'LOCAL_DIR_ENV\s*=\s*"([^"]+)"', text)
+        self.assertIsNotNone(default, f"{self.PACKAGE} states no default")
+        self.assertIsNotNone(variable, f"{self.PACKAGE} states no variable")
+        self.assertEqual(default.group(1), bootstrap.LOCAL_DIR_DEFAULT)
+        self.assertEqual(variable.group(1), bootstrap.LOCAL_DIR_ENV)
+
+    def test_a_download_writes_into_the_local_toolchain(self) -> None:
+        with mock.patch.dict(os.environ, {bootstrap.LOCAL_DIR_ENV: ""}):
+            wanted = bootstrap.local_dir() / "toolchain" / "bin"
+            for entry in bootstrap.load_manifest(ROOT / MANIFEST):
+                destination = bootstrap.installed(entry)
+                if destination is None:
+                    continue
+                self.assertEqual(destination.parent, wanted, entry["name"])
+
+
 class CompareTest(unittest.TestCase):
     """The two rules the manifest uses."""
 
@@ -156,7 +186,7 @@ class ProbeTest(unittest.TestCase):
 
 
 class InstallTest(unittest.TestCase):
-    """The two install paths, against a temporary prefix."""
+    """The install paths, against a temporary local directory."""
 
     def setUp(self) -> None:
         self.scratch = tempfile.TemporaryDirectory(prefix="nanochat_boot_")
@@ -165,12 +195,18 @@ class InstallTest(unittest.TestCase):
         self.home.mkdir()
         self.offline = self.root / "offline"
         self.offline.mkdir()
+        self.local = self.root / "local"
         self.environment = mock.patch.dict(
-            os.environ, {"HOME": str(self.home), "PATH": ""})
+            os.environ, {"HOME": str(self.home), "PATH": "",
+                         bootstrap.LOCAL_DIR_ENV: str(self.local)})
 
     def tearDown(self) -> None:
         self.environment.stop()
         self.scratch.cleanup()
+
+    def installed(self) -> Path:
+        """The binary the fixture installs, where the fixture says it lands."""
+        return self.local / "toolchain" / "bin" / "tool"
 
     def artifact(self) -> tuple[Path, str, dict]:
         """An archive, its digest, and the entry that installs it."""
@@ -189,31 +225,29 @@ class InstallTest(unittest.TestCase):
                 "sha256": bootstrap.digest_of(archive),
                 "unpack": "zip",
                 "member": "tool/data/bin/tool",
-                "dest": "~/.local/bin/tool",
+                "dest": "{local}/toolchain/bin/tool",
             },
         }
         return archive, bootstrap.digest_of(archive), entry
-
-    def prefix_environment(self) -> dict:
-        """The environment after one install: the prefix is on PATH."""
-        return {"HOME": str(self.home),
-                "PATH": str(self.home / ".local" / "bin")}
 
     def test_an_offline_install_writes_an_executable(self) -> None:
         _, _, entry = self.artifact()
         with self.environment, contextlib.redirect_stdout(io.StringIO()):
             self.assertTrue(bootstrap.install_binary(entry, self.offline))
-        installed = self.home / ".local" / "bin" / "tool"
-        self.assertTrue(installed.is_file())
-        self.assertTrue(os.access(installed, os.X_OK))
+        self.assertTrue(self.installed().is_file())
+        self.assertTrue(os.access(self.installed(), os.X_OK))
 
-    def test_a_second_install_changes_nothing(self) -> None:
+    def test_a_fresh_install_reports_ok_with_no_path(self) -> None:
+        """The defect this removes: a fresh install read ``missing``."""
         _, _, entry = self.artifact()
-        with self.environment, contextlib.redirect_stdout(io.StringIO()):
+        with self.environment, contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(io.StringIO()):
             self.assertTrue(bootstrap.install_binary(entry, self.offline))
-        with mock.patch.dict(os.environ, self.prefix_environment()), \
-                contextlib.redirect_stdout(io.StringIO()):
+            # The second pass reads the destination, so no `PATH` is needed.
             self.assertFalse(bootstrap.install_binary(entry, self.offline))
+            self.assertEqual(bootstrap.probe(entry)[0], "ok")
+            self.assertEqual(bootstrap.report([entry], only_installable=True),
+                             0)
 
     def test_a_digest_mismatch_installs_nothing(self) -> None:
         archive, _, entry = self.artifact()
@@ -224,8 +258,19 @@ class InstallTest(unittest.TestCase):
             with self.assertRaises(bootstrap.Failure) as caught:
                 bootstrap.install_binary(entry, self.offline)
         self.assertIn("nothing was installed", str(caught.exception))
-        self.assertFalse((self.home / ".local" / "bin" / "tool").exists())
+        self.assertFalse(self.installed().exists())
         self.assertTrue(archive.is_file())
+
+    def test_an_unwritable_directory_names_the_variable(self) -> None:
+        _, _, entry = self.artifact()
+        blocker = self.root / "blocker"
+        blocker.write_text("", encoding="utf-8")
+        with mock.patch.dict(os.environ,
+                             {bootstrap.LOCAL_DIR_ENV: str(blocker / "x")}), \
+                contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaises(bootstrap.Failure) as caught:
+                bootstrap.install_binary(entry, self.offline)
+        self.assertIn(bootstrap.LOCAL_DIR_ENV, str(caught.exception))
 
     def test_an_entry_with_no_recipe_is_left_alone(self) -> None:
         entry = {"name": "gcc", "pin": "12", "detect": {"binary": "gcc"},
@@ -242,8 +287,7 @@ class InstallTest(unittest.TestCase):
         with self.environment, contextlib.redirect_stdout(io.StringIO()), \
                 mock.patch.object(tempfile, "tempdir", str(scratch)):
             self.assertTrue(bootstrap.install_binary(entry, self.offline))
-        installed = self.home / ".local" / "bin" / "tool"
-        self.assertTrue(os.access(installed, os.X_OK))
+        self.assertTrue(os.access(self.installed(), os.X_OK))
 
 
 class RootTest(unittest.TestCase):
@@ -303,7 +347,8 @@ class RootTest(unittest.TestCase):
             "[tool]\nname = 'tool'\npin = '1.0'\nenforce = 'exact'\n"
             "needed_by = ['lint']\ndetect = { binary = 'no-such-tool' }\n"
             "download = { url = 'https://example.invalid/t', "
-            "sha256 = 'E', dest = '~/.local/bin/t' }\n".replace("E", "0" * 64))
+            "sha256 = 'E', dest = '{local}/toolchain/bin/t' }\n"
+            .replace("E", "0" * 64))
         self.assertEqual(self.run_main("install", "--manifest", str(path)), 1)
 
 
