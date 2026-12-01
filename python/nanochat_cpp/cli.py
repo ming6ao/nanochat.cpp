@@ -72,7 +72,15 @@ DRY_RUN_COMMANDS = ("build", "test", "check", "run", "bench")
 #: The `doctor --json` keys, in output order. Append-only.
 DOCTOR_KEYS = ("repo", "revision", "branch", "nvcc", "bazel", "gpu",
                "gpu_procs", "sandbox", "sandbox_backend", "gpu_queue", "sim",
-               "plan")
+               "plan", "prerequisites")
+
+#: The host bootstrap, which owns the pins `doctor` reports. The entry point
+#: asks it rather than reading the pin file a second time, so one module states
+#: a version and one comparison decides whether a host satisfies it.
+BOOTSTRAP = REPO_ROOT / "tools" / "bootstrap" / "bootstrap.py"
+
+#: The command that installs the host toolchain without root.
+BOOTSTRAP_INSTALL = "python3 tools/bootstrap/bootstrap.py install"
 
 #: The model package the doctor's plan probe asks about. A package name rather
 #: than a path, so `plan_main` resolves it the same way `Model::Create` does.
@@ -1298,13 +1306,51 @@ def cmd_pgo(argv: list[str], ctx: Context) -> int:
 
 
 def cmd_doctor(argv: list[str], ctx: Context) -> int:
-    as_json = argv[:1] == ["--json"]
+    as_json = "--json" in argv
+    strict = "--strict" in argv
+    fix_plan = "--fix-plan" in argv
     values = _doctor_values()
     if as_json:
         print(json.dumps({key: values[key] for key in DOCTOR_KEYS}))
-        return 0
+        return 1 if strict and _prerequisite_failures(values) else 0
     _print_doctor(values)
+    if fix_plan:
+        _print_fix_plan(values)
+    if strict and not _prerequisite_failures(values):
+        return 0
+    if strict:
+        return 1
     return 0
+
+
+def _prerequisite_failures(values: dict) -> list[str]:
+    """The names of the pinned entries this host does not satisfy."""
+    rows = values.get("prerequisites")
+    if not isinstance(rows, dict) or "error" in rows:
+        return ["the host bootstrap reported no rows"]
+    return [name for name, row in rows.items()
+            if row.get("status") != "ok"]
+
+
+def _prerequisites() -> dict:
+    """The four host pins, as the bootstrap reports them.
+
+    The bootstrap owns the pin file and the comparison, so this probe runs it
+    instead of reading the file a second time. A missing script, an unreadable
+    file, or a report that is not JSON yields one `error` row, so the reason
+    travels instead of the command failing.
+    """
+    interpreter = sys.executable or shutil.which("python3") or "python3"
+    if not BOOTSTRAP.is_file():
+        return {"error": f"{BOOTSTRAP} is absent, so no pin is readable"}
+    result = _run([interpreter, str(BOOTSTRAP), "check", "--json"],
+                  capture_output=True, text=True)
+    try:
+        rows = json.loads(result.stdout)
+    except ValueError:
+        message = (result.stderr or result.stdout).strip().splitlines()
+        return {"error": message[0] if message else "no report"}
+    return rows if isinstance(rows, dict) else {"error": "no report"}
 
 
 def _doctor_values() -> dict:
@@ -1366,6 +1412,7 @@ def _doctor_values() -> dict:
         "gpu_queue": _queue_status(),
         "sim": sim,
         "plan": _plan_status(),
+        "prerequisites": _prerequisites(),
     }
 
 
@@ -1484,6 +1531,42 @@ def _queue_status() -> dict:
     return payload if isinstance(payload, dict) else {}
 
 
+def _print_prerequisites(rows) -> None:
+    """The four host pins, one line each."""
+    if not isinstance(rows, dict) or not rows:
+        return
+    if "error" in rows:
+        print(f"prerequisites: {rows['error']}")
+        return
+    print("prerequisites:")
+    for name, row in rows.items():
+        status = row.get("status", "")
+        found = row.get("found", "")
+        if status == "ok":
+            detail = found or "present"
+        else:
+            detail = f"{found or 'absent'} (pin {row.get('pin', '')})"
+        print(f"  {status:<9} {name:<16} {detail}")
+
+
+def _print_fix_plan(values: dict) -> None:
+    """The commands that satisfy the entries this host is missing."""
+    rows = values.get("prerequisites")
+    print("fix plan:")
+    print(f"  {BOOTSTRAP_INSTALL}")
+    if not isinstance(rows, dict) or "error" in rows:
+        return
+    for name, row in rows.items():
+        if row.get("status") == "ok":
+            continue
+        recipe = row.get("root") or []
+        if not recipe:
+            continue
+        print(f"  # {name} {row.get('pin', '')}".rstrip())
+        for line in recipe:
+            print(f"  {line}")
+
+
 def _print_doctor(values: dict) -> None:
     print("nanochat.cpp doctor")
     print("====================")
@@ -1501,6 +1584,7 @@ def _print_doctor(values: dict) -> None:
         print(f"sandbox:   {values['sandbox']}")
     print(f"sandbox backend: {values['sandbox_backend']}")
     print(f"sim profile: {values['sim']}")
+    _print_prerequisites(values["prerequisites"])
     queue = values["gpu_queue"]
     if queue.get("alive"):
         print(f"gpu queue: worker {queue.get('worker_id', '')} "

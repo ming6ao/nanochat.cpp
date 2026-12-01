@@ -31,10 +31,12 @@ from nanochat_cpp import _entry, cli, toolchain
 #: The frozen ``doctor --json`` keys, in the order ``cli.DOCTOR_KEYS`` uses. The
 #: tuple is append-only: ``plan`` is the device-and-graph plan that
 #: ``//src:plan_main`` reports (`` section 9 rule 6), so it took the last slot
-#: and moved no other key.
+#: and moved no other key. ``prerequisites`` is the four host pins, as
+#: ``tools/bootstrap/bootstrap.py`` reports them.
 DOCTOR_KEYS = (
     "repo", "revision", "branch", "nvcc", "bazel", "gpu", "gpu_procs",
     "sandbox", "sandbox_backend", "gpu_queue", "sim", "plan",
+    "prerequisites",
 )
 
 #: Every fixture kind that the merged generator must keep, in the help order

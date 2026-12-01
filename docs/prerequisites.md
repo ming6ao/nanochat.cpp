@@ -89,4 +89,6 @@ tools/nanochat test --profile h100 --no-compile    # no toolkit needed
 
 A host with the toolkit drops `--no-compile`, and the profiled run then compiles
 the device backend for `sm_90` before it answers as that device.
+`tools/ci/gates.sh` runs these gates in order. A container image that carries
+them waits for a second machine or a forge that runs them.
 [hosts.md](hosts.md#host-differences) states what each class of host can run.

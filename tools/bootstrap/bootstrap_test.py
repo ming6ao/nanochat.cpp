@@ -191,7 +191,7 @@ class InstallTest(unittest.TestCase):
 
     def test_an_offline_install_writes_an_executable(self) -> None:
         _, _, entry = self.artifact()
-        with self.environment:
+        with self.environment, contextlib.redirect_stdout(io.StringIO()):
             self.assertTrue(bootstrap.install_binary(entry, self.offline))
         installed = self.home / ".local" / "bin" / "tool"
         self.assertTrue(installed.is_file())
@@ -199,16 +199,18 @@ class InstallTest(unittest.TestCase):
 
     def test_a_second_install_changes_nothing(self) -> None:
         _, _, entry = self.artifact()
-        with self.environment:
+        with self.environment, contextlib.redirect_stdout(io.StringIO()):
             self.assertTrue(bootstrap.install_binary(entry, self.offline))
-        with mock.patch.dict(os.environ, self.prefix_environment()):
+        with mock.patch.dict(os.environ, self.prefix_environment()), \
+                contextlib.redirect_stdout(io.StringIO()):
             self.assertFalse(bootstrap.install_binary(entry, self.offline))
 
     def test_a_digest_mismatch_installs_nothing(self) -> None:
         archive, _, entry = self.artifact()
         entry["download"]["sha256"] = "0" * 64
         stderr = io.StringIO()
-        with self.environment, contextlib.redirect_stderr(stderr):
+        with self.environment, contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(stderr):
             with self.assertRaises(bootstrap.Failure) as caught:
                 bootstrap.install_binary(entry, self.offline)
         self.assertIn("nothing was installed", str(caught.exception))
@@ -233,6 +235,108 @@ class RootTest(unittest.TestCase):
             lines = bootstrap.root_block([entry])
         self.assertIn("  apt-get install -y gcc-12", lines)
         self.assertIn("  # gcc 12", lines)
+
+    def manifest(self, body: str) -> Path:
+        """Write a pin file and return its path."""
+        path = self.root / "toolchain.toml"
+        path.write_text(body, encoding="utf-8")
+        return path
+
+    def run_main(self, *arguments: str) -> int:
+        """Run one subcommand with its output discarded."""
+        with contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(io.StringIO()):
+            return bootstrap.main(list(arguments))
+
+    def setUp(self) -> None:
+        self.scratch = tempfile.TemporaryDirectory(prefix="nanochat_root_")
+        self.root = Path(self.scratch.name)
+        self.environment = mock.patch.dict(
+            os.environ, {"HOME": str(self.root), "PATH": ""})
+        self.environment.start()
+
+    def tearDown(self) -> None:
+        self.environment.stop()
+        self.scratch.cleanup()
+
+    def test_check_fails_when_an_entry_is_missing(self) -> None:
+        path = self.manifest(
+            "version = 1\n"
+            "[gcc]\nname = 'gcc'\npin = '12'\nenforce = 'exact'\n"
+            "needed_by = ['build']\ndetect = { binary = 'no-such-gcc' }\n"
+            "root = ['apt-get install -y gcc-12']\n")
+        self.assertEqual(self.run_main("check", "--manifest", str(path)), 1)
+
+    def test_install_succeeds_when_only_a_root_entry_is_missing(self) -> None:
+        path = self.manifest(
+            "version = 1\n"
+            "[gcc]\nname = 'gcc'\npin = '12'\nenforce = 'exact'\n"
+            "needed_by = ['build']\ndetect = { binary = 'no-such-gcc' }\n"
+            "root = ['apt-get install -y gcc-12']\n")
+        self.assertEqual(self.run_main("install", "--manifest", str(path)), 0)
+
+    def test_install_fails_when_a_download_entry_stays_missing(self) -> None:
+        path = self.manifest(
+            "version = 1\n"
+            "[tool]\nname = 'tool'\npin = '1.0'\nenforce = 'exact'\n"
+            "needed_by = ['lint']\ndetect = { binary = 'no-such-tool' }\n"
+            "download = { url = 'https://example.invalid/t', "
+            "sha256 = 'E', dest = '~/.local/bin/t' }\n".replace("E", "0" * 64))
+        self.assertEqual(self.run_main("install", "--manifest", str(path)), 1)
+
+
+class HostFileTest(unittest.TestCase):
+    """The compiler pin, written once and never overwritten."""
+
+    def setUp(self) -> None:
+        self.scratch = tempfile.TemporaryDirectory(prefix="nanochat_bazelrc_")
+        self.root = Path(self.scratch.name)
+        self.bin_dir = self.root / "bin"
+        self.bin_dir.mkdir()
+        self.local = self.root / ".bazelrc.local"
+        for name, text in (("gcc-12", "12"),
+                           ("g++-12", "12"),
+                           ("nvcc", "release 12.0, V12.0.140")):
+            tool = self.bin_dir / name
+            tool.write_text(f"#!/bin/sh\necho '{text}'\n", encoding="utf-8")
+            tool.chmod(0o755)
+        self.entries = [
+            {"name": "gcc-12", "pin": "12", "enforce": "exact",
+             "detect": {"binary": "gcc-12", "args": ["-dumpversion"],
+                        "pattern": "([0-9]+)"}},
+            {"name": "CUDA toolkit", "pin": "12.0", "enforce": "minimum",
+             "detect": {"binary": "nvcc", "args": ["--version"],
+                        "pattern": "release ([0-9.]+)"}},
+        ]
+        self.environment = mock.patch.dict(
+            os.environ, {"PATH": str(self.bin_dir)})
+        self.patch = mock.patch.object(bootstrap, "BAZELRC_LOCAL", self.local)
+
+    def tearDown(self) -> None:
+        self.patch.stop()
+        self.environment.stop()
+        self.scratch.cleanup()
+
+    def test_the_pin_is_written_when_the_toolkit_is_present(self) -> None:
+        with self.environment, self.patch:
+            self.assertTrue(bootstrap.write_bazelrc(self.entries))
+        body = self.local.read_text(encoding="utf-8")
+        self.assertIn("build --repo_env=CC=", body)
+        self.assertIn("g++-12", body)
+
+    def test_an_existing_host_file_is_left_alone(self) -> None:
+        self.local.write_text("build --jobs=2\n", encoding="utf-8")
+        with self.environment, self.patch:
+            self.assertFalse(bootstrap.write_bazelrc(self.entries))
+        self.assertEqual(self.local.read_text(encoding="utf-8"),
+                         "build --jobs=2\n")
+
+    def test_no_pin_is_written_without_the_toolkit(self) -> None:
+        with mock.patch.dict(os.environ, {"PATH": str(self.bin_dir)}):
+            (self.bin_dir / "nvcc").unlink()
+            with self.patch:
+                self.assertFalse(bootstrap.write_bazelrc(self.entries))
+        self.assertFalse(self.local.exists())
 
 
 if __name__ == "__main__":

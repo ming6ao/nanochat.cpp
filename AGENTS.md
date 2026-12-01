@@ -50,6 +50,7 @@ through the integrator.
 | **Simulator** | `tools/cuda_sim/**` (the API interposer, the emulation engine, `cuda_sim.map`, `check_symbols.py`), and `backends/cudasim/**` (the emulated backend: it serves the seam from the device sources, and it consumes `//backends/cpu:reference` and `//tools/cuda_sim/emu`) | `docs/emulation-engine.md`, frozen `tensor.h` |
 | **Build** | `MODULE.bazel`, `.bazelrc`, `BUILD.bazel` (setup only) | Architect |
 | **Bootstrap** | `tools/bootstrap/**` (`bootstrap.py`, `toolchain.toml`, `bootstrap_test.py`, `README.md`) | `docs/prerequisites.md`, the entry point's command table |
+| **Gate runner** | `tools/ci/**` (`gates.sh`) | `AGENTS.md` 5.5, the entry point's command table |
 
 The one-job chain of [docs/post-training.md](docs/post-training.md) adds no
 workstream, because decision D9 gives each of its files an owner that already
@@ -270,6 +271,7 @@ cc_test(
 
 The integrator runs, for each change that lands on `main`:
 
+- `tools/ci/gates.sh` (the three CPU gates below, in order, on one host).
 - `tools/nanochat lint` (the Google C++ Style gate).
 - `bazel test //... --test_tag_filters=-gpu` (all CPU tests, under `t0-cpu`).
   The emulation suites ride this loop: they are CPU-only and need no queue.

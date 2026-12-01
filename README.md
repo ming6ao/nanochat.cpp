@@ -123,6 +123,8 @@ profiled run, which skips the device build and keeps every value comparison.
 [docs/testing.md](docs/testing.md) gives the tiers and the
 gate list.
 
+`tools/ci/gates.sh` runs these gates in order.
+
 ## Train a base model
 
 The training path reads parquet documents and tokenizes during the run. Train

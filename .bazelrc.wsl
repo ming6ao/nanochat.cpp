@@ -2,9 +2,13 @@
 #
 #   cp .bazelrc.wsl .bazelrc.local
 #
+# `tools/bootstrap/bootstrap.py install --write-bazelrc` writes the same two
+# lines when this host has the CUDA toolkit, so the copy is only needed when a
+# host states something else as well.
+#
 # `.bazelrc` imports `.bazelrc.local` with try-import. See the file header.
 #
 # CUDA 12.0 rejects the distribution default gcc 13. Pin gcc-12, the supported
-# host compiler for this toolkit. See docs/host-portability.md.
+# host compiler for this toolkit. See docs/prerequisites.md.
 build --repo_env=CC=/usr/bin/gcc-12
 build --repo_env=CXX=/usr/bin/g++-12

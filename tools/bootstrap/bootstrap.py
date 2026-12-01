@@ -37,17 +37,24 @@ import stat
 import subprocess
 import sys
 import tempfile
-import tomllib
 import urllib.parse
 import urllib.request
 import zipfile
 from pathlib import Path
+
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python 3.10 ships no TOML reader.
+    tomllib = None
 
 __all__ = ["main"]
 
 HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parents[1]
 MANIFEST = HERE / "toolchain.toml"
+
+#: The host file the tracked ``.bazelrc`` imports. Written once, never tracked.
+BAZELRC_LOCAL = REPO_ROOT / ".bazelrc.local"
 
 #: The user-space prefix every install writes under. A binary lands in ``bin``
 #: and a log in ``state``, so one directory explains the whole footprint. The
@@ -111,6 +118,8 @@ def load_manifest(path: Path | None = None) -> list[dict]:
     a reader sees is the order the file states, which is the report order.
     """
     manifest = Path(path) if path else MANIFEST
+    if tomllib is None:
+        raise Failure("reading the pin file needs Python 3.11 or newer")
     try:
         with open(manifest, "rb") as handle:
             data = tomllib.load(handle)
@@ -296,8 +305,47 @@ def write_profile() -> bool:
     return True
 
 
-def report(entries: list[dict]) -> int:
-    """Print the state of every entry. The status the command returns."""
+def write_bazelrc(entries: list[dict]) -> bool:
+    """Write the compiler pin to ``.bazelrc.local`` when the toolkit needs it.
+
+    CUDA 12.0 rejects the distribution default gcc 13, so a host that has that
+    toolkit needs the pair pinned. The tracked ``.bazelrc`` selects no compiler
+    on purpose, so this file is the host's own statement, and git never tracks
+    it. An existing file is left alone, because a host may have stated more
+    than this one choice.
+    """
+    if BAZELRC_LOCAL.exists():
+        return False
+    compilers = {entry["detect"].get("binary"): entry for entry in entries
+                 if entry.get("detect")}
+    gcc, toolkit = compilers.get("gcc-12"), compilers.get("nvcc")
+    if not gcc or not toolkit:
+        return False
+    if probe(gcc)[0] != "ok" or probe(toolkit)[0] != "ok":
+        return False
+    cc = shutil.which("gcc-12") or "/usr/bin/gcc-12"
+    cxx = shutil.which("g++-12") or "/usr/bin/g++-12"
+    body = (
+        "# Written by tools/bootstrap/bootstrap.py.\n"
+        "#\n"
+        "# CUDA 12.0 rejects the default gcc, so the device build pins this\n"
+        "# pair. The tracked `.bazelrc` selects no compiler, and this file is\n"
+        "# the host's own statement. It is never tracked.\n"
+        "# See docs/prerequisites.md.\n"
+        f"build --repo_env=CC={cc}\n"
+        f"build --repo_env=CXX={cxx}\n")
+    BAZELRC_LOCAL.write_text(body, encoding="utf-8")
+    return True
+
+
+def report(entries: list[dict], only_installable: bool = False) -> int:
+    """Print the state of every entry. The status the command returns.
+
+    ``check`` returns a failure for every entry that is not satisfied, because
+    an honest report is the point of it. ``install`` returns a failure only for
+    an entry this script can install, because the two that need root are the
+    caller's step and not a failure of the install.
+    """
     failures = 0
     for entry in entries:
         status, found = probe(entry)
@@ -306,8 +354,11 @@ def report(entries: list[dict]) -> int:
             print(line)
         else:
             warn(line)
-        if status != "ok" and not entry.get("root"):
-            failures += 1
+        if status == "ok":
+            continue
+        if only_installable and not entry.get("download"):
+            continue
+        failures += 1
     return 1 if failures else 0
 
 
@@ -332,6 +383,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="report what install would do, and change nothing")
     parser.add_argument("--write-profile", action="store_true",
                         help="append the install prefix to ~/.profile once")
+    parser.add_argument("--write-bazelrc", action="store_true",
+                        help="write the compiler pin to .bazelrc.local, once")
     parser.add_argument("--warm", action="store_true",
                         help="run one build through the entry point afterwards")
     parser.add_argument("--json", action="store_true",
@@ -349,8 +402,9 @@ def main(argv: list[str] | None = None) -> int:
                     "status": status,
                     "found": found,
                     "pin": str(entry.get("pin", "")),
+                    "root": [str(line) for line in entry.get("root", [])],
                 }
-            print(json.dumps(state, indent=2, sort_keys=True))
+            print(json.dumps(state, indent=2))
             return report_silent(state)
         if arguments.action == "install":
             for entry in entries:
@@ -364,7 +418,11 @@ def main(argv: list[str] | None = None) -> int:
                 if write_profile():
                     say(f"install   PATH prefix appended to "
                         f"{Path.home() / '.profile'}")
-        status = report(entries)
+            if arguments.write_bazelrc and not arguments.dry_run:
+                if write_bazelrc(entries):
+                    say(f"install   compiler pin written to {BAZELRC_LOCAL}")
+        status = report(entries,
+                        only_installable=arguments.action == "install")
         hint = path_hint()
         if hint:
             print(hint)
