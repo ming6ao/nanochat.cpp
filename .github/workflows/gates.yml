@@ -1,0 +1,78 @@
+# .github/workflows/gates.yml — the check named `tools/ci/gates.sh`.
+#
+# Branch protection on `main` requires this check, requires the branch to be up
+# to date before merging, and requires linear history. The required context is
+# the *job* name, so this file and the protection rule must agree: rename the
+# job and the rule silently stops requiring anything, while the old context
+# never reports again and the merge button waits forever.
+#
+# The gate is host-independent: the toolchain report and the style gate, with
+# no compiler and no test. `doctor` is not strict, because a runner has no
+# toolkit. The CPU suite compiles the tree and some of its tests read host
+# state, so it stays on the integrator's host (AGENTS.md 5.5) and is not part
+# of this check. The GPU tiers are a self-hosted runner and a second check.
+#
+# `NANOCHAT_SANDBOX_BACKEND=none` is deliberate. A hosted runner has no
+# user-scoped systemd, so the launcher's probe would pick the same backend and
+# log it; stating it makes the log explicit. The sentinel the launcher sets
+# still satisfies `RequireSandboxOrDie`, and the job timeout is the backstop
+# that the cgroup quota would otherwise be.
+#
+# The installer skips the two apt entries: this check compiles nothing, so it
+# needs neither the pinned compiler nor the toolkit. `--without gcc-12 --without
+# "CUDA toolkit"` installs only the two pinned downloads.
+
+name: gates
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# A new push to the same ref supersedes the run in flight. The required check
+# is the one on the head commit, so an older run cannot block the merge.
+concurrency:
+  group: gates-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  gates:
+    name: tools/ci/gates.sh
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # The pinned Bazelisk and clang-format, which the bootstrap unpacks
+      # without root. Keyed on the two pin files and the Bazel version.
+      - name: Restore the pinned host toolchain
+        uses: actions/cache@v4
+        with:
+          path: .nanochat
+          key: nanochat-${{ runner.os }}-${{ hashFiles('tools/bootstrap/toolchain.toml', 'tools/bootstrap/packages.lock.toml', '.bazelversion') }}
+
+      - name: Install the pinned tools
+        run: |
+          python3 tools/bootstrap/bootstrap.py install \
+            --without gcc-12 --without "CUDA toolkit"
+
+      - name: Gates
+        run: tools/ci/gates.sh
+
+      - name: Keep the logs when the gate fails
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gates-logs
+          path: |
+            /tmp/nanochat-sandbox.log
+            /tmp/nanochat-gpu.log
+          if-no-files-found: ignore

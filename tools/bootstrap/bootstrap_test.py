@@ -765,6 +765,27 @@ class HostFileTest(unittest.TestCase):
         self.assertFalse(self.host_file.exists())
 
 
+class WithoutTest(unittest.TestCase):
+    """``--without``: the entries this host supplies itself."""
+
+    ENTRIES = [{"name": "compiler"}, {"name": "toolkit"}]
+
+    def test_a_named_entry_is_dropped(self) -> None:
+        kept, unknown = bootstrap.skip(self.ENTRIES, ["toolkit"])
+        self.assertEqual([entry["name"] for entry in kept], ["compiler"])
+        self.assertEqual(unknown, [])
+
+    def test_an_unknown_name_is_returned(self) -> None:
+        kept, unknown = bootstrap.skip(self.ENTRIES, ["compiler", "typo"])
+        self.assertEqual([entry["name"] for entry in kept], ["toolkit"])
+        self.assertEqual(unknown, ["typo"])
+
+    def test_no_name_keeps_every_entry(self) -> None:
+        kept, unknown = bootstrap.skip(self.ENTRIES, [])
+        self.assertEqual(kept, self.ENTRIES)
+        self.assertEqual(unknown, [])
+
+
 class LegacyTest(unittest.TestCase):
     """A file a host wrote at the checkout root: reported, never moved."""
 
@@ -804,6 +825,18 @@ class LegacyTest(unittest.TestCase):
     def test_the_pins_alone_report_a_clean_host(self) -> None:
         code, _, err = self.run_main("check")
         self.assertEqual(code, 0, err)
+
+    def test_without_skips_a_named_entry(self) -> None:
+        """An entry this host supplies itself is neither installed nor read."""
+        code, out, err = self.run_main("check", "--without", "sh")
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("sh", out)
+
+    def test_without_names_an_entry_the_pin_file_lacks(self) -> None:
+        """A typo is a usage error, so no entry is silently kept."""
+        with self.assertRaises(SystemExit) as caught:
+            self.run_main("check", "--without", "typo")
+        self.assertEqual(caught.exception.code, 2)
 
     def test_check_reports_the_leftover_and_leaves_it_alone(self) -> None:
         host_file = self.root / ".bazelrc.local"

@@ -16,6 +16,7 @@ person editing the directory needs.
 | `packages.lock.toml` | The digests: one section per repository, one row per package file |
 | `bootstrap.py` | The installer and the checker, standard library only |
 | `host_packages.py` | The host release, the package resolution, and the unpacking |
+| `hosts/` | The tracked examples of a host Bazel file |
 
 `toolchain.toml` holds four entries because the rest of the tree owns its pins:
 `.bazelversion` holds the Bazel version, `MODULE.bazel.lock` holds the module
@@ -47,10 +48,17 @@ the command table.
 ```bash
 python3 tools/bootstrap/bootstrap.py check
 python3 tools/bootstrap/bootstrap.py install
+python3 tools/bootstrap/bootstrap.py install --without gcc-12
 python3 tools/bootstrap/bootstrap.py install --from /media/usb
 python3 tools/bootstrap/bootstrap.py install --dry-run --json
 python3 tools/bootstrap/bootstrap.py pin --release 22.04,24.04,26.04
 ```
+
+`--without NAME` states that this host supplies an entry itself: the entry is
+neither installed nor reported, so a host with its own compiler, or a CI runner
+with no device, installs only the pins it lacks. A name the pin file does not
+hold is a usage error, because a typo must not silently keep an entry that the
+run then tries to install.
 
 `--warm` runs one build through `tools/nanochat` afterwards, so the sandbox and
 the build lock still apply.
@@ -92,6 +100,22 @@ still finds a digest for every file it downloads.
 Adding a release is one row in `SUITES` and `CODENAMES`, a `cuda.` row in
 `CUDA_REPOSITORIES` when it has a repository, `pin` run over every release, and
 a case in `HostDiscoveryTest`.
+
+## The host Bazel file
+
+The tracked `.bazelrc` sets no compiler and no host budget, so a host states its
+own in `NANOCHAT_LOCAL_DIR/bazelrc`, which `try-import` reads and git ignores.
+`hosts/` holds the tracked examples of that file: a host copies the one that
+matches it, then changes what it needs.
+
+```bash
+mkdir -p .nanochat
+cp tools/bootstrap/hosts/wsl2.bazelrc .nanochat/bazelrc
+```
+
+`install --write-bazelrc` writes the same lines from the pins when the host has
+the CUDA toolkit, so the copy is only needed when the file states more than the
+installer does. A template is data, not a build input: no target compiles it.
 
 ## Where an install writes
 

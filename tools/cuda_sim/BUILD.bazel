@@ -120,3 +120,10 @@ exports_files([
     "coverage.json",
     "cuda_sim.map",
 ])
+
+# The package's CPU tests, for the root host set (`//:host_tests`). The symbol
+# gate is absent because it builds the real CUDA backend and is `manual`.
+test_suite(
+    name = "all",
+    tests = [":coverage_test"],
+)

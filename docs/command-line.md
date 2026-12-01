@@ -117,7 +117,7 @@ alias forwards to another command and reads the same. The generator is
 | Command | Summary |
 |---|---|
 | `build` | build one backend product: cpu (default), cuda, or cudasim; --all builds every target; [targets...] replaces the product |
-| `test` | run tests; every test is sandboxed per action, and every GPU action is submitted to the queue `--profile NAME` runs the suites as one `--no-compile` skips the device compile that a profiled run performs first declared device (backends/*/caps.json): it compiles the device backend for that GPU, then selects the reference engine and passes the profile. Suites: api correctness fp8-fast gemm kernel profile all (default all, as //tests:sim_all). |
+| `test` | run tests; every test is sandboxed per action, and every GPU action is submitted to the queue `--profile NAME` runs the suites as one `--no-compile` skips the device compile that a profiled run performs first declared device (backends/*/caps.json): it compiles the device backend for that GPU, then selects the reference engine and passes the profile. Suites: api correctness fp8 gemm graph kernel profile all (default all, as //tests:sim_all). `graph` is the model on the emulated backend, and it needs `--config=cudasim` with `--config=sim`. A host with no CUDA toolkit runs `//:host_tests` by default, because `//...` cannot be analyzed. |
 | `check` | build, then CPU tests (and GPU tests with --gpu) |
 | `lint` | style gate: clang-format + the text checks |
 | `shutdown` | stop this workspace's Bazel server now |

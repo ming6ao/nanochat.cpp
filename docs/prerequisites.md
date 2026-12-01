@@ -17,6 +17,10 @@ python3 tools/bootstrap/bootstrap.py install --write-bazelrc  # plus the pin
 ```
 
 `install` verifies every digest. It writes no file outside the checkout.
+`--without NAME` states that this host supplies an entry itself, so the entry
+is neither installed nor reported: a host with a new-enough compiler, or a host
+with no device, names the entries it does not want and the run touches no
+package set. A name the pin file does not hold is a usage error.
 `--write-bazelrc` writes the compiler pin into the host file when this host
 needs one: when it has the CUDA toolkit, or when it has no plain `gcc`.
 
@@ -119,7 +123,8 @@ from its own package names.
 - `gcc-12`, because CUDA 12.0 rejects the distribution default gcc 13 for the
   host pass. Any recent compiler builds the CPU gates; the device compile needs
   exactly 12. The tracked `.bazelrc` selects no compiler on purpose; a host
-  file states its own choice, and `.bazelrc.wsl` is the tracked example.
+  file states its own choice, and
+  `tools/bootstrap/hosts/wsl2.bazelrc` is the tracked example.
   `tools/nanochat` also resolves the compiler itself, so the state below
   builds with no host file at all.
 - The CUDA toolkit, for the device compile only. The Ubuntu archive does not
@@ -148,8 +153,18 @@ It takes the first answer it finds, in this order:
 1. `--repo_env=CC` in the caller's own argument list.
 2. `CC` in the environment.
 3. A `--repo_env=CC` line in `.bazelrc`, `~/.bazelrc`, or the host file.
-4. The probe: `gcc-12` when `nvcc` is present, then plain `gcc`, then the
-   newest `gcc-NN` on `PATH`.
+4. The probe: the pinned `gcc-12`, then plain `gcc`, then the newest `gcc-NN`
+   on `PATH`.
+
+The probe tries the pin first on every host, and not only where `nvcc` is
+present. The pin is the build compiler, and it is also what the emulation
+engine's link needs: GCC 13 and newer give a template's function-local
+`__shared__` array a `UNIQUE` symbol inside the engine's named section, and
+`ld.bfd` refuses two of those in one section, so the emulated kernels fail to
+link there. A host whose compiler is newer keeps working, because the emulated
+units are also compiled `-fno-gnu-unique`
+(`tools/cuda_sim/emu/BUILD.bazel`, `_EMU_LINKAGE_COPTS`); the pin is what makes
+the tree's own compiler the one that builds it.
 
 The order is not cosmetic. A command-line flag beats an rc-file line, so an
 unconditional probe would overrule the pin a host wrote for its own toolkit.
@@ -181,18 +196,28 @@ directory.
 
 ## Reaching the gates
 
-After the install, the three gates that continuous integration runs are the
-three gates a clean machine runs:
+After the install, the per-commit gate runs two commands on a clean machine:
 
 ```bash
 tools/nanochat doctor
 tools/nanochat lint
+```
+
+The CPU suite is a separate gate, because it compiles the tree and takes
+minutes:
+
+```bash
 tools/nanochat test
-tools/nanochat test --profile h100 --no-compile    # no toolkit needed
+```
+
+The profiled run is a separate device gate:
+
+```bash
+tools/nanochat test --profile h100 --no-compile
 ```
 
 A host with the toolkit drops `--no-compile`, and the profiled run then compiles
 the device backend for `sm_90` before it answers as that device.
-`tools/ci/gates.sh` runs these gates in order. A container image that carries
-them waits for a second machine or a forge that runs them.
+`tools/ci/gates.sh` runs the two per-commit gates in order. A container image
+that carries them waits for a second machine or a forge that runs them.
 [hosts.md](hosts.md#host-differences) states what each class of host can run.

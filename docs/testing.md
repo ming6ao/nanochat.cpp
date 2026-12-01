@@ -93,6 +93,12 @@ tools/nanochat test //tools/cuda_sim:coverage_test
 # identities and finite-difference checks.
 tools/nanochat test --config=cudasim --config=sim //backends/cudasim:seam_test
 
+# The model, from the device sources: the forward, the backward, and the first
+# optimizer step against the committed fixture, plus the capability-answer
+# invariant. About 110 s, so it rides a wave boundary and not the per-commit
+# gate.
+tools/nanochat test --config=cudasim --suite graph
+
 # Compile the CUDA backend for the target architecture, and stop.
 tools/nanochat build --config=cuda --@rules_cuda//cuda:archs=sm_90 \
     --define=precision=bf16 //backends/cuda:device_compile
@@ -119,6 +125,27 @@ configuration](#reference-configuration)). The simulated device reports the
 bf16 capability of its profile through `Caps::Supports(DType::kBf16)`
 ([precision.md](precision.md) [The bf16 compute
 path](precision.md#the-bf16-compute-path)).
+
+A host with no CUDA toolkit runs the same loop under a narrower target set.
+`tools/nanochat test` with no target states `//:host_tests` there and says so,
+because `//...` analyzes the device packages and the analysis, not a test, is
+what fails: their targets need the vendor headers and the `nvcc` host pass.
+`//:host_tests` is `//:all_tests` minus `//backends/cuda`, `//backends/cuda/collective`,
+`//backends/cuda/kernels`, and `//dev/kernels`, so a host that has the toolkit
+keeps the whole tree and a host that does not still runs every CPU suite: 106
+tests on the twelve-vCPU host, emulation tier included. A test that needs the
+vendor headers degrades instead of failing to build, and
+`//tests:cuda_device_prop_abi_test` is the one case: it reports the gap and
+passes when `<driver_types.h>` is absent.
+
+The per-kernel comparisons and the seam's own acceptance check also run at
+`--config=bf16`, and `//tests:precision_bf16` carries them. A stored bf16 value
+keeps seven mantissa bits, so the direct comparisons take the storage slack
+`backends/cpu/kernels_test.cc` states, and the finite-difference checks stay the
+fp32 gate: a central difference over `1e-2` divides a `~4e-3` stored loss by
+`2e-2` and carries an absolute error of order `0.2`, so the helper announces
+that it is skipped instead of comparing noise. The fp32 build is unchanged and
+remains the correctness gate.
 
 The native collective's host transport bounds its wait with a deadline and
 returns `kTimeout`. A rank that never issues the all-reduce is therefore

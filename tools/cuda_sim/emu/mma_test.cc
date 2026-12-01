@@ -34,6 +34,7 @@
 #include <cuda_pipeline.h>
 #include <mma.h>
 
+#include "backends/cuda/kernels/device_utils.cuh"
 #include "backends/cuda/kernels/mma_ops.cuh"
 #include "nanochat/tensor.h"
 
@@ -541,6 +542,72 @@ void CheckScheduleOrderIsObservable() {
          kCase);
 }
 
+//: The reduction scratch of one family, read before any reduction writes it.
+//:
+//: The pointer comes from `device_utils.cuh` itself, so this case follows the
+//: declaration the kernels use and not a copy of it. It is the case that keeps
+//: the fill honest: the engine's poison pass walks one named section, and a
+//: compiler that gives a function-local static of vague linkage a section of
+//: its own takes the object out of the pass without failing anything. GCC 12
+//: does exactly that for a *template's* static, which is why the reductions
+//: declare their scratch in a plain accessor
+//: (`backends/cuda/kernels/device_utils.cuh`).
+__global__ void ReductionScratchProbeKernel(float* sum_out, float* max_out) {
+  const int tid = threadIdx.x;
+  sum_out[blockIdx.x * blockDim.x + tid] =
+      nanochat::cuda_kernels::ReduceSumScratch<float>()[tid];
+  max_out[blockIdx.x * blockDim.x + tid] =
+      nanochat::cuda_kernels::ReduceMaxScratch<float>()[tid];
+}
+
+void CheckReductionScratchPoison() {
+  const char* kCase = "reduction scratch poison";
+  constexpr int kBlocks = 2;
+  constexpr int kThreads = 32;
+  constexpr std::size_t kScratchBytes =
+      sizeof(float) * nanochat::cuda_kernels::kMaxBlockThreads;
+
+  // Coverage first: the fill ran at all, and it reached both arrays. A section
+  // that a compiler renamed leaves zero bytes here, and this is the assertion
+  // that says so instead of a comparison that agrees by accident.
+  ASSERT_GT(nanochat::emu::PoisonedSharedBytes(), 0u)
+      << "the poison pass covered no `__shared__` object";
+  Expect(nanochat::emu::PoisonCovers(
+             nanochat::cuda_kernels::ReduceSumScratch<float>(), kScratchBytes),
+         "the sum scratch is inside the poisoned section", kCase);
+  Expect(nanochat::emu::PoisonCovers(
+             nanochat::cuda_kernels::ReduceMaxScratch<float>(), kScratchBytes),
+         "the max scratch is inside the poisoned section", kCase);
+
+  float sum_seen[kBlocks * kThreads];
+  float max_seen[kBlocks * kThreads];
+  nanochat::cuda_backend::Launch(ReductionScratchProbeKernel, dim3(kBlocks),
+                                 dim3(kThreads), 0, sum_seen, max_seen);
+
+  std::uint32_t poison_bits = 0;
+  std::memset(&poison_bits, nanochat::emu::kSharedPoisonByte,
+              sizeof(poison_bits));
+  float poison = 0.0f;
+  std::memcpy(&poison, &poison_bits, sizeof(poison));
+  for (int i = 0; i < kBlocks * kThreads; ++i) {
+    // Not zero, which is what a function-static object would hold, and the
+    // poison word, which is what an uninitialized block holds.
+    EXPECT_TRUE(sum_seen[i] == poison)
+        << "the sum scratch read answers the poison word (" << kCase << ")";
+    EXPECT_TRUE(max_seen[i] == poison)
+        << "the max scratch read answers the poison word (" << kCase << ")";
+  }
+
+  // The second block is the one that would inherit the first block's window if
+  // the array outlived a block, so the fill must be per block and not per
+  // program.
+  for (int tid = 0; tid < kThreads; ++tid) {
+    EXPECT_TRUE(sum_seen[kThreads + tid] == poison)
+        << "a block must not inherit the previous block's sum scratch ("
+        << kCase << ")";
+  }
+}
+
 }  // namespace
 
 TEST(MmaEmuTest, Harness) {
@@ -558,6 +625,7 @@ TEST(MmaEmuTest, Harness) {
   CheckFp8Mma();
   CheckPipelineCopy();
   CheckSharedPoison();
+  CheckReductionScratchPoison();
   CheckTwoRowWarp();
   CheckScheduleOrderIsObservable();
 }

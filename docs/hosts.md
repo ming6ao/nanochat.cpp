@@ -77,7 +77,8 @@ different `rules_cuda` toolchain. It is a separate project with its own risk.
 
 - Remove `CC` and `CXX` from the tracked `.bazelrc`.
 - Add `try-import %workspace%/.nanochat/bazelrc` at the end of `.bazelrc`.
-- Keep the gcc-12 pins in a host file, `.bazelrc.wsl`.
+- Keep the gcc-12 pins in a host file. `tools/bootstrap/hosts/wsl2.bazelrc`
+  is the tracked example.
 - Let each host write its own `.nanochat/bazelrc`.
 - Set `CUDA_HOME` in the host file when autodetection fails.
 

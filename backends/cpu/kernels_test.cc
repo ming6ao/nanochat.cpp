@@ -56,8 +56,25 @@ float U(T value) {
   return static_cast<float>(value);
 }
 
+// The slack a stored value adds to a comparison, on top of the bound the
+// caller states. The bound itself is the fp32 one: it names what the arithmetic
+// may lose. A bf16 store keeps seven mantissa bits, so one rounding moves a
+// value by at most 2^-7 = 7.8e-3 of itself (the step is 2^-8 at the bottom of a
+// binade and 2^-7 at the top), and two values that should agree can therefore
+// sit one step apart. 8e-3 covers that step at every magnitude the tests use.
+constexpr double kStoreSlack = nanochat::kComputeIsBf16 ? 8e-3 : 0.0;
+
 void CheckClose(double got, double want, double tol, const char* what) {
-  EXPECT_NEAR(got, want, tol * (1.0 + std::fabs(want))) << what;
+  EXPECT_NEAR(got, want, (tol + kStoreSlack) * (1.0 + std::fabs(want))) << what;
+}
+
+// The same bound for a comparison the caller states as one absolute number,
+// such as a code's declared accuracy bound: the bound is the fp32 one, and the
+// store slack is added to it.
+void CheckAbsolute(double got, double want, double bound, const char* what) {
+  EXPECT_LE(std::fabs(got - want),
+            bound + kStoreSlack * (1.0 + std::fabs(want)))
+      << what << ": got " << got << " want " << want;
 }
 
 // Deterministic xorshift so the test never depends on the platform RNG.
@@ -94,11 +111,28 @@ std::vector<float> FromStorage(const std::vector<ComputeType>& v) {
 // Answers a status: the first element whose numeric gradient disagrees with the
 // analytic one names the element and both values. The caller states one
 // expectation, so the helper holds no assertion of its own.
+//
+// A bf16 build skips it, and says so once. The loss comes back through a stored
+// value, so it resolves to about 4e-3 absolute; a central difference over
+// `h = 1e-2` divides that by `2e-2`, which puts an absolute error of order 0.2
+// on a quantity of order one. No bound makes that a check, so the fp32 build is
+// the finite-difference gate, and `Harness` below states the same.
 template <typename LossFn>
 absl::Status CompareFiniteDifference(const std::vector<float>& x0,
                                      const std::vector<float>& analytic,
                                      LossFn loss_at, double tol,
                                      const char* what) {
+  if constexpr (nanochat::kComputeIsBf16) {
+    static bool announced = false;
+    if (!announced) {
+      announced = true;
+      std::printf(
+          "cpu kernels: the finite-difference checks are the fp32 gate and "
+          "are skipped at %s\n",
+          kPrecisionName);
+    }
+    return absl::OkStatus();
+  }
   const float h = 1e-2f;
   for (std::size_t i = 0; i < x0.size(); ++i) {
     std::vector<float> xp = x0;
@@ -736,8 +770,7 @@ void CheckCodeBound(PointwiseOp op, double bound, const char* what, float av,
   kernels::PointwiseForward(p, a.data(), b.data(), out.data());
   const double want = ReferencePointwise(op, U(a[0]), U(b[0]), alpha, beta);
   const double got = U(out[0]);
-  EXPECT_LE(std::fabs(got - want), bound)
-      << what << ": got " << got << " want " << want;
+  CheckAbsolute(got, want, bound, what);
 }
 
 // kExp: out = exp(a), declared bound 3e-7 over a in [-88, 0]. The envelope's
@@ -855,7 +888,7 @@ TEST(KernelsTest, PointwiseRowScale) {
         ReferencePointwise(PointwiseOp::kRowScale, U(a[i / width]), U(b[i]),
                            p.alpha.host(), p.beta.host());
     const double got = U(out[i]);
-    EXPECT_NEAR(got, want, 8e-6) << "kRowScale[" << i << "]";
+    CheckAbsolute(got, want, 8e-6, "kRowScale");
   }
 
   // A stale `alpha` is ignored: the code's field list is `row_width` alone.

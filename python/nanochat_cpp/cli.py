@@ -188,13 +188,17 @@ def _rc_tokens() -> list[str]:
 def probe_compiler() -> tuple[str, str]:
     """The compiler this host has: ``(cc, cxx)``, or ``("", "")``.
 
-    A host with ``nvcc`` tries the pinned compiler first, because the device
-    compile refuses the distribution default. Every host then tries the bare
-    name Bazel looks for, and then the versioned names, newest first.
+    The pin is tried first on every host, and not only where ``nvcc`` is
+    present. ``docs/prerequisites.md`` pins ``gcc-12`` for the build, and a
+    host without ``nvcc`` needs it for a second reason: GCC 13 and newer emit a
+    template's function-local ``__shared__`` array as a ``UNIQUE`` symbol
+    inside the emulation engine's named section, and ``ld.bfd`` refuses two of
+    those in one section, so the emulated kernels do not link. A host without
+    the pin falls back to the bare name Bazel looks for, and then to the
+    versioned names, newest first.
     """
-    names = ["gcc", *(f"gcc-{major}" for major in COMPILER_MAJORS)]
-    if shutil.which("nvcc"):
-        names.insert(0, DEVICE_COMPILER)
+    names = [DEVICE_COMPILER,
+             "gcc", *(f"gcc-{major}" for major in COMPILER_MAJORS)]
     for name in names:
         cc = shutil.which(name) or ""
         if cc:
@@ -492,6 +496,15 @@ def _select_build(arguments: list[str]) -> tuple[list[str], list[str]]:
     by_default = not stated and not from_config
     if (by_default or flagged) and backend not in from_config:
         flags = [f"--config={backend}", *flags]
+    # The emulated backend is a host, not a card, and `--config=sim` is what
+    # compiles the pointwise floor out (`.bazelrc`: `build:sim
+    # --define=simulator=1`). A cudasim product without it refuses the first
+    # model step, because a pass whose narrowest pointwise call moves less than
+    # one launch of traffic stops the run
+    # (`include/nanochat/pointwise_class.h`). The backend and the simulator are
+    # one statement, so the entry point states both.
+    if backend == "cudasim" and "sim" not in configs:
+        flags = [*flags, "--config=sim"]
     return targets, flags
 
 
@@ -738,7 +751,20 @@ def _test_argv(argv: list[str]) -> list[str]:
     if engine and "sim" not in config_names:
         configs.append("--config=sim")
     if not targets:
-        targets = ["//tests:sim_all"] if engine else ["//..."]
+        if engine:
+            targets = ["//tests:sim_all"]
+        elif shutil.which("nvcc") or "cuda" in config_names:
+            targets = ["//..."]
+        else:
+            # No toolkit, so `//...` cannot even be analyzed: it names the
+            # device packages, whose targets need the vendor headers and the
+            # `nvcc` host pass. The root `host_tests` suite is the same walk
+            # minus those packages, so the default loop runs the tests this host
+            # can build instead of failing before the first one.
+            targets = ["//:host_tests"]
+            print("nanochat test: no CUDA toolkit, so the default target set is "
+                  "//:host_tests (the CPU suites). `//...` and a device config "
+                  "need the toolkit.", file=sys.stderr)
     if gpu:
         profile, tag_filter = "t1-gpu", "gpu"
         run_under = f"{ENTRY} gpuq submit --profile={profile} --"
@@ -1693,7 +1719,15 @@ def _compiler_status() -> str:
     """The compiler Bazel will use, and where that answer came from."""
     cc, cxx, source = compiler_choice()
     tools = " + ".join(tool for tool in (cc, cxx) if tool) or "NOT FOUND"
-    return f"{tools} ({source})"
+    line = f"{tools} ({source})"
+    # The pin is a requirement of the device compile and of the emulation
+    # engine's link, and neither says so when it fails. State the gap here,
+    # where a reader looks first.
+    if (source == "the probe" and not shutil.which(DEVICE_COMPILER)
+            and shutil.which("nvcc")):
+        line += (f", and {DEVICE_COMPILER} is absent while nvcc is present: "
+                 "the device compile refuses another host compiler")
+    return line
 
 
 def _plan_status() -> dict:

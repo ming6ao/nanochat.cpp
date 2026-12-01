@@ -34,6 +34,7 @@
 
 #include <cstdarg>
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -486,6 +487,90 @@ void DriveTheBackend() {
 // profile. This exercises the negative canary case: the log-scan checks accept
 // only the profile named by `NANOCHAT_PROFILE`. It resets the log, so it
 // runs last.
+// The leading-dimension rule, as a negative case: `op(A)` is `m x k`, so a
+// stored operand whose `lda` is below its row count is a transposed read that
+// no value can reveal. The mock records the refusal and answers a failure,
+// which is what a driver sees.
+TEST(CudaSimTest, LeadingDimensionRule) {
+  cublasHandle_t handle = nullptr;
+  ASSERT_TRUE(cublasCreate_v2(&handle) == kCublasStatusSuccess)
+      << "cublasCreate_v2 succeeds";
+  const float alpha = 1.0f;
+  const float beta = 0.0f;
+  float a[16] = {};
+  float b[16] = {};
+  float c[16] = {};
+  const int before = nanochat_sim_record_count();
+  const cublasStatus_t status = cublasGemmEx(
+      handle, kCublasOpN, kCublasOpN, 4, 4, 4, &alpha, a, kCudaR32F,
+      2 /* below the four rows of op(A) */, b, kCudaR32F, 4, &beta, c,
+      kCudaR32F, 4, kCublasCompute32F, kCublasGemmDefault);
+  EXPECT_TRUE(status != kCublasStatusSuccess)
+      << "a leading dimension below the operand row is refused";
+  EXPECT_TRUE(nanochat_sim_record_count() > before)
+      << "the refusal is recorded";
+  const std::string line =
+      FindRecord(nanochat_sim_log(), "cublasGemmEx",
+                 {"leading dimension below the operand row"});
+  EXPECT_TRUE(!line.empty()) << line;
+  EXPECT_TRUE(cublasDestroy(handle) == kCublasStatusSuccess);
+}
+
+// The fp8 capability rule, as a negative case: the scaled fp8 tier is withdrawn
+// in this revision, so no declaration row promises it, and the interposer must
+// refuse an fp8 call rather than record it as accepted. The later fp8 rules --
+// the compute type, the fp32 accumulator, the two scale pointers, and their
+// finiteness -- sit behind this one, and each of them is the case a device that
+// does declare fp8 would reach.
+TEST(CudaSimTest, Fp8CallIsRefusedWhileNoDeviceDeclaresIt) {
+  cublasLtHandle_t light_handle = nullptr;
+  ASSERT_TRUE(cublasLtCreate(&light_handle) == kCublasStatusSuccess)
+      << "cublasLtCreate succeeds";
+  cublasLtMatmulDesc_t desc = nullptr;
+  ASSERT_TRUE(cublasLtMatmulDescCreate(&desc, kCublasCompute32F, kCudaR32F) ==
+              kCublasStatusSuccess)
+      << "the fp32 accumulate and scale type is accepted";
+  const float scale = 448.0f;
+  ASSERT_TRUE(cublasLtMatmulDescSetAttribute(desc, kCublasLtDescAScalePointer,
+                                             &scale, sizeof(scale)) ==
+              kCublasStatusSuccess);
+  ASSERT_TRUE(cublasLtMatmulDescSetAttribute(desc, kCublasLtDescBScalePointer,
+                                             &scale, sizeof(scale)) ==
+              kCublasStatusSuccess);
+  cublasLtMatrixLayout_t a_desc = nullptr;
+  cublasLtMatrixLayout_t b_desc = nullptr;
+  cublasLtMatrixLayout_t c_desc = nullptr;
+  ASSERT_TRUE(cublasLtMatrixLayoutCreate(&a_desc, kCudaR8FE4M3, 16, 64, 64) ==
+              kCublasStatusSuccess);
+  ASSERT_TRUE(cublasLtMatrixLayoutCreate(&b_desc, kCudaR8FE4M3, 64, 32, 32) ==
+              kCublasStatusSuccess);
+  ASSERT_TRUE(cublasLtMatrixLayoutCreate(&c_desc, kCudaR32F, 16, 32, 32) ==
+              kCublasStatusSuccess);
+  std::vector<std::uint8_t> a_bytes(16 * 64, 0);
+  std::vector<std::uint8_t> b_bytes(64 * 32, 0);
+  std::vector<float> c_values(16 * 32, 0.0f);
+  const float alpha = 1.0f;
+  const float beta = 0.0f;
+  const int before = nanochat_sim_record_count();
+  const cublasStatus_t status =
+      cublasLtMatmul(light_handle, desc, &alpha, a_bytes.data(), a_desc,
+                     b_bytes.data(), b_desc, &beta, c_values.data(), c_desc,
+                     c_values.data(), c_desc, nullptr, nullptr, 0, nullptr);
+  EXPECT_TRUE(status != kCublasStatusSuccess)
+      << "an fp8 call on a device that declares no fp8 path is refused";
+  EXPECT_TRUE(nanochat_sim_record_count() > before)
+      << "the refusal is recorded";
+  const std::string line =
+      FindRecord(nanochat_sim_log(), "cublasLtMatmul",
+                 {"\"fp8\":true", "fp8 call on a profile without fp8 support"});
+  EXPECT_TRUE(!line.empty()) << nanochat_sim_log();
+  EXPECT_TRUE(cublasLtMatmulDescDestroy(desc) == kCublasStatusSuccess);
+  EXPECT_TRUE(cublasLtMatrixLayoutDestroy(a_desc) == kCublasStatusSuccess);
+  EXPECT_TRUE(cublasLtMatrixLayoutDestroy(b_desc) == kCublasStatusSuccess);
+  EXPECT_TRUE(cublasLtMatrixLayoutDestroy(c_desc) == kCublasStatusSuccess);
+  EXPECT_TRUE(cublasLtDestroy(light_handle) == kCublasStatusSuccess);
+}
+
 TEST(CudaSimTest, CanaryNegative) {
   setenv("NANOCHAT_PROFILE", "t4", 1);
   nanochat_sim_reset();

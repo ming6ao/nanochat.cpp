@@ -232,6 +232,14 @@ cc_test(
 # gradients, parameter gradients, and the first optimizer step, then builds the
 # C++ model from the same fixture and checks forward, backward, and the
 # optimizer trajectory (the Wave-boundary parity gate).
+#
+# It is also the graph gate of the emulated backend, which is why the size is
+# `medium` (a 300 s timeout) and not `small` (60 s). The same binary, built with
+# `--config=cudasim --config=sim`, runs every seam entry from the device sources
+# and compares the whole graph against this same committed fixture; it takes
+# about 90 s there (measured: 10.2 s fused forward, 1.2 s attention parity,
+# 77.9 s the harness) against about 1 s on the reference loops. The budget costs
+# the CPU run nothing and is what lets `//tests:sim_graph` claim the backend.
 cc_test(
     name = "oracle_test",
     srcs = ["oracle_test.cc"],
@@ -253,7 +261,7 @@ cc_test(
         "//include/nanochat:nanochat",
         "//src:model",
     ] + gtest_deps(),
-    size = "small",
+    size = "medium",
 )
 
 # CUDA flavor of the same parity gate: same source and fixture, linked against
@@ -1238,7 +1246,38 @@ test_suite(
         # identities and finite-difference checks. It links `//backends/cudasim:cudasim`
         # by name, so it answers as the profile's device in any configuration.
         "//backends/cudasim:seam_test",
+        # The block reductions' scratch, inside the poison fill. The engine's
+        # fill walks one named section, so this is the case that says a
+        # compiler change cannot quietly take the scratch out of it.
+        "//tools/cuda_sim/emu:mma_emu_test",
+        # The tier's own failure mode: a deliberately broken copy of a
+        # production kernel, which the tier's comparison must reject. A
+        # comparison that has never rejected anything is a false comfort.
+        "//tools/cuda_sim/emu:mutation_test",
         ":kernel_emu_test",
+    ],
+    tags = ["manual"],
+)
+
+# The graph, on the emulated backend. Every other suite here proves one seam
+# entry; this one proves the model: the same committed fixture as the CPU
+# oracle, compared against the real forward, backward, and optimizer step built
+# from the device sources. It is the leg that `--suite kernel` cannot be.
+#
+# Run it with both configs. `--config=cudasim` links the emulated backend and
+# `--config=sim` compiles the pointwise floor out, because the emulated answer
+# is a host and a pass that moves less than one launch of traffic is legal
+# there. `tools/nanochat test --config=cudasim --suite graph` states both.
+#
+# `numerics_trace_test` is deliberately absent: it is a ten-layer, five-step
+# trace that already takes 211 s on the reference loops, and the emulator runs
+# roughly two orders of magnitude slower than they do. The measured cost of
+# this suite is about 110 s (`oracle_test` 90 s plus `sim_numerics_test` 21 s).
+test_suite(
+    name = "sim_graph",
+    tests = [
+        ":oracle_test",
+        ":sim_numerics_test",
     ],
     tags = ["manual"],
 )
@@ -1272,6 +1311,12 @@ test_suite(
 # except the oracle, which has a reference bf16 golden of its own because the
 # reference environment can produce one.
 #
+# Four members carry the emulated backend's own bf16 verdict, which the seam's
+# acceptance check did not have until its bound learned the storage slack
+# (`backends/cpu/kernels_test.cc`, `kStoreSlack`): the seam every entry point is
+# tested through, the kernel comparison kit, the remaining families, and the
+# reduction entries. None of them is a device claim; they say that the device
+# sources compute the same function when the storage is bf16.
 test_suite(
     name = "precision_bf16",
     tests = [
@@ -1285,7 +1330,11 @@ test_suite(
         ":sft_parity_test",
         ":sft_step_parity_test",
         ":train_parity_test",
+        "//backends/cudasim:seam_test",
         "//src:model_oracle_test",
+        "//tests:family_emu_test",
+        "//tests:kernel_emu_test",
+        "//tests:reduction_emu_test",
     ],
     tags = ["manual"],
 )

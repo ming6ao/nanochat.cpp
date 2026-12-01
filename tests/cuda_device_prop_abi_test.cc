@@ -10,14 +10,27 @@
 //
 // It needs the CUDA toolkit headers but no device, driver, or broker: the
 // asserts are all `constexpr`, and `main` only re-prints the values.
+//
+// A host without the toolkit states the gap and passes. The cross-check is
+// meaningful only where the vendor header exists, and failing to *build* on a
+// host without it took the whole CPU loop with it: `//tests:all`, and so
+// `//:host_tests`, could not be analyzed.
 
+#if __has_include(<driver_types.h>)
 #include <driver_types.h>
+
+#define NANOCHAT_HAVE_DRIVER_TYPES 1
+#else
+#define NANOCHAT_HAVE_DRIVER_TYPES 0
+#endif
 
 #include <cstddef>
 #include <cstdio>
 
 #include "nanochat/sandbox.h"
 #include "tools/cuda_sim/cuda_device_prop_prefix.h"
+
+#if NANOCHAT_HAVE_DRIVER_TYPES
 
 // The prefix mirrors the vendor struct through `minor`, so each field's offset
 // must match the real `cudaDeviceProp` exactly.
@@ -76,8 +89,18 @@ static_assert(sizeof(cudaDevicePropPrefix) <= sizeof(cudaDeviceProp),
 static_assert(sizeof(cudaUuidAbi) == sizeof(cudaUUID_t),
               "cudaUuidAbi must match cudaUUID_t");
 
+#endif  // NANOCHAT_HAVE_DRIVER_TYPES
+
 int main() {
   nanochat::RequireSandboxOrDie("test");
+#if !NANOCHAT_HAVE_DRIVER_TYPES
+  std::printf(
+      "cuda device prop abi: the CUDA toolkit headers are absent, so the "
+      "offset cross-check has nothing to compare against. The prefix is %zu "
+      "bytes; the check runs on a host with the toolkit.\n",
+      sizeof(cudaDevicePropPrefix));
+  return 0;
+#else
   std::printf(
       "cuda device prop abi: sizeof(prefix)=%zu sizeof(cudaDeviceProp)=%zu "
       "totalGlobalMem@%zu major@%zu minor@%zu\n",
@@ -86,4 +109,5 @@ int main() {
       offsetof(cudaDevicePropPrefix, major),
       offsetof(cudaDevicePropPrefix, minor));
   return 0;
+#endif
 }

@@ -356,6 +356,21 @@ constexpr unsigned char kSharedPoisonByte = 0x6f;
 //: `emu_runtime.cc` holds the definition, where the section bounds are.
 void PoisonSharedStatics();
 
+//: How many bytes the last poison pass filled, or zero when the linked image
+//: maps no `__shared__` object.
+//:
+//: It is the coverage of the guarantee, and it is not decoration. The fill
+//: walks one named section, and a compiler is free to give a function-local
+//: static of vague linkage a section of its own -- GCC 12 does exactly that for
+//: a template's static -- which takes the object out of the fill without
+//: failing anything. `//tools/cuda_sim/emu:mma_emu_test` asserts that the
+//: reduction scratch is inside the filled range, so the loss is a failure and
+//: not a silence.
+std::size_t PoisonedSharedBytes();
+
+//: Whether the last poison pass covered `[bytes, bytes + size)`.
+bool PoisonCovers(const void* bytes, std::size_t size);
+
 //: The magic a fiber's stack carries at its low end. A fiber that overflows its
 //: stack writes there, and the check in `FiberEntry` names the thread instead
 //: of corrupting a neighbour in silence.

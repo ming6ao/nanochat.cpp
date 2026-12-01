@@ -1,11 +1,18 @@
 #!/usr/bin/env bash
-# The CPU gates of the merge gate (AGENTS.md 5.5), in order, on one host.
+# The fast, host-independent gates of the merge gate (AGENTS.md 5.5), in order,
+# on one host.
 #
 #   tools/ci/gates.sh
 #
-# Every gate goes through tools/nanochat, which applies the sandbox and the
-# build lock. A host without the CUDA toolkit skips the device compile instead
-# of failing on it.
+# Every gate goes through tools/nanochat, which supplies the pinned tools. The
+# set is deliberately the two gates that need no compiler: the toolchain report
+# and the style gate. Everything that compiles or runs a test is a separate gate
+# with its own trigger, because the CPU suite takes minutes and some of its
+# tests read host state that a shared runner does not have:
+#
+#   tools/nanochat test                                  # the integrator's CPU gate
+#   tools/nanochat test --config=cudasim --suite graph   # a wave boundary
+#   tools/nanochat test --profile h100                   # a kernel change
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
@@ -29,16 +36,3 @@ fi
 
 step lint
 tools/nanochat lint
-
-step test
-tools/nanochat test
-
-# The declared device. With a toolkit the device backend compiles at sm_90 and
-# bf16 first; then every suite answers as h100 through the reference engine.
-if [ "${toolkit}" -eq 1 ]; then
-  step "test --profile h100"
-  tools/nanochat test --profile h100
-else
-  step "test --profile h100 --no-compile"
-  tools/nanochat test --profile h100 --no-compile
-fi

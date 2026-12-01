@@ -213,6 +213,20 @@ on the host, and it compares each result with the CPU backend.
 5. **The engine defers nothing.** A commit, a staged copy, and a barrier wait
    complete where they are written.
 
+The fill in step 3 reads one named section, and two compiler facts decide what
+lands in it. A function-local static with vague linkage -- the local of a
+template or of an `inline` function -- is given a `UNIQUE` symbol, and GCC 13
+and newer put that symbol in the named section, where `ld.bfd` refuses two of
+them at once; GCC 12 instead gives it a section of its own and drops the one the
+mapping asks for, which takes the object out of the fill in silence. The emulated
+units are therefore compiled `-fno-gnu-unique` (`tools/cuda_sim/emu/BUILD.bazel`,
+`_EMU_LINKAGE_COPTS`), and a device source declares scratch memory in a plain
+accessor of internal linkage rather than in a template
+(`backends/cuda/kernels/device_utils.cuh`, `ReduceSumScratch`).
+`//tools/cuda_sim/emu:mma_emu_test` asserts that the reduction scratch is inside
+the filled range, so a future change to either half is a failure and not a
+silence.
+
 Step 3 makes one launch need one host task, so a block of hundreds of threads runs
 inside the test sandbox. Step 5 removes the second thread of control, and a second
 thread of control is a scheduler, and a scheduler is a performance model.
@@ -411,14 +425,45 @@ neither.
 So the engine proves the seam. `--config=cudasim` links
 [the three backends](#the-three-backends) `cudasim` backend, and
 `//backends/cudasim:seam_test` runs the reference's own analytic identities and
-finite-difference checks against what it serves. What it does not do is run the
-model. No driver, command, or pipeline stage has been turned on under that
-backend yet, and `--config=sim` still runs the CPU loops with a capability
-override.
+finite-difference checks against what it serves.
 
-The next change of this design is therefore the graph, and not a kernel. The
-numeric trace, one training step, and the post-training pipeline run under
-`--config=cudasim`, and each one must match the CPU reference.
+### The graph
+
+The same backend now runs the model. `//src:model` links `cudasim` through the
+same `select` that names the other two, so a build states the backend and every
+driver, command, and test in the tree then reaches the device sources
+(`src/BUILD.bazel`, the `model` library). Two runs prove it:
+
+```bash
+tools/nanochat test --config=cudasim --suite graph
+tools/nanochat test --config=cudasim --config=sim //tests:oracle_test
+```
+
+`//tests:sim_graph` carries `//tests:oracle_test` and
+`//tests:sim_numerics_test`. The oracle reads the same committed fixture the CPU
+gate reads and checks the forward, the backward, and the first optimizer step,
+so it compares the emulated graph against an independent golden and not against
+itself. Measured on the twelve-vCPU host: 10.2 s for the fused forward, 1.2 s
+for the attention parity, and 77.9 s for the harness, which is why that target
+is `size = "moderate"` and not `small`. `sim_numerics_test` adds 21 s and pins
+that a capability answer moves no value.
+
+Two facts follow from the ledger and are not defects:
+
+- the graph takes the dense and the batched attention arm, because the emulated
+  `attention.cu` links the tile's stand-in; the tile is proven on its own
+  launcher and on a device;
+- the three matrix multiplies are the CPU reference's, so the graph proves the
+  composition and the kernels around the GEMM and not the GEMM itself.
+
+`--config=sim` is part of the pair and not an extra. It compiles the pointwise
+floor out, and the emulated answer is a host whose traffic is zero, so a product
+built with `--config=cudasim` alone stops at its first model step.
+`tools/nanochat build --backend=cudasim` now states both configs.
+
+The remaining graph work is the post-training chain and the numeric trace. The
+trace is a ten-layer, five-step run that already costs 211 s on the reference
+loops, so it needs a shape of its own before it can ride the emulator.
 
 ## How to verify
 
@@ -429,6 +474,9 @@ tools/nanochat test --config=cudasim --config=sim //backends/cudasim:seam_test
 
 # The graph, the oracle, and the capability answer on a declared device.
 tools/nanochat test --profile h100 --suite correctness
+
+# The model, from the device sources, against the committed fixture.
+tools/nanochat test --config=cudasim --suite graph
 
 # Each kernel against the CPU backend, then the coverage ledger.
 tools/nanochat test //tests:kernel_emu_test //tests:family_emu_test
@@ -445,14 +493,23 @@ tools/nanochat test --profile h100 --suite gemm
 
 # The Hopper attention forward tile against a softmax in double.
 tools/nanochat test //tools/cuda_sim/emu:attention_hopper_emu_test
+
+# The tier's own failure mode: a deliberately broken copy of `rms_norm.cu`
+# that the comparison must reject, and the two interposer rules that answer a
+# failure instead of a record.
+tools/nanochat test //tools/cuda_sim/emu:mutation_test //tests:cuda_sim_test
 ```
 
 | Run | What it proves |
 |---|---|
 | `--suite api` | the call shape, under `LD_PRELOAD` |
 | `--suite gemm`, `attention_hopper_emu_test` | the hand tile and the Hopper tile, on their own launchers |
+| `--suite graph` | the model: forward, backward, and one optimizer step against the committed fixture |
 | `coverage_test` | the ledger matches the seam and the exports |
 | `//backends/cudasim:seam_test` | the seam the emulated backend serves, against the reference's identities |
+| `mma_emu_test` | the reduction scratch inside the poison fill, and the four `wmma` layouts |
+| `mutation_test` | that the comparison, its bound, and the launcher reject a one-token defect in a production kernel |
+| `cuda_sim_test` | the interposer's rules, as positive and as negative cases: a bad leading dimension and an fp8 call on a device that declares no fp8 path are refused, not recorded as accepted |
 
 `--profile` names the declaration row, and it sets `NANOCHAT_PROFILE`. Every suite
 answers as that device: the reference backend reads the row, and the emulated unit
