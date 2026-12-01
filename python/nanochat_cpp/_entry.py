@@ -35,7 +35,10 @@ class Command:
 #: The command list, in help order. This tuple is the single source of truth.
 COMMANDS = (
     Command("build", (
-        "  build [targets...]         bazel build (default //...; serialized)",
+        "  build [--backend B] [targets...]",
+        "                             build one backend product: cpu (default),",
+        "                             cuda, or cudasim; --all builds every target;",
+        "                             [targets...] replaces the product",
     )),
     Command("test", (
         "  test [--gpu] [--profile NAME] [--suite S] [--config NAME] [targets...]",

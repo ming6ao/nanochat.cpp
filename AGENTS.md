@@ -178,7 +178,7 @@ profile, applies the sandbox, submits the GPU job, and builds the correct Bazel
 test command. Use it for every run:
 
 ```bash
-tools/nanochat build                 # bazel build //...
+tools/nanochat build                 # the CPU backend product
 tools/nanochat test                  # all non-GPU tests, each sandboxed
 tools/nanochat test --gpu <target>   # GPU tests, one queue job per action
 tools/nanochat lint                  # Google C++ Style gate (clang-format + checks)

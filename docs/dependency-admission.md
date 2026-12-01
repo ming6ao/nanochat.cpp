@@ -288,13 +288,13 @@ guest, at CUDA 12.0 and `gcc-12`.
    4.3 states.
 4. No file under `absl/` in the fetched tree includes a `gloop/` header, so the
    Clang 21 diagnostic stays dormant.
-5. `tools/nanochat check` builds the whole tree and passes 123 tests at this
+5. `tools/nanochat check` builds the whole test set and passes 123 tests at this
    revision, with `rules_cc` at 0.2.22.
 6. `tools/nanochat lint` passes over 329 sources, including the three checks of
    [the gates](#the-gates).
-7. `tools/nanochat build` compiles all 329 targets. That includes the device
-   targets of `rules_cuda` 0.3.0, so `rules_cc` 0.2.22 does not break the CUDA
-   rule set.
+7. `tools/nanochat build --all` compiles all 329 targets. That includes the
+   device targets of `rules_cuda` 0.3.0, so `rules_cc` 0.2.22 does not break
+   the CUDA rule set.
 
 The build is also the measurement. The operator records the size of the stage
 binary and the time of the heaviest device object in

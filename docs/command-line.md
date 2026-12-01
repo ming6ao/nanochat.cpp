@@ -116,7 +116,7 @@ alias forwards to another command and reads the same. The generator is
 <!-- BEGIN GENERATED: entry-point-subcommands -->
 | Command | Summary |
 |---|---|
-| `build` | bazel build (default //...; serialized) |
+| `build` | build one backend product: cpu (default), cuda, or cudasim; --all builds every target; [targets...] replaces the product |
 | `test` | run tests; every test is sandboxed per action, and every GPU action is submitted to the queue `--profile NAME` runs the suites as one `--no-compile` skips the device compile that a profiled run performs first declared device (backends/*/caps.json): it compiles the device backend for that GPU, then selects the reference engine and passes the profile. Suites: api correctness fp8-fast gemm kernel profile all (default all, as //tests:sim_all). |
 | `check` | build, then CPU tests (and GPU tests with --gpu) |
 | `lint` | style gate: clang-format + the text checks |

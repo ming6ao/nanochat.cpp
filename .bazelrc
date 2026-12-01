@@ -52,15 +52,17 @@ build:fp8 --define=precision=fp8
 # CUDA backend for GPU oracle parity and the Turing port. The selection is a
 # build/link decision only -- the workflow sources are compiled once.
 #
-# `--define=backend=cpu` is the default and needs no named config; the Python
-# API documents it for the host-only shared library: tools/nanochat build
-# //bindings:nanochat_shared.
+# `--define=backend=cpu` is the default. Each backend has one named config, and
+# `tools/nanochat build` states it: `--config=cpu`, `--config=cuda`, and
+# `--config=cudasim`. The Python API documents the CPU one for the host-only
+# shared library: tools/nanochat build //bindings:nanochat_shared.
 #
 # `--config=cudasim` links the emulated backend (`backends/cudasim/`), which serves the
 # seam from the device sources compiled by the host compiler. Add `--config=sim`
 # with it: the emulated backend answers as a declared device, and the simulator
 # define compiles the pointwise floor out, because the host is not a card.
 build --define=backend=cpu
+build:cpu --define=backend=cpu
 build:cuda --define=backend=cuda
 build:cudasim --define=backend=cudasim
 

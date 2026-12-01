@@ -983,6 +983,24 @@ so the cluster question of this section stays with decisions H5 and H4.
 The two backward predicates stay one: a shape that the forward takes, the
 backward takes. That is why the statistics layout stays as [the risks](#the-risks) require.
 
+### The head width is a conformance rule
+
+One head width ships, and it is 128. `ValidateModelSpec` refuses a model that
+states another, and `//tests:plan_gate_test` states the refusal.
+
+The instruction sets the rule. The value product and both gradient products are
+`m64n128k16`, so the `n` of the instruction is the head width, and the
+accumulator is 64 rows by that width. The width of 128 is the widest whose two
+accumulators, the score tile, and the operand words compile at 168 registers
+with no spill. A width of 256 needs 128 accumulator slots, which is half the
+register file before the second accumulator. So 128 is the top of the range, and
+"128 or more" is not the rule.
+
+The rule reaches the model, and the lower interface states no such rule.
+`ValidateConfig` refuses an odd width alone, because the fixture model states
+head width 4 and the tiny configurations of the tests state widths below 128.
+Moving the rule there is a migration of those configurations, and not an edit.
+
 ### The risks
 
 - **The instruction is architecture conditional.** The file compiles at

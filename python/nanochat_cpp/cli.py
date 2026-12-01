@@ -359,6 +359,141 @@ def cmd_help(argv: list[str], ctx: Context) -> int:
 #: caller named it and the appended flags would otherwise be the last word.
 _CACHE_FLAGS = ("--disk_cache", "--repository_cache", "--remote_cache")
 
+#: The artefacts a backend build produces. The stage binary runs every stage,
+#: the tokenizer trainer writes the tokenizer artifact, and the shared library
+#: serves the Python API. The default build names these instead of ``//...``,
+#: so a host without the CUDA toolkit analyzes no CUDA target.
+BUILD_TARGETS = (
+    "//src:nanochat_cli",
+    "//src/tokenizer:tok_train_main",
+    "//bindings:nanochat_shared",
+)
+
+#: The CUDA product adds the label that compiles every device source.
+CUDA_BUILD_TARGETS = (*BUILD_TARGETS, "//backends/cuda:device_compile")
+
+#: The backend each named config selects. ``hopper`` is the CUDA backend at
+#: bf16 and sm_90, so it states the same backend as ``cuda``.
+BACKEND_OF_CONFIG = {
+    "cpu": "cpu",
+    "cuda": "cuda",
+    "hopper": "cuda",
+    "cudasim": "cudasim",
+}
+
+#: The backend the entry point selects when the caller names none.
+DEFAULT_BACKEND = "cpu"
+
+#: The product each backend builds. ``cudasim`` compiles the emulated backend
+#: through ``//src:nanochat_cli``: that backend is host code, so the CPU product
+#: already builds it.
+PRODUCTS = {
+    "cpu": BUILD_TARGETS,
+    "cuda": CUDA_BUILD_TARGETS,
+    "cudasim": BUILD_TARGETS,
+}
+
+
+def _looks_like_target(argument: str) -> bool:
+    """Whether a Bazel argument names a target instead of a flag.
+
+    A flag starts with ``-``. A target pattern starts with ``//``, ``@``, or
+    ``:``, or is the recursive ``...``. A negative pattern starts with ``-//``,
+    ``-@``, or ``-:`` and names a target too. The tree's commands use the label
+    form, so a bare package name is not a target here.
+    """
+    if argument.startswith(("-//", "-@", "-:")):
+        return True
+    if argument.startswith("-"):
+        return False
+    return (argument.startswith(("//", "@", ":")) or
+            argument == "..." or argument.endswith("/..."))
+
+
+def _value(arguments: list[str], index: int, flag: str) -> str:
+    """The value of a flag written as its own word."""
+    if index + 1 >= len(arguments):
+        die(f"build: {flag} needs a value")
+    return arguments[index + 1]
+
+
+def _select_build(arguments: list[str]) -> tuple[list[str], list[str]]:
+    """The product targets and the flags of one ``build`` command.
+
+    ``--backend`` names the backend, and its config states it. A named config
+    states a backend too, so ``--config=hopper`` selects the CUDA product.
+    Every statement must agree, and a disagreement is a refusal. ``--all``
+    states the target set, so it takes no target and no backend flag. An
+    explicit target replaces the product.
+    """
+    flagged: list[str] = []    # the backends a ``--backend`` names
+    defined: list[str] = []    # the backends a ``--define`` names
+    configs: list[str] = []    # the named configs, in order
+    targets: list[str] = []
+    flags: list[str] = []
+    all_targets = False
+    index = 0
+    while index < len(arguments):
+        argument = arguments[index]
+        if argument in ("--backend", "--config", "--define"):
+            value = _value(arguments, index, argument)
+            if argument == "--backend":
+                flagged.append(value)
+            elif argument == "--config":
+                configs.append(value)
+                flags += [argument, value]
+            else:
+                if value.startswith("backend="):
+                    defined.append(value.split("=", 1)[1])
+                flags += [argument, value]
+            index += 2
+        elif argument.startswith("--backend="):
+            flagged.append(argument.split("=", 1)[1])
+            index += 1
+        elif argument == "--all":
+            all_targets = True
+            index += 1
+        elif argument.startswith("--config="):
+            configs.append(argument.split("=", 1)[1])
+            flags.append(argument)
+            index += 1
+        elif argument.startswith("--define=backend="):
+            defined.append(argument.split("=", 2)[2])
+            flags.append(argument)
+            index += 1
+        else:
+            (targets if _looks_like_target(argument) else flags).append(
+                argument)
+            index += 1
+    from_config = [BACKEND_OF_CONFIG[name] for name in configs
+                   if name in BACKEND_OF_CONFIG]
+    stated = [*flagged, *defined]
+    candidates = [*stated, *from_config]
+    for backend in candidates:
+        if backend not in PRODUCTS:
+            die(f"build: unknown backend '{backend}', not one of "
+                + " ".join(PRODUCTS))
+    if len(set(candidates)) > 1:
+        die("build: one backend, not "
+            + ", ".join(sorted(set(candidates))))
+    if all_targets:
+        if targets:
+            die("build: --all takes no target")
+        if stated:
+            die("build: --all builds every backend")
+        return ["//..."], flags
+    backend = candidates[0] if candidates else DEFAULT_BACKEND
+    if not targets:
+        targets = list(PRODUCTS[backend])
+    # The caller who states no backend gets the default, and the caller who
+    # names one with ``--backend`` gets it stated as a config. A caller who
+    # states ``--define=backend=`` states no config, so none is added: the CUDA
+    # config would also turn the optimization mode on.
+    by_default = not stated and not from_config
+    if (by_default or flagged) and backend not in from_config:
+        flags = [f"--config={backend}", *flags]
+    return targets, flags
+
 
 def _build_argv(argv: list[str]) -> list[str]:
     """The Bazel argument list for ``build``, with the cache flags appended.
@@ -370,7 +505,8 @@ def _build_argv(argv: list[str]) -> list[str]:
     """
     from nanochat_cpp import _build  # noqa: PLC0415 - the build path only
 
-    arguments = list(argv) or ["//..."]
+    targets, flags = _select_build(list(argv))
+    arguments = [*targets, *flags]
     if not [part for part in arguments
             if part.split("=", 1)[0] in _CACHE_FLAGS]:
         arguments = [*arguments, *_build.cache_flags()]

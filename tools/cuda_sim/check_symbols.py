@@ -22,7 +22,8 @@ two things:
 
 With no binary arguments only the mock is checked. The mock's path is
 ``bazel-bin/tools/cuda_sim/libcuda_sim_interposer.so``. Build it first with
-``tools/nanochat test --suite api`` or ``tools/nanochat build``.
+``tools/nanochat test --suite api`` or ``tools/nanochat build
+//tools/cuda_sim:cuda_sim_interposer``.
 
 Exit status: 0 when the gate passes, 1 when a required symbol is missing, and 2
 for a missing input.

@@ -4,23 +4,30 @@ One Bazel workspace builds every host and every precision. `tools/nanochat`
 selects the configuration, applies the sandbox, and runs the command.
 
 ```bash
-tools/nanochat build                     # every target: CPU, fp32, sm_90
-tools/nanochat build --config=hopper     # every target: Hopper, bf16
-tools/nanochat test                      # every non-GPU test
-tools/nanochat lint                      # the style gate
+tools/nanochat build                                  # the CPU product, fp32
+tools/nanochat build --backend=cuda                   # the CUDA product, fp32
+tools/nanochat build --backend=cuda --config=hopper   # bf16, sm_90
+tools/nanochat build --backend=cudasim                # the emulated backend
+tools/nanochat build --all                            # every target
+tools/nanochat test                                   # every non-GPU test
+tools/nanochat lint                                   # the style gate
 ```
 
 ## What the build produces
 
-`tools/nanochat build` builds every target in the workspace. The artefacts a
-person handles are few.
+`tools/nanochat build` builds the product of one backend. `--backend` names the
+backend: `cpu` is the default, `cuda` adds the device sources, and `cudasim`
+links the emulated backend, which is host code. A named config states a backend
+too, so `--config=hopper` selects the CUDA product. Every statement must agree,
+and a disagreement is a refusal. `--all` keeps the full workspace build,
+including the tests. The artefacts a person handles are few.
 
 - **The stage binary.** One command binary with nine subcommands. One dispatch
   path guards each subcommand with the sandbox check, so a handler never
   repeats that check.
 - **The shared library.** The same graph behind a small C ABI, which the Python
   distribution loads. It is the only artefact another language links.
-- **The tests.** Every gate of the tree is a target, so one build compiles what
+- **The tests.** Every gate of the tree is a target, so `--all` compiles what
   `tools/nanochat test` then runs.
 
 The subcommand table, its flag grammar, the entry point, and the exit codes
@@ -97,6 +104,7 @@ from the tracked Bazel configuration, so no row drifts from the build.
 | `--config=fp32` | — | `fp32` | — | off |
 | `--config=bf16` | — | `bf16` | — | off |
 | `--config=fp8` | — | `fp8` | — | off |
+| `--config=cpu` | — | — | `cpu` | off |
 | `--config=cuda` | — | — | `cuda` | off |
 | `--config=cudasim` | — | — | `cudasim` | off |
 | `--config=sim` | — | — | — | reference |
@@ -155,8 +163,11 @@ The commands a task usually wants are these.
 
 | Task | Command |
 |---|---|
-| the whole tree, to run the tests | `tools/nanochat build` |
-| a real Hopper GPU | `tools/nanochat build --config=hopper` |
+| the CPU product | `tools/nanochat build` |
+| the CUDA product | `tools/nanochat build --backend=cuda` |
+| a real Hopper GPU | `tools/nanochat build --backend=cuda --config=hopper` |
+| the emulated backend, no device | `tools/nanochat build --backend=cudasim` |
+| every target, to run the tests | `tools/nanochat build --all` |
 | a simulated device, with no GPU | `tools/nanochat test --profile h100` |
 | device code, with no GPU | `tools/nanochat test --config=cudasim --config=sim` |
 
@@ -173,8 +184,9 @@ The architecture is the one GPU the tree declares. Any other GPU is not a
 target, so a binary built here holds no code for one.
 
 `tools/nanochat build` and `tools/nanochat test --profile` answer different
-questions. `build` compiles the targets you name, with the flags you pass, and
-stops. A profiled run starts from a device declaration. It reads the
+questions. `build` compiles the targets you name, or the product of the backend
+you name, with the flags you pass, and stops. A profiled run starts from a
+device declaration. It reads the
 architecture and the precision of that device, compiles the device code for
 it, and then runs a suite under the profile the device names.
 `//backends/cuda:device_compile` carries the compile: it links the whole

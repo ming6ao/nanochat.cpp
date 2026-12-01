@@ -472,10 +472,71 @@ class CommandLineCacheTest(unittest.TestCase):
         self.assertFalse([part for part in argv
                           if part.startswith("--repository_cache")], argv)
 
-    def test_no_argument_builds_everything(self) -> None:
+    def test_the_backend_selects_the_product_and_the_config(self) -> None:
         from nanochat_cpp import cli
 
-        self.assertEqual(cli._build_argv([]), ["build", "//..."])
+        cases = (
+            ([], "cpu", "--config=cpu"),
+            (["--backend=cpu"], "cpu", "--config=cpu"),
+            (["--backend", "cuda"], "cuda", "--config=cuda"),
+            (["--backend=cudasim"], "cudasim", "--config=cudasim"),
+            (["--config=cuda"], "cuda", "--config=cuda"),
+            (["--config=hopper"], "cuda", "--config=hopper"),
+            (["--config=cudasim"], "cudasim", "--config=cudasim"),
+            (["--backend=cuda", "--config=hopper"], "cuda",
+             "--config=hopper"),
+        )
+        for arguments, backend, config in cases:
+            with self.subTest(arguments=arguments):
+                argv = cli._build_argv(arguments)
+                self.assertEqual(
+                    argv, ["build", *cli.PRODUCTS[backend], config])
+
+    def test_a_define_states_the_backend_and_no_config(self) -> None:
+        # The CUDA config turns the optimization mode on, so the entry point
+        # adds no config to a caller who states the backend himself.
+        from nanochat_cpp import cli
+
+        for arguments in (["--define=backend=cuda"],
+                          ["--define", "backend=cuda"]):
+            with self.subTest(arguments=arguments):
+                self.assertEqual(
+                    cli._build_argv(arguments),
+                    ["build", *cli.CUDA_BUILD_TARGETS, *arguments])
+
+    def test_all_keeps_the_workspace_build(self) -> None:
+        from nanochat_cpp import cli
+
+        self.assertEqual(cli._build_argv(["--all"]), ["build", "//..."])
+        self.assertEqual(
+            cli._build_argv(["--all", "--config=hopper"]),
+            ["build", "//...", "--config=hopper"])
+
+    def test_a_named_target_replaces_the_product(self) -> None:
+        from nanochat_cpp import cli
+
+        self.assertEqual(
+            cli._build_argv(["--backend=cuda", "//x"]),
+            ["build", "//x", "--config=cuda"])
+
+    def test_the_backend_statements_must_agree(self) -> None:
+        from nanochat_cpp import cli
+
+        cases = (
+            (["--backend=cpu", "--backend=cuda"], "one backend"),
+            (["--backend=cpu", "--config=cuda"], "one backend"),
+            (["--backend=cuda", "--config=cudasim"], "one backend"),
+            (["--backend=cuda", "--define=backend=cpu"], "one backend"),
+            (["--backend=metal"], "unknown backend"),
+            (["--backend"], "needs a value"),
+            (["--all", "//x"], "takes no target"),
+            (["--all", "--backend=cuda"], "builds every backend"),
+        )
+        for arguments, message in cases:
+            with self.subTest(arguments=arguments):
+                with self.assertRaises(cli.Failure) as raised:
+                    cli._build_argv(arguments)
+                self.assertIn(message, str(raised.exception))
 
 
 class BazelConfigTest(unittest.TestCase):

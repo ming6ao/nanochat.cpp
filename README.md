@@ -50,7 +50,8 @@ reference.
 - Python 3.10 or newer, git, and Bazelisk. Bazel 9.2.0 arrives through
   Bazelisk, and the style gate reads one pinned clang-format release.
 - GCC 12, or a host compiler that CUDA 12.0 supports, for the device build.
-- CUDA 12.0 and an NVIDIA GPU for the CUDA backend.
+- CUDA 12.0 and an NVIDIA H100 GPU for the CUDA backend. The toolkit compiles
+  the device code. The GPU runs it.
 
 Install the host toolchain without root, then check it:
 
@@ -64,6 +65,51 @@ command that needs root. It prints the two recipes that do: the compiler pair
 and the CUDA toolkit, which only the device build needs.
 [docs/prerequisites.md](docs/prerequisites.md) states the four pins.
 
+### Install the CUDA toolkit
+
+The device build needs CUDA 12.0 and GCC 12. You do not need a GPU to compile.
+You need a GPU only to run the result. The Ubuntu archive does not hold 12.0,
+so install it from NVIDIA's repository or the runfile installer. These
+commands need root.
+
+For Ubuntu 22.04, NVIDIA's repository is one package and one install:
+
+```bash
+wget https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2204/x86_64/cuda-keyring_1.1-1_all.deb
+sudo dpkg -i cuda-keyring_1.1-1_all.deb
+sudo apt-get update
+sudo apt-get install cuda-toolkit-12-0
+```
+
+Use the repository for your own Ubuntu release. The
+[CUDA 12.0 download archive](https://developer.nvidia.com/cuda-12-0-0-download-archive)
+states the runfile installer.
+
+Put `nvcc` on `PATH` and state the toolkit root:
+
+```bash
+export CUDA_PATH=/usr/local/cuda-12.0
+export CUDA_HOME="$CUDA_PATH"
+export PATH="$CUDA_PATH/bin:$PATH"
+```
+
+`rules_cuda` finds the toolkit through `CUDA_PATH`, then `ptxas` on `PATH`,
+then `/usr/local/cuda`. Check the answer:
+
+```bash
+nvcc --version
+tools/nanochat doctor
+```
+
+On WSL2, install the toolkit inside the distribution. Do not install the Linux
+GPU driver there. The Windows driver supplies it.
+
+On the GPU node, the driver supplies `libcuda.so.1`. The toolkit or the
+container image supplies `libcudart.so.12`, `libcublas.so.12`, and
+`libcublasLt.so.12`. A CPU-only host with the toolkit can build the CUDA
+product. Copy the binaries to the H100 node, and keep the runtime libraries
+there.
+
 The development host GPU is below `sm_75`, so the tree does not support it and
 no device target names it. The tree targets Hopper (`sm_90`).
 
@@ -76,18 +122,32 @@ Use `tools/nanochat` for every build and every run. The binaries refuse to
 start outside it. `tools/nanochat help` lists every command.
 
 ```bash
-# CPU reference backend, the default. This builds all targets.
+# CPU backend, the default. It needs no CUDA toolkit.
 tools/nanochat build
 
-# CUDA backend. The architecture and the precision stay at their defaults.
-tools/nanochat build --config=cuda
+# CUDA backend. It needs the toolkit.
+tools/nanochat build --backend=cuda
 
-# The Hopper hand-run target.
-tools/nanochat build --config=hopper
+# The H100 build: sm_90 and bf16.
+tools/nanochat build --backend=cuda --config=hopper
 
-# One target.
+# The emulated backend. It needs no toolkit and no device.
+tools/nanochat build --backend=cudasim
+
+# Every target, including the CUDA targets. It needs the toolkit.
+tools/nanochat build --all
+
+# One target. State the backend yourself if it is not the CPU one.
 tools/nanochat build //src:nanochat_cli
 ```
+
+A backend build produces the stage binary, the tokenizer trainer, and the
+shared library. `--backend` names the product: `cpu` is the default, `cuda`
+adds the device sources, and `cudasim` links the emulated backend. A named
+config states a backend too, so `--config=hopper` selects the CUDA product.
+Every statement must agree, and a disagreement is a refusal. The target set
+follows the option, not whether the host has the toolkit. An explicit target
+replaces the product set.
 
 The static library and the stage binary land in `bazel-bin/`. The entry
 point serializes builds, caps the Bazel heap, and applies the host budget.
@@ -111,6 +171,7 @@ tools/nanochat test --gpu //backends/cuda/kernels:rms_norm_gpu_test
 tools/nanochat lint
 
 # H100 behaviour without a Hopper GPU. CPU only.
+# A host with no CUDA toolkit runs a value suite instead; see below.
 tools/nanochat test --profile h100
 ```
 
@@ -118,10 +179,45 @@ tools/nanochat test --profile h100
 is fast and parallel, so use it for the inner loop. `T1 GPU` checks one tiny
 shape per kernel. `T2 GPU` runs the full oracle and a small training run. Both
 use the GPU queue. The emulation tier is CPU only, and it covers a device that
-is not on this host. A host with no CUDA toolkit adds `--no-compile` to the
-profiled run, which skips the device build and keeps every value comparison.
-[docs/testing.md](docs/testing.md) gives the tiers and the
+is not on this host. [docs/testing.md](docs/testing.md) gives the tiers and the
 gate list.
+
+### A host with no CUDA toolkit
+
+`tools/nanochat test` names `//...`, so Bazel analyzes the CUDA targets too.
+A host with no CUDA toolkit cannot do that. `rules_cuda` generates a disabled
+`@cuda` repository, which declares no `cublas` target. The run then stops
+during analysis with this error:
+
+```text
+no such target '@@rules_cuda++toolchain+cuda//:cublas'
+```
+
+The same error appears when `rules_cuda` cannot find an installed toolkit.
+[docs/prerequisites.md](docs/prerequisites.md) states the toolkit setup.
+
+Run the emulation suites instead. They build the device sources with the host
+compiler, so they need no toolkit and no GPU:
+
+```bash
+# The value suites. CPU only, and no CUDA toolkit needed.
+tools/nanochat test --profile h100 --suite correctness --no-compile
+tools/nanochat test --profile h100 --suite fp8         --no-compile
+tools/nanochat test --profile h100 --suite kernel      --no-compile
+tools/nanochat test --profile h100 --suite gemm        --no-compile
+tools/nanochat test --profile h100 --suite profile     --no-compile
+```
+
+`--no-compile` skips the device build that a profiled run performs first. Name
+a CPU target to build or test it directly, for example
+`tools/nanochat test //dev/kernels:build_config_test`.
+
+Do not name `--suite api` or the default `all` on that host. Both build the
+real CUDA backend, so they stop at analysis as well.
+
+The emulation suites prove the arithmetic, the addressing, the staging, and
+the call shape. They prove no rate and no ordering, because they run no
+device. [docs/emulation-engine.md](docs/emulation-engine.md) gives the design.
 
 `tools/ci/gates.sh` runs these gates in order.
 
