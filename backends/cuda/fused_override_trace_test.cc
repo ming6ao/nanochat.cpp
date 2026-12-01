@@ -471,10 +471,7 @@ constexpr TraceCoverage kCoverage[] = {
     {"rms_norm", "rms_norm", true, "gated by override_rms_norm"},
     {"qk_prep", "qk_prep", true, "gated by override_qk_prep"},
     {"classifier", "classifier", true, "gated by override_classifier"},
-    {"value_gate", "value_gate", false,
-     "override_value_gate is deprecated and leaves the vocabulary after one "
-     "release (docs/contract.md, changing this vocabulary); value_gate stays "
-     "unregistered"},
+    {"value_gate", "value_gate", true, "gated by override_value_gate"},
     {"grad_norm", "grad_norm", false,
      "the capability vocabulary has no override_grad_norm bit "
      "(docs/contract.md, what is not a bit); no registration is legal"},

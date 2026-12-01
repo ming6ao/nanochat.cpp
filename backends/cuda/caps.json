@@ -1,9 +1,9 @@
 {
   "format": "nanochat.caps/1",
-  "capability_vocabulary": 2,
+  "capability_vocabulary": 3,
   "backend": "cuda",
   "vendor": "nvidia",
-  "note": "The declaration of this device axis (docs/emulation-engine.md): one entry per NVIDIA device this backend supports, in the shape nanochat/device_profile.h declares, so src/device_profile.cc derives its table from this file and from the sibling caps files and no header holds a row. The tree keeps the one GPU it runs on: the H100 training leg. 'features' holds docs/contract.md vocabulary names verbatim, lower_snake_case, one string per bit, and lists only the bits this backend honours on that device: bf16 appears only where bf16 arithmetic exists, because a declaration may not grant a precision the GPU lacks (docs/contract.md, precision is declared like anything else). The fp8 pair is absent on purpose: the scaled fp8 GEMM tier is withdrawn in this revision (docs/contract.md), so no device promises it. The fp8 rate stays, because a rate is a fact about the silicon and a feature is a promise the backend makes: 'peak_fp8_flops' records what the tensor core can do, and the absent pair records that this backend does not offer it. The primitive tier is complete: both reductions, the pointwise family with all nine op codes, gather and scatter-add, causal group-query attention in the full and the sliding variant at one tile size, and the smear. The three override_* bits are promises about this backend's fused families and hold on every device, so every entry declares them; override_value_gate is absent because include/nanochat/tensor.h has no constant for it, and a declared name with no constant is a run-time lie the planner can never see. A device this file does not list has no rate and no row: the roofline report and the benchmark tool refuse it by name (docs/roofline.md, the device limit table).",
+  "note": "The declaration of this device axis (docs/emulation-engine.md): one entry per NVIDIA device this backend supports, in the shape nanochat/device_profile.h declares, so src/device_profile.cc derives its table from this file and from the sibling caps files and no header holds a row. The tree keeps the one GPU it runs on: the H100 training leg. 'features' holds docs/contract.md vocabulary names verbatim, lower_snake_case, one string per bit, and lists only the bits this backend honours on that device: bf16 appears only where bf16 arithmetic exists, because a declaration may not grant a precision the GPU lacks (docs/contract.md, precision is declared like anything else). The fp8 pair is absent on purpose: the scaled fp8 GEMM tier is withdrawn in this revision (docs/contract.md), so no device promises it. The fp8 rate stays, because a rate is a fact about the silicon and a feature is a promise the backend makes: 'peak_fp8_flops' records what the tensor core can do, and the absent pair records that this backend does not offer it. The primitive tier is complete: both reductions, the pointwise family with all nine op codes, gather and scatter-add, causal group-query attention in the full and the sliding variant at one tile size, and the smear. The four override_* bits are promises about this backend's fused families and hold on every device, so every entry declares them. A declared name with no constant in include/nanochat/tensor.h is a run-time lie the planner can never see, so the list spells only names the header defines, and override_value_gate returns here with the constant that vocabulary 3 adds for it. A device this file does not list has no rate and no row: the roofline report and the benchmark tool refuse it by name (docs/roofline.md, the device limit table).",
   "devices": [
     {
       "name": "h100",
@@ -62,7 +62,8 @@
         "stateful_muon",
         "override_rms_norm",
         "override_qk_prep",
-        "override_classifier"
+        "override_classifier",
+        "override_value_gate"
       ]
     }
   ]

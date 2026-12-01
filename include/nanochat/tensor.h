@@ -269,8 +269,8 @@ inline constexpr std::uint64_t kFeatureMuon = CapabilityBit(10);
 // rule, that is per composition a backend may substitute with a registered
 // fused family (nanochat/plan.h). Each bit is set only when that family exists
 // *and* passed its gate; the plan reads it to decide whether the override
-// competes with the primitive implementation. Three of the four spell the
-// vocabulary name of `docs/contract.md` (the bits table); the fourth,
+// competes with the primitive implementation. Four of the five spell the
+// vocabulary name of `docs/contract.md` (the bits table); the fifth,
 // `kFeatureFusedAttention`, has no vocabulary row, so it keeps its own
 // spelling.
 //
@@ -280,10 +280,13 @@ inline constexpr std::uint64_t kFeatureMuon = CapabilityBit(10);
 //  `attention` (the v2 candidate)
 //   kFeatureOverrideClassifier     softcap + cross-entropy + the logits scale,
 //                                  for `classifier`
+//   kFeatureOverrideValueGate      the gate dot, the sigmoid, the scale, and
+//                                  the value add, for `value_gate`
 inline constexpr std::uint64_t kFeatureOverrideRmsNorm = CapabilityBit(11);
 inline constexpr std::uint64_t kFeatureOverrideQkPrep = CapabilityBit(12);
 inline constexpr std::uint64_t kFeatureFusedAttention = CapabilityBit(13);
 inline constexpr std::uint64_t kFeatureOverrideClassifier = CapabilityBit(14);
+inline constexpr std::uint64_t kFeatureOverrideValueGate = CapabilityBit(15);
 
 // One-cycle aliases for the three constants above this rename introduced. The
 // old spelling stays a plain `constexpr` so a caller outside this tree still

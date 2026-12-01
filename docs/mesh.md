@@ -801,8 +801,11 @@ reads them instead of dividing the stage wall clock by the step count, because
 that quotient charges the build and the corpus copy to every step.
 
 The summary holds `version`, `checkpoint`, `steps`, `mean_loss`,
-`steady_mfu`, and `replica_digests`. The driver owns both files. Python reads
-the files and displays the rows. Python does not compute a record.
+`steady_mfu`, and `replica_digests`. The digest proves the replicas agree, so a
+run of one rank omits the key rather than stating a number that compares
+nothing; a run of more ranks states one entry per rank. The driver owns both
+files. Python reads the files and displays the rows. Python does not compute a
+record.
 
 The `version` field is one integer. A consumer ignores an unknown field and
 rejects an unknown version. [the C++ driver owns the mesh

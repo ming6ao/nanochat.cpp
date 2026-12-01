@@ -40,6 +40,19 @@ namespace ops {
 
 namespace {
 
+// The caps of the device this process runs on, read once.
+//
+// `kernels::GetCaps()` is not free on the CUDA backend: it asks the driver for
+// the current device and that device's properties, so a caller that reads it
+// per pass pays a driver round trip per pass. The readers below are per pass
+// and per block, not per step, so the answer is cached here. A process owns one
+// device, which is the rule this file already follows; `SelectDevice` is the
+// collective's, and a process that selects a device builds its graph after it.
+const Caps& DeviceCaps() {
+  static const Caps caps = kernels::GetCaps();
+  return caps;
+}
+
 // **The pointwise floor, enforced where a step is issued.** A pointwise pass
 // that moves less than one launch of traffic reports the dispatch and not the
 // memory rate, so the family's rule of `nanochat/pointwise_class.h` refuses it.
@@ -65,10 +78,14 @@ void RefusePointwiseBelowTheFloor(const PointwiseParams& params,
   (void)which;
   return;
 #endif
-  const Caps caps = kernels::GetCaps();
-  if (!caps.is_device) return;
-  const std::string name = caps.device_name != nullptr ? caps.device_name : "";
-  const pointwise_class::Budget budget = pointwise_class::BudgetForDevice(name);
+  // The budget is built once: a pass reads it on every call, and a device's
+  // rates are a constant of the run.
+  static const pointwise_class::Budget budget = [] {
+    const Caps& caps = DeviceCaps();
+    if (!caps.is_device) return pointwise_class::Budget{};
+    return pointwise_class::BudgetForDevice(
+        caps.device_name != nullptr ? caps.device_name : "");
+  }();
   if (!budget.Stated()) return;
   const pointwise_class::Verdict verdict =
       pointwise_class::Judge(params, budget);
@@ -104,10 +121,7 @@ bool FiniteArg(ScalarArg arg) {
 // training step at 4096 token positions therefore took 2.2 s on an H100 at 10
 // percent device utilization.  `GetCaps` is read once: a process owns one
 // device, which is the rule the rest of this file already follows.
-bool Fused(std::uint64_t feature) {
-  static const Caps caps = kernels::GetCaps();
-  return caps.HasFeature(feature);
-}
+bool Fused(std::uint64_t feature) { return DeviceCaps().HasFeature(feature); }
 
 // The classifier's fused family reads `row_scale` in device code, one entry per
 // row (`backends/cuda/kernels/classifier.cu`, `params.row_scale[row]`). A host
@@ -1099,6 +1113,15 @@ void ValueGateBackward(std::int64_t rows, int hidden, int num_kv_heads,
                         gate != nullptr && dv != nullptr &&
                         gate_w_grad != nullptr && dh != nullptr &&
                         dve != nullptr);
+  if (Fused(kFeatureOverrideValueGate)) {
+    // The fused family's backward keeps the whole chain on the device: the
+    // gate gradient is an atomic accumulation, so a run and a rerun agree to
+    // the tolerance and not to the digit.
+    kernels::ValueGateBackward(static_cast<int>(rows), hidden, num_kv_heads,
+                               head_dim, h, ve, gate_w, gate, dv, gate_w_grad,
+                               dh, dve);
+    return;
+  }
   const int n = static_cast<int>(rows);
   const int count = n * num_kv_heads * head_dim;
   // dve = gate * dv, and the same product feeds the gate's own gradient, so it
@@ -1537,16 +1560,31 @@ void BlockForward(const BlockShape& shape, const BlockWeights& weights,
   }
 
   if (weights.has_ve) {
-    // The gate composition writes `gate * ve` into the value rows first, and
-    // the value projection accumulates on top of it: `v = c_v(h) + gate * ve`
-    // with one add, which is the same rounding the fused family produces
-    // without a second full-size buffer.
+    // The gate writes `gate * ve` into the value rows first, and the value
+    // projection accumulates on top of it: `v = c_v(h) + gate * ve` with one
+    // add. The composition does that in two operations, and the fused family
+    // does it in one kernel that adds into the rows it is given, so the fused
+    // path zeroes the rows first and keeps the composition's order: the gate
+    // lands in the value rows before the projection accumulates. One rounding
+    // separates the paths, because the fused kernel multiplies by the float
+    // gate and the composition by the gate it saved. The zeroing pass is full
+    // size, so it clears the traffic floor of `nanochat/pointwise_class.h` on
+    // its own.
     kernels::EmbeddingForward(static_cast<int>(rows), kv_dim, tokens,
                               weights.value_embeds, acts.ve_values);
-    ValueGateForward(rows, hidden, kv_heads, acts.h, weights.ve_gate,
-                     acts.ve_gate);
-    ValueGateApply(rows, kv_heads, head_dim, acts.ve_gate, acts.ve_values,
-                   acts.v_final);
+    if (Fused(kFeatureOverrideValueGate)) {
+      kernels::Memset(
+          acts.v_final, 0,
+          static_cast<std::size_t>(rows * kv_dim) * sizeof(ComputeType));
+      kernels::ValueGateForward(static_cast<int>(rows), hidden, kv_heads,
+                                head_dim, acts.h, acts.ve_values,
+                                weights.ve_gate, acts.v_final, acts.ve_gate);
+    } else {
+      ValueGateForward(rows, hidden, kv_heads, acts.h, weights.ve_gate,
+                       acts.ve_gate);
+      ValueGateApply(rows, kv_heads, head_dim, acts.ve_gate, acts.ve_values,
+                     acts.v_final);
+    }
     LinearForward(acts.h, weights.c_v, acts.v_final, rows, hidden, kv_dim, true,
                   &acts.fp8);
   } else {

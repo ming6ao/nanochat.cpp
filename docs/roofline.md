@@ -720,11 +720,13 @@ The record for the depth-24 shape:
 The record at the reference throughput shape of [the reference throughput
 shape](#the-reference-throughput-shape), which is the first measured row this
 tree has at a throughput shape. One base stage, one `H100` 80GB HBM3, bf16,
-from the `train_h100_big` entry of [baselines.json](baselines.json):
+from the `train_h100_big` and `train_h100_big_fused` entries of
+[baselines.json](baselines.json):
 
 | Revision | Device | Build | Precision | Configuration | Bound | Measured | Fraction | Validated on | Gap cause |
 |---|---|---|---|---|---|---|---|---|---|
 | `d6f0365` | 1 x H100 | bf16 | bf16 | d20, hidden 1280, batch 16, grad-accum 1, 5.84e9 tokens | 64.09 ms | 180.37 ms | 0.355 | NVIDIA H100 80GB HBM3 | Split at this shape by a trace ([the split at the throughput shape](#the-split-at-the-throughput-shape)): half the step carries the counted multiplies, and half carries none |
+| `ac5ea66` | 1 x H100 | bf16 | bf16 | d20, hidden 1280, batch 16, grad-accum 1, 5.84e9 tokens | 64.09 ms | 158.73 ms | 0.404 | NVIDIA H100 80GB HBM3 | Two host-path changes, not a rate change: the pointwise floor read the device caps once per pass and now reads them once per process, and the value gate's composition is one kernel. The split at this revision is not measured, because its trace predates the caps change |
 
 The revision names the run, and the date is in the log at the end of this
 document. This row is transcribed from that entry and not generated, because a step
@@ -734,7 +736,12 @@ report, so it does not join either.
 
 The measured row is the median of eleven steady steps of the better of two
 runs. The eleven read 179.6 to 181.1 ms, so the spread of the shape itself is
-under one percent and the gap is not noise. Four candidates can account for
+under one percent and the gap is not noise.
+
+The `ac5ea66` row is the median of 198 steady steps of the better of two runs of
+200, the loop's protocol, and the two runs read 158.73 and 158.90 ms. The same
+tree before the caps change read 401.73 ms and 0.160, so the two rows describe
+one tree and one change. Four candidates can account for
 it. A trace at this shape separates them:
 
 1. The achieved GEMM rate. The bound charges every matrix multiply at the
@@ -879,6 +886,19 @@ in `//tests:device_profile_test`. Check 6 needs the A0 measurement.
 ## Logs
 
 A dated record of a real run, newest first.
+
+### 2026-12-01 — the row after the caps change
+
+One base stage on one `H100` 80GB HBM3 at bf16, revision `ac5ea66`, at
+[depth 20, hidden 1280](#the-reference-throughput-shape). The bound was
+64.09 ms and the measurement 158.73 ms, which is 0.404 of the bound. The
+measurement is the median of 198 steady steps of the better of two runs of 200.
+
+The gain is two host-path changes and no change to the arithmetic. The pointwise
+floor read `kernels::GetCaps()` on every pass, and the CUDA answer is uncached,
+so one traced step carried 54,524 device-property queries. The value gate's
+composition is now the seam's one kernel, which is what lets a device run this
+model at all. The two changes are `c6511a3` and `ac5ea66`.
 
 ### 2026-11-10 — the first row at a throughput shape
 

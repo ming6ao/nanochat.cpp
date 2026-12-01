@@ -1,6 +1,6 @@
 {
   "format": "nanochat.caps/1",
-  "capability_vocabulary": 2,
+  "capability_vocabulary": 3,
   "backend": "cpu",
   "vendor": "host",
   "note": "The declaration records device facts and its features[] claims. The backend build supplies primitive_tier_complete, stateful_adamw, and stateful_muon. The contract check compares those claims with the binary. The linker requires the seam symbols. This backend declares no override_* bit, so the planner uses composition paths. The host has no launch cost, HBM rate, or tensor cores, so performance fields are zero and is_device is false.",

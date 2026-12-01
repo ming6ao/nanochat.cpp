@@ -116,9 +116,9 @@ class ContractVocabularyTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("agree with", result.stderr)
         self.assertIn("all 33 symbols are classified", result.stderr)
-        # The one vocabulary bit the frozen header has no constant for is
-        # recorded on every run rather than silently dropped.
-        self.assertIn("override_value_gate", result.stderr)
+        # Every bit has a constant in the frozen header, so no row is recorded
+        # as absent. A future deprecation reports itself here.
+        self.assertNotIn("has no constant", result.stderr)
         # So is the one accepted spelling with no prose row (F17).
         self.assertIn("accepts `none`", result.stderr)
 
@@ -214,7 +214,7 @@ class ContractVocabularyTest(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0,
                                 "a declaration pinned to an old version must fail")
             self.assertIn("capability_vocabulary is 1", result.stderr)
-            self.assertIn("docs/contract.md states 2", result.stderr)
+            self.assertIn("docs/contract.md states 3", result.stderr)
 
     def test_declaration_has_no_duplicate_precision_or_stateful_fields(self) -> None:
         with tempfile.TemporaryDirectory(prefix="nanochat-vocabulary-") as tmp:

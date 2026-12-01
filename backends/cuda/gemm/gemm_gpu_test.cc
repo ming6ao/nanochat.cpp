@@ -228,17 +228,15 @@ TEST(GemmGpuTest, Harness) {
   nanochat::RequireSandboxOrDie("test");
 
   const nanochat::Caps caps = nanochat::kernels::GetCaps();
+  // A GoogleTest body returns `void`, so these guards skip where the
+  // hand-written harness they replaced returned 1.
   if (!caps.is_device || !caps.has_cublas) {
-    std::fprintf(stderr, "gemm gpu test: no device or cuBLAS available\n");
-    return 1;
+    GTEST_SKIP() << "gemm gpu test: no device or cuBLAS available";
   }
   if (!caps.Supports(nanochat::DType::kBf16)) {
-    std::fprintf(
-        stderr,
-        "gemm gpu test: %s has no bf16 tensor core, so the mainloops cannot "
-        "run there\n",
-        caps.device_name);
-    return 1;
+    GTEST_SKIP() << "gemm gpu test: " << caps.device_name
+                 << " has no bf16 tensor core, so the mainloops cannot run "
+                    "there";
   }
   std::printf("gemm gpu test: device %s, compute capability %d.%d\n",
               caps.device_name, caps.compute_major, caps.compute_minor);

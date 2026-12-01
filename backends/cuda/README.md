@@ -49,9 +49,8 @@ Two rules govern `features`:
    table with a compile-time distinctness check. A name that table does not hold
    is a hard error (`ParseCapabilityName` returns false, `caps_test.cc` fails by
    name, `RequireNamedBits` aborts the first `GetCaps()`), never a dropped row.
-   There are fourteen spellable names. Vocabulary 2 retains the deprecated
-   `override_value_gate` row for one release, but the header has no constant for
-   it. A declaration cannot claim that name.
+   Every vocabulary-3 name is spellable, because the header defines a constant
+   for each one. A declaration cannot claim a name that table does not hold.
 2. **The declaration records device offers and checked build claims.** `bf16`
    appears only when the silicon has bf16 arithmetic. The fp8 pair appears only
    when the E4M3/E5M2 tensor core exists. The build supplies the primitive-tier
@@ -168,12 +167,10 @@ registered:
 | `rms_norm` | `rms_norm` (with the fused residual variant) | `kFeatureOverrideRmsNorm` |
 | `qk_prep` | `qk_prep` | `kFeatureOverrideQkPrep` |
 | `classifier` | `classifier` | `kFeatureOverrideClassifier` |
+| `value_gate` | `value_gate` | `kFeatureOverrideValueGate` |
 
-Two are not, and the reason is the vocabulary rather than the code:
+One is not, and the reason is the vocabulary rather than the code:
 
-- `value_gate` — `override_value_gate` stays deprecated for one release. The
-  backend leaves this family unregistered, as the bits table of
-  `docs/contract.md` states.
 - `grad_norm` — the vocabulary has no override bit: `GradNorm` is a
   composition with no fused counterpart (`docs/model-bringup.md`,
   `docs/contract.md`, what is not a bit).

@@ -194,8 +194,8 @@ void CheckBits(const std::vector<std::string>& features) {
 TEST(CapsTest, NameTable) {
   using nanochat::cpu_backend::kCapabilityNameCount;
   using nanochat::cpu_backend::kCapabilityNames;
-  EXPECT_TRUE(kCapabilityNameCount == 14)
-      << "caps_names.h spells fourteen of the fifteen vocabulary bits";
+  EXPECT_TRUE(kCapabilityNameCount == 15)
+      << "caps_names.h spells every one of the fifteen vocabulary bits";
   for (std::size_t i = 0; i < kCapabilityNameCount; ++i) {
     EXPECT_TRUE(kCapabilityNames[i].bit != 0)
         << std::string("caps_names.h row has a bit: ") +
@@ -210,11 +210,6 @@ TEST(CapsTest, NameTable) {
                  kCapabilityNames[i].name;
     }
   }
-  // The one vocabulary bit this build cannot spell, and the one constant with
-  // no vocabulary name, are both absent on purpose.
-  EXPECT_TRUE(
-      nanochat::cpu_backend::CapabilityBitForName("override_value_gate") == 0)
-      << "caps_names.h has no constant for override_value_gate";
   EXPECT_TRUE(nanochat::cpu_backend::CapabilityBitForName("not_a_bit") == 0)
       << "an unknown name maps to no bit";
   EXPECT_TRUE(nanochat::cpu_backend::CapabilityBitForName("stateful_adamw") ==
@@ -252,13 +247,13 @@ TEST(CapsTest, Harness) {
   const std::string text = ReadFile(path);
 
   // The declaration's own identity and the two contract versions it belongs to
-  // (docs/contract.md, current versions): capability vocabulary 2 and kernel
+  // (docs/contract.md, current versions): capability vocabulary 3 and kernel
   // seam 4. The file format is shared with every other backend's `caps.json`,
   // so one derivation reads all of them.
   EXPECT_TRUE(text.find("\"format\": \"nanochat.caps/1\"") != std::string::npos)
       << "caps.json declares the shared nanochat.caps/1 format";
-  EXPECT_TRUE(text.find("\"capability_vocabulary\": 2") != std::string::npos)
-      << "caps.json declares capability vocabulary 2";
+  EXPECT_TRUE(text.find("\"capability_vocabulary\": 3") != std::string::npos)
+      << "caps.json declares capability vocabulary 3";
   EXPECT_TRUE(text.find("\"backend\": \"cpu\"") != std::string::npos)
       << "caps.json names the cpu backend";
   EXPECT_TRUE(text.find("\"seam\": 4") != std::string::npos)

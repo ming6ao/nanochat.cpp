@@ -75,7 +75,9 @@ class MeshTrainClientTest(unittest.TestCase):
                 (Path(tmp) / "summary.json").read_text(encoding="utf-8"))
             self.assertEqual(summary["steps"], 2)
             self.assertEqual(summary["version"], 2)
-            self.assertEqual(len(summary["replica_digests"]), 1)
+            # One rank states no digest: the field proves the replicas agree,
+            # and a run of one rank has nothing to agree with.
+            self.assertNotIn("replica_digests", summary)
 
     def test_job_json_round_trip(self) -> None:
         with tempfile.TemporaryDirectory(prefix="mesh_client_") as tmp:

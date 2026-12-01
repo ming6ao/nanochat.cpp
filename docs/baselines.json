@@ -6273,6 +6273,72 @@
       "origin": "docs/baselines.json",
       "flush_bytes": 104857600,
       "flush_ms": 0.035096
+    },
+    "train_h100_big_fused": {
+      "note": "One base stage of the chain at the reference throughput shape, measured without a profiler on one H100 80GB HBM3 at bf16, after two changes to this tree: the `value_gate` composition runs as one kernel (capability vocabulary 3, `docs/contract.md`), and the pointwise floor reads the device caps once per process instead of once per pass. The shape is the `big` profile of python/nanochat_cpp/pipeline.py and the default of `tools/nanochat roofline`: 20 layers, 10 query heads, 5 key-value heads, hidden 1280, sequence 1024, vocabulary 32768, window SSL, batch 16, grad-accum 1, one device, which is 16384 tokens per optimizer step. The protocol is the loop's (`docs/profiling.md`, the measurement protocol of the loop): two runs of 200 steps, the first two steps and the last one outside the steady window, so 198 steps a run. The median step is 158.73 ms, which is 103209 tokens per second, 265.9 TFLOP/s of model arithmetic, and 26.88 percent MFU against the 989 TFLOP/s dense bf16 rate that backends/cuda/caps.json declares. The two runs read 158.73 and 158.90 ms, so the spread is under one percent, and the steady steps of one run spread 157.8 to 160.6 ms. **The same tree before the caps change read 401.73 ms and 10.67 percent**, which is the `before` point of the same loop iteration: the gain is 60.5 percent of the step, the two points do not overlap, and the verdict is kept (`.nanochat/profiles/pgo/d20-head/iter-01/verdict.json`). That change is large because the floor rule called `kernels::GetCaps()` on every pointwise pass and the CUDA answer is uncached, so one traced step carried 54524 `cudaGetDeviceProperties` calls against 54383 pointwise passes. This entry supersedes the step row of `train_h100_big`, which read 180.37 ms and 23.66 percent at `d6f0365`; the fused value gate is a precondition for any device run of this model and not a rate change, because the composition's two gate passes are below the traffic floor. This entry is a step measurement and not a kernel measurement: it names no row of the counter table, because the trace of this tree was taken before the caps change and its device time is profiler-inflated.",
+      "date": "2026-12-01",
+      "nanochat_cpp_revision": "ac5ea66",
+      "working_tree": "Clean: the measured content is this commit. The only untracked path is a `plans/` directory of Markdown, which no build reads.",
+      "device": "NVIDIA H100 80GB HBM3 (sm_90)",
+      "validated_on": "NVIDIA H100 80GB HBM3 (sm_90)",
+      "precision": "bf16",
+      "config": {
+        "profile": "big",
+        "depth": 20,
+        "model_dim": 1280,
+        "heads": 10,
+        "kv_heads": 5,
+        "head_dim": 128,
+        "context": 1024,
+        "window_pattern": "SSL",
+        "vocab": 32768,
+        "padded_vocab": 32768,
+        "device_batch": 16,
+        "grad_accum": 1,
+        "devices": 1,
+        "tokens_per_step": 16384,
+        "flops_per_token": 2575568544.0,
+        "flops_per_step": 42200000000000.0,
+        "muon_ns_steps": 5,
+        "steps_measured": 198,
+        "warmup_steps": 2
+      },
+      "measurement": "tools/nanochat pgo measure --stage base --device h100 --name d20-head --point after",
+      "runs": [
+        {
+          "name": "run0",
+          "step_ms_median": 158.728,
+          "step_ms_min": 157.79,
+          "step_ms_max": 160.638,
+          "tokens_per_second": 103221,
+          "model_tflops": 265.9,
+          "mfu": 0.2688
+        },
+        {
+          "name": "run1",
+          "step_ms_median": 158.901,
+          "step_ms_min": 158.096,
+          "step_ms_max": 161.342,
+          "tokens_per_second": 103108,
+          "model_tflops": 265.6,
+          "mfu": 0.2685
+        }
+      ],
+      "promoted_measurement": {
+        "protocol": "docs/profiling.md, the measurement protocol of the loop, and docs/roofline.md, the attainment record",
+        "best_run": "run0",
+        "step_ms_median": 158.728,
+        "tokens_per_second": 103221,
+        "model_tflops": 265.9,
+        "mfu": 0.2688,
+        "bound_ms": 64.092,
+        "bound_command": "tools/nanochat run t0-cpu -- ./bazel-bin/src/nanochat_cli roofline --precision bf16",
+        "bound_mfu": 0.6657,
+        "fraction_of_bound": 0.4039,
+        "fraction_note": "The fraction rises from 0.3553 to 0.4039 against the row this entry supersedes, so the gap is still 2.48 times. The remaining causes are the ones the earlier row named, and the per-row classifier composition is the first the trace supports: one traced step issued 25879 `RowReduce` launches and 21090 embedding gathers, which is the composition's row-at-a-time loop."
+      },
+      "origin": "docs/roofline.md, the attainment record; .nanochat/profiles/pgo/d20-head/iter-01/verdict.json and its two measurement.json files",
+      "validated_on_host": "Modal H100 image, bf16, tools/modal/app.py H100 leg"
     }
   }
 }
