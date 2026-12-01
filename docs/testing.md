@@ -95,7 +95,8 @@ tools/nanochat test --config=cudasim --config=sim //backends/cudasim:seam_test
 
 # The model, from the device sources: the forward, the backward, and the first
 # optimizer step against the committed fixture, plus the capability-answer
-# invariant. About 110 s, so it rides a wave boundary (tools/ci/gates.sh).
+# invariant. About 110 s, so it rides a wave boundary and not the per-commit
+# gate.
 tools/nanochat test --config=cudasim --suite graph
 
 # Compile the CUDA backend for the target architecture, and stop.

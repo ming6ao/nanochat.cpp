@@ -6,10 +6,10 @@
 # job and the rule silently stops requiring anything, while the old context
 # never reports again and the merge button waits forever.
 #
-# The run is CPU and emulation only. `tools/ci/gates.sh` already degrades on a
-# host with no CUDA toolkit: `doctor` is not strict, the default target set is
-# `//:host_tests`, and the profiled suite runs with `--no-compile`. The GPU
-# tiers are a self-hosted runner and a second required check, not this file.
+# The run is CPU only. `tools/ci/gates.sh` already degrades on a host with no
+# CUDA toolkit: `doctor` is not strict and the default target set is
+# `//:host_tests`. The GPU tiers are a self-hosted runner and a second required
+# check, not this file, and the slower emulation legs run on their own trigger.
 #
 # `NANOCHAT_SANDBOX_BACKEND=none` is deliberate. A hosted runner has no
 # user-scoped systemd, so the launcher's probe would pick the same backend and
@@ -18,7 +18,7 @@
 # that the cgroup quota would otherwise be.
 #
 # The installer skips the two apt entries. The runner supplies a compiler of its
-# own (GCC 13, which builds every CPU and emulation gate) and has no device, so
+# own (GCC 13, which builds every CPU gate) and has no device, so
 # `--without gcc-12 --without "CUDA toolkit"` installs only the two pinned
 # downloads. The device compile is not part of this check either way.
 
@@ -43,7 +43,7 @@ jobs:
   gates:
     name: tools/ci/gates.sh
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 60
     env:
       NANOCHAT_SANDBOX_BACKEND: none
       NANOCHAT_CACHE: ${{ github.workspace }}/.cache/nanochat

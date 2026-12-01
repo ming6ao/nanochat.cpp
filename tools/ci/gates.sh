@@ -1,11 +1,18 @@
 #!/usr/bin/env bash
-# The CPU gates of the merge gate (AGENTS.md 5.5), in order, on one host.
+# The fast CPU gates of the merge gate (AGENTS.md 5.5), in order, on one host.
 #
 #   tools/ci/gates.sh
 #
 # Every gate goes through tools/nanochat, which applies the sandbox and the
-# build lock. A host without the CUDA toolkit skips the device compile instead
-# of failing on it.
+# build lock. The set is the fast, reliable one: the toolchain report, the style
+# gate, and the CPU test suite. Everything slower earns its own trigger and is
+# not here, so the per-commit gate stays a few minutes:
+#
+#   tools/nanochat test --config=cudasim --suite graph   # a wave boundary
+#   tools/nanochat test --profile h100                   # a kernel change
+#
+# A host without the CUDA toolkit prints the toolchain report and runs the CPU
+# suite, which is the set it can build, instead of failing on the device one.
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
@@ -30,23 +37,8 @@ fi
 step lint
 tools/nanochat lint
 
+# The CPU suite: `//:host_tests`, which is every test this host can build without
+# the toolkit. It carries the unit, oracle, parity, and emulation tests, and the
+# two document gates, in a few minutes.
 step test
 tools/nanochat test
-
-# The graph, on the emulated backend (docs/testing.md, the emulation tier). It
-# runs the real model from the device sources and compares it against the same
-# committed fixture the CPU oracle reads, so it is the one leg that proves the
-# backend and not only the seam. It earns a wave boundary and not every commit:
-# it costs about two minutes, and the images it exercises move at a wave.
-step "test --config=cudasim --suite graph"
-tools/nanochat test --config=cudasim --suite graph
-
-# The declared device. With a toolkit the device backend compiles at sm_90 and
-# bf16 first; then every suite answers as h100 through the reference engine.
-if [ "${toolkit}" -eq 1 ]; then
-  step "test --profile h100"
-  tools/nanochat test --profile h100
-else
-  step "test --profile h100 --no-compile"
-  tools/nanochat test --profile h100 --no-compile
-fi
