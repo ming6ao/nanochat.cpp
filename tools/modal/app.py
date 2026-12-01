@@ -658,10 +658,12 @@ IMAGE_IGNORE = (
     "bazel-*",
     # Bytecode of the host interpreter.
     "**/__pycache__",
-    # The profile artifacts of ``docs/profiling.md``: local measurements, and
-    # one trace is hundreds of megabytes. The loop passes its job file as a
-    # JSON string, so the image never reads them.
-    "profiles",
+    # The repository-local directory of ``docs/prerequisites.md``: the host
+    # toolchain, the host file of ``docs/hosts.md``, and the profile artifacts
+    # of ``docs/profiling.md``. The loop passes its job file as a JSON string,
+    # and the image builds with its own toolchain, so the image never reads it.
+    # The host file also pins the compiler and the budget of the workstation,
+    # such as /usr/bin/gcc-12, which an Ubuntu 22.04 image does not have.
     # The coding agent logs into ``.pi``, and a file that changes under the
     # build fails it.
     ".pi",
@@ -672,12 +674,8 @@ IMAGE_IGNORE = (
     ".sliceme",
     # The sandbox configuration of the agent runner, which no target reads.
     "sliceme.sandbox.json",
-    # The host file of ``docs/hosts.md`` pins the
-    # compiler and the budget of the workstation, such as /usr/bin/gcc-12, which
-    # an Ubuntu 22.04 image does not have. A deploy from a host that ran
-    # ``tools/kaggle/bootstrap.py`` would otherwise build an image that cannot
-    # compile.
-    ".bazelrc.local",
+    # Every artifact a host writes into the tree, in one parent.
+    ".nanochat",
 )
 
 

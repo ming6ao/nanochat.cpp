@@ -19,11 +19,11 @@ planned run on the H100 node is [h100-run-book.md](h100-run-book.md)'s subject.
 
 | Concern | Workstation | Free Notebook | Mechanism |
 |---|---|---|---|
-| Host compiler | gcc-12 | image gcc | `.bazelrc.local` |
+| Host compiler | gcc-12 | image gcc | `.nanochat/bazelrc` |
 | Backend | `cpu`, or `cuda` on a Hopper host | `cpu` | `NANOCHAT_CPP_BACKEND` |
 | Device answer | `NANOCHAT_PROFILE`, or the card | the `h100` row | `NANOCHAT_PROFILE` |
 | Sandbox | systemd cgroups | none | `NANOCHAT_SANDBOX_BACKEND` |
-| Build jobs | four | two | `.bazelrc.local` |
+| Build jobs | four | two | `.nanochat/bazelrc` |
 
 ### A free host runs the emulation tier
 
@@ -45,7 +45,7 @@ shape. It proves no rate and no ordering, because it runs no device. The
 `--suite kernel` and `--suite gemm` commands work there for the same reason, and
 so does the chain at the `demo` profile.
 
-The two files the session reads come from that one script. `.bazelrc.local`
+The two files the session reads come from that one script. `.nanochat/bazelrc`
 selects no architecture, and `~/.nanochat.env` selects the CPU backend and the
 `h100` row.
 
@@ -76,9 +76,9 @@ different `rules_cuda` toolchain. It is a separate project with its own risk.
 ### Fix
 
 - Remove `CC` and `CXX` from the tracked `.bazelrc`.
-- Add `try-import %workspace%/.bazelrc.local` at the end of `.bazelrc`.
+- Add `try-import %workspace%/.nanochat/bazelrc` at the end of `.bazelrc`.
 - Keep the gcc-12 pins in a host file, `.bazelrc.wsl`.
-- Let each host write its own `.bazelrc.local`.
+- Let each host write its own `.nanochat/bazelrc`.
 - Set `CUDA_HOME` in the host file when autodetection fails.
 
 ### Named configs
@@ -121,7 +121,7 @@ host with fewer cores must lower `--jobs` and `--local_resources`.
 | `--local_resources=memory` | 3072 | 2048 |
 | server heap | 1500m | 1024m |
 
-Put the host values in `.bazelrc.local`.
+Put the host values in `.nanochat/bazelrc`.
 
 ### The Kaggle notebook run book
 

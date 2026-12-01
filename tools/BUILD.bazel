@@ -231,7 +231,7 @@ py_test(
 )
 
 # T0 test for the free-host session files. Hermetic and CPU-only: it compares
-# the text of .bazelrc.local and ~/.nanochat.env and runs no subprocess.
+# the text of the host file and ~/.nanochat.env and runs no subprocess.
 py_test(
     name = "kaggle_scripts_test",
     srcs = ["kaggle/bootstrap_test.py"],

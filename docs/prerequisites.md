@@ -15,10 +15,25 @@ python3 tools/bootstrap/bootstrap.py check      # report only
 python3 tools/bootstrap/bootstrap.py install    # install without root
 ```
 
-`install` writes into one directory in the checkout, `.nanochat/`, and verifies
-every digest. That directory holds `toolchain/bin` for the two binaries this
-script installs, and the script's own log. Git ignores it, so no host artifact
-appears in `git status`.
+`install` verifies every digest. It writes no file outside the checkout.
+
+## Where an install writes
+
+One directory in the checkout, `.nanochat/`, holds everything a host writes
+into the tree. Git ignores it, so no host artifact appears in `git status`.
+
+| Path | What writes it |
+|---|---|
+| `.nanochat/toolchain/bin` | The two binaries this script installs |
+| `.nanochat/bootstrap.log` | This script's log |
+| `.nanochat/bazelrc` | The host file that `.bazelrc` imports through `try-import` |
+| `.nanochat/profiles/` | The profile artifacts of [profiling.md](profiling.md) |
+| `.nanochat/compile_commands.json` | The editor database, which `.clangd` names |
+
+A host that ran an older bootstrap keeps those artifacts at the checkout root,
+where nothing reads them now. `check` reports each one and names the path it
+belongs at, and `install` fails while one remains. The script moves no file: it
+writes in the local directory only, so a person moves what they wrote.
 
 A caller never edits `PATH`. `tools/nanochat` puts `.nanochat/toolchain/bin`
 first on `PATH` before it runs a command, so every project run and every child

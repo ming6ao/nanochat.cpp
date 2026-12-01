@@ -49,6 +49,8 @@ import sys
 from pathlib import Path
 from typing import Iterable, Mapping, Sequence
 
+from . import paths
+
 #: The Modal command line. A host that keeps the SDK in a virtual environment
 #: names the executable here, so the loop works without a second ``PATH`` entry.
 MODAL = os.environ.get("NANOCHAT_MODAL", "modal")
@@ -1535,7 +1537,8 @@ def _parser() -> argparse.ArgumentParser:
 
     common = folder_arguments(argparse.ArgumentParser(add_help=False),
                               argparse.SUPPRESS, argparse.SUPPRESS)
-    folder_arguments(parser, "profiles/pgo", "")
+    folder_arguments(parser, str(paths.local_dir() / "profiles" / "pgo"),
+                     "")
     sub = parser.add_subparsers(dest="command", required=True)
 
     def target_arguments(cmd):

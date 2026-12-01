@@ -10,7 +10,9 @@ prints that recipe as text for the caller to run.
 Both commands write into one place: the repository-local directory, which is
 ``.nanochat`` beside this checkout or the directory ``NANOCHAT_LOCAL_DIR``
 names. One parent holds the host toolchain and the log, so no caller edits
-``PATH`` and a reader has one directory to look in.
+``PATH`` and a reader has one directory to look in. Neither command moves a
+file a host wrote at the checkout root: the script owns the local directory,
+so a person moves what they wrote themselves.
 
 The pins live in ``toolchain.toml`` beside this file, and that file states why
 it holds four entries. ``docs/prerequisites.md`` is the document a person reads,
@@ -58,8 +60,16 @@ HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parents[1]
 MANIFEST = HERE / "toolchain.toml"
 
-#: The host file the tracked ``.bazelrc`` imports. Written once, never tracked.
-BAZELRC_LOCAL = REPO_ROOT / ".bazelrc.local"
+#: The host file the tracked ``.bazelrc`` imports, inside the local directory.
+BAZELRC_NAME = "bazelrc"
+
+#: The artifacts a host may already have written at the checkout root, and
+#: where each one belongs. `check` reports one; this script never moves it.
+LEGACY = (
+    (".bazelrc.local", BAZELRC_NAME),
+    ("profiles", "profiles"),
+    ("compile_commands.json", "compile_commands.json"),
+)
 
 #: The repository-local directory, relative to the checkout root, when the
 #: environment names none. ``python/nanochat_cpp/paths.py`` states the same pair
@@ -70,6 +80,7 @@ LOCAL_DIR_DEFAULT = ".nanochat"
 #: when the checkout is read-only or its filesystem is mounted ``noexec``.
 LOCAL_DIR_ENV = "NANOCHAT_LOCAL_DIR"
 
+
 def local_dir() -> Path:
     """The repository-local directory: ``NANOCHAT_LOCAL_DIR`` or `.nanochat`."""
     value = os.environ.get(LOCAL_DIR_ENV, "").strip()
@@ -77,6 +88,11 @@ def local_dir() -> Path:
         return REPO_ROOT / LOCAL_DIR_DEFAULT
     named = Path(value).expanduser()
     return named if named.is_absolute() else REPO_ROOT / named
+
+
+def bazelrc() -> Path:
+    """The host file the tracked ``.bazelrc`` imports."""
+    return local_dir() / BAZELRC_NAME
 
 
 def log_path() -> Path:
@@ -334,7 +350,7 @@ def root_block(entries: list[dict]) -> list[str]:
 
 
 def write_bazelrc(entries: list[dict]) -> bool:
-    """Write the compiler pin to ``.bazelrc.local`` when the toolkit needs it.
+    """Write the compiler pin to the host file when the toolkit needs it.
 
     CUDA 12.0 rejects the distribution default gcc 13, so a host that has that
     toolkit needs the pair pinned. The tracked ``.bazelrc`` selects no compiler
@@ -342,7 +358,7 @@ def write_bazelrc(entries: list[dict]) -> bool:
     it. An existing file is left alone, because a host may have stated more
     than this one choice.
     """
-    if BAZELRC_LOCAL.exists():
+    if bazelrc().exists():
         return False
     compilers = {entry["detect"].get("binary"): entry for entry in entries
                  if entry.get("detect")}
@@ -362,8 +378,26 @@ def write_bazelrc(entries: list[dict]) -> bool:
         "# See docs/prerequisites.md.\n"
         f"build --repo_env=CC={cc}\n"
         f"build --repo_env=CXX={cxx}\n")
-    BAZELRC_LOCAL.write_text(body, encoding="utf-8")
+    bazelrc().parent.mkdir(parents=True, exist_ok=True)
+    bazelrc().write_text(body, encoding="utf-8")
     return True
+
+
+def legacy() -> list[tuple[Path, Path]]:
+    """The artifacts a host left at the checkout root, and where each belongs.
+
+    A host that ran an older bootstrap keeps its compiler pin and its records
+    there. This report is the whole answer: the script owns the local
+    directory, so it creates and replaces files in that directory only, and a
+    person moves what they wrote themselves.
+    """
+    found: list[tuple[Path, Path]] = []
+    for name, target in LEGACY:
+        source = REPO_ROOT / name
+        destination = local_dir() / target
+        if source.exists() and not destination.exists():
+            found.append((source, destination))
+    return found
 
 
 def report(entries: list[dict], only_installable: bool = False) -> int:
@@ -410,7 +444,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dry-run", action="store_true",
                         help="report what install would do, and change nothing")
     parser.add_argument("--write-bazelrc", action="store_true",
-                        help="write the compiler pin to .bazelrc.local, once")
+                        help="write the compiler pin to the host file, once")
     parser.add_argument("--warm", action="store_true",
                         help="run one build through the entry point afterwards")
     parser.add_argument("--json", action="store_true",
@@ -432,6 +466,10 @@ def main(argv: list[str] | None = None) -> int:
                     "root": [str(line) for line in entry.get("root", [])],
                 }
             print(json.dumps(state, indent=2))
+            # A leftover at the checkout root is a failure this report carries
+            # in its status alone, so one document stays one document.
+            if legacy():
+                return 1
             return report_silent(state)
         if arguments.action == "install":
             for entry in entries:
@@ -443,9 +481,12 @@ def main(argv: list[str] | None = None) -> int:
                 install_binary(entry, offline)
             if arguments.write_bazelrc and not arguments.dry_run:
                 if write_bazelrc(entries):
-                    say(f"install   compiler pin written to {BAZELRC_LOCAL}")
+                    say(f"install   compiler pin written to {bazelrc()}")
         status = report(entries,
                         only_installable=arguments.action == "install")
+        for source, destination in legacy():
+            warn(f"legacy    {source.name:<16} move it to {destination}")
+            status = 1
         block = root_block(entries)
         if block:
             print("\nWith root, which this script never runs:")

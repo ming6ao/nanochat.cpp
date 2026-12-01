@@ -1,26 +1,16 @@
 # Bazel convenience symlinks and output directory.
 /bazel-*
-# Per-host Bazel options (compiler, arch, resource budget).
-/.bazelrc.local
-# Everything a host writes into the tree: the host toolchain, and the profile
-# artifacts and editor database that follow it. One parent, so one line hides
-# all of it and `git status` stays clean. docs/prerequisites.md states it.
+# Everything a host writes into the tree: the host toolchain, the host Bazel
+# file, the profile artifacts, and the editor database. One parent, so one line
+# hides all of it and `git status` stays clean. docs/prerequisites.md states the
+# directory and the move a host makes once.
 /.nanochat/
-# Kaggle session scratch.
-/.nanochat.env
-# Profile artifacts: traces, measurements, and the reports of a loop run. They
-# are measurements of one host on one day, not source, and a trace is hundreds
-# of megabytes. The retention rule and the command that regenerates them are
-# in docs/profiling.md.
-/profiles/
 
 # Python bytecode caches from the tool and test scripts.
 __pycache__/
 *.pyc
 
 # The editor language server's symbol index. It is rebuilt from the source, and
-# it is specific to one host. clangd writes it under .cache/clangd/index.
+# it is specific to one host. clangd writes it under .cache/clangd/index, and it
+# has no option to write anywhere else.
 /.cache/
-# The editor's compile database. tools/clangd/refresh_compile_commands.py
-# regenerates it from Bazel's analysis lines after a BUILD.bazel change.
-/compile_commands.json

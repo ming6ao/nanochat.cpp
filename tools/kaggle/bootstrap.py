@@ -55,7 +55,7 @@ def repo_root() -> Path:
 
 
 def host_file() -> str:
-    """The text of ``.bazelrc.local`` for a free host.
+    """The text of the host file for a free host.
 
     It states no architecture: the session compiles no device code. The two
     resource lines keep the Bazel server inside a small container.
@@ -83,11 +83,13 @@ def env_file(environ: dict | None = None) -> str:
     )
 
 
-def write_bazelrc_local(root: Path) -> Path:
-    path = root / ".bazelrc.local"
+def write_host_file(root: Path) -> Path:
+    """The host file, inside the repository-local directory."""
+    path = root / ".nanochat" / "bazelrc"
     if path.exists():
         log(f"keep the existing {path}")
         return path
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(host_file(), encoding="utf-8")
     log(f"wrote {path}")
     return path
@@ -175,7 +177,7 @@ def setup() -> int:
     install_node()
     install_pi()
     root = repo_root()
-    write_bazelrc_local(root)
+    write_host_file(root)
     write_env_file()
     os.environ.setdefault("NANOCHAT_SANDBOX_BACKEND", "none")
     log(f"sandbox backend: {os.environ['NANOCHAT_SANDBOX_BACKEND']}")

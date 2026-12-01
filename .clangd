@@ -1,0 +1,5 @@
+# The editor database lives in the repository-local directory, beside the other
+# artifacts a host writes into the tree. tools/clangd/refresh_compile_commands.py
+# writes it there, and docs/prerequisites.md states the directory.
+CompileFlags:
+  CompilationDatabase: .nanochat

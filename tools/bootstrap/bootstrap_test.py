@@ -317,11 +317,17 @@ class RootTest(unittest.TestCase):
     def setUp(self) -> None:
         self.scratch = tempfile.TemporaryDirectory(prefix="nanochat_root_")
         self.root = Path(self.scratch.name)
+        # `install` reads the checkout it runs in, and a leftover at its root
+        # fails it, so both the checkout and the local directory are temporary.
         self.environment = mock.patch.dict(
-            os.environ, {"HOME": str(self.root), "PATH": ""})
+            os.environ, {"HOME": str(self.root), "PATH": "",
+                         bootstrap.LOCAL_DIR_ENV: str(self.root / "local")})
+        self.workspace = mock.patch.object(bootstrap, "REPO_ROOT", self.root)
         self.environment.start()
+        self.workspace.start()
 
     def tearDown(self) -> None:
+        self.workspace.stop()
         self.environment.stop()
         self.scratch.cleanup()
 
@@ -360,7 +366,8 @@ class HostFileTest(unittest.TestCase):
         self.root = Path(self.scratch.name)
         self.bin_dir = self.root / "bin"
         self.bin_dir.mkdir()
-        self.local = self.root / ".bazelrc.local"
+        self.local = self.root / "local"
+        self.host_file = self.local / bootstrap.BAZELRC_NAME
         for name, text in (("gcc-12", "12"),
                            ("g++-12", "12"),
                            ("nvcc", "release 12.0, V12.0.140")):
@@ -376,34 +383,107 @@ class HostFileTest(unittest.TestCase):
                         "pattern": "release ([0-9.]+)"}},
         ]
         self.environment = mock.patch.dict(
-            os.environ, {"PATH": str(self.bin_dir)})
-        self.patch = mock.patch.object(bootstrap, "BAZELRC_LOCAL", self.local)
+            os.environ, {"PATH": str(self.bin_dir),
+                         bootstrap.LOCAL_DIR_ENV: str(self.local)})
 
     def tearDown(self) -> None:
-        self.patch.stop()
         self.environment.stop()
         self.scratch.cleanup()
 
     def test_the_pin_is_written_when_the_toolkit_is_present(self) -> None:
-        with self.environment, self.patch:
+        with self.environment:
             self.assertTrue(bootstrap.write_bazelrc(self.entries))
-        body = self.local.read_text(encoding="utf-8")
+        body = self.host_file.read_text(encoding="utf-8")
         self.assertIn("build --repo_env=CC=", body)
         self.assertIn("g++-12", body)
 
     def test_an_existing_host_file_is_left_alone(self) -> None:
-        self.local.write_text("build --jobs=2\n", encoding="utf-8")
-        with self.environment, self.patch:
+        self.local.mkdir()
+        self.host_file.write_text("build --jobs=2\n", encoding="utf-8")
+        with self.environment:
             self.assertFalse(bootstrap.write_bazelrc(self.entries))
-        self.assertEqual(self.local.read_text(encoding="utf-8"),
+        self.assertEqual(self.host_file.read_text(encoding="utf-8"),
                          "build --jobs=2\n")
 
     def test_no_pin_is_written_without_the_toolkit(self) -> None:
-        with mock.patch.dict(os.environ, {"PATH": str(self.bin_dir)}):
+        with mock.patch.dict(os.environ, {"PATH": str(self.bin_dir),
+                                          bootstrap.LOCAL_DIR_ENV:
+                                          str(self.local)}):
             (self.bin_dir / "nvcc").unlink()
-            with self.patch:
-                self.assertFalse(bootstrap.write_bazelrc(self.entries))
-        self.assertFalse(self.local.exists())
+            self.assertFalse(bootstrap.write_bazelrc(self.entries))
+        self.assertFalse(self.host_file.exists())
+
+
+class LegacyTest(unittest.TestCase):
+    """A file a host wrote at the checkout root: reported, never moved."""
+
+    MANIFEST = (
+        "version = 1\n"
+        "[sh]\nname = 'sh'\npin = '1'\nenforce = 'minimum'\n"
+        "needed_by = ['build']\n"
+        "detect = { binary = 'sh', args = ['-c', 'echo 1'], "
+        "pattern = '([0-9]+)' }\n")
+
+    def setUp(self) -> None:
+        self.scratch = tempfile.TemporaryDirectory(prefix="nanochat_legacy_")
+        self.root = Path(self.scratch.name)
+        self.local = self.root / "local"
+        self.manifest = self.root / "toolchain.toml"
+        self.manifest.write_text(self.MANIFEST, encoding="utf-8")
+        self.environment = mock.patch.dict(
+            os.environ, {"HOME": str(self.root), "PATH": "/bin",
+                         bootstrap.LOCAL_DIR_ENV: str(self.local)})
+        self.workspace = mock.patch.object(bootstrap, "REPO_ROOT", self.root)
+        self.environment.start()
+        self.workspace.start()
+
+    def tearDown(self) -> None:
+        self.workspace.stop()
+        self.environment.stop()
+        self.scratch.cleanup()
+
+    def run_main(self, *arguments: str) -> tuple[int, str, str]:
+        """Run one subcommand and return its status and both streams."""
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = bootstrap.main([*arguments, "--manifest",
+                                   str(self.manifest)])
+        return code, out.getvalue(), err.getvalue()
+
+    def test_the_pins_alone_report_a_clean_host(self) -> None:
+        code, _, err = self.run_main("check")
+        self.assertEqual(code, 0, err)
+
+    def test_check_reports_the_leftover_and_leaves_it_alone(self) -> None:
+        host_file = self.root / ".bazelrc.local"
+        host_file.write_text("build --jobs=2\n", encoding="utf-8")
+        code, _, err = self.run_main("check")
+        self.assertEqual(code, 1)
+        self.assertIn("legacy", err)
+        self.assertIn("move it to", err)
+        self.assertTrue(host_file.is_file())
+        self.assertEqual(host_file.read_text(encoding="utf-8"),
+                         "build --jobs=2\n")
+
+    def test_install_refuses_to_work_around_the_leftover(self) -> None:
+        host_file = self.root / ".bazelrc.local"
+        host_file.write_text("build --jobs=2\n", encoding="utf-8")
+        code, _, err = self.run_main("install")
+        self.assertEqual(code, 1, err)
+        self.assertTrue(host_file.is_file())
+        self.assertFalse((self.local / "bazelrc").exists())
+
+    def test_the_json_report_fails_on_the_leftover(self) -> None:
+        (self.root / "profiles").mkdir()
+        code, out, _ = self.run_main("check", "--json")
+        self.assertEqual(code, 1)
+        self.assertIn('"status": "ok"', out)
+
+    def test_a_finished_move_is_not_reported(self) -> None:
+        self.local.mkdir()
+        (self.local / "bazelrc").write_text("", encoding="utf-8")
+        (self.root / ".bazelrc.local").write_text("", encoding="utf-8")
+        self.assertEqual(bootstrap.legacy(), [])
 
 
 if __name__ == "__main__":

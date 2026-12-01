@@ -565,8 +565,8 @@ class ImageTest(unittest.TestCase):
         # `.sliceme` holds a SQLite database that the agent runner rewrites on
         # every action.
         self.assertEqual(self.app.IMAGE_IGNORE, (
-            ".git", "bazel-*", "**/__pycache__", "profiles", ".pi",
-            ".sliceme", "sliceme.sandbox.json", ".bazelrc.local"))
+            ".git", "bazel-*", "**/__pycache__", ".pi",
+            ".sliceme", "sliceme.sandbox.json", ".nanochat"))
 
     def test_the_ignore_list_reaches_the_copy(self) -> None:
         # The constant is the one home of the list, so the call cannot hold a
@@ -596,7 +596,7 @@ class ImageTest(unittest.TestCase):
         # The host file pins /usr/bin/gcc-12, which the image does not have, so
         # a deploy from a host that ran tools/kaggle/bootstrap.py would build
         # an image that cannot compile (section 8 row 10).
-        self.assertIn(".bazelrc.local", self.app.IMAGE_IGNORE)
+        self.assertIn(".nanochat", self.app.IMAGE_IGNORE)
 
     def test_no_chain_leg_passes_a_named_simulator_config(self) -> None:
         # A named config would inherit the simulator or the device values of

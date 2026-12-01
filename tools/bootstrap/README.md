@@ -48,11 +48,20 @@ the build lock still apply.
 
 ## Where an install writes
 
-One directory per checkout: `.nanochat/` at the top of the tree, holding
-`toolchain/bin` and this script's log. `NANOCHAT_LOCAL_DIR` names another
-directory, which is the repair for a read-only checkout, a `noexec` mount, or a
-host that shares one directory across checkouts. The script installs, then
-reads that directory before `PATH`, so a fresh install never reports `missing`.
+One directory per checkout: `.nanochat/` at the top of the tree. It holds
+`toolchain/bin` and this script's log, and it is where the rest of the host
+artifacts live: `bazelrc` for the tracked `.bazelrc`, `profiles/` for the
+profiling loop, and `compile_commands.json` for the editor.
+
+A host that ran an older bootstrap keeps those artifacts at the checkout root.
+`check` reports each one with the path it belongs at, and `install` fails while
+one remains. The script carries the `LEGACY` table and no code that moves a
+file: it writes in the local directory only.
+
+`NANOCHAT_LOCAL_DIR` names another directory, which is the repair for a
+read-only checkout, a `noexec` mount, or a host that shares one directory
+across checkouts. The script installs, then reads that directory before
+`PATH`, so a fresh install never reports `missing`.
 
 `tools/nanochat` prepends the same directory to `PATH`, so no caller edits a
 shell file. `python/nanochat_cpp/paths.py` states the default and the variable a

@@ -43,6 +43,14 @@ import shlex
 import shutil
 import subprocess
 import sys
+from pathlib import Path
+
+#: This file lives at <repo>/tools/clangd, so the package is two levels up. The
+#: tree owns the directory this tool writes into, and `paths` is its one
+#: accessor, so the name appears once in the tree.
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
+
+from nanochat_cpp import paths  # noqa: E402
 
 # One flag, or a flag and the token after it. The editor writes no output file
 # and no dependency file, and it compiles nothing.
@@ -289,13 +297,14 @@ def main() -> int:
     parser.add_argument(
         "--output",
         default=None,
-        help="Path of the database (default: compile_commands.json in the workspace).",
+        help="Path of the database (default: in the local directory).",
     )
     arguments = parser.parse_args()
 
     bazel = _find_bazel(arguments.bazel)
     roots = _bazel_info(bazel, os.getcwd())
-    output = arguments.output or os.path.join(roots["workspace"], "compile_commands.json")
+    output = arguments.output or str(
+        paths.local_dir(Path(roots["workspace"])) / "compile_commands.json")
 
     # An analysis names a third-party header only after Bazel fetches that
     # repository. `--nobuild` fetches and analyses, and it compiles nothing.

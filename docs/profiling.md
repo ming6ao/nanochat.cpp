@@ -416,8 +416,8 @@ each of them.
 The checklist orders the parts by hand. For the loop that measures the split
 from a device trace and lands the two largest items, read
 [profiling.md](profiling.md). The loop writes
-its artifacts under `profiles/`, which git ignores: a trace is a measurement
-of one host on one day, and it is hundreds of megabytes.
+its artifacts under `.nanochat/profiles/`, which git ignores: a trace is a
+measurement of one host on one day, and it is hundreds of megabytes.
 
 ## Profiling limits
 
@@ -623,13 +623,19 @@ The loop stops when any of these is true:
 
 ### The artifact contract
 
+The directory is `.nanochat/profiles/`, the local directory of
+[prerequisites.md](prerequisites.md#where-an-install-writes).
+A host that ran an older bootstrap has its records at the checkout root, under
+the shorter path this document cites. `tools/bootstrap/bootstrap.py check`
+reports it, and one move puts it under the local directory.
+
 One target is one folder directly under the root, and its name carries the
 shape, the stage, and the device. The name is one path component, such as
 `nanochat-d20-base-h100`, so a path tells a reader which model it measures.
 The `--name` option sets it, and `<stage>-<device>` is the default.
 
 ```
-profiles/pgo/<name>/
+.nanochat/profiles/pgo/<name>/
   loop.json                     the state: metric history, rejected ideas, spend
   RESULT.md                     the status page: the last number, the history,
                                 the command, and the longest kernels
@@ -677,7 +683,7 @@ This command keeps the two latest iterations of one target and deletes the
 traces of the others:
 
 ```bash
-cd profiles/pgo/<target>
+cd .nanochat/profiles/pgo/<target>
 ls -d iter-* | sort | head -n -2 |
   xargs -r -I{} rm -rf {}/before/trace {}/before/chrome.json {}/after/trace
 ```

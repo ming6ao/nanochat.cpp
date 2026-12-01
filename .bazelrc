@@ -17,7 +17,7 @@
 # wrapper around /usr/lib/nvidia-cuda-toolkit), headers in /usr/include, and
 # libraries in /usr/lib/x86_64-linux-gnu. CUDA 12.0's host_config rejects the
 # distribution default gcc 13, so the workstation pins gcc-12. That pin is
-# host-specific and lives in `.bazelrc.local` (see `.bazelrc.wsl`). The tracked
+# host-specific and lives in `.nanochat/bazelrc` (see `.bazelrc.wsl`). The tracked
 # file sets no compiler, so a host with a supported default builds unchanged.
 
 # C++20 everywhere (CONTRIBUTING.md). rules_cuda forwards the C++ fragment's
@@ -160,6 +160,7 @@ test --test_env=NANOCHAT_SIM_PROFILE
 
 # --- Host-local overrides ---------------------------------------------------
 #
-# A host puts its compiler, arch, and resource budget here. The file is not
-# tracked. `try-import` ignores a missing file, so a fresh checkout works.
-try-import %workspace%/.bazelrc.local
+# A host puts its compiler, arch, and resource budget here. The file lives in
+# the repository-local directory, which git ignores. `try-import` ignores a
+# missing file, so a fresh checkout works.
+try-import %workspace%/.nanochat/bazelrc
