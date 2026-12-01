@@ -108,6 +108,11 @@ GATES = ("build", "check", "lint", "test")
 #: A digest is a sha256, written as hexadecimal.
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
+#: The one package manager this script prints a command for. Ubuntu is the host
+#: this tree supports, so a manifest row names Ubuntu package names, and this
+#: name is the only place a manager appears: never in the pin file.
+APT = "apt-get"
+
 #: One version, which may have any number of dot-separated parts.
 VERSION = re.compile(r"[0-9]+(?:\.[0-9]+)*")
 
@@ -340,15 +345,36 @@ def offline_directory(value: str | None) -> Path | None:
 
 
 def host_block(entries: list[dict]) -> list[str]:
-    """The descriptions of the entries this host supplies itself."""
+    """The step for each entry this host supplies itself.
+
+    The command when the pin file names packages and this host has ``apt-get``,
+    and the entry's own description otherwise.
+    """
     lines: list[str] = []
     for entry in entries:
-        description = str(entry.get("host", ""))
-        if not description or probe(entry)[0] == "ok":
+        if probe(entry)[0] == "ok":
+            continue
+        step = install_command(entry) or str(entry.get("host", ""))
+        if not step:
             continue
         lines.append(f"  {entry.get('name')} {entry.get('pin')}")
-        lines.append(f"    {description}")
+        lines.append(f"    {step}")
     return lines
+
+
+def install_command(entry: dict) -> str:
+    """The command that installs one entry's packages, or "" when none applies.
+
+    Ubuntu is the host this tree supports, so the pin file names Ubuntu package
+    names and this function names the one manager that installs them. The
+    command is printed and never run: this script writes only in the local
+    directory.
+    """
+    names = entry.get("packages") or []
+    if not names or not shutil.which(APT):
+        return ""
+    prefix = "" if os.geteuid() == 0 else "sudo "
+    return f"{prefix}{APT} install -y {' '.join(names)}"
 
 
 def write_bazelrc(entries: list[dict]) -> bool:
@@ -465,6 +491,7 @@ def main(argv: list[str] | None = None) -> int:
                     "found": found,
                     "pin": str(entry.get("pin", "")),
                     "path": resolve(entry) or "",
+                    "command": install_command(entry),
                     "host": str(entry.get("host", "")),
                 }
             print(json.dumps(state, indent=2))

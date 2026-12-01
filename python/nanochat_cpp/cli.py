@@ -1559,11 +1559,11 @@ def _print_fix_plan(values: dict) -> None:
     for name, row in rows.items():
         if row.get("status") == "ok":
             continue
-        description = row.get("host") or ""
-        if not description:
+        step = row.get("command") or row.get("host") or ""
+        if not step:
             continue
         print(f"  {name} {row.get('pin', '')}".rstrip())
-        print(f"    {description}")
+        print(f"    {step}")
 
 
 def _print_doctor(values: dict) -> None:

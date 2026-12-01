@@ -24,9 +24,9 @@
 # it a found binary is enough.
 #
 # `download` is a user-space install: one URL, one digest, one destination.
-# `host` is a step the host supplies itself, stated as one description. This
-# file names no package manager and no distribution, so one manifest serves
-# every host, and no entry is specific to a version of a Linux distribution.
+# `packages` names the Ubuntu packages that satisfy an entry, so the script can
+# print the command for this host. The command itself lives in the script, never
+# here: this file names no package manager.
 #
 # A `dest` that names `{local}` writes into the repository-local directory:
 # `NANOCHAT_LOCAL_DIR` when the environment names one, and `.nanochat/` beside
@@ -58,7 +58,8 @@ pin = "12"
 enforce = "exact"
 needed_by = ["build"]
 detect = { binary = "gcc-12", args = ["-dumpversion"], pattern = "([0-9]+)" }
-host = "Install a C++ compiler that accepts C++20, with whatever package management this host has. Any recent version builds every CPU and emulation gate; the device compile needs exactly 12. When the compiler is not `gcc-12` on `PATH`, name it in the host file with `--repo_env=CC` and `--repo_env=CXX`."
+host = "Install a C++ compiler that accepts C++20. Any recent version builds every CPU and emulation gate; the device compile needs exactly 12. When the compiler is not `gcc-12` on `PATH`, name it in the host file with `--repo_env=CC` and `--repo_env=CXX`."
+packages = ["gcc-12", "g++-12"]
 note = "CUDA 12.0 rejects the distribution default gcc 13, so the device compile needs this pair. The tracked `.bazelrc` selects no compiler, and `.bazelrc.wsl` shows the host file that pins this one."
 
 [cuda_toolkit]
@@ -67,5 +68,5 @@ pin = "12.0"
 enforce = "minimum"
 needed_by = ["build"]
 detect = { binary = "nvcc", args = ["--version"], pattern = "release ([0-9]+\\.[0-9]+)" }
-host = "Install a CUDA 12.0 or newer toolkit for this platform. Only the device compile needs it, and the host file states its location with `CUDA_HOME` when autodetection fails."
+host = "Install the NVIDIA CUDA 12.0 toolkit for this Ubuntu release from NVIDIA's own package repository or its runfile installer, then state its location with `CUDA_HOME` when autodetection fails. Only the device compile needs it."
 note = "Only the device compile needs the toolkit. A host without it runs every correctness gate through the emulation tier, with `--no-compile`."

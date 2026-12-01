@@ -78,23 +78,27 @@ refuses another version. The failure message names the install command.
 
 ## What the host supplies itself
 
-Two entries are the host's own step. The pin file names no package manager and
-no distribution, so one file serves every host.
+Two entries are the host's own step. The script prints the command for each of
+them, and runs none of it. Ubuntu is the host this tree supports, so the pin
+file names Ubuntu package names and the script names the manager that installs
+them.
 
 - `gcc-12`, because CUDA 12.0 rejects the distribution default gcc 13 for the
   host pass. Any recent compiler builds the CPU gates; the device compile needs
   exactly 12. The tracked `.bazelrc` selects no compiler on purpose; a host file
   states its own choice, and `.bazelrc.wsl` is the tracked example.
-- The CUDA toolkit, for the device compile only. A host without it runs every
-  correctness gate through the emulation tier, with `--no-compile` on the
-  profiled run.
+- The CUDA toolkit, for the device compile only. The Ubuntu archive does not
+  hold version 12.0, so this row states the step as a description instead of a
+  command: take the toolkit from NVIDIA's own repository or its runfile
+  installer. A host without it runs every correctness gate through the emulation
+  tier, with `--no-compile` on the profiled run.
 
-`check` prints the description of each of those entries and `install` fails on
-neither of them. A host satisfies them with whatever its own package management
-provides, and [hosts.md](hosts.md#toolchain) states how each host chooses its
-compiler. A host that has neither still reaches the style gate, the CPU test
-loop, and the emulated device suites.
-[sandbox.md](sandbox.md#profiles) states the budget a job runs under.
+`check` prints the command of each of those entries and `install` fails on
+neither of them. A host without `apt-get` reads the description instead, and a
+host with neither entry still reaches the style gate, the CPU test loop, and the
+emulated device suites. [hosts.md](hosts.md#toolchain) states how each host
+chooses its compiler. [sandbox.md](sandbox.md#profiles) states the budget a job
+runs under.
 
 ## What a host does not install
 

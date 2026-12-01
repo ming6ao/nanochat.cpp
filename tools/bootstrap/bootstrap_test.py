@@ -81,8 +81,16 @@ class ManifestTest(unittest.TestCase):
 
     def test_every_entry_says_how_this_host_satisfies_it(self) -> None:
         for entry in self.entries:
-            self.assertTrue(entry.get("download") or entry.get("host"),
+            self.assertTrue(entry.get("download") or entry.get("host")
+                            or entry.get("packages"),
                             f"{entry['name']} states no way to satisfy it")
+
+    def test_every_package_list_holds_names(self) -> None:
+        """A package list holds names, so it cannot carry a command."""
+        for entry in self.entries:
+            for name in entry.get("packages", []):
+                self.assertIsInstance(name, str, entry["name"])
+                self.assertNotIn(" ", name, entry["name"])
 
     def test_the_manifest_names_no_package_manager(self) -> None:
         """A pin file that serves every host names no distribution tool."""
@@ -298,17 +306,52 @@ class InstallTest(unittest.TestCase):
 
 
 class HostStepTest(unittest.TestCase):
-    """What the host supplies itself is printed, and never run."""
+    """What the host supplies itself: the command, or the description."""
 
-    def test_a_host_description_is_printed_when_the_entry_is_missing(self) -> None:
+    DESCRIPTION = "Install a C++ compiler with this host's own tools."
+
+    def only(self, name: str):
+        """The path of one tool: the manager, and nothing else."""
+        return "/usr/bin/apt-get" if name == bootstrap.APT else None
+
+    def entry(self, packages=None) -> dict:
         entry = {"name": "gcc", "pin": "12",
                  "detect": {"binary": "no-such-gcc"},
-                 "host": "Install a C++ compiler with this host's own tools."}
-        with mock.patch.dict(os.environ, {"PATH": ""}):
-            lines = bootstrap.host_block([entry])
+                 "host": self.DESCRIPTION}
+        if packages is not None:
+            entry["packages"] = packages
+        return entry
+
+    def test_the_command_names_the_pin_packages(self) -> None:
+        with mock.patch.dict(os.environ, {"PATH": ""}), \
+                mock.patch.object(bootstrap.shutil, "which",
+                                  side_effect=self.only), \
+                mock.patch.object(bootstrap.os, "geteuid", return_value=0):
+            lines = bootstrap.host_block([self.entry(["gcc-12", "g++-12"])])
         self.assertIn("  gcc 12", lines)
-        self.assertIn("    Install a C++ compiler with this host's own tools.",
-                      lines)
+        self.assertIn("    apt-get install -y gcc-12 g++-12", lines)
+
+    def test_a_host_that_is_not_root_sees_sudo(self) -> None:
+        with mock.patch.dict(os.environ, {"PATH": ""}), \
+                mock.patch.object(bootstrap.shutil, "which",
+                                  side_effect=self.only), \
+                mock.patch.object(bootstrap.os, "geteuid", return_value=1000):
+            lines = bootstrap.host_block([self.entry(["gcc-12"])])
+        self.assertIn("    sudo apt-get install -y gcc-12", lines)
+
+    def test_a_host_without_the_manager_keeps_the_description(self) -> None:
+        with mock.patch.dict(os.environ, {"PATH": ""}), \
+                mock.patch.object(bootstrap.shutil, "which",
+                                  return_value=None):
+            lines = bootstrap.host_block([self.entry(["gcc-12"])])
+        self.assertIn(f"    {self.DESCRIPTION}", lines)
+
+    def test_an_entry_with_no_packages_keeps_the_description(self) -> None:
+        with mock.patch.dict(os.environ, {"PATH": ""}), \
+                mock.patch.object(bootstrap.shutil, "which",
+                                  side_effect=self.only):
+            lines = bootstrap.host_block([self.entry()])
+        self.assertIn(f"    {self.DESCRIPTION}", lines)
 
     def manifest(self, body: str) -> Path:
         """Write a pin file and return its path."""

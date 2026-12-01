@@ -30,11 +30,14 @@ repeats one of those is a defect.
 | `detect` | `binary`, resolved on `PATH`; optional `args` and `pattern`, where the first match group is the version |
 | `download` | A user-space install: `url`, `sha256`, `dest`, and for an archive `unpack = "zip"` with a `member`. A `dest` states `{local}` for the repository-local directory |
 | `host` | A step the host supplies itself, as one description. The script prints it and runs no installer for it |
+| `packages` | The Ubuntu packages that satisfy the entry. The script turns them into a command for this host, so the pin file states no manager |
 
 Two rules hold the file honest. Every `download` carries a sha256, and every
-entry states either a `download` or a `host` description. A third rule keeps the
-file portable: no entry names a package manager or a distribution.
-`bootstrap_test.py` checks all three, beside the document and the command table.
+entry states how this host satisfies it: a `download`, a `packages` list, or a
+`host` description. A third rule keeps the file free of commands: no entry names
+a package manager, so the script owns the one command and the pin file owns the
+package names. `bootstrap_test.py` checks all three, beside the document and
+the command table.
 
 ## Run it
 
