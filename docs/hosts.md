@@ -212,7 +212,7 @@ A Kaggle session ends at the time limit. The container and its processes stop.
 | GPU quota | A weekly GPU-hour limit | Keep the GPU for gates |
 | Driver mismatch | The image CUDA and the driver disagree | Check with `tools/nanochat doctor` |
 | `rules_cuda` autodetect | The toolkit path is not found | Set `CUDA_HOME` |
-| No CUDA toolkit | The CUDA build cannot compile | Use the emulation tier: `tools/nanochat test --profile h100` needs no toolkit |
+| No CUDA toolkit | A profiled run compiles the device backend first, so it stops there | Add `--no-compile`: `tools/nanochat test --profile h100 --no-compile` |
 
 ### Definition of done
 
