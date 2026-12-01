@@ -14,9 +14,16 @@ layouts. ``python/tests/contract_test.py`` pins them.
 
 The ``doctor --json`` keys are ``repo``, ``revision``, ``branch``, ``nvcc``,
 ``bazel``, ``gpu``, ``gpu_procs``, ``sandbox``, ``sandbox_backend``,
-``gpu_queue``, ``sim``, and ``plan``, in that order. The tuple is append-only:
-a key is added at the end, never renamed, reordered, or dropped, because both
-the text printer and the typed client read it in order.
+``gpu_queue``, ``sim``, ``plan``, ``prerequisites``, and ``cc``, in that order.
+The tuple is append-only: a key is added at the end, never renamed, reordered,
+or dropped, because both the text printer and the typed client read it in
+order.
+
+The ``cc`` value is the host compiler Bazel will use, with the place that named
+it: the command line, the environment, an rc file, or the probe. Bazel's C++
+rule fetches its toolchain by the single name ``gcc`` or the ``CC`` variable,
+and the tracked ``.bazelrc`` names neither, so a host whose compiler is
+``gcc-12`` alone failed every command inside a repository fetch.
 
 The ``plan`` value is the device-and-graph plan that ``//src:plan_main`` prints
 for the probe spec: the user sees which implementation each composition
@@ -53,7 +60,8 @@ _PYTHON_DIR = Path(__file__).resolve().parents[1]
 if str(_PYTHON_DIR) not in sys.path:
     sys.path.insert(0, str(_PYTHON_DIR))
 
-from nanochat_cpp import _entry, gpu_queue, lint, prune, sandbox, session  # noqa: E402
+from nanochat_cpp import (  # noqa: E402
+    _entry, gpu_queue, lint, paths, prune, sandbox, session)
 
 __all__ = ["main"]
 
@@ -72,7 +80,7 @@ DRY_RUN_COMMANDS = ("build", "test", "check", "run", "bench")
 #: The `doctor --json` keys, in output order. Append-only.
 DOCTOR_KEYS = ("repo", "revision", "branch", "nvcc", "bazel", "gpu",
                "gpu_procs", "sandbox", "sandbox_backend", "gpu_queue", "sim",
-               "plan", "prerequisites")
+               "plan", "prerequisites", "cc")
 
 #: The host bootstrap, which owns the pins `doctor` reports. The entry point
 #: asks it rather than reading the pin file a second time, so one module states
@@ -132,6 +140,106 @@ def _bazel_or_none() -> str | None:
     return None
 
 
+#: The compiler the device compile needs. CUDA 12.0 rejects the distribution
+#: default gcc 13 for the ``nvcc`` host pass (docs/prerequisites.md).
+DEVICE_COMPILER = "gcc-12"
+
+#: The majors a versioned ``gcc`` may carry on a supported host, newest first.
+COMPILER_MAJORS = tuple(range(15, 10, -1))
+
+#: The sentence Bazel's ``cc`` autoconfiguration fails with when it finds no
+#: compiler. It is the one text that identifies the failure in `command.log`.
+NO_COMPILER = "Cannot find gcc or CC"
+
+
+def _compiler_tokens(tokens: list[str]) -> dict[str, str]:
+    """The ``CC`` and ``CXX`` values a list of Bazel arguments states."""
+    pairs: dict[str, str] = {}
+    for index, token in enumerate(tokens):
+        value = ""
+        if token.startswith("--repo_env="):
+            value = token.split("=", 1)[1]
+        if token == "--repo_env" and index + 1 < len(tokens):
+            value = tokens[index + 1]
+        key, _, tool = value.partition("=")
+        if key in ("CC", "CXX"):
+            pairs[key] = tool
+    return pairs
+
+
+def _rc_tokens() -> list[str]:
+    """Every argument token of the rc files Bazel reads for this repository.
+
+    The comment part of a line is dropped first, because a commented line
+    states nothing.
+    """
+    tokens: list[str] = []
+    for path in (REPO_ROOT / ".bazelrc", Path.home() / ".bazelrc",
+                 paths.local_dir(REPO_ROOT) / "bazelrc"):
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        tokens += [token for line in text.splitlines()
+                   for token in line.split("#", 1)[0].split()]
+    return tokens
+
+
+def probe_compiler() -> tuple[str, str]:
+    """The compiler this host has: ``(cc, cxx)``, or ``("", "")``.
+
+    A host with ``nvcc`` tries the pinned compiler first, because the device
+    compile refuses the distribution default. Every host then tries the bare
+    name Bazel looks for, and then the versioned names, newest first.
+    """
+    names = ["gcc", *(f"gcc-{major}" for major in COMPILER_MAJORS)]
+    if shutil.which("nvcc"):
+        names.insert(0, DEVICE_COMPILER)
+    for name in names:
+        cc = shutil.which(name) or ""
+        if cc:
+            return cc, shutil.which(name.replace("gcc", "g++", 1)) or ""
+    return "", ""
+
+
+def compiler_choice(argv: list[str] | None = None) -> tuple[str, str, str]:
+    """The compiler Bazel will use: ``(cc, cxx, source)``.
+
+    A statement wins over the probe, in this order: the command line, the
+    environment, an rc file, then the probe. The order is not cosmetic. A
+    command-line flag beats an rc line, so an unconditional probe would
+    silently overrule the pin a host wrote for its own toolkit.
+    """
+    arguments = list(argv or [])
+    environment = {key: os.environ[key]
+                   for key in ("CC", "CXX") if os.environ.get(key)}
+    for source, pairs in (("the command line", _compiler_tokens(arguments)),
+                          ("the environment", environment),
+                          ("an rc file", _compiler_tokens(_rc_tokens()))):
+        if pairs.get("CC") or pairs.get("CXX"):
+            return pairs.get("CC", ""), pairs.get("CXX", ""), source
+    if os.environ.get("BAZELRC") or any(
+            part.startswith("--bazelrc") for part in arguments):
+        return "", "", "an rc file the caller named"
+    cc, cxx = probe_compiler()
+    return cc, cxx, "the probe" if cc else "not found"
+
+
+def _with_compiler(argv: list[str]) -> list[str]:
+    """Append the host compiler as an explicit repository variable.
+
+    The flags go through ``--repo_env`` because that value is part of the
+    repository cache key. A caller that already states one keeps it, and an
+    argument list that passes through here twice gains nothing the second
+    time.
+    """
+    cc, cxx, source = compiler_choice(argv)
+    if not cc or source != "the probe":
+        return argv
+    return [*argv, f"--repo_env=CC={cc}",
+            *([f"--repo_env=CXX={cxx}"] if cxx else [])]
+
+
 @contextlib.contextmanager
 def build_lock():
     """Hold the build lock.
@@ -168,6 +276,31 @@ def exec_replace(argv: list[str]) -> None:
     os.execvp(argv[0], argv)
 
 
+def _compiler_failure(code: int) -> int:
+    """Explain a compiler fetch failure, and keep the failed status.
+
+    Bazel reports a missing host compiler as a repository fetch traceback,
+    which names neither the cause nor the fix. The log is read only after a
+    failure, so a passing run pays nothing for this.
+    """
+    base = session.output_base(REPO_ROOT)
+    if code == 0 or base is None:
+        return code
+    try:
+        text = (base / "command.log").read_text(encoding="utf-8",
+                                                errors="replace")
+    except OSError:
+        return code
+    if NO_COMPILER not in text:
+        return code
+    print("nanochat: Bazel found no host compiler, so it fetched no "
+          "toolchain.", file=sys.stderr)
+    print(f"nanochat: install gcc, or state the one you have in "
+          f"{paths.local_dir(REPO_ROOT)}/bazelrc with --repo_env=CC",
+          file=sys.stderr)
+    return code
+
+
 class Context:
     """The shared state of one command run."""
 
@@ -180,10 +313,11 @@ class Context:
 
     def bazel(self, argv: list[str]) -> int:
         """Run Bazel under the lock, or print the plan line in dry-run mode."""
+        argv = _with_compiler(argv)
         if self.dry_run:
             self.plan("bazel", "bazel", *argv)
             return 0
-        return with_build_lock([find_bazel(), *argv])
+        return _compiler_failure(with_build_lock([find_bazel(), *argv]))
 
     def sandbox(self, profile: str, cmd: list[str]) -> int:
         """Run ``cmd`` under the resource launcher."""
@@ -319,6 +453,7 @@ def _bazel_supervised(bazel_argv: list[str], record: dict, ctx: Context,
     """
     name = record["id"]
     want_ns = ready.get("net_ns", "")
+    bazel_argv = _with_compiler(bazel_argv)
     if ctx.dry_run:
         ctx.plan("bazel", "bazel", *bazel_argv)
         ctx.plan("supervisor", str(session.SUPERVISOR_PROGRAM), "send",
@@ -334,7 +469,7 @@ def _bazel_supervised(bazel_argv: list[str], record: dict, ctx: Context,
         if net == session.NET_DENY:
             print(f"session: {hint}; one run with --net host fetches the "
                   "dependency")
-        return code
+        return _compiler_failure(code)
     return session.check_placement(name, net, want_ns)
 
 
@@ -351,6 +486,7 @@ def _bazel_in_session(bazel_argv: list[str], record: dict, ctx: Context,
     if net == session.NET_DENY:
         die("a denied run needs the session supervisor, and it did not start; "
             "run: tools/nanochat session start")
+    bazel_argv = _with_compiler(bazel_argv)
     launcher = [str(SANDBOX), "--profile", session.BUILD_PROFILE,
                 "--session", name, "--", find_bazel(), *bazel_argv]
     if ctx.dry_run:
@@ -363,7 +499,7 @@ def _bazel_in_session(bazel_argv: list[str], record: dict, ctx: Context,
         if net == session.NET_DENY:
             print(f"session: {hint}; one run with --net host fetches the "
                   "dependency")
-        return code
+        return _compiler_failure(code)
     return session.check_placement(name, net)
 
 
@@ -1413,7 +1549,15 @@ def _doctor_values() -> dict:
         "sim": sim,
         "plan": _plan_status(),
         "prerequisites": _prerequisites(),
+        "cc": _compiler_status(),
     }
+
+
+def _compiler_status() -> str:
+    """The compiler Bazel will use, and where that answer came from."""
+    cc, cxx, source = compiler_choice()
+    tools = " + ".join(tool for tool in (cc, cxx) if tool) or "NOT FOUND"
+    return f"{tools} ({source})"
 
 
 def _plan_status() -> dict:
@@ -1582,6 +1726,7 @@ def _print_doctor(values: dict) -> None:
     if values["sandbox"]:
         print(f"sandbox:   {values['sandbox']}")
     print(f"sandbox backend: {values['sandbox_backend']}")
+    print(f"compiler:  {values['cc']}")
     print(f"sim profile: {values['sim']}")
     _print_prerequisites(values["prerequisites"])
     queue = values["gpu_queue"]

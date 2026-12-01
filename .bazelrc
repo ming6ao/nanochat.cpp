@@ -19,6 +19,10 @@
 # distribution default gcc 13, so the workstation pins gcc-12. That pin is
 # host-specific and lives in `.nanochat/bazelrc` (see `.bazelrc.wsl`). The tracked
 # file sets no compiler, so a host with a supported default builds unchanged.
+#
+# `tools/nanochat` resolves the compiler itself and passes `--repo_env=CC` when
+# no other statement names one, because Bazel fetches its toolchain by the bare
+# name `gcc` alone. docs/prerequisites.md states the order and the reason.
 
 # C++20 everywhere (CONTRIBUTING.md). rules_cuda forwards the C++ fragment's
 # options to the nvcc host pass.

@@ -13,9 +13,12 @@ and nothing else, because the tree already owns its other pins.
 ```bash
 python3 tools/bootstrap/bootstrap.py check      # report only
 python3 tools/bootstrap/bootstrap.py install    # install without root
+python3 tools/bootstrap/bootstrap.py install --write-bazelrc  # plus the pin
 ```
 
 `install` verifies every digest. It writes no file outside the checkout.
+`--write-bazelrc` writes the compiler pin into the host file when this host
+needs one: when it has the CUDA toolkit, or when it has no plain `gcc`.
 
 ## Where an install writes
 
@@ -85,13 +88,40 @@ them.
 
 - `gcc-12`, because CUDA 12.0 rejects the distribution default gcc 13 for the
   host pass. Any recent compiler builds the CPU gates; the device compile needs
-  exactly 12. The tracked `.bazelrc` selects no compiler on purpose; a host file
-  states its own choice, and `.bazelrc.wsl` is the tracked example.
+  exactly 12. The tracked `.bazelrc` selects no compiler on purpose; a host
+  file states its own choice, and `.bazelrc.wsl` is the tracked example.
+  `tools/nanochat` also resolves the compiler itself, so the state below
+  builds with no host file at all.
 - The CUDA toolkit, for the device compile only. The Ubuntu archive does not
   hold version 12.0, so this row states the step as a description instead of a
   command: take the toolkit from NVIDIA's own repository or its runfile
   installer. A host without it runs every correctness gate through the emulation
   tier, with `--no-compile` on the profiled run.
+
+## The compiler the build gets
+
+Bazel fetches its C++ toolchain by one name, `gcc`, or by the `CC` variable.
+`apt-get install gcc-12 g++-12` writes `gcc-12` and no plain `gcc`, so that
+install alone fails every command inside a repository fetch. The entry point
+prevents this. It resolves one compiler and passes it as `--repo_env=CC`, so
+the value is part of the repository cache key.
+
+It takes the first answer it finds, in this order:
+
+1. `--repo_env=CC` in the caller's own argument list.
+2. `CC` in the environment.
+3. A `--repo_env=CC` line in `.bazelrc`, `~/.bazelrc`, or the host file.
+4. The probe: `gcc-12` when `nvcc` is present, then plain `gcc`, then the
+   newest `gcc-NN` on `PATH`.
+
+The order is not cosmetic. A command-line flag beats an rc-file line, so an
+unconditional probe would overrule the pin a host wrote for its own toolkit.
+A run that names its own rc file with `--bazelrc` or `BAZELRC` keeps that file,
+and the probe states nothing.
+
+`tools/nanochat doctor` prints the answer on its `compiler` line, with the place
+that named it. A failed fetch that reports no compiler gets one explanation
+after the failure, which names the host file and the flag that correct it.
 
 `check` prints the command of each of those entries and `install` fails on
 neither of them. A host without `apt-get` reads the description instead, and a

@@ -81,6 +81,28 @@ different `rules_cuda` toolchain. It is a separate project with its own risk.
 - Let each host write its own `.nanochat/bazelrc`.
 - Set `CUDA_HOME` in the host file when autodetection fails.
 
+### The compiler the entry point resolves
+
+The tracked file selects no compiler, so a host with `gcc-12` alone failed every
+command inside a repository fetch. `tools/nanochat` now resolves one compiler
+and passes it as `--repo_env=CC`, which keeps the value in the repository cache
+key. This section prints the rule once, because a reviewer reads it here and
+not in the source.
+
+A caller's own statement wins, in this order: `--repo_env=CC` on the command
+line, `CC` in the environment, a `--repo_env=CC` line in `.bazelrc`,
+`~/.bazelrc` or the host file, then the probe. The probe takes `gcc-12` when
+`nvcc` is present, then plain `gcc`, then the newest `gcc-NN` on `PATH`.
+
+A command-line flag beats an rc-file line. So the entry point probes only when
+nothing else stated a compiler, and a host pin is never overruled. A run that
+names its own rc file with `--bazelrc` or `BAZELRC` keeps it, and the probe
+states nothing.
+
+`tools/nanochat doctor` prints the answer on its `compiler` line, with the place
+that named it. `tools/bootstrap/bootstrap.py install --write-bazelrc` writes the
+same two lines into the host file, and it no longer needs the toolkit to do so.
+
 ### Named configs
 
 The named configurations and the values each one sets are the table of

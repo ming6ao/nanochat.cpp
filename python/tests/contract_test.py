@@ -22,6 +22,7 @@ import os
 import re
 import stat
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -32,11 +33,12 @@ from nanochat_cpp import _entry, cli, toolchain
 #: tuple is append-only: ``plan`` is the device-and-graph plan that
 #: ``//src:plan_main`` reports (`` section 9 rule 6), so it took the last slot
 #: and moved no other key. ``prerequisites`` is the four host pins, as
-#: ``tools/bootstrap/bootstrap.py`` reports them.
+#: ``tools/bootstrap/bootstrap.py`` reports them. ``cc`` is the host compiler
+#: Bazel will use, with the place that named it.
 DOCTOR_KEYS = (
     "repo", "revision", "branch", "nvcc", "bazel", "gpu", "gpu_procs",
     "sandbox", "sandbox_backend", "gpu_queue", "sim", "plan",
-    "prerequisites",
+    "prerequisites", "cc",
 )
 
 #: Every fixture kind that the merged generator must keep, in the help order
@@ -60,6 +62,11 @@ SANDBOX_ENV_KEYS = ("NANOCHAT_SANDBOX", "NANOCHAT_SANDBOX_PROFILE",
 FAKE_BAZELISK = """#!/bin/sh
 # A stub so the entry script's startup lookup succeeds without Bazel.
 exit 0
+"""
+
+FAKE_COMPILER = """#!/bin/sh
+# A stub host compiler. The pin file reads `-dumpversion` for the version.
+echo '12'
 """
 
 
@@ -117,12 +124,38 @@ class ContractTest(unittest.TestCase):
             [str(script), *argv], cwd=str(self.root), env=env or self.env,
             capture_output=True, text=True, timeout=300, check=False)
 
-    def plan(self, *argv: str) -> list[dict]:
+    def plan(self, *argv: str, env: dict | None = None) -> list[dict]:
         """Run ``--dry-run`` and return the parsed plan lines."""
-        result = self.run_script(self.entry, *argv)
+        result = self.run_script(self.entry, *argv, env=env)
         self.assertEqual(result.returncode, 0, result.stderr)
         return [json.loads(line) for line in result.stdout.splitlines()
                 if line.strip()]
+
+    def compiler_env(self, **extra: str) -> dict:
+        """An environment whose only compiler is ``gcc-12``.
+
+        That is the state `apt-get install gcc-12 g++-12` leaves on Ubuntu: the
+        versioned pair, and no plain ``gcc``. `HOME` is empty and the
+        repository-local directory is new, so no rc file states a compiler.
+        """
+        bin_dir = self.work / "cc-bin"
+        bin_dir.mkdir(exist_ok=True)
+        for name, text in (("bazelisk", FAKE_BAZELISK),
+                           ("gcc-12", FAKE_COMPILER),
+                           ("g++-12", FAKE_COMPILER)):
+            tool = bin_dir / name
+            tool.write_text(text, encoding="utf-8")
+            tool.chmod(tool.stat().st_mode | stat.S_IEXEC)
+        interpreter = bin_dir / "python3"
+        if not interpreter.exists():
+            interpreter.symlink_to(sys.executable)
+        env = dict(self.env)
+        env.update({"PATH": str(bin_dir), "HOME": str(self.work / "home"),
+                    "NANOCHAT_LOCAL_DIR": str(self.work / "local")})
+        for name in ("CC", "CXX", "BAZELRC"):
+            env.pop(name, None)
+        env.update(extra)
+        return env
 
     @staticmethod
     def _bazel_line(plan: list[dict]) -> list[str]:
@@ -234,6 +267,32 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(queue[1]["layer"], "gpuq")
         self.assertEqual(queue[1]["argv"][1:5],
                          ["gpuq", "submit", "--profile", "t2-parity"])
+
+    def test_a_host_without_plain_gcc_states_the_one_it_has(self) -> None:
+        """Bazel fetches its toolchain by ``gcc``, so name the answer."""
+        env = self.compiler_env()
+        argv = self._bazel_line(self.plan("--dry-run", "build",
+                                          "//src:nanochat_cli", env=env))
+        compiler = Path(env["PATH"]) / "gcc-12"
+        self.assertIn(f"--repo_env=CC={compiler}", argv)
+        self.assertIn(f"--repo_env=CXX={Path(env['PATH']) / 'g++-12'}", argv)
+
+    def test_a_stated_compiler_is_left_alone(self) -> None:
+        """The environment and the host file both win over the probe."""
+        env = self.compiler_env(CC="/opt/cc")
+        argv = self._bazel_line(self.plan("--dry-run", "build",
+                                          "//src:nanochat_cli", env=env))
+        self.assertEqual([part for part in argv
+                          if part.startswith("--repo_env=CC")], [])
+        local = Path(env["NANOCHAT_LOCAL_DIR"])
+        local.mkdir(parents=True, exist_ok=True)
+        (local / "bazelrc").write_text("build --repo_env=CC=/opt/cc12\n",
+                                        encoding="utf-8")
+        argv = self._bazel_line(self.plan("--dry-run", "build",
+                                          "//src:nanochat_cli",
+                                          env=self.compiler_env()))
+        self.assertEqual([part for part in argv
+                          if part.startswith("--repo_env=CC")], [])
 
     def test_dry_run_covers_four_commands_only(self) -> None:
         """A profiled run plans two Bazel steps: the device compile, then the

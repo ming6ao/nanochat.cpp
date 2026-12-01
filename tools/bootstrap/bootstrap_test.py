@@ -456,11 +456,31 @@ class HostFileTest(unittest.TestCase):
         self.assertEqual(self.host_file.read_text(encoding="utf-8"),
                          "build --jobs=2\n")
 
-    def test_no_pin_is_written_without_the_toolkit(self) -> None:
-        with mock.patch.dict(os.environ, {"PATH": str(self.bin_dir),
-                                          bootstrap.LOCAL_DIR_ENV:
-                                          str(self.local)}):
+    def test_the_pin_is_written_without_the_toolkit(self) -> None:
+        """An Ubuntu `gcc-12` pair leaves no `gcc`, and Bazel needs one."""
+        with self.environment:
             (self.bin_dir / "nvcc").unlink()
+            self.assertTrue(bootstrap.write_bazelrc(self.entries))
+            body = self.host_file.read_text(encoding="utf-8")
+        self.assertIn("build --repo_env=CC=", body)
+        self.assertIn("gcc-12", body)
+        self.assertIn("g++-12", body)
+
+    def test_no_pin_is_written_when_a_plain_gcc_answers(self) -> None:
+        """A host whose `gcc` answers builds unchanged, so it writes nothing."""
+        plain = self.bin_dir / "gcc"
+        plain.write_text("#!/bin/sh\necho '13'\n", encoding="utf-8")
+        plain.chmod(0o755)
+        with self.environment:
+            (self.bin_dir / "nvcc").unlink()
+            self.assertFalse(bootstrap.write_bazelrc(self.entries))
+        self.assertFalse(self.host_file.exists())
+
+    def test_no_pin_is_written_without_a_compiler(self) -> None:
+        """Nothing detects, so the file states nothing."""
+        with self.environment:
+            for name in ("nvcc", "gcc-12", "g++-12"):
+                (self.bin_dir / name).unlink()
             self.assertFalse(bootstrap.write_bazelrc(self.entries))
         self.assertFalse(self.host_file.exists())
 

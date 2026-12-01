@@ -378,31 +378,38 @@ def install_command(entry: dict) -> str:
 
 
 def write_bazelrc(entries: list[dict]) -> bool:
-    """Write the compiler pin to the host file when the toolkit needs it.
+    """Write the compiler pin to the host file when this host needs one.
 
-    CUDA 12.0 rejects the distribution default gcc 13, so a host that has that
-    toolkit needs the pair pinned. The tracked ``.bazelrc`` selects no compiler
-    on purpose, so this file is the host's own statement, and git never tracks
-    it. An existing file is left alone, because a host may have stated more
-    than this one choice.
+    Two cases need the pin. A host with the CUDA toolkit needs it because CUDA
+    12.0 rejects the distribution default gcc 13. A host with no unversioned
+    ``gcc`` needs it because Bazel's autoconfiguration looks for that one name,
+    and an Ubuntu ``apt-get install gcc-12 g++-12`` writes ``gcc-12`` alone.
+
+    The tracked ``.bazelrc`` selects no compiler on purpose, so a host whose
+    plain ``gcc`` answers builds unchanged and writes nothing. An existing file
+    is left alone, because a host may have stated more than this one choice.
     """
     if bazelrc().exists():
         return False
     compilers = {entry["detect"].get("binary"): entry for entry in entries
                  if entry.get("detect")}
-    gcc, toolkit = compilers.get("gcc-12"), compilers.get("nvcc")
-    if not gcc or not toolkit:
+    gcc = next((entry for binary, entry in compilers.items()
+                if binary and binary.startswith("gcc")), None)
+    toolkit = compilers.get("nvcc")
+    if gcc is None or probe(gcc)[0] != "ok":
         return False
-    if probe(gcc)[0] != "ok" or probe(toolkit)[0] != "ok":
+    with_toolkit = toolkit is not None and probe(toolkit)[0] == "ok"
+    if not with_toolkit and shutil.which("gcc"):
         return False
-    cc = shutil.which("gcc-12") or "/usr/bin/gcc-12"
-    cxx = shutil.which("g++-12") or "/usr/bin/g++-12"
+    cc = resolve(gcc) or shutil.which("gcc-12") or "/usr/bin/gcc-12"
+    cxx = shutil.which("g++-12") or cc.replace("gcc", "g++", 1)
     body = (
         "# Written by tools/bootstrap/bootstrap.py.\n"
         "#\n"
-        "# CUDA 12.0 rejects the default gcc, so the device build pins this\n"
-        "# pair. The tracked `.bazelrc` selects no compiler, and this file is\n"
-        "# the host's own statement. It is never tracked.\n"
+        "# CUDA 12.0 rejects the default gcc, so a device build pins this pair.\n"
+        "# Bazel also looks for one `gcc` name, and a host with `gcc-12` alone\n"
+        "# has none. The tracked `.bazelrc` selects no compiler, and this file\n"
+        "# is the host's own statement. It is never tracked.\n"
         "# See docs/prerequisites.md.\n"
         f"build --repo_env=CC={cc}\n"
         f"build --repo_env=CXX={cxx}\n")
