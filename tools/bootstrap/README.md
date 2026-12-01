@@ -49,7 +49,7 @@ python3 tools/bootstrap/bootstrap.py check
 python3 tools/bootstrap/bootstrap.py install
 python3 tools/bootstrap/bootstrap.py install --from /media/usb
 python3 tools/bootstrap/bootstrap.py install --dry-run --json
-python3 tools/bootstrap/bootstrap.py pin --release 22.04,24.04
+python3 tools/bootstrap/bootstrap.py pin --release 22.04,24.04,26.04
 ```
 
 `--warm` runs one build through `tools/nanochat` afterwards, so the sandbox and
@@ -72,6 +72,26 @@ system `gcc-12` and a system `nvcc` installs nothing.
 `NANOCHAT_BOOTSTRAP_STATUS` names another installed set. A container image and
 a test both need it, and a resolution against an empty file is how `pin`
 answers for a clean host.
+
+## The releases, and the repositories that serve them
+
+`SUITES` names each supported release and the archive suite it reads, and
+`CODENAMES` names that suite's code name. `CUDA_REPOSITORIES` names the NVIDIA
+repository of each host key, and `TOOLKIT_REPOSITORIES` names the ones that
+serve the toolkit series `toolchain.toml` states. NVIDIA's `ubuntu2604`
+repository starts at 13.x, so a 26.04 host installs the compiler set and reads
+the toolkit entry's `host` description; `install` does not fail on it, and
+`check` still reports it. `wsl-ubuntu` serves every WSL2 host on any release.
+
+`ARCHITECTURES` names the index directories a release may publish. 26.04
+publishes `amd64v3` beside `amd64`, and apt reads the variant the CPU supports,
+so `pin` resolves each section twice and the lock file names both. A host
+without the newer variant then resolves its own package names, and `install`
+still finds a digest for every file it downloads.
+
+Adding a release is one row in `SUITES` and `CODENAMES`, a `cuda.` row in
+`CUDA_REPOSITORIES` when it has a repository, `pin` run over every release, and
+a case in `HostDiscoveryTest`.
 
 ## Where an install writes
 
