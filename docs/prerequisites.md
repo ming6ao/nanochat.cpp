@@ -1,9 +1,9 @@
 # Prerequisites: what a host installs before it builds
 
-A clean machine needs five things before the first build: Python, git, Bazelisk,
-a formatter, and, for device work only, a compiler pair and the CUDA toolkit.
-Four of those carry a pin, and this document states the pin, the gate that needs
-it, and the one command that installs it.
+A clean machine needs six things before the first build: Python, git, Bazelisk,
+a formatter, a C++ compiler, and, for device work only, the CUDA toolkit. Four
+of them carry a pin, and this document states the pin, the gate that needs it,
+and how a host satisfies it.
 
 The pins live in `tools/bootstrap/toolchain.toml`. That file holds four entries
 and nothing else, because the tree already owns its other pins.
@@ -76,22 +76,25 @@ The formatter pin is exact for a reason. A later release reformats files that
 nobody touched, so `tools/nanochat lint` reads the same number as a constant and
 refuses another version. The failure message names the install command.
 
-## What needs root
+## What the host supplies itself
 
-Two entries need a package manager, and one of them needs a driver-side install.
+Two entries are the host's own step. The pin file names no package manager and
+no distribution, so one file serves every host.
 
-- `gcc-12` and `g++-12`, because CUDA 12.0 rejects the distribution default
-  gcc 13 for the host pass. The tracked `.bazelrc` selects no compiler on
-  purpose; a host file states its own choice, and `.bazelrc.wsl` is the tracked
-  example.
+- `gcc-12`, because CUDA 12.0 rejects the distribution default gcc 13 for the
+  host pass. Any recent compiler builds the CPU gates; the device compile needs
+  exactly 12. The tracked `.bazelrc` selects no compiler on purpose; a host file
+  states its own choice, and `.bazelrc.wsl` is the tracked example.
 - The CUDA toolkit, for the device compile only. A host without it runs every
   correctness gate through the emulation tier, with `--no-compile` on the
   profiled run.
 
-A host that has neither still reaches the style gate, the CPU test loop, and the
-emulated device suites. [hosts.md](hosts.md#toolchain) states how each host
-chooses its compiler, and [sandbox.md](sandbox.md#profiles) states the budget a
-job runs under.
+`check` prints the description of each of those entries and `install` fails on
+neither of them. A host satisfies them with whatever its own package management
+provides, and [hosts.md](hosts.md#toolchain) states how each host chooses its
+compiler. A host that has neither still reaches the style gate, the CPU test
+loop, and the emulated device suites.
+[sandbox.md](sandbox.md#profiles) states the budget a job runs under.
 
 ## What a host does not install
 

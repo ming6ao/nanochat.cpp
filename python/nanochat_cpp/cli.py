@@ -1550,7 +1550,7 @@ def _print_prerequisites(rows) -> None:
 
 
 def _print_fix_plan(values: dict) -> None:
-    """The commands that satisfy the entries this host is missing."""
+    """The bootstrap command, and the step each missing entry needs."""
     rows = values.get("prerequisites")
     print("fix plan:")
     print(f"  {BOOTSTRAP_INSTALL}")
@@ -1559,12 +1559,11 @@ def _print_fix_plan(values: dict) -> None:
     for name, row in rows.items():
         if row.get("status") == "ok":
             continue
-        recipe = row.get("root") or []
-        if not recipe:
+        description = row.get("host") or ""
+        if not description:
             continue
-        print(f"  # {name} {row.get('pin', '')}".rstrip())
-        for line in recipe:
-            print(f"  {line}")
+        print(f"  {name} {row.get('pin', '')}".rstrip())
+        print(f"    {description}")
 
 
 def _print_doctor(values: dict) -> None:

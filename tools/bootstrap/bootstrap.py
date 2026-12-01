@@ -3,9 +3,11 @@
 
 usage: python3 tools/bootstrap/bootstrap.py [check|install] [options]
 
-``check`` reports. ``install`` installs. Neither command runs a command that
-needs root: an entry that needs root carries a ``root`` recipe, and this script
-prints that recipe as text for the caller to run.
+``check`` reports. ``install`` installs. Neither command runs a step that needs
+root, and neither names a package manager: an entry this script cannot install
+carries a ``host`` description, and the script prints that description for the
+caller. The manifest states no distribution and no package manager, so one file
+serves every host.
 
 Both commands write into one place: the repository-local directory, which is
 ``.nanochat`` beside this checkout or the directory ``NANOCHAT_LOCAL_DIR``
@@ -337,15 +339,15 @@ def offline_directory(value: str | None) -> Path | None:
     return directory
 
 
-def root_block(entries: list[dict]) -> list[str]:
-    """The recipes for the entries this host cannot satisfy without root."""
+def host_block(entries: list[dict]) -> list[str]:
+    """The descriptions of the entries this host supplies itself."""
     lines: list[str] = []
     for entry in entries:
-        recipe = entry.get("root", [])
-        if not recipe or probe(entry)[0] == "ok":
+        description = str(entry.get("host", ""))
+        if not description or probe(entry)[0] == "ok":
             continue
-        lines.append(f"  # {entry.get('name')} {entry.get('pin')}")
-        lines += [f"  {line}" for line in recipe]
+        lines.append(f"  {entry.get('name')} {entry.get('pin')}")
+        lines.append(f"    {description}")
     return lines
 
 
@@ -405,8 +407,8 @@ def report(entries: list[dict], only_installable: bool = False) -> int:
 
     ``check`` returns a failure for every entry that is not satisfied, because
     an honest report is the point of it. ``install`` returns a failure only for
-    an entry this script can install, because the two that need root are the
-    caller's step and not a failure of the install.
+    an entry this script can install, because an entry with no ``download`` is
+    the caller's step and not a failure of the install.
     """
     failures = 0
     for entry in entries:
@@ -463,7 +465,7 @@ def main(argv: list[str] | None = None) -> int:
                     "found": found,
                     "pin": str(entry.get("pin", "")),
                     "path": resolve(entry) or "",
-                    "root": [str(line) for line in entry.get("root", [])],
+                    "host": str(entry.get("host", "")),
                 }
             print(json.dumps(state, indent=2))
             # A leftover at the checkout root is a failure this report carries
@@ -487,9 +489,10 @@ def main(argv: list[str] | None = None) -> int:
         for source, destination in legacy():
             warn(f"legacy    {source.name:<16} move it to {destination}")
             status = 1
-        block = root_block(entries)
+        block = host_block(entries)
         if block:
-            print("\nWith root, which this script never runs:")
+            print("\nThis host supplies these itself, and this script runs no "
+                  "installer for them:")
             print("\n".join(block))
         if status == 0 and arguments.warm:
             return warm()

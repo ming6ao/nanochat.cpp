@@ -1,7 +1,8 @@
 # tools/bootstrap/ — the host toolchain, and the pins that describe it
 
-One script and one pin file. The script installs the four host tools a clean
-machine needs, without root. The pin file states which version each one is.
+One script and one pin file. The script installs the host tools a clean machine
+needs, without root, and prints the description of each entry that the host
+supplies itself. The pin file states which version each one is.
 
 Read `docs/prerequisites.md` first. It is the document; this file is the note a
 person editing the directory needs.
@@ -28,11 +29,12 @@ repeats one of those is a defect.
 | `needed_by` | The `tools/nanochat` command that needs it; the test refuses a name the command table does not hold |
 | `detect` | `binary`, resolved on `PATH`; optional `args` and `pattern`, where the first match group is the version |
 | `download` | A user-space install: `url`, `sha256`, `dest`, and for an archive `unpack = "zip"` with a `member`. A `dest` states `{local}` for the repository-local directory |
-| `root` | Recipe lines that the script prints and never runs |
+| `host` | A step the host supplies itself, as one description. The script prints it and runs no installer for it |
 
 Two rules hold the file honest. Every `download` carries a sha256, and every
-entry states either a `download` or a `root` recipe. `bootstrap_test.py` checks
-both, beside the document and the command table.
+entry states either a `download` or a `host` description. A third rule keeps the
+file portable: no entry names a package manager or a distribution.
+`bootstrap_test.py` checks all three, beside the document and the command table.
 
 ## Run it
 

@@ -81,8 +81,15 @@ class ManifestTest(unittest.TestCase):
 
     def test_every_entry_says_how_this_host_satisfies_it(self) -> None:
         for entry in self.entries:
-            self.assertTrue(entry.get("download") or entry.get("root"),
+            self.assertTrue(entry.get("download") or entry.get("host"),
                             f"{entry['name']} states no way to satisfy it")
+
+    def test_the_manifest_names_no_package_manager(self) -> None:
+        """A pin file that serves every host names no distribution tool."""
+        text = (ROOT / MANIFEST).read_text(encoding="utf-8").lower()
+        for manager in ("apt", "apt-get", "dpkg", "dnf", "yum", "pacman",
+                        "zypper", "apk", "emerge"):
+            self.assertNotRegex(text, rf"\b{manager}\b", manager)
 
     def test_the_bazel_version_belongs_to_dot_bazelversion(self) -> None:
         binaries = [entry["detect"].get("binary") for entry in self.entries]
@@ -274,7 +281,7 @@ class InstallTest(unittest.TestCase):
 
     def test_an_entry_with_no_recipe_is_left_alone(self) -> None:
         entry = {"name": "gcc", "pin": "12", "detect": {"binary": "gcc"},
-                 "root": ["apt-get install -y gcc-12"]}
+                 "host": "Install a C++ compiler with this host's own tools."}
         with self.environment:
             self.assertFalse(bootstrap.install_binary(entry, None))
 
@@ -290,17 +297,18 @@ class InstallTest(unittest.TestCase):
         self.assertTrue(os.access(self.installed(), os.X_OK))
 
 
-class RootTest(unittest.TestCase):
-    """What needs root is printed, and never run."""
+class HostStepTest(unittest.TestCase):
+    """What the host supplies itself is printed, and never run."""
 
-    def test_a_root_recipe_is_printed_when_the_entry_is_missing(self) -> None:
+    def test_a_host_description_is_printed_when_the_entry_is_missing(self) -> None:
         entry = {"name": "gcc", "pin": "12",
                  "detect": {"binary": "no-such-gcc"},
-                 "root": ["apt-get install -y gcc-12"]}
+                 "host": "Install a C++ compiler with this host's own tools."}
         with mock.patch.dict(os.environ, {"PATH": ""}):
-            lines = bootstrap.root_block([entry])
-        self.assertIn("  apt-get install -y gcc-12", lines)
-        self.assertIn("  # gcc 12", lines)
+            lines = bootstrap.host_block([entry])
+        self.assertIn("  gcc 12", lines)
+        self.assertIn("    Install a C++ compiler with this host's own tools.",
+                      lines)
 
     def manifest(self, body: str) -> Path:
         """Write a pin file and return its path."""
@@ -336,15 +344,15 @@ class RootTest(unittest.TestCase):
             "version = 1\n"
             "[gcc]\nname = 'gcc'\npin = '12'\nenforce = 'exact'\n"
             "needed_by = ['build']\ndetect = { binary = 'no-such-gcc' }\n"
-            "root = ['apt-get install -y gcc-12']\n")
+            "host = 'Install a compiler with this host tools.'\n")
         self.assertEqual(self.run_main("check", "--manifest", str(path)), 1)
 
-    def test_install_succeeds_when_only_a_root_entry_is_missing(self) -> None:
+    def test_install_succeeds_when_only_a_host_entry_is_missing(self) -> None:
         path = self.manifest(
             "version = 1\n"
             "[gcc]\nname = 'gcc'\npin = '12'\nenforce = 'exact'\n"
             "needed_by = ['build']\ndetect = { binary = 'no-such-gcc' }\n"
-            "root = ['apt-get install -y gcc-12']\n")
+            "host = 'Install a compiler with this host tools.'\n")
         self.assertEqual(self.run_main("install", "--manifest", str(path)), 0)
 
     def test_install_fails_when_a_download_entry_stays_missing(self) -> None:
