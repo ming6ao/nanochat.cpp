@@ -38,7 +38,7 @@
 #include "gtest/gtest.h"
 #include "nanochat/kernels.h"
 #include "nanochat/model.h"
-#include "src/train.h"
+#include "src/harness/train.h"
 #include "tests/oracle_fixture.h"
 #include "tests/param_stage.h"
 #include "tests/test_main.h"

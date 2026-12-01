@@ -1,0 +1,94 @@
+# src/data/ — the loader, the resume cursor, the shared record file, and the SFT
+# shard. The parquet reader and the tokenizer are sibling packages under `src/`;
+# this package sits below the graph and the harness.
+
+load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
+load("//:nanochat.bzl", "gtest_deps", "nanochat_copts", "precision_defines")
+
+package(default_visibility = ["//visibility:public"])
+
+# The loader, the checkpoint container, and the batch shape. It reads the
+# tokenizer through its public header and the run metadata through the field
+# visitor, so the container has one reader.
+cc_library(
+    name = "data",
+    srcs = ["data.cc"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        "//src/spec:checkpoint_metadata",
+        "//src/spec:fields",
+        "//src/tokenizer:tokenizer",
+        "//include/nanochat:nanochat",
+    ],
+)
+
+# The data-cursor sidecar both distribution drivers resume through
+# (docs/distributed.md#determinism-and-resume).
+cc_library(
+    name = "cursor",
+    srcs = ["data_cursor.cc"],
+    hdrs = ["data_cursor.h"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        "//include/nanochat:nanochat",
+    ],
+)
+
+# The shared little-endian typed-record file. One layout backs the oracle
+# fixture, the RL fixture, the evaluation fixture, the tokenizer fixture, and
+# the numeric trace, so a test and a production binary read the same records. It
+# is a leaf: the standard library only.
+cc_library(
+    name = "record_file",
+    srcs = ["record_file.cc"],
+    hdrs = ["record_file.h"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        "//include/nanochat:nanochat",
+    ],
+)
+
+# The `NCSFT001` shard reader. The evaluation header and the mesh train header
+# both name it, so it sits below both.
+cc_library(
+    name = "sft_shard",
+    srcs = ["sft_shard.cc"],
+    hdrs = ["sft_shard.h"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        "@abseil-cpp//absl/status",
+        ":record_file",
+        "//include/nanochat:nanochat",
+    ],
+)
+
+# Token-shard round-trip, the batch shape and targets shift, the checkpoint
+# container, and the tokenizer load contract.
+cc_test(
+    name = "data_test",
+    srcs = ["data_test.cc"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        ":cursor",
+        ":data",
+        "//src/spec:checkpoint_metadata",
+        "//src/tokenizer:tokenizer",
+        "//include/nanochat:nanochat",
+    ] + gtest_deps(),
+    size = "small",
+)
+
+test_suite(name = "all", tests = [":data_test"])

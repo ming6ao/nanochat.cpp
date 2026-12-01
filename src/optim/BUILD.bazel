@@ -1,0 +1,72 @@
+# src/optim/ — AdamW, Muon, the parameter groups, the global gradient clip, and
+# the schedules. The update rules are kernels; this package owns the grouping.
+
+load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
+load("//:nanochat.bzl", "gtest_deps", "nanochat_copts", "precision_defines")
+
+package(default_visibility = ["//visibility:public"])
+
+# The optimizer and its state. It reaches the model through the public header
+# for the parameter views, and the update rules through `graph:ops`.
+cc_library(
+    name = "optim",
+    srcs = ["optim.cc"],
+    hdrs = ["optim_state.h"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        "//src/data:data",
+        "//src/graph:model",
+        "//src/graph:ops",
+        "//include/nanochat:nanochat",
+    ],
+)
+
+# Optimizer grouping and schedules: the AdamW/Muon parameter groups, the
+# moments, the global gradient clip, and the learning-rate / momentum /
+# weight-decay schedules.
+cc_test(
+    name = "optim_test",
+    srcs = ["optim_test.cc"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        ":optim",
+        "//src/graph:model",
+        "//include/nanochat:nanochat",
+    ] + gtest_deps(),
+    size = "small",
+)
+
+# Optimizer-state records in the checkpoint container: a save-and-reload test
+# that continues a run, checks the loss curve is continuous, compares the AdamW
+# moments and Muon buffers byte for byte, and keeps a parameter-only file
+# loadable with zero moments.
+cc_test(
+    name = "optimizer_state_test",
+    srcs = ["optimizer_state_test.cc"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        ":optim",
+        "//src/data:data",
+        "//src/graph:model",
+        "//src/harness:train",
+        "//include/nanochat:nanochat",
+    ] + gtest_deps(),
+    size = "small",
+)
+
+test_suite(
+    name = "all",
+    tests = [
+        ":optim_test",
+        ":optimizer_state_test",
+    ],
+)

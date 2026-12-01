@@ -27,7 +27,7 @@
 #include "nanochat/mfu.h"
 #include "nanochat/model.h"
 #include "nanochat/tensor.h"
-#include "src/train.h"
+#include "src/harness/train.h"
 #include "tests/test_main.h"
 
 namespace {

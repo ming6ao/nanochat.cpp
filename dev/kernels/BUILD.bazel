@@ -248,7 +248,7 @@ cuda_binary(
         # this probe check their product against.
         "//backends/cuda/kernels/testing:sequence_test_utils",
         "//include/nanochat:nanochat",
-        "//src:device_profile",
+        "//src/spec:device_profile",
     ],
 )
 # Aggregation point consumed by //:all_tests.

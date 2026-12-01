@@ -10,7 +10,7 @@
 //       every group in the optimizer's order, so the row is the step's
 //       orthogonalisation cost alone.
 //   muon:<shape>:step
-//       one `MuonUpdate` per group over the same buffers `src/optim.cc`
+//       one `MuonUpdate` per group over the same buffers `src/optim/optim.cc`
 //       passes, so the row is the whole optimizer phase of one step, at zero,
 //       one, and five Polar Express iterations. The zero row is the rest of
 //       the arithmetic, so the difference against five is the loop's own
@@ -22,11 +22,11 @@
 // `BenchReport::UseDevicePeak` reads the GPU, and `--peak GFLOP/s` overrides
 // it when the table does not hold the GPU.
 //
-// Every group is the grouped shape `src/optim.cc` builds: the query and output
-// projections of one shape, the key and value projections of another, and the
-// two MLP matrices of two more, plus the value gate. The arithmetic count is
-// the necessary count of the three GEMMs of each iteration, so the rate is
-// what the plan divides by.
+// Every group is the grouped shape `src/optim/optim.cc` builds: the query and
+// output projections of one shape, the key and value projections of another,
+// and the two MLP matrices of two more, plus the value gate. The arithmetic
+// count is the necessary count of the three GEMMs of each iteration, so the
+// rate is what the plan divides by.
 //
 // **The sync part** (phase `sync`) states what one dispatch costs, so a reader
 // can tell a launch floor from a rate: an empty launch at one block, at the
@@ -303,7 +303,7 @@ constexpr Profile kProfiles[] = {
 };
 
 // The Muon groups of one model shape, in the ascending shape order
-// `NanochatOptimizer::Build` uses. `src/model.cc` creates two matrices of
+// `NanochatOptimizer::Build` uses. `src/graph/model.cc` creates two matrices of
 // `query_dim` by `hidden` per layer, two of `kv_dim` by `hidden`, one of
 // `hidden` by `hidden`, and the two MLP matrices; `has_value_embedding` puts
 // the value gate on half of the layers.
@@ -313,7 +313,7 @@ std::vector<Group> GroupsFor(const Profile& profile) {
   const int kv_dim = profile.kv_heads * head_dim;
   const int mlp_dim = 4 * profile.hidden;
   const int value_gate_layers = profile.layers / 2;
-  // `kVeGateChannels` of src/ops.h, the value gate's column extent.
+  // `kVeGateChannels` of src/graph/ops.h, the value gate's column extent.
   constexpr int kVeGateChannels = 12;
 
   std::map<std::pair<int, int>, int> counts;

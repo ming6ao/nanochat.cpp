@@ -45,11 +45,11 @@
 #include "nanochat/sandbox.h"
 #include "nanochat/scheduler.h"
 #include "nanochat/tokenizer.h"
-#include "src/mesh_runtime.h"
-#include "src/mesh_train.h"
+#include "src/dist/mesh_runtime.h"
+#include "src/dist/mesh_train.h"
+#include "src/harness/rl.h"
+#include "src/harness/train.h"
 #include "src/parquet/reader.h"
-#include "src/rl.h"
-#include "src/train.h"
 
 namespace {
 

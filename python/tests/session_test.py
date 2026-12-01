@@ -310,8 +310,8 @@ class NetworkTest(unittest.TestCase):
                                          net="nonsense")
 
     def test_the_cli_reads_a_net_flag_and_keeps_the_rest(self) -> None:
-        net, rest = cli._take_net_flag(["--net", "host", "//src:plan_main"])
-        self.assertEqual((net, rest), ("host", ["//src:plan_main"]))
+        net, rest = cli._take_net_flag(["--net", "host", "//src/spec:plan_main"])
+        self.assertEqual((net, rest), ("host", ["//src/spec:plan_main"]))
         net, rest = cli._take_net_flag(["--net=deny", "//..."])
         self.assertEqual((net, rest), ("deny", ["//..."]))
         self.assertEqual(cli._take_net_flag(["//..."]), (None, ["//..."]))

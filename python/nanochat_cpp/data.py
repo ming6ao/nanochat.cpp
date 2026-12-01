@@ -121,7 +121,7 @@ def _derive_tokens(artifact: Nctoken1Artifact) -> list[bytes]:
 
     Rank ``i`` is the token id. The first 256 ranks are the single-byte
     tokens; rank ``256 + index`` concatenates the two parts of merge
-    ``index``. This mirrors ``LoadTokenizer`` in ``src/tokenizer.cc``.
+    ``index``. This mirrors ``LoadTokenizer`` in ``src/tokenizer/tokenizer.cc``.
     """
     tokens = [bytes([value]) for value in range(BASE_VOCAB_SIZE)]
     for index, (left, right) in enumerate(artifact.merge_pairs):

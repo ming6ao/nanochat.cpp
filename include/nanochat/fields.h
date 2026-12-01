@@ -63,17 +63,18 @@
 // unlikely-branch wrapper becomes `if (cond) [[unlikely]]`. Its assert macro
 // becomes a plain `return`, because a container load reports an error and never
 // aborts. Its `DivCeil` becomes the local `DivCeil` below. Its scalar bit-cast
-// helper becomes `std::bit_cast` in the visitors in `src/fields.cc`. The plan's
-// table carries the upstream spellings, so this header holds no SIMD-library
-// token, and the vendor grep over `include/nanochat` finds nothing.
+// helper becomes `std::bit_cast` in the visitors in `src/spec/fields.cc`. The
+// plan's table carries the upstream spellings, so this header holds no
+// SIMD-library token, and the vendor grep over `include/nanochat` finds
+// nothing.
 
 namespace nanochat {
 
 struct IFields;  // Breaks the cycle with IFieldsVisitor::operator()(IFields&).
 
 // A view of the serialized words of a metadata block. The container holds the
-// words as little-endian `uint32` values on disk, and `src/data.cc` converts
-// them once.
+// words as little-endian `uint32` values on disk, and `src/data/data.cc`
+// converts them once.
 using SerializedSpan = std::span<const std::uint32_t>;
 
 // Returns ceil(num / den). The local stand-in for the upstream `DivCeil`: a
@@ -102,7 +103,7 @@ inline constexpr std::size_t kMaxBlockWords = 64 * 1024 / sizeof(std::uint32_t);
 // at the end and never half-loads a block.
 class IFieldsVisitor {
  public:
-  // Defined in `src/fields.cc`, like every other member of the port, so a
+  // Defined in `src/spec/fields.cc`, like every other member of the port, so a
   // reviewer can diff the two files side by side.
   virtual ~IFieldsVisitor();
 
@@ -194,7 +195,7 @@ class IFieldsVisitor {
 
   // True for a visitor that reads, so `operator()(std::vector<T>&)` sizes the
   // vector from the count word. The visitor itself is protected because only a
-  // concrete visitor in `src/fields.cc` answers it.
+  // concrete visitor in `src/spec/fields.cc` answers it.
   virtual bool IsReading() const { return false; }
 
  private:
@@ -213,7 +214,7 @@ class IFieldsVisitor {
 //   stored in the stream;
 // - append a new field last. A field is never reordered, renamed, or removed.
 struct IFields {
-  // Defined in `src/fields.cc`, like the visitor's destructor.
+  // Defined in `src/spec/fields.cc`, like the visitor's destructor.
   virtual ~IFields();
 
   // A caption for `Print`. It is not part of the format.

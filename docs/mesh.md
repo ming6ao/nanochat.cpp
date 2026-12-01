@@ -213,7 +213,7 @@ The helper carries both payloads.
   identifier, the remote key, and the buffer addresses.
 
 The helper includes only POSIX sockets. No vendor header reaches it. The
-backend links the helper. The host reference in `src/distributed.cc` uses the
+backend links the helper. The host reference in `src/runtime/distributed.cc` uses the
 same helper.
 
 ### The schedule
@@ -431,8 +431,8 @@ test.
 |---|---|---|
 | T0 CPU | `//backends/cuda/collective:schedule_test` | The ring at world sizes 1, 2, 4, 8; the trace; the missing-peer timeout |
 | T0 CPU | `//backends/cuda/collective:transport_select_test` | The per-neighbor selection, including a mixed group |
-| T0 CPU | `//src:distributed_test` | The host reference, unchanged |
-| T0 CPU | `//src:train_parallel_test` | The mean scale and the resume, unchanged |
+| T0 CPU | `//src/runtime:distributed_test` | The host reference, unchanged |
+| T0 CPU | `//src/harness:train_parallel_test` | The mean scale and the resume, unchanged |
 | T1 GPU | `//backends/cuda/collective:nvlink_test` | A two-rank NVLink sum against the host reference |
 | T2 GPU | An 8-rank loss curve against 1 rank | The full training parity |
 
@@ -499,7 +499,7 @@ Out of scope:
 The project uses a single program, multiple data model today.
 `tools/nanochat dist` starts one process per device. The launcher sets
 `CUDA_VISIBLE_DEVICES` and the five rank variables of [the environment
-surface](environment.md) for each process. `src/train_command.cc` reads those
+surface](environment.md) for each process. `src/harness/train_command.cc` reads those
 variables. The gradient-sync seam reduces the gradients.
 
 The user pays a cost for this model:
@@ -665,10 +665,10 @@ New files:
 | File | Purpose | Owner |
 |---|---|---|
 | `include/nanochat/mesh.h` | `DeviceInfo`, `EnumerateDevices`, `MeshSpec` | Architect |
-| `src/mesh.cc` | The mesh validation shared by the runtime and the client | Architect |
-| `src/mesh_collective.h`, `src/mesh_collective.cc` | The in-process all-reduce | Collective |
-| `src/mesh_runtime.h`, `src/mesh_runtime.cc` | Device threads, replicas, step dispatch | Harness |
-| `src/mesh_train.h`, `src/mesh_train.cc` | The mesh training driver: the step loop, the metric record, the summary, and the resume | Harness |
+| `src/dist/mesh.cc` | The mesh validation shared by the runtime and the client | Architect |
+| `src/dist/mesh_collective.h`, `src/dist/mesh_collective.cc` | The in-process all-reduce | Collective |
+| `src/dist/mesh_runtime.h`, `src/dist/mesh_runtime.cc` | Device threads, replicas, step dispatch | Harness |
+| `src/dist/mesh_train.h`, `src/dist/mesh_train.cc` | The mesh training driver: the step loop, the metric record, the summary, and the resume | Harness |
 | `capi.h` additions | Device enumeration, the mesh handle, the runtime handle, the driver config struct, and the driver run call | Architect |
 | `python/nanochat_cpp/mesh.py` | `devices`, `Mesh`, `NamedSharding`, `PartitionSpec` | Python surface |
 | `python/nanochat_cpp/runtime.py` | `MeshRuntime`, and the coarse driver client | Python surface |
@@ -721,7 +721,7 @@ The in-process collective replaces the TCP host reference on one host.
 
 #### Interface
 
-The collective satisfies `GradientSync` in `src/distributed.h`. The seam does
+The collective satisfies `GradientSync` in `src/runtime/distributed.h`. The seam does
 not change.
 
 #### Structure
@@ -769,7 +769,7 @@ mean](distributed.md#the-reference-and-the-mean).
 #### The training driver owns the loop
 
 `MeshRuntime::TrainStep` is one step. It is the mechanism. A separate C++
-driver owns the run around it. The driver is `src/mesh_train.cc`.
+driver owns the run around it. The driver is `src/dist/mesh_train.cc`.
 
 The driver owns five items:
 
@@ -784,7 +784,7 @@ a test supplies documents without parquet. [data and the
 loader](#data-and-the-loader) gives the loader rule.
 
 The driver writes one record shape. The shape follows the `LogRecord` fields
-in `src/train.cc` and adds one loss entry per device:
+in `src/harness/train.cc` and adds one loss entry per device:
 
 ```json
 {"version": 2, "step": 1, "loss": 4.1, "grad_norm": 0.9,
@@ -908,13 +908,13 @@ properties.
 
 | Tier | Test | Gate |
 |---|---|---|
-| T0 CPU | `//src:mesh_test` | Device enumeration and mesh construction |
-| T0 CPU | `//src:mesh_runtime_test` | Two CPU devices equal one CPU device |
-| T0 CPU | `//src:mesh_train_test` | The driver record, the summary, the resume, the interrupt save, and the data-cursor resume |
+| T0 CPU | `//src/dist:mesh_test` | Device enumeration and mesh construction |
+| T0 CPU | `//src/dist:mesh_runtime_test` | Two CPU devices equal one CPU device |
+| T0 CPU | `//src/dist:mesh_train_test` | The driver record, the summary, the resume, the interrupt save, and the data-cursor resume |
 | T0 CPU | `//python:mesh_test` | The mesh, the placement, and the rejection of a bad placement |
 | T0 CPU | `//python:runtime_test` | The mesh runtime client over the C application binary interface |
 | T0 CPU | `//python:mesh_train_test` | The driver client writes the same records as the C++ driver |
-| T1 GPU | `//src:runtime_gpu_test` | Two device threads on one GPU |
+| T1 GPU | `//src/dist:runtime_gpu_test` | Two device threads on one GPU |
 | T2 GPU | A two-device run versus one device | The validation loss matches one device |
 
 The CPU tests carry the mesh logic. The development host has one GPU, so the
@@ -969,7 +969,7 @@ Reasons:
 The runtime computes the global loss with a scalar reduction over the valid
 tokens. The delivered client returns one loss, and `MeshRuntime.param_read`
 exposes one replica at a time. A later `metrics()` follows the `LogRecord`
-fields in `src/train.cc` and adds one loss entry per device.
+fields in `src/harness/train.cc` and adds one loss entry per device.
 
 #### The C++ driver owns the mesh loop
 

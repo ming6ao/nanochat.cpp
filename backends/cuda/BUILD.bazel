@@ -17,7 +17,7 @@ load(
 package(default_visibility = ["//visibility:public"])
 
 # The capability declaration: the single source of the bits this backend offers
-# (docs/model-bringup.md section 6). `src/device_profile.cc` derives
+# (docs/model-bringup.md section 6). `src/spec/device_profile.cc` derives
 # its table from this file and from the sibling `backends/*/caps.json` files, so
 # the file is exported under the same label name the CPU backend uses
 # (`//backends/cpu:caps_json`) for the derivation, and the caps test reads the
@@ -58,7 +58,7 @@ cc_library(
 # what the device answers without a kernel of its own (see `launch_probe`).
 #
 # `GetCaps()` fills `Caps::feature_mask` from three sources: device features in
-# the caps.json-derived profile, build features from `src/device_profile.cc`,
+# the caps.json-derived profile, build features from `src/spec/device_profile.cc`,
 # and precision facts from `cudaDeviceProp`. The mask is checked against the
 # vocabulary before it is returned.
 cuda_library(
@@ -70,7 +70,7 @@ cuda_library(
     deps = [
         ":caps_names",
         "//include/nanochat:nanochat",
-        "//src:device_profile",
+        "//src/spec:device_profile",
     ],
     alwayslink = True,
 )
@@ -145,7 +145,7 @@ cuda_library(
 # The `CreateGradientSync` factory for a CUDA build. The native ring is the one
 # collective (docs/distributed.md), so the target needs no selection:
 # `//backends/cuda/collective:native_sync` defines the symbol unconditionally.
-# The CPU backend keeps the host reference in `//src:distributed_host`.
+# The CPU backend keeps the host reference in `//src/runtime:distributed_host`.
 cc_library(
     name = "gradient_sync",
     deps = ["//backends/cuda/collective:native_sync"],

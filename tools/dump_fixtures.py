@@ -921,7 +921,7 @@ if _command == 'rl':
                         padded_vocab: int) -> list[tuple[str, tuple[int, ...]]]:
         """The parameter name and shape list, in the optimizer grouping order.
 
-        It mirrors the constructor order in ``src/model.cc`` so every
+        It mirrors the constructor order in ``src/graph/model.cc`` so every
         ``param/<name>`` record the C++ model looks up is present.
         """
         head_dim = embd // heads
@@ -3510,7 +3510,7 @@ if _command == 'checkpoint':
         Write the version 0 checkpoint fixture, ``tests/data/checkpoint_v0.ckpt``.
 
         The fixture is the *version 0 pin* for the metadata work: it records the
-        bytes the current C writer (``src/data.cc``) produces, taken before
+        bytes the current C writer (``src/data/data.cc``) produces, taken before
         anything changes that writer
         (docs/checkpoint-format.md section 10).
         ``//tests:checkpoint_compat_test`` reads this file with the current reader
@@ -3520,7 +3520,7 @@ if _command == 'checkpoint':
         The bytes come from ``nanochat_cpp.checkpoint.write_checkpoint``, which
         calls the C writer through ``nanochat_checkpoint_write``. This script holds
         no copy of the layout: the magic, the version, the dtype codes, and the
-        record framing stay single-sourced in ``src/data.cc`` (docs/model.md).
+        record framing stay single-sourced in ``src/data/data.cc`` (docs/model.md).
 
         What it holds
         -------------

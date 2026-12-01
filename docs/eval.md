@@ -80,7 +80,7 @@ Design constraints:
   gives a focus set (categorical chat only reads the letter tokens at the answer
   position).
 - The command is `nanochat_cli score`; it is stateless and writes a result file.
-  The layout lives in `src/record_file.h`. `python/nanochat_cpp/eval_fixture.py`
+  The layout lives in `src/data/record_file.h`. `python/nanochat_cpp/eval_fixture.py`
   writes the `NANOEVL1` file, and the test dumper mirrors it.
 
 The reduction is deliberately *not* in C++. Whether a CORE example is correct
@@ -242,7 +242,7 @@ subset separately, mirroring the post-training loop's logging.
 `EvalBpb` measures bits per byte with a forward pass only. It must skip the
 activation buffers that the backward pass reads, or the arena does not fit the
 GPU. Grad mode is the equivalent of `torch.no_grad()`. The implementation is
-in `src/model.cc`, `src/eval.cc`, and `src/grad_mode_test.cc`.
+in `src/graph/model.cc`, `src/harness/eval.cc`, and `src/graph/grad_mode_test.cc`.
 
 ### Purpose
 
@@ -254,18 +254,18 @@ mechanism.
 Grad mode lets the model skip the buffers that the backward pass needs. The
 evaluation path then fits at the reference batch size.
 
-This document describes the design. The implementation is in `src/model.cc`,
-`src/eval.cc`, and `src/grad_mode_test.cc`. See [model.md](model.md) for the
+This document describes the design. The implementation is in `src/graph/model.cc`,
+`src/harness/eval.cc`, and `src/graph/grad_mode_test.cc`. See [model.md](model.md) for the
 graph inventory and the evaluation contract above.
 
 ### Problem
 
-`EvalBpb` (`src/eval.cc`) calls `model->ForwardLoss(...)`. `ForwardLoss`
-(`src/model.cc`) is the training forward. It saves each activation that
+`EvalBpb` (`src/harness/eval.cc`) calls `model->ForwardLoss(...)`. `ForwardLoss`
+(`src/graph/model.cc`) is the training forward. It saves each activation that
 `Backward()` reads.
 
-`BuildWorkspace` (`src/model.cc`) reserves one arena. The arena holds the
-whole training graph. `Workspace::Reserve` (`src/workspace.h`) calls
+`BuildWorkspace` (`src/graph/model.cc`) reserves one arena. The arena holds the
+whole training graph. `Workspace::Reserve` (`src/runtime/workspace.h`) calls
 `cudaMalloc` one time. The allocation fails as a whole before the compute
 starts.
 

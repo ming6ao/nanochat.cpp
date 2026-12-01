@@ -26,7 +26,7 @@
 #include "nanochat/kernels.h"
 #include "nanochat/sandbox.h"
 #include "nanochat/tensor.h"
-#include "src/distributed.h"
+#include "src/runtime/distributed.h"
 #include "tests/test_main.h"
 
 namespace {

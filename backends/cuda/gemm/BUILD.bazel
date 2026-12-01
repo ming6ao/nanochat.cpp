@@ -86,7 +86,7 @@ cc_library(
 # The performance class of a call: the rule that refuses a shape whose own rate
 # cap is far below the GPU (docs/kernels.md Part 3 section 6). Host only and
 # pure: the budget is three numbers, so `gemm_class_test` states every rule with
-# no GPU. `//src:device_profile` is the same leaf the CPU backend and the CUDA
+# no GPU. `//src/spec:device_profile` is the same leaf the CPU backend and the CUDA
 # `:device` target link, so the profile lookup and this rule read one table.
 cc_library(
     name = "gemm_class",
@@ -97,7 +97,7 @@ cc_library(
     deps = [
         ":dispatch",
         "//include/nanochat:nanochat",
-        "//src:device_profile",
+        "//src/spec:device_profile",
     ],
 )
 
@@ -118,7 +118,7 @@ cc_test(
 )
 
 # The row list's gate: the list matches the shapes `muon.cu` issues and the
-# Linear calls `src/ops.cc` issues, and it re-checks the seam's default rules
+# Linear calls `src/graph/ops.cc` issues, and it re-checks the seam's default rules
 # and the warpgroup judge, which has no other gate off a GPU.
 cc_test(
     name = "dispatch_test",

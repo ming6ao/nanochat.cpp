@@ -119,7 +119,7 @@ cc_library(
         "//include/nanochat:nanochat",
         # The GPU's declared memory rate and launch cost, so one budget serves
         # the rule, the graph's refusal, and the rate report.
-        "//src:device_profile",
+        "//src/spec:device_profile",
     ],
 )
 

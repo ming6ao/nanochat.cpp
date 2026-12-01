@@ -40,7 +40,7 @@ __all__ = [
 #: stage, so the word travels beside the program (``_build.STAGE_COMMANDS``).
 SUBCOMMAND = "train"
 
-#: The one log line that ``Logger::Log`` writes (``src/train.cc``). The phase
+#: The one log line that ``Logger::Log`` writes (``src/harness/train.cc``). The phase
 #: fields after ``mfu`` are optional, so an older log still parses.
 _LOG_LINE = re.compile(
     r"step\s+(?P<step>\d+)\s*\|\s*"

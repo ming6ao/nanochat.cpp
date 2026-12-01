@@ -10,7 +10,7 @@ The split is the boundary of ``docs/build.md``, the Python distribution.
 A conversion is an adapter in both directions, so the torch code lives here
 and the core stays a standard-library package. The container
 helpers are imported from the core rather than copied, so the byte layout is
-single-sourced in ``src/data.cc`` through the C surface and a change lands in
+single-sourced in ``src/data/data.cc`` through the C surface and a change lands in
 one place.
 
 Nothing here imports ``torch`` at import time. Each function that touches a

@@ -182,7 +182,7 @@ LOOP_FIXTURE = "sft_loop_fixture.bin"
 ROWS_FIXTURE = "sft_rows_fixture.nchsft"
 BASE_FIXTURE = "sft_base_fixture.ckpt"
 
-#: The magic of the packed SFT shard (``src/record_file.h`` via
+#: The magic of the packed SFT shard (``src/data/record_file.h`` via
 #: ``python/nanochat_cpp/sft.py``).
 SHARD_MAGIC = b"NCSFT001"
 
@@ -987,7 +987,7 @@ def load_shard(path) -> list[tuple[list[int], list[int]]]:
     """The rows of an ``NCSFT001`` shard as ``(tokens, targets)`` pairs.
 
     The reader is ``nanochat_cpp.eval_fixture.read`` with the SFT magic, so the
-    generator holds no copy of the record layout (``src/record_file.h``).
+    generator holds no copy of the record layout (``src/data/record_file.h``).
     """
     python_path()
     from nanochat_cpp import eval_fixture  # noqa: PLC0415 - lazy

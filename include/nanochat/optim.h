@@ -29,8 +29,8 @@ struct OptimizerConfig {
   // reference SFT run multiplies each group rate by `init_lr_frac = 0.8` once,
   // before the first step, and lets the schedule take it from there.
   //
-  // `src/optim.cc` applies it once, to every group, inside `Build`, which is
-  // where the per-group rates are set: the unembedding, the embedding, the
+  // `src/optim/optim.cc` applies it once, to every group, inside `Build`, which
+  // is where the per-group rates are set: the unembedding, the embedding, the
   // value embeddings, the residual lambdas, the x0 lambdas, the smear and
   // backout group (the reference scales the smear group too, even though its
   // rate is the one constant of section 5.2's table rather than a configured

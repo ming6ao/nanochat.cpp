@@ -20,10 +20,10 @@ namespace cuda_kernels {
 // Test-only helper: its callers are `TestFusedResidual` in
 // `rms_norm_test.cc` and the fused-residual block of `row_kernels_test.cc`, and
 // no non-test translation unit references it. The production path is the seam
-// entry `kernels::RmsNormForward`, which `src/ops.cc` calls when the
+// entry `kernels::RmsNormForward`, which `src/graph/ops.cc` calls when the
 // `override_rms_norm` capability bit is set. The residual blend is a
-// `PointwiseForward` in the same graph (`src/ops.cc`, `BlockForward`), so the
-// seam carries no fused variant.
+// `PointwiseForward` in the same graph (`src/graph/ops.cc`, `BlockForward`), so
+// the seam carries no fused variant.
 void RmsNormForwardFusedResidual(const RmsNormParams& params,
                                  const ComputeType* x, ComputeType* residual,
                                  ComputeType* out, float* rstd);

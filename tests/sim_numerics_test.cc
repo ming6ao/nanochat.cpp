@@ -37,7 +37,7 @@
 #include "nanochat/model.h"
 #include "nanochat/sandbox.h"
 #include "nanochat/tensor.h"
-#include "src/model_impl.h"
+#include "src/graph/model_impl.h"
 #include "tests/test_main.h"
 
 namespace {

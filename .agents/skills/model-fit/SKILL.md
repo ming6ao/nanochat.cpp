@@ -90,12 +90,12 @@ flags = model_fit.shape_flags(model_fit.BEST_FIT_T4)
 
 The memory model is exact. It mirrors the nanochat.cpp source:
 
-- the training arena: `BuildTrainWorkspace` in `src/model.cc`;
-- the parameter counts: `CountParams` in `src/train.cc`;
-- the optimizer state: `NanochatOptimizer::Build` in `src/optim.cc`;
-- the arithmetic: `EstimateFlopsPerToken` in `src/train.cc`.
+- the training arena: `BuildTrainWorkspace` in `src/graph/model.cc`;
+- the parameter counts: `CountParams` in `src/harness/train.cc`;
+- the optimizer state: `NanochatOptimizer::Build` in `src/optim/optim.cc`;
+- the arithmetic: `EstimateFlopsPerToken` in `src/harness/train.cc`.
 
-The device table mirrors `src/device_profile.cc`. See
+The device table mirrors `src/spec/device_profile.cc`. See
 `references/devices.md`.
 
 The throughput model is an estimate. It uses the rate tables and a fixed

@@ -41,8 +41,8 @@ references are to `include/nanochat/config.h` unless another file is named.
 | `embeddings.vocab_size` | `32768` | `Config::vocab_size` | `config.h:18` |
 | `embeddings.padded_vocab_size` | `32768` | `Config::padded_vocab_size` | `config.h:19`, validation at `config.h:95-97` |
 | `embeddings.value_embedding` | `true` | `Config::value_embedding` | `config.h:22-24`, alternation at `config.h:36-42` |
-| `head.kind` | `untied_linear` | The separate `lm_head.weight` and `transformer.wte.weight` matrices | `src/model.cc:187-198`; `include/nanochat/model_spec.h:87-90` |
-| `head.logit_softcap` | `15.0` | `kDefaultLogitSoftcap` / `ops::kLogitSoftcap` | `include/nanochat/kernels.h:93`; `src/ops.h:28`; used at `src/model.cc:859,960` |
+| `head.kind` | `untied_linear` | The separate `lm_head.weight` and `transformer.wte.weight` matrices | `src/graph/model.cc:187-198`; `include/nanochat/model_spec.h:87-90` |
+| `head.logit_softcap` | `15.0` | `kDefaultLogitSoftcap` / `ops::kLogitSoftcap` | `include/nanochat/kernels.h:93`; `src/graph/ops.h:28`; used at `src/graph/model.cc:859,960` |
 | `loss.kind` | `softcap_cross_entropy` | Logit softcap + cross-entropy over the vocabulary | `include/nanochat/model.h:73-100`; `include/nanochat/kernels.h:305-320` |
 | `loss.ignore_index` | `-1` | A target of `-1` contributes no loss and is excluded from the mean; the backward zeroes ignored rows and the padded vocabulary tail | `include/nanochat/model.h:73-100`; `include/nanochat/kernels.h:305-320` |
 | `policy.dtype` | `build_default` | No model-level dtype override: the build precision applies | `include/nanochat/model_spec.h:148-155`; `include/nanochat/tensor.h:121-140`; `nanochat.bzl:78-90` |
@@ -136,7 +136,7 @@ the backward zeroes the padded tail (`include/nanochat/kernels.h:305-320`).
 
 ### Weight tying
 
-The default is untied. `src/model.cc:187-198` allocates `lm_head.weight` and
+The default is untied. `src/graph/model.cc:187-198` allocates `lm_head.weight` and
 `transformer.wte.weight` as two parameters, and `HeadKind` currently declares
 only `kUntiedLinear` (`include/nanochat/model_spec.h:87-90`), so
 `head.kind = untied_linear` records today's behaviour. A tied head would be a
@@ -169,7 +169,7 @@ design:
 > of it are optimizations. One definition of semantics, N implementations, one
 > golden trace.
 
-`src/ops.cc` is the composition tier and the default implementation of every
+`src/graph/ops.cc` is the composition tier and the default implementation of every
 declared kind. A backend's fused override is an optimization that must satisfy
 the same golden trace at the record classes below. Nothing in this package names
 an implementation, and nothing here branches on a backend, a device, or a model
@@ -272,7 +272,7 @@ owned by the root build file and is not edited here.
 
 `block_kinds/` is not created, and the directory is left out rather than
 committed as an empty placeholder. Every kind in this block list has a shared
-implementation in the composition tier (`src/ops.cc`): `rms_norm`, attention,
+implementation in the composition tier (`src/graph/ops.cc`): `rms_norm`, attention,
 `rope`, the relu-squared MLP, and the ResFormer residual blend. A model package
 creates `block_kinds/` only for a kind with no shared implementation
 (`docs/contract.md`, the kinds table).

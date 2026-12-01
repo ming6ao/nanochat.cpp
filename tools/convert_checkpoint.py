@@ -11,7 +11,7 @@ conversion is importable (and testable without torch) and shares one entry
 point with the ``nanochat-cpp-convert`` console script. See ``docs/python.md``.
 
 A released checkpoint keeps the parameters under the same names the C++ model
-registers (``src/model.cc``), so the remap is mostly normalising the
+registers (``src/graph/model.cc``), so the remap is mostly normalising the
 ``_orig_mod.``/``module.`` wrappers; the dtype policy casts every tensor to the
 requested storage dtype (fp32 by default, bf16 for a compact artifact).
 

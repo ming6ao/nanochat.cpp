@@ -66,7 +66,7 @@
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "nanochat/model_spec.h"
-#include "src/json.h"
+#include "src/spec/json.h"
 #include "tests/oracle_fixture.h"
 #include "tests/test_main.h"
 

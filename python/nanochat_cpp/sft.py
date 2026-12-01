@@ -18,7 +18,7 @@ from . import toolchain as _toolchain
 __all__ = ["pack", "run"]
 
 #: The magic of the packed SFT shard. The layout is the shared record file
-#: (`src/record_file.h`), so the C++ reader owns it.
+#: (`src/data/record_file.h`), so the C++ reader owns it.
 _MAGIC = b"NCSFT001"
 
 
@@ -39,7 +39,7 @@ def pack(output_path, conversations, tokenizer, seq_len: int,
     The file holds two ``int32`` records, ``tokens`` and ``targets``, each of
     shape ``[rows, seq_len]``. A target of ``-1`` marks an ignored position.
     The C++ mesh training driver and the ``sft`` subcommand read the file through
-    ``src/record_file.h`` (docs/distributed.md Part 2, section 6.2).
+    ``src/data/record_file.h`` (docs/distributed.md Part 2, section 6.2).
     """
     seq_len = int(seq_len)
     inputs = array("i")

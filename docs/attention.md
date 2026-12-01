@@ -356,7 +356,7 @@ window, batch 16, and 16,384 tokens per step.
 | **The bound for the whole kernel** | — | **3.18** |
 
 The softmax forward runs once per layer, so no layer takes the fused bf16 tile.
-`QueryIsHeadMajor` in `src/ops.cc` sets `q_head_major` when the fused `qk_prep`
+`QueryIsHeadMajor` in `src/graph/ops.cc` sets `q_head_major` when the fused `qk_prep`
 is registered, and both dispatch predicates require `!q_head_major`. The two
 fused overrides are therefore exclusive. The tree keeps the cheaper one by
 accident: `qk_prep` saves 11.65 ms, and the dense attention pays 33.1 ms of
@@ -846,7 +846,7 @@ change. That extension has landed, and no path reads it yet: each one recovers
 is what changes that.
 
 Both definitions moved with it, in `backends/cuda/kernels/attention.cu` and
-`backends/cpu/kernels.cc`. So did the caller in `src/ops.cc`, which holds the
+`backends/cpu/kernels.cc`. So did the caller in `src/graph/ops.cc`, which holds the
 forward output, the device reference in
 `backends/cuda/kernels/testing/sequence_ref.h`, the stand-in that
 `tools/cuda_sim/emu/emu_kernels.h` interposes, and every test that calls the

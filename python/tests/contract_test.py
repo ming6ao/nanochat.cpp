@@ -31,7 +31,7 @@ from nanochat_cpp import _entry, cli, toolchain
 
 #: The frozen ``doctor --json`` keys, in the order ``cli.DOCTOR_KEYS`` uses. The
 #: tuple is append-only: ``plan`` is the device-and-graph plan that
-#: ``//src:plan_main`` reports (`` section 9 rule 6), so it took the last slot
+#: ``//src/spec:plan_main`` reports (`` section 9 rule 6), so it took the last slot
 #: and moved no other key. ``prerequisites`` is the four host pins, as
 #: ``tools/bootstrap/bootstrap.py`` reports them. ``cc`` is the host compiler
 #: Bazel will use, with the place that named it.

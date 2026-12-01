@@ -12,7 +12,7 @@ New here? Start with [../README.md](../README.md) for the quickstart, then
 
 | Document | Contents |
 |---|---|
-| [architecture.md](architecture.md) | The map of the whole system: the product shape, the level stack, the components, the three seams, the data flow, the control flow, and what the shape forbids |
+| [architecture.md](architecture.md) | The map of the whole system: the product shape, the level stack, the components, the source package layout, the three seams, the data flow, the control flow, and what the shape forbids |
 | [command-line.md](command-line.md) | How the tree is invoked: the stage binary's flag grammar, the ten model flags, the sandbox guard, the old program names, the exit codes, and the generated subcommand table, then the entry point's job and the generated table of the commands it takes |
 | [build.md](build.md) | What the build produces, the layers and the dependency invariants, the build configurations, the resource bounds, the third-party code, the backends and their precision, the Python distribution, the parity seam, and the log of measured runs |
 | [kernels.md](kernels.md) | The backend seam: the kernel inventory, the tier column and the bring-up cost, the fusion boundary rule, the API, `ScalarArg`, and the two kernel designs the tree does not implement. The GEMM section holds the warpgroup body and the record of the vendor mainloop that left the tree |

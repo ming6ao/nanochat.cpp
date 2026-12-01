@@ -148,7 +148,7 @@ class LintTest(unittest.TestCase):
 
     def test_every_check_reports_in_one_run(self) -> None:
         source = self.write_source(
-            "src/json.h",
+            "src/spec/json.h",
             'using namespace std;\n#include "tensor.h"\nint n = (int)v;\n'
             "// caf\u00e9\n"
             "#if NANOCHAT_PRECISION != 0\n"
@@ -223,7 +223,7 @@ class LintTest(unittest.TestCase):
 
     def test_an_error_parameter_fails_in_a_host_source(self) -> None:
         source = self.write_source(
-            "src/json.h", "bool Parse(const char* text, std::string* error);\n")
+            "src/spec/json.h", "bool Parse(const char* text, std::string* error);\n")
         status, _, err = self.run_lint(source)
         self.assertEqual(status, 1)
         self.assertIn("return absl::Status", err)

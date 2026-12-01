@@ -155,11 +155,11 @@ struct GemmClassReport {
 };
 
 // The verdicts of one configuration: the six Linear layers of `Config` at
-// `rows` token positions, in the three passes `src/ops.cc` issues, which is the
-// same derivation the closed list of `dispatch.h` uses. `rows` is the product a
-// caller states, `batch * seq`, because `Config` holds no batch. Pure, so a
-// training command can print the answer before its first step, and a test can
-// check it with no GPU.
+// `rows` token positions, in the three passes `src/graph/ops.cc` issues, which
+// is the same derivation the closed list of `dispatch.h` uses. `rows` is the
+// product a caller states, `batch * seq`, because `Config` holds no batch.
+// Pure, so a training command can print the answer before its first step, and a
+// test can check it with no GPU.
 GemmClassReport CheckConfigGemmClass(const Config& model, int rows,
                                      const GemmClassBudget& budget);
 

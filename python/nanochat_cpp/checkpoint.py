@@ -13,7 +13,7 @@ module owns everything about that container that needs no third-party package:
   library, so a write runs inside the sandbox (``docs/sandbox.md``).
 * **Name remap.** ``_orig_mod.`` (``torch.compile``) and ``module.`` (``DDP``)
   prefixes are stripped, legacy aliases are folded onto the canonical names the
-  C++ model registers (``src/model.cc``), and anything else is rejected so a
+  C++ model registers (``src/graph/model.cc``), and anything else is rejected so a
   silently dropped weight cannot slip through.
 * **Dtype policy.** The container stores fp32 or bf16. Both are storage
   dtypes, separate from the build compute dtype. The source tensor is upcast
@@ -64,10 +64,10 @@ from . import paths
 from . import _core
 
 # ---------------------------------------------------------------------------
-# Container format (owned by src/data.cc, reached through the C surface)
+# Container format (owned by src/data/data.cc, reached through the C surface)
 # ---------------------------------------------------------------------------
 #
-# The byte layout is single-sourced in `src/data.cc`. This module builds an
+# The byte layout is single-sourced in `src/data/data.cc`. This module builds an
 # in-memory record list and hands it to `nanochat_checkpoint_*`, so the magic,
 # the version, the dtype codes, the attribute block, and the record framing
 # live in exactly one place (docs/model.md).
@@ -97,7 +97,7 @@ class UnsupportedDtype(CheckpointError):
 # ---------------------------------------------------------------------------
 #
 # The reference ``GPT`` module tree (``nanochat/gpt.py``) and the C++ parameter
-# registry (``src/model.cc``) use the same names for the current model. The
+# registry (``src/graph/model.cc``) use the same names for the current model. The
 # table is explicit anyway: it documents the contract, normalises the wrapper
 # prefixes that ``torch.compile`` and ``DDP`` add, and gives a home for the
 # handful of legacy aliases.

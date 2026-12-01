@@ -59,7 +59,7 @@ most 119 tokens -- one BOS per document, and no BPE token shorter than one byte
 no partial row, so a batch of two rows, 130 tokens, cannot form: that is why
 ``pipeline.Job().batch`` is 1, and epoch cycling does not help there because a
 single batch never fits inside one epoch. Cycling does carry the run to step
-100, since ``src/mesh_train.cc`` calls ``DataLoader::Reset`` when a batch is
+100, since ``src/dist/mesh_train.cc`` calls ``DataLoader::Reset`` when a batch is
 exhausted. ``CorpusBudgetTest`` asserts both numbers independently of the chain,
 so a red A1 reads as one of them, and A1 stays the gate.
 """
@@ -867,7 +867,7 @@ class CorpusBudgetTest(unittest.TestCase):
     about 530 characters. It holds ten documents and 109 bytes of text
     (``src/parquet/reader_test.cc`` lists them, and this class asserts each one
     is a byte run of the committed file), so one epoch yields at most 119
-    tokens: one BOS per document (``src/data.cc``, ``EncodeBatch``) and no BPE
+    tokens: one BOS per document (``src/data/data.cc``, ``EncodeBatch``) and no BPE
     token shorter than one byte.
 
     Two facts follow, and they are what the answer is:
@@ -878,7 +878,7 @@ class CorpusBudgetTest(unittest.TestCase):
       two rows needs 130 tokens and cannot form from 119 -- and that is why
       ``pipeline.Job().batch`` is 1. Epoch cycling does not help here: a single
       batch never fits inside one epoch, so the driver's Reset-and-retry
-      (``src/mesh_train.cc``, ``LoadBatch``) fails twice and the base stage
+      (``src/dist/mesh_train.cc``, ``LoadBatch``) fails twice and the base stage
       writes no checkpoint.
     * the cursor does cycle epochs, so the *number of steps* is not bounded by
       the rows one epoch holds: ``DataLoader::Reset`` restarts the source and

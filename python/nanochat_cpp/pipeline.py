@@ -522,7 +522,7 @@ def _published_tokenizer() -> Path:
 def _metric_records(path: str | os.PathLike) -> tuple[dict, ...]:
     """The per-step records of the mesh driver's ``metrics.jsonl``.
 
-    One JSON object per step (``src/mesh_train.h``), and the driver writes the
+    One JSON object per step (``src/dist/mesh_train.h``), and the driver writes the
     step time, the tokens per second, and the model FLOPs utilization of every
     step beside the loss. A line that does not parse or is not an object is
     skipped, so a truncated final line costs one record and not the file.
@@ -642,7 +642,7 @@ def _rates(records: Sequence[Mapping], steps_ran: int, tokens_per_step: int,
     own product, so the report cannot disagree with the run about it.
     ``mfu`` is read from the driver, which turns the shape's FLOPs per token and
     its own per-step throughput into the number (``ComputeMfu``,
-    ``src/mesh_train.cc``). An unknown device names no peak and records 0.0, and
+    ``src/dist/mesh_train.cc``). An unknown device names no peak and records 0.0, and
     ``steady_mfu`` is the fallback for a driver that wrote no per-step value.
 
     The window drops ``warmup`` leading steps, which defaults to
@@ -684,7 +684,7 @@ def _hardware() -> dict:
     ``backend``, ``arch``, and ``precision`` are the build's own facts, the
     same three the report's ``host`` block carries. ``startup_check`` and
     ``fp8_cases`` say whether the hardware correctness gate ran
-    (``src/hw_gate.cc``, ``docs/testing.md`` section 4).
+    (``src/runtime/hw_gate.cc``, ``docs/testing.md`` section 4).
 
     The chain's base stage is the mesh trainer. That driver builds its own
     runtime and does not call ``RunHardwareCorrectnessGate``, which is a

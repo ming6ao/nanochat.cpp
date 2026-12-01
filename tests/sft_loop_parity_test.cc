@@ -40,7 +40,7 @@
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "nanochat/scheduler.h"
-#include "src/sft_shard.h"
+#include "src/data/sft_shard.h"
 #include "tests/oracle_fixture.h"
 #include "tests/test_main.h"
 
@@ -131,7 +131,7 @@ SchedulerConfig SchedulerFromStepFixture(const Fixture& step_fixture,
   SchedulerConfig sched;
   sched.num_iterations = num_iterations;
   // An SFT run follows the progress curve, so the step-count warmup is off
-  // (design decision D1); `src/sft_command.cc` sets the same value.
+  // (design decision D1); `src/harness/sft_command.cc` sets the same value.
   sched.warmup_steps = 0;
   sched.warmup_ratio =
       step_fixture.Get("config/schedule/warmup_ratio").scalar_f32();
@@ -253,7 +253,7 @@ void RunParity(const std::string& loop_path, const std::string& step_path,
                   ScalarF32(loop, prefix + "/momentum"));
 
     // The logged loss of the step: the last micro-batch loss of the step, which
-    // is what the reference logs and what `src/sft_command.cc` prints.
+    // is what the reference logs and what `src/harness/sft_command.cc` prints.
     const double loss = ScalarF32(loop, "train/loss/" + std::to_string(k));
     ASSERT_TRUE(std::isfinite(loss) && loss > 0.0)
         << Format("train/loss/%d is not a positive finite loss", k);

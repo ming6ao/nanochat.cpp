@@ -423,7 +423,7 @@ class ChatEngine:
     and :meth:`generate` collects rows, dropping the terminal token exactly like
     :meth:`Model.generate`.
 
-    The C++ engine exposes the same seam (``src/generate.h``), with the forced
+    The C++ engine exposes the same seam (``src/graph/generate.h``), with the forced
     ids fed through the KV cache. Until the C ABI surfaces it, this driver
     steps the model one token at a time, so keep the rollout shapes small
     (docs/post-training.md Part 1, section 6): each step re-prefills the row.

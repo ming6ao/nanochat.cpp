@@ -5,9 +5,9 @@
 // opens the two record fixtures through `tests/oracle_fixture.h`, reads the
 // packed shard with `LoadSftShard`, loads the base checkpoint with
 // `Checkpoint::Load`, and parses the pack fixture's `NANCHAT1` header and JSON
-// with the reader `src/json.h` owns. Nothing here computes a model number; that
-// is `//tests:sft_step_parity_test` (R2) and `//tests:sft_loop_parity_test`
-// (R3).
+// with the reader `src/spec/json.h` owns. Nothing here computes a model number;
+// that is `//tests:sft_step_parity_test` (R2) and
+// `//tests:sft_loop_parity_test` (R3).
 //
 // What it pins, per file (`tests/data/sft_fixtures.txt` is the durable record):
 //
@@ -44,8 +44,8 @@
 #include "absl/status/status_matchers.h"
 #include "gtest/gtest.h"
 #include "nanochat/data.h"
-#include "src/json.h"
-#include "src/sft_shard.h"
+#include "src/data/sft_shard.h"
+#include "src/spec/json.h"
 #include "tests/oracle_fixture.h"
 #include "tests/test_main.h"
 

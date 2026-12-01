@@ -16,9 +16,9 @@
 //
 // It holds no vendor header and no CUDA event. The device-event timer stays in
 // `backends/cuda/kernels/testing/bench_utils.h`, which includes this header and
-// adds `EventTimer`; the host-only `src/eval_bench_command.cc` includes it and
-// times with a steady clock. A host-only target therefore reports the same
-// document without linking the CUDA runtime.
+// adds `EventTimer`; the host-only `src/harness/eval_bench_command.cc` includes
+// it and times with a steady clock. A host-only target therefore reports the
+// same document without linking the CUDA runtime.
 //
 // A row states two rates, so it can share a peak at either limit of the
 // roofline: `gflops` against the declared dense FLOP/s, and `bytes` against the

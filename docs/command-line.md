@@ -46,12 +46,12 @@ outside `tools/nanochat`. The profiles, and the numbers in them, are in
 
 ## The old program names
 
-An old program name is a row in the subcommand table of `src/commands.cc`. The
+An old program name is a row in the subcommand table of `src/harness/commands.cc`. The
 row names the command, the old name, and the one handler both reach, so an old
 label, path, or log pattern keeps working. The handler has the shape of a
 `main`, and it passes its argument list through unchanged.
 
-Two programs sit outside that table. `//src:plan_main` prints the
+Two programs sit outside that table. `//src/spec:plan_main` prints the
 device-and-graph plan, and it links the public headers alone, so a plan needs no
 model, no checkpoint, and no tokenizer. `//src/tokenizer:tok_train_main` trains
 a byte pair encoding vocabulary and writes an `NCTOKEN1` artifact, and the
@@ -59,7 +59,7 @@ tokenizer package is a host utility with no kernel dependency.
 
 ## One flag table
 
-`src/cli.h` holds one `FlagSpec` row per flag name. Each row states its type,
+`src/harness/cli.h` holds one `FlagSpec` row per flag name. Each row states its type,
 default, help line, and accepted commands. The table has a row for each alias.
 
 A row uses one default when its commands agree. If a flag has different
@@ -70,7 +70,7 @@ The parser builds its entries and usage text from the same table. Each command
 binds its storage or custom value handler. It does not keep a separate usage
 literal.
 
-`//src:cli_test` pins the generated usage and each command's parser defaults. It
+`//src/harness:cli_test` pins the generated usage and each command's parser defaults. It
 also parses every flag the command accepts. A changed default, accepted flag, or
 help line fails this test.
 

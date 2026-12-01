@@ -1,0 +1,227 @@
+# src/spec/ — the description layer: the strict JSON reader, the capability
+# vocabulary, the model spec, the device table, the planner, and the checkpoint
+# metadata. Host work only; nothing here touches a device's arithmetic.
+
+load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
+load("//:nanochat.bzl", "gtest_deps", "nanochat_copts", "precision_defines")
+
+package(default_visibility = ["//visibility:public"])
+
+# The files a check reads as text rather than compiles:
+# `tools/contract_vocabulary.py --check` compares the capability rows of
+# `capability_names.h` against `docs/contract.md` and
+# `include/nanochat/tensor.h`, and the block kinds of `docs/contract.md`
+# against the spellings `model_spec.cc` accepts. It also checks the generated
+# backend build-feature table in `device_profile.cc`. A Bazel test sees only its
+# runfiles, so each file needs a label to travel as `data`.
+exports_files([
+    "capability_names.h",
+    "device_profile.cc",
+    "model_spec.cc",
+])
+
+# The device capability table the simulator reads. It is a leaf: it depends only
+# on `nanochat/tensor.h`, so the CPU reference backend can link it to answer
+# `GetCaps` under `--config=sim` without gaining a dependency on the workflow
+# layer. `PeakFlopsForDevice` in `train.cc` reads a row's `reference_peak_flops`
+# through this library, so a GPU's rate is declared once;
+# `//tests:device_profile_test` holds it there.
+cc_library(
+    name = "device_profile",
+    srcs = [
+        "device_profile.cc",
+    ],
+    copts = nanochat_copts(),
+    # Local: `tensor.h` stops a build that names no precision, so every consumer
+    # states one, and a propagated copy would only risk a redefinition.
+    local_defines = precision_defines(),
+    # The declarations the table is derived from. They are `data` rather than a
+    # compiled-in row, so a device bring-up adds a `devices[]` entry in one of
+    # these files and no row anywhere in `src/` or in a header. `data` on a
+    # library propagates to the runfiles of every test and binary that depends on
+    # it, which is how `//tests:device_profile_test` and a simulated run both see
+    # the same bytes.
+    data = [
+        "//backends/cpu:caps_json",
+        "//backends/cuda:caps_json",
+    ],
+    deps = [
+        ":capability_names",
+        ":json",
+        "//include/nanochat:nanochat",
+    ],
+)
+
+# The small strict JSON reader the two data files of this campaign are read with
+# (`models/<name>/spec.json`, `backends/<name>/caps.json`). It reports an
+# `absl::Status` and needs nothing beyond the status library, so any layer may
+# use it without reaching above the seam (dependency invariants).
+cc_library(
+    name = "json",
+    srcs = ["json.cc"],
+    hdrs = ["json.h"],
+    copts = nanochat_copts(),
+    # Local: `tensor.h` stops a build that names no precision, so every consumer
+    # states one, and a propagated copy would only risk a redefinition.
+    local_defines = precision_defines(),
+    deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+    ],
+)
+
+# The capability vocabulary above the seam: the vocabulary spelling of every bit,
+# the `kFeature*` constant it maps to, and the model-terms consequence of a
+# device not declaring it (`docs/contract.md`, the naming rule and precision
+# is declared like anything else). The spec reader needs it to turn `requires`
+# into a mask, and the planner needs it to name a missing bit; neither can
+# borrow a backend's table, because `src/` compiles against either backend.
+cc_library(
+    name = "capability_names",
+    srcs = ["capability_names.cc"],
+    hdrs = ["capability_names.h"],
+    copts = nanochat_copts(),
+    # Local, for the reason `:json` states.
+    local_defines = precision_defines(),
+    deps = ["//include/nanochat:nanochat"],
+)
+
+# The spec reader and the derivation into `Config` (`nanochat/model_spec.h`): the
+# closed field set, the block kind vocabulary, and `ModelSpecToConfig`. Host work
+# only - it reads one file and touches no device.
+cc_library(
+    name = "model_spec",
+    srcs = ["model_spec.cc"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        ":capability_names",
+        ":json",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        "//include/nanochat:nanochat",
+    ],
+)
+
+# The pure device-and-graph plan (`nanochat/plan.h`). It reads the spec, the
+# graph kind and the device's answer, and it mutates nothing: a bring-up check and
+# a test can build a plan for a fabricated capability mask with no device present.
+# `plan_internal.h` is the seam that lets a test supply that mask and the
+# registration table; the public `BuildPlan` fills both from the backend.
+cc_library(
+    name = "plan",
+    srcs = ["plan.cc"],
+    hdrs = ["plan_internal.h"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        ":capability_names",
+        ":model_spec",
+        "@abseil-cpp//absl/status",
+        "//include/nanochat:nanochat",
+    ] + select({
+        # `BuildPlan` reads `kernels::GetCaps()` and the backend's fused-override
+        # registrations, so the planner links the backend the workflow links.
+        "//:backend_cuda": ["//backends/cuda:all_kernels"],
+        "//:backend_cpu": ["//backends/cpu"],
+        "//:backend_cudasim": ["//backends/cudasim:cudasim"],
+    }),
+)
+
+# The field visitor of the checkpoint metadata block. It is a leaf: the standard
+# library and the public headers only, so no kernel and no backend links it, and
+# a second container reader could reuse it unchanged.
+cc_library(
+    name = "fields",
+    srcs = ["fields.cc"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = ["//include/nanochat:nanochat"],
+)
+
+# The run metadata block as a serializable struct: the `VisitConfig` field order
+# and the enum range checks of `nanochat/checkpoint_metadata.h`. Host-only, and
+# it lists no `Config` field of its own, so the visitor stays the one place the
+# config's word stream is written.
+cc_library(
+    name = "checkpoint_metadata",
+    srcs = ["checkpoint_metadata.cc"],
+    hdrs = [
+        # The `Recipe` block's usability rule: the check the SFT driver runs on
+        # the recipe it inherited, beside the word stream that reads it.
+        "recipe.h",
+    ],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        "@abseil-cpp//absl/status",
+        ":fields",
+        "//include/nanochat:nanochat",
+    ],
+)
+
+# The planner's gate: a fabricated capability mask builds a plan under T0 CPU
+# with no device present, a mask missing a required bit is rejected with the bit
+# and the consequence, and a mask declaring an override bit resolves that
+# composition to the fused family and records the composition as a declined
+# fallback.
+cc_test(
+    name = "plan_test",
+    srcs = ["plan_test.cc"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        ":capability_names",
+        ":model_spec",
+        ":plan",
+        "//include/nanochat:nanochat",
+    ] + gtest_deps(),
+    size = "small",
+)
+
+# The field visitor: round trip, new code with old data, old code with new data,
+# an invalid float, an invalid string, back-to-back writes, the vector cap, and
+# enum validity. It is host-only and links no backend.
+cc_test(
+    name = "fields_test",
+    srcs = ["fields_test.cc"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        "@abseil-cpp//absl/status",
+        ":checkpoint_metadata",
+        ":fields",
+        "//include/nanochat:nanochat",
+    ] + gtest_deps(),
+    size = "small",
+)
+
+# The reference backend's capability report. The plan test supplies a
+# *fabricated* mask; this one reads the mask the reference backend actually
+# reports, so the declaration in `backends/cpu/caps.json` and `GetCaps()` cannot
+# drift apart, and so the `override_*` bits stay clear and the composition keeps
+# running on the CPU leg.
+cc_test(
+    name = "reference_caps_test",
+    srcs = ["reference_caps_test.cc"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    # The declaration `GetCaps()` reads, so the lookup resolves in the runfiles.
+    data = ["//backends/cpu:caps_json"],
+    deps = [
+        ":capability_names",
+        ":model_spec",
+        ":plan",
+        "//include/nanochat:nanochat",
+    ] + gtest_deps(),
+    size = "small",
+)
+
+test_suite(
+    name = "all",
+    tests = [
+        ":fields_test",
+        ":plan_test",
+        ":reference_caps_test",
+    ],
+)

@@ -116,7 +116,7 @@ class Hardware:
 
 
 #: The device table. The rates and the memory come from nanochat.cpp
-#: ``src/device_profile.cc``. See references/devices.md.
+#: ``src/spec/device_profile.cc``. See references/devices.md.
 DEVICES: dict[str, Hardware] = {
     "h200": Hardware("h200", 141 * GIB, 67.0e12, 989e12, 989e12,
                      tensor_cores=True),

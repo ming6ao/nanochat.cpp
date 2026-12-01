@@ -120,7 +120,7 @@ cc_binary(
         "//src/parquet:parquet",
         ":tokenizer",
         "//include/nanochat:nanochat",
-        "//src:cli",
+        "//src/harness:cli",
     ],
 )
 

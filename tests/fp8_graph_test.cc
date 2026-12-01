@@ -24,8 +24,8 @@
 #include "nanochat/kernels.h"
 #include "nanochat/sandbox.h"
 #include "nanochat/tensor.h"
-#include "src/fp8_policy.h"
-#include "src/ops.h"
+#include "src/graph/fp8_policy.h"
+#include "src/graph/ops.h"
 #include "tests/oracle_fixture.h"
 #include "tests/test_main.h"
 

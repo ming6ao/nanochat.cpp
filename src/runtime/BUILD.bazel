@@ -1,0 +1,121 @@
+# src/runtime/ — the bottom of the workflow: the tensor plumbing every other
+# package allocates through, the vendor-free gradient-sync seam, the flag parser
+# the tokenizer trainer shares, and the hardware gate.
+#
+# Nothing here names a graph or a model (docs/build.md#dependency-invariants).
+
+load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
+load("//:nanochat.bzl", "gtest_deps", "nanochat_copts", "precision_defines")
+
+package(default_visibility = ["//visibility:public"])
+
+# The text a check reads rather than compiles: `//tools` lists `hw_gate.cc` as
+# data, so the label has to exist in this package.
+exports_files(["hw_gate.cc"])
+
+# The tensor arena's host side. The backend owns the raw allocation
+# (`kernels::Alloc`), so this library links the backend the product links.
+cc_library(
+    name = "tensor",
+    srcs = ["tensor.cc"],
+    hdrs = ["workspace.h"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        "//include/nanochat:nanochat",
+    ] + select({
+        "//:backend_cuda": ["//backends/cuda:all_kernels"],
+        "//:backend_cpu": ["//backends/cpu"],
+        "//:backend_cudasim": ["//backends/cudasim:cudasim"],
+    }),
+)
+
+# The vendor-free gradient-sync seam. The host reference and the native
+# collective share this header, so neither backend depends on the other.
+cc_library(
+    name = "distributed_seam",
+    hdrs = ["distributed.h"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = ["//include/nanochat:nanochat"],
+)
+
+# The training logger. The model factory and the training loop both emit
+# records, so the implementation sits below both.
+cc_library(
+    name = "logger",
+    srcs = ["logger.cc"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = ["//include/nanochat:nanochat"],
+)
+
+# The device gate `train.cc` runs before it allocates: a bf16 or fp8 build
+# checks the device's declared capability before the first kernel call.
+cc_library(
+    name = "hw_gate",
+    srcs = ["hw_gate.cc"],
+    hdrs = ["hw_gate.h"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        "@abseil-cpp//absl/status",
+        "//include/nanochat:nanochat",
+    ] + select({
+        "//:backend_cuda": ["//backends/cuda:all_kernels"],
+        "//:backend_cpu": ["//backends/cpu"],
+        "//:backend_cudasim": ["//backends/cudasim:cudasim"],
+    }),
+)
+
+# The vendor-free control plane shared by every gradient-sync backend. POSIX
+# sockets only; no vendor header, so the `src` layer stays vendor-free
+# (dependency invariants).
+cc_library(
+    name = "rendezvous",
+    srcs = ["rendezvous.cc"],
+    hdrs = ["rendezvous.h"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        ":distributed_seam",
+        "//include/nanochat:nanochat",
+    ],
+)
+
+# The host reference for the gradient-sync seam. It defines `CreateGradientSync`
+# for the CPU backend. A CUDA build gets that symbol from
+# `//backends/cuda:collective:native_sync`. It sits here, below the mesh, so the
+# harness never reaches `dist/`.
+cc_library(
+    name = "distributed_host",
+    srcs = ["distributed.cc"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        ":distributed_seam",
+        ":rendezvous",
+        "//include/nanochat:nanochat",
+    ],
+)
+
+# Distributed gradient sync: two CPU processes reduce over loopback TCP and
+# match an independently computed sum, and the stride document sharding
+# partitions the document stream.
+cc_test(
+    name = "distributed_test",
+    srcs = ["distributed_test.cc"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        ":distributed_seam",
+        ":distributed_host",
+        "//src/data:data",
+        "//include/nanochat:nanochat",
+    ] + gtest_deps(),
+    size = "small",
+)
+
+test_suite(name = "all", tests = [":distributed_test"])

@@ -69,7 +69,7 @@ The rates are per device and dense, and each one is declared in
 `backends/<name>/caps.json`: the fp32 CUDA-core rate, the bf16 tensor-core rate
 or 0 when the GPU has no bf16, and the fp8 tensor-core rate or 0. [the device
 limit table](roofline.md#the-device-limit-table) states the fields of a
-declaration and how `src/device_profile.cc` derives one row from it.
+declaration and how `src/spec/device_profile.cc` derives one row from it.
 
 The device table carries no fp16 field, and the estimator has no fp16 mode.
 
@@ -176,7 +176,7 @@ wherever it holds.
 The first scheme is a reference golden of the same precision. The oracle phase
 has one. `debug_state_bf16.bin` is written by `tools/dump_fixtures.py oracle
 --precision bf16` from the reference's own bf16 path on the CPU, and
-`//tests:oracle_test` and `//src:model_oracle_test` compare it.
+`//tests:oracle_test` and `//src/graph:model_oracle_test` compare it.
 
 The second scheme needs no new bytes. A low-precision build compares the fp32
 golden through a measured cross-precision band, and it states what it does not
@@ -187,7 +187,7 @@ and not compared.
 
 | Phase | Gate | How a bf16 build earns its verdict | Measured |
 |---|---|---|---|
-| Oracle | `//tests:oracle_test`, `//src:model_oracle_test` | a bf16 golden of its own | forward `1.22e-4`, backward `1.71e-3` |
+| Oracle | `//tests:oracle_test`, `//src/graph:model_oracle_test` | a bf16 golden of its own | forward `1.22e-4`, backward `1.71e-3` |
 | Training | `//tests:train_parity_test` | cross-precision band, first step | loss `2.98e-4`, parameter L2 `4.99e-3`, gradient norm `1.1e-3` |
 | Evaluation | `//tests:score_parity_test` | cross-precision band | negative-log-likelihood ratio `2.68e-3`, focused-logit ratio `6.8e-3` |
 | Generation | `//tests:generate_parity_test` | exact identifiers | identical on every committed step |
@@ -201,7 +201,7 @@ phase has a golden of its own. `tools/nanochat test //tests:precision_bf16
 --config bf16` runs every row of that table.
 
 fp8 takes no parity golden. The reference converts nothing on the fixture model:
-`src/fp8_policy.h` converts a matrix multiply only when both dimensions are
+`src/graph/fp8_policy.h` converts a matrix multiply only when both dimensions are
 divisible by 16 with the smaller at least 128, and this model is hidden 32 with
 vocabulary 64. An fp8 golden would be a byte-for-byte duplicate of a bf16 one,
 which is a duplicate and not a case. The fp8 verdict is the fp8 section of the
@@ -254,7 +254,7 @@ and keep every persistent value in fp32. The parity target is the reference
 
 `backends/cuda/kernels/fp8.cu` holds the quantize side and the shared rounding
 function. `GemmScaledFp8` runs through `cublasLt` in `backends/cuda/gemm.cu`.
-`src/fp8_policy.h` decides which operation is eligible. The CPU backend rounds
+`src/graph/fp8_policy.h` decides which operation is eligible. The CPU backend rounds
 fp8 values without a GPU
 ([emulation-engine.md](emulation-engine.md#bf16-and-fp8)).
 
@@ -447,7 +447,7 @@ excludes the small gate matrices, which lose more than they gain.
 
 The token embedding and the value embeddings are gathers, so they never
 convert. The reference casts them to the compute type for the forward and
-keeps the fp32 master. `src/fp8_policy.h` implements the rule as the one
+keeps the fp32 master. `src/graph/fp8_policy.h` implements the rule as the one
 assignment.
 
 #### The assignment at depth 24
@@ -552,7 +552,7 @@ The reference shares the parameter the same way through
 
 The checkpoint needs no addition, because the tree keeps no scale state: a
 resume reproduces every scale exactly. An fp8 build writes an fp32 checkpoint,
-and `src/train.cc` already converts a non-fp32 compute type to fp32 on save.
+and `src/harness/train.cc` already converts a non-fp32 compute type to fp32 on save.
 
 ### Invariants
 

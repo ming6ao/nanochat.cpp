@@ -33,7 +33,7 @@
 // record: its contract is the per-stage parity tests, which own a bound each.
 //
 // Container. The trace reuses the little-endian record layout that
-// `src/container.h` owns, under its own 8-byte magic `NANONUM1`:
+// `src/data/record_file.h` owns, under its own 8-byte magic `NANONUM1`:
 // `[magic][u32 version][u32 count]`, then one
 // `[u16 name_len][name][u8 dtype][u8 ndim][u64 shape...][payload]` per record.
 // The strings travel as `kUInt8` byte payloads.

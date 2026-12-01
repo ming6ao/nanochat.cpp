@@ -120,7 +120,7 @@ PRECISIONS = ("fp32", "bf16", "fp8")
 #: reference: it keeps bf16 compute and converts the eligible multiplies.
 REFERENCE_DTYPE = {"fp32": "float32", "bf16": "bfloat16", "fp8": "bfloat16"}
 
-#: The smallest matrix dimension ``src/fp8_policy.h`` converts, and the size of
+#: The smallest matrix dimension ``src/graph/fp8_policy.h`` converts, and the size of
 #: the fixture model's hidden dimension. The second number is what keeps fp8 out
 #: of reach for the committed fixture family.
 FP8_MIN_DIMENSION = 128
@@ -295,7 +295,7 @@ def apply_precision(precision: str) -> str:
 
     ``fp8`` is refused rather than approximated. The reference path is
     ``nanochat/fp8.py``, which calls ``torch._scaled_mm`` and so needs a device
-    of compute capability 8.9 or 9.0. ``src/fp8_policy.h`` also converts a
+    of compute capability 8.9 or 9.0. ``src/graph/fp8_policy.h`` also converts a
     matrix multiply only when both dimensions are divisible by 16 with the
     smaller at least ``FP8_MIN_DIMENSION``, and the fixture model is hidden 32
     with vocabulary 64, so no multiply would convert even on a capable device.
@@ -308,7 +308,7 @@ def apply_precision(precision: str) -> str:
             "--precision fp8 is not available, and this generator does not "
             "approximate it. The reference path (nanochat/fp8.py) calls "
             "torch._scaled_mm, which needs a device of compute capability 8.9 "
-            "or 9.0. src/fp8_policy.h converts a matrix multiply only when "
+            "or 9.0. src/graph/fp8_policy.h converts a matrix multiply only when "
             "both dimensions are divisible by 16 with the smaller at least "
             f"{FP8_MIN_DIMENSION}, and the fixture model is hidden 32 with "
             "vocabulary 64, so no multiply would convert. Record the eligible "

@@ -299,7 +299,8 @@ TEST(CapsTest, Harness) {
     if ((from_profile & ~precision_bits) == 0) {
       std::printf(
           "  NOTE: the derived profile entry for \"%s\" carries no device "
-          "mask, so the caps.json derivation (src/device_profile.cc) has not "
+          "mask, so the caps.json derivation (src/spec/device_profile.cc) has "
+          "not "
           "run yet; direction 2 is reported instead of asserted: %s\n",
           join_key.c_str(), BitNames(missing).c_str());
     } else

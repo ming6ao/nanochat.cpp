@@ -4,7 +4,7 @@
 // The Linear GEMM shapes of one model shape.
 //
 // A Linear layer of `in` inputs and `out` outputs, over `rows` token positions,
-// issues three calls of the seam from `src/ops.cc`: `LinearForward`,
+// issues three calls of the seam from `src/graph/ops.cc`: `LinearForward`,
 // `LinearDgrad`, and `LinearWgrad`. The three functions below fill the same
 // `GemmParams` those call sites fill, so the shape table and the call sites
 // cannot disagree about the contract of one layer.
@@ -25,7 +25,7 @@ namespace kernels {
 namespace linear_shape {
 
 // One Linear layer. The weight is `out` by `in`, which is PyTorch's Linear
-// convention and the layout `src/ops.cc` reads.
+// convention and the layout `src/graph/ops.cc` reads.
 struct Layer {
   const char* name;
   int in;

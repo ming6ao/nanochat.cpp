@@ -1,7 +1,7 @@
 // tests/sft_parity_test.cc -- the R3 reader and driver gate (phase F).
 //
-// Runs the real `nanochat_cli sft` driver of `src/sft_command.cc` over the
-// committed packed shard (`tests/data/sft_rows_fixture.nchsft`) from the
+// Runs the real `nanochat_cli sft` driver of `src/harness/sft_command.cc` over
+// the committed packed shard (`tests/data/sft_rows_fixture.nchsft`) from the
 // committed base checkpoint (`tests/data/sft_base_fixture.ckpt`) with the
 // pinned settings of sections 5.1
 // to 5.4, then compares what the driver printed and what it wrote against the
@@ -61,7 +61,7 @@
 #include "gtest/gtest.h"
 #include "nanochat/checkpoint_metadata.h"
 #include "nanochat/data.h"
-#include "src/sft_shard.h"
+#include "src/data/sft_shard.h"
 #include "tests/oracle_fixture.h"
 #include "tests/param_stage.h"
 #include "tests/test_main.h"

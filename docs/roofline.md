@@ -72,7 +72,7 @@ The model has three inputs. Each one has one owner and one stored form.
 
 | Input | Source | Stored in |
 |---|---|---|
-| The operation counters | The model configuration | A counter struct in `src/performance_model.cc` |
+| The operation counters | The model configuration | A counter struct in `src/harness/performance_model.cc` |
 | The precision assignment | The fp8 rule and the layer set | `docs/precision.md` [The fp8 tier](precision.md#the-fp8-tier) |
 | The device limits | The device profile table | `include/nanochat/device_profile.h` |
 | The launch cost | A device property | The device profile table |
@@ -83,7 +83,7 @@ appears in the attainment record only, and never in the estimator.
 ## The operation counter table
 
 The tree counts the total arithmetic today. `EstimateFlopsPerToken` in
-`src/performance_model.cc` returns one number. The model needs the parts, each
+`src/harness/performance_model.cc` returns one number. The model needs the parts, each
 with its precision.
 
 Add one struct beside `NumMatmulParams` and `CountParams`:
@@ -203,7 +203,7 @@ that layout for every step. This is a design requirement, not a tuning detail.
 
 The limit table is a declaration, not a header. Each device entry in
 `backends/<name>/caps.json` states the rates and the cost, and
-`src/device_profile.cc` derives one profile row from it. A device bring-up
+`src/spec/device_profile.cc` derives one profile row from it. A device bring-up
 adds one entry and no row anywhere else.
 
 | Field | Meaning |

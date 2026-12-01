@@ -430,7 +430,7 @@ int64_t nanochat_param_write(nanochat_model* model, int index, int grad,
 // `NCMDL001` file, so an older checkpoint still loads in process.
 void nanochat_save(nanochat_model* model, const char* path);
 void nanochat_load(nanochat_model* model, const char* path);
-// The checkpoint container surface. The byte layout lives in `src/data.cc`
+// The checkpoint container surface. The byte layout lives in `src/data/data.cc`
 // only; this surface lets a host tool build and inspect a container without
 // repeating the layout. The C++ training runtime does not need it.
 //

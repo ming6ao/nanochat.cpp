@@ -37,7 +37,7 @@ CHECKED_DIRS = ("docs", "spec")
 #: The single files the check reads, relative to the same root.
 CHECKED_FILES = (
     ".bazelrc",
-    "src/commands.cc",
+    "src/harness/commands.cc",
     "python/nanochat_cpp/_entry.py",
     "tools/sandbox/profiles.json",
     "tools/env_vars.py",
@@ -66,7 +66,7 @@ def _runfiles_root() -> Path:
     for candidate in candidates:
         if ((candidate / TOOL).is_file()
                 and (candidate / "docs/build.md").is_file()
-                and (candidate / "src/commands.cc").is_file()):
+                and (candidate / "src/harness/commands.cc").is_file()):
             return candidate
     tried = ", ".join(str(candidate) for candidate in candidates)
     raise AssertionError(f"no runfiles root carries {TOOL}: tried {tried}")

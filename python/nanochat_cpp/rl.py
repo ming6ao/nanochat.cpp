@@ -222,7 +222,7 @@ def _parse_message(line: str) -> tuple[str, dict[str, str]]:
 
 
 class _Worker:
-    """The client half of the worker pipe protocol (src/rl_worker.h)."""
+    """The client half of the worker pipe protocol (src/harness/rl_worker.h)."""
 
     def __init__(self, process: subprocess.Popen) -> None:
         self._process = process

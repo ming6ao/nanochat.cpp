@@ -91,7 +91,7 @@ filegroup(
 )
 
 # The build-document gate (docs/build.md). `--check` compares the subcommand
-# table with `src/commands.cc` and the configuration table with the tracked
+# table with `src/harness/commands.cc` and the configuration table with the tracked
 # Bazel configuration, and it holds the prose rules of the document: no file
 # position, no calendar date outside the log, no bare label, and no link that
 # reaches no heading. `--write` rewrites the two marked regions and touches no
@@ -203,8 +203,8 @@ py_test(
         "//python:tests/session_test.py",
         "//python:tests/supervisor_test.py",
         "//python:tests/toolchain_test.py",
-        "//src:hw_gate.cc",
-        "//src:train_command.cc",
+        "//src/runtime:hw_gate.cc",
+        "//src/harness:train_command.cc",
         "//tests:BUILD.bazel",
         "//tests:cuda_sim_preload_test.cc",
         "//tests:cuda_sim_preload_test.sh",
@@ -244,7 +244,7 @@ py_test(
 # T0 gate for the capability vocabulary and the seam tiers
 # (docs/contract.md). `--check` compares capability names and values,
 # build claims against the seam and fused registrations, block kinds against
-# src/model_spec.cc, and every seam symbol against the tier table. Mutation
+# src/spec/model_spec.cc, and every seam symbol against the tier table. Mutation
 # cases cover both build-claim directions and tier classification. Hermetic and
 # CPU-only: the standard library, no torch, no GPU, no CUDA toolchain, so it
 # rides the default `-gpu` test leg.
@@ -259,9 +259,9 @@ py_test(
         "//include/nanochat:kernels.h",
         "//include/nanochat:tensor.h",
         "//docs:contract.md",
-        "//src:capability_names.h",
-        "//src:device_profile.cc",
-        "//src:model_spec.cc",
+        "//src/spec:capability_names.h",
+        "//src/spec:device_profile.cc",
+        "//src/spec:model_spec.cc",
     ],
     size = "small",
 )
@@ -303,7 +303,7 @@ py_test(
         "//:README.md",
         "//docs:markdown",
         "//python:nanochat_cpp",
-        "//src:commands.cc",
+        "//src/harness:commands.cc",
         "//tools/sandbox:profiles.json",
         "env_vars.py",
     ],

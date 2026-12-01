@@ -44,8 +44,8 @@ owns the probe list.
 
 Every number below is for depth 24, sequence 2048, batch 16 per GPU, and the
 value embeddings on. The source is the model-fit engine, which mirrors
-`BuildTrainWorkspace` in `src/model.cc` and `NanochatOptimizer::Build` in
-`src/optim.cc`.
+`BuildTrainWorkspace` in `src/graph/model.cc` and `NanochatOptimizer::Build` in
+`src/optim/optim.cc`.
 
 | Group | bf16 activations | fp8 activations |
 |---|---:|---:|
@@ -96,7 +96,7 @@ power of two. At depth 24 the result is 1,048,576 for both horizons below.
 | 12:1 | 8.76 billion | 8,356 | 4.18 times 10^19 FLOPs |
 
 The arithmetic count comes from `EstimateFlopsPerToken` in
-`src/performance_model.cc`, which returns 4.775 billion FLOPs per token for
+`src/harness/performance_model.cc`, which returns 4.775 billion FLOPs per token for
 this configuration.
 
 Use the 8:1 ratio for the GPT-2 comparison. The reference uses ratio 8 for the

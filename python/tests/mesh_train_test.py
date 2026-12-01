@@ -63,7 +63,7 @@ class MeshTrainClientTest(unittest.TestCase):
             self.assertEqual(len(rows), 2)
             self.assertEqual(rows[0]["step"], 1)
             # One version covers the job, the record, and the summary, so the
-            # driver's version 2 appears in both files (src/mesh_train.h).
+            # driver's version 2 appears in both files (src/dist/mesh_train.h).
             self.assertEqual(rows[0]["version"], 2)
             self.assertIn("device_loss", rows[0])
             self.assertEqual(len(rows[0]["device_loss"]), 1)

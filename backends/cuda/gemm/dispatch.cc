@@ -2,8 +2,8 @@
 //
 // The Muon rows are derived from `muon_shape.h`, which `muon.cu` also uses, so
 // the list and the call sites cannot drift. The Linear rows come from
-// `linear_shape.h`, which fills the same `GemmParams` that `src/ops.cc` fills,
-// at the token count of one micro-batch of the throughput shape.
+// `linear_shape.h`, which fills the same `GemmParams` that `src/graph/ops.cc`
+// fills, at the token count of one micro-batch of the throughput shape.
 //
 // A shipped run does not read the list at all: the warpgroup body's judge
 // answers a shipped call. The list is the row set the benchmark reports.

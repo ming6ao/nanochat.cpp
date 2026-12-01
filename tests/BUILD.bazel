@@ -53,7 +53,7 @@ cc_library(
     ],
     deps = [
         "//include/nanochat:nanochat",
-        "//src:record_file",
+        "//src/data:record_file",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
     ],
@@ -220,9 +220,9 @@ cc_test(
     deps = [
         "@abseil-cpp//absl/status",
         "//include/nanochat:nanochat",
-        # `Checkpoint` lives with the workflow (`src/data.cc`), and
+        # `Checkpoint` lives with the workflow (`src/data/data.cc`), and
         # `BuildComputePrecision`/`PrecisionName` live in
-        # `src/performance_model.cc`, so the precision gate can report the build.
+        # `src/harness/performance_model.cc`, so the precision gate can report the build.
         "//src:model",
     ] + gtest_deps(),
     size = "small",
@@ -358,12 +358,12 @@ cc_test(
     deps = [
         ":oracle_fixture",
         "//include/nanochat:nanochat",
-        # `Checkpoint` lives with the workflow (`src/data.cc`) and the shard
-        # reader with the mesh training driver (`src/sft_shard.cc`).
+        # `Checkpoint` lives with the workflow (`src/data/data.cc`) and the shard
+        # reader with the mesh training driver (`src/data/sft_shard.cc`).
         "//src:model",
         # The pack fixture is JSON: one strict reader, the same one that reads
         # `spec.json` and `caps.json`.
-        "//src:json",
+        "//src/spec:json",
         # A parse reports a status, and the test reads its message.
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
@@ -393,9 +393,9 @@ cc_test(
         ":oracle_fixture",
         "@abseil-cpp//absl/status",
         "//include/nanochat:nanochat",
-        # The optimizer-state records (`src/optim_state.h`) live with the
+        # The optimizer-state records (`src/optim/optim_state.h`) live with the
         # workflow, so the warm start restores the moments through the same two
-        # functions `src/train.cc` uses.
+        # functions `src/harness/train.cc` uses.
         "//src:model",
     ] + gtest_deps(),
     size = "small",
@@ -604,7 +604,7 @@ cc_test(
         ":oracle_fixture",
         "//include/nanochat:nanochat",
         "//src:model",
-        "//src:rl",
+        "//src/harness:rl",
     ] + gtest_deps(),
     size = "small",
 )
@@ -630,7 +630,7 @@ cc_test(
         ":oracle_fixture",
         "//include/nanochat:nanochat",
         "//src:model",
-        "//src:rl",
+        "//src/harness:rl",
     ] + gtest_deps(),
     size = "small",
     tags = ["gpu"],
@@ -705,7 +705,7 @@ cc_test(
         "//src:model",
         # The declarations are JSON, so the test parses them with the same
         # reader the derivation uses instead of a second hand-rolled scanner.
-        "//src:json",
+        "//src/spec:json",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
     ] + gtest_deps(),
@@ -730,10 +730,10 @@ cc_test(
     defines = precision_defines(),
     deps = [
         "//include/nanochat:nanochat",
-        "//src:model_spec",
-        # `src/plan_internal.h` is the fabricated-device seam: the test supplies
+        "//src/spec:model_spec",
+        # `src/spec/plan_internal.h` is the fabricated-device seam: the test supplies
         # the device's answer and the registration table itself.
-        "//src:plan",
+        "//src/spec:plan",
         "@abseil-cpp//absl/status",
     ] + gtest_deps(),
     size = "small",
@@ -763,9 +763,9 @@ cc_test(
         "//include/nanochat:nanochat",
         # The fabricated second model goes through the real spec reader and the
         # real derivation, so a rename cannot pass as a second model.
-        "//src:model_spec",
+        "//src/spec:model_spec",
         # tolerances.json and the manifest are JSON: one reader for both.
-        "//src:json",
+        "//src/spec:json",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
     ] + gtest_deps(),
@@ -936,7 +936,7 @@ cc_test(
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
         "//include/nanochat:nanochat",
-        "//src:device_profile",
+        "//src/spec:device_profile",
         "//src:model",
     ] + gtest_deps(),
     size = "small",
@@ -1082,7 +1082,7 @@ cc_binary(
         "//backends/cuda:launch_probe",
         "//include/nanochat:nanochat",
         # To derive the expected caps from the profile name the run simulates.
-        "//src:device_profile",
+        "//src/spec:device_profile",
     ] + gtest_deps(),
 )
 
@@ -1331,7 +1331,7 @@ test_suite(
         ":sft_step_parity_test",
         ":train_parity_test",
         "//backends/cudasim:seam_test",
-        "//src:model_oracle_test",
+        "//src/graph:model_oracle_test",
         "//tests:family_emu_test",
         "//tests:kernel_emu_test",
         "//tests:reduction_emu_test",

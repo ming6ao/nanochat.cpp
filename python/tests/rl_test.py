@@ -23,7 +23,7 @@ from nanochat_cpp import _entry, rl, toolchain
 from nanochat_cpp.api import Config
 
 # A stand-in for the persistent worker. It speaks the protocol of
-# `src/rl_worker.h`, records every request it receives, and records its own
+# `src/harness/rl_worker.h`, records every request it receives, and records its own
 # argument list so a case can pin the load flag the bridge passes it.
 FAKE_WORKER = '''#!{python}
 import json

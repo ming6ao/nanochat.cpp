@@ -42,12 +42,12 @@ cc_library(
     # nothing.
     alwayslink = True,
     copts = nanochat_copts(),
-    # `//src:device_profile` declares its precision locally, so this target
+    # `//src/spec:device_profile` declares its precision locally, so this target
     # states its own.
     local_defines = precision_defines(),
     deps = [        "//include/nanochat:nanochat",
         # The capability table the launch, shared-memory, and cuBLAS rules read.
-        "//src:device_profile",
+        "//src/spec:device_profile",
         ":cuda_device_prop_prefix",
     ],
 )
