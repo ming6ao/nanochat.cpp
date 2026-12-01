@@ -179,59 +179,10 @@ int DriveTheRealBackend(const std::string& profile_name) {
   EXPECT_TRUE(host_c.size() == static_cast<std::size_t>(kM) * kN)
       << "the device-to-host copy returned the output";
 
-  // The scaled fp8 path. The mock records and validates the cublasLt call
-  // shape; it does not compute. Only an fp8 profile accepts the call, so the
-  // block is guarded by the capability.
-  if (caps.HasFeature(nanochat::kFeatureFp8Gemm)) {
-    constexpr int kFp8 = 16;
-    const std::size_t fp8_count = static_cast<std::size_t>(kFp8) * kFp8;
-    std::uint8_t* qx =
-        static_cast<std::uint8_t*>(nanochat::kernels::Alloc(fp8_count));
-    std::uint8_t* qw =
-        static_cast<std::uint8_t*>(nanochat::kernels::Alloc(fp8_count));
-    float* scale_x =
-        static_cast<float*>(nanochat::kernels::Alloc(sizeof(float)));
-    float* scale_w =
-        static_cast<float*>(nanochat::kernels::Alloc(sizeof(float)));
-    // The forward output is the compute type.
-    nanochat::ComputeType* y = static_cast<nanochat::ComputeType*>(
-        nanochat::kernels::Alloc(fp8_count * sizeof(nanochat::ComputeType)));
-    const bool allocated = qx != nullptr && qw != nullptr &&
-                           scale_x != nullptr && scale_w != nullptr &&
-                           y != nullptr;
-    EXPECT_TRUE(allocated) << "the fp8 buffers allocate";
-    if (allocated) {
-      // A finite, positive scale: the mock checks the range, not the value.
-      const float one = 1.0f;
-      nanochat::kernels::Memcpy(scale_x, &one, sizeof(float),
-                                nanochat::CopyDir::kHostToDevice);
-      nanochat::kernels::Memcpy(scale_w, &one, sizeof(float),
-                                nanochat::CopyDir::kHostToDevice);
-      nanochat::ScaledGemmParams scaled;
-      scaled.m = kFp8;
-      scaled.n = kFp8;
-      scaled.k = kFp8;
-      scaled.transpose_b = true;
-      scaled.format_a = nanochat::Fp8Format::kE4M3;
-      scaled.format_b = nanochat::Fp8Format::kE4M3;
-      scaled.scale_a = scale_x;
-      scaled.scale_b = scale_w;
-      // The scaled fp8 tier is withdrawn, so a call that names no arm stops on
-      // the host (Part 3 section 4, and docs/contract.md). The arm is named
-      // here, as `src/hw_gate.cc` names it, so the call reaches cublasLt and
-      // the mock records that interposition.
-      setenv("NANOCHAT_GEMM_FP8", "cublas", 1);
-      nanochat::kernels::GemmScaledFp8(nanochat::GemmMode::kForward, scaled, qx,
-                                       qw, y);
-      unsetenv("NANOCHAT_GEMM_FP8");
-      nanochat::kernels::Synchronize();
-    }
-    nanochat::kernels::Free(qx);
-    nanochat::kernels::Free(qw);
-    nanochat::kernels::Free(scale_x);
-    nanochat::kernels::Free(scale_w);
-    nanochat::kernels::Free(y);
-  }
+  // No fp8 case runs. No declaration promises the tier, so the mock would
+  // refuse the call and `gemm.cu` treats that refusal as fatal
+  // (`docs/precision.md`). The case returns when a declaration names the
+  // tier.
 
   nanochat::kernels::Free(a);
   nanochat::kernels::Free(b);
