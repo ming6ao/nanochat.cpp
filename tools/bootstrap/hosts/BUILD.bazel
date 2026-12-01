@@ -1,0 +1,16 @@
+# tools/bootstrap/hosts/ — the tracked examples of a host Bazel file.
+#
+# `.bazelrc` selects no compiler and no host budget on purpose, so a host states
+# its own. Each file here is a template: a host copies it to
+# `.nanochat/bazelrc`, which `try-import` reads and git ignores. The document is
+# `docs/prerequisites.md`; the note for the directory is
+# `tools/bootstrap/README.md`.
+#
+# A template travels as data, because a test compares the file a document names
+# with the file it copies. Nothing compiles it.
+
+package(default_visibility = ["//visibility:public"])
+
+exports_files([
+    "wsl2.bazelrc",
+])

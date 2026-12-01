@@ -119,7 +119,8 @@ from its own package names.
 - `gcc-12`, because CUDA 12.0 rejects the distribution default gcc 13 for the
   host pass. Any recent compiler builds the CPU gates; the device compile needs
   exactly 12. The tracked `.bazelrc` selects no compiler on purpose; a host
-  file states its own choice, and `.bazelrc.wsl` is the tracked example.
+  file states its own choice, and
+  `tools/bootstrap/hosts/wsl2.bazelrc` is the tracked example.
   `tools/nanochat` also resolves the compiler itself, so the state below
   builds with no host file at all.
 - The CUDA toolkit, for the device compile only. The Ubuntu archive does not

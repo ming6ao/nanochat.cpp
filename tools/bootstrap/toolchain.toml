@@ -68,7 +68,7 @@ needed_by = ["build"]
 detect = { binary = "gcc-12", args = ["-dumpversion"], pattern = "([0-9]+)" }
 host = "Install a C++ compiler that accepts C++20. Any recent version builds every CPU and emulation gate; the device compile needs exactly 12. `tools/nanochat` resolves the compiler and passes it with `--repo_env=CC`, and `tools/bootstrap/bootstrap.py install --write-bazelrc` states the same pair in the host file for a hand-run Bazel."
 apt = { section = "compiler", packages = ["gcc-12", "g++-12", "libc6-dev"], dest = "{local}/toolchain/gcc", bin = "usr/bin", sysroot = "{local}/toolchain/gcc", wrapper = ["gcc-12", "g++-12"] }
-note = "CUDA 12.0 rejects the distribution default gcc 13, so the device compile needs this pair. The tracked `.bazelrc` selects no compiler, and `.bazelrc.wsl` shows the host file that pins this one."
+note = "CUDA 12.0 rejects the distribution default gcc 13, so the device compile needs this pair. The tracked `.bazelrc` selects no compiler, and `tools/bootstrap/hosts/wsl2.bazelrc` shows the host file that pins this one."
 
 [cuda_toolkit]
 name = "CUDA toolkit"

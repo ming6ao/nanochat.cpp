@@ -1,6 +1,8 @@
-# Host file for the WSL2 workstation. Copy it to the host file:
+# Host file for the WSL2 workstation: the tracked example of a host file.
+# Copy it to the ignored host file that `.bazelrc` imports:
 #
-#   mkdir -p .nanochat && cp .bazelrc.wsl .nanochat/bazelrc
+#   mkdir -p .nanochat
+#   cp tools/bootstrap/hosts/wsl2.bazelrc .nanochat/bazelrc
 #
 # `tools/bootstrap/bootstrap.py install --write-bazelrc` writes the same two
 # lines when this host has the CUDA toolkit, so the copy is only needed when a

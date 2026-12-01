@@ -11,3 +11,12 @@
 # and the host artifacts that follow it. It holds binaries, never a BUILD file,
 # and Bazel must not walk it.
 .nanochat
+
+# The editor language server's index (`.gitignore` states why it lives here). It
+# is a build product of clangd, not source, and it is large.
+.cache
+
+# The coding agent's session state: transcripts and worktrees, one directory per
+# session. No target reads it, and walking it costs a full scan on every
+# `bazel build //...`.
+.pi

@@ -1,0 +1,21 @@
+# Line endings and binary detection.
+#
+# One checkout is one byte stream on every host: tracked text is LF, and Git
+# never converts it on the way in or out. The tree is built on Linux and WSL2
+# and read from Windows checkouts, where a CRLF conversion would change the
+# bytes a test compares and a digest the build pins.
+* text=auto eol=lf
+
+# The committed fixtures are byte-exact inputs to a parity test, such as the
+# oracle container and the model rows. Git must not diff them as text, and it
+# must not filter a line ending out of them.
+*.bin binary
+*.ckpt binary
+*.nctoken binary
+*.nchsft binary
+*.parquet binary
+*.zst binary
+
+# The notebooks are JSON and stay text, so a review sees a cell rather than
+# "binary file changed". They are host procedures, not library code.
+*.ipynb text eol=lf

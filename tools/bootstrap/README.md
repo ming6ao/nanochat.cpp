@@ -16,6 +16,7 @@ person editing the directory needs.
 | `packages.lock.toml` | The digests: one section per repository, one row per package file |
 | `bootstrap.py` | The installer and the checker, standard library only |
 | `host_packages.py` | The host release, the package resolution, and the unpacking |
+| `hosts/` | The tracked examples of a host Bazel file |
 
 `toolchain.toml` holds four entries because the rest of the tree owns its pins:
 `.bazelversion` holds the Bazel version, `MODULE.bazel.lock` holds the module
@@ -92,6 +93,22 @@ still finds a digest for every file it downloads.
 Adding a release is one row in `SUITES` and `CODENAMES`, a `cuda.` row in
 `CUDA_REPOSITORIES` when it has a repository, `pin` run over every release, and
 a case in `HostDiscoveryTest`.
+
+## The host Bazel file
+
+The tracked `.bazelrc` sets no compiler and no host budget, so a host states its
+own in `NANOCHAT_LOCAL_DIR/bazelrc`, which `try-import` reads and git ignores.
+`hosts/` holds the tracked examples of that file: a host copies the one that
+matches it, then changes what it needs.
+
+```bash
+mkdir -p .nanochat
+cp tools/bootstrap/hosts/wsl2.bazelrc .nanochat/bazelrc
+```
+
+`install --write-bazelrc` writes the same lines from the pins when the host has
+the CUDA toolkit, so the copy is only needed when the file states more than the
+installer does. A template is data, not a build input: no target compiles it.
 
 ## Where an install writes
 
