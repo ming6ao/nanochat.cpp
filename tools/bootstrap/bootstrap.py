@@ -10,8 +10,10 @@ directory and unpacked there with ``dpkg-deb -x``, which runs no script.
 
 An entry this host already satisfies is used as it stands, so a system compiler
 and a system toolkit are left alone. An entry with an ``apt`` table is installed
-into the local directory when its probe fails. What neither rule reaches
-carries a ``host`` description, and the script prints it.
+into the local directory when its probe fails. An entry whose repository serves
+no series this tree pins is that host's own step, so ``install`` reports it and
+does not fail on it. What neither rule reaches carries a ``host`` description,
+and the script prints it.
 
 Everything is written into one directory: ``.nanochat`` beside this checkout, or
 the directory ``NANOCHAT_LOCAL_DIR`` names. No file a host wrote at the checkout
@@ -26,7 +28,7 @@ command that runs a sandboxed job. See ``AGENTS.md``.
     python3 tools/bootstrap/bootstrap.py install
     python3 tools/bootstrap/bootstrap.py install --from /media/usb
     python3 tools/bootstrap/bootstrap.py install --dry-run --json
-    python3 tools/bootstrap/bootstrap.py pin --release 22.04,24.04
+    python3 tools/bootstrap/bootstrap.py pin --release 22.04,24.04,26.04
 
 Exit status: 0 when every entry that this host can satisfy is satisfied, 1 when
 one is not, 2 for a usage error.
@@ -426,7 +428,26 @@ def legacy() -> list[tuple[Path, Path]]:
     return found
 
 
-def report(entries: list[dict], only_installable: bool = False) -> int:
+def installable(entry: dict, host: host_packages.Host | None) -> bool:
+    """True when this host can install the entry's package set.
+
+    A toolkit repository that serves no series this tree pins makes the entry
+    the host's own step, so `install` reports it and does not fail on it.
+    """
+    table = entry.get("apt") or {}
+    return bool(table) and host_packages.can_install(host, table)
+
+
+def this_host() -> host_packages.Host | None:
+    """This host, or None when it is one the package sets cannot serve."""
+    try:
+        return host_packages.read_host()
+    except Failure:
+        return None
+
+
+def report(entries: list[dict], only_installable: bool = False,
+           host: host_packages.Host | None = None) -> int:
     """Print the state of every entry. The status the command returns.
 
     ``check`` returns a failure for every entry that is not satisfied, because
@@ -444,7 +465,8 @@ def report(entries: list[dict], only_installable: bool = False) -> int:
             warn(line)
         if status == "ok":
             continue
-        if only_installable and not (entry.get("download") or entry.get("apt")):
+        if only_installable and not (entry.get("download")
+                                     or installable(entry, host)):
             continue
         failures += 1
     return 1 if failures else 0
@@ -457,15 +479,20 @@ def warm() -> int:
     return subprocess.run([str(entry), "build"], check=False).returncode
 
 
-def apt_plan(entry: dict) -> dict:
-    """The package plan one entry states, for a JSON report."""
+def apt_plan(entry: dict, host: host_packages.Host | None = None) -> dict:
+    """The package plan one entry states, for a JSON report.
+
+    The names are the entry's own pinned names, and ``installable`` is this
+    host's answer about them.
+    """
     table = entry.get("apt") or {}
     if not table:
         return {}
     return {"section": str(table.get("section", "")),
             "packages": host_packages.expand_names(
                 [str(name) for name in table.get("packages", [])], table),
-            "destination": str(table.get("dest", ""))}
+            "destination": str(table.get("dest", "")),
+            "installable": host_packages.can_install(host, table)}
 
 
 def write_cuda_path(entry: dict) -> bool:
@@ -492,10 +519,10 @@ def write_cuda_path(entry: dict) -> bool:
     return True
 
 
-def install_packages(entry: dict, dry_run: bool) -> None:
+def install_packages(entry: dict, host: host_packages.Host,
+                     dry_run: bool) -> None:
     """Install one entry's package set into the local directory."""
     table = entry.get("apt") or {}
-    host = host_packages.read_host()
     lock = host_packages.load_lock(LOCK)
     if not host_packages.install_entry(entry, local_dir(), host, lock, dry_run):
         return
@@ -516,8 +543,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--from", dest="offline", default="",
                         help="read the artifacts from a directory, not the "
                              "network")
-    parser.add_argument("--release", default="22.04,24.04",
-                        help="the releases `pin` reads (default: both)")
+    parser.add_argument("--release", default="22.04,24.04,26.04",
+                        help="the releases `pin` reads (default: all three)")
     parser.add_argument("--dry-run", action="store_true",
                         help="report what install would do, and change nothing")
     parser.add_argument("--write-bazelrc", action="store_true",
@@ -537,6 +564,7 @@ def main(argv: list[str] | None = None) -> int:
             host_packages.generate(entries, local_dir(), LOCK, releases)
             say(f"pin       {LOCK} written")
             return 0
+        host = this_host()
         if arguments.json:
             state = {}
             for entry in entries:
@@ -546,7 +574,7 @@ def main(argv: list[str] | None = None) -> int:
                     "found": found,
                     "pin": str(entry.get("pin", "")),
                     "path": resolve(entry) or "",
-                    "apt": apt_plan(entry),
+                    "apt": apt_plan(entry, host),
                     "host": str(entry.get("host", "")),
                 }
             print(json.dumps(state, indent=2))
@@ -559,19 +587,27 @@ def main(argv: list[str] | None = None) -> int:
             for entry in entries:
                 if probe(entry)[0] == "ok":
                     continue
+                table = entry.get("apt") or {}
+                # A host this script cannot read fails here, as it did before,
+                # but a host whose repository serves no toolkit does not: the
+                # entry is that host's own step, and the report says so.
+                usable = bool(table) and offline is None
+                if usable and host is None:
+                    host = host_packages.read_host()
                 if arguments.dry_run:
-                    if entry.get("apt") and offline is None:
-                        install_packages(entry, True)
+                    if usable and installable(entry, host):
+                        install_packages(entry, host, True)
                     continue
                 if entry.get("download"):
                     install_binary(entry, offline)
-                elif entry.get("apt") and offline is None:
-                    install_packages(entry, False)
+                elif usable and installable(entry, host):
+                    install_packages(entry, host, False)
             if arguments.write_bazelrc and not arguments.dry_run:
                 if write_bazelrc(entries):
                     say(f"install   compiler pin written to {bazelrc()}")
         status = report(entries,
-                        only_installable=arguments.action == "install")
+                        only_installable=arguments.action == "install",
+                        host=host)
         for source, destination in legacy():
             warn(f"legacy    {source.name:<16} move it to {destination}")
             status = 1

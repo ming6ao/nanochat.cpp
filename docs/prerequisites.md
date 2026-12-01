@@ -81,8 +81,9 @@ copy of the two downloads serves any machine.
 
 The two package sets carry a second pin: `tools/bootstrap/packages.lock.toml`
 holds the digest of every file `install` may download. The toolkit row names the
-package series, which is 12.9. A host with a system toolkit at or above 12.0
-keeps it, so the series applies only to a host that has none.
+package series, which is 12.9, and it applies where NVIDIA publishes that
+series. A host with a system toolkit at or above 12.0 keeps it, so the series
+applies only to a host that has none.
 
 Bazelisk reads `.bazelversion`, so the version of Bazel itself is that file's
 subject and not this one. The Bazel modules and every fetched archive are
@@ -101,6 +102,20 @@ release from `/etc/os-release`, takes the NVIDIA repository for that release,
 and reads the digests from the lock file. `host_packages.py` states the
 mechanism.
 
+The supported releases are 22.04, 24.04, and 26.04. The compiler set resolves
+from the Ubuntu archive on all three. The toolkit resolves only where NVIDIA
+publishes the pinned 12.9 series, which is `ubuntu2204`, `ubuntu2404`, and
+`wsl-ubuntu`, the one repository every WSL2 host reads. NVIDIA's `ubuntu2604`
+repository starts at 13.x, so on 26.04 the toolkit is the host's own step:
+`check` reports it, `install` neither installs nor fails on it, and every gate
+still runs through the emulation tier with `--no-compile`.
+
+The lock file holds one `compiler.<base>` section per release, and a
+`cuda.<base>` section only where the toolkit is served. 26.04 also publishes
+`amd64v3` package indexes beside `amd64`; `pin` records both variants in the
+one section, so a host whose CPU lacks the newer variant installs the same set
+from its own package names.
+
 - `gcc-12`, because CUDA 12.0 rejects the distribution default gcc 13 for the
   host pass. Any recent compiler builds the CPU gates; the device compile needs
   exactly 12. The tracked `.bazelrc` selects no compiler on purpose; a host
@@ -110,7 +125,10 @@ mechanism.
 - The CUDA toolkit, for the device compile only. The Ubuntu archive does not
   hold a toolkit, so the packages come from NVIDIA's own repository. A host
   without a toolkit runs every correctness gate through the emulation tier,
-  with `--no-compile` on the profiled run.
+  with `--no-compile` on the profiled run. On 26.04 the toolkit comes from
+  NVIDIA's `ubuntu2604` repository, which carries 13.x, or from the runfile
+  installer; the tree's device compile is pinned to 12.x, so that leg is
+  untested there and the host states its own choice with `CUDA_HOME`.
 
 A host that is not Ubuntu, or that has no `apt-get` and no `dpkg-deb`, gets the
 entry's description instead. The same is true of a caller who names an offline

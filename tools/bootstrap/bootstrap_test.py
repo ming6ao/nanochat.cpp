@@ -404,6 +404,67 @@ class HostStepTest(unittest.TestCase):
         self.assertEqual(self.run_main("install", "--manifest", str(path)), 1)
 
 
+class InstallableTest(unittest.TestCase):
+    """An entry this host cannot serve is its own step, not a failure."""
+
+    HOST = host_packages.Host("26.04", "ubuntu2604", "ubuntu2604", "x86_64",
+                              False)
+
+    def entry(self) -> dict:
+        return {"name": "CUDA toolkit", "pin": "12.0",
+                "enforce": "minimum",
+                "detect": {"binary": "no-such-nvcc"},
+                "apt": {"section": "cuda", "series": "12-9",
+                        "packages": ["cuda-nvcc-{v}"],
+                        "dest": "{local}/toolchain/cuda-{d}",
+                        "wrapper": ["nvcc"]},
+                "host": "Install the toolkit with this host's own tools."}
+
+    def test_install_leaves_it_to_the_host_and_check_reports_it(self) -> None:
+        with mock.patch.dict(os.environ, {"PATH": ""}), \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(bootstrap.report([self.entry()],
+                                              only_installable=True,
+                                              host=self.HOST), 0)
+            self.assertEqual(bootstrap.report([self.entry()],
+                                              host=self.HOST), 1)
+
+    def test_install_still_refuses_a_release_it_cannot_serve(self) -> None:
+        """`install` aborts on a release, as it did before this change."""
+        scratch = tempfile.TemporaryDirectory(prefix="nanochat_release_")
+        self.addCleanup(scratch.cleanup)
+        root = Path(scratch.name)
+        manifest = root / "toolchain.toml"
+        manifest.write_text(
+            "version = 1\n"
+            "[toolkit]\nname = 'CUDA toolkit'\npin = '12.0'\n"
+            "enforce = 'minimum'\nneeded_by = ['build']\n"
+            "detect = { binary = 'no-such-nvcc' }\n"
+            "host = 'Install the toolkit with this host tools.'\n"
+            "apt = { section = 'cuda', series = '12-9', "
+            "packages = ['cuda-nvcc-{v}'], dest = '{local}/cuda', "
+            "wrapper = ['nvcc'] }\n", encoding="utf-8")
+        refused = host_packages.Failure("Ubuntu 20.04 is not supported")
+        stderr = io.StringIO()
+        with mock.patch.dict(os.environ,
+                             {bootstrap.LOCAL_DIR_ENV: str(root / "local")}), \
+                mock.patch.object(bootstrap, "REPO_ROOT", root), \
+                mock.patch.object(host_packages, "read_host",
+                                  side_effect=refused), \
+                mock.patch.object(bootstrap, "this_host", return_value=None), \
+                contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(stderr):
+            code = bootstrap.main(["install", "--manifest", str(manifest)])
+        self.assertEqual(code, 1)
+        self.assertIn("20.04", stderr.getvalue())
+
+    def test_the_json_plan_states_whether_this_host_can_install_it(self) -> None:
+        self.assertEqual(bootstrap.apt_plan(self.entry(), self.HOST),
+                         {"section": "cuda", "packages": ["cuda-nvcc-12-9"],
+                          "destination": "{local}/toolchain/cuda-{d}",
+                          "installable": False})
+
+
 class HostDiscoveryTest(unittest.TestCase):
     """Which release this is, and which repository serves it."""
 
@@ -431,6 +492,39 @@ class HostDiscoveryTest(unittest.TestCase):
                                        "6.2.0-26-generic", "x86_64")
         self.assertEqual(host.base, "ubuntu2204")
         self.assertEqual(host.key, "compiler.ubuntu2204")
+
+    def test_the_newest_release_names_its_own_suite(self) -> None:
+        host = host_packages.read_host('ID=ubuntu\nVERSION_ID="26.04"\n',
+                                       "7.0.0-14-generic", "x86_64")
+        self.assertEqual(host.base, "ubuntu2604")
+        self.assertEqual(host.cuda, "ubuntu2604")
+        self.assertEqual(host.key, "compiler.ubuntu2604")
+        self.assertEqual(host.cuda_key, "cuda.ubuntu2604")
+
+    def test_a_release_whose_repository_serves_the_toolkit(self) -> None:
+        host = host_packages.read_host(self.RELEASE, "6.8.0", "x86_64")
+        table = {"series": "12-9", "section": "cuda"}
+        self.assertTrue(host.serves_toolkit)
+        self.assertEqual(host_packages.series_for(host, table), "12-9")
+        self.assertTrue(host_packages.can_install(host, table))
+
+    def test_a_release_whose_repository_starts_later_is_a_host_step(self) -> None:
+        """NVIDIA's `ubuntu2604` repository holds 13.x, not the pinned 12.9."""
+        host = host_packages.read_host('ID=ubuntu\nVERSION_ID="26.04"\n',
+                                       "7.0.0-14-generic", "x86_64")
+        table = {"series": "12-9", "section": "cuda"}
+        self.assertFalse(host.serves_toolkit)
+        self.assertEqual(host_packages.series_for(host, table), "")
+        self.assertFalse(host_packages.can_install(host, table))
+        self.assertTrue(host_packages.can_install(host, {"section": "compiler"}))
+
+    def test_a_wsl_host_serves_the_toolkit_on_any_release(self) -> None:
+        """One `wsl-ubuntu` repository serves every WSL2 host."""
+        host = host_packages.read_host(
+            'ID=ubuntu\nVERSION_ID="26.04"\n',
+            "6.6.87.2-microsoft-standard-WSL2", "x86_64")
+        self.assertEqual(host.cuda, "wsl-ubuntu")
+        self.assertTrue(host.serves_toolkit)
 
     def test_another_distribution_is_refused(self) -> None:
         with self.assertRaises(host_packages.Failure) as caught:
@@ -563,11 +657,17 @@ class LockTest(unittest.TestCase):
             for name, digest in rows.items():
                 self.assertRegex(digest, SHA256, f"{section} {name}")
 
-    def test_every_supported_host_has_a_section(self) -> None:
+    def test_every_supported_host_has_a_compiler_section(self) -> None:
         for base in host_packages.SUITES.values():
             self.assertIn(f"compiler.{base}", self.lock)
-            self.assertIn(f"cuda.{base}", self.lock)
         self.assertIn("cuda.wsl-ubuntu", self.lock)
+
+    def test_a_toolkit_section_exists_only_where_it_is_served(self) -> None:
+        for base in host_packages.SUITES.values():
+            if base in host_packages.TOOLKIT_REPOSITORIES:
+                self.assertIn(f"cuda.{base}", self.lock)
+            else:
+                self.assertNotIn(f"cuda.{base}", self.lock)
 
     def test_a_toolkit_section_holds_only_the_toolkit(self) -> None:
         """The compiler set supplies the C library, so no row repeats it."""

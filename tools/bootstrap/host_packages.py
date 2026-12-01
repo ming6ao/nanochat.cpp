@@ -19,6 +19,7 @@ import platform
 import shutil
 import subprocess
 import tempfile
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -33,15 +34,30 @@ CUDA_REPOSITORIES = {
                   "ubuntu2404/x86_64/",
     "wsl-ubuntu": "https://developer.download.nvidia.com/compute/cuda/repos/"
                   "wsl-ubuntu/x86_64/",
+    "ubuntu2604": "https://developer.download.nvidia.com/compute/cuda/repos/"
+                  "ubuntu2604/x86_64/",
 }
+
+#: The repositories that serve the toolkit series the pin file names.
+#: NVIDIA's `ubuntu2604` repository starts at 13.x, so a host that resolves to
+#: it reads the toolkit entry's `host` description instead, and the lock file
+#: holds no `cuda.ubuntu2604` section. `wsl-ubuntu` serves one repository for
+#: every release, because WSL2 hosts share it.
+TOOLKIT_REPOSITORIES = ("ubuntu2204", "ubuntu2404", "wsl-ubuntu")
 
 #: The Ubuntu archive, and the release each supported version names.
 ARCHIVE = "http://archive.ubuntu.com/ubuntu/"
-SUITES = {"22.04": "ubuntu2204", "24.04": "ubuntu2404"}
-CODENAMES = {"22.04": "jammy", "24.04": "noble"}
+SUITES = {"22.04": "ubuntu2204", "24.04": "ubuntu2404",
+          "26.04": "ubuntu2604"}
+CODENAMES = {"22.04": "jammy", "24.04": "noble", "26.04": "resolute"}
 
 #: The archive components. `gcc-12` is in universe.
 COMPONENTS = ("main", "universe")
+
+#: The index directories one release may publish. Ubuntu 26.04 adds
+#: `amd64v3`, which apt reads on a CPU that supports it, so the lock file
+#: names both variants. An older release publishes the plain one only.
+ARCHITECTURES = ("binary-amd64", "binary-amd64v3")
 
 #: The package that signs the NVIDIA repository, and the one architecture this
 #: tree builds on.
@@ -84,6 +100,11 @@ class Host:
         """The lock section that holds this host's toolkit packages."""
         return f"cuda.{self.cuda}"
 
+    @property
+    def serves_toolkit(self) -> bool:
+        """True when the repository serves the pinned toolkit series."""
+        return self.cuda in TOOLKIT_REPOSITORIES
+
     def __str__(self) -> str:
         where = "WSL2" if self.wsl else "native"
         return f"Ubuntu {self.release} {self.arch} ({where})"
@@ -117,7 +138,7 @@ def read_host(os_release: str | None = None, kernel: str | None = None,
     fields = read_os_release(os_release)
     if fields.get("ID") != "ubuntu":
         raise Failure(f"{fields.get('ID', 'this host')} is not Ubuntu; the "
-                      "tree supports Ubuntu 22.04 and 24.04")
+                      f"tree supports Ubuntu {', '.join(sorted(SUITES))}")
     release = fields.get("VERSION_ID", "")
     if release not in SUITES:
         raise Failure(f"Ubuntu {release or 'unknown'} is not supported; the "
@@ -187,20 +208,47 @@ def known_digests(lock: dict[str, dict[str, str]], host: Host,
     return {**lock.get(host.key, {}), **lock.get(host.cuda_key, {})}
 
 
-def values(apt: dict, local: Path | None = None) -> dict[str, str]:
+def series_for(host: Host | None, apt: dict) -> str:
+    """The series one package set resolves to on this host, or ``""``.
+
+    A set that names no ``series`` needs none. A toolkit set resolves to the
+    series the pin file states only where the host's repository serves it, so
+    a release whose repository starts later reads the entry's ``host`` step.
+    """
+    if "series" not in apt:
+        return ""
+    if host is None or not host.serves_toolkit:
+        return ""
+    return str(apt["series"])
+
+
+def can_install(host: Host | None, apt: dict) -> bool:
+    """True when this host can resolve the set.
+
+    A set that names no series needs none, and a toolkit set needs the series
+    its repository serves.
+    """
+    return series_for(host, apt) != "" or "series" not in apt
+
+
+def values(apt: dict, local: Path | None = None,
+           series: str | None = None) -> dict[str, str]:
     """The fields an ``apt`` table may name: the series, dotted and dashed."""
-    series = str(apt.get("series", ""))
-    return {"local": str(local or ""), "v": series, "d": series.replace("-", ".")}
+    name = str(apt.get("series", "")) if series is None else series
+    return {"local": str(local or ""), "v": name,
+            "d": name.replace("-", ".")}
 
 
-def expand_names(names: list[str], apt: dict) -> list[str]:
+def expand_names(names: list[str], apt: dict,
+                 series: str | None = None) -> list[str]:
     """The package names with the series filled in, so the pin stays short."""
-    return [name.format(**values(apt)) for name in names]
+    return [name.format(**values(apt, None, series)) for name in names]
 
 
-def expand_path(text: str, apt: dict, local: Path) -> Path:
+def expand_path(text: str, apt: dict, local: Path,
+                series: str | None = None) -> Path:
     """A destination or strip path, with ``{local}`` and the series filled in."""
-    return Path(text.format(**values(apt, local))).expanduser()
+    return Path(text.format(**values(apt, local, series))).expanduser()
 
 
 def split_deb(name: str) -> tuple[str, str]:
@@ -266,8 +314,13 @@ def sources(work: Path, host: Host, with_cuda: bool) -> None:
 
 
 def apt(work: Path, host: Host, arguments: list[str],
-        status: Path | None) -> str:
-    """Run ``apt-get`` against the private state in ``work``. Its output."""
+        status: Path | None, variants: bool = True) -> str:
+    """Run ``apt-get`` against the private state in ``work``. Its output.
+
+    ``variants`` selects the architecture variant the host's CPU supports,
+    which is where `amd64v3` comes from, or states the plain architecture so
+    the lock file pins both.
+    """
     empty = work / "empty"
     for path in (empty, work / "state/lists/partial",
                  work / "cache/archives/partial"):
@@ -282,6 +335,8 @@ def apt(work: Path, host: Host, arguments: list[str],
                "-o", f"Dir::Log={empty}",
                "-o", "APT::Get::List-Cleanup=0",
                "-o", "Debug::NoLocking=1"]
+    if not variants:
+        options += ["-o", "APT::Architecture-Variants="]
     result = subprocess.run(["apt-get", *options, *arguments],
                             capture_output=True, text=True, check=False)
     if result.returncode != 0:
@@ -298,14 +353,15 @@ def prepare(work: Path, host: Host, with_cuda: bool) -> None:
 
 
 def resolve(work: Path, host: Host, packages: list[str],
-            status: Path | None) -> list[tuple[str, int]]:
+            status: Path | None,
+            variants: bool = True) -> list[tuple[str, int]]:
     """The files a resolution needs: each name and its size in bytes.
 
     ``--print-uris`` resolves without downloading, so a plan is one index read.
     """
     output = apt(work, host, ["install", "--download-only", "--print-uris",
                               "--no-install-recommends", "--no-upgrade",
-                              "-y", *packages], status)
+                              "-y", *packages], status, variants)
     files: list[tuple[str, int]] = []
     for line in output.splitlines():
         parts = line.split(" ")
@@ -316,6 +372,21 @@ def resolve(work: Path, host: Host, packages: list[str],
         if name:
             files.append((name, int(parts[2]) if parts[2].isdigit() else 0))
     return files
+
+
+def resolve_every_variant(work: Path, host: Host, packages: list[str],
+                          status: Path | None) -> list[tuple[str, int]]:
+    """The files a resolution needs, for the plain architecture and the host's.
+
+    Ubuntu 26.04 publishes `amd64v3` indexes beside `amd64`, and apt reads the
+    variant this CPU supports. The lock file holds both, so a host without the
+    newer variant installs the same set from its own name.
+    """
+    files = resolve(work, host, packages, status)
+    known = {name for name, _ in files}
+    return files + [item for item in
+                    resolve(work, host, packages, status, variants=False)
+                    if item[0] not in known]
 
 
 def verify(names: list[str], known: dict[str, str], where: str) -> None:
@@ -398,7 +469,8 @@ def unpack(files: list[Path], destination: Path, strip: str) -> None:
                 link.symlink_to(Path("usr") / name)
 
 
-def wrapper(destination: Path, apt: dict, local: Path) -> list[Path]:
+def wrapper(destination: Path, apt: dict, local: Path,
+            series: str | None = None) -> list[Path]:
     """Write one shell script per tool, and return them.
 
     A script is necessary where a symbolic link is not: a tool reads its own
@@ -406,8 +478,8 @@ def wrapper(destination: Path, apt: dict, local: Path) -> list[Path]:
     the search path. ``exec`` passes the real path.
     """
     bindir = str(apt.get("bin", "bin"))
-    root = expand_path(str(apt["sysroot"]), apt, local) if apt.get("sysroot") \
-        else None
+    root = expand_path(str(apt["sysroot"]), apt, local, series) \
+        if apt.get("sysroot") else None
     # A sysroot is stated only when the tree holds the C library headers: a
     # host that has them system wide keeps its own.
     sysroot = root is not None and (root / "usr/include/stdio.h").is_file()
@@ -439,12 +511,17 @@ def install_entry(entry: dict, local: Path, host: Host,
     """
     table = entry.get("apt") or {}
     section = str(table.get("section", ""))
+    series = series_for(host, table)
     packages = expand_names([str(name) for name in table.get("packages", [])],
-                            table)
+                            table, series)
     if not section or not packages:
         raise Failure(f"{entry.get('name')}: the apt table is incomplete")
+    if not can_install(host, table):
+        raise Failure(f"{entry.get('name')}: {host} serves no "
+                      f"{table.get('series')} package set; the host supplies "
+                      "it")
     known = known_digests(lock, host, section)
-    destination = expand_path(str(table.get("dest", "")), table, local)
+    destination = expand_path(str(table.get("dest", "")), table, local, series)
     toolkit = section == "cuda"
     work = local / "apt" / section
     shutil.rmtree(work, ignore_errors=True)
@@ -468,27 +545,51 @@ def install_entry(entry: dict, local: Path, host: Host,
               f"{' '.join(packages)}")
     else:
         unpack(fetched, destination,
-               str(expand_path(str(strip), table, local)) if strip else "")
-        wrapper(destination, table, local)
+               str(expand_path(str(strip), table, local, series))
+               if strip else "")
+        wrapper(destination, table, local, series)
     shutil.rmtree(work, ignore_errors=True)
     return bool(fetched)
+
+
+def publishes_variants(url: str, suite: str) -> bool:
+    """True when the release publishes an index per architecture variant."""
+    address = (f"{url}dists/{suite}/{COMPONENTS[0]}/{ARCHITECTURES[-1]}/"
+               "Packages.gz")
+    request = urllib.request.Request(address, method="HEAD")
+    try:
+        with urllib.request.urlopen(request, timeout=60):
+            return True
+    except OSError:
+        return False
 
 
 def index_digests(url: str, suite: str | None) -> dict[str, str]:
     """File name to sha256 for one repository, read from its own index.
 
     ``suite`` names a distribution repository, whose index sits under
-    ``dists/``. A flat repository, which is how NVIDIA publishes, keeps its
+    ``dists/``, once per component and architecture variant that release
+    publishes. A flat repository, which is how NVIDIA publishes, keeps its
     index at the root.
     """
-    addresses = [f"{url}dists/{suite}/{component}/binary-amd64/Packages.gz"
-                 for component in COMPONENTS] if suite else \
-        [f"{url}Packages.gz"]
+    if suite:
+        addresses = [f"{url}dists/{suite}/{component}/{architecture}/"
+                     "Packages.gz"
+                     for component in COMPONENTS
+                     for architecture in ARCHITECTURES]
+    else:
+        addresses = [f"{url}Packages.gz"]
     table: dict[str, str] = {}
     for address in addresses:
         try:
             with urllib.request.urlopen(address, timeout=300) as response:
                 body = gzip.decompress(response.read())
+        except urllib.error.HTTPError as failure:
+            # A release that predates a variant publishes no index for it.
+            if failure.code == 404 and address.endswith(
+                    f"/{ARCHITECTURES[-1]}/Packages.gz"):
+                continue
+            raise Failure(f"{address}: {failure}") from None
         except OSError as failure:
             raise Failure(f"{address}: {failure}") from None
         for stanza in body.decode("utf-8", "replace").split("\n\n"):
@@ -509,7 +610,9 @@ def generate(entries: list[dict], local: Path, path: Path,
 
     A clean host is ``/dev/null`` as the installed set, so a section holds a row
     for every package a new machine needs. One work directory per host serves
-    both sections, and each index is read once.
+    both sections, and each index is read once. A host whose repository serves
+    no series this tree pins writes no section, so the entry is the host's own
+    step there.
     """
     for release in releases:
         if release not in SUITES:
@@ -527,6 +630,13 @@ def generate(entries: list[dict], local: Path, path: Path,
         shutil.rmtree(work, ignore_errors=True)
         work.mkdir(parents=True, exist_ok=True)
         prepare(work, host, True)
+        variants = publishes_variants(ARCHIVE, CODENAMES[host.release])
+        if variants:
+            # A release that publishes an index per architecture variant needs
+            # both, because the lock file names both: apt reads the newer one
+            # on a CPU that supports it, and a host without it resolves the
+            # plain index that `apt-get update` also fetches here.
+            apt(work, host, ["update"], None, variants=False)
         archive.setdefault(host.release,
                            index_digests(ARCHIVE, CODENAMES[host.release]))
         cuda.setdefault(host.cuda, index_digests(CUDA_REPOSITORIES[host.cuda],
@@ -534,15 +644,17 @@ def generate(entries: list[dict], local: Path, path: Path,
         for entry in entries:
             table = entry.get("apt") or {}
             section = str(table.get("section", ""))
-            if not section:
+            if not section or not can_install(host, table):
                 continue
             packages = expand_names(
-                [str(name) for name in table.get("packages", [])], table)
+                [str(name) for name in table.get("packages", [])], table,
+                series_for(host, table))
             # The compiler is supplied before the toolkit is resolved, so the
             # toolkit section holds no archive package.
             status = Path("/dev/null") if section == "compiler" \
                 else status_with(work, None, provides(sections, host))
-            files = resolve(work, host, packages, status)
+            files = resolve_every_variant(work, host, packages, status) \
+                if variants else resolve(work, host, packages, status)
             digests = dict(archive[host.release])
             if section == "cuda":
                 digests.update(cuda[host.cuda])
