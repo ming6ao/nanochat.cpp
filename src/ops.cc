@@ -40,6 +40,19 @@ namespace ops {
 
 namespace {
 
+// The caps of the device this process runs on, read once.
+//
+// `kernels::GetCaps()` is not free on the CUDA backend: it asks the driver for
+// the current device and that device's properties, so a caller that reads it
+// per pass pays a driver round trip per pass. The readers below are per pass
+// and per block, not per step, so the answer is cached here. A process owns one
+// device, which is the rule this file already follows; `SelectDevice` is the
+// collective's, and a process that selects a device builds its graph after it.
+const Caps& DeviceCaps() {
+  static const Caps caps = kernels::GetCaps();
+  return caps;
+}
+
 // **The pointwise floor, enforced where a step is issued.** A pointwise pass
 // that moves less than one launch of traffic reports the dispatch and not the
 // memory rate, so the family's rule of `nanochat/pointwise_class.h` refuses it.
@@ -65,10 +78,14 @@ void RefusePointwiseBelowTheFloor(const PointwiseParams& params,
   (void)which;
   return;
 #endif
-  const Caps caps = kernels::GetCaps();
-  if (!caps.is_device) return;
-  const std::string name = caps.device_name != nullptr ? caps.device_name : "";
-  const pointwise_class::Budget budget = pointwise_class::BudgetForDevice(name);
+  // The budget is built once: a pass reads it on every call, and a device's
+  // rates are a constant of the run.
+  static const pointwise_class::Budget budget = [] {
+    const Caps& caps = DeviceCaps();
+    if (!caps.is_device) return pointwise_class::Budget{};
+    return pointwise_class::BudgetForDevice(
+        caps.device_name != nullptr ? caps.device_name : "");
+  }();
   if (!budget.Stated()) return;
   const pointwise_class::Verdict verdict =
       pointwise_class::Judge(params, budget);
@@ -104,10 +121,7 @@ bool FiniteArg(ScalarArg arg) {
 // training step at 4096 token positions therefore took 2.2 s on an H100 at 10
 // percent device utilization.  `GetCaps` is read once: a process owns one
 // device, which is the rule the rest of this file already follows.
-bool Fused(std::uint64_t feature) {
-  static const Caps caps = kernels::GetCaps();
-  return caps.HasFeature(feature);
-}
+bool Fused(std::uint64_t feature) { return DeviceCaps().HasFeature(feature); }
 
 // The classifier's fused family reads `row_scale` in device code, one entry per
 // row (`backends/cuda/kernels/classifier.cu`, `params.row_scale[row]`). A host
