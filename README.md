@@ -47,10 +47,22 @@ reference.
 ## Requirements
 
 - Linux, or WSL2 on Windows.
-- GCC 12, or a host compiler that CUDA 12.0 supports. Bazel 9.2.0 arrives
-  through Bazelisk.
+- Python 3.10 or newer, git, and Bazelisk. Bazel 9.2.0 arrives through
+  Bazelisk, and the style gate reads one pinned clang-format release.
+- GCC 12, or a host compiler that CUDA 12.0 supports, for the device build.
 - CUDA 12.0 and an NVIDIA GPU for the CUDA backend.
-- Python 3.10 or newer for the Python surface.
+
+Install the host toolchain without root, then check it:
+
+```bash
+python3 tools/bootstrap/bootstrap.py install
+tools/nanochat doctor
+```
+
+The script verifies each download against a pinned digest, and it runs no
+command that needs root. It prints the two recipes that do: the compiler pair
+and the CUDA toolkit, which only the device build needs.
+[docs/prerequisites.md](docs/prerequisites.md) states the four pins.
 
 The development host GPU is below `sm_75`, so the tree does not support it and
 no device target names it. The tree targets Hopper (`sm_90`).
@@ -106,7 +118,9 @@ tools/nanochat test --profile h100
 is fast and parallel, so use it for the inner loop. `T1 GPU` checks one tiny
 shape per kernel. `T2 GPU` runs the full oracle and a small training run. Both
 use the GPU queue. The emulation tier is CPU only, and it covers a device that
-is not on this host. [docs/testing.md](docs/testing.md) gives the tiers and the
+is not on this host. A host with no CUDA toolkit adds `--no-compile` to the
+profiled run, which skips the device build and keeps every value comparison.
+[docs/testing.md](docs/testing.md) gives the tiers and the
 gate list.
 
 ## Train a base model
@@ -295,7 +309,8 @@ tests/              oracle fixtures, parity tests, and the numeric trace
 bindings/           the C ABI for the Python surface
 python/             compute, planning, chat evaluation, and orchestration
 notebooks/          Kaggle setup, the pipeline job, and host helpers
-tools/              entry point, GPU queue, sandbox, fixtures, simulator
+tools/              entry point, bootstrap, GPU queue, sandbox, fixtures,
+                    simulator
 docs/               reference and how-to
 ```
 
@@ -319,6 +334,8 @@ docs/               reference and how-to
   the remote paths.
 - [docs/post-training.md](docs/post-training.md): SFT, RL, and the chain.
 - [docs/python.md](docs/python.md): the Python API and the toolchain.
+- [docs/prerequisites.md](docs/prerequisites.md): what a host installs
+  before it builds, and the command that installs it without root.
 - [docs/hosts.md](docs/hosts.md): the toolchain, the resources, and the
   notebooks.
 - [docs/h100-run-book.md](docs/h100-run-book.md): the run book for one

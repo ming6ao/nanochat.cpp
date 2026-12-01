@@ -85,6 +85,7 @@ test_suite(
         "//src:all",
         "//tests:all",
         "//tools:all",
+        "//tools/bootstrap:all",
         "//tools/modal:all",
     ],
 )
@@ -99,6 +100,7 @@ exports_files([
     "MODULE.bazel.lock",
     "README.md",
     ".bazelrc",
+    ".bazelversion",
     ".clang-format",
     "duckdb.BUILD",
 ])

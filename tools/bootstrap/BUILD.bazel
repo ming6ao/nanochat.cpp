@@ -1,0 +1,46 @@
+# tools/bootstrap/ — the host toolchain a clean machine installs before it
+# builds.
+#
+# `toolchain.toml` is the pin file. It holds only what `.bazelversion`,
+# `MODULE.bazel.lock`, and `python/pyproject.toml` cannot express, so a reader
+# never learns a second version of a thing the tree already pins.
+#
+# `bootstrap.py` is not a command of `tools/nanochat`. It runs before Bazel
+# exists, and it installs software, which is a different trust model from a
+# command that runs a sandboxed job (AGENTS.md). The document is
+# `docs/prerequisites.md`.
+#
+# The test is hermetic: three files as data, one temporary prefix, and no
+# compiler. It holds the pin file, the document, and the entry point's command
+# table together, in the shape `//tools:env_vars_test` holds a data table.
+
+package(default_visibility = ["//visibility:public"])
+
+load("@rules_python//python:defs.bzl", "py_test")
+
+exports_files([
+    "bootstrap.py",
+    "toolchain.toml",
+])
+
+py_test(
+    name = "bootstrap_test",
+    srcs = [
+        "bootstrap.py",
+        "bootstrap_test.py",
+    ],
+    data = [
+        "//:.bazelversion",
+        "//docs:markdown",
+        "//python:nanochat_cpp",
+        "toolchain.toml",
+    ],
+    main = "bootstrap_test.py",
+    imports = ["."],
+    size = "small",
+)
+
+test_suite(
+    name = "all",
+    tests = [":bootstrap_test"],
+)

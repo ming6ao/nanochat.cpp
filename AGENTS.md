@@ -49,6 +49,7 @@ through the integrator.
 | **Notebooks** | `notebooks/**` | `docs/hosts.md` |
 | **Simulator** | `tools/cuda_sim/**` (the API interposer, the emulation engine, `cuda_sim.map`, `check_symbols.py`), and `backends/cudasim/**` (the emulated backend: it serves the seam from the device sources, and it consumes `//backends/cpu:reference` and `//tools/cuda_sim/emu`) | `docs/emulation-engine.md`, frozen `tensor.h` |
 | **Build** | `MODULE.bazel`, `.bazelrc`, `BUILD.bazel` (setup only) | Architect |
+| **Bootstrap** | `tools/bootstrap/**` (`bootstrap.py`, `toolchain.toml`, `bootstrap_test.py`, `README.md`) | `docs/prerequisites.md`, the entry point's command table |
 
 The one-job chain of [docs/post-training.md](docs/post-training.md) adds no
 workstream, because decision D9 gives each of its files an owner that already

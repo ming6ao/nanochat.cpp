@@ -1,0 +1,64 @@
+# The host toolchain a clean machine installs before it builds.
+#
+# This file holds only what no standard pin file can express. Four entries, and
+# the rest of the tree keeps owning its own pins:
+#
+#   .bazelversion        the Bazel version, which Bazelisk honors
+#   MODULE.bazel.lock    the Bazel module graph and every fetched archive
+#   python/pyproject.toml  the Python distribution, whose base list is empty
+#
+# Nothing here repeats those. `bootstrap_test.py` holds this file, the document
+# `docs/prerequisites.md`, and the entry point's command table together, so a
+# row that gains a fifth entry or a drifted version fails a gate.
+#
+# `enforce` says how the version compares:
+#
+#   exact      the version must equal `pin`; a close version is a failure
+#   minimum    any version at or above `pin` passes
+#
+# `needed_by` names the entry-point command that needs the entry. It is a gate
+# name, not prose, and the test refuses a name the command table does not have.
+#
+# `detect` probes the host. `binary` is resolved on PATH. `args` and `pattern`
+# are optional: with `pattern` the first match group is the version, and without
+# it a found binary is enough.
+#
+# `download` is a user-space install: one URL, one digest, one destination.
+# `root` is a recipe this script prints and never runs.
+version = 1
+
+[bazelisk]
+name = "bazelisk"
+pin = "1.31.0"
+enforce = "minimum"
+needed_by = ["build", "test", "lint"]
+detect = { binary = "bazelisk" }
+download = { url = "https://github.com/bazelbuild/bazelisk/releases/download/v1.31.0/bazelisk-linux-amd64", sha256 = "37c6c243a5a0d2cb6a16a74012c108c47ae9eb5c0455251881e66e7f393a4ce1", dest = "~/.local/bin/bazelisk" }
+note = "The Bazel launcher. Any recent release honors `.bazelversion`, so the pin is a floor and not an equality."
+
+[clang_format]
+name = "clang-format"
+pin = "23.1.2"
+enforce = "exact"
+needed_by = ["lint"]
+detect = { binary = "clang-format", args = ["--version"], pattern = "([0-9]+\\.[0-9]+\\.[0-9]+)" }
+download = { url = "https://files.pythonhosted.org/packages/bf/4c/45eb711a171e20ee8954e1096d2b3e56c947dcf8a3c139fb3f9f91dc8529/clang_format-23.1.2-py2.py3-none-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", sha256 = "af35ba85532f1ba5b7790d936ecf85de48b10b0d9a8ef3b997c6b284841c5d04", unpack = "zip", member = "clang_format/data/bin/clang-format", dest = "~/.local/bin/clang-format" }
+note = "The style gate reads this version as a constant and refuses another one, because a different release can reformat files nobody touched. The wheel is unpacked, not installed: the tree gains no package."
+
+[gcc12]
+name = "gcc-12"
+pin = "12"
+enforce = "exact"
+needed_by = ["build"]
+detect = { binary = "gcc-12", args = ["-dumpversion"], pattern = "([0-9]+)" }
+root = ["apt-get install -y gcc-12 g++-12"]
+note = "CUDA 12.0 rejects the distribution default gcc 13, so the device compile needs this pair. The tracked `.bazelrc` selects no compiler, and `.bazelrc.wsl` shows the host file that pins this one."
+
+[cuda_toolkit]
+name = "CUDA toolkit"
+pin = "12.0"
+enforce = "minimum"
+needed_by = ["build"]
+detect = { binary = "nvcc", args = ["--version"], pattern = "release ([0-9]+\\.[0-9]+)" }
+root = ["<the NVIDIA CUDA 12.0 toolkit install for this distribution>"]
+note = "Only the device compile needs the toolkit. A host without it runs every correctness gate through the emulation tier, with `--no-compile`."

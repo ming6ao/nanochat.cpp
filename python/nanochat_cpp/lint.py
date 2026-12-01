@@ -249,6 +249,48 @@ def report(message: str, hits: list[str]) -> bool:
     return True
 
 
+#: The formatter version the tree is formatted with. A different release can
+#: reformat files the caller never touched, so the gate refuses one instead of
+#: reporting differences it did not cause. `tools/bootstrap/toolchain.toml`
+#: names the same pin, and `tools/bootstrap/bootstrap_test.py` holds the two
+#: together.
+REQUIRED_CLANG_FORMAT = "23.1.2"
+
+#: The repair command that both failure messages name.
+FORMATTER_INSTALL = "python3 tools/bootstrap/bootstrap.py install"
+
+
+def formatter_version(formatter: str) -> str:
+    """The version one formatter binary reports, or ``""`` when it cannot."""
+    result = subprocess.run([formatter, "--version"], capture_output=True,
+                            text=True, check=False)
+    for token in (result.stdout or result.stderr).split():
+        if token[:1].isdigit():
+            return token
+    return ""
+
+
+def resolve_formatter() -> tuple[str | None, int]:
+    """The formatter to run, and the status to return when there is none.
+
+    A formatter of another version is a failure and not a warning: the tree is
+    formatted with one release, and a second one produces a gate nobody can
+    reproduce.
+    """
+    formatter = shutil.which("clang-format")
+    if not formatter:
+        print(f"lint: clang-format is not on PATH; run: {FORMATTER_INSTALL}",
+              file=sys.stderr)
+        return None, 1
+    found = formatter_version(formatter)
+    if found != REQUIRED_CLANG_FORMAT:
+        print(f"lint: clang-format {found or 'unknown'} is not "
+              f"{REQUIRED_CLANG_FORMAT}; run: {FORMATTER_INSTALL}",
+              file=sys.stderr)
+        return None, 1
+    return formatter, 0
+
+
 def main(argv: list[str] | None = None) -> int:
     """Check the named files, or every tracked C++ source."""
     arguments = list(sys.argv[1:] if argv is None else argv)
@@ -256,10 +298,9 @@ def main(argv: list[str] | None = None) -> int:
     if not files:
         print("lint: no C++ sources to check", file=sys.stderr)
         return 1
-    formatter = shutil.which("clang-format")
-    if not formatter:
-        print("lint: clang-format is not on PATH", file=sys.stderr)
-        return 1
+    formatter, status = resolve_formatter()
+    if formatter is None:
+        return status
     failed = False
     result = subprocess.run([formatter, "--dry-run", "--Werror", *files],
                             cwd=REPO_ROOT, check=False)

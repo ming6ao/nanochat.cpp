@@ -21,6 +21,10 @@ from unittest import mock
 from nanochat_cpp import lint
 
 FORMATTER = """#!/bin/sh
+if [ "$1" = "--version" ]; then
+  echo "clang-format version {version}"
+  exit 0
+fi
 exit {code}
 """
 
@@ -40,8 +44,10 @@ class LintTest(unittest.TestCase):
     def tearDownClass(cls) -> None:
         cls.tmp.cleanup()
 
-    def write_formatter(self, code: int) -> None:
-        self.formatter.write_text(FORMATTER.format(code=code), encoding="utf-8")
+    def write_formatter(self, code: int,
+                        version: str = lint.REQUIRED_CLANG_FORMAT) -> None:
+        self.formatter.write_text(FORMATTER.format(code=code, version=version),
+                                  encoding="utf-8")
         self.formatter.chmod(stat.S_IRWXU)
 
     def write_source(self, name: str, text: str) -> str:
@@ -50,9 +56,10 @@ class LintTest(unittest.TestCase):
         path.write_text(text, encoding="utf-8")
         return str(path)
 
-    def run_lint(self, *paths: str, code: int = 0,
-                 on_path: bool = True) -> tuple[int, str, str]:
-        self.write_formatter(code)
+    def run_lint(self, *paths: str, code: int = 0, on_path: bool = True,
+                 version: str = lint.REQUIRED_CLANG_FORMAT
+                 ) -> tuple[int, str, str]:
+        self.write_formatter(code, version)
         path = str(self.bin_dir) if on_path else str(self.root / "empty")
         if not on_path:
             (self.root / "empty").mkdir()
@@ -258,6 +265,17 @@ class LintTest(unittest.TestCase):
         status, _, err = self.run_lint(source, on_path=False)
         self.assertEqual(status, 1)
         self.assertIn("lint: clang-format is not on PATH", err)
+
+    def test_a_foreign_formatter_version_fails_the_gate(self) -> None:
+        source = self.write_source("version.cc", "int a;\n")
+        status, _, err = self.run_lint(source, version="23.1.5")
+        self.assertEqual(status, 1)
+        self.assertIn("lint: clang-format 23.1.5 is not 23.1.2", err)
+
+    def test_the_pinned_formatter_version_passes(self) -> None:
+        source = self.write_source("pinned.cc", '#include "nanochat/x.h"\n')
+        status, _, err = self.run_lint(source)
+        self.assertEqual((status, err), (0, ""))
 
 
 if __name__ == "__main__":
