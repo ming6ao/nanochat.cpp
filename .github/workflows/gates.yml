@@ -1,0 +1,88 @@
+# .github/workflows/gates.yml — the check named `tools/ci/gates.sh`.
+#
+# Branch protection on `main` requires this check, requires the branch to be up
+# to date before merging, and requires linear history. The required context is
+# the *job* name, so this file and the protection rule must agree: rename the
+# job and the rule silently stops requiring anything, while the old context
+# never reports again and the merge button waits forever.
+#
+# The run is CPU and emulation only. `tools/ci/gates.sh` already degrades on a
+# host with no CUDA toolkit: `doctor` is not strict, the default target set is
+# `//:host_tests`, and the profiled suite runs with `--no-compile`. The GPU
+# tiers are a self-hosted runner and a second required check, not this file.
+#
+# `NANOCHAT_SANDBOX_BACKEND=none` is deliberate. A hosted runner has no
+# user-scoped systemd, so the launcher's probe would pick the same backend and
+# log it; stating it makes the log explicit. The sentinel the launcher sets
+# still satisfies `RequireSandboxOrDie`, and the job timeout is the backstop
+# that the cgroup quota would otherwise be.
+#
+# The first run downloads the pinned CUDA toolkit even though no gate uses it,
+# because the bootstrap installs every entry its probe reports missing. The
+# follow-up is a `--without NAME` option on the installer (or a CI pin file);
+# until then the `.nanochat` cache makes it a one-time cost.
+
+name: gates
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# A new push to the same ref supersedes the run in flight. The required check
+# is the one on the head commit, so an older run cannot block the merge.
+concurrency:
+  group: gates-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  gates:
+    name: tools/ci/gates.sh
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      NANOCHAT_SANDBOX_BACKEND: none
+      NANOCHAT_CACHE: ${{ github.workspace }}/.cache/nanochat
+      XDG_CONFIG_HOME: ${{ github.workspace }}/.config
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # The pinned Bazelisk and clang-format, and the compiler set the bootstrap
+      # unpacks without root. Keyed on the two pin files and the Bazel version.
+      - name: Restore the pinned host toolchain
+        uses: actions/cache@v4
+        with:
+          path: .nanochat
+          key: nanochat-${{ runner.os }}-${{ hashFiles('tools/bootstrap/toolchain.toml', 'tools/bootstrap/packages.lock.toml', '.bazelversion') }}
+
+      - name: Install the host toolchain
+        run: python3 tools/bootstrap/bootstrap.py install
+
+      # The downloaded archives, not the compiled outputs: the action cache is
+      # bounded at 20 GiB and does not belong in a 10 GiB Actions cache.
+      - name: Restore the Bazel repository cache
+        uses: actions/cache@v4
+        with:
+          path: .cache/nanochat/bazel/repo
+          key: bazel-repo-${{ runner.os }}-${{ hashFiles('MODULE.bazel', 'MODULE.bazel.lock') }}
+
+      - name: Gates
+        run: tools/ci/gates.sh
+
+      - name: Keep the logs when the gate fails
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gates-logs
+          path: |
+            /tmp/nanochat-sandbox.log
+            /tmp/nanochat-gpu.log
+          if-no-files-found: ignore
