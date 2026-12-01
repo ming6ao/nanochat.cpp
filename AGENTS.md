@@ -271,7 +271,7 @@ cc_test(
 
 The integrator runs, for each change that lands on `main`:
 
-- `tools/ci/gates.sh` (doctor, lint, and the CPU tests, in order, on one host).
+- `tools/ci/gates.sh` (doctor and lint, in order, on one host).
 - `tools/nanochat lint` (the Google C++ Style gate).
 - `bazel test //... --test_tag_filters=-gpu` (all CPU tests, under `t0-cpu`).
   A host with no CUDA toolkit states `tools/nanochat test` instead: it answers

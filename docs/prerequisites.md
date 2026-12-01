@@ -196,15 +196,21 @@ directory.
 
 ## Reaching the gates
 
-After the install, the per-commit gate runs three commands on a clean machine:
+After the install, the per-commit gate runs two commands on a clean machine:
 
 ```bash
 tools/nanochat doctor
 tools/nanochat lint
+```
+
+The CPU suite is a separate gate, because it compiles the tree and takes
+minutes:
+
+```bash
 tools/nanochat test
 ```
 
-The profiled run is a separate gate, on a host that can build the device set:
+The profiled run is a separate device gate:
 
 ```bash
 tools/nanochat test --profile h100 --no-compile
@@ -212,6 +218,6 @@ tools/nanochat test --profile h100 --no-compile
 
 A host with the toolkit drops `--no-compile`, and the profiled run then compiles
 the device backend for `sm_90` before it answers as that device.
-`tools/ci/gates.sh` runs the three per-commit gates in order. A container image
+`tools/ci/gates.sh` runs the two per-commit gates in order. A container image
 that carries them waits for a second machine or a forge that runs them.
 [hosts.md](hosts.md#host-differences) states what each class of host can run.

@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
-# The fast CPU gates of the merge gate (AGENTS.md 5.5), in order, on one host.
+# The fast, host-independent gates of the merge gate (AGENTS.md 5.5), in order,
+# on one host.
 #
 #   tools/ci/gates.sh
 #
-# Every gate goes through tools/nanochat, which applies the sandbox and the
-# build lock. The set is the fast, reliable one: the toolchain report, the style
-# gate, and the CPU test suite. Everything slower earns its own trigger and is
-# not here, so the per-commit gate stays a few minutes:
+# Every gate goes through tools/nanochat, which supplies the pinned tools. The
+# set is deliberately the two gates that need no compiler: the toolchain report
+# and the style gate. Everything that compiles or runs a test is a separate gate
+# with its own trigger, because the CPU suite takes minutes and some of its
+# tests read host state that a shared runner does not have:
 #
+#   tools/nanochat test                                  # the integrator's CPU gate
 #   tools/nanochat test --config=cudasim --suite graph   # a wave boundary
 #   tools/nanochat test --profile h100                   # a kernel change
-#
-# A host without the CUDA toolkit prints the toolchain report and runs the CPU
-# suite, which is the set it can build, instead of failing on the device one.
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
@@ -36,9 +36,3 @@ fi
 
 step lint
 tools/nanochat lint
-
-# The CPU suite: `//:host_tests`, which is every test this host can build without
-# the toolkit. It carries the unit, oracle, parity, and emulation tests, and the
-# two document gates, in a few minutes.
-step test
-tools/nanochat test
