@@ -61,18 +61,40 @@ tools/nanochat doctor
 ```
 
 The script verifies each download against a pinned digest, and it runs no
-command that needs root. It prints the two recipes that do: the compiler pair
-and the CUDA toolkit, which only the device build needs.
+command that needs root. It also unpacks the compiler pair and the CUDA
+toolkit into `.nanochat/toolchain/`, which only the device build needs. A host
+that already has either one keeps it.
 [docs/prerequisites.md](docs/prerequisites.md) states the four pins.
 
 ### Install the CUDA toolkit
 
-The device build needs CUDA 12.0 and GCC 12. You do not need a GPU to compile.
-You need a GPU only to run the result. The Ubuntu archive does not hold 12.0,
-so install it from NVIDIA's repository or the runfile installer. These
-commands need root.
+The device build needs a CUDA toolkit at or above 12.0 and GCC 12. You do not
+need a GPU to compile. You need a GPU only to run the result.
 
-For Ubuntu 22.04, NVIDIA's repository is one package and one install:
+`install` unpacks the toolkit for your own Ubuntu release. It reads the
+release, takes the matching NVIDIA repository, and picks the newest 12.x series
+that the repository holds:
+
+```bash
+python3 tools/bootstrap/bootstrap.py install --dry-run   # what it would do
+python3 tools/bootstrap/bootstrap.py install
+```
+
+The unpacked toolkit lands in `.nanochat/toolchain/cuda-12.9`, and the script
+states `CUDA_PATH` in `.nanochat/bazelrc`. `rules_cuda` reads that line. A host
+that already has a toolkit at or above 12.0 keeps it, and the script writes
+nothing.
+
+Check the answer:
+
+```bash
+nvcc --version
+tools/nanochat doctor
+```
+
+A host with no network installs the toolkit system wide instead. These
+commands need root. For Ubuntu 22.04, NVIDIA's repository is one package and
+one install:
 
 ```bash
 wget https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2204/x86_64/cuda-keyring_1.1-1_all.deb
@@ -83,9 +105,7 @@ sudo apt-get install cuda-toolkit-12-0
 
 Use the repository for your own Ubuntu release. The
 [CUDA 12.0 download archive](https://developer.nvidia.com/cuda-12-0-0-download-archive)
-states the runfile installer.
-
-Put `nvcc` on `PATH` and state the toolkit root:
+states the runfile installer. Put `nvcc` on `PATH` and state the toolkit root:
 
 ```bash
 export CUDA_PATH=/usr/local/cuda-12.0
@@ -94,15 +114,11 @@ export PATH="$CUDA_PATH/bin:$PATH"
 ```
 
 `rules_cuda` finds the toolkit through `CUDA_PATH`, then `ptxas` on `PATH`,
-then `/usr/local/cuda`. Check the answer:
-
-```bash
-nvcc --version
-tools/nanochat doctor
-```
+then `/usr/local/cuda`.
 
 On WSL2, install the toolkit inside the distribution. Do not install the Linux
-GPU driver there. The Windows driver supplies it.
+GPU driver there. The Windows driver supplies it. The script installs no driver
+package for that reason.
 
 On the GPU node, the driver supplies `libcuda.so.1`. The toolkit or the
 container image supplies `libcudart.so.12`, `libcublas.so.12`, and

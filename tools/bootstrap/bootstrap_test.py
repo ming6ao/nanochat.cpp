@@ -1,8 +1,8 @@
 """T0: the host bootstrap, its pins, and the document a person reads.
 
-The suite is hermetic. It reads three files as data — the pin file, the entry
-point's command table, and ``docs/prerequisites.md`` — and it exercises the two
-install paths, one success and one refusal, against a temporary prefix.
+The suite is hermetic: four files as data, one temporary prefix, and no
+compiler. It holds the pin file, the lock file, the document, and the entry
+point's command table together.
 
 Standard library only. See ``docs/prerequisites.md`` and ``CONTRIBUTING.md``.
 """
@@ -20,9 +20,11 @@ from pathlib import Path
 from unittest import mock
 
 import bootstrap
+import host_packages
 
 #: The files the checks read, from the workspace root.
 MANIFEST = "tools/bootstrap/toolchain.toml"
+LOCK = "tools/bootstrap/packages.lock.toml"
 ENTRY = "python/nanochat_cpp/_entry.py"
 DOCUMENT = "docs/prerequisites.md"
 
@@ -82,22 +84,39 @@ class ManifestTest(unittest.TestCase):
     def test_every_entry_says_how_this_host_satisfies_it(self) -> None:
         for entry in self.entries:
             self.assertTrue(entry.get("download") or entry.get("host")
-                            or entry.get("packages"),
+                            or entry.get("apt"),
                             f"{entry['name']} states no way to satisfy it")
+
+    def test_every_apt_table_is_complete(self) -> None:
+        """A package set states its section, its packages, and its home."""
+        for entry in self.entries:
+            table = entry.get("apt")
+            if not table:
+                continue
+            for key in ("section", "packages", "dest", "wrapper"):
+                self.assertIn(key, table, entry["name"])
+            self.assertRegex(table["dest"], r"^\{local\}/", entry["name"])
+            if "{v}" in str(table["packages"]):
+                self.assertIn("series", table, entry["name"])
 
     def test_every_package_list_holds_names(self) -> None:
         """A package list holds names, so it cannot carry a command."""
         for entry in self.entries:
-            for name in entry.get("packages", []):
+            table = entry.get("apt") or {}
+            for name in table.get("packages", []):
                 self.assertIsInstance(name, str, entry["name"])
                 self.assertNotIn(" ", name, entry["name"])
 
-    def test_the_manifest_names_no_package_manager(self) -> None:
-        """A pin file that serves every host names no distribution tool."""
+    def test_the_manifest_names_no_package_command(self) -> None:
+        """The pin file names packages, never the command that installs them.
+
+        The `apt` key names the mechanism the script owns, so a command here
+        would be a second statement of it.
+        """
         text = (ROOT / MANIFEST).read_text(encoding="utf-8").lower()
-        for manager in ("apt", "apt-get", "dpkg", "dnf", "yum", "pacman",
-                        "zypper", "apk", "emerge"):
-            self.assertNotRegex(text, rf"\b{manager}\b", manager)
+        for command in ("apt-get", "aptitude", "dpkg", "sudo", "dnf", "yum",
+                        "pacman", "zypper", "apk", "emerge"):
+            self.assertNotRegex(text, rf"\b{command}\b", command)
 
     def test_the_bazel_version_belongs_to_dot_bazelversion(self) -> None:
         binaries = [entry["detect"].get("binary") for entry in self.entries]
@@ -306,52 +325,28 @@ class InstallTest(unittest.TestCase):
 
 
 class HostStepTest(unittest.TestCase):
-    """What the host supplies itself: the command, or the description."""
+    """What is left for the host itself: the description, and nothing else."""
 
     DESCRIPTION = "Install a C++ compiler with this host's own tools."
 
-    def only(self, name: str):
-        """The path of one tool: the manager, and nothing else."""
-        return "/usr/bin/apt-get" if name == bootstrap.APT else None
-
-    def entry(self, packages=None) -> dict:
-        entry = {"name": "gcc", "pin": "12",
-                 "detect": {"binary": "no-such-gcc"},
+    def entry(self, satisfied: bool = False) -> dict:
+        entry = {"name": "gcc", "pin": "12", "enforce": "exact",
+                 "detect": {"binary": "sh", "args": ["-c", "echo 12"],
+                            "pattern": "([0-9]+)"},
                  "host": self.DESCRIPTION}
-        if packages is not None:
-            entry["packages"] = packages
+        if not satisfied:
+            entry["detect"] = {"binary": "no-such-gcc"}
         return entry
 
-    def test_the_command_names_the_pin_packages(self) -> None:
-        with mock.patch.dict(os.environ, {"PATH": ""}), \
-                mock.patch.object(bootstrap.shutil, "which",
-                                  side_effect=self.only), \
-                mock.patch.object(bootstrap.os, "geteuid", return_value=0):
-            lines = bootstrap.host_block([self.entry(["gcc-12", "g++-12"])])
-        self.assertIn("  gcc 12", lines)
-        self.assertIn("    apt-get install -y gcc-12 g++-12", lines)
-
-    def test_a_host_that_is_not_root_sees_sudo(self) -> None:
-        with mock.patch.dict(os.environ, {"PATH": ""}), \
-                mock.patch.object(bootstrap.shutil, "which",
-                                  side_effect=self.only), \
-                mock.patch.object(bootstrap.os, "geteuid", return_value=1000):
-            lines = bootstrap.host_block([self.entry(["gcc-12"])])
-        self.assertIn("    sudo apt-get install -y gcc-12", lines)
-
-    def test_a_host_without_the_manager_keeps_the_description(self) -> None:
-        with mock.patch.dict(os.environ, {"PATH": ""}), \
-                mock.patch.object(bootstrap.shutil, "which",
-                                  return_value=None):
-            lines = bootstrap.host_block([self.entry(["gcc-12"])])
-        self.assertIn(f"    {self.DESCRIPTION}", lines)
-
-    def test_an_entry_with_no_packages_keeps_the_description(self) -> None:
-        with mock.patch.dict(os.environ, {"PATH": ""}), \
-                mock.patch.object(bootstrap.shutil, "which",
-                                  side_effect=self.only):
+    def test_an_unsatisfied_entry_prints_its_description(self) -> None:
+        with mock.patch.dict(os.environ, {"PATH": ""}):
             lines = bootstrap.host_block([self.entry()])
+        self.assertIn("  gcc 12", lines)
         self.assertIn(f"    {self.DESCRIPTION}", lines)
+
+    def test_a_satisfied_entry_prints_nothing(self) -> None:
+        with mock.patch.dict(os.environ, {"PATH": "/bin:/usr/bin"}):
+            self.assertEqual(bootstrap.host_block([self.entry(True)]), [])
 
     def manifest(self, body: str) -> Path:
         """Write a pin file and return its path."""
@@ -407,6 +402,191 @@ class HostStepTest(unittest.TestCase):
             "sha256 = 'E', dest = '{local}/toolchain/bin/t' }\n"
             .replace("E", "0" * 64))
         self.assertEqual(self.run_main("install", "--manifest", str(path)), 1)
+
+
+class HostDiscoveryTest(unittest.TestCase):
+    """Which release this is, and which repository serves it."""
+
+    RELEASE = 'ID=ubuntu\nVERSION_ID="24.04"\n'
+
+    def test_a_native_release_names_its_own_repository(self) -> None:
+        host = host_packages.read_host(self.RELEASE, "6.8.0-45-generic",
+                                       "x86_64")
+        self.assertEqual(host.base, "ubuntu2404")
+        self.assertEqual(host.cuda, "ubuntu2404")
+        self.assertEqual(host.key, "compiler.ubuntu2404")
+        self.assertEqual(host.cuda_key, "cuda.ubuntu2404")
+        self.assertFalse(host.wsl)
+
+    def test_a_wsl_kernel_names_the_wsl_repository(self) -> None:
+        host = host_packages.read_host(
+            self.RELEASE, "5.15.153.1-microsoft-standard-WSL2", "x86_64")
+        self.assertEqual(host.cuda, "wsl-ubuntu")
+        self.assertEqual(host.cuda_key, "cuda.wsl-ubuntu")
+        self.assertEqual(host.key, "compiler.ubuntu2404")
+        self.assertTrue(host.wsl)
+
+    def test_the_older_release_names_its_own_suite(self) -> None:
+        host = host_packages.read_host('ID=ubuntu\nVERSION_ID="22.04"\n',
+                                       "6.2.0-26-generic", "x86_64")
+        self.assertEqual(host.base, "ubuntu2204")
+        self.assertEqual(host.key, "compiler.ubuntu2204")
+
+    def test_another_distribution_is_refused(self) -> None:
+        with self.assertRaises(host_packages.Failure) as caught:
+            host_packages.read_host('ID=debian\nVERSION_ID="12"\n',
+                                    "6.1.0", "x86_64")
+        self.assertIn("Ubuntu", str(caught.exception))
+
+    def test_an_unsupported_release_is_refused(self) -> None:
+        with self.assertRaises(host_packages.Failure) as caught:
+            host_packages.read_host('ID=ubuntu\nVERSION_ID="20.04"\n',
+                                    "5.4.0", "x86_64")
+        self.assertIn("20.04", str(caught.exception))
+
+    def test_another_architecture_is_refused(self) -> None:
+        with self.assertRaises(host_packages.Failure) as caught:
+            host_packages.read_host(self.RELEASE, "6.8.0", "aarch64")
+        self.assertIn("aarch64", str(caught.exception))
+
+
+class PackageSetTest(unittest.TestCase):
+    """The parts of a package install that need no network and no root."""
+
+    def setUp(self) -> None:
+        self.scratch = tempfile.TemporaryDirectory(prefix="nanochat_set_")
+        self.root = Path(self.scratch.name)
+        self.local = self.root / "local"
+
+    def tearDown(self) -> None:
+        self.scratch.cleanup()
+
+    def test_a_file_name_states_a_package_and_a_version(self) -> None:
+        self.assertEqual(
+            host_packages.split_deb("gcc-12_12.4.0-2ubuntu1_amd64.deb"),
+            ("gcc-12", "12.4.0-2ubuntu1"))
+
+    def test_the_series_fills_a_package_name(self) -> None:
+        table = {"series": "12-9"}
+        self.assertEqual(host_packages.expand_names(["cuda-nvcc-{v}"], table),
+                         ["cuda-nvcc-12-9"])
+
+    def test_the_series_fills_a_path(self) -> None:
+        table = {"series": "12-9"}
+        self.assertEqual(
+            host_packages.expand_path("{local}/toolchain/cuda-{d}", table,
+                                      self.local),
+            self.local / "toolchain/cuda-12.9")
+
+    def test_the_compiler_set_supplies_build_essential(self) -> None:
+        """The toolkit depends on a host compiler, which this script unpacks."""
+        lock = {"compiler.ubuntu2404": {"gcc-12_12.3.0-17ubuntu1_amd64.deb": "x"}}
+        host = host_packages.Host("24.04", "ubuntu2404", "ubuntu2404",
+                                  "x86_64", False)
+        table = host_packages.provides(lock, host)
+        self.assertEqual(table["gcc-12"], "12.3.0-17ubuntu1")
+        self.assertIn("build-essential", table)
+
+    def test_a_status_file_keeps_the_host_set_and_adds_ours(self) -> None:
+        installed = self.root / "status"
+        installed.write_text(
+            "Package: coreutils\nStatus: install ok installed\n"
+            "Version: 9.4\n\n", encoding="utf-8")
+        path = host_packages.status_with(self.root, installed,
+                                         {"gcc-12": "12"})
+        body = path.read_text(encoding="utf-8")
+        self.assertTrue(body.startswith("Package: coreutils"))
+        self.assertIn("Package: gcc-12", body)
+        self.assertNotIn("\n\n\n", body)
+
+    def test_a_file_the_lock_does_not_name_is_refused(self) -> None:
+        with self.assertRaises(host_packages.Failure) as caught:
+            host_packages.verify(["unknown_1_amd64.deb"], {}, "compiler")
+        self.assertIn("unknown_1_amd64.deb", str(caught.exception))
+
+    def test_a_host_with_no_section_is_refused(self) -> None:
+        host = host_packages.Host("22.04", "ubuntu2204", "ubuntu2204",
+                                  "x86_64", False)
+        with self.assertRaises(host_packages.Failure) as caught:
+            host_packages.known_digests({}, host, "compiler")
+        self.assertIn("compiler.ubuntu2204", str(caught.exception))
+
+    def test_the_lock_file_round_trips(self) -> None:
+        path = self.root / "lock.toml"
+        host_packages.write_lock(path, {"compiler.ubuntu2404":
+                                        {"gcc-12_12_amd64.deb": "0" * 64}})
+        lock = host_packages.load_lock(path)
+        self.assertEqual(lock["compiler.ubuntu2404"]["gcc-12_12_amd64.deb"],
+                         "0" * 64)
+
+    def tool(self, name: str = "gcc-12") -> Path:
+        """A stand-in tool inside a stand-in destination."""
+        real = self.local / "toolchain/gcc/usr/bin" / name
+        real.parent.mkdir(parents=True, exist_ok=True)
+        real.write_text("", encoding="utf-8")
+        real.chmod(0o755)
+        return real
+
+    def test_the_wrapper_runs_the_real_path(self) -> None:
+        real = self.tool()
+        table = {"bin": "usr/bin", "dest": "{local}/toolchain/gcc",
+                 "sysroot": "{local}/toolchain/gcc", "wrapper": ["gcc-12"]}
+        destination = self.local / "toolchain/gcc"
+        script = host_packages.wrapper(destination, table, self.local)[0]
+        body = script.read_text(encoding="utf-8")
+        self.assertIn(f'exec "{real}" "$@"', body)
+        self.assertNotIn("--sysroot", body)
+        self.assertTrue(os.access(script, os.X_OK))
+
+    def test_the_wrapper_adds_a_sysroot_for_unpacked_headers(self) -> None:
+        self.tool()
+        headers = self.local / "toolchain/gcc/usr/include"
+        headers.mkdir(parents=True)
+        (headers / "stdio.h").write_text("", encoding="utf-8")
+        table = {"bin": "usr/bin", "dest": "{local}/toolchain/gcc",
+                 "sysroot": "{local}/toolchain/gcc", "wrapper": ["gcc-12"]}
+        destination = self.local / "toolchain/gcc"
+        script = host_packages.wrapper(destination, table, self.local)[0]
+        self.assertIn(f"--sysroot={destination}",
+                      script.read_text(encoding="utf-8"))
+
+
+class LockTest(unittest.TestCase):
+    """The digest table: one row per file, one section per repository."""
+
+    def setUp(self) -> None:
+        self.lock = host_packages.load_lock(ROOT / LOCK)
+
+    def test_every_row_is_a_digest(self) -> None:
+        for section, rows in self.lock.items():
+            self.assertTrue(rows, section)
+            for name, digest in rows.items():
+                self.assertRegex(digest, SHA256, f"{section} {name}")
+
+    def test_every_supported_host_has_a_section(self) -> None:
+        for base in host_packages.SUITES.values():
+            self.assertIn(f"compiler.{base}", self.lock)
+            self.assertIn(f"cuda.{base}", self.lock)
+        self.assertIn("cuda.wsl-ubuntu", self.lock)
+
+    def test_a_toolkit_section_holds_only_the_toolkit(self) -> None:
+        """The compiler set supplies the C library, so no row repeats it."""
+        for section, rows in self.lock.items():
+            if not section.startswith("cuda."):
+                continue
+            for name in rows:
+                self.assertTrue(name.startswith(("cuda-", "libcublas")),
+                                f"{section}: {name}")
+
+    def test_a_toolkit_section_names_the_manifest_series(self) -> None:
+        entries = bootstrap.load_manifest(ROOT / MANIFEST)
+        table = next(entry["apt"] for entry in entries
+                     if entry.get("apt", {}).get("section") == "cuda")
+        for section, rows in self.lock.items():
+            if not section.startswith("cuda."):
+                continue
+            self.assertTrue(any(table["series"] in name for name in rows),
+                            f"{section} names no {table['series']}")
 
 
 class HostFileTest(unittest.TestCase):

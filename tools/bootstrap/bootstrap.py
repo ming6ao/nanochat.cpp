@@ -1,34 +1,32 @@
 #!/usr/bin/env python3
 """Install the host toolchain a clean machine needs, without root.
 
-usage: python3 tools/bootstrap/bootstrap.py [check|install] [options]
+usage: python3 tools/bootstrap/bootstrap.py [check|install|pin] [options]
 
-``check`` reports. ``install`` installs. Neither command runs a step that needs
-root, and neither names a package manager: an entry this script cannot install
-carries a ``host`` description, and the script prints that description for the
-caller. The manifest states no distribution and no package manager, so one file
-serves every host.
+``check`` reports. ``install`` installs. ``pin`` rewrites the digest table.
+Neither of the first two needs root: a package set is downloaded into the local
+directory and unpacked there with ``dpkg-deb -x``, which runs no script.
+``host_packages.py`` states the mechanism.
 
-Both commands write into one place: the repository-local directory, which is
-``.nanochat`` beside this checkout or the directory ``NANOCHAT_LOCAL_DIR``
-names. One parent holds the host toolchain and the log, so no caller edits
-``PATH`` and a reader has one directory to look in. Neither command moves a
-file a host wrote at the checkout root: the script owns the local directory,
-so a person moves what they wrote themselves.
+An entry this host already satisfies is used as it stands, so a system compiler
+and a system toolkit are left alone. An entry with an ``apt`` table is installed
+into the local directory when its probe fails. What neither rule reaches
+carries a ``host`` description, and the script prints it.
 
-The pins live in ``toolchain.toml`` beside this file, and that file states why
-it holds four entries. ``docs/prerequisites.md`` is the document a person reads,
-and ``bootstrap_test.py`` holds the three together.
+Everything is written into one directory: ``.nanochat`` beside this checkout, or
+the directory ``NANOCHAT_LOCAL_DIR`` names. No file a host wrote at the checkout
+root is moved, because the script owns the local directory only.
 
 Standard library only: a clean machine has no ``nanochat_cpp`` package, so this
-module imports nothing from the tree. It is not a command of
-``tools/nanochat``, because a command that installs software has a different
-trust model from a command that runs a sandboxed job. See ``AGENTS.md``.
+module imports nothing from the tree. It is not a command of ``tools/nanochat``,
+because a command that installs software has a different trust model from a
+command that runs a sandboxed job. See ``AGENTS.md``.
 
     python3 tools/bootstrap/bootstrap.py check
     python3 tools/bootstrap/bootstrap.py install
     python3 tools/bootstrap/bootstrap.py install --from /media/usb
     python3 tools/bootstrap/bootstrap.py install --dry-run --json
+    python3 tools/bootstrap/bootstrap.py pin --release 22.04,24.04
 
 Exit status: 0 when every entry that this host can satisfy is satisfied, 1 when
 one is not, 2 for a usage error.
@@ -51,6 +49,8 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
+import host_packages
+
 try:
     import tomllib
 except ModuleNotFoundError:  # Python 3.10 ships no TOML reader.
@@ -61,6 +61,9 @@ __all__ = ["main"]
 HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parents[1]
 MANIFEST = HERE / "toolchain.toml"
+
+#: The digests of the packages a clean host installs, which ``pin`` writes.
+LOCK = HERE / "packages.lock.toml"
 
 #: The host file the tracked ``.bazelrc`` imports, inside the local directory.
 BAZELRC_NAME = "bazelrc"
@@ -108,17 +111,13 @@ GATES = ("build", "check", "lint", "test")
 #: A digest is a sha256, written as hexadecimal.
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
-#: The one package manager this script prints a command for. Ubuntu is the host
-#: this tree supports, so a manifest row names Ubuntu package names, and this
-#: name is the only place a manager appears: never in the pin file.
-APT = "apt-get"
-
 #: One version, which may have any number of dot-separated parts.
 VERSION = re.compile(r"[0-9]+(?:\.[0-9]+)*")
 
 
-class Failure(Exception):
-    """A bootstrap error that ``main`` reports on one line."""
+#: The one error type of this directory. ``host_packages`` raises it too, so
+#: one failure has one report line.
+Failure = host_packages.Failure
 
 
 def log(message: str) -> None:
@@ -216,11 +215,16 @@ def resolve(entry: dict) -> str | None:
     editing a shell file: the directory this script installs into is searched
     without help from the environment.
     """
+    binary = entry.get("detect", {}).get("binary", "")
+    if not binary:
+        return None
     destination = installed(entry)
     if destination is not None and destination.is_file():
         return str(destination)
-    binary = entry.get("detect", {}).get("binary", "")
-    return shutil.which(binary) if binary else None
+    local = local_dir() / "toolchain" / "bin" / binary
+    if local.is_file():
+        return str(local)
+    return shutil.which(binary)
 
 
 def probe(entry: dict) -> tuple[str, str]:
@@ -345,36 +349,23 @@ def offline_directory(value: str | None) -> Path | None:
 
 
 def host_block(entries: list[dict]) -> list[str]:
-    """The step for each entry this host supplies itself.
+    """The step for each entry this host must still supply itself.
 
-    The command when the pin file names packages and this host has ``apt-get``,
-    and the entry's own description otherwise.
+    A package set this script can unpack needs no step, and an entry that a
+    probe satisfies needs none either. What remains is a host with no package
+    manager, or a caller who named an offline directory: the entry's own
+    description is the answer.
     """
     lines: list[str] = []
     for entry in entries:
         if probe(entry)[0] == "ok":
             continue
-        step = install_command(entry) or str(entry.get("host", ""))
+        step = str(entry.get("host", ""))
         if not step:
             continue
         lines.append(f"  {entry.get('name')} {entry.get('pin')}")
         lines.append(f"    {step}")
     return lines
-
-
-def install_command(entry: dict) -> str:
-    """The command that installs one entry's packages, or "" when none applies.
-
-    Ubuntu is the host this tree supports, so the pin file names Ubuntu package
-    names and this function names the one manager that installs them. The
-    command is printed and never run: this script writes only in the local
-    directory.
-    """
-    names = entry.get("packages") or []
-    if not names or not shutil.which(APT):
-        return ""
-    prefix = "" if os.geteuid() == 0 else "sudo "
-    return f"{prefix}{APT} install -y {' '.join(names)}"
 
 
 def write_bazelrc(entries: list[dict]) -> bool:
@@ -453,7 +444,7 @@ def report(entries: list[dict], only_installable: bool = False) -> int:
             warn(line)
         if status == "ok":
             continue
-        if only_installable and not entry.get("download"):
+        if only_installable and not (entry.get("download") or entry.get("apt")):
             continue
         failures += 1
     return 1 if failures else 0
@@ -466,16 +457,67 @@ def warm() -> int:
     return subprocess.run([str(entry), "build"], check=False).returncode
 
 
+def apt_plan(entry: dict) -> dict:
+    """The package plan one entry states, for a JSON report."""
+    table = entry.get("apt") or {}
+    if not table:
+        return {}
+    return {"section": str(table.get("section", "")),
+            "packages": host_packages.expand_names(
+                [str(name) for name in table.get("packages", [])], table),
+            "destination": str(table.get("dest", ""))}
+
+
+def write_cuda_path(entry: dict) -> bool:
+    """State the unpacked toolkit in the host file. True when it wrote a line.
+
+    ``rules_cuda`` reads ``CUDA_PATH`` from its repository environment, and
+    ``--repo_env`` states one. A line this wrote before is replaced, so the
+    file keeps one statement.
+    """
+    table = entry.get("apt") or {}
+    if not table:
+        return False
+    destination = host_packages.expand_path(str(table.get("dest", "")), table,
+                                            local_dir())
+    if not (destination / "bin/nvcc").is_file():
+        return False
+    marker = "build --repo_env=CUDA_PATH="
+    path = bazelrc()
+    rows = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+    rows = [row for row in rows if not row.startswith(marker)]
+    rows.append(f"{marker}{destination}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(rows) + "\n", encoding="utf-8")
+    return True
+
+
+def install_packages(entry: dict, dry_run: bool) -> None:
+    """Install one entry's package set into the local directory."""
+    table = entry.get("apt") or {}
+    host = host_packages.read_host()
+    lock = host_packages.load_lock(LOCK)
+    if not host_packages.install_entry(entry, local_dir(), host, lock, dry_run):
+        return
+    destination = host_packages.expand_path(str(table.get("dest", "")), table,
+                                            local_dir())
+    say(f"install   {entry.get('name')} {entry.get('pin')} -> {destination}")
+    if str(table.get("section", "")) == "cuda" and write_cuda_path(entry):
+        say(f"install   toolkit path written to {bazelrc()}")
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run one subcommand. ``check`` is the default."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", nargs="?", default="check",
-                        choices=("check", "install"))
+                        choices=("check", "install", "pin"))
     parser.add_argument("--manifest", default="",
                         help="the pin file (default: the one beside this)")
     parser.add_argument("--from", dest="offline", default="",
                         help="read the artifacts from a directory, not the "
                              "network")
+    parser.add_argument("--release", default="22.04,24.04",
+                        help="the releases `pin` reads (default: both)")
     parser.add_argument("--dry-run", action="store_true",
                         help="report what install would do, and change nothing")
     parser.add_argument("--write-bazelrc", action="store_true",
@@ -489,6 +531,12 @@ def main(argv: list[str] | None = None) -> int:
         entries = load_manifest(expand(arguments.manifest)
                                 if arguments.manifest else None)
         offline = offline_directory(arguments.offline)
+        if arguments.action == "pin":
+            releases = [item.strip() for item in arguments.release.split(",")
+                        if item.strip()]
+            host_packages.generate(entries, local_dir(), LOCK, releases)
+            say(f"pin       {LOCK} written")
+            return 0
         if arguments.json:
             state = {}
             for entry in entries:
@@ -498,7 +546,7 @@ def main(argv: list[str] | None = None) -> int:
                     "found": found,
                     "pin": str(entry.get("pin", "")),
                     "path": resolve(entry) or "",
-                    "command": install_command(entry),
+                    "apt": apt_plan(entry),
                     "host": str(entry.get("host", "")),
                 }
             print(json.dumps(state, indent=2))
@@ -509,12 +557,16 @@ def main(argv: list[str] | None = None) -> int:
             return report_silent(state)
         if arguments.action == "install":
             for entry in entries:
-                if arguments.dry_run:
-                    status, found = probe(entry)
-                    if status != "ok":
-                        say(describe(entry, status, found))
+                if probe(entry)[0] == "ok":
                     continue
-                install_binary(entry, offline)
+                if arguments.dry_run:
+                    if entry.get("apt") and offline is None:
+                        install_packages(entry, True)
+                    continue
+                if entry.get("download"):
+                    install_binary(entry, offline)
+                elif entry.get("apt") and offline is None:
+                    install_packages(entry, False)
             if arguments.write_bazelrc and not arguments.dry_run:
                 if write_bazelrc(entries):
                     say(f"install   compiler pin written to {bazelrc()}")
@@ -525,8 +577,7 @@ def main(argv: list[str] | None = None) -> int:
             status = 1
         block = host_block(entries)
         if block:
-            print("\nThis host supplies these itself, and this script runs no "
-                  "installer for them:")
+            print("\nThis host must supply these itself:")
             print("\n".join(block))
         if status == 0 and arguments.warm:
             return warm()

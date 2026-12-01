@@ -1,8 +1,9 @@
 # tools/bootstrap/ — the host toolchain, and the pins that describe it
 
-One script and one pin file. The script installs the host tools a clean machine
-needs, without root, and prints the description of each entry that the host
-supplies itself. The pin file states which version each one is.
+Two modules and two pin files. The script installs the host tools a clean
+machine needs, without root, and prints the description of each entry that it
+cannot install. One pin file states which version each entry is, and the other
+states the digest of every package it may download.
 
 Read `docs/prerequisites.md` first. It is the document; this file is the note a
 person editing the directory needs.
@@ -12,7 +13,9 @@ person editing the directory needs.
 | File | Subject |
 |---|---|
 | `toolchain.toml` | The pins: one entry per host tool, with the rule that compares a version, the gate that needs it, and the recipe that satisfies it |
+| `packages.lock.toml` | The digests: one section per repository, one row per package file |
 | `bootstrap.py` | The installer and the checker, standard library only |
+| `host_packages.py` | The host release, the package resolution, and the unpacking |
 
 `toolchain.toml` holds four entries because the rest of the tree owns its pins:
 `.bazelversion` holds the Bazel version, `MODULE.bazel.lock` holds the module
@@ -29,13 +32,13 @@ repeats one of those is a defect.
 | `needed_by` | The `tools/nanochat` command that needs it; the test refuses a name the command table does not hold |
 | `detect` | `binary`, resolved on `PATH`; optional `args` and `pattern`, where the first match group is the version |
 | `download` | A user-space install: `url`, `sha256`, `dest`, and for an archive `unpack = "zip"` with a `member`. A `dest` states `{local}` for the repository-local directory |
-| `host` | A step the host supplies itself, as one description. The script prints it and runs no installer for it |
-| `packages` | The Ubuntu packages that satisfy the entry. The script turns them into a command for this host, so the pin file states no manager |
+| `host` | A step the host supplies itself, as one description. The script prints it and installs nothing for it |
+| `apt` | A package set the script unpacks into the local directory: `section` of the lock file, `packages`, `dest`, and `wrapper`; optional `series`, `strip`, `bin`, and `sysroot` |
 
 Two rules hold the file honest. Every `download` carries a sha256, and every
-entry states how this host satisfies it: a `download`, a `packages` list, or a
+entry states how this host satisfies it: a `download`, an `apt` table, or a
 `host` description. A third rule keeps the file free of commands: no entry names
-a package manager, so the script owns the one command and the pin file owns the
+a package command, so the script owns the mechanism and the pin file owns the
 package names. `bootstrap_test.py` checks all three, beside the document and
 the command table.
 
@@ -46,10 +49,29 @@ python3 tools/bootstrap/bootstrap.py check
 python3 tools/bootstrap/bootstrap.py install
 python3 tools/bootstrap/bootstrap.py install --from /media/usb
 python3 tools/bootstrap/bootstrap.py install --dry-run --json
+python3 tools/bootstrap/bootstrap.py pin --release 22.04,24.04
 ```
 
 `--warm` runs one build through `tools/nanochat` afterwards, so the sandbox and
 the build lock still apply.
+
+## How a package install works
+
+An entry whose probe fails is installed into the local directory. The script
+reads `/etc/os-release`, `/proc/version`, and the machine name, and picks one
+repository. Then it writes a private `sources.list` and a private index cache
+under the local directory, so the host's own configuration is untouched and no
+command needs root. `apt-get install --download-only` resolves the set against
+the host's installed packages, the script checks every file against
+`packages.lock.toml`, and `dpkg-deb -x` unpacks it. `dpkg-deb -x` runs no
+maintainer script, so nothing is registered with the package manager.
+
+An entry that a probe already satisfies is used as it stands. A host with a
+system `gcc-12` and a system `nvcc` installs nothing.
+
+`NANOCHAT_BOOTSTRAP_STATUS` names another installed set. A container image and
+a test both need it, and a resolution against an empty file is how `pin`
+answers for a clean host.
 
 ## Where an install writes
 
@@ -82,8 +104,13 @@ names it in the fix line instead, so a person still finds one command.
 ## Refreshing a pin
 
 1. Change `pin` and, for a download, `url` and `sha256` in `toolchain.toml`.
-2. Change the number in `docs/prerequisites.md`.
-3. Run `tools/nanochat lint` and `python3 tools/bootstrap/bootstrap_test.py`.
+2. For a package set, run `pin` and review the diff of `packages.lock.toml`.
+3. Change the number in `docs/prerequisites.md`.
+4. Run `tools/nanochat lint` and `python3 tools/bootstrap/bootstrap_test.py`.
+
+`pin` reads the index of each repository, so it downloads no package. It
+resolves every section against a clean host, so a section holds a row for every
+file a new machine needs.
 
 The formatter is the one pin that also appears in code, as
 `REQUIRED_CLANG_FORMAT` in `python/nanochat_cpp/lint.py`. Change it there in the

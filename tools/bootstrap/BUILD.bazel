@@ -10,6 +10,10 @@
 # command that runs a sandboxed job (AGENTS.md). The document is
 # `docs/prerequisites.md`.
 #
+# `host_packages.py` unpacks a host package set into the local directory with
+# no root, and `packages.lock.toml` states the digest of every file it may
+# download.
+#
 # The test is hermetic: three files as data, one temporary prefix, and no
 # compiler. It holds the pin file, the document, and the entry point's command
 # table together, in the shape `//tools:env_vars_test` holds a data table.
@@ -20,6 +24,8 @@ load("@rules_python//python:defs.bzl", "py_test")
 
 exports_files([
     "bootstrap.py",
+    "host_packages.py",
+    "packages.lock.toml",
     "toolchain.toml",
 ])
 
@@ -28,11 +34,13 @@ py_test(
     srcs = [
         "bootstrap.py",
         "bootstrap_test.py",
+        "host_packages.py",
     ],
     data = [
         "//:.bazelversion",
         "//docs:markdown",
         "//python:nanochat_cpp",
+        "packages.lock.toml",
         "toolchain.toml",
     ],
     main = "bootstrap_test.py",

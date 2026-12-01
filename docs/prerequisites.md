@@ -20,6 +20,12 @@ python3 tools/bootstrap/bootstrap.py install --write-bazelrc  # plus the pin
 `--write-bazelrc` writes the compiler pin into the host file when this host
 needs one: when it has the CUDA toolkit, or when it has no plain `gcc`.
 
+`install` also unpacks the two package sets that a host may lack: the compiler
+pair with the C library headers, and the CUDA toolkit. It downloads them into
+the local directory and unpacks them there, so no step needs root and nothing
+is registered with the package manager. A host that already answers the probe
+keeps what it has, so a system `gcc-12` and a system `nvcc` install nothing.
+
 ## Where an install writes
 
 One directory in the checkout, `.nanochat/`, holds everything a host writes
@@ -27,7 +33,10 @@ into the tree. Git ignores it, so no host artifact appears in `git status`.
 
 | Path | What writes it |
 |---|---|
-| `.nanochat/toolchain/bin` | The two binaries this script installs |
+| `.nanochat/toolchain/bin` | The two binaries this script installs, and one wrapper per unpacked tool |
+| `.nanochat/toolchain/gcc` | The compiler set, when this host has no `gcc-12` |
+| `.nanochat/toolchain/cuda-12.9` | The toolkit, when this host has no `nvcc` |
+| `.nanochat/apt` | The private index cache, which `install` removes when it ends |
 | `.nanochat/bootstrap.log` | This script's log |
 | `.nanochat/bazelrc` | The host file that `.bazelrc` imports through `try-import` |
 | `.nanochat/profiles/` | The profile artifacts of [profiling.md](profiling.md) |
@@ -70,6 +79,11 @@ copy of the two downloads serves any machine.
 | gcc-12 | 12 | exactly | `build` |
 | CUDA toolkit | 12.0 | at least | `build` |
 
+The two package sets carry a second pin: `tools/bootstrap/packages.lock.toml`
+holds the digest of every file `install` may download. The toolkit row names the
+package series, which is 12.9. A host with a system toolkit at or above 12.0
+keeps it, so the series applies only to a host that has none.
+
 Bazelisk reads `.bazelversion`, so the version of Bazel itself is that file's
 subject and not this one. The Bazel modules and every fetched archive are
 `MODULE.bazel.lock`'s. The Python distribution is `python/pyproject.toml`'s, and
@@ -79,12 +93,13 @@ The formatter pin is exact for a reason. A later release reformats files that
 nobody touched, so `tools/nanochat lint` reads the same number as a constant and
 refuses another version. The failure message names the install command.
 
-## What the host supplies itself
+## What the script installs, and what it cannot
 
-Two entries are the host's own step. The script prints the command for each of
-them, and runs none of it. Ubuntu is the host this tree supports, so the pin
-file names Ubuntu package names and the script names the manager that installs
-them.
+Two entries are package sets, and `install` unpacks both into the local
+directory. Ubuntu is the host this tree supports, so the script reads the
+release from `/etc/os-release`, takes the NVIDIA repository for that release,
+and reads the digests from the lock file. `host_packages.py` states the
+mechanism.
 
 - `gcc-12`, because CUDA 12.0 rejects the distribution default gcc 13 for the
   host pass. Any recent compiler builds the CPU gates; the device compile needs
@@ -93,10 +108,14 @@ them.
   `tools/nanochat` also resolves the compiler itself, so the state below
   builds with no host file at all.
 - The CUDA toolkit, for the device compile only. The Ubuntu archive does not
-  hold version 12.0, so this row states the step as a description instead of a
-  command: take the toolkit from NVIDIA's own repository or its runfile
-  installer. A host without it runs every correctness gate through the emulation
-  tier, with `--no-compile` on the profiled run.
+  hold a toolkit, so the packages come from NVIDIA's own repository. A host
+  without a toolkit runs every correctness gate through the emulation tier,
+  with `--no-compile` on the profiled run.
+
+A host that is not Ubuntu, or that has no `apt-get` and no `dpkg-deb`, gets the
+entry's description instead. The same is true of a caller who names an offline
+directory: `--from` serves the two pinned downloads, and the package sets stay
+online.
 
 ## The compiler the build gets
 
