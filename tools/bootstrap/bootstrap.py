@@ -229,7 +229,9 @@ def install_binary(entry: dict, offline: Path | None) -> bool:
     name = Path(urllib.parse.urlparse(url).path).name
     source = (offline / name) if offline else None
     destination.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="nanochat_bootstrap_") as scratch:
+    # Stage beside the destination: a rename cannot cross a filesystem.
+    with tempfile.TemporaryDirectory(prefix=".nanochat_bootstrap_",
+                                     dir=destination.parent) as scratch:
         scratch_path = Path(scratch)
         fetched = scratch_path / "artifact"
         say(f"install   {entry.get('name')} {entry.get('pin')} "

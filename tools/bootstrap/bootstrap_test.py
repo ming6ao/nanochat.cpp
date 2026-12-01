@@ -48,6 +48,16 @@ def workspace_root() -> Path:
 ROOT = workspace_root()
 
 
+def another_filesystem(root: Path) -> Path | None:
+    """A directory on a filesystem other than the one that holds ``root``."""
+    device = root.stat().st_dev
+    for name in ("/dev/shm", "/run/shm"):
+        candidate = Path(name)
+        if candidate.is_dir() and candidate.stat().st_dev != device:
+            return candidate
+    return None
+
+
 class ManifestTest(unittest.TestCase):
     """The pin file, and the files that own the pins it must not repeat."""
 
@@ -222,6 +232,18 @@ class InstallTest(unittest.TestCase):
                  "root": ["apt-get install -y gcc-12"]}
         with self.environment:
             self.assertFalse(bootstrap.install_binary(entry, None))
+
+    def test_a_clean_install_needs_one_filesystem(self) -> None:
+        """The first install must not raise errno 18 on a clean host."""
+        scratch = another_filesystem(self.root)
+        if scratch is None:
+            self.skipTest("this host has no second filesystem")
+        _, _, entry = self.artifact()
+        with self.environment, contextlib.redirect_stdout(io.StringIO()), \
+                mock.patch.object(tempfile, "tempdir", str(scratch)):
+            self.assertTrue(bootstrap.install_binary(entry, self.offline))
+        installed = self.home / ".local" / "bin" / "tool"
+        self.assertTrue(os.access(installed, os.X_OK))
 
 
 class RootTest(unittest.TestCase):
