@@ -1099,6 +1099,15 @@ void ValueGateBackward(std::int64_t rows, int hidden, int num_kv_heads,
                         gate != nullptr && dv != nullptr &&
                         gate_w_grad != nullptr && dh != nullptr &&
                         dve != nullptr);
+  if (Fused(kFeatureOverrideValueGate)) {
+    // The fused family's backward keeps the whole chain on the device: the
+    // gate gradient is an atomic accumulation, so a run and a rerun agree to
+    // the tolerance and not to the digit.
+    kernels::ValueGateBackward(static_cast<int>(rows), hidden, num_kv_heads,
+                               head_dim, h, ve, gate_w, gate, dv, gate_w_grad,
+                               dh, dve);
+    return;
+  }
   const int n = static_cast<int>(rows);
   const int count = n * num_kv_heads * head_dim;
   // dve = gate * dv, and the same product feeds the gate's own gradient, so it
@@ -1537,16 +1546,31 @@ void BlockForward(const BlockShape& shape, const BlockWeights& weights,
   }
 
   if (weights.has_ve) {
-    // The gate composition writes `gate * ve` into the value rows first, and
-    // the value projection accumulates on top of it: `v = c_v(h) + gate * ve`
-    // with one add, which is the same rounding the fused family produces
-    // without a second full-size buffer.
+    // The gate writes `gate * ve` into the value rows first, and the value
+    // projection accumulates on top of it: `v = c_v(h) + gate * ve` with one
+    // add. The composition does that in two operations, and the fused family
+    // does it in one kernel that adds into the rows it is given, so the fused
+    // path zeroes the rows first and keeps the composition's order: the gate
+    // lands in the value rows before the projection accumulates. One rounding
+    // separates the paths, because the fused kernel multiplies by the float
+    // gate and the composition by the gate it saved. The zeroing pass is full
+    // size, so it clears the traffic floor of `nanochat/pointwise_class.h` on
+    // its own.
     kernels::EmbeddingForward(static_cast<int>(rows), kv_dim, tokens,
                               weights.value_embeds, acts.ve_values);
-    ValueGateForward(rows, hidden, kv_heads, acts.h, weights.ve_gate,
-                     acts.ve_gate);
-    ValueGateApply(rows, kv_heads, head_dim, acts.ve_gate, acts.ve_values,
-                   acts.v_final);
+    if (Fused(kFeatureOverrideValueGate)) {
+      kernels::Memset(
+          acts.v_final, 0,
+          static_cast<std::size_t>(rows * kv_dim) * sizeof(ComputeType));
+      kernels::ValueGateForward(static_cast<int>(rows), hidden, kv_heads,
+                                head_dim, acts.h, acts.ve_values,
+                                weights.ve_gate, acts.v_final, acts.ve_gate);
+    } else {
+      ValueGateForward(rows, hidden, kv_heads, acts.h, weights.ve_gate,
+                       acts.ve_gate);
+      ValueGateApply(rows, kv_heads, head_dim, acts.ve_gate, acts.ve_values,
+                     acts.v_final);
+    }
     LinearForward(acts.h, weights.c_v, acts.v_final, rows, hidden, kv_dim, true,
                   &acts.fp8);
   } else {

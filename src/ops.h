@@ -153,6 +153,15 @@ void AttentionBackward(const AttentionShape& shape, const ComputeType* q,
 // buffer. The gate is a saved slot: the backward reads it rather than
 // recomputing it (`docs/contract.md`, the kinds table), so a fused override
 // that saves a differently-rounded gate fails the same fixture.
+//
+// The `value_gate` fused family is the seam's own `kernels::ValueGateForward`
+// and `kernels::ValueGateBackward`, which do both operations in one kernel. The
+// block forward zeroes the value rows and calls it, so the gate lands there
+// before the projection accumulates. One rounding separates the two paths: the
+// fused kernel multiplies by the float gate, the composition by the saved one.
+// The composition's two gate passes are below the traffic floor of
+// `nanochat/pointwise_class.h`, so a device runs this composition only through
+// the family.
 // ---------------------------------------------------------------------------
 
 void ValueGateForward(std::int64_t rows, int hidden, int num_kv_heads,

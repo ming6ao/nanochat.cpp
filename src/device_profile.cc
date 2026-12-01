@@ -80,10 +80,11 @@ const char* const kCudaBuildFeatures[] = {
     "override_rms_norm",
     "override_qk_prep",
     "override_classifier",
+    "override_value_gate",
 };
 constexpr BackendBuildFeatures kBackendBuildFeatures[] = {
     {"cpu", kCpuBuildFeatures, 3},
-    {"cuda", kCudaBuildFeatures, 6},
+    {"cuda", kCudaBuildFeatures, 7},
 };
 // clang-format on
 // END GENERATED (tools/contract_vocabulary.py --write)
@@ -239,10 +240,13 @@ void ReadDeclaration(const char* backend, std::vector<DeclaredDevice>* out) {
   json::Value root;
   if (!json::ParseFile(path, &root).ok()) return;
   if (!root.is_object()) return;
+  // The vocabulary a declaration may write: this build reads version 3 and the
+  // version before it (`docs/contract.md`, current versions).
+  constexpr int kVocabulary = 3;
   int vocabulary = 0;
   const json::Value* version = root.Find("capability_vocabulary");
   if (version == nullptr || !version->Integer(&vocabulary) || vocabulary < 1 ||
-      vocabulary > 2) {
+      vocabulary > kVocabulary) {
     return;
   }
   const json::Value* devices = root.Find("devices");

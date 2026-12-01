@@ -25,11 +25,8 @@
 // model's own terms (`src/plan.cc`).
 //
 // The header's spelling is not mechanical for two rows (`kFeatureAdamW` and
-// `kFeatureMuon`, which carry `stateful_adamw` and `stateful_muon`), and
-// `override_value_gate` has no constant at all in the header. Both facts are
-// recorded on the row rather than papered over: the table spells the header's
-// constants, and the missing constant is one line of header addition reported
-// by this campaign's node report.
+// `kFeatureMuon`, which carry `stateful_adamw` and `stateful_muon`). Every row
+// of the bits table has a constant in the header, so every row is here.
 //
 // This header is private to `src/`.
 
@@ -46,7 +43,7 @@ struct CapabilityNameEntry {
   const char* consequence;
 };
 
-// The fourteen bits this build can spell, in the order
+// The fifteen bits this build can spell, in the order
 // the bits table of `docs/contract.md` lists them.
 inline constexpr CapabilityNameEntry kCapabilityNames[] = {
     {"gqa", kFeatureGqa, "kFeatureGqa",
@@ -95,6 +92,12 @@ inline constexpr CapabilityNameEntry kCapabilityNames[] = {
      "kFeatureOverrideClassifier",
      "the fused classifier family is not offered; the classifier composition "
      "runs instead, which is the same meaning at a different speed"},
+    {"override_value_gate", kFeatureOverrideValueGate,
+     "kFeatureOverrideValueGate",
+     "the fused value-gate family is not offered, and the value_gate "
+     "composition cannot stand in for it: its sigmoid and its gate scale move "
+     "less than one launch of traffic, so the pointwise rule ends the run "
+     "there and the device cannot train a model with a value gate"},
 };
 
 inline constexpr int kCapabilityNameCount =

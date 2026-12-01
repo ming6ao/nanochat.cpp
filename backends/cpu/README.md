@@ -83,9 +83,9 @@ three `override_*` rows carry the mechanical spelling
 (`kFeatureOverrideRmsNorm`, `kFeatureOverrideQkPrep`,
 `kFeatureOverrideClassifier`); the pre-rename `kFeatureFused*` spellings survive
 in the header as one-cycle aliases of the same values.
-`override_value_gate` has no constant in this build, so the table has no row for
-it and this declaration must never name it; `kFeatureFusedAttention` has a
-constant but no vocabulary name and no row either. `backends/cuda/caps_names.h`
+`override_value_gate` takes the mechanical spelling like the others, so the
+table holds its row; `kFeatureFusedAttention` has a constant but no
+vocabulary name and no row either. `backends/cuda/caps_names.h`
 carries the same drift from its own side.
 
 **No fused override is registered.** This directory registers nothing against a
@@ -124,8 +124,8 @@ against the code rather than against an argument:
 1. `caps.json` declares only bits that map to a constant in the frozen
    `include/nanochat/tensor.h`, spelled exactly as the bits table of
    `docs/contract.md` spells them. The mapping is `caps_names.h`; an unmapped
-   name is a hard failure in `caps_test.cc`. `override_value_gate` is omitted because no constant exists
-   for it, and no `override_grad_norm` exists to declare.
+   name is a hard failure in `caps_test.cc`. No `override_grad_norm` exists
+   to declare.
 2. The header's constant names win over the mechanical rule where they drift
    (`kFeatureAdamW`, `kFeatureMuon`, and the `kFeatureFused*` rows). No alias is
    added to either side.

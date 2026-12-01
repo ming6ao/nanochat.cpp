@@ -184,8 +184,8 @@ TEST(CapsTest, Harness) {
 
   // --- the declaration's own shape -----------------------------------------
   // //
-  EXPECT_NE(text.find("\"capability_vocabulary\": 2"), std::string::npos)
-      << "caps.json does not declare capability vocabulary 2 "
+  EXPECT_NE(text.find("\"capability_vocabulary\": 3"), std::string::npos)
+      << "caps.json does not declare capability vocabulary 3 "
          "(docs/contract.md, current versions: a backend declares the "
          "vocabulary it speaks)";
   EXPECT_NE(text.find("\"backend\": \"cuda\""), std::string::npos)

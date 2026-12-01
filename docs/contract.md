@@ -17,7 +17,7 @@ never name each other (`docs/model-bringup.md`, Rule 1). They declare against
 this vocabulary, and the planner resolves the two claims into one plan
 ([`primitive_tier_complete`](#primitive_tier_complete) of the same document).
 
-Version: **capability vocabulary 2** (the format is
+Version: **capability vocabulary 3** (the format is
 [the contract versions](#the-contract-versions); the numbers of every contract
 live there).
 
@@ -37,7 +37,7 @@ Related material:
 | Place | Holds | Authority for |
 |---|---|---|
 | This section | The name, the meaning, the numeric obligation, the owning layer | The **names** |
-| `include/nanochat/tensor.h` | `Caps::feature_mask` (`std::uint64_t`) and one named constant for each non-deprecated bit (the deprecated `override_value_gate` row has no constant), queried through `Caps::HasFeature(uint64_t)` | The **values** |
+| `include/nanochat/tensor.h` | `Caps::feature_mask` (`std::uint64_t`) and one named constant for each bit, queried through `Caps::HasFeature(uint64_t)` | The **values** |
 | `backends/<name>/caps.json` | Device offers and expected build offers, as strings in `features[]` | The **claim** for one device build |
 | `models/<name>/spec.json` | The bits a model requires, in `requires`, as strings | The **requirement** of one model |
 
@@ -95,7 +95,7 @@ Fifteen bits, in five groups. Every bit is listed once.
 | 12 | `override_rms_norm` | Override | A single-kernel replacement for the `RmsNorm` composition | build |
 | 13 | `override_qk_prep` | Override | A single-kernel replacement for the `QkPrep` composition | build |
 | 14 | `override_classifier` | Override | A single-kernel replacement for the `Classifier` composition | build |
-| 15 | `override_value_gate` | Override | Deprecated in vocabulary 2; no bit is defined | deprecated |
+| 15 | `override_value_gate` | Override | A single-kernel replacement for the `ValueGate` composition | build |
 
 A model states requirements (`requires`). A device declaration records device
 offers and the build offers it expects. A model never requires an `override_*`
@@ -252,11 +252,13 @@ constant of the flagship model. The contract does not know the model (Rule 1).
 
 | | |
 |---|---|
-| **Name** | `override_value_gate` — deprecated in vocabulary 2; no header constant exists |
-| **Meaning** | A single-kernel implementation of the `ValueGate` composition, resolvable as a fused override. The name stays deprecated for one release |
-| **Numeric obligation** | As bit 12, and the gate it saves must be the gate the composition's backward would have computed, because the backward reads the saved gate rather than recomputing it. A device that saves a gate under a different sigmoid approximation fails the value-gate fixture even when its `v` rows are right |
-| **Owning layer** | No backend registration exists |
-| **Declared by** | None. The deprecated name has no build registration or declaration |
+| **Name** | `override_value_gate` — `Caps::kFeatureOverrideValueGate` |
+| **Meaning** | A single-kernel implementation of the `ValueGate` composition (the gate dot over the leading channels, the sigmoid, the gate scale, the add into the value rows, and the gate saved for the backward), resolvable as a fused override. The composition is two operations because the primitive partition splits `ValueGateForward` from `ValueGateApply`; the override is one kernel and needs the value rows it adds into |
+| **Numeric obligation** | As bit 12, with two additions this composition states. The gate it saves must be the gate the composition's backward would have computed, because both backwards read the saved gate rather than recomputing it, so a device that saves a gate under a different sigmoid approximation fails the value-gate fixture even when its `v` rows are right. And the value add rounds once: the override multiplies the value rows by the float gate it computed where the composition multiplies by the gate it saved, which is `ComputeType` wide, so the fixture tolerance is what covers the difference |
+| **Owning layer** | The backend registration that writes it. The composition stays in the tree either way |
+| **Declared by** | backend registration; `caps.json` carries the checked claim. A model never requires an override |
+
+The composition cannot stand in for the family on a device. Its sigmoid and its gate scale move `rows * num_kv_heads` elements, which is below one launch of traffic at every shape this model reaches, so the pointwise rule of `include/nanochat/pointwise_class.h` ends the run there.
 
 ## Precision is declared like anything else
 
@@ -312,7 +314,7 @@ resolution succeeded or failed.
   states these in its spec and the planner compares them to the device's bits;
   they are never bits themselves.
 - **`grad_norm`, `scalar_dot` and `sum_fp32`.** All three are compositions with
-  no override bit in vocabulary 2. `docs/kernels.md`
+  no override bit in vocabulary 3. `docs/kernels.md`
   partitions `GradNorm`, `ScalarDot` and `SumFp32` as compositions with no fused
   counterpart, so there is nothing to gate. A backend that wants to fuse any of
   them asks for a bit
@@ -922,7 +924,7 @@ vocabularies meet only through [the capability bits](#the-capability-bits).
 | Contract | Current | Previous | Reader acceptance |
 |---|---|---|---|
 | Spec format | 1 | — (no earlier number was ever written) | A reader accepts spec format 1 and refuses any other number with a named error. There is no previous version to accept yet, because `models/nanochat-default/spec.json` is the first file in the format |
-| Capability vocabulary | 2 | 1 | A backend writes vocabulary 2. A reader accepts vocabulary 2 and the previous vocabulary 1, then rejects any other number by name |
+| Capability vocabulary | 3 | 2 | A backend writes vocabulary 3. A reader accepts vocabulary 3 and the previous vocabulary 2, then rejects any other number by name. Vocabulary 3 defines the bit `override_value_gate` kept a name for |
 | Kernel seam | 4 | 3 | A backend accepts seam 4, seam 3, seam 2 and seam 1. Seam 4 adds `SumFp32` and makes `SmearParams::lambda` a `ScalarArg`. Seam 3 adds the `kAffine`, `kSigmoid` and `kRotatePair` op codes and the `table`, `heads` and `seq` fields of `PointwiseParams`. Seam 2 added the two reductions and the `PointwiseParams` block. Seam 1 is the numbered header before that |
 | Fixture format | 1 | — (version 1 is the only number ever written) | A reader accepts fixture format 1. The first bump makes 1 the previous version and the acceptance set becomes {2, 1} |
 
@@ -1059,6 +1061,7 @@ reason is a movement that was not reviewed.
 | Kernel seam | 0 → 1 | `RowReduce` and `SpanReduce` added; `PointwiseForward`/`PointwiseBackward` take a `PointwiseParams` block instead of a scalar argument list; `kExp`, `kRsqrt`, `kLog`, `kRowScale` added to the closed `PointwiseOp`; the accuracy bound per code becomes a seam obligation | The primitive tier's first shape: two reductions and the pointwise block |
 | Capability vocabulary | — → 1 | The fifteen bit names of [the capability bits](#the-capability-bits) replace the ad-hoc booleans on `Caps` | [the capability negotiation](emulation-engine.md#the-device-answer) rules 1 to 3: the mask, the declaration, the named rejection |
 | Capability vocabulary | 1 → 2 | The backend build supplies the primitive-tier, stateful, and registered-override bits. `caps.json` keeps checked feature claims, removes the duplicate `stateful` array and precision booleans, and marks `override_value_gate` deprecated for one release | One mask source per fact, with a two-way check between build offers and declaration claims |
+| Capability vocabulary | 2 → 3 | `override_value_gate` returns as bit 16 of `include/nanochat/tensor.h`, with a backend registration behind it and `caps.json` carrying the claim. No other name, bit, or order moves | The deprecation release is served and the family it named now exists: the value gate's two pointwise passes are below the traffic floor at every shape of this model, so the primitive composition cannot run on a device at all |
 | Spec format | — → 1 | The first `models/nanochat-default/spec.json`: the closed `ModelSpec` field list ([the model description](model.md#the-model-description)) and the block kind names of [the block kinds](#the-block-kinds) | The block kinds, and where a kind's implementation lives |
 | Kernel seam | 2 → 3 | `kAffine`, `kSigmoid` and `kRotatePair` added to the closed `PointwiseOp`; `table`, `heads` and `seq` added to `PointwiseParams`; three new accuracy bounds in [the pointwise op codes](#the-pointwise-op-codes) [what a reader can detect, per contract](#what-a-reader-can-detect-per-contract). No entry point moves | [when a composition cannot express its backward](kernels.md#when-a-composition-cannot-express-its-backward) of the design: when a composition needs an operation the primitive set lacks, add the primitive and do not keep a host leg. An addition under [additions are free](#additions-are-free), so no deprecation release and no decision record beyond this row |
 | Kernel seam | 3 → 4 | `SumFp32` added, and `SmearParams::lambda` becomes a `ScalarArg`. No other entry point moves | The last blocking host traffic of a training step: the per-row loss copy, once per micro-batch, and the scalar readback the optimizer no longer makes. Neither change moves a pointer's type or alters a composition's arithmetic, so a seam-3 backend still resolves |

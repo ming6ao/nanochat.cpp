@@ -79,11 +79,13 @@ inline constexpr CapabilityNameEntry kCapabilityNames[] = {
     // Stateful (bits 10 and 11).
     {"stateful_adamw", kFeatureAdamW, "kFeatureAdamW"},
     {"stateful_muon", kFeatureMuon, "kFeatureMuon"},
-    // Override (bits 12 to 14).
+    // Override (bits 12 to 15).
     {"override_rms_norm", kFeatureOverrideRmsNorm, "kFeatureOverrideRmsNorm"},
     {"override_qk_prep", kFeatureOverrideQkPrep, "kFeatureOverrideQkPrep"},
     {"override_classifier", kFeatureOverrideClassifier,
      "kFeatureOverrideClassifier"},
+    {"override_value_gate", kFeatureOverrideValueGate,
+     "kFeatureOverrideValueGate"},
 };
 // clang-format on
 // END GENERATED (tools/contract_vocabulary.py --write)

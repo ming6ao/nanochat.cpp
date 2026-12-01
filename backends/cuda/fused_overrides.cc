@@ -16,11 +16,13 @@
 // rejected, so a backend can land an entry before its family passes the gate;
 // the bit, not the entry, is the switch.
 //
-// This backend implements five fused families, and registers three of them.
-// `override_value_gate` is deprecated and leaves the vocabulary after one
-// release (`docs/contract.md`, a removal needs one deprecation release). The
-// `value_gate` family stays unregistered. The other unregistered composition is
-// `grad_norm`:
+// This backend implements six fused families, and registers four of them. The
+// `value_gate` family joined, under the bit vocabulary 3 defines for it
+// (`docs/contract.md`, the change log): its composition issues the gate sigmoid
+// and the gate scale over `rows * num_kv_heads` elements, which is below the
+// traffic floor of `include/nanochat/pointwise_class.h` at every shape this
+// model reaches, so `src/ops.cc` ends a device run before the first step. The
+// two unregistered compositions are `grad_norm` and `attention`:
 //
 //   * `grad_norm` -- the vocabulary has no override bit at all: `GradNorm` is a
 //     composition with no fused counterpart in the partition, and
@@ -62,6 +64,11 @@ constexpr FusedOverride kFusedOverrides[] = {
     // logit softcap + cross-entropy + the unpadded-vocabulary slice, for the
     // `classifier` composition.
     {"classifier", "classifier", kFeatureOverrideClassifier},
+    // the gate dot over the leading channels, the sigmoid, the gate scale, the
+    // add into the value rows, and the gate saved for the backward, for the
+    // `value_gate` composition. The kernel is
+    // `backends/cuda/kernels/value_gate.cu`, which also carries the backward.
+    {"value_gate", "value_gate", kFeatureOverrideValueGate},
 };
 
 constexpr int kFusedOverrideCount =

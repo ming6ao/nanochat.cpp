@@ -61,7 +61,8 @@ const char* CapabilityConsequence(std::uint64_t bit) {
 
 bool IsOverrideCapability(std::uint64_t bit) {
   return bit == kFeatureOverrideRmsNorm || bit == kFeatureOverrideQkPrep ||
-         bit == kFeatureOverrideClassifier || bit == kFeatureFusedAttention;
+         bit == kFeatureOverrideClassifier ||
+         bit == kFeatureOverrideValueGate || bit == kFeatureFusedAttention;
 }
 
 bool IsStatefulCapability(std::uint64_t bit) {
