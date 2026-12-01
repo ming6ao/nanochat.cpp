@@ -93,6 +93,37 @@ test_suite(
 # Reproducibility surface for the module graph: the lock file is exported
 # beside the module declaration so a reviewer can pin the resolved repository
 # set from the root package.
+#
+# The host set: every test this host can build without the CUDA toolkit. It is
+# `all_tests` minus the three packages whose targets need the vendor headers and
+# the `nvcc` host pass (`//backends/cuda`, `//backends/cuda/collective`,
+# `//backends/cuda/kernels`) and minus the unpromoted device prototypes in
+# `//dev/kernels`. A host whose toolkit is absent runs this suite by default
+# (`tools/nanochat test`, docs/testing.md), because `//...` analyzes those
+# packages and the analysis, not a test, is what fails.
+#
+# Membership is one line per package suite, like `all_tests` above, so a new
+# package that the host can build adds its label here in the same commit that
+# adds its `all` suite.
+test_suite(
+    name = "host_tests",
+    tests = [
+        "//backends/cpu:all",
+        "//backends/cudasim:all",
+        "//bindings:all",
+        "//models/nanochat-default:all",
+        "//notebooks:all",
+        "//python:all",
+        "//src:all",
+        "//tests:all",
+        "//tools/cuda_sim:all",
+        "//tools/cuda_sim/emu:all",
+        "//tools:all",
+        "//tools/bootstrap:all",
+        "//tools/modal:all",
+    ],
+)
+
 exports_files([
     "AGENTS.md",
     "CONTRIBUTING.md",

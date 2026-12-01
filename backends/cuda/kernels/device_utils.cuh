@@ -25,6 +25,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
+#include <type_traits>
 
 #include "nanochat/kernels.h"
 #include "nanochat/tensor.h"
@@ -117,17 +118,92 @@ __device__ __forceinline__ void AtomicAddDev(Bf16* addr, float value) {
   } while (old != assumed);
 }
 
+// The scratch memory of the two block reductions below. It is one declaration
+// with two arms, and the arm is a compiler fact -- `__CUDACC__` -- which is the
+// one `#if` form `docs/precision.md` allows a source to branch on.
+//
+//   * **The device arm** is the declaration these reductions have always had:
+//     a function-local `__shared__` array inside the template. nvcc allocates
+//     one array per instantiation, in each kernel that calls the reduction, so
+//     a double reduction costs 8 KiB of static shared memory and a float one
+//     costs 4. Nothing about this arm changes.
+//   * **The emulation arm** declares the same arrays in a plain accessor of
+//     internal linkage. It is what the host pass needs: a *template's*
+//     function-local static has vague linkage, and GCC 12 gives such an object
+//     a `.bss.<mangled>` section of its own and drops the section the
+//     emulation engine's poison pass walks
+//     (`tools/cuda_sim/emu/cuda_emu.h`), which would take the scratch out of
+//     the fill without failing anything. An object of internal linkage keeps
+//     the section on every compiler in the tree's set.
+//     `//tools/cuda_sim/emu:mma_emu_test` asserts the fill covers it, so a
+//     compiler change is a failure and not a silence.
+#if !defined(__CUDACC__)
+namespace {
+
+//: The shared scratch `BlockReduceSum` reduces in, one array per width.
+__device__ __forceinline__ float* ReduceSumScratchFloat() {
+  __shared__ float scratch[kMaxBlockThreads];
+  return scratch;
+}
+
+__device__ __forceinline__ double* ReduceSumScratchDouble() {
+  __shared__ double scratch[kMaxBlockThreads];
+  return scratch;
+}
+
+//: The shared scratch `BlockReduceMax` reduces in, one array per width.
+__device__ __forceinline__ float* ReduceMaxScratchFloat() {
+  __shared__ float scratch[kMaxBlockThreads];
+  return scratch;
+}
+
+__device__ __forceinline__ double* ReduceMaxScratchDouble() {
+  __shared__ double scratch[kMaxBlockThreads];
+  return scratch;
+}
+
+}  // namespace
+
+//: The scratch of one reduction at one accumulator width. A caller that names
+//: another type is a compile error, not a silent null.
+template <typename T>
+__device__ __forceinline__ T* ReduceSumScratch() {
+  static_assert(std::is_same<T, float>::value || std::is_same<T, double>::value,
+                "a block reduction carries a float or a double accumulator");
+  if constexpr (std::is_same<T, float>::value) {
+    return ReduceSumScratchFloat();
+  } else {
+    return ReduceSumScratchDouble();
+  }
+}
+
+template <typename T>
+__device__ __forceinline__ T* ReduceMaxScratch() {
+  static_assert(std::is_same<T, float>::value || std::is_same<T, double>::value,
+                "a block reduction carries a float or a double accumulator");
+  if constexpr (std::is_same<T, float>::value) {
+    return ReduceMaxScratchFloat();
+  } else {
+    return ReduceMaxScratchDouble();
+  }
+}
+
+#endif  // !defined(__CUDACC__)
+
 // Block-wide sum over `val`. Every thread in the block must call it, and the
 // result is broadcast back to every thread through shared memory. `blockDim.x`
 // must be a power of two and at most kMaxBlockThreads. `T` is the accumulator
 // type: `float` by default, `double` for a caller that has to reproduce a
-// double-accumulating reference (the QkPrep backward). The shared array is
-// typed `T`, so a double reduction takes kMaxBlockThreads * sizeof(double) = 8
-// KiB of static shared memory, which stays inside the 48 KiB budget a block
-// has.
+// double-accumulating reference (the QkPrep backward). The scratch is typed
+// `T`, so a double reduction takes kMaxBlockThreads * sizeof(double) = 8 KiB of
+// static shared memory, which stays inside the 48 KiB budget a block has.
 template <typename T>
 __device__ __forceinline__ T BlockReduceSum(T val) {
+#if defined(__CUDACC__)
   __shared__ T shared[kMaxBlockThreads];
+#else
+  T* shared = ReduceSumScratch<T>();
+#endif
   const int tid = threadIdx.x;
   // The array is reused by every call in the kernel. Barrier before writing so
   // a second reduction cannot overwrite `shared[0]` before every thread has
@@ -150,7 +226,11 @@ __device__ __forceinline__ T BlockReduceSum(T val) {
 // row reductions (the softmax stabilizer).
 template <typename T>
 __device__ __forceinline__ T BlockReduceMax(T val) {
+#if defined(__CUDACC__)
   __shared__ T shared[kMaxBlockThreads];
+#else
+  T* shared = ReduceMaxScratch<T>();
+#endif
   const int tid = threadIdx.x;
   // See BlockReduceSum: guard the reuse of the shared array across calls.
   __syncthreads();

@@ -13,6 +13,20 @@ load("//:nanochat.bzl", "gtest_deps", "nanochat_copts", "precision_defines")
 
 package(default_visibility = ["//visibility:public"])
 
+# A mapped `__shared__` object is a function-local static. GCC 13 and newer give
+# such an object a UNIQUE symbol when its function has vague linkage, and
+# `ld.bfd` refuses two UNIQUE symbols inside one named section, so the emulated
+# kernels fail to link:
+#
+#   multiple definition of `nanochat::cuda_kernels::BlockReduceSum<float>(float)::shared'
+#
+# The unified-symbol scheme buys nothing here -- a block is one launch on one
+# host thread, so a per-translation-unit copy is exactly the device's meaning --
+# and turning it off is what makes the section mapping and the poison pass that
+# reads it work on both compiler generations. Added to every target that
+# compiles a device source.
+_EMU_LINKAGE_COPTS = ["-fno-gnu-unique"]
+
 # The headers an emulated translation unit needs. They are declared here (rather
 # than by depending on `//backends/cuda:*`, which is a `cuda_library`) so the
 # compile line stays a plain host compile with no toolkit include path: the
@@ -132,7 +146,7 @@ cc_library(
         "-Itools/cuda_sim/emu",
         "-include",
         "tools/cuda_sim/emu/emu_prelude.h",
-    ],
+    ] + _EMU_LINKAGE_COPTS,
     # Local and not transitive: the runtime has no precision of its own, and a
     # dependent that builds at bf16 must not inherit this build's answer.
     local_defines = precision_defines(),
@@ -202,7 +216,7 @@ cc_library(
         # The launch replacement and the seam renames, before any source.
         "-include",
         "tools/cuda_sim/emu/emu_prelude.h",
-    ],
+    ] + _EMU_LINKAGE_COPTS,
     defines = precision_defines(),
     deps = [
         # Declares the stub CUDA headers and the headers of the kernel sources,
@@ -279,11 +293,14 @@ cc_test(
         # kernel source is compiled.
         "-include",
         "tools/cuda_sim/emu/emu_prelude.h",
-    ],
+    ] + _EMU_LINKAGE_COPTS,
     defines = precision_defines(),
     deps = [
         ":cuda_headers",
         ":emu_runtime",
+        # The block reductions' own scratch declaration, which this check reads
+        # before a reduction writes it.
+        "//backends/cuda/kernels:device_utils",
         "//backends/cuda/kernels:hopper_ops",
         "//include/nanochat:nanochat",
     ] + gtest_deps(),
@@ -329,7 +346,7 @@ cc_library(
         "-Itools/cuda_sim/emu",
         "-include",
         "tools/cuda_sim/emu/emu_prelude.h",
-    ],
+    ] + _EMU_LINKAGE_COPTS,
     local_defines = precision_defines(),
     deps = [
         ":cuda_headers",
@@ -370,7 +387,7 @@ cc_library(
         "-Wno-unknown-pragmas",
         "-Wno-unused-parameter",
         "-Wno-unused-function",
-    ],
+    ] + _EMU_LINKAGE_COPTS,
     local_defines = ["NANOCHAT_PRECISION=1"],
     deps = [
         ":cuda_headers",
@@ -405,7 +422,7 @@ cc_library(
         "-Wno-unknown-pragmas",
         "-Wno-unused-parameter",
         "-Wno-unused-function",
-    ],
+    ] + _EMU_LINKAGE_COPTS,
     local_defines = ["NANOCHAT_PRECISION=1"],
     deps = [
         ":cuda_headers",
@@ -444,7 +461,7 @@ cc_library(
         "-include",
         "tools/cuda_sim/emu/emu_prelude.h",
         "-Wno-unknown-pragmas",
-    ],
+    ] + _EMU_LINKAGE_COPTS,
     local_defines = ["NANOCHAT_PRECISION=1"],
     deps = [
         ":cuda_headers",
@@ -562,4 +579,107 @@ cc_test(
     ] + gtest_deps(),
     size = "small",
     tags = ["sim"],
+)
+
+# --- The tier's failure mode, as a gate ------------------------------------
+#
+# A comparison that has never rejected anything is a false comfort. These two
+# rules build a deliberately broken copy of a production device source and
+# require the tier's own comparison to reject it, so the bound, the two-order
+# driver, and the launch machinery are shown to be capable of failing.
+#
+# The mutation is one token: `rms_norm.cu` scales each element of a row by `r`,
+# and the mutant scales it by `0.99f * r`. The `grep` after the `sed` is load
+# bearing -- a pattern that no longer matches the source (a refactor, a renamed
+# value) fails the build instead of emitting an unmutated copy, which would make
+# the test a comparison of a function with itself.
+genrule(
+    name = "rms_norm_mutant_source",
+    srcs = ["//backends/cuda/kernels:rms_norm.cu"],
+    outs = ["rms_norm_mutant_emu.cc"],
+    # Two edits, and the first is not cosmetic. The kernel body is a
+    # translation-unit-local function, and a local name is mangled the same way
+    # in every object, so a copy linked beside `libemulated_kernels.so` would
+    # call *that* library's kernel: the dynamic linker binds the first definition
+    # of a name it sees, and the mutant would quietly run the real code. The
+    # rename gives the copy's kernel a name of its own, so the launch reaches the
+    # mutated body.
+    # The entry has two arms, a vectorized one and a scalar one, and the shape
+    # decides which runs; both are mutated, so the case holds at every shape the
+    # test picks and a caller cannot pass by reaching the other arm.
+    cmd = "sed -E " +
+          "-e 's/RmsNormForwardKernel/MutRmsNormForwardKernel/g' " +
+          "-e 's/AsFloatDev\\(xr\\[d\\]\\) \\* r\\)/" +
+          "AsFloatDev(xr[d]) * r * 0.99f)/' " +
+          "-e 's/AsFloatDev\\(in\\.e\\[k\\]\\) \\* r\\)/" +
+          "AsFloatDev(in.e[k]) * r * 0.99f)/' $< > $@ && " +
+          "grep -q 'MutRmsNormForwardKernel' $@ && " +
+          "[ $$(grep -c '0.99f' $@) -eq 2 ] || " +
+          "(echo 'mutation_test: the mutation did not apply' >&2; exit 1)",
+)
+
+cc_library(
+    name = "emulated_rms_norm_mutant",
+    srcs = [":rms_norm_mutant_source"],
+    hdrs = ["mutation_prelude.h"],
+    copts = nanochat_copts() + [
+        "-I.",
+        "-Itools/cuda_sim/emu",
+        # The launch replacement first, then the rename that puts this copy
+        # beside the real emulated entry instead of on top of it.
+        "-include",
+        "tools/cuda_sim/emu/emu_prelude.h",
+        "-include",
+        "tools/cuda_sim/emu/mutation_prelude.h",
+        # `rms_norm.cu` unrolls a loop with a device pragma, which the host
+        # compiler has no loop to apply. The device compiler ignores it and so
+        # does this pass; the value is unchanged.
+        "-Wno-unknown-pragmas",
+    ] + _EMU_LINKAGE_COPTS,
+    defines = precision_defines(),
+    deps = [
+        ":cuda_headers",
+        ":emu_runtime",
+        "//include/nanochat:nanochat",
+    ],
+)
+
+cc_test(
+    name = "mutation_test",
+    srcs = ["mutation_test.cc"],
+    copts = nanochat_copts() + [
+        "-I.",
+        "-Itools/cuda_sim/emu",
+    ],
+    defines = precision_defines(),
+    deps = [
+        ":cuda_headers",
+        ":emu_runtime",
+        ":emulated_kernels",
+        ":emulated_rms_norm_mutant",
+        # The reference the comparison measures against, by its seam name.
+        "//backends/cpu:cpu",
+        "//include/nanochat:nanochat",
+        # The tier's own bound and input kit, so this case rejects the mutant
+        # with the comparison the family tests use and not with a second one.
+        "//tests:emu_compare",
+    ] + gtest_deps(),
+    size = "small",
+    tags = ["sim"],
+)
+
+# The engine's own acceptance checks, for the root host set (`//:host_tests`).
+# The root wildcard `//...` reaches them today; this suite is what keeps a host
+# with no CUDA toolkit able to name them without a wildcard that also reaches
+# the device-only packages.
+test_suite(
+    name = "all",
+    tests = [
+        ":attention_hopper_bwd_emu_test",
+        ":attention_hopper_emu_test",
+        ":gemm_wgmma_emu_test",
+        ":hopper_emu_test",
+        ":mma_emu_test",
+        ":mutation_test",
+    ],
 )

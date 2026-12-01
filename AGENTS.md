@@ -274,6 +274,9 @@ The integrator runs, for each change that lands on `main`:
 - `tools/ci/gates.sh` (the three CPU gates below, in order, on one host).
 - `tools/nanochat lint` (the Google C++ Style gate).
 - `bazel test //... --test_tag_filters=-gpu` (all CPU tests, under `t0-cpu`).
+  A host with no CUDA toolkit states `tools/nanochat test` instead: it answers
+  `//:host_tests`, which is `//:all_tests` minus the four packages whose targets
+  need the toolkit, because `//...` fails at analysis there and not at a test.
   The emulation suites ride this loop: they are CPU-only and need no queue.
   Two targets carry `manual` and stay out of it. `//tests:cuda_sim_preload_test`
   needs `tools/nanochat test //tests:sim_api`. `//tests:numerics_trace_test`
@@ -297,7 +300,14 @@ The integrator runs, for each change that lands on `main`:
   numeric trace (`docs/testing.md`), so that run also gates Path A. Its
   `kernel` suite carries `//backends/cudasim:seam_test`, which runs the seam the
   emulated backend serves through the reference's own identities, so a change
-  to that backend fails here and not on a GPU.
+  to that backend fails here and not on a GPU, and
+  `//tools/cuda_sim/emu:mma_emu_test`, which pins the reduction scratch inside
+  the poison fill.
+- `tools/nanochat test --config=cudasim --suite graph` at a Wave boundary, and
+  on any change to `backends/cudasim/**`, `tools/cuda_sim/**`, or `src/model`.
+  It runs the real model from the device sources against the committed fixture,
+  which is the one leg that proves the backend and not only the seam. It costs
+  about 110 s, so it does not ride the per-commit loop.
 - A single T1 GPU smoke test covering the changed kernel (`t1-gpu`).
 - T2 parity only at Wave boundaries, not per commit (`t2-parity`). The numeric
   trace at that tier is `//tests:numerics_trace_test` under `--config=sim`; its

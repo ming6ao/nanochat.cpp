@@ -153,6 +153,18 @@ above a group's element count is the whole promotion.
   `2e-3`). Finite differences run in fp32.
 - **Fixed seeds.** The `Rng` type is a deterministic xorshift, so a failure
   reproduces.
+- **A shared array of a template needs the emulator's arm.** `device_utils.cuh`
+  declares the block reductions' scratch inside the reduction, which is the
+  device's declaration, and it declares the same arrays again in a plain
+  accessor of internal linkage for the host pass. The second arm exists because
+  a *template's* function-local static has vague linkage, and GCC 12 gives such
+  an object a section of its own: the emulation engine fills one named section
+  with its poison byte before each block, so that object would leave the fill in
+  silence. A new shared array therefore goes in a plain accessor under
+  `#if !defined(__CUDACC__)`, and the `__CUDACC__` arm stays the code the device
+  compiles. `//tools/cuda_sim/emu:mma_emu_test` asserts the fill covers the
+  reduction scratch, and `//tools/cuda_sim/emu:mutation_test` asserts that the
+  comparison still rejects a one-token defect.
 - **Tag GPU tests `gpu`.** `tools/nanochat test` filters them out with
   `--test_tag_filters=-gpu`. `tools/nanochat test --gpu //...` runs only them.
   Do not add the `manual` tag. Bazel excludes `manual` targets from wildcard

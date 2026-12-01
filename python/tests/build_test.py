@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import stat
 import sys
 import tempfile
@@ -290,12 +291,24 @@ class BuildCommandTest(unittest.TestCase):
 class TestCommandTest(unittest.TestCase):
     """The selection flags of ``test``: a device profile, or a named suite."""
 
-    def test_no_argument_runs_everything(self) -> None:
+    def test_no_argument_runs_everything_or_the_host_set(self) -> None:
         from nanochat_cpp import cli
 
         argv = cli._test_argv([])
-        self.assertEqual(argv[:2], ["test", "//..."])
+        # A host with the toolkit walks every target; a host without it states
+        # the root host suite, because `//...` cannot be analyzed there: it
+        # names the device packages, whose targets need the vendor headers.
+        expected = "//..." if shutil.which("nvcc") else "//:host_tests"
+        self.assertEqual(argv[:2], ["test", expected])
         self.assertIn("--test_tag_filters=-gpu", argv)
+
+    def test_a_cuda_config_keeps_the_whole_tree(self) -> None:
+        # A caller who states a device build states that the toolkit is there,
+        # so the absent-toolkit fallback does not apply.
+        from nanochat_cpp import cli
+
+        argv = cli._test_argv(["--config=cuda"])
+        self.assertEqual(argv[:2], ["test", "//..."])
 
     def test_profile_selects_the_engine_and_the_variable(self) -> None:
         from nanochat_cpp import cli
@@ -476,21 +489,39 @@ class CommandLineCacheTest(unittest.TestCase):
         from nanochat_cpp import cli
 
         cases = (
-            ([], "cpu", "--config=cpu"),
-            (["--backend=cpu"], "cpu", "--config=cpu"),
-            (["--backend", "cuda"], "cuda", "--config=cuda"),
-            (["--backend=cudasim"], "cudasim", "--config=cudasim"),
-            (["--config=cuda"], "cuda", "--config=cuda"),
-            (["--config=hopper"], "cuda", "--config=hopper"),
-            (["--config=cudasim"], "cudasim", "--config=cudasim"),
+            ([], "cpu", ["--config=cpu"]),
+            (["--backend=cpu"], "cpu", ["--config=cpu"]),
+            (["--backend", "cuda"], "cuda", ["--config=cuda"]),
+            # The emulated backend answers as a host, so the simulator define
+            # is part of using it: `--config=sim` compiles the pointwise floor
+            # out, and a cudasim product without it refuses the first model
+            # step.
+            (["--backend=cudasim"], "cudasim",
+             ["--config=cudasim", "--config=sim"]),
+            (["--config=cuda"], "cuda", ["--config=cuda"]),
+            (["--config=hopper"], "cuda", ["--config=hopper"]),
+            (["--config=cudasim"], "cudasim",
+             ["--config=cudasim", "--config=sim"]),
             (["--backend=cuda", "--config=hopper"], "cuda",
-             "--config=hopper"),
+             ["--config=hopper"]),
         )
-        for arguments, backend, config in cases:
+        for arguments, backend, configs in cases:
             with self.subTest(arguments=arguments):
                 argv = cli._build_argv(arguments)
                 self.assertEqual(
-                    argv, ["build", *cli.PRODUCTS[backend], config])
+                    argv, ["build", *cli.PRODUCTS[backend], *configs])
+
+    def test_a_cudasim_build_states_the_simulator_once(self) -> None:
+        # A caller who states both keeps one of each, and the emulated backend
+        # is never built without the define that makes it usable.
+        from nanochat_cpp import cli
+
+        for arguments in (["--backend=cudasim", "--config=sim"],
+                          ["--config=cudasim", "--config=sim"],
+                          ["--define=backend=cudasim", "--config=sim"]):
+            with self.subTest(arguments=arguments):
+                argv = cli._build_argv(arguments)
+                self.assertEqual(argv.count("--config=sim"), 1, argv)
 
     def test_a_define_states_the_backend_and_no_config(self) -> None:
         # The CUDA config turns the optimization mode on, so the entry point

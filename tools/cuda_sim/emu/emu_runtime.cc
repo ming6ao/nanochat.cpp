@@ -64,11 +64,45 @@ extern char __start_nanochat_emu_shared[] __attribute__((weak));
 extern char __stop_nanochat_emu_shared[] __attribute__((weak));
 }
 
+namespace {
+
+//: The range the last poison pass filled, so a test can ask what the guarantee
+//: actually covers instead of trusting that it covers everything.
+struct SharedRange {
+  char* begin = nullptr;
+  char* end = nullptr;
+};
+
+SharedRange& PoisonedRange() {
+  static SharedRange* range = new SharedRange();
+  return *range;
+}
+
+}  // namespace
+
 void PoisonSharedStatics() {
   char* begin = __start_nanochat_emu_shared;
   char* end = __stop_nanochat_emu_shared;
-  if (begin == nullptr || end == nullptr || end <= begin) return;
+  if (begin == nullptr || end == nullptr || end <= begin) {
+    PoisonedRange() = SharedRange{};
+    return;
+  }
+  PoisonedRange() = SharedRange{begin, end};
   std::memset(begin, kSharedPoisonByte, static_cast<std::size_t>(end - begin));
+}
+
+std::size_t PoisonedSharedBytes() {
+  const SharedRange& range = PoisonedRange();
+  if (range.begin == nullptr || range.end <= range.begin) return 0;
+  return static_cast<std::size_t>(range.end - range.begin);
+}
+
+bool PoisonCovers(const void* bytes, std::size_t size) {
+  const SharedRange& range = PoisonedRange();
+  if (range.begin == nullptr || size == 0) return false;
+  const char* first = static_cast<const char*>(bytes);
+  const char* last = first + size;
+  return first >= range.begin && last <= range.end;
 }
 
 // Ascending is the default; a comparison sets descending for its second pass.

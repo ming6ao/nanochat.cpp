@@ -33,6 +33,14 @@ tools/nanochat lint
 step test
 tools/nanochat test
 
+# The graph, on the emulated backend (docs/testing.md, the emulation tier). It
+# runs the real model from the device sources and compares it against the same
+# committed fixture the CPU oracle reads, so it is the one leg that proves the
+# backend and not only the seam. It earns a wave boundary and not every commit:
+# it costs about two minutes, and the images it exercises move at a wave.
+step "test --config=cudasim --suite graph"
+tools/nanochat test --config=cudasim --suite graph
+
 # The declared device. With a toolkit the device backend compiles at sm_90 and
 # bf16 first; then every suite answers as h100 through the reference engine.
 if [ "${toolkit}" -eq 1 ]; then

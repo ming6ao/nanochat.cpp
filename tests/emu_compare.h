@@ -46,8 +46,13 @@ inline std::string Format(const char* fmt, ...) {
 // a bf16 build rounds every result to seven mantissa bits while the CPU
 // reference accumulates in double; the bounds carry that storage granularity.
 // One pair serves every family. The bf16 branch is stated because a header
-// cannot know its build; the emulation tier itself runs fp32, which
-// `docs/testing.md` states.
+// cannot know its build, and it is exercised: `//tests:precision_bf16` runs the
+// kernel, family, and reduction comparisons at `--config=bf16` beside the
+// reference's own acceptance check (`backends/cpu/kernels_test.cc`), so the
+// emulation tier has a bf16 verdict and not only an fp32 one.
+//
+// The finite-difference checks of `backends/cpu/kernels_test.cc` are the fp32
+// gate and say so, because a stored loss makes a central difference noise.
 inline double Atol() { return kComputeIsBf16 ? 0.02 : 1e-5; }
 
 inline double Rtol() { return kComputeIsBf16 ? 0.03 : 1e-4; }

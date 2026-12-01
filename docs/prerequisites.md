@@ -148,8 +148,18 @@ It takes the first answer it finds, in this order:
 1. `--repo_env=CC` in the caller's own argument list.
 2. `CC` in the environment.
 3. A `--repo_env=CC` line in `.bazelrc`, `~/.bazelrc`, or the host file.
-4. The probe: `gcc-12` when `nvcc` is present, then plain `gcc`, then the
-   newest `gcc-NN` on `PATH`.
+4. The probe: the pinned `gcc-12`, then plain `gcc`, then the newest `gcc-NN`
+   on `PATH`.
+
+The probe tries the pin first on every host, and not only where `nvcc` is
+present. The pin is the build compiler, and it is also what the emulation
+engine's link needs: GCC 13 and newer give a template's function-local
+`__shared__` array a `UNIQUE` symbol inside the engine's named section, and
+`ld.bfd` refuses two of those in one section, so the emulated kernels fail to
+link there. A host whose compiler is newer keeps working, because the emulated
+units are also compiled `-fno-gnu-unique`
+(`tools/cuda_sim/emu/BUILD.bazel`, `_EMU_LINKAGE_COPTS`); the pin is what makes
+the tree's own compiler the one that builds it.
 
 The order is not cosmetic. A command-line flag beats an rc-file line, so an
 unconditional probe would overrule the pin a host wrote for its own toolkit.
