@@ -27,8 +27,15 @@ command that runs a sandboxed job. See ``AGENTS.md``.
     python3 tools/bootstrap/bootstrap.py check
     python3 tools/bootstrap/bootstrap.py install
     python3 tools/bootstrap/bootstrap.py install --from /media/usb
+    python3 tools/bootstrap/bootstrap.py install --without gcc-12
     python3 tools/bootstrap/bootstrap.py install --dry-run --json
     python3 tools/bootstrap/bootstrap.py pin --release 22.04,24.04,26.04
+
+``--without NAME`` states that this host supplies an entry itself: the entry is
+neither installed nor reported, so a host with its own compiler or no device
+installs only the pins it lacks. A name the pin file does not hold is a usage
+error, because a typo must not silently keep an entry that the run then tries to
+install.
 
 Exit status: 0 when every entry that this host can satisfy is satisfied, 1 when
 one is not, 2 for a usage error.
@@ -472,6 +479,21 @@ def report(entries: list[dict], only_installable: bool = False,
     return 1 if failures else 0
 
 
+def skip(entries: list[dict], names: list[str]) -> tuple[list[dict], list[str]]:
+    """The entries a caller keeps, and the names the pin file does not hold.
+
+    ``--without`` states that this host supplies an entry itself, so the entry
+    is neither installed nor reported. The unknown names come back for the
+    caller to refuse: a typo must not silently keep an entry that the run then
+    tries to install.
+    """
+    dropped = {name for name in names if name}
+    kept = [entry for entry in entries
+            if str(entry.get("name", "")) not in dropped]
+    known = {str(entry.get("name", "")) for entry in entries}
+    return kept, sorted(dropped - known)
+
+
 def warm() -> int:
     """Build once through the entry point, which applies the sandbox."""
     entry = REPO_ROOT / "tools" / "nanochat"
@@ -553,11 +575,27 @@ def main(argv: list[str] | None = None) -> int:
                         help="run one build through the entry point afterwards")
     parser.add_argument("--json", action="store_true",
                         help="report the state as one JSON document")
+    parser.add_argument("--without", action="append", default=[],
+                        metavar="NAME",
+                        help="skip one entry by name; this host supplies it, "
+                             "so it is neither installed nor reported")
     arguments = parser.parse_args(argv)
     try:
         entries = load_manifest(expand(arguments.manifest)
                                 if arguments.manifest else None)
         offline = offline_directory(arguments.offline)
+        if arguments.action == "pin" and arguments.without:
+            parser.error("--without does not apply to `pin`: the lock file "
+                         "covers every entry")
+        if arguments.action != "pin" and arguments.without:
+            names = [item.strip() for value in arguments.without
+                     for item in value.split(",") if item.strip()]
+            available = [str(entry.get("name", "")) for entry in entries]
+            entries, unknown = skip(entries, names)
+            if unknown:
+                parser.error(f"--without names no entry: "
+                             f"{', '.join(unknown)}; the pin file holds "
+                             f"{', '.join(available)}")
         if arguments.action == "pin":
             releases = [item.strip() for item in arguments.release.split(",")
                         if item.strip()]

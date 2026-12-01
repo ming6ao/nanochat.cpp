@@ -17,6 +17,10 @@ python3 tools/bootstrap/bootstrap.py install --write-bazelrc  # plus the pin
 ```
 
 `install` verifies every digest. It writes no file outside the checkout.
+`--without NAME` states that this host supplies an entry itself, so the entry
+is neither installed nor reported: a host with a new-enough compiler, or a host
+with no device, names the entries it does not want and the run touches no
+package set. A name the pin file does not hold is a usage error.
 `--write-bazelrc` writes the compiler pin into the host file when this host
 needs one: when it has the CUDA toolkit, or when it has no plain `gcc`.
 

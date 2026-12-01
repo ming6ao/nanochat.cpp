@@ -48,10 +48,17 @@ the command table.
 ```bash
 python3 tools/bootstrap/bootstrap.py check
 python3 tools/bootstrap/bootstrap.py install
+python3 tools/bootstrap/bootstrap.py install --without gcc-12
 python3 tools/bootstrap/bootstrap.py install --from /media/usb
 python3 tools/bootstrap/bootstrap.py install --dry-run --json
 python3 tools/bootstrap/bootstrap.py pin --release 22.04,24.04,26.04
 ```
+
+`--without NAME` states that this host supplies an entry itself: the entry is
+neither installed nor reported, so a host with its own compiler, or a CI runner
+with no device, installs only the pins it lacks. A name the pin file does not
+hold is a usage error, because a typo must not silently keep an entry that the
+run then tries to install.
 
 `--warm` runs one build through `tools/nanochat` afterwards, so the sandbox and
 the build lock still apply.

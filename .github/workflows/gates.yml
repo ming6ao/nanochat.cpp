@@ -17,10 +17,10 @@
 # still satisfies `RequireSandboxOrDie`, and the job timeout is the backstop
 # that the cgroup quota would otherwise be.
 #
-# The first run downloads the pinned CUDA toolkit even though no gate uses it,
-# because the bootstrap installs every entry its probe reports missing. The
-# follow-up is a `--without NAME` option on the installer (or a CI pin file);
-# until then the `.nanochat` cache makes it a one-time cost.
+# The installer skips the two apt entries. The runner supplies a compiler of its
+# own (GCC 13, which builds every CPU and emulation gate) and has no device, so
+# `--without gcc-12 --without "CUDA toolkit"` installs only the two pinned
+# downloads. The device compile is not part of this check either way.
 
 name: gates
 
@@ -63,8 +63,10 @@ jobs:
           path: .nanochat
           key: nanochat-${{ runner.os }}-${{ hashFiles('tools/bootstrap/toolchain.toml', 'tools/bootstrap/packages.lock.toml', '.bazelversion') }}
 
-      - name: Install the host toolchain
-        run: python3 tools/bootstrap/bootstrap.py install
+      - name: Install the pinned tools
+        run: |
+          python3 tools/bootstrap/bootstrap.py install \
+            --without gcc-12 --without "CUDA toolkit"
 
       # The downloaded archives, not the compiled outputs: the action cache is
       # bounded at 20 GiB and does not belong in a 10 GiB Actions cache.
