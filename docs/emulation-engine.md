@@ -114,10 +114,13 @@ A backend is one implementation of the seam beside one library policy.
 |---|---|---|---|
 | `cpu` | the loops of `backends/cpu/` | a row names it | serves the matrix multiply itself |
 | `cudasim` | the device sources, compiled by the host compiler | `emu_caps.cc` answers, and no row names it | delegates every library entry to `cpu` |
-| `cuda` | the same sources on the GPU | the GPU properties match a row | the hand tile, and cuBLAS for the calls that the tile refuses |
+| `cuda` | the same sources on the GPU | the GPU properties match a row | the hand body, and a shape it cannot judge stops at the host |
 
 The collective seam has one implementation per backend and no vendor library, so
 the interposer needs no collective mock ([distributed.md](distributed.md)).
+`EnumerateDevices` and `SelectDevice` are not seam entries: `src/dist`'s select
+names the backend as their provider, and the emulated answer is the reference's
+one host device.
 
 ## The API interposer
 
