@@ -476,12 +476,11 @@ std::uint64_t DeclaredFeatureMask(const std::string& device_name) {
 std::string BuildPrecisionRefusal(const Caps& caps) {
   if (!caps.is_device) return std::string();
   if (kBuildPrecision != BuildPrecision::kFp8) return std::string();
-  const char* arm = std::getenv("NANOCHAT_GEMM_FP8");
-  if (arm != nullptr && *arm != '\0') return std::string();
   return "this is an fp8 build on device '" + std::string(caps.device_name) +
          "'. The fp8 GEMM tier is withdrawn in this revision (docs/contract.md)"
          ", so the run stops here instead of inside its first eligible "
-         "multiply. Name the arm for a measurement: NANOCHAT_GEMM_FP8=cublas.";
+         "multiply. Its arithmetic had one instantiation, a vendor arm this "
+         "tree no longer carries, so no arm can be named.";
 }
 
 Caps CapsFromProfile(const DeviceProfile& profile) {
@@ -491,7 +490,6 @@ Caps CapsFromProfile(const DeviceProfile& profile) {
   caps.compute_minor = profile.compute_minor;
   caps.total_memory_bytes = profile.total_memory_bytes;
   caps.is_device = true;
-  caps.has_cublas = true;
   caps.has_tensor_cores = profile.has_tensor_cores;
   caps.device_name = profile.name;
   // The mask combines the device's declared bits with build features from the

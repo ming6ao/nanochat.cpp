@@ -224,7 +224,6 @@ Caps GetCaps() {
   caps.compute_minor = 0;
   caps.total_memory_bytes = 0;
   caps.is_device = false;
-  caps.has_cublas = false;
   caps.has_tensor_cores = false;
   // The mechanism bits are the ones `backends/cpu/caps.json` declares for the
   // `cpu` entry, read through the leaf `nanochat/device_profile.h`. The

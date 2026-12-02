@@ -48,7 +48,11 @@ def _step_layout(loss_bytes: int = LOSS_BYTES) -> list[tuple[float, int, str, in
                    BULK_BYTES))
     # A scalar read that blocks the queue for 5 ms.
     layout.append((300.0, 2_000, "[CUDA memcpy Device-to-Host]", 0))
+    # The trainer writes its per-row losses once per forward pass, so a step
+    # carries two of these copies. The pair is what cuts a step: one starts a
+    # step and the same position in the next pair ends it.
     layout.append((350.0, 4_000, "[CUDA memcpy Device-to-Host]", loss_bytes))
+    layout.append((380.0, 4_000, "[CUDA memcpy Device-to-Host]", loss_bytes))
     return layout
 
 
@@ -128,16 +132,68 @@ class AnalyzeTest(unittest.TestCase):
 
     def test_one_step_is_cut_out_of_the_trace_by_its_own_marks(self) -> None:
         analysis = pgo.analyze_trace(self.root, stage="base", device="h100",
-                                     steps=6, step_index=1)
+                                     steps=6)
         self.assertEqual(analysis["schema"], pgo.ANALYSIS_SCHEMA)
         step = analysis["step"]
         self.assertGreater(step["operations"], 200)
         self.assertLess(step["device_busy_percent"], 60.0)
         self.assertGreater(step["host_own_code_ms"], 20.0)
 
+    def test_the_window_drops_the_start_and_the_summary(self) -> None:
+        # Twelve steps cut into ten: the first two carry the library load and
+        # the last one carries the checkpoint write, so the window is steps two
+        # to eight.
+        folder = Path(tempfile.mkdtemp(prefix="pgo-window-"))
+        _write_trace(folder, steps=12)
+        analysis = pgo.analyze_trace(folder, stage="base", device="h100",
+                                     steps=12)
+        self.assertEqual(analysis["steady_steps"], 7)
+        self.assertEqual(analysis["step"]["first_step"], 2)
+        self.assertEqual(analysis["step"]["last_step"], 8)
+        self.assertEqual(analysis["step"]["steps"], 7)
+        # The span is seven steps of the layout, and the step figure is that
+        # span over seven: the two must agree or the ceilings divide by the
+        # wrong whole.
+        self.assertAlmostEqual(analysis["wall_ms"], 7 * STEP_MS,
+                               delta=7 * 5.0)
+        self.assertAlmostEqual(analysis["step"]["wall_ms"], STEP_MS,
+                               delta=5.0)
+
+    def test_a_step_figure_is_the_mean_and_not_the_span(self) -> None:
+        # The same trace read at two lengths states one step, which is the
+        # defect the window exists for: a long trace used to report its whole
+        # span as a single step, so a six-step run and a fifty-step run of the
+        # same stage could not be compared.
+        short = Path(tempfile.mkdtemp(prefix="pgo-short-"))
+        long = Path(tempfile.mkdtemp(prefix="pgo-long-"))
+        _write_trace(short, steps=6)
+        _write_trace(long, steps=16)
+        first = pgo.analyze_trace(short, stage="base", device="h100",
+                                  steps=6)
+        second = pgo.analyze_trace(long, stage="base", device="h100",
+                                   steps=16)
+        self.assertEqual(first["steady_steps"], 1)
+        self.assertEqual(second["steady_steps"], 11)
+        self.assertAlmostEqual(first["step"]["wall_ms"],
+                               second["step"]["wall_ms"], delta=5.0)
+        self.assertAlmostEqual(first["step"]["operations"],
+                               second["step"]["operations"], delta=2)
+        self.assertAlmostEqual(first["step"]["host_own_code_ms"],
+                               second["step"]["host_own_code_ms"],
+                               delta=1.0)
+
+    def test_a_trace_too_short_to_hold_a_window_keeps_every_step(self) -> None:
+        folder = Path(tempfile.mkdtemp(prefix="pgo-brief-"))
+        _write_trace(folder, steps=4)
+        analysis = pgo.analyze_trace(folder, stage="base", device="h100",
+                                     steps=4)
+        self.assertEqual(analysis["steady_steps"], 2)
+        self.assertAlmostEqual(analysis["step"]["wall_ms"], STEP_MS,
+                               delta=5.0)
+
     def test_the_host_loop_is_the_largest_signature(self) -> None:
         analysis = pgo.analyze_trace(self.root, stage="base", device="h100",
-                                     steps=6, step_index=1)
+                                     steps=6)
         first = analysis["signatures"][0]
         self.assertEqual(first["id"], "host_own_code")
         self.assertGreater(first["ceiling"], 0.10)
@@ -146,7 +202,7 @@ class AnalyzeTest(unittest.TestCase):
 
     def test_every_signature_carries_a_ceiling_within_a_fraction(self) -> None:
         analysis = pgo.analyze_trace(self.root, stage="base", device="h100",
-                                     steps=6, step_index=1)
+                                     steps=6)
         self.assertTrue(analysis["signatures"])
         for row in analysis["signatures"]:
             self.assertGreaterEqual(row["ceiling"], 0.0)
@@ -155,7 +211,7 @@ class AnalyzeTest(unittest.TestCase):
 
     def test_the_bulk_readback_and_the_scalar_read_are_seen(self) -> None:
         analysis = pgo.analyze_trace(self.root, stage="base", device="h100",
-                                     steps=6, step_index=1)
+                                     steps=6)
         identifiers = {row["id"] for row in analysis["signatures"]}
         self.assertIn("dtoh_bytes", identifiers)
         self.assertIn("blocking_dtoh_scalars", identifiers)
@@ -165,7 +221,7 @@ class AnalyzeTest(unittest.TestCase):
 
     def test_the_rank_takes_the_two_largest_and_sums_them(self) -> None:
         analysis = pgo.analyze_trace(self.root, stage="base", device="h100",
-                                     steps=6, step_index=1)
+                                     steps=6)
         ranked = pgo.rank(analysis["signatures"])
         self.assertEqual(len(ranked["ids"]), 2)
         self.assertEqual(ranked["ids"][0], "host_own_code")
@@ -174,7 +230,7 @@ class AnalyzeTest(unittest.TestCase):
 
     def test_a_rejected_signature_leaves_the_ranking(self) -> None:
         analysis = pgo.analyze_trace(self.root, stage="base", device="h100",
-                                     steps=6, step_index=1)
+                                     steps=6)
         ranked = pgo.rank(analysis["signatures"], ["host_own_code"])
         self.assertNotIn("host_own_code", ranked["ids"])
 
@@ -204,8 +260,7 @@ class AnalyzeTest(unittest.TestCase):
         with self.assertRaises(pgo.PgoError):
             pgo.analyze_trace(folder, stage="base", device="h100", steps=6)
         analysis = pgo.analyze_trace(folder, stage="base", device="h100",
-                                     steps=6, step_index=1,
-                                     mark_bytes=65_536)
+                                     steps=6, mark_bytes=65_536)
         self.assertGreater(analysis["step"]["operations"], 200)
 
     def test_a_trace_without_step_marks_is_a_fault(self) -> None:
@@ -222,7 +277,7 @@ class AnalyzeTest(unittest.TestCase):
         folder = Path(tempfile.mkdtemp(prefix="pgo-optimizer-"))
         _write_optimizer_trace(folder)
         analysis = pgo.analyze_trace(folder, stage="base", device="h100",
-                                     steps=6, step_index=1, cut="optimizer")
+                                     steps=6, cut="optimizer")
         self.assertEqual(analysis["cut"], "optimizer")
         self.assertAlmostEqual(analysis["step"]["wall_ms"], STEP_MS,
                                delta=5.0)

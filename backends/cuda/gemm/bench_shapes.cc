@@ -1,8 +1,9 @@
 // The measurement rows of the GEMM sweep.
 //
-// The 10 rows answer a question about a kernel and not about a model. The three
+// The 14 rows answer a question about a kernel and not about a model. The four
 // families measure the things a production sample cannot: the work scaling, two
-// aspect ratios, and the three operand forms.
+// aspect ratios, the three operand forms, and the widths a decoding step
+// states.
 //
 // **Every row here is a call the warpgroup body takes and the class accepts.**
 // The body's judge states eight conditions, and the performance class of
@@ -70,6 +71,21 @@ constexpr BenchShape kRows[] = {
     {"form:nt", 2048, 2048, 2048, 1, false, true, false, "the forward form"},
     {"form:fp32-c", 2048, 2048, 2048, 1, true, false, true,
      "the weight-gradient store"},
+    // The short-row family. A decoding step states a handful of rows, and the
+    // body serves it: a partial tile computes every row and the output's map
+    // stores the ones the extent holds. The roofline bound at these shapes is
+    // the call's own launch and epilogue, so the rows state what the tile's
+    // width costs a shape that cannot fill it. `k` stays at the model's hidden
+    // width, which keeps the pipeline-depth rule satisfied, and the form is the
+    // forward's stored-weight one.
+    {"short:one row", 1, 1280, 1280, 1, false, true, false,
+     "a one-token step, and 127 rows the store drops"},
+    {"short:eight rows", 8, 1280, 1280, 1, false, true, false,
+     "one block of a decoding step"},
+    {"short:sixteen rows", 16, 1280, 1280, 1, false, true, false,
+     "the widest batch a small decode states"},
+    {"short:one past a tile", 129, 1280, 1280, 1, false, true, false,
+     "a second tile row with one live line"},
 };
 
 constexpr int kRowCount = static_cast<int>(sizeof(kRows) / sizeof(kRows[0]));

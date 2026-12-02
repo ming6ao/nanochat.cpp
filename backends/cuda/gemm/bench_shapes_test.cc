@@ -68,11 +68,13 @@ struct RowWork {
 };
 
 constexpr RowWork kExpected[] = {
-    {"scale:2048", 1.72e10},  {"scale:4096", 1.37e11},
-    {"scale:8192", 1.10e12},  {"scale:16384", 8.80e12},
-    {"scale:32768", 7.04e13}, {"aspect:deep-k", 6.87e10},
-    {"aspect:tall", 1.72e10}, {"form:nn", 1.72e10},
-    {"form:nt", 1.72e10},     {"form:fp32-c", 1.72e10},
+    {"scale:2048", 1.72e10},        {"scale:4096", 1.37e11},
+    {"scale:8192", 1.10e12},        {"scale:16384", 8.80e12},
+    {"scale:32768", 7.04e13},       {"aspect:deep-k", 6.87e10},
+    {"aspect:tall", 1.72e10},       {"form:nn", 1.72e10},
+    {"form:nt", 1.72e10},           {"form:fp32-c", 1.72e10},
+    {"short:one row", 3.28e6},      {"short:eight rows", 2.62e7},
+    {"short:sixteen rows", 5.24e7}, {"short:one past a tile", 4.23e8},
 };
 
 constexpr int kExpectedCount =
@@ -120,8 +122,8 @@ TEST(BenchShapesTest, List) {
       families.push_back(family);
     }
   }
-  const std::vector<std::string> want = {"scale", "aspect", "form"};
-  EXPECT_TRUE(families == want) << "the three families are in the list's order";
+  const std::vector<std::string> want = {"scale", "aspect", "form", "short"};
+  EXPECT_TRUE(families == want) << "the four families are in the list's order";
 }
 
 TEST(BenchShapesTest, Work) {

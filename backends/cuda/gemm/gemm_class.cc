@@ -128,10 +128,10 @@ GemmClassVerdict JudgeGemmClass(const ResolvedGemm& gemm,
   verdict.bytes = GemmBytes(gemm);
   if (verdict.bytes > 0.0) verdict.intensity = verdict.flops / verdict.bytes;
 
-  // The class is one problem. The body's own rule refuses a batch above one
-  // (`WgmmaRefusal::kBatch`), so a batched call is another class's question and
-  // this rule states nothing about it. The Muon rows of the closed list are
-  // such calls, and they keep cuBLAS.
+  // The class is one problem. A batched call is another class's question and
+  // this rule states nothing about it: the Muon rows of the closed list are
+  // such calls, and they are measured by the `wgmma-batched` arm instead, which
+  // is why a promoted call skips this verdict rather than being judged here.
   if (gemm.batch_count != 1) return verdict;
 
   // Rule 1 is structural, so it holds with no rate at all: a contraction axis

@@ -62,7 +62,7 @@ std::uint64_t ReferenceMask() {
          nanochat::kFeatureMuon;
 }
 
-// A fabricated device answer. `is_device` is false and `has_cublas` is false:
+// A fabricated device answer. `is_device` is false, so the seam consults no
 // this is the T0 CPU host, with no accelerator attached, which is the only
 // environment the gate runs in.
 nanochat::Caps FabricatedDevice(std::uint64_t mask,
@@ -70,7 +70,6 @@ nanochat::Caps FabricatedDevice(std::uint64_t mask,
   nanochat::Caps caps;
   caps.device_index = 0;
   caps.is_device = false;
-  caps.has_cublas = false;
   caps.has_tensor_cores = false;
   caps.device_name = device_name;
   caps.feature_mask = mask;
@@ -116,7 +115,7 @@ TEST(PlanGateTest, ReferenceMaskBuildsAPlan) {
 
   std::string why_not;
   const nanochat::Caps device = FabricatedDevice(ReferenceMask());
-  EXPECT_TRUE(!device.is_device && !device.has_cublas)
+  EXPECT_TRUE(!device.is_device)
       << "the fabricated device is the host, with no accelerator and no GEMM "
          "library";
   const nanochat::Plan plan =

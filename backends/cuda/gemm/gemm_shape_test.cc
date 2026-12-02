@@ -1,10 +1,10 @@
 // The gate of the warpgroup body's judge.
 //
-// `JudgeWgmma` states the eight conditions a call must hold and six refusal
-// names, and it is precision free and device free, so every one of them is
-// checkable with no GPU. That matters for the two the device gate cannot
-// reach: a call the judge refuses stops the host, so a case that reached a GPU
-// would end the run instead of failing a check.
+// `JudgeWgmma` states the conditions a call must hold and the refusal names,
+// and it is precision free and device free, so every one of them is checkable
+// with no GPU. That matters for the two the device gate cannot reach: a call
+// the judge refuses stops the host, so a case that reached a GPU would end the
+// run instead of failing a check.
 //
 // This file holds the refusal side. `dispatch_test` holds the accept side: it
 // states that the body takes every Linear row of the closed list, which is what
@@ -123,28 +123,59 @@ TEST(GemmShapeTest, TheFormIsRefused) {
          "the form refusal names itself", kCase);
 }
 
-// A batch above one: the body maps one problem and holds no slice base.
-TEST(GemmShapeTest, TheBatchIsRefused) {
+// A batch above one: the body maps the batch as its third axis, so the call is
+// served when every plane stride sits on the boundary the copy engine states.
+// A plane stride off that boundary is the only thing a batch can break.
+TEST(GemmShapeTest, TheBatchIsServed) {
   const char* kCase = "a batch above one";
   GemmParams batched = Forward();
   batched.batch_count = 40;
   Expect(Judge(ResolveGemm(batched, /*fp32_c=*/false), true) ==
-             WgmmaRefusal::kBatch,
-         "a batch of forty is refused", kCase);
-  Expect(std::string(WgmmaRefusalName(WgmmaRefusal::kBatch)) == "batch",
-         "the batch refusal names itself", kCase);
+             WgmmaRefusal::kNone,
+         "a dense batch of forty is served", kCase);
+
+  // The explicit form the Muon step states: the plane strides are its own, and
+  // they are the caller's and not the dense inference.
+  GemmParams stated = Forward();
+  stated.batch_count = 40;
+  stated.stride_a = 1280 * 1280;
+  stated.stride_b = 1280 * 1280;
+  stated.stride_c = 1280 * 1280;
+  Expect(
+      Judge(ResolveGemm(stated, /*fp32_c=*/false), true) == WgmmaRefusal::kNone,
+      "a batch of stated plane strides is served", kCase);
+
+  // One plane stride off the boundary, which the driver's map refuses too.
+  GemmParams ragged = Forward();
+  ragged.batch_count = 40;
+  ragged.stride_a = 1279;
+  Expect(Judge(ResolveGemm(ragged, /*fp32_c=*/false), true) ==
+             WgmmaRefusal::kStride,
+         "a plane stride off the boundary is refused", kCase);
+  Expect(std::string(WgmmaRefusalName(WgmmaRefusal::kStride)) == "stride",
+         "the stride refusal names itself", kCase);
 }
 
 // The two extent rules: the epilogue writes whole tiles and the instruction
 // takes whole k atoms, so a partial tile row or a partial k atom is refused.
 TEST(GemmShapeTest, TheTileIsRefused) {
   const char* kCase = "a ragged extent";
+  // The rows are free: the output's map clamps the store at the row extent, so
+  // a partial tile computes every row and writes the ones the output holds. A
+  // decoding step is the reason, and it states a handful of rows.
   GemmParams ragged_m = Forward();
   ragged_m.m = 1000;
   Expect(Judge(ResolveGemm(ragged_m, /*fp32_c=*/false), true) ==
-             WgmmaRefusal::kTile,
-         "a row count off the tile is refused", kCase);
+             WgmmaRefusal::kNone,
+         "a row count off the tile is served", kCase);
+  GemmParams one_row = Forward();
+  one_row.m = 1;
+  Expect(Judge(ResolveGemm(one_row, /*fp32_c=*/false), true) ==
+             WgmmaRefusal::kNone,
+         "a single row is served", kCase);
 
+  // The contraction axis is not free: the instruction consumes whole atoms and
+  // a staged slice is a whole number of them.
   GemmParams ragged_k = Forward();
   ragged_k.k = 1000;
   Expect(Judge(ResolveGemm(ragged_k, /*fp32_c=*/false), true) ==
@@ -220,20 +251,21 @@ TEST(GemmShapeTest, TheOrderOfTheConditions) {
       Judge(ResolveGemm(empty, /*fp32_c=*/true), false) == WgmmaRefusal::kTile,
       "an empty extent is a tile refusal and answers first", kCase);
 
-  // A form the build does not hold answers before the batch.
+  // A form the build does not hold answers before the plane stride.
   GemmParams wrong_form = Forward();
   wrong_form.batch_count = 4;
   Expect(Judge(ResolveGemm(wrong_form, /*fp32_c=*/true), false) ==
              WgmmaRefusal::kForm,
-         "the form answers before the batch", kCase);
+         "the form answers before the plane stride", kCase);
 
-  // The batch answers before the extent.
+  // The contraction axis answers before the plane stride.
   GemmParams batched = Forward();
   batched.batch_count = 4;
-  batched.m = 1000;
+  batched.k = 1000;
+  batched.stride_a = 1279;
   Expect(Judge(ResolveGemm(batched, /*fp32_c=*/false), false) ==
-             WgmmaRefusal::kBatch,
-         "the batch answers before the extent", kCase);
+             WgmmaRefusal::kTile,
+         "the contraction axis answers before the plane stride", kCase);
 
   // The extent answers before the boundary.
   GemmParams ragged = Forward();

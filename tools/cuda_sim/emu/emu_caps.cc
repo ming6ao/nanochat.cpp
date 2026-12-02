@@ -6,7 +6,7 @@
 // run states one device.
 //
 // A row cannot state two facts, and this file states them: the device index is
-// 0, and `has_cublas` is false, because every matrix multiply delegates to the
+// 0, and every matrix multiply delegates to the
 // CPU backend.
 
 #include <cstdio>
@@ -38,7 +38,6 @@ Caps GetCaps() {
   }
   Caps caps = CapsFromProfile(*profile);
   caps.device_index = 0;
-  caps.has_cublas = false;
   return caps;
 }
 

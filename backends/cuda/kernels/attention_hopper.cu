@@ -688,9 +688,9 @@ bool MakePanelMap(CUtensorMap* map, const void* source, int panel, int kv_len,
 //: this turns on.
 constexpr bool kPromoted = true;
 
-//: The measured arms, spelled the way `NANOCHAT_GEMM_LIB` spells the GEMM's.
-//: `kAuto` is what a shipped run leaves unset, so a build never changes which
-//: tile a step takes; the other two are what a measurement names.
+//: The measured arms. `kAuto` is what a shipped run leaves unset, so a build
+//: never changes which tile a step takes; the other two are what a measurement
+//: names.
 AttentionArm ArmFromEnv() {
   static const AttentionArm arm = [] {
     const char* setting = std::getenv("NANOCHAT_ATTENTION_LIB");

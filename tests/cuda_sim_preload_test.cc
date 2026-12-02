@@ -11,10 +11,13 @@
 // This is what makes the API interposer real rather than a library that is
 // merely linked in. `//tests:cuda_sim_preload_test` is the runner: it supplies
 // `LD_PRELOAD`, `NANOCHAT_SIM_LOG`, and `NANOCHAT_PROFILE`, then execs this
-// binary. The
-// GEMM invariant in particular derives from the real `gemm.cu` decision (which
-// compute type and algorithm the device code chooses), not from a record the
-// test constructed itself.
+// binary.
+//
+// **The GEMM invariant left with the vendor library.** The invariants here are
+// the ones the real backend still asks the runtime for: the fabricated device
+// properties, the allocation, copy, and memset entry points, and the fused
+// Muon build's launch surface. An assertion about a GEMM call would name a
+// library the tree does not carry.
 //
 // The fused Muon build's launch surface is driven the same way. `device.cu`'s
 // `SupportsCooperativeLaunch`, `MultiprocessorCount`,
@@ -113,9 +116,15 @@ bool CanaryNamesProfile(const std::string& log, const std::string& profile) {
 }
 
 // Drives the real backend through the mock. `kernels::GetCaps` reads the
-// fabricated `cudaDeviceProp` (the ABI the P0 fix repairs); `Gemm` with
-// `batch_count == 1` takes gemm.cu's `cublasSgemm` path and `batch_count > 1`
-// its `cublasGemmStridedBatchedEx` path.
+// fabricated `cudaDeviceProp` (the ABI the P0 fix repairs), and the allocation,
+// copy, and memset entry points are the ones the seam calls.
+//
+// **No GEMM is driven.** This test used to issue one, because `gemm.cu` reached
+// a vendor library and the point was to watch that call through the
+// interposer. The tree carries one body and no library, so there is no vendor
+// call to observe. The body is a bf16 warpgroup tile, and this binary is built
+// at the workspace precision, so `Gemm` here states that the build has no
+// device product and stops.
 int DriveTheRealBackend(const std::string& profile_name) {
   const nanochat::DeviceProfile* expected =
       nanochat::FindDeviceProfile(profile_name);
@@ -134,59 +143,6 @@ int DriveTheRealBackend(const std::string& profile_name) {
         << "the fabricated prop reports the profile tensor-core flag";
   }
 
-  constexpr int kM = 4;
-  constexpr int kN = 4;
-  constexpr int kK = 4;
-  float* a = static_cast<float*>(nanochat::kernels::Alloc(
-      static_cast<std::size_t>(kM) * kK * sizeof(float)));
-  float* b = static_cast<float*>(nanochat::kernels::Alloc(
-      static_cast<std::size_t>(kK) * kN * sizeof(float)));
-  float* c = static_cast<float*>(nanochat::kernels::Alloc(
-      static_cast<std::size_t>(kM) * kN * sizeof(float)));
-  EXPECT_TRUE(a != nullptr && b != nullptr && c != nullptr)
-      << "Alloc returns device memory";
-  if (a == nullptr || b == nullptr || c == nullptr) return 1;
-
-  std::vector<float> host_a(static_cast<std::size_t>(kM) * kK, 1.0f);
-  std::vector<float> host_b(static_cast<std::size_t>(kK) * kN, 0.5f);
-  nanochat::kernels::Memcpy(a, host_a.data(), host_a.size() * sizeof(float),
-                            nanochat::CopyDir::kHostToDevice);
-  nanochat::kernels::Memcpy(b, host_b.data(), host_b.size() * sizeof(float),
-                            nanochat::CopyDir::kHostToDevice);
-  nanochat::kernels::Memset(c, 0, sizeof(float) * kM * kN);
-  nanochat::kernels::Synchronize();
-
-  nanochat::GemmParams single;
-  single.m = kM;
-  single.n = kN;
-  single.k = kK;
-  single.batch_count = 1;
-  nanochat::kernels::Gemm(nanochat::GemmMode::kForward, single, a, b, c);
-
-  nanochat::GemmParams batched = single;
-  batched.batch_count = 2;
-  batched.stride_a = kM * kK;
-  batched.stride_b = kK * kN;
-  batched.stride_c = kM * kN;
-  nanochat::kernels::Gemm(nanochat::GemmMode::kForward, batched, a, b, c);
-
-  nanochat::kernels::Synchronize();
-
-  // A device-to-host read proves the copy path returned the right bytes.
-  std::vector<float> host_c(static_cast<std::size_t>(kM) * kN, 0.0f);
-  nanochat::kernels::Memcpy(host_c.data(), c, host_c.size() * sizeof(float),
-                            nanochat::CopyDir::kDeviceToHost);
-  EXPECT_TRUE(host_c.size() == static_cast<std::size_t>(kM) * kN)
-      << "the device-to-host copy returned the output";
-
-  // No fp8 case runs. No declaration promises the tier, so the mock would
-  // refuse the call and `gemm.cu` treats that refusal as fatal
-  // (`docs/precision.md`). The case returns when a declaration names the
-  // tier.
-
-  nanochat::kernels::Free(a);
-  nanochat::kernels::Free(b);
-  nanochat::kernels::Free(c);
   return 0;
 }
 
@@ -249,8 +205,7 @@ void DriveTheFusedLaunchSurface() {
   EXPECT_TRUE(blocks_ran == 0) << "a refused cooperative launch runs no block";
 }
 
-void CheckLog(const std::string& log, const std::string& profile,
-              bool expect_tensor_cores) {
+void CheckLog(const std::string& log, const std::string& profile) {
   // Invariant 7: the binding canary.
   EXPECT_TRUE(CanaryNamesProfile(log, profile))
       << "the canary names NANOCHAT_PROFILE";
@@ -270,86 +225,9 @@ void CheckLog(const std::string& log, const std::string& profile,
   EXPECT_TRUE(Contains(log, "\"call\":\"cudaDeviceSynchronize\""))
       << "the mock recorded cudaDeviceSynchronize";
 
-  // Both GEMM entry points were taken by the real gemm.cu. The single call is
-  // `cublasSgemm_v2`; the batched call builds a cublasLt plan on its first use
-  // and falls back to `cublasGemmStridedBatchedEx` only when the heuristic
-  // returns no algorithm (`backends/cuda/gemm.cu`, `GemmBatched`). The mock
-  // answers the heuristic with one algorithm, so the batched call here is a
-  // `cublasLtMatmul` with fp32 operands.
-  EXPECT_TRUE(Contains(log, "\"call\":\"cublasSgemm_v2\""))
-      << "gemm.cu's single-call path used cublasSgemm_v2";
-  bool batched = false;
-  for (const std::string& line : Lines(log)) {
-    if (line.find("\"call\":\"cublasGemmStridedBatchedEx\"") !=
-        std::string::npos) {
-      batched = true;
-      continue;
-    }
-    if (line.find("\"call\":\"cublasLtMatmul\"") == std::string::npos) {
-      continue;
-    }
-    // The fp8 call is the one the block below checks; it carries fp8 operands.
-    if (line.find("\"fp8\":false") == std::string::npos) continue;
-    if (line.find("\"verdict\":\"ok") == std::string::npos) continue;
-    batched = true;
-  }
-  EXPECT_TRUE(batched) << "gemm.cu's batched path reached a batched GEMM";
-
-  // Invariant 8: every *accepted* batched GEMM accumulates in fp32. The
-  // compute type is the one the real gemm.cu chose, in whichever entry point it
-  // took: the operation descriptor's compute type on the cublasLt path, or the
-  // compute type the call carries on the strided-batched path. On a
-  // non-tensor-core profile there is no such invariant; instead none may be
-  // reported as tensor-core.
-  bool checked = false;
-  bool saw_tensor_core = false;
-  for (const std::string& line : Lines(log)) {
-    const bool lt =
-        line.find("\"call\":\"cublasLtMatmul\"") != std::string::npos;
-    const bool strided =
-        line.find("cublasGemmStridedBatchedEx") != std::string::npos;
-    if (!lt && !strided) continue;
-    if (line.find("\"tensor_cores\":true") != std::string::npos) {
-      saw_tensor_core = true;
-    }
-    // The fp8 call is the one the block below checks, not a batched GEMM.
-    if (lt && line.find("\"fp8\":false") == std::string::npos) continue;
-    // An accepted verdict may carry the legacy-enum note appended, so match the
-    // `ok` prefix rather than the exact token.
-    if (line.find("\"verdict\":\"ok") == std::string::npos) continue;
-    checked = true;
-    EXPECT_TRUE(line.find("\"compute_type\":68") != std::string::npos)
-        << "the batched GEMM accumulates with CUBLAS_COMPUTE_32F";
-  }
-  if (expect_tensor_cores) {
-    EXPECT_TRUE(checked) << "at least one accepted batched GEMM was recorded";
-  } else {
-    EXPECT_TRUE(!saw_tensor_core)
-        << "a non-tensor-core profile records no tensor-core GEMM";
-  }
-
-  // The scaled fp8 call shape. The fp8 call is the cublasLt matmul whose
-  // operands are fp8; a batched fp32 GEMM also goes through cublasLt, so the
-  // operand types select it.
-  const nanochat::DeviceProfile* entry = nanochat::FindDeviceProfile(profile);
-  if (entry != nullptr && entry->supports_fp8) {
-    EXPECT_TRUE(Contains(log, "\"call\":\"cublasLtMatmul\""))
-        << "the fp8 path issued cublasLtMatmul";
-    bool accepted = false;
-    for (const std::string& line : Lines(log)) {
-      if (line.find("\"call\":\"cublasLtMatmul\"") == std::string::npos) {
-        continue;
-      }
-      if (line.find("\"fp8\":true") == std::string::npos) continue;
-      EXPECT_TRUE(line.find("\"verdict\":\"ok") != std::string::npos)
-          << "the fp8 cublasLt call was accepted on an fp8 profile";
-      EXPECT_TRUE(line.find("\"c_type\":0") != std::string::npos)
-          << "the fp8 call writes an fp32 accumulator";
-      accepted = true;
-    }
-    EXPECT_TRUE(accepted)
-        << "at least one cublasLtMatmul carried an fp8 operand";
-  }
+  // No fp8 case runs and no assertion names one. The tier is withdrawn, its
+  // only instantiation was the vendor's fp8 arm, and `gemm.cu` states that
+  // withdrawal rather than issuing a call.
 
   // The fused Muon build's three runtime names. A fused build asks all three
   // even when the launch it finally makes is the phase driver's, so every one
@@ -411,11 +289,7 @@ TEST(CudaSimPreloadTest, Harness) {
   const std::string log = ReadFile(log_path);
   ASSERT_FALSE(log.empty())
       << "the mock wrote no log; is LD_PRELOAD set to the interposer?";
-  {
-    const nanochat::DeviceProfile* expected =
-        nanochat::FindDeviceProfile(wanted);
-    CheckLog(log, wanted, expected != nullptr && expected->has_tensor_cores);
-  }
+  CheckLog(log, wanted);
   std::printf("cuda sim preload: all checks passed (profile=%s)\n",
               wanted.c_str());
 }

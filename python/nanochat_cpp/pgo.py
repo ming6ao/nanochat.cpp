@@ -385,7 +385,8 @@ def optimizer_bounds(kernels: Sequence[Mapping]) -> list[tuple[int, int]]:
     return list(zip(midpoints, midpoints[1:]))
 
 def _stalls(step: Sequence[Mapping], api: Sequence[Mapping],
-            floor_ns: int = 50_000) -> list[dict]:
+            floor_ns: int = 50_000,
+            span_end: int | None = None) -> list[dict]:
     """Every idle stretch long enough to be a stall, with the host's calls.
 
     The host time inside a stall is the union of the driver calls that overlap
@@ -393,14 +394,23 @@ def _stalls(step: Sequence[Mapping], api: Sequence[Mapping],
     as two threads have a call in flight at once, which a trainer with a data
     producer thread does on every step: the sum then exceeds the stall and the
     host's own code time comes out negative.
+
+    ``span_end`` adds the stretch from the last operation to the end of the
+    span. A span ends where the next step starts, so that stretch is the end of
+    the last step and not the start of the next one. Without it a profile of a
+    single step loses the idle time after its last operation, which is a stall
+    the step owns.
     """
+    gaps = [(before, after["start"]) for before, after in zip(step, step[1:])]
+    if span_end is not None and step:
+        gaps.append((step[-1], int(span_end)))
     stalls = []
-    for before, after in zip(step, step[1:]):
-        idle = after["start"] - (before["start"] + before["dur"])
+    for before, after_start in gaps:
+        idle = after_start - (before["start"] + before["dur"])
         if idle < floor_ns:
             continue
         window_start = before["start"] + before["dur"]
-        window_end = after["start"]
+        window_end = after_start
         spans = []
         for call in api:
             start = max(call["start"], window_start)
@@ -421,27 +431,89 @@ def _stalls(step: Sequence[Mapping], api: Sequence[Mapping],
     return stalls
 
 
-def step_profile(kernels: Sequence[Mapping], api: Sequence[Mapping],
-                 index: int = 6, mark_bytes: int | None = None,
-                 cut: str = "loss") -> dict:
-    """The composition of one steady step: the unit the loop scores.
+def _bounds(kernels: Sequence[Mapping], *, cut: str,
+            mark_bytes: int | None) -> list[tuple[int, int]]:
+    """The span of every step in one trace, cut by the mark the stage states.
 
-    ``index`` picks the step by number. The first steps of a run carry the
-    library load and the first batch, and the last one carries the checkpoint
-    write, so a caller reads the middle. ``mark_bytes`` is the size of the
-    per-row loss copy, or ``None`` for the reference profile's 16 KB. ``cut``
-    names the mark of the step: ``loss`` reads the per-row loss copy, and
-    ``optimizer`` cuts at the optimizer burst for a stage that copies none.
+    A fault here names the cut, so a caller that reads a stage with no step
+    loop sees which mark was missing.
     """
     if cut not in CUTS:
         raise PgoError(f"unknown cut {cut!r}; the cuts are "
                        f"{', '.join(CUTS)}")
-    bounds = (step_bounds(kernels, mark_bytes=mark_bytes) if cut == "loss"
-              else optimizer_bounds(kernels))
+    if cut == "optimizer":
+        bounds = optimizer_bounds(kernels)
+        if not bounds:
+            raise PgoError("no optimizer bursts in the GPU trace: the cut "
+                           "names the optimizer, and no Muon or AdamW kernel "
+                           "marks a step in this trace")
+        return bounds
+    bounds = step_bounds(kernels, mark_bytes=mark_bytes)
     if not bounds:
         raise PgoError("no step marks in the GPU trace: the trainer copied no "
                        "per-row losses, so this trace is not a step loop")
+    return bounds
+
+
+def steady_window(bounds: Sequence[tuple[int, int]], *,
+                  warmup: int = WARMUP_STEPS) -> tuple[int, int]:
+    """The steady window: the first and last step index it holds, inclusive.
+
+    The first steps of a run carry the library load and the first batch, and
+    the last one carries the checkpoint write and the summary. Neither is a
+    step, and reading one of them as the whole trace is what made one run read
+    as a single step and another as fifty. The window drops `warmup` steps from
+    the start and one from the end, and a trace too short to hold a window
+    keeps every step it has.
+    """
+    count = len(bounds)
+    if count == 0:
+        return 0, -1
+    if count <= warmup + 1:
+        return 0, count - 1
+    return warmup, count - 2
+
+
+def step_profile(kernels: Sequence[Mapping], api: Sequence[Mapping],
+                 index: int = 6, mark_bytes: int | None = None,
+                 cut: str = "loss") -> dict:
+    """The composition of one step, by number.
+
+    ``index`` picks the step by number. The analysis reads the steady window
+    instead (`window_profile`); this form states one step, which a case pins.
+    """
+    bounds = _bounds(kernels, cut=cut, mark_bytes=mark_bytes)
     start, end = bounds[min(index, len(bounds) - 1)]
+    return step_composition(kernels, api, start, end, 1)
+
+
+def window_profile(kernels: Sequence[Mapping], api: Sequence[Mapping],
+                   mark_bytes: int | None = None, cut: str = "loss") -> dict:
+    """The composition of the steady window, stated per step.
+
+    The window is profiled as one span and divided by its step count, so every
+    count and every time in the answer is a mean steady step and not a total
+    that grows with the trace length. ``steps`` states the divisor, and
+    ``first_step`` and ``last_step`` name the window.
+    """
+    bounds = _bounds(kernels, cut=cut, mark_bytes=mark_bytes)
+    first, last = steady_window(bounds)
+    start, end = bounds[first][0], bounds[last][1]
+    steps = last - first + 1
+    profile = step_composition(kernels, api, start, end, steps)
+    profile["first_step"] = first
+    profile["last_step"] = last
+    return profile
+
+
+def step_composition(kernels: Sequence[Mapping], api: Sequence[Mapping],
+                     start: int, end: int, steps: int) -> dict:
+    """The composition of the span `start` to `end`, divided by `steps`.
+
+    Every count and every time is the mean of one step in the span, and every
+    share is the share of the span, which is what a ceiling divides by.
+    """
+    steps = max(1, int(steps))
     inside = [event for event in kernels if start <= event["start"] < end]
     calls = [event for event in api if start <= event["start"] < end]
     busy = _union_ns(inside)
@@ -455,11 +527,12 @@ def step_profile(kernels: Sequence[Mapping], api: Sequence[Mapping],
         key = f"{kind} {event['size']}"
         entry = copies.setdefault(key, {"kind": kind, "bytes": event["size"],
                                         "count": 0, "total_bytes": 0,
-                                        "device_ms": 0.0})
+                                        "ns": 0.0})
         entry["count"] += 1
         entry["total_bytes"] += event["size"]
-        entry["device_ms"] = round(entry["device_ms"] + _ms(event["dur"]), 3)
-    stalls = sorted(_stalls(inside, calls), key=lambda stall: -stall["idle_ns"])
+        entry["ns"] += event["dur"]
+    stalls = sorted(_stalls(inside, calls, span_end=end),
+                    key=lambda stall: -stall["idle_ns"])
     per_name: dict = {}
     for event in inside:
         if _kind(event["name"]) != "kernel":
@@ -468,23 +541,33 @@ def step_profile(kernels: Sequence[Mapping], api: Sequence[Mapping],
         entry["count"] += 1
         entry["ns"] += event["dur"]
     top = sorted(per_name.items(), key=lambda item: -item[1]["ns"])[:12]
+    per_step = 1.0 / steps
     return {
-        "wall_ms": _ms(end - start),
-        "operations": len(inside),
-        "operations_by_kind": by_kind,
-        "device_busy_ms": _ms(busy),
+        "steps": steps,
+        "wall_ms": _ms((end - start) * per_step),
+        "operations": int(round(len(inside) * per_step)),
+        "operations_by_kind": {kind: int(round(count * per_step))
+                               for kind, count in by_kind.items()},
+        "device_busy_ms": _ms(busy * per_step),
         "device_busy_percent": round(100.0 * busy / (end - start), 1),
-        "driver_calls": len(calls),
-        "host_in_cuda_api_ms": _ms(_union_ns(calls)),
-        "host_own_code_ms": round(sum(stall["host_own_ms"] for stall in stalls),
-                                  3),
-        "copies": sorted(copies.values(), key=lambda row: -row["total_bytes"]),
-        "kernels": [{"name": name, "count": data["count"],
-                     "device_ms": _ms(data["ns"]),
+        "driver_calls": int(round(len(calls) * per_step)),
+        "host_in_cuda_api_ms": _ms(_union_ns(calls) * per_step),
+        "host_own_code_ms": round(
+            sum(stall["host_own_ms"] for stall in stalls) * per_step, 3),
+        "copies": [{"kind": row["kind"], "bytes": row["bytes"],
+                    "count": int(round(row["count"] * per_step)),
+                    "total_bytes": int(round(row["total_bytes"] * per_step)),
+                    "device_ms": _ms(row["ns"] * per_step)}
+                   for row in sorted(copies.values(),
+                                     key=lambda row: -row["total_bytes"])],
+        "kernels": [{"name": name, "count": int(round(data["count"] *
+                                                       per_step)),
+                     "device_ms": round(data["ns"] * per_step / 1e6, 3),
                      "mean_us": round(data["ns"] / data["count"] / 1e3, 2)}
                     for name, data in top],
         "stalls": stalls[:8],
-        "stall_total_ms": round(sum(stall["idle_ms"] for stall in stalls), 3),
+        "stall_total_ms": round(
+            sum(stall["idle_ms"] for stall in stalls) * per_step, 3),
     }
 
 
@@ -616,39 +699,44 @@ def _load_trace(trace_dir) -> tuple[list, list, Path | None]:
 
 def analyze_trace(trace_dir, *, stage: str = "base", device: str = "h100",
                   steps: int = DEFAULT_TRACE_STEPS,
-                  step_index: int = 6,
                   mark_bytes: int | None = None,
                   cut: str = "loss") -> dict:
     """Read one trace directory and return the analysis document.
 
-    The document is the only thing an analyst reads about the trace: the whole
-    trace for context, one steady step for the ceilings, and the signature table
-    that the ranking sorts.
+    The document is the only thing an analyst reads about the trace: the steady
+    window for context, the mean steady step for the ceilings, and the signature
+    table that the ranking sorts. The window is the trace minus its first steps
+    and its last one, so two traces of different lengths state one step and not
+    a run's start against a run's end.
     """
     kernels, api, api_path = _load_trace(trace_dir)
-    span = max(event["end"] for event in api + kernels) - kernels[0]["start"]
-    busy = _union_ns(kernels)
+    bounds = _bounds(kernels, cut=cut, mark_bytes=mark_bytes)
+    first, last = steady_window(bounds)
+    start, end = bounds[first][0], bounds[last][1]
+    span = end - start
+    window = [event for event in kernels if start <= event["start"] < end]
+    busy = _union_ns(window)
     buckets: dict = {}
-    for event in kernels:
+    for event in window:
         if _kind(event["name"]) != "kernel":
             continue
         name = _bucket(event["dur"])
         entry = buckets.setdefault(name, {"kernels": 0, "ns": 0.0})
         entry["kernels"] += 1
         entry["ns"] += event["dur"]
-    step = step_profile(kernels, api, index=step_index, mark_bytes=mark_bytes,
-                        cut=cut)
+    step = window_profile(kernels, api, mark_bytes=mark_bytes, cut=cut)
     return {
         "schema": ANALYSIS_SCHEMA,
         "stage": stage,
         "device": device,
         "cut": cut,
         "steps": int(steps),
+        "steady_steps": last - first + 1,
         "trace_dir": str(trace_dir),
         "wall_ms": _ms(span),
         "gpu_idle_percent": round(100.0 * (1.0 - busy / span), 1) if span else 0.0,
         "device_busy_percent": round(100.0 * busy / span, 1) if span else 0.0,
-        "operations": len(kernels),
+        "operations": len(window),
         "bucket": {name: {"kernels": data["kernels"],
                           "device_ms": _ms(data["ns"]),
                           "share": _share(data["ns"], busy)}
@@ -1141,8 +1229,13 @@ def report_markdown(loop: Mapping, analysis: Mapping | None = None) -> str:
     kernels = ((analysis or {}).get("step") or {}).get("kernels") or ()
     if kernels:
         step = (analysis or {}).get("step") or {}
+        window = ""
+        if step.get("steps"):
+            window = (f" over steps {step.get('first_step')} to "
+                      f"{step.get('last_step')}")
         lines += ["## Step breakdown", "",
-                  f"One step of the trace: {_cell(step.get('wall_ms'))} ms, "
+                  f"The mean steady step{window}: "
+                  f"{_cell(step.get('wall_ms'))} ms, "
                   f"{_cell(step.get('device_busy_percent'), 1)} percent of "
                   "it with the device busy.", "",
                   "| Kernel | Device ms | Launches | Mean us |",
@@ -1449,7 +1542,6 @@ def _cmd_analyze(options) -> int:
     analysis = analyze_trace(trace_dir, stage=loop["target"]["stage"],
                              device=loop["target"]["device"],
                              steps=int(loop["budget"]["trace_steps"]),
-                             step_index=int(options.step_index),
                              mark_bytes=options.mark_bytes, cut=options.cut)
     analysis["rank"] = rank(analysis["signatures"], loop.get("rejected") or ())
     trace_json = chrome_trace(trace_dir, current / "before" / "chrome.json")
@@ -1579,7 +1671,6 @@ def _parser() -> argparse.ArgumentParser:
 
     analyze = command("analyze", help="read the trace and rank")
     analyze.add_argument("--trace", default="")
-    analyze.add_argument("--step-index", type=int, default=6)
     analyze.add_argument("--mark-bytes", type=int, default=None,
                          help="the size of the per-row loss copy, in bytes, "
                               "when the shape is not the reference profile")

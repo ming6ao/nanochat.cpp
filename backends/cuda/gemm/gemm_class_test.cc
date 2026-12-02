@@ -128,20 +128,29 @@ TEST(GemmClassTest, TheRefusedShapes) {
   }
 }
 
-// **No measurement row is refused.** A refused shape stops the process at the
-// host, so the sweep holds only shapes the class accepts: a row that the rule
-// turned against would end a benchmark run instead of failing a check. This is
-// the assertion that keeps the row list and the rule from drifting apart.
-TEST(GemmClassTest, EveryMeasurementRowPasses) {
-  const char* kCase = "no measurement row is refused";
+// **No measurement row is stopped by the structural rule, and no row is a
+// shipped shape.** The pipeline-depth rule stops any call of the body's class,
+// so a row that tripped it would end a benchmark run instead of failing a
+// check. A rate refusal is a different thing and it is allowed here: the seam
+// stops a rated row only when it is a closed-list shape, and the short family
+// exists to report that the rule reads a decoding step as launch bound. That
+// report is the row's finding, and a run that measured it states a number
+// instead of a stop.
+TEST(GemmClassTest, EveryMeasurementRowIsMeasurable) {
+  const char* kCase = "no measurement row is stopped";
   const GemmClassBudget budget = H100();
   Expect(BenchShapeCount() > 0, "the list holds rows", kCase);
   for (int index = 0; index < BenchShapeCount(); ++index) {
-    const GemmClassVerdict verdict =
-        JudgeGemmClass(BenchShapeGemm(index), budget);
-    Expect(verdict.Accepted(),
-           std::string(BenchShapeAt(index).name) + " is accepted, reads " +
+    const ResolvedGemm gemm = BenchShapeGemm(index);
+    const GemmClassVerdict verdict = JudgeGemmClass(gemm, budget);
+    Expect(verdict.refusal != GemmClassRefusal::kPipelineDepth,
+           std::string(BenchShapeAt(index).name) +
+               " holds the pipeline-depth rule, reads " +
                GemmClassRefusalName(verdict.refusal),
+           kCase);
+    Expect(!IsClosedListShape(gemm),
+           std::string(BenchShapeAt(index).name) +
+               " is not also a shipped shape, so a rate refusal cannot stop it",
            kCase);
   }
 }

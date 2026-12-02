@@ -268,7 +268,6 @@ TEST(DeviceProfileTest, CapsProjection) {
   if (h100 == nullptr) return;
   const Caps caps = nanochat::CapsFromProfile(*h100);
   EXPECT_TRUE(caps.is_device) << "a profile projects to a device";
-  EXPECT_TRUE(caps.has_cublas) << "a profile projects a GEMM library";
   EXPECT_TRUE(caps.has_tensor_cores) << "h100 has tensor cores";
   EXPECT_TRUE(caps.compute_major == 9 && caps.compute_minor == 0)
       << "h100 is compute capability 9.0";

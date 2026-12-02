@@ -8,9 +8,8 @@
 // A shipped run does not read the list at all: the warpgroup body's judge
 // answers a shipped call. The list is the row set the benchmark reports.
 //
-// Setting `NANOCHAT_GEMM_LIB` to "cublas" overrides the shipped answer for an
-// A/B measurement and for nothing else. An unset variable and "wgmma" are one
-// run.
+// There is one path and no arm to name: the hand body computes every product,
+// so a row states a rate and not a comparison.
 
 #include "backends/cuda/gemm/dispatch.h"
 
@@ -27,22 +26,13 @@ namespace kernels {
 
 namespace {
 
-// One Muon group of section The Muon step: a stacked set of `rows` by `cols`
-// matrices, `batch` of them.
-struct PolarGroup {
-  const char* name;
-  int rows;
-  int cols;
-  int batch;
-};
+// One Muon group of section The Muon step. The list lives in
+// `muon_gemm_shape.h`, because the seam's batch rule reads the same five, so
+// the table and the rule cannot drift.
+using PolarGroup = muon_shape::PolarGroup;
 
-// The five groups of the twenty-layer profile. `muon_benchmark` builds the same
-// five, so its rows and the table's rows name one shape.
-constexpr PolarGroup kPolarGroups[] = {
-    {"5x12", 5, 12, 10},           {"640x1280", 640, 1280, 40},
-    {"1280x1280", 1280, 1280, 40}, {"1280x5120", 1280, 5120, 20},
-    {"5120x1280", 5120, 1280, 20},
-};
+constexpr const PolarGroup* kPolarGroups = muon_shape::kPolarGroups;
+constexpr int kPolarGroupCount = muon_shape::kPolarGroupCount;
 
 // The token positions of one micro-batch of the throughput shape: sixteen
 // sequences of 1024, which is the batch section The cost on the H100 bounds and
@@ -91,7 +81,8 @@ std::vector<Row>& Rows() {
       }
       table->push_back({name, gemm});
     };
-    for (const PolarGroup& group : kPolarGroups) {
+    for (int group_index = 0; group_index < kPolarGroupCount; ++group_index) {
+      const PolarGroup& group = kPolarGroups[group_index];
       const std::string base = std::string("muon:") + group.name + ":";
       add(base + "A", "A",
           ResolveGemm(
@@ -128,24 +119,6 @@ std::vector<Row>& Rows() {
 
 }  // namespace
 
-const char* GemmTileModeName(GemmTileMode mode) {
-  switch (mode) {
-    case GemmTileMode::kCublas:
-      return "cublas";
-    case GemmTileMode::kWgmma:
-    default:
-      return "wgmma";
-  }
-}
-
-GemmTileMode GemmTileModeFromEnv() {
-  const char* value = std::getenv("NANOCHAT_GEMM_LIB");
-  if (value == nullptr) return GemmTileMode::kWgmma;
-  const std::string name(value);
-  if (name == "cublas") return GemmTileMode::kCublas;
-  return GemmTileMode::kWgmma;
-}
-
 int GemmRowCount() { return static_cast<int>(Rows().size()); }
 
 const char* GemmRowName(int index) {
@@ -157,6 +130,18 @@ const ResolvedGemm& GemmRowGemm(int index) {
   static const ResolvedGemm kEmpty;
   if (index < 0 || index >= GemmRowCount()) return kEmpty;
   return Rows()[static_cast<std::size_t>(index)].gemm;
+}
+
+bool GemmServesBatchedProduct(const ResolvedGemm& gemm) {
+  if (gemm.batch_count <= 1) return false;
+  GemmParams params;
+  params.m = gemm.m;
+  params.n = gemm.n;
+  params.k = gemm.k;
+  params.batch_count = gemm.batch_count;
+  params.transpose_a = gemm.transpose_a;
+  params.transpose_b = gemm.transpose_b;
+  return muon_shape::IsGroupProduct(params);
 }
 
 }  // namespace kernels

@@ -2,18 +2,19 @@
 //
 // One binary measures two arms, and one shipped path, over two row families:
 //
-//   * cuBLAS, the reference and the last fallback.
-//   * The hand warpgroup body of `gemm_wgmma.cu`.
+//   * The hand warpgroup body of `gemm_wgmma.cu`, on the rows its judge takes.
+//   * The same body on the optimizer's batched products.
 //   * The shipped seam, which is the path a training step takes.
 //
-// **One flag selects them.** `--arms LIST` names the arms of the run, so
-// `--arms cublas,wgmma` states a fraction from one session. The five extra
-// spellings are gone, because a run that states its arm five ways makes the
-// command in a document and the command in a script hard to compare.
+// **Every arm is measured against the roofline.** A row states its arithmetic
+// and its traffic, so the report's `gflops`, `bytes`, and `mfu` place it
+// against the device's declared peak. There is no vendor column: the tree
+// carries one implementation of the product and one body, and a sweep that
+// reported a library's rate would state a number for code the tree does not
+// ship.
 //
-// Every arm runs through the seam, so a measurement covers the wiring a
-// training step takes and not only the kernel. `NANOCHAT_GEMM_LIB` names the
-// arm, as it does for the shipped path.
+// **There is one path.** Every row runs through the seam, so a measurement
+// covers the wiring a training step takes and not only the kernel.
 //
 // **The protocol**, and each step answers a defect of the measurement before
 // it:
@@ -27,8 +28,9 @@
 //      reads what the previous iteration left warm. The classifier operands are
 //      63 MB and the cache of an H100 is 50 MB.
 //   5. Every arm reports the minimum and the median of the rounds.
-//   6. Every measured arm is checked against cuBLAS before its timing is
-//      reported. An arm that is fast and wrong must not be reported.
+//   6. Every measured arm is checked against the CPU backend's own product
+//      before its timing is reported. An arm that is fast and wrong must not be
+//      reported.
 //
 // **The rows.** `--rows production` measures the closed list of `dispatch.cc`,
 // which is the shapes the one model issues. `--rows measurement` measures the
@@ -67,6 +69,7 @@
 
 #include <cuda_runtime.h>
 
+#include "backends/cpu/reference.h"
 #include "backends/cuda/gemm/bench_shapes.h"
 #include "backends/cuda/gemm/dispatch.h"
 #include "backends/cuda/gemm/gemm_shape.h"
@@ -98,6 +101,8 @@ using nanochat::kernels::BenchShapeOperandBBytes;
 using nanochat::kernels::BenchSizeSkipReason;
 using nanochat::kernels::CandidateMatches;
 using nanochat::kernels::CandidateRelativeError;
+using nanochat::kernels::CpuRefGemm;
+using nanochat::kernels::CpuRefGemmWgrad;
 using nanochat::kernels::Free;
 using nanochat::kernels::Gemm;
 using nanochat::kernels::GemmRowCount;
@@ -153,8 +158,10 @@ struct Options {
   std::string row;
   // "production", "measurement", or "all".
   std::string rows = "production";
-  // "all", "cublas", "wgmma", or "seam".
-  std::string arms = "all";
+  // Accepted and ignored. A run used to name the arms it measured, and there is
+  // one path now, so the flag stays in the parser and the usage line because a
+  // recorded command names it.
+  std::string paths = "all";
   // Accepted and ignored: the iteration count follows the row's own work for
   // every row now, so there is nothing left for this switch to select. It stays
   // in the parser and the usage line because a recorded command names it.
@@ -195,20 +202,7 @@ inline constexpr std::size_t kOperandScale =
 
 // One comma-separated list of a run, split and stripped. An empty string is no
 // list.
-std::vector<std::string> SplitList(const std::string& text) {
-  std::vector<std::string> items;
-  std::string current;
-  for (const char character : text) {
-    if (character == ',') {
-      if (!current.empty()) items.push_back(current);
-      current.clear();
-      continue;
-    }
-    if (character != ' ') current.push_back(character);
-  }
-  if (!current.empty()) items.push_back(current);
-  return items;
-}
+// The rows of one family, in the order the table states them.
 
 // The count of the elements of C, at the leading dimension of the call.
 std::size_t OutputElements(const ResolvedGemm& gemm) {
@@ -509,6 +503,85 @@ CheckOutcome CheckOutput(const SweepRow& row, const void* got, const void* want,
                  : CompareOnDevice<ComputeType>(got, want, count);
 }
 
+// --- The reference ----------------------------------------------------------
+//
+// The reference is the CPU backend's own kernel. The tree carries one
+// implementation of this product outside the body, so a sweep that checked
+// itself against a library would be comparing one library with another, and the
+// check would leave with the library.
+//
+// The host computes a prefix of the output's rows, `kReferenceRows` of them and
+// of the first plane. The whole output of the largest row is minutes of host
+// work, and a prefix already states the operands' addressing, both transpose
+// forms, the leading dimensions, the store's row stride, and the scalars. The
+// plane axis is the emulated gate's subject: `gemm_wgmma_emu_test` compares
+// every plane of a batch against a host reference in double.
+constexpr int kReferenceRows = 32;
+
+// The reference prefix of one row, in the output's own type on the host.
+struct ReferencePrefix {
+  std::vector<ComputeType> bf16;
+  std::vector<float> fp32;
+  std::size_t elements = 0;
+  bool have = false;
+};
+
+// Builds the prefix from the row's operands and the output's initial state.
+// `initial` is the device buffer an arm starts from, so a row that accumulates
+// with `beta` is referenced from the values that arm reads.
+ReferencePrefix BuildReference(const SweepRow& row, const RowBuffers& buffers,
+                               const void* initial) {
+  ReferencePrefix prefix;
+  const ResolvedGemm& gemm = row.gemm;
+  // A prefix of the rows is contiguous in C only when the leading dimension is
+  // the column count. Every row of the closed list states that, and a row that
+  // does not is reported unchecked instead of compared wrongly.
+  if (gemm.ldc != gemm.n || gemm.m <= 0 || gemm.n <= 0) return prefix;
+  const int rows = gemm.m < kReferenceRows ? gemm.m : kReferenceRows;
+  const std::size_t elements = static_cast<std::size_t>(rows) * gemm.n;
+
+  const std::size_t a_elements = row.a_bytes / sizeof(ComputeType);
+  const std::size_t b_elements = row.b_bytes / sizeof(ComputeType);
+  std::vector<ComputeType> a(a_elements);
+  std::vector<ComputeType> b(b_elements);
+  Memcpy(a.data(), buffers.a, row.a_bytes, CopyDir::kDeviceToHost);
+  Memcpy(b.data(), buffers.b, row.b_bytes, CopyDir::kDeviceToHost);
+
+  // One plane and a prefix of its rows: the reference is a sub-problem of the
+  // call, so it states the same extents the arm's first rows do.
+  GemmParams params;
+  params.m = rows;
+  params.n = gemm.n;
+  params.k = gemm.k;
+  params.batch_count = 1;
+  params.transpose_a = gemm.transpose_a;
+  params.transpose_b = gemm.transpose_b;
+  params.lda = gemm.lda;
+  params.ldb = gemm.ldb;
+  params.ldc = gemm.ldc;
+  params.stride_a = gemm.stride_a;
+  params.stride_b = gemm.stride_b;
+  params.stride_c = gemm.stride_c;
+  params.alpha = gemm.alpha;
+  params.beta = gemm.beta;
+
+  if (gemm.fp32_c) {
+    prefix.fp32.resize(elements);
+    Memcpy(prefix.fp32.data(), initial, elements * sizeof(float),
+           CopyDir::kDeviceToHost);
+    CpuRefGemmWgrad(params, a.data(), b.data(), prefix.fp32.data());
+  } else {
+    prefix.bf16.resize(elements);
+    Memcpy(prefix.bf16.data(), initial, elements * sizeof(ComputeType),
+           CopyDir::kDeviceToHost);
+    CpuRefGemm(GemmMode::kForward, params, a.data(), b.data(),
+               prefix.bf16.data());
+  }
+  prefix.elements = elements;
+  prefix.have = true;
+  return prefix;
+}
+
 // One report row of the sweep, in full. `AddTiming` takes the row in full and
 // states the two rows of one measurement from it, so the sweep names its family
 // and its phase here as well as on the report. `BenchReport::Add` inherits the
@@ -522,13 +595,12 @@ BenchRow TimedRow(const std::string& name, const std::string& shape) {
   return row;
 }
 
-void PrintMeasurement(const std::string& row, const std::string& arm,
-                      const Timing& timing, const CheckOutcome& check) {
+void PrintMeasurement(const std::string& row, const Timing& timing,
+                      const CheckOutcome& check) {
   std::fprintf(stderr,
-               "gemm benchmark: %-24s %-10s min %9.4f ms  median %9.4f ms  "
+               "gemm benchmark: %-24s min %9.4f ms  median %9.4f ms  "
                "iters %4d",
-               row.c_str(), arm.c_str(), timing.min_ms, timing.median_ms,
-               timing.iters);
+               row.c_str(), timing.min_ms, timing.median_ms, timing.iters);
   if (check.ran) {
     std::fprintf(stderr, "  rel err %.2e %s", check.relative_error,
                  check.matched ? "yes" : "NO");
@@ -539,7 +611,6 @@ void PrintMeasurement(const std::string& row, const std::string& arm,
 void Usage(const char* program) {
   std::fprintf(stderr,
                "usage: %s [--shapes production|measurement,all] [--row NAME] "
-               "[--paths cublas,wgmma,seam,all] "
                "[--auto-iters] [--no-flush] [--no-check] [--self-test]\n"
                "%s\n",
                program, nanochat::kBenchControlsUsage);
@@ -567,9 +638,9 @@ int main(int argc, char** argv) {
     } else if ((arg == "--shapes" || arg == "--rows") && i + 1 < argc) {
       options.rows = argv[++i];
     } else if ((arg == "--paths" || arg == "--arms") && i + 1 < argc) {
-      // The one spelling of the path list. A run measures the paths it names,
-      // in one session, so a fraction has a denominator from the same GPU.
-      options.arms = argv[++i];
+      // Accepted and ignored: the one path is the body, so there is no arm to
+      // name. It stays because a recorded command names it.
+      options.paths = argv[++i];
     } else if (arg == "--auto-iters") {
       // Accepted and ignored: the count follows the work for every row.
       options.auto_iters = true;
@@ -585,45 +656,23 @@ int main(int argc, char** argv) {
     }
   }
 
-  // The arms of the run, by membership, so `--arms cublas,wgmma` measures a
-  // ratio of those two and `--all` measures every arm.
-  const std::vector<std::string> arm_names = SplitList(options.arms);
-  const auto names_arm = [&arm_names](const char* name) {
-    return std::find(arm_names.begin(), arm_names.end(), name) !=
-           arm_names.end();
-  };
-  const bool run_all = names_arm("all");
-  const bool run_cublas = run_all || names_arm("cublas");
-  // The warpgroup body is measured against cuBLAS as its baseline, and its own
-  // judge decides each row before any GPU time is spent on it.
-  const bool run_wgmma = run_all || names_arm("wgmma");
-  // The seam arm is separate from `all`, because it measures the shipped path
-  // and not one kernel: a seam report must not be mistaken for an arm's.
-  // The seam arm combines with cuBLAS on request, because a fraction needs a
-  // denominator from the same session: the two classifier rows moved 7 and 12
-  // percent between two runs of one binary, and a fraction across sessions
-  // cannot separate that drift from a difference the change made.
-  const bool run_seam = names_arm("seam");
-
+  // One path: there is no arm to select. A run states the rows it measures and
+  // nothing else, because the body is the answer for every call its judge
+  // takes.
   const nanochat::Caps caps = nanochat::kernels::GetCaps();
   if (!caps.is_device) {
     std::fprintf(stderr, "gemm benchmark: no device\n");
     return 1;
   }
-  // The warpgroup arm needs a compute capability 9.0 part, because the cubin is
-  // `sm_90a`. A measurement on another GPU states that instead of timing the
-  // fallback under the arm's name.
+  // The body needs a compute capability 9.0 part, because the cubin is
+  // `sm_90a`. A measurement on another GPU states that instead of timing
+  // nothing under a row's name.
   const bool is_hopper = caps.compute_major == 9 && caps.compute_minor == 0;
-  if (run_wgmma && !is_hopper) {
+  if (!is_hopper) {
     std::fprintf(stderr,
-                 "gemm benchmark: the GPU is %d.%d, so the wgmma arm is not "
-                 "measured; it needs 9.0\n",
+                 "gemm benchmark: the GPU is %d.%d, so there is no body to "
+                 "measure; it needs 9.0\n",
                  caps.compute_major, caps.compute_minor);
-  }
-  const bool measure_wgmma = run_wgmma && is_hopper;
-  if ((run_wgmma || run_seam) && !caps.has_cublas) {
-    std::fprintf(stderr,
-                 "gemm benchmark: no cuBLAS, so the sweep has no reference\n");
     return 1;
   }
 
@@ -672,7 +721,7 @@ int main(int argc, char** argv) {
   UseDevicePeak(&report);
   report.SetRowIdentity("gemm", "forward");
   report.SetExtraInt("shape_rows", static_cast<long long>(rows.size()));
-  report.SetExtraText("mode", options.arms.c_str());
+  report.SetExtraText("mode", "body");
   // The report's own `rows` key holds the measurements, so the family of the
   // rows is a separate field, and a reader of a report knows which family it
   // measured.
@@ -815,16 +864,9 @@ int main(int argc, char** argv) {
     const ComputeType* a = buffers.a;
     const ComputeType* b = buffers.b;
 
-    // One call of the arm the environment names. The seam reads the variable,
-    // so an arm is one `setenv` and nothing else. The `seam` arm clears it
-    // instead, which leaves the seam with its own answer: that is the arm a
-    // training step runs.
-    auto call_arm = [&](const char* arm) {
-      if (std::string(arm) == "seam") {
-        unsetenv("NANOCHAT_GEMM_LIB");
-      } else {
-        setenv("NANOCHAT_GEMM_LIB", arm, 1);
-      }
+    // One call of the seam, which is the one path: the body computes the
+    // product for every call its judge takes.
+    auto call = [&] {
       if (row.gemm.fp32_c) {
         nanochat::kernels::GemmWgrad(params, a, b,
                                      static_cast<GradientType*>(buffers.c));
@@ -865,103 +907,79 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "gemm benchmark: %-24s flush %-8s iters %4d\n",
                  row.name.c_str(), FlushPolicyName(policy), iters);
 
-    auto measure = [&](const char* arm) {
+    auto measure = [&] {
       return TimeWithFlush(
-          &timer, [&] { call_arm(arm); }, iters,
-          std::max(1, options.bench.rounds), std::max(0, options.bench.warmup),
-          options.flush ? &flusher : nullptr, flush_ms, policy);
+          &timer, [&] { call(); }, iters, std::max(1, options.bench.rounds),
+          std::max(0, options.bench.warmup), options.flush ? &flusher : nullptr,
+          flush_ms, policy);
     };
 
-    bool have_reference = false;
+    // The reference of this row, and the state every arm starts from. The
+    // prefix is built once, from the operands the arms read and from the state
+    // `reset_c` writes, so a row that accumulates is referenced from the same
+    // values its arm starts with.
+    reset_c();
+    Synchronize();
+    const ReferencePrefix reference = BuildReference(row, buffers, buffers.c);
+    const bool have_reference = reference.have;
+    if (!have_reference) {
+      std::fprintf(stderr,
+                   "gemm benchmark: %-24s unchecked: the reference is a row "
+                   "prefix and this row's leading dimension is not its column "
+                   "count\n",
+                   row.name.c_str());
+    }
     auto take_reference = [&] {
-      Memcpy(buffers.ref, buffers.c, row.out_bytes, CopyDir::kDeviceToDevice);
-      Synchronize();
-      have_reference = true;
-    };
-
-    // cuBLAS is the reference. A run that does not measure it still calls it
-    // once, so every arm has something correct to be compared with.
-    if (run_cublas) {
-      reset_c();
-      const Timing timing = measure("cublas");
-      take_reference();
-      const std::string name = "gemm:" + row.name + ":cublas";
-      AddTiming(&report, TimedRow(name, row.shape), timing, row.flops);
-      PrintMeasurement(row.name, "cublas", timing, CheckOutcome());
-      ++measured;
-    } else {
-      // The reference must be produced the way a measured arm produces its
-      // result, or a row that accumulates is compared across a different number
-      // of calls. A weight-gradient row states `beta = 1`, so eleven calls
-      // leave eleven products in C and one call leaves one: the first
-      // single-arm run of the old sweep read exactly ten times the reference
-      // for that reason. The arm is measured here and its timing is dropped,
-      // because a run that does not measure cuBLAS still needs a reference of
-      // the same shape.
-      reset_c();
-      (void)measure("cublas");
-      take_reference();
-    }
-
-    // The hand warpgroup tile. The judge states the eight conditions, so a row
-    // it refuses costs no GPU time: the row prints the refusal and the sweep
-    // continues. A row it serves is timed and checked against cuBLAS, because a
-    // fast wrong answer must not be reported.
-    if (measure_wgmma) {
-      const WgmmaRefusal refusal = JudgeWgmma(row.gemm, buffers.a, buffers.b,
-                                              buffers.c, /*device_ok=*/true);
-      if (refusal != WgmmaRefusal::kNone) {
-        std::fprintf(stderr, "gemm benchmark: %-24s wgmma refuses it: %s\n",
-                     row.name.c_str(), WgmmaRefusalName(refusal));
+      if (!have_reference) return;
+      if (row.gemm.fp32_c) {
+        Memcpy(buffers.ref, reference.fp32.data(),
+               reference.elements * sizeof(float), CopyDir::kHostToDevice);
       } else {
-        reset_c();
-        const Timing timing = measure("wgmma");
-        if (!have_reference) take_reference();
-        const CheckOutcome check =
-            CheckOutput(row, buffers.c, buffers.ref, out_elements,
-                        options.check && have_reference);
-        if (check.ran && !check.matched) {
-          std::fprintf(stderr,
-                       "gemm benchmark: %-24s %-10s REJECTED by the check: "
-                       "relative error %.2e\n",
-                       row.name.c_str(), "wgmma", check.relative_error);
-          ++rejected;
-        } else {
-          const std::string label = std::string("gemm:") + row.name + ":wgmma";
-          AddTiming(&report, TimedRow(label, row.shape), timing, row.flops);
-          PrintMeasurement(row.name, "wgmma", timing, check);
-          ++measured;
-        }
+        Memcpy(buffers.ref, reference.bf16.data(),
+               reference.elements * sizeof(ComputeType),
+               CopyDir::kHostToDevice);
       }
-    }
+      Synchronize();
+    };
+    take_reference();
 
-    // The shipped seam over one row: the warpgroup body for a call of its
-    // class and cuBLAS for every other call. The check compares it with the
-    // reference like any other arm, so the shipped answer is gated on a GPU.
-    if (run_seam) {
+    // The body, on this row. Its judge decides before any GPU time is spent,
+    // so a row it refuses costs a line and the sweep continues.
+    const WgmmaRefusal refusal = JudgeWgmma(row.gemm, buffers.a, buffers.b,
+                                            buffers.c, /*device_ok=*/true);
+    if (refusal != WgmmaRefusal::kNone) {
+      std::fprintf(stderr, "gemm benchmark: %-24s the body refuses it: %s\n",
+                   row.name.c_str(), WgmmaRefusalName(refusal));
+    } else {
       reset_c();
-      const Timing timing = measure("seam");
-      if (!have_reference) take_reference();
+      const Timing timing = measure();
+      // The reference is one product, so the result it is compared with must be
+      // one product too. A row that states a `beta` outside {0, 1} would
+      // otherwise be compared after the whole window accumulated into C: the
+      // first checked sweep rejected all five weight-gradient rows for exactly
+      // that, with the accumulation factor as the error.
+      reset_c();
+      call();
+      Synchronize();
       const CheckOutcome check =
-          CheckOutput(row, buffers.c, buffers.ref, out_elements,
+          CheckOutput(row, buffers.c, buffers.ref, reference.elements,
                       options.check && have_reference);
       if (check.ran && !check.matched) {
         std::fprintf(stderr,
-                     "gemm benchmark: %-24s %-10s REJECTED by the check: "
+                     "gemm benchmark: %-24s REJECTED by the check: "
                      "relative error %.2e\n",
-                     row.name.c_str(), "seam", check.relative_error);
+                     row.name.c_str(), check.relative_error);
         ++rejected;
       } else {
-        const std::string label = std::string("gemm:") + row.name + ":seam";
+        const std::string label = std::string("gemm:") + row.name;
         AddTiming(&report, TimedRow(label, row.shape), timing, row.flops);
-        PrintMeasurement(row.name, "seam", timing, check);
+        PrintMeasurement(row.name, timing, check);
         ++measured;
       }
     }
     Synchronize();
   }
 
-  unsetenv("NANOCHAT_GEMM_LIB");
   flusher.Release();
   workspace.Release();
 
