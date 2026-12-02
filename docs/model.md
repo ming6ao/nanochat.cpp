@@ -435,8 +435,8 @@ beta*C`, with `op(X) = Xᵀ` when the transpose flag is set.
 | No plan for the shape | `cublasGemmStridedBatchedEx` |
 
 One call goes before all four rows. A `bf16` build asks the warpgroup body of
-kernels.md [The GEMM: the warpgroup body and
-cuBLAS](kernels.md#the-gemm-the-warpgroup-body-and-cublas) [Two kernel
+kernels.md [The GEMM: the warpgroup body](kernels.md#the-gemm-the-warpgroup-body)
+[Two kernel
 designs, and what landed](kernels.md#two-kernel-designs)
 first. A call of the body's class runs on the body or stops at the host, and
 every other call falls through to the four rows above. The candidate arm of

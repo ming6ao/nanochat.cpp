@@ -943,18 +943,17 @@ cc_test(
     tags = ["sim"],
 )
 
-# Simulator: the emulation engine. Compares the real device kernels from
-# backends/cuda/kernels/ (compiled by the host compiler against the emulator's
-# CUDA stubs) against the CPU reference, kernel for kernel Simulator: the
-# emulation engine. Compares the real device kernels from backends/cuda/kernels/
-# (compiled by the host compiler against the emulator's CUDA stubs) against the
-# CPU reference, kernel for kernel. CPU only, so it runs in the default loop.
+# Simulator: the emulation engine's kernel comparison. Compares the real device
+# kernels from backends/cuda/kernels/ (compiled by the host compiler against the
+# emulator's CUDA stubs) with the CPU reference, kernel for kernel. CPU only.
 #
-# The fused Muon path is the newest comparison and the only one whose *driver*
-# matters: the emulator runs the phase driver, one launch per phase execution,
-# because a grid barrier over blocks the engine runs one at a time could not be
-# expressed. The cooperative driver is compared with the phase driver on a
-# device, in //backends/cuda/kernels:muon_fused_gpu_test.
+# It carries every non-reduction family: RmsNorm, pointwise, attention, the value
+# gate, the fused residual, the fp8 cast, AdamW, embedding, classifier, smear,
+# and QkPrep. The four reductions stay in `:reduction_emu_test`.
+#
+# The fused Muon path is compared through the phase driver, the only driver a
+# block-at-a-time engine can run. The cooperative driver is compared with it on
+# a device, in //backends/cuda/kernels:muon_fused_gpu_test.
 cc_test(
     name = "kernel_emu_test",
     srcs = ["kernel_emu_test.cc"],
@@ -970,15 +969,9 @@ cc_test(
     tags = ["sim"],
 )
 
-# Simulator: the emulation engine's second acceptance check. Compares the rest
-# of the arithmetic a training step calls -- AdamW, the embedding lookup and its
-# scatter-add gradient, the classifier and its backward, the row and span
-# reductions, the gradient norm, the scalar dot, the smear, and the query and
-# key preparation -- against the CPU reference, kernel for kernel. Every case
-# runs in both schedule orders, so a missing barrier is a mismatch and not a
-# coincidence.
-#
-# CPU only, so it rides the default loop beside //tests:kernel_emu_test.
+# The comparison kit shared by the emulated-kernel tests. `RunBothOrders` runs
+# every case in both schedule orders, so a missing barrier is a mismatch and not
+# a coincidence.
 cc_library(
     name = "emu_compare",
     hdrs = ["emu_compare.h"],
@@ -990,21 +983,6 @@ cc_library(
         # runtime owns.
         "//tools/cuda_sim/emu:emu_runtime",
     ],
-)
-
-cc_test(
-    name = "family_emu_test",
-    srcs = ["family_emu_test.cc"],
-    copts = nanochat_copts(),
-    defines = precision_defines(),
-    deps = [
-        ":emu_compare",
-        "//backends/cpu:cpu",
-        "//include/nanochat:nanochat",
-        "//tools/cuda_sim/emu:emulated_kernels",
-    ] + gtest_deps(),
-    size = "small",
-    tags = ["sim"],
 )
 
 # Simulator: the four reduction entry points. They sit apart from the other
@@ -1330,12 +1308,11 @@ test_suite(
         # comparison that has never rejected anything is a false comfort.
         "//tools/cuda_sim/emu:mutation_test",
         ":kernel_emu_test",
-        # The families and reductions `:kernel_emu_test` leaves out. With
-        # `:kernel_emu_test` they are the 24 seam entries that have a device
-        # leg, so this suite is what makes the ledger's `compared` rows
-        # reachable from one command. `:reduction_emu_test` stays out of `:all`
-        # because its cost is the launch geometry.
-        ":family_emu_test",
+        # The reductions `:kernel_emu_test` leaves out. With it they are the 24
+        # seam entries that have a device leg, so this suite is what makes the
+        # ledger's `compared` rows reachable from one command.
+        # `:reduction_emu_test` stays out of `:all` because its cost is the
+        # launch geometry.
         ":reduction_emu_test",
         ":replay_test",
         # The ledger itself: a comparison without its row, or a row no gate
@@ -1418,7 +1395,6 @@ test_suite(
         ":train_parity_test",
         "//backends/cudasim:seam_test",
         "//src/graph:model_oracle_test",
-        "//tests:family_emu_test",
         "//tests:kernel_emu_test",
         "//tests:reduction_emu_test",
     ],
@@ -1489,7 +1465,6 @@ test_suite(name = "all", tests = [
     ":cuda_device_prop_abi_test",
     ":sim_numerics_test",
     ":kernel_emu_test",
-    ":family_emu_test",
     ":replay_test",
     ":cuda_sim_test",
 ])

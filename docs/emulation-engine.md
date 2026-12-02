@@ -124,9 +124,11 @@ one host device.
 
 ## The API interposer
 
-The interposer is a shared library that exports the CUDA runtime and cuBLAS
-symbols. `tests/cuda_sim_preload_test.sh` preloads it, so the dynamic linker binds
-the calls of `device.cu`, `gemm.cu`, and every launch stub to it.
+The interposer is a shared library that exports the CUDA runtime, cuBLAS, and
+cuBLASLt symbols. `tests/cuda_sim_preload_test.sh` preloads it, so the dynamic
+linker binds the calls of `device.cu`, `gemm.cu`, and every launch stub to it.
+The runtime and launch groups are the production path; the cuBLAS groups are the
+mock's own coverage, because no device source calls a vendor library now.
 
 It serves host memory from `malloc` and `free`, it maps `cudaMemcpy` to `memcpy`
 and `cudaMemset` to `memset`, and it never calls the real runtime. The real
@@ -136,20 +138,20 @@ reads the exact version nodes from `readelf -V`.
 
 The compiler emits the kernel launch stub, and a macro cannot redirect it, so the
 interposer intercepts the runtime launch call and the fat-binary hooks at load
-time. Two handle contracts are load bearing. The mock `cublasCreate_v2` returns a
-non-null handle, because `gemm.cu` creates one only when the stored handle is
-null. The mock `__cudaRegisterFatBinary` returns a non-null token, because the
-registration hooks pass it back.
+time. The mock `__cudaRegisterFatBinary` returns a non-null token, because the
+registration hooks pass it back. The mock `cublasCreate_v2` returns a non-null
+handle for the mock's own cases; no production source creates one now.
 
 ### The symbols it exports
 
 The version nodes are `libcudart.so.12`, `libcublas.so.12`, and
 `libcublasLt.so.12`. The mock covers six groups: memory and device; launch;
 cooperative; cuBLAS; cuBLASLt; and streams, events, and graphs. A production
-binary reaches the first five today. `check_symbols.py` reads the version script
-as the required set. It compares the mock with the undefined symbols of a real
-CUDA binary, and it fails on a missing name. The version script is therefore the
-one list, and this section states only the groups.
+binary reaches the runtime and launch groups; the two vendor-library groups are
+kept for the mock's cases and the symbol gate. `check_symbols.py` reads the
+version script as the required set, compares the mock with the undefined symbols
+of a real CUDA binary, and fails on a missing name. The version script is
+therefore the one list, and this section states only the groups.
 
 Two answers are the design's. `cudaDevAttrCooperativeLaunch` answers **0**, and
 `cudaOccupancyMaxActiveBlocksPerMultiprocessor` answers **1**. A run therefore
@@ -158,9 +160,10 @@ execution, and no grid barrier. It is also the only driver the engine can run,
 because the engine runs one block at a time. The cooperative stub records each
 call, so a test asserts that a driver attempted one.
 
-`cublasGemmEx` is the one-batch form of `cublasGemmStridedBatchedEx`, which
-`gemm.cu` reaches when the operands of a GEMM are not all fp32. The two share one
-body, so they record the same arguments.
+`cublasGemmEx` is the one-batch form of `cublasGemmStridedBatchedEx`. The mock
+keeps both as its own cases, which `//tests:cuda_sim_test` drives directly; no
+device source reaches them now that `gemm.cu` routes every product to the hand
+body.
 
 ### The rules it checks
 
@@ -313,7 +316,7 @@ in the same binary.
 | Call | In the emulated build |
 |---|---|
 | `Gemm`, `GemmWgrad` | the CPU backend |
-| `GemmScaledFp8` | the CPU backend, whose one device body is in `gemm.cu`, which the engine does not compile |
+| `GemmScaledFp8` | the CPU backend; the CUDA entry states the withdrawal and stops, so there is no device body |
 | `Alloc`, `Free`, `Memcpy`, `Memset` | the host runtime of the engine |
 
 A kernel that calls the seam gets a real value, and no device source needs a
@@ -359,11 +362,11 @@ packs.
 
 ### The scaled GEMM
 
-`GemmScaledFp8` runs through `cublasLtMatmul` on the GPU, and the fp8 tier is
-withdrawn: a call reaches that arm only when the run names it through
-`NANOCHAT_GEMM_FP8`. The interposer proves the call shape and the CPU backend
-computes its only numeric answer. The fp8 layer set is the eligible matrix
-multiplies of [precision.md](precision.md), and `src/graph/fp8_policy.h` states the rule.
+`GemmScaledFp8` is withdrawn. The CUDA entry prints the withdrawal and stops; it
+reaches no library, and there is no device arm to name. The CPU backend computes
+the only numeric answer, while the interposer keeps the `cublasLtMatmul` call
+shape as a mock case. The fp8 layer set is the eligible matrix multiplies of
+[precision.md](precision.md), and `src/graph/fp8_policy.h` states the rule.
 
 `backends/cuda/caps.json` records each device's dense rates and the features this
 backend promises on it. `//tests:device_profile_test` holds three rules over that
@@ -372,10 +375,11 @@ imply the promise, because a rate is what the silicon can do and a feature is wh
 the backend offers. An fp8 device reports compute capability 8.9 or higher. An
 fp8 build on a device is refused at startup by `BuildPrecisionRefusal`, which
 `src/harness/commands.cc` applies to every subcommand before the first step, so the run
-stops with a message instead of dying inside an eligible multiply. A run that
-names its arm through `NANOCHAT_GEMM_FP8` is the one exception. The `fp8_storage`
-and `fp8_gemm` pair is absent from every entry, because this revision withdrew
-the tier and a declaration may not promise what the tree does not serve.
+stops with a message instead of dying inside an eligible multiply. No arm can be
+named, because the vendor fp8 arm left the tree with the rest of the vendor
+mainloop. The `fp8_storage` and `fp8_gemm` pair is absent from every entry,
+because this revision withdrew the tier and a declaration may not promise what
+the tree does not serve.
 
 ### The numeric trace
 

@@ -91,7 +91,7 @@ enum class PointwiseOp {
   kExp = 5,          // out = exp(a)
   kRsqrt = 6,        // out = 1 / sqrt(a)
   kLog = 7,          // out = log(a)
-  kRowScale = 8,     // out[i] = alpha * a[i] * b[i % row_width]
+  kRowScale = 8,     // out[i] = a[i / row_width] * b[i]
   kAffine = 9,       // out = alpha * (a - beta), with beta a scalar argument
   kSigmoid = 10,     // out = sigmoid(a)
   kRotatePair = 11,  // the half-split pair rotation, about two float tables
@@ -322,7 +322,7 @@ struct AttentionParams {
 //  kExp out = exp(a) (alpha, beta unused)
 //  kRsqrt out = 1 / sqrt(a) (alpha, beta unused)
 //  kLog out = log(a) (alpha, beta unused)
-//  kRowScale out[i] = alpha * a[i] * b[i % row_width] (beta unused)
+//  kRowScale out[i] = a[i / row_width] * b[i] (alpha, beta unused)
 //  kAffine out = alpha * (a - beta)
 //  kSigmoid out = sigmoid(a) (alpha, beta unused)
 //   kRotatePair  the half-split pair rotation of `a` about `cos_table` and
@@ -330,13 +330,12 @@ struct AttentionParams {
 // An unused value is ignored, not asserted: a stale alpha or beta cannot change
 // a result the code does not read.
 //
-// `row_width` is the width of the row the broadcast reads. `b` holds one row of
-// `row_width` entries, replicated down the `count / row_width` rows of `a`; 0
-// means `count`, which is the whole-buffer case. The backward writes `da` and
-// accumulates the per-row-element sum into the `row_width` entries of `db`, so
-// the caller treats `db` as an accumulation buffer. `kRotatePair` reads
-// `row_width` as the width of one head row instead, and its backward leaves
-// `db` alone.
+// `row_width` is the width of one row of the dense operand: `a` holds the
+// `count / row_width` row scalars and `b`/`out` hold `count` values. A zero
+// width, one greater than `count`, or one that does not divide `count` is a
+// declared error, and the call writes nothing. The backward writes the row sums
+// to `da` and the elementwise products to `db`. `kRotatePair` reads `row_width`
+// as the head width instead, and its backward leaves `db` alone.
 //
 // `kAffine` reads `beta` as a scalar and as nothing else, which is what removes
 // the unit and epsilon vectors a composition used to upload. A caller that
@@ -527,14 +526,14 @@ void AttentionBackward(const AttentionParams& params, const ComputeType* q,
                        ComputeType* dv);
 
 // `b` is read by kScaleAdd and kGateMul and is the dense operand of kRowScale;
-// the codes that do not read it accept null, and `kRotatePair` reads its two
-// tables from the parameter block instead.
+// the codes that do not read it accept null, and `kRotatePair` reads its tables
+// from the parameter block.
 void PointwiseForward(const PointwiseParams& params, const ComputeType* a,
                       const ComputeType* b, ComputeType* out);
 
 // Backward of the matching forward. `da` is always written. `db` is read by
-// kScaleAdd (scaled by beta) and accumulated by kRowScale; a null `db` is
-// allowed for the codes whose backward does not touch it.
+// kScaleAdd (scaled by beta) and written by kRowScale; a null `db` is allowed
+// for the codes whose backward does not touch it.
 void PointwiseBackward(const PointwiseParams& params, const ComputeType* a,
                        const ComputeType* b, const ComputeType* dy,
                        ComputeType* da, ComputeType* db);

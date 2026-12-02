@@ -81,7 +81,7 @@ tools/nanochat test --profile h100 --suite gemm          # emulated tensor-core 
 tools/nanochat test --profile h100 --suite profile       # device table
 
 # The kernel suite is the whole kernel tier: the seam, the poison fill, the
-# tier's own failure mode, the family and reduction comparisons, the coverage
+# tier's own failure mode, the kernel and reduction comparisons, the coverage
 # ledger, and the replay. That is what makes the ledger's `compared` rows
 # reachable from one run.
 #
@@ -129,13 +129,14 @@ path](precision.md#the-bf16-compute-path)).
 
 The kernel suite's membership is the ledger's: `//backends/cudasim:seam_test`,
 the poison-fill check, the mutation, `//tests:kernel_emu_test`,
-`//tests:family_emu_test`, `//tests:reduction_emu_test`,
-`//tools/cuda_sim:coverage_test`, and `//tests:replay_test`. A host that runs
-the default loop states `//:host_tests`, which carries the seam, the kernel
-comparison, the family comparison, the coverage ledger, the replay, and the
-emulator's own mechanism checks; `//tests:reduction_emu_test` rides the kernel
-suite and `bazel test //...` and stays out of the inner loop, because its cost
-is the launch geometry.
+`//tests:reduction_emu_test`, `//tools/cuda_sim:coverage_test`, and
+`//tests:replay_test`. `//tests:kernel_emu_test` carries every non-reduction
+family, including the cases that used to be `//tests:family_emu_test`. A host
+that runs the default loop states `//:host_tests`, which carries the seam, the
+kernel comparison, the coverage ledger, the replay, and the emulator's own
+mechanism checks; `//tests:reduction_emu_test` rides the kernel suite and
+`bazel test //...` and stays out of the inner loop, because its cost is the
+launch geometry.
 
 A host with no CUDA toolkit runs the same loop under a narrower target set.
 `tools/nanochat test` with no target states `//:host_tests` there and says so,
@@ -143,7 +144,7 @@ because `//...` analyzes the device packages and the analysis, not a test, is
 what fails: their targets need the vendor headers and the `nvcc` host pass.
 `//:host_tests` is `//:all_tests` minus `//backends/cuda`, `//backends/cuda/collective`,
 `//backends/cuda/kernels`, and `//dev/kernels`, so a host that has the toolkit
-keeps the whole tree and a host that does not still runs every CPU suite: 118
+keeps the whole tree and a host that does not still runs every CPU suite: 117
 tests on the twelve-vCPU host, emulation tier included. A test that needs the
 vendor headers degrades instead of failing to build, and
 `//tests:cuda_device_prop_abi_test` is the one case: it reports the gap and
@@ -155,7 +156,10 @@ states `//tests:sim_all`; on a host without it, the compile is skipped and the
 set is `//tests:sim_host`, which is `sim_all` minus `//tests:sim_api`. That
 suite is the interposition path: it preloads the interposer over a binary `nvcc`
 built, so both of its members need the vendor headers at analysis.
-`tools/image/` builds that binary where the host cannot.
+`tools/image/` builds that binary where the host cannot. A host with neither the
+toolkit nor a reachable container runtime cannot run `//tests:sim_api`; there,
+`//tests:sim_host` is the whole emulation tier, and the emulated kernels,
+the CPU backend, and the coverage ledger are still gated.
 
 The per-kernel comparisons and the seam's own acceptance check also run at
 `--config=bf16`, and `//tests:precision_bf16` carries them. A stored bf16 value
@@ -1254,14 +1258,9 @@ per-merge GPU budget in the merge-gate section of [AGENTS.md](../AGENTS.md).
 
 ## The per-composition replay
 
-**Status: landed, less the `family_emu_test` merge.** `//tests:replay_test` rides
-the `all` and `sim_kernel` suites, and its two preparatory landings are in:
-`//src/graph:ops` links no backend, so a test binary can own the seam, and
-`backends/cpu/reference.h` declares all 33 entries. The merge into
-`kernel_emu_test` has not landed; `family_emu_test` is a member of `sim_kernel`
-meanwhile, so nothing is unreachable. The retirement rule of
-[README.md](README.md#how-to-add-a-document-and-to-retire-one) applies when the
-merge lands.
+**Status: landed.** `//tests:replay_test` rides the `all` and `sim_kernel`
+suites. The `family_emu_test` merge has landed too: its ten cases are in
+`RunCases` of `tests/kernel_emu_test.cc`, and the separate target is gone.
 
 Three clauses are stated from the measurement, and the runner prints each
 number:
@@ -1486,30 +1485,11 @@ Acceptance has five clauses, the last three as restated above.
   names, which `backends/cpu/reference_prelude.h` defines. The header is the
   declaration half of that pair, so a test-local copy would state a second
   signature for a symbol the linker binds without a check.
-- **The `family_emu_test` target.** The Oracle workstream owns `tests/`. The
-  target `//tests:family_emu_test` and the file `tests/family_emu_test.cc` go.
-
-  - Its ten cases move into `RunCases` of `tests/kernel_emu_test.cc`. They are
-    AdamW, the embedding lookup and its scatter-add, the classifier and its
-    backward, the smear and its backwards, and the query and key preparation in
-    both destinations. The three targets call no emulated entry in common
-    today, so the union loses nothing and no case runs twice. After the merge
-    the kernel target compares 19 seam entries and three private exports, and
-    the reduction target compares five, which together are the 24 entries with
-    a device leg.
-  - The reduction entries stay in `//tests:reduction_emu_test`:
-    `RowReduce`, `SpanReduce`, `GradNorm`, `ScalarDot`, and `SumFp32`. Their
-    cost is the launch geometry and not the arithmetic.
-  - The two targets record 0.8 seconds and 21.0 seconds, so the merged target
-    keeps the `small` size class. Both files link the same dependency set, so
-    the change is source-only and one build entry goes. `tests/emu_compare.h`
-    states one tolerance pair for every entry, so the kit does not change.
-  - The label leaves the two command lists that name it:
-    [the emulation tier](#emulation-the-cpu-only-tier) of this document, and
-    [emulation-engine.md](emulation-engine.md). The comment above
-    `:emu_compare` in `tests/BUILD.bazel` lists the cases that arrive from
-    `tests/family_emu_test.cc`, so it moves with them. All four edits land
-    together.
+- **The `family_emu_test` merge.** The separate target and file are gone; the
+  ten cases are in `RunCases` of `tests/kernel_emu_test.cc`. The kernel target
+  compares 19 seam entries and three private exports, and
+  `//tests:reduction_emu_test` keeps the five reduction entries. The label left
+  the command lists and the `sim_kernel`, `all`, and `precision_bf16` suites.
 - **The replay.** The Oracle workstream owns `tests/`. It has added
   `tests/replay.h`, `tests/replay_recorder.cc`, `tests/replay_driver.cc`,
   `tests/replay_step.cc`, `tests/replay_main.cc`, `tests/replay_test.sh`, and
