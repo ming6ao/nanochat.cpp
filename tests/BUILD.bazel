@@ -1028,6 +1028,63 @@ cc_test(
     tags = ["sim"],
 )
 
+# The seam replay: one step recorded against the CPU reference and replayed on
+# the emulated device sources, so a divergence names the seam entry that started
+# it and not the stage that reports it first. The design and the clauses are
+# `docs/testing.md`, "The per-composition replay".
+#
+# The recorder *is* the seam of this binary: it defines every entry point of
+# `include/nanochat/kernels.h` and forwards each to the `CpuRef` name, so a missed
+# entry is a link error. Nothing that defines the seam may be linked beside it;
+# `//src/graph:ops` states the composition and leaves the entries to its linker.
+# The same command runs the two arithmetic paths of one composition on one input,
+# which no per-kernel comparison can do.
+cc_library(
+    name = "replay",
+    srcs = [
+        "replay_driver.cc",
+        "replay_recorder.cc",
+        "replay_step.cc",
+    ],
+    hdrs = ["replay.h"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        "//backends/cpu:reference",
+        "//include/nanochat:nanochat",
+        "//src/graph:ops",
+        "//tools/cuda_sim/emu:emulated_kernels",
+        "//tools/cuda_sim/emu:emu_runtime",
+    ],
+)
+
+# The payload. `ops.cc` caches the capability answer, so one process states one
+# feature set and the runner below executes this binary once per set.
+cc_binary(
+    name = "replay_payload",
+    srcs = ["replay_main.cc"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    testonly = True,
+    deps = [
+        ":replay",
+        "//include/nanochat:nanochat",
+        "//tools/cuda_sim/emu:cuda_headers",
+        "//tools/cuda_sim/emu:emu_runtime",
+    ],
+)
+
+# The runner: one run per feature set, plus the fault the comparison must catch.
+sh_test(
+    name = "replay_test",
+    srcs = ["replay_test.sh"],
+    data = [":replay_payload"],
+    # Three payload runs of about 13 s to 26 s each: a `small` budget would time
+    # out on a loaded host.
+    size = "medium",
+    tags = ["sim"],
+)
+
 # Simulator: the API interposer, exercised in process. This is a *mock unit*
 # test: it links //tools/cuda_sim:cuda_sim_interposer_impl directly and drives
 # the mock's own entry points, asserting the named semantic invariants ofIt is
@@ -1273,6 +1330,17 @@ test_suite(
         # comparison that has never rejected anything is a false comfort.
         "//tools/cuda_sim/emu:mutation_test",
         ":kernel_emu_test",
+        # The families and reductions `:kernel_emu_test` leaves out. With
+        # `:kernel_emu_test` they are the 24 seam entries that have a device
+        # leg, so this suite is what makes the ledger's `compared` rows
+        # reachable from one command. `:reduction_emu_test` stays out of `:all`
+        # because its cost is the launch geometry.
+        ":family_emu_test",
+        ":reduction_emu_test",
+        ":replay_test",
+        # The ledger itself: a comparison without its row, or a row no gate
+        # runs, fails beside the comparisons it describes.
+        "//tools/cuda_sim:coverage_test",
     ],
     tags = ["manual"],
 )
@@ -1421,5 +1489,7 @@ test_suite(name = "all", tests = [
     ":cuda_device_prop_abi_test",
     ":sim_numerics_test",
     ":kernel_emu_test",
+    ":family_emu_test",
+    ":replay_test",
     ":cuda_sim_test",
 ])

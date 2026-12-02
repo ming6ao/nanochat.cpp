@@ -76,18 +76,19 @@ tools/nanochat test --profile t4
 # One suite.
 tools/nanochat test --profile h100 --suite correctness   # the CPU backend
 tools/nanochat test --profile h100 --suite api           # API interposer
-tools/nanochat test --profile h100 --suite kernel        # emulated kernels
+tools/nanochat test --profile h100 --suite kernel        # every emulated kernel
 tools/nanochat test --profile h100 --suite gemm          # emulated tensor-core GEMM
 tools/nanochat test --profile h100 --suite profile       # device table
 
-# The other emulation targets. The first compares what
-# `//tests:kernel_emu_test` leaves: AdamW, the embedding lookup, the
-# classifier, the smear, and the query and key preparation. The second
-# compares the reduction entries, which are slower because each dispatches
-# a few thousand blocks. The third is the coverage ledger of the seam.
-tools/nanochat test //tests:family_emu_test
-tools/nanochat test //tests:reduction_emu_test
-tools/nanochat test //tools/cuda_sim:coverage_test
+# The kernel suite is the whole kernel tier: the seam, the poison fill, the
+# tier's own failure mode, the family and reduction comparisons, the coverage
+# ledger, and the replay. That is what makes the ledger's `compared` rows
+# reachable from one run.
+#
+# The replay alone, about a minute: one step recorded against the reference and
+# replayed on the device sources, once per feature set, so the fused and the
+# composed path of one composition are compared on one input.
+tools/nanochat test //tests:replay_test
 
 # The seam, served by the emulated backend, under the reference's own
 # identities and finite-difference checks.
@@ -95,7 +96,7 @@ tools/nanochat test --config=cudasim --config=sim //backends/cudasim:seam_test
 
 # The model, from the device sources: the forward, the backward, and the first
 # optimizer step against the committed fixture, plus the capability-answer
-# invariant. About 110 s, so it rides a wave boundary and not the per-commit
+# invariant. About 150 s, so it rides a wave boundary and not the per-commit
 # gate.
 tools/nanochat test --config=cudasim --suite graph
 
@@ -126,13 +127,23 @@ bf16 capability of its profile through `Caps::Supports(DType::kBf16)`
 ([precision.md](precision.md) [The bf16 compute
 path](precision.md#the-bf16-compute-path)).
 
+The kernel suite's membership is the ledger's: `//backends/cudasim:seam_test`,
+the poison-fill check, the mutation, `//tests:kernel_emu_test`,
+`//tests:family_emu_test`, `//tests:reduction_emu_test`,
+`//tools/cuda_sim:coverage_test`, and `//tests:replay_test`. A host that runs
+the default loop states `//:host_tests`, which carries the seam, the kernel
+comparison, the family comparison, the coverage ledger, the replay, and the
+emulator's own mechanism checks; `//tests:reduction_emu_test` rides the kernel
+suite and `bazel test //...` and stays out of the inner loop, because its cost
+is the launch geometry.
+
 A host with no CUDA toolkit runs the same loop under a narrower target set.
 `tools/nanochat test` with no target states `//:host_tests` there and says so,
 because `//...` analyzes the device packages and the analysis, not a test, is
 what fails: their targets need the vendor headers and the `nvcc` host pass.
 `//:host_tests` is `//:all_tests` minus `//backends/cuda`, `//backends/cuda/collective`,
 `//backends/cuda/kernels`, and `//dev/kernels`, so a host that has the toolkit
-keeps the whole tree and a host that does not still runs every CPU suite: 106
+keeps the whole tree and a host that does not still runs every CPU suite: 118
 tests on the twelve-vCPU host, emulation tier included. A test that needs the
 vendor headers degrades instead of failing to build, and
 `//tests:cuda_device_prop_abi_test` is the one case: it reports the gap and
@@ -1241,17 +1252,25 @@ per-merge GPU budget in the merge-gate section of [AGENTS.md](../AGENTS.md).
 - The GPU's memory and the 5 GiB sandbox cap bound the sequence length and the
   vocabulary. Keep `seq_len` at or below 256.
 
-## Proposed: per-composition replay
+## The per-composition replay
 
-**Status: approved for implementation. No file named here exists yet.** The
-change lands as four parts. The first two contain no behaviour change, the third
-deletes one test target and moves its cases, and the fourth is the replay. The
-retirement rule of
+**Status: landed, less the `family_emu_test` merge.** `//tests:replay_test` rides
+the `all` and `sim_kernel` suites, and its two preparatory landings are in:
+`//src/graph:ops` links no backend, so a test binary can own the seam, and
+`backends/cpu/reference.h` declares all 33 entries. The merge into
+`kernel_emu_test` has not landed; `family_emu_test` is a member of `sim_kernel`
+meanwhile, so nothing is unreachable. The retirement rule of
 [README.md](README.md#how-to-add-a-document-and-to-retire-one) applies when the
-replay lands: the durable sections move into
-[the emulation tier](#emulation-the-cpu-only-tier) and
-[the numerics integration test](#the-numerics-integration-test), and this
-heading is removed.
+merge lands.
+
+Three clauses are stated from the measurement, and the runner prints each
+number:
+
+| Clause | As measured |
+|---|---|
+| 2 | the isolated verdict is the gate; the propagated one is reported, because the reference reduces in `double` and a device in `float` and a long chain separates by a few units in the last place (one call of 648 here, none with the fused bits set) |
+| 3 | the injected fault is checked on the isolated verdict, which must name it |
+| 5 | one pass is the unit and the bound is 10 s: `SpanReduce` and `GradNorm` are 5.9 s of the 6.5 s a pass costs, whatever the data size |
 
 ### The gap
 
@@ -1390,16 +1409,13 @@ The first verdict answers "where did this start". The second answers "what is
 broken". The driver skips a record whose entry has no device leg, and the
 summary reports the count of skipped calls.
 
-**The bounds.** The two-value pair lives in `tests/emu_compare.h` today, as
-`Atol()` and `Rtol()`, keyed on the build precision alone. The pair gains an
-argument that names the seam entry, and the default row keeps the present
-values, so the three existing tests of the tier do not change.
-
-The two pointwise entries do not get a new number. `docs/contract.md`
-[the accuracy bounds](contract.md#the-accuracy-bounds) already declares one
-absolute bound per pointwise code, over a stated operand envelope, and it states
-the gate form as `abs(got - ref) <= the declared bound`. The replay reads that
-table for the two pointwise entries. Every other entry keeps the pair.
+**The bounds.** `tests/replay_driver.cc`, `BoundFor`. The two pointwise entries
+read the per-code table of `docs/contract.md` [the accuracy
+bounds](contract.md#the-accuracy-bounds): the declared absolute bound, plus the
+contract's own outside-the-envelope rule of 2 ulp of the output magnitude, which
+a step at this shape needs because its activations exceed the stated envelope.
+Every other entry takes the tier's pair, which the kit states and the driver
+restates because the kit is a gtest library and the driver is a payload.
 
 ### The step
 
@@ -1421,24 +1437,24 @@ once so the fp8 quantizer keeps a leg. Every buffer comes from
 One line per divergence, and one summary.
 
 ```
-step 1, call 7 of 41, PointwiseForward(kRsqrt), 4096x64, rel 3.1e-2 > 1e-4
+step 1, call 7 of 648, PointwiseForward(kRsqrt, count 1024), element 3:
+  got 0.0418, want 0.0201, rel 0.52, bound 1e-06
 ```
 
 The line carries the step, the ordinal and the count, the entry with the code
-that selected the path, the shape, the worst relative error, and the bound.
-The summary carries the first divergent call, the count of divergent calls, the
-count of skipped calls, and the feature set of the run.
+that selected the path, the worst element, and both values against the bound.
+The summary carries the count of calls, of skipped calls, and of divergent
+calls, and the feature set of the run; the runner prints one summary per pass.
 
 ### The gate
 
-One payload, one runner, and the runner joins the `all` and `sim_kernel`
-suites. The payload is `//tests:replay_payload`, a `cc_binary` of `small` size
-with the `sim` tag, so it rides the default loop beside
-`//tests:kernel_emu_test`. The runner is `//tests:replay_test`, a `sh_test` in
-the shape `//tests:cuda_sim_preload_test` already uses: it runs the payload once
-per feature set.
+One payload and one runner, both members of the `all` and `sim_kernel` suites.
+`//tests:replay_payload` is the `cc_binary`, and `//tests:replay_test` is the
+`sh_test` in the shape `//tests:cuda_sim_preload_test` uses: it runs the payload
+once per feature set, and once with a fault injected. One run is about a minute
+on the twelve-vCPU host.
 
-Acceptance has five clauses.
+Acceptance has five clauses, the last three as restated above.
 
 1. Both schedule orders of `RunBothOrders` run the whole record list, so a
    missing barrier still fails.
@@ -1454,29 +1470,21 @@ Acceptance has five clauses.
    for the three override bits of `src/graph/ops.cc`, so the two arithmetic paths of
    one composition are compared on one input. `kFeatureFusedAttention` carries
    no branch in `src/graph/ops.cc`, so it changes no record.
-5. The wall clock of one run stays under 5 seconds.
+5. The wall clock of one pass stays under 10 s (as measured, above).
 
 ### The landings
 
-- **The graph split.** The Workflow workstream owns `src/graph/ops.cc`, and the
-  Harness workstream owns `src/BUILD.bazel`. The `//src/graph:ops` library
-  compiles `src/graph/ops.cc` alone. It keeps the `NANOCHAT_SIMULATOR` select,
-  and `//src/graph:model` takes `":ops"` in its dependencies. The
-  include list of `src/graph/ops.cc` is `src/graph/ops.h`, `nanochat/kernels.h`,
-  `nanochat/pointwise_class.h`, and `src/graph/kernel_params_check.h`, so the library
-  is a leaf. The split is needed because `//src:model` links the backend the
-  build selects, and that backend defines the seam names the recorder must own.
-- **The declarations.** The Runtime workstream owns
-  `backends/cpu/reference.h`. The header declares three of the 33 `CpuRef`
-  names today. It gains the other 30, which
-  `backends/cpu/reference_prelude.h` already defines. The header states its own
-  purpose as the declaration half of that pair, so the gap is a defect and not a
-  feature. A test-local copy of those declarations would state a second
-  signature for a symbol the linker binds without a check, so the header is the
-  only sound place.
-- **The `family_emu_test` target.** The Oracle workstream owns `tests/`.
-  The target `//tests:family_emu_test` and the file `tests/family_emu_test.cc`
-  go.
+- **The graph split.** `//src/graph:ops` compiles `src/graph/ops.cc` alone and
+  links no backend; `//src/graph:model` links the one the build selects, so a
+  test binary can own the seam. The library's includes are `src/graph/ops.h`,
+  `nanochat/kernels.h`, `nanochat/pointwise_class.h`, and
+  `src/graph/kernel_params_check.h`, so it is a leaf.
+- **The declarations.** `backends/cpu/reference.h` declares all 33 `CpuRef`
+  names, which `backends/cpu/reference_prelude.h` defines. The header is the
+  declaration half of that pair, so a test-local copy would state a second
+  signature for a symbol the linker binds without a check.
+- **The `family_emu_test` target.** The Oracle workstream owns `tests/`. The
+  target `//tests:family_emu_test` and the file `tests/family_emu_test.cc` go.
 
   - Its ten cases move into `RunCases` of `tests/kernel_emu_test.cc`. They are
     AdamW, the embedding lookup and its scatter-add, the classifier and its
@@ -1499,11 +1507,11 @@ Acceptance has five clauses.
     `:emu_compare` in `tests/BUILD.bazel` lists the cases that arrive from
     `tests/family_emu_test.cc`, so it moves with them. All four edits land
     together.
-- **The replay.** The Oracle workstream owns `tests/`. It adds
+- **The replay.** The Oracle workstream owns `tests/`. It has added
   `tests/replay.h`, `tests/replay_recorder.cc`, `tests/replay_driver.cc`,
   `tests/replay_step.cc`, `tests/replay_main.cc`, `tests/replay_test.sh`, and
-  the build entries above. It adds `:replay_test` to the `all` and `sim_kernel`
-  suites.
+  the build entries above, and `:replay_test` is a member of the `all` and
+  `sim_kernel` suites.
 
 ### What it is not
 

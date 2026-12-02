@@ -302,14 +302,16 @@ The integrator runs, for each change that lands on `main`:
   numeric trace (`docs/testing.md`), so that run also gates Path A. Its
   `kernel` suite carries `//backends/cudasim:seam_test`, which runs the seam the
   emulated backend serves through the reference's own identities, so a change
-  to that backend fails here and not on a GPU, and
+  to that backend fails here and not on a GPU;
   `//tools/cuda_sim/emu:mma_emu_test`, which pins the reduction scratch inside
-  the poison fill.
+  the poison fill; the family and reduction comparisons; the coverage ledger;
+  and `//tests:replay_test`, one step recorded against the reference and
+  replayed on the device sources.
 - `tools/nanochat test --config=cudasim --suite graph` at a Wave boundary, and
   on any change to `backends/cudasim/**`, `tools/cuda_sim/**`, or `src/model`.
   It runs the real model from the device sources against the committed fixture,
   which is the one leg that proves the backend and not only the seam. It costs
-  about 110 s, so it does not ride the per-commit loop.
+  about 150 s, so it does not ride the per-commit loop.
 - A single T1 GPU smoke test covering the changed kernel (`t1-gpu`).
 - T2 parity only at Wave boundaries, not per commit (`t2-parity`). The numeric
   trace at that tier is `//tests:numerics_trace_test` under `--config=sim`; its
