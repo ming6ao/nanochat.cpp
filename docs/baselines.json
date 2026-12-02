@@ -5092,6 +5092,101 @@
       "us_iteration_sync_gain": 14.0049,
       "resident_blocks": 528
     },
+    "step_bench_big_profile": {
+      "note": "**One training step at the throughput shape, phase by phase, against its roofline bound.** One run of the stage binary's `step_bench` subcommand on an H100 80GB HBM3 at bf16, at the `big` profile: 20 layers, 10 query heads, 5 key-value heads, hidden 1280, sequence 1024, vocabulary 32768, window SSL, batch 16, grad-accum 1, twelve timed steps after two warm-up steps, and the median of the twelve. The step is the loop's own `RunAccumulatedStep`: a gradient reset, a micro-batch fetch, a forward, a backward, and the optimizer step. **The step reaches 0.667 of its bound**: 96.059 ms against 64.092 ms. The phases state where the slack is. The forward reaches 0.920 (19.271 ms against 17.731), the backward 0.803 (40.488 against 32.523), and the optimizer phase 0.395 (35.041 against 13.838). So the phase with the most distance from its own bound is the optimizer, and it is 36.5 percent of the step. **The step rows do not sum to the total.** Each phase ends with a device drain, and the total also carries the drains, the gradient reset, and the region between the backward and the optimizer: the four phase rows sum to 94.801 ms, which is 1.3 percent below the 96.059 ms total. A reader quotes the total for the step and a phase row for one phase, and never their sum. **This is not the training step of `train_h100_big_fused`.** The benchmark reads no parquet, writes no log line, saves no checkpoint, and runs no periodic evaluation, so the 158.73 ms record includes a data pipeline this row does not. The two are different workloads and the entry states one of them. The bound is `tools/nanochat roofline` at the same shape, whose phase totals are rows as of this revision, so one `tools/nanochat attain` states the four fractions. The two documents name the device differently, because the bound names the `h100` profile and the measurement names the card, and the join says so on every row. The optimizer rate comes from `OptimizerConfig` defaults, and the learning rate does not change the work a step issues.",
+    "date": "2026-12-02",
+    "revision": "c8bc4a92ecbf022c3c36765d5f7377424370df91",
+    "device": "NVIDIA H100 80GB HBM3 (sm_90)",
+    "validated_on": "NVIDIA H100 80GB HBM3 (sm_90)",
+    "precision": "bf16",
+    "sandbox_profile": "t3-bench",
+    "host": "A Modal H100 80GB HBM3 container, built at sm_90 and bf16 by tools/modal/app.py",
+    "origin": "modal run tools/modal/app.py::gpu_job --name step_bench --argv '[\"--layers\",\"20\",\"--heads\",\"10\",\"--kv-heads\",\"5\",\"--hidden\",\"1280\",\"--seq\",\"1024\",\"--vocab\",\"32768\",\"--padded-vocab\",\"32768\",\"--window-pattern\",\"SSL\",\"--batch\",\"16\",\"--iters\",\"12\",\"--warmup\",\"2\",\"--json\"]'",
+    "measurement": "tools/nanochat run t3-bench -- bazel-bin/src/nanochat_cli step_bench --layers 20 --heads 10 --kv-heads 5 --hidden 1280 --seq 1024 --vocab 32768 --padded-vocab 32768 --window-pattern SSL --batch 16 --iters 12 --warmup 2 --json",
+    "roofline": "tools/nanochat roofline --precision bf16 --layers 20 --heads 10 --kv-heads 5 --hidden 1280 --seq 1024 --vocab 32768 --padded-vocab 32768 --batch 16 --json",
+    "fraction_of_bound": {
+      "step": 0.6672,
+      "forward": 0.92,
+      "backward": 0.8033,
+      "optimizer": 0.3949
+    },
+    "bound_ms": {
+      "forward": 17.7306,
+      "backward": 32.5234,
+      "optimizer": 13.8382,
+      "step": 64.0922
+    },
+    "tokens_per_second": 170562,
+    "runs": [
+      {
+        "steps": 12,
+        "warmup_steps": 2,
+        "statistic": "median"
+      }
+    ],
+    "rows": [
+      {
+        "name": "step_bench:data",
+        "family": "data_phase",
+        "phase": "data",
+        "precision": "bf16",
+        "shape": "B=16 T=1024 H=10 KV=5 D=128 wl=mixed L=20",
+        "ms": 0.0009365,
+        "gflops": 0,
+        "work_ratio": 0,
+        "mfu": 0,
+        "iterations": 12
+      },
+      {
+        "name": "step_bench:forward",
+        "family": "forward_phase",
+        "phase": "forward",
+        "precision": "bf16",
+        "shape": "B=16 T=1024 H=10 KV=5 D=128 wl=mixed L=20",
+        "ms": 19.2715,
+        "gflops": 0,
+        "work_ratio": 0,
+        "mfu": 0,
+        "iterations": 12
+      },
+      {
+        "name": "step_bench:backward",
+        "family": "backward_phase",
+        "phase": "backward",
+        "precision": "bf16",
+        "shape": "B=16 T=1024 H=10 KV=5 D=128 wl=mixed L=20",
+        "ms": 40.4876,
+        "gflops": 0,
+        "work_ratio": 0,
+        "mfu": 0,
+        "iterations": 12
+      },
+      {
+        "name": "step_bench:optimizer",
+        "family": "optimizer_phase",
+        "phase": "optimizer",
+        "precision": "bf16",
+        "shape": "B=16 T=1024 H=10 KV=5 D=128 wl=mixed L=20",
+        "ms": 35.0415,
+        "gflops": 0,
+        "work_ratio": 0,
+        "mfu": 0,
+        "iterations": 12
+      },
+      {
+        "name": "step_bench:step",
+        "family": "step_phase",
+        "phase": "step",
+        "precision": "bf16",
+        "shape": "B=16 T=1024 H=10 KV=5 D=128 wl=mixed L=20",
+        "ms": 96.0587,
+        "gflops": 0,
+        "work_ratio": 0,
+        "mfu": 0,
+        "iterations": 12
+      }
+    ]
+  },
     "muon_stage_big_profile": {
       "note": "**The Muon optimizer stage at the throughput shape, against its roofline bound.** One run of `//backends/cuda/kernels:muon_benchmark` on an H100 80GB HBM3 at bf16, `--profile big --muon --iters 3 --rounds 9`, with the model shape `big` of `python/nanochat_cpp/pipeline.py`: 20 layers, 10 query heads, 5 key-value heads, hidden 1280, sequence 1024, vocabulary 32768, window SSL, batch 16. The `polar:` rows are the five Polar Express iterations of one stacked group, and the `muon:` rows are one `MuonUpdate` per group over the same buffers at zero, one, and five iterations, so the zero row is the arithmetic around the loop. **The stage is 29.50 ms against a 13.84 ms bound, which is 0.469 of the bound.** The bound has two rows (`tools/nanochat roofline --precision bf16 --layers 20 --heads 10 --kv-heads 5 --hidden 1280 --seq 1024 --vocab 32768 --padded-vocab 32768 --batch 16`): `muon_orthogonalisation` at 10.71 ms on the compute limit, and `optimizer` at 3.13 ms on the memory limit. The bound is the sum of its two rows, and the stage is the one number this entry claims: the split is 16.42 ms of products and 13.02 ms of elementwise passes, and a reader who wants the parts reads the `polar` row and the `attain` table, which joins the products alone. The device note of that table is a naming artifact, because the bound names the `h100` profile and the measurement names the card. The value-gate group is a Muon parameter of the reference's grouping and it is 12 columns wide, which is below the body's 16-element contraction atom, so its products come from the vendor library (`docs/kernels.md`, the library stand-in). That group costs 0.10 ms a step, and 0.06 ms of it is the three products. The earlier row of `muon_stage_and_sync` at `--sizes h100` measures a probe shape and not this profile, so the two are not comparable and this entry does not supersede it.",
     "date": "2026-12-02",
