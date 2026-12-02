@@ -567,10 +567,10 @@ The runtime accepts a rank-1 mesh only. The one axis must have the name
 rank-N mesh is a later additive change. The runtime rejects a rank-N mesh and
 an unknown axis name at construction time. The error names the supported axis.
 
-The project puts tensor parallel and pipeline parallel out of scope (section
-2). A second axis has no executor, because the kernel seam has no device
-argument. [the mesh has one axis](#the-mesh-has-one-axis) records this
-decision.
+The project puts tensor parallel and pipeline parallel out of scope
+([the scope](#goal-and-scope)). A second axis has no executor, because the
+kernel seam has no device argument.
+[the mesh has one axis](#the-mesh-has-one-axis) records this decision.
 
 #### Placement
 

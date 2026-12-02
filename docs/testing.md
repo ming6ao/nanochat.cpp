@@ -541,34 +541,29 @@ cc_test(
 
 ## Correctness gates: the emulation tier and the Hopper startup check
 
-
 This section states the correctness gates for the emulation tier and the
 Hopper check. The rest of the gate set is in
 [emulation-engine.md](emulation-engine.md).
 
-This document answers three questions:
+Two questions decide the shape of these gates:
 
 1. Which part of the fp8 and bf16 correctness can the tier prove without a
    GPU?
 2. How does the project prove the remaining part on a real Hopper GPU?
-3. How does the project keep the tier fast?
 
 The reference designs are [precision.md](precision.md), this document, and
 [attention.md](attention.md).
 
 ### The split
 
-The emulation tier is CPU-only and it takes no GPU queue (section "Emulation:
-the CPU-only tier"). It computes real values on the CPU backend. It cannot
-compute a tensor-core result, because the CPU has no tensor core.
+The emulation tier is CPU-only and it takes no GPU queue
+([the tier](#emulation-the-cpu-only-tier)). It computes real values on the CPU
+backend. It cannot compute a tensor-core result, because the CPU has no tensor
+core.
 
-The plan therefore has two halves:
-
-- **The first part** extends the tier, so the off-GPU proof is as complete as
-  possible.
-- **The second part** adds a fast hardware check at the start of a training run.
-
-The third part keeps the tier fast.
+The proof therefore has two halves. The first extends the tier, so the off-GPU
+proof is as complete as possible. The second is a fast hardware check at the
+start of a training run.
 
 ### The coverage boundary
 
@@ -590,9 +585,10 @@ only gate that can prove the claim.
 | The arena and the workspace size | The size model only | Proven |
 | The collective numerics | The host reference, exact | Confirm on NVLink |
 
-Two limits are load bearing. [the reason this stays
-fast](#the-reason-this-stays-fast) states that the interposer proves the call
-shape and computes nothing. [emulation-engine.md](emulation-engine.md)
+Two limits are load bearing. [emulation-engine.md](emulation-engine.md)
+[what it does not do](emulation-engine.md#what-it-does-not-do) states that the
+interposer proves the call shape and computes nothing.
+[emulation-engine.md](emulation-engine.md)
 [limits](emulation-engine.md#limits) states that only hardware proves a
 tensor-core layout.
 
@@ -678,10 +674,11 @@ legs hold today. The device leg is retired
 
 #### The `cublasLt` coverage
 
-The fp8 path calls `cublasLtMatmul`. Add the 15 symbols of
-[emulation-engine.md](emulation-engine.md#the-symbols-it-exports) to
-`tools/cuda_sim/cuda_sim.map` under the `libcublasLt.so.12` node. Add the
-eight validation rules in [the speed measures](#the-speed-measures).
+The fp8 path calls `cublasLtMatmul`. The 15 symbols of
+[emulation-engine.md](emulation-engine.md#the-symbols-it-exports) are in
+`tools/cuda_sim/cuda_sim.map` under the `libcublasLt.so.12` node, and the rules
+the mock checks are [the rules it
+checks](emulation-engine.md#the-rules-it-checks).
 
 The map exports the `cublasLt` symbols, the mock implements them in
 `tools/cuda_sim/interposer.cc`, and the ABI lives in
@@ -859,51 +856,6 @@ The gate needs a way to prove that it fails. Add a debug flag,
 `--hw-check-inject=case`, that corrupts one golden value. The test asserts the
 exit code 2.
 
-### Keep the tier fast
-
-#### The suite split
-
-Do not put the fp8 work into the slow `correctness` suite alone. Split the
-work by cost.
-
-| Suite | Contents | Target | When |
-|---|---|---|---|
-| `fp8-fast` | The rounding unit, the seam GEMM at a tiny shape, the profile rows, the shared-header equality | Less than 2 s | Every edit, in the default T0 loop |
-| `correctness` | The oracle, the training parity, the fp32 trace | The current cost | Per commit |
-| `fp8-full` | The fp8 oracle, the fp8 training parity, the fp8 trace at a tiny shape, the emulated cast kernel | Less than 60 s | Merge gate |
-| `api` | The `cublasLt` call shape, the symbol gate | Less than 30 s | Merge gate only |
-| `compile` | `sm_90` under `-Werror` | The build time | Merge gate only |
-
-#### The speed measures
-
-1. **One process per suite.** Build the model once and run every fp8 case in it.
-   The current `correctness` suite runs four separate binaries.
-2. **Tiny shapes in the fast suite.** Use `B=2, T=8, hidden=64, vocab=128`. The
-   trace config in testing.md section
-   6.2 is 10 layers, hidden 384, sequence 256, and batch 4. That config is too
-   slow for the inner loop, so it stays `manual`.
-3. **Committed goldens.** Compare the discrete results byte for byte. The
-   trace holds the discrete classes byte for byte and one bounded-mean class
-   against the bound `tests/numerics_trace.h` states, so no run needs a hash.
-4. **No torch at run time.** The fixtures are data.
-5. **Pin the reference thread count to one.** The CPU reductions depend on the
-   thread count. The pin also removes contention.
-6. **Do not rebuild the CUDA backend for a CPU-only suite.** Only the `api` and
-   `compile` suites need it.
-7. **Run under `t0-cpu` at 200 percent with `--local_test_jobs=2`.** Two
-   CPU-bound jobs run at once. The aggregate slice still bounds the host.
-8. **Emulate only what the gate needs.** Map `extern __shared__` and one scalar `mma`
-   case. Do not emulate the attention at the production shape.
-9. **Record the time.** Print the wall time per suite from the profiled run, so
-   a regression is visible.
-
-#### The reason this stays fast
-
-The CPU backend computes every value. Its cost scales with the
-shape, the number of steps, and the number of layers. The fast suite pays none
-of that, because it checks the rounding and one tiny GEMM. The heavy graph
-checks move to the merge gate.
-
 ## The numerics integration test
 
 
@@ -916,8 +868,7 @@ The test follows Path A. Path A is a staged precision contract. This document
 also records what Path A does not do.
 
 The trace library, the emitter, the two Bazel targets, the fixture, the
-the emulation wiring, and the merge-gate entry are present, and the fixture
-holds
+emulation wiring, and the merge-gate entry are present, and the fixture holds
 one section per precision. The optional `--trace` option of the harness is not
 implemented.
 

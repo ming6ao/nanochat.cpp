@@ -516,9 +516,9 @@ reuses `tasks.load_hub_dataset`. See [the SFT data](post-training.md#data).
 
 HumanEval runs generated code. The runner calls
 `nanochat.execution.execute_code` from the reference package. That import is
-lazy. [the guarded executor](eval.md) documents it as the vetted guarded executor. A
-local runner needs its own sandbox story, so it is a later change (section
-12).
+lazy. [the guarded executor](eval.md#generative-gsm8k-humaneval) documents it
+as the vetted guarded executor. A local runner needs its own sandbox story, so
+it is a later change.
 
 The reference checkout can be absent. `reference.find_reference_repo` raises
 `SystemExit` at `python/nanochat_cpp/reference.py`. `SystemExit` is not

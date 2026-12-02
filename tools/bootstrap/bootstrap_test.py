@@ -151,6 +151,15 @@ class DocumentTest(unittest.TestCase):
                       "python/pyproject.toml"):
             self.assertIn(owner, self.text)
 
+    def test_the_document_states_the_python_the_script_needs(self) -> None:
+        """The floor the script refuses to run below is the stated one."""
+        script = (ROOT / "tools/bootstrap/bootstrap.py").read_text(
+            encoding="utf-8")
+        floor = re.search(r"needs Python (?P<version>\d+\.\d+) or newer",
+                          script)
+        self.assertIsNotNone(floor, "bootstrap.py states no Python floor")
+        self.assertIn(f"Python {floor.group('version')}", self.text)
+
 
 class LocalDirectoryTest(unittest.TestCase):
     """The repository-local directory: one name, stated twice on purpose.

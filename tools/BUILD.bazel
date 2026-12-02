@@ -306,6 +306,10 @@ py_test(
         "//src/harness:commands.cc",
         "//tools/sandbox:profiles.json",
         "env_vars.py",
+        # The citation rule reads the device declarations, so a document that
+        # names a device is compared with what the backend declares.
+        "//backends/cpu:caps_json",
+        "//backends/cuda:caps_json",
     ],
     size = "small",
 )

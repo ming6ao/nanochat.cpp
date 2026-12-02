@@ -34,13 +34,17 @@ TOOL = "tools/doc_facts.py"
 #: The directories whose documents the rules read in full.
 CHECKED_DIRS = ("docs", "spec")
 
-#: The single files the check reads, relative to the same root.
+#: The single files the check reads, relative to the same root. The last two
+#: are the device declarations the citation rule reads, so a document that
+#: names a device is compared with what the backend declares.
 CHECKED_FILES = (
     ".bazelrc",
     "src/harness/commands.cc",
     "python/nanochat_cpp/_entry.py",
     "tools/sandbox/profiles.json",
     "tools/env_vars.py",
+    "backends/cpu/caps.json",
+    "backends/cuda/caps.json",
     "README.md",
     "AGENTS.md",
     "CONTRIBUTING.md",
@@ -354,6 +358,46 @@ class DocFactsTest(unittest.TestCase):
                         "(python.md#no-such-heading)")
             self.check_fails(root, "no heading for #no-such-heading")
 
+    # -- the commands a reader copies ---------------------------------------
+
+    def test_an_unknown_command_fails(self) -> None:
+        """The quickstart runs what it prints, so the name must exist."""
+        with tempfile.TemporaryDirectory() as scratch:
+            root = self.copy_tree(Path(scratch))
+            self.mutate(root, "tools/nanochat doctor",
+                        "tools/nanochat docter", "README.md")
+            self.check_fails(root, "`tools/nanochat docter` is not a command")
+
+    def test_an_unknown_suite_fails(self) -> None:
+        """A suite name the entry point cannot turn into a target is refused."""
+        with tempfile.TemporaryDirectory() as scratch:
+            root = self.copy_tree(Path(scratch))
+            self.mutate(root, "tools/nanochat lint      # the style gate",
+                        "tools/nanochat lint      # the style gate\n"
+                        "tools/nanochat test --suite fp8-fast", "README.md")
+            self.check_fails(
+                root, "`--suite=fp8-fast` names nothing the tree declares")
+
+    def test_an_unknown_configuration_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            root = self.copy_tree(Path(scratch))
+            self.mutate(root, "tools/nanochat build     # the CPU backend, "
+                        "the default", "tools/nanochat build --config=hoppr",
+                        "README.md")
+            self.check_fails(
+                root, "`--config=hoppr` names nothing the tree declares")
+
+    def test_a_cited_command_and_its_flag_pass(self) -> None:
+        """A suite the tree declares, and a device a declaration names."""
+        with tempfile.TemporaryDirectory() as scratch:
+            root = self.copy_tree(Path(scratch))
+            self.mutate(root, "tools/nanochat lint      # the style gate",
+                        "tools/nanochat lint      # the style gate\n"
+                        "tools/nanochat test --suite fp8 --profile h100",
+                        "README.md")
+            result = self.run_tool(root, "--check")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     # -- the write mode ----------------------------------------------------
 
     def test_write_repairs_a_stale_table(self) -> None:
@@ -413,6 +457,15 @@ class DocFactsTest(unittest.TestCase):
             root = self.copy_tree(Path(scratch))
             self.mutate(root, PROSE_ANCHOR,
                         "See Section 1 of build.md.\n\n" + PROSE_ANCHOR)
+            self.check_fails(root, "names a section by number")
+
+    def test_wrapped_section_reference_fails(self) -> None:
+        """A reference a writer wrapped at the line end is still a reference."""
+        with tempfile.TemporaryDirectory() as scratch:
+            root = self.copy_tree(Path(scratch))
+            self.mutate(root, PROSE_ANCHOR,
+                        "The trace config is in section\n6.2 of testing.md.\n\n"
+                        + PROSE_ANCHOR)
             self.check_fails(root, "names a section by number")
 
     def test_numeric_anchor_fails(self) -> None:

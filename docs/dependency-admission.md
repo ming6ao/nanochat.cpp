@@ -284,8 +284,8 @@ guest, at CUDA 12.0 and `gcc-12`.
 2. `abseil-cpp` reads `20260817.0`, and `rules_cc` reads `0.2.22`, in the lock
    file.
 3. The fetched repository set holds `abseil-cpp` and `gloop`, and it holds no
-   `tcmalloc` and no `boringssl`. The two are module metadata alone, as section
-   4.3 states.
+   `tcmalloc` and no `boringssl`. The two are module metadata alone, as
+   [the graph cost](#the-graph-cost) states.
 4. No file under `absl/` in the fetched tree includes a `gloop/` header, so the
    Clang 21 diagnostic stays dormant.
 5. `tools/nanochat check` builds the whole test set and passes 123 tests at this

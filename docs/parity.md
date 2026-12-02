@@ -255,8 +255,9 @@ persistent worker removes the lag.
 **Impact:** the RL trajectory can differ from the reference. The policy that
 produced the rollout is one step behind the policy that takes the update.
 
-**Evidence:** the RL parity fixture is the gate (`post-training.md` section
-12). It is not in the tree yet.
+**Evidence:** the RL parity fixture is the gate: `//tests:rl_parity_test`
+drives `rl_parity.bin` through the `rl_step` subcommand
+([post-training.md](post-training.md#orchestration-and-the-sandbox)).
 
 **Fix direction:** the persistent worker in `post-training.md` [orchestration
 and the sandbox](post-training.md#orchestration-and-the-sandbox). The worker
