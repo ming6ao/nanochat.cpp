@@ -51,6 +51,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <mutex>
 #include <type_traits>
 
 #include <cublas_v2.h>
@@ -103,12 +104,11 @@ constexpr cudaDataType OperandType() {
   }
 }
 
-// True when the hand body refuses this call for its layout alone. A refusal of
-// the operand form or of the device keeps its stop: the library is a stand-in
-// for a layout, not a claim about a form the build does not instantiate.
-bool LayoutRefused(const ResolvedGemm& gemm, const void* a, const void* b,
-                   const void* c) {
-  switch (JudgeWgmma(gemm, a, b, c, GemmWgmmaAvailable())) {
+// True when a refusal is about the call's layout alone. A refusal of the
+// operand form or of the device keeps its stop: the library is a stand-in for a
+// layout, not a claim about a form the build does not instantiate.
+bool LayoutRefused(WgmmaRefusal refusal) {
+  switch (refusal) {
     case WgmmaRefusal::kTile:
     case WgmmaRefusal::kStride:
     case WgmmaRefusal::kPointer:
@@ -119,6 +119,46 @@ bool LayoutRefused(const ResolvedGemm& gemm, const void* a, const void* b,
       return false;
   }
   return false;
+}
+
+// The line a stand-in is allowed: one per distinct product, and never one per
+// call. A step issues fifteen of these products for one group, so a line a call
+// would print fifteen lines a step and three thousand in a run of two hundred,
+// and it would print them from the timed path. The table holds the shapes that
+// have been reported, so the first call of each shape reports it once and every
+// later call of the same shape is silent. It is bounded, so a tree that grew
+// many refused shapes cannot flood a log either.
+//
+// The cost is one lock and a scan of at most eight keys per refused call, which
+// is tens of nanoseconds against a product this size, and it is paid only by a
+// call that already takes the slow path.
+void LogStandIn(const ResolvedGemm& gemm, WgmmaRefusal refusal) {
+  struct Key {
+    int m;
+    int n;
+    int k;
+    int batch;
+  };
+  constexpr std::size_t kKeys = 8;
+  static std::mutex mutex;
+  static Key keys[kKeys] = {};
+  static std::size_t reported = 0;
+  const Key key{gemm.m, gemm.n, gemm.k, gemm.batch_count};
+  const std::lock_guard<std::mutex> lock(mutex);
+  for (std::size_t i = 0; i < reported; ++i) {
+    if (keys[i].m == key.m && keys[i].n == key.n && keys[i].k == key.k &&
+        keys[i].batch == key.batch) {
+      return;
+    }
+  }
+  if (reported == kKeys) return;
+  keys[reported++] = key;
+  std::fprintf(stderr,
+               "muon product: the body refused m=%d n=%d k=%d batch=%d (%s); "
+               "the vendor library serves it (docs/kernels.md, the library "
+               "stand-in, states why this is temporary)\n",
+               gemm.m, gemm.n, gemm.k, gemm.batch_count,
+               WgmmaRefusalName(refusal));
 }
 
 // One batched product from the library, on the default stream.
@@ -158,7 +198,10 @@ void MuonBatchedGemm(const GemmParams& params, const ComputeType* a,
   } else {
     const ResolvedGemm gemm = ResolveGemm(params, /*fp32_c=*/false);
     if (!IsCallableGemm(gemm)) return;
-    if (LayoutRefused(gemm, a, b, c)) {
+    const WgmmaRefusal refusal =
+        JudgeWgmma(gemm, a, b, c, GemmWgmmaAvailable());
+    if (LayoutRefused(refusal)) {
+      LogStandIn(gemm, refusal);
       LibraryProduct(gemm, a, b, c);
       return;
     }
