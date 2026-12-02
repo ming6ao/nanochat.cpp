@@ -6,6 +6,14 @@
 # directory and the move a host makes once.
 /.nanochat/
 
+# The repository's one Python environment (docs/build.md, Installing). It holds
+# the extras of python/pyproject.toml at the checkout root, and no target reads
+# it. `.bazelignore` keeps Bazel from walking it, and IMAGE_IGNORE keeps the
+# Modal image from uploading it.
+/.venv/
+# The metadata an editable install of the environment writes beside the package.
+/python/*.egg-info/
+
 # Python bytecode caches from the tool and test scripts.
 __pycache__/
 *.pyc

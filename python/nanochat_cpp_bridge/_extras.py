@@ -89,7 +89,7 @@ def import_package(package: str) -> Any:
 def reference_on_path() -> Path:
     """Put the reference PyTorch checkout on ``sys.path``.
 
-    The core owns the search order and the ``NANOCHAT_REPO`` override
+    The core owns the search order and the ``NANOCHAT_REFERENCE`` override
     (``nanochat_cpp.reference``), so this package asks the core instead of
     repeating the
     candidate paths. A missing checkout becomes a :class:`MissingExtra` that
@@ -104,4 +104,4 @@ def reference_on_path() -> Path:
             "the reference PyTorch nanochat checkout was not found; the extra "
             "that supplies it is 'reference,nanochat': "
             + INSTALL_LINE.format(extra="reference,nanochat")
-            + " (or point NANOCHAT_REPO at the checkout)") from error
+            + " (or point NANOCHAT_REFERENCE at the checkout)") from error

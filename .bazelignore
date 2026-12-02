@@ -12,6 +12,11 @@
 # and Bazel must not walk it.
 .nanochat
 
+# The repository's one Python environment (docs/build.md, Installing). It holds
+# a site-packages tree and no BUILD file, and walking it costs a scan on every
+# `bazel build //...`.
+.venv
+
 # The editor language server's index (`.gitignore` states why it lives here). It
 # is a build product of clangd, not source, and it is large.
 .cache

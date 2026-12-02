@@ -112,6 +112,8 @@ ENV_VARS = (
             "the supervised stage binary the build wrote"),
     EnvVar("NANOCHAT_PROFILE", "device", "setting", '',
             "the declaration row a run answers as; the build derives its precision and architecture from it"),
+    EnvVar("NANOCHAT_REFERENCE", "paths", "setting", '',
+            "the PyTorch reference checkout a producer reads"),
     EnvVar("NANOCHAT_REPO", "provenance", "setting", '',
             "the model or data repository"),
     EnvVar("NANOCHAT_RL_WORKER", "prebuilt", "harness", '',

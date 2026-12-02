@@ -28,7 +28,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "python"))
-REFERENCE_ROOT = Path(os.environ.get("NANOCHAT_REPO",
+REFERENCE_ROOT = Path(os.environ.get("NANOCHAT_REFERENCE",
                                     str(REPO_ROOT.parent / "nanochat")))
 sys.path.insert(0, str(REFERENCE_ROOT))
 
