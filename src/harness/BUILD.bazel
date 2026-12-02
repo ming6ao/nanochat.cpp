@@ -52,6 +52,7 @@ cc_library(
         ":roofline_command",
         ":score_command",
         ":sft_command",
+        ":step_bench_command",
         ":train_command",
         "//src/spec:device_profile",
         "//include/nanochat:nanochat",
@@ -323,6 +324,24 @@ cc_library(
         ":performance_model",
         "//src/harness:cli",
         "//src/spec:device_profile",
+        "//include/nanochat:nanochat",
+    ],
+)
+
+cc_library(
+    name = "step_bench_command",
+    srcs = ["step_bench_command.cc"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        ":command_hdr",
+        ":train",
+        ":train_step",
+        "//src/graph:model",
+        "//src/harness:cli",
+        "//src/optim:optim",
         "//include/nanochat:nanochat",
     ],
 )

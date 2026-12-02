@@ -216,6 +216,11 @@ struct RooflineRow {
   std::string name;    // the display spelling; equal to `family`
   std::string family;  // the join key: the operation, with no phase in it
   StepPhase phase = StepPhase::kForward;
+  // The join key of the phase for a row that states a phase total rather than
+  // one operation. Empty means the row's phase is `phase` above. A phase-total
+  // row states its own name here, so a benchmark that times `step` or
+  // `optimizer` joins it (`docs/roofline.md`, the attainment record).
+  std::string phase_label;
   ComputePrecision precision = ComputePrecision::kFp32;
   double flops = 0.0;
   // The work the operation issues, against the `flops` it must do. The counter

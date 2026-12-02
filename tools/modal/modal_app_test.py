@@ -205,13 +205,15 @@ class AppTest(unittest.TestCase):
                           "decode_sanitize", "eval_bench", "gemm_bench",
                           "gemm_check", "gemm_profile", "grad_norm_bench",
                           "muon_bench", "pointwise_bench", "qk_prep_bench",
-                          "rms_norm_bench", "wgmma_bench"])
+                          "rms_norm_bench", "step_bench", "wgmma_bench"])
         self.assertEqual(module.GPU_JOBS["pointwise_bench"].job.__name__,
                          "bench_pointwise_h100")
         # The evaluation benchmark is a command of the stage binary, so its job
         # names the binary and then the subcommand.
         self.assertEqual(module.GPU_JOBS["eval_bench"].job.__name__,
                          "bench_eval_h100")
+        self.assertEqual(module.GPU_JOBS["step_bench"].job.__name__,
+                         "bench_step_h100")
         self.assertEqual(module.GPU_JOBS["gemm_check"].job.__name__,
                          "check_gemm_h100")
         self.assertEqual(module.GPU_JOBS["gemm_bench"].job.__name__,
@@ -531,8 +533,9 @@ class ImageTest(unittest.TestCase):
         # skipped the mount would compile into its own disk and keep nothing.
         _module, sdk = _load_app(with_sdk=True)
         # 24: the WGMMA probe is one Function, because one binary carries both
-        # its row sets and `--rows` selects between them.
-        self.assertEqual(len(sdk.function_calls), 23)
+        # its row sets and `--rows` selects between them, and the step benchmark
+        # is one Function, because one subcommand times the whole step.
+        self.assertEqual(len(sdk.function_calls), 24)
         for keywords in sdk.function_calls:
             volumes = keywords.get("volumes") or {}
             self.assertIn(self.app.CACHE_ROOT, volumes, keywords["name"])
@@ -943,6 +946,7 @@ class PipelineTest(_RemoteFixture):
                                          "bench_pointwise_h100",
                                          "bench_qk_prep_h100",
                                          "bench_rms_norm_h100",
+                                         "bench_step_h100",
                                          "bench_wgmma_h100",
                                          "check_attention_tile_h100",
                                          "check_gemm_h100",
@@ -1535,8 +1539,8 @@ class WeightsTest(unittest.TestCase):
         # and `train` adds the stage cache.
         mounted = {call["name"]: call["volumes"]
                    for call in self.sdk.function_calls if "volumes" in call}
-        # 23, the count of Functions: the two WGMMA row sets share one job.
-        self.assertEqual(len(mounted), 23)
+        # 24, the count of Functions: the two WGMMA row sets share one job.
+        self.assertEqual(len(mounted), 24)
         for name, volumes in mounted.items():
             self.assertIn(self.app.CACHE_ROOT, volumes, name)
         with_runs = sorted(name for name, volumes in mounted.items()
