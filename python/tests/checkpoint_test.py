@@ -74,7 +74,7 @@ def config_object(config) -> dict:
     """The run config as the metadata JSON renders it.
 
     One key per `nanochat::Config` member, in the field order `VisitConfig`
-    writes (`src/checkpoint_metadata.cc`), so this is the independent copy the
+    writes (`src/spec/checkpoint_metadata.cc`), so this is the independent copy the
     test compares the decoded metadata against. Almost every name is also the
     member name the Python mirror uses, which is why the mapping is spelled
     out here rather than derived.

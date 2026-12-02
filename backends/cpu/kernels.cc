@@ -29,14 +29,14 @@
 // normalization statistics".
 //
 // This backend is the proof of the primitive and composition tier: the loops
-// below are the primitives, `src/ops.cc` is the definition of the compositions
-// over them, and the reference trades speed for clarity.
+// below are the primitives, `src/graph/ops.cc` is the definition of the
+// compositions over them, and the reference trades speed for clarity.
 // `backends/cpu/caps.json` states the section 7.4 consequence as data by
 // declaring no fused-override bit, so the planner resolves every composition to
 // the composition path here. The fused families that still live in this file
-// (RmsNorm, QkPrep, Classifier, ValueGate) are the symbols `src/ops.cc` calls
-// today; they are removed once that call site is rewritten, and the README
-// names them as the follow-up.
+// (RmsNorm, QkPrep, Classifier, ValueGate) are the symbols `src/graph/ops.cc`
+// calls today; they are removed once that call site is rewritten, and the
+// README names them as the follow-up.
 
 #include "nanochat/kernels.h"
 #include "nanochat/device_profile.h"
@@ -1384,9 +1384,9 @@ void ClassifierForward(const ClassifierParams& params,
         sum_exp += std::exp(static_cast<double>(z[j] - row_max));
       }
       // An out-of-range target contributes a zero, which is the behavior the
-      // composition defines (`src/ops.cc`, `ClassifierForward`). The read used
-      // to be unguarded, which is undefined for an id the caller should not
-      // produce but the RL stage did.
+      // composition defines (`src/graph/ops.cc`, `ClassifierForward`). The read
+      // used to be unguarded, which is undefined for an id the caller should
+      // not produce but the RL stage did.
       const float target_z = (target >= 0 && target < vocab) ? z[target] : 0.0f;
       const float loss =
           static_cast<float>(std::log(sum_exp)) + row_max - target_z;

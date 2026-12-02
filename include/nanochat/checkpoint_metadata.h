@@ -111,8 +111,8 @@ struct ConfigBlock : public IFields {
 // block at all: the reader counts one missing field, every member below keeps
 // its initializer, and the read is not an error. A block a newer release
 // appended to is counted and skipped like any other nested block. That
-// compatibility logic belongs to the visitor (`src/fields.cc`), so this header
-// declares the block and the two cases need no code of their own.
+// compatibility logic belongs to the visitor (`src/spec/fields.cc`), so this
+// header declares the block and the two cases need no code of their own.
 //
 // The field order is the format (rule 1): append a new member last, and never
 // reorder, rename, or remove one. The order here follows the bullet list of
@@ -122,8 +122,8 @@ struct ConfigBlock : public IFields {
 // `float` for a rate, so `VisitFields` visits each member directly and the word
 // an older reader skips is the word this build wrote. Unlike `Config`, the
 // field order lives here rather than in `src/`: `Config` is also visited by the
-// word-count checks in `src/train.cc` and `src/data_test.cc` (open decision
-// O4), and no second translation unit visits a `Recipe`.
+// word-count checks in `src/harness/train.cc` and `src/data/data_test.cc` (open
+// decision O4), and no second translation unit visits a `Recipe`.
 //
 // A member whose default is not a rate has a meaning of its own, so a reader
 // can tell "the file recorded nothing" from "the file recorded this value":

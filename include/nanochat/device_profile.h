@@ -9,7 +9,7 @@
 // device is described in exactly one place.
 //
 // The rows are not maintained here. Every entry derives from
-// `backends/<name>/caps.json`, and `src/device_profile.cc` holds the
+// `backends/<name>/caps.json`, and `src/spec/device_profile.cc` holds the
 // derivation: a device bring-up adds one file under `backends/` and no row, in
 // this header or in the table it declares. The header declares the shape of a
 // profile and the lookups over the derived list, and it holds no
@@ -18,7 +18,7 @@
 //
 // This header is additive and architect-owned. It is the one rate and
 // capability source: `PeakFlopsFor` is the single accessor over a row's rates,
-// and `PeakFlopsForDevice` in `src/train.cc` reads the row's
+// and `PeakFlopsForDevice` in `src/harness/train.cc` reads the row's
 // `reference_peak_flops` rather than holding a table of its own.
 // `//tests:device_profile_test` keeps the two purposes from drifting.
 //

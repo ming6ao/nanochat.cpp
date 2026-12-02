@@ -29,18 +29,18 @@ from unittest import mock
 
 from nanochat_cpp import _entry, paths, toolchain
 
-#: Why a fused family won its composition (``src/plan.cc``): the device
+#: Why a fused family won its composition (``src/spec/plan.cc``): the device
 #: declares the bit that gates it, so the composition path is what lost.
 REASON_FUSED_WINS = ('the device declares override_rms_norm and the fused '
                      'family "rms_norm" implements the same composition faster')
 
-#: Why a registered family lost (``src/plan.cc``): the bit is the switch, so a
+#: Why a registered family lost (``src/spec/plan.cc``): the bit is the switch, so a
 #: family that landed before its gate is declined by name instead of chosen.
 REASON_BIT_CLEAR = ('the device does not declare override_qk_prep, so this '
                     'fused family is not offered here')
 
 #: The fake ``doctor --json`` report. The ``plan`` object is the graph's plan
-#: that ``//src:plan_main --json`` prints, wrapped in the availability fields
+#: that ``//src/spec:plan_main --json`` prints, wrapped in the availability fields
 #: ``cli._plan_status`` adds, so no build runs and no GPU is needed.
 FAKE_ENTRY = """#!{python}
 import json
@@ -202,8 +202,8 @@ class ToolchainTest(unittest.TestCase):
 
     def test_lint(self) -> None:
         self.check(self.toolchain.lint(), ["lint"])
-        self.check(self.toolchain.lint(["src/train.cc"]),
-                   ["lint", "src/train.cc"])
+        self.check(self.toolchain.lint(["src/harness/train.cc"]),
+                   ["lint", "src/harness/train.cc"])
 
     def test_shutdown(self) -> None:
         with self.assertRaises(toolchain.ToolError) as caught:
@@ -350,7 +350,7 @@ class ToolchainTest(unittest.TestCase):
         observable: a user proves why their path changed without reading
         source, and rule 4 says a plan is the chosen implementation for each
         composition plus the fallbacks it declined. The fake payload stands in
-        for ``//src:plan_main --json`` in the shape ``cli._plan_status``
+        for ``//src/spec:plan_main --json`` in the shape ``cli._plan_status``
         publishes, so the suite stays hermetic: no Bazel run and no GPU.
         ``DoctorReport`` carries the object in ``raw``; it has no ``plan``
         field yet, which is why the assertion reads the payload.

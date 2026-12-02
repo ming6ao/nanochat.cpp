@@ -32,7 +32,7 @@
 #include "gtest/gtest.h"
 #include "nanochat/kernels.h"
 #include "nanochat/model.h"
-#include "src/model_impl.h"
+#include "src/graph/model_impl.h"
 #include "tests/test_main.h"
 
 namespace {

@@ -63,6 +63,48 @@ The build edges that hold this shape are
 `AGENTS.md` names the owner of each component, and this table does not repeat
 it.
 
+## The source packages
+
+`src/` is one package per workstream. The two entry binaries stay in `//src`,
+because `bazel-bin/src/nanochat_cli` and `bazel-bin/src/plan_main` are command
+surfaces a document names, not implementation. Every other file lives in the
+package that owns it, so the ownership table in `AGENTS.md` names directories.
+
+```text
+//src              the two entry binaries, the test/ABI bundle, and the
+                   aggregating test suite
+  runtime/         tensor, workspace, the gradient-sync seam and its host
+                   implementation, the rendezvous, the device gate, the logger
+  spec/            json, capability names, the model spec, the plan, fields,
+                   the run metadata, the device table
+  data/            the loader, the cursor, the record file, the SFT shard;
+                   tokenizer/ and parquet/ sit beside it and keep their own
+                   packages
+  graph/           ops, the model, the factory, the inference view, generate
+  optim/           AdamW and Muon
+  dist/            the mesh, the mesh collective, the mesh runtime, the mesh
+                   train driver
+  harness/         the flag parser, the command table, the loop, eval, the
+                   meter, the RL worker
+```
+
+The order is forced by three include edges, not chosen for symmetry.
+
+| Edge | Placement |
+|---|---|
+| The train header includes the gradient-sync seam, and the mesh runtime includes the train header | The seam and its host implementation sit in `runtime`; `dist` sits above `harness`, and `harness` never reaches `dist`. |
+| The eval header and the mesh train header include the SFT shard | The shard, the cursor, and the record file sit in `data`, below both. |
+| The tokenizer trainer includes the flag parser | The parser sits in `harness`; the trainer is a leaf binary, so the two packages share no target cycle. |
+
+The optimizer includes the graph's ops header, so `optim` sits above `graph`,
+and the loop includes the optimizer state, so `harness` sits above `optim`. The
+file include graph inside `src/` has no cycle: every strongly connected
+component is a single file.
+
+`//src:model` is a bundle with no sources. It names every library above, and
+only the tests and the C ABI link it, so it adds no edge between the packages.
+A production target names the narrow library it needs.
+
 ## The three seams
 
 ### The kernel seam

@@ -39,7 +39,7 @@
 // the record stream of that file byte for byte. The only layout the splice
 // names is the container header the format declares (8 magic bytes, the
 // `version` word, the metadata word count), so no record framing is copied
-// here; the record stream stays single-sourced in `src/data.cc`. The drift
+// here; the record stream stays single-sourced in `src/data/data.cc`. The drift
 // cases then use the `OldFields`/`NewFields` trick of `gemma.cpp`
 // `io/fields_test.cc`: one struct shape writes the word stream and a second,
 // longer one reads it.

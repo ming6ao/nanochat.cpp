@@ -161,7 +161,7 @@ run, so the rule holds no list and no name to maintain. A `backends/` host sourc
 may reach a header, and that is rule 2's edge, not a device pass.
 
 The gate is stricter than rule 1 alone. No file a device source parses may name
-Abseil, whatever directory holds it, so `src/distributed.h` and
+Abseil, whatever directory holds it, so `src/runtime/distributed.h` and
 `include/nanochat/config.h` are both closed to it. A source under `backends/`
 stays closed too, because rule 2 states the directory.
 
@@ -177,10 +177,10 @@ sources under `src/` and the public headers rule 1 admits.
 | 1 | `src/json.{h,cc}` | 6 | done |
 | 2 | `src/record_file.{h,cc}` | 14 | done |
 | 3 | `src/parquet/format.{h,cc}`, `src/parquet/levels.{h,cc}` | 6 | done |
-| 4 | `include/nanochat/model_spec.h`, `src/model_spec.cc` | 26 | done |
-| 5 | `include/nanochat/data.h`, `src/data.cc` | 10 | done |
-| 6 | `src/rl_fixture.h`, `src/rl_{worker,step}_command.cc` | 14 | done |
-| 7 | the tail under `src/`, and the handlers of `src/command.h` | about 20 | done |
+| 4 | `include/nanochat/model_spec.h`, `src/spec/model_spec.cc` | 26 | done |
+| 5 | `include/nanochat/data.h`, `src/data/data.cc` | 10 | done |
+| 6 | `src/harness/rl_fixture.h`, `src/rl_{worker,step}_command.cc` | 14 | done |
+| 7 | the tail under `src/`, and the handlers of `src/harness/command.h` | about 20 | done |
 
 No function in the tree takes a `std::string* error` any more. A check needs no
 file set: the parameter is an error wherever it appears.
@@ -203,7 +203,7 @@ pattern read those strings.
 Every step keeps each message string unchanged, because a fixture and a log
 pattern read those strings.
 
-Step 6 removed the last `bool` factory in the RL path. `src/rl_fixture.h` and
+Step 6 removed the last `bool` factory in the RL path. `src/harness/rl_fixture.h` and
 the two RL commands held four factories that returned a value and filled
 `error`, so a failure returned a partial configuration. Each one now returns
 `StatusOr<T>`, and the callers read `status()` before they read the value.
@@ -258,7 +258,7 @@ loop.
 | `absl` | an `#include "absl/..."` line in a `.cu` file, in any file a device source reaches, outside `src/` and `tests/`, or outside `include/nanochat/` | `lint.py` |
 | `errorparam` | a `std::string* error` parameter anywhere in a tracked source | `lint.py` |
 | `gloop` | an include of `gloop/**`, whose header stops a build under gcc | `lint.py` |
-| `//src:parquet:levels_test` | an ok status, a failure status, and the message a caller reads | already covered |
+| `//src/parquet:levels_test` | an ok status, a failure status, and the message a caller reads | already covered |
 
 The `errorparam` gate held a list while the migration ran. That list is gone.
 The parameter is an error in every tracked source, so the check needs no file set

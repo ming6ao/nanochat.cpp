@@ -444,7 +444,7 @@ py_test(
 # builds it under `--config=cuda` and selects it by the `gpu` tag; the `-gpu`
 # filter of the CPU loop keeps the same source out of the default run. The
 # chain's device leg is **retired**, and the pointwise floor of
-# `include/nanochat/pointwise_class.h` is why. `src/ops.cc` ends a run whose
+# `include/nanochat/pointwise_class.h` is why. `src/graph/ops.cc` ends a run whose
 # narrowest pointwise pass moves less than one launch of traffic, so a run on a
 # GPU needs `rows * hidden` of at least 2.51 million. This target ran the
 # `demo` profile -- 64 rows of hidden 64 -- on a GPU, and the committed corpus

@@ -396,7 +396,7 @@ Every test is tier T0. The tests need no GPU and no broker.
 | `//src/tokenizer:tokenizer_parity_test` | The fixture: merges, encode, decode, token bytes. |
 | `//src/parquet:reader_test` | The reader order and the text column on a tiny fixture. |
 | `//src/parquet:reader_reject_test` | One error per unsupported feature. |
-| `//src:data_test` | The loader shift and the token bytes. |
+| `//src/data:data_test` | The loader shift and the token bytes. |
 | `//tests:loader_parity_test` | The C++ rows match the reference rows (T2). |
 
 The fixture comes from `tools/dump_fixtures.py tokenizer`. The script trains a

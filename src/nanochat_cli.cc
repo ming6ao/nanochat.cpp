@@ -11,7 +11,7 @@
 
 #include <string_view>
 
-#include "src/command.h"
+#include "src/harness/command.h"
 
 int main(int argc, char** argv) {
   if (argc < 2) {

@@ -13,7 +13,7 @@
 #include "nanochat/kernels.h"
 #include "nanochat/sandbox.h"
 #include "nanochat/tensor.h"
-#include "src/hw_gate.h"
+#include "src/runtime/hw_gate.h"
 
 int main() {
   nanochat::RequireSandboxOrDie("test");

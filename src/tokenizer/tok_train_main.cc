@@ -21,7 +21,7 @@
 #include "absl/status/statusor.h"
 #include "nanochat/bpe_trainer.h"
 #include "nanochat/sandbox.h"
-#include "src/cli.h"
+#include "src/harness/cli.h"
 #include "src/parquet/reader.h"
 #include "src/tokenizer/tokenizer_internal.h"
 #include "src/tokenizer/utf8.h"

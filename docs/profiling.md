@@ -242,7 +242,7 @@ it and needs no rate.
 
 One header writes the document for every benchmark. A device benchmark reaches
 it through `backends/cuda/kernels/testing/bench_utils.h`, and the forward-only
-harness benchmark `src/eval_bench_command.cc` reaches it directly and times
+harness benchmark `src/harness/eval_bench_command.cc` reaches it directly and times
 with a steady clock, so that target links no CUDA runtime. A benchmark adds
 rows. Where its report carries a field that is not a row, the benchmark adds
 one extra top-level field with `SetExtra`. It does not format JSON itself.
@@ -316,7 +316,7 @@ to the file `--log` names when a run gives one, opened to append, so a resume
 keeps the record the earlier run wrote. A run log therefore holds two kinds of
 line: the record of a logged step, and a `[nanochat] ` note.
 
-The record line is one fixed format in `src/train.cc`, so a reader parses it and
+The record line is one fixed format in `src/harness/train.cc`, so a reader parses it and
 a benchmark compares two of them field by field instead of by eye:
 
 ```
@@ -353,7 +353,7 @@ without computing a record of its own.
   as the step ends and flushes it, so a reader that polls the file sees the last
   step while the run is still going. A resume appends to the file it found; only
   a run that starts from the first step truncates it. The shape is
-  `MeshStepRecord` in `src/mesh_train.h`, and it follows the step record above
+  `MeshStepRecord` in `src/dist/mesh_train.h`, and it follows the step record above
   and adds one loss entry per device: `version`, `step`, `loss`, `grad_norm`,
   `tokens_per_sec`, `mfu`, `model_tflops`, `optim_tflops`, `step_seconds`,
   `data_seconds`, `compute_seconds`, `seconds`, and `device_loss`. The three
@@ -701,17 +701,17 @@ The schemas carry a version, and the tests read them:
  "step": {"wall_ms": 436.4, "device_busy_ms": 81.8, "driver_calls": 16178,
           "host_in_cuda_api_ms": 103.6, "host_own_code_ms": 187.9},
  "signatures": [{"id": "host_own_code", "evidence": {"stalls_ms": [51.5, 41.6]},
-                 "ceiling": 0.58, "hint": "src/ops.cc:1344"}]}
+                 "ceiling": 0.58, "hint": "src/graph/ops.cc:1344"}]}
 ```
 
 ```json
 {"schema": "nanochat.pgo.ideas.v1", "iteration": 1, "pair_ceiling": 0.70,
  "ideas": [{"id": "pgo-1", "title": "reduce the gradient norm on the device",
             "signature": "host_own_code", "ceiling": 0.58,
-            "files": ["src/ops.cc"],
+            "files": ["src/graph/ops.cc"],
             "mechanism": "the bf16 branch stages every span to the host",
             "numeric_tolerance": "loss and grad_norm within 1e-4 relative",
-            "test_plan": ["//src:optim_test"], "risk": "reduction order"}]}
+            "test_plan": ["//src/optim:optim_test"], "risk": "reduction order"}]}
 ```
 
 ```json
@@ -1010,7 +1010,7 @@ The trace put the host side of the step first: `driver_call_overhead` 0.3241,
 `blocking_dtoh_scalars` 0.3197, `host_own_code` 0.2726, and `tiny_gemm_tile`
 0.2172. The pair held two ideas:
 
-1. one staged read per scalar array per pass, in `src/model.cc`, replacing 32
+1. one staged read per scalar array per pass, in `src/graph/model.cc`, replacing 32
    synchronous copies per step with two;
 2. one batched GEMM per head in the grouped-query attention backward, in
    `backends/cuda/kernels/attention.cu`, replacing 2048 launches per step with a

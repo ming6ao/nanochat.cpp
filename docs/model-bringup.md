@@ -62,7 +62,7 @@ contract still belongs to the model.
 | Coupling point | Evidence | Effect on the second model |
 |---|---|---|
 | `include/nanochat/config.h` | one struct holds the flagship's flags: `window_pattern = "SSSL"`, `value_embedding`, `has_value_embedding()` | the struct becomes the union of every model's quirks, and every model carries every other model's fields |
-| `src/model.cc`, `src/model_impl.h` | one class owns the topology, and `TrainModel` builds the graph as a plain sequence of `ops` calls | a second model edits shared graph code, so every user of the first model rebuilds and reruns every gate |
+| `src/graph/model.cc`, `src/graph/model_impl.h` | one class owns the topology, and `TrainModel` builds the graph as a plain sequence of `ops` calls | a second model edits shared graph code, so every user of the first model rebuilds and reruns every gate |
 
 The kernel seam is a third coupling point, and the tier structure of
 [kernels.md](kernels.md#the-seam-and-its-four-tiers) is what reduced it: a
@@ -283,8 +283,8 @@ extension first:
 
 - Edits `include/nanochat/config.h`, `kernels.h`, `tensor.h`, or
   `device_profile.h` for one model.
-- Edits `src/model.cc`, `src/model_impl.h`, `src/ops.cc`, `src/optim.cc`, or
-  `src/generate.cc` to add a model-specific path.
+- Edits `src/graph/model.cc`, `src/graph/model_impl.h`, `src/graph/ops.cc`, `src/optim/optim.cc`, or
+  `src/graph/generate.cc` to add a model-specific path.
 - Edits another model's directory.
 - Adds a field to `Config` that only one model reads.
 - Adds a capability as a boolean instead of a named bit.

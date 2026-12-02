@@ -5,8 +5,8 @@ header and the parameter count ([the metadata
 section](#the-metadata-section)), and the reader accepts version 0 and version
 1. The fp32, bf16, and reserved int8 codes and the attribute block are
 unchanged. The C++ writer stores the true tensor shape. The record byte layout
-lives only in `src/data.cc`, the metadata block in `src/fields.cc` and
-`src/checkpoint_metadata.cc`, and a host tool reaches both through the
+lives only in `src/data/data.cc`, the metadata block in `src/spec/fields.cc` and
+`src/spec/checkpoint_metadata.cc`, and a host tool reaches both through the
 `nanochat_checkpoint_*` C surface. The parameter-only read is in the tree: the
 flag on `Checkpoint::Load`, the `Checkpointer::LoadModel` choice, the
 `nanochat_runtime_load_weights` C entry point, and the Python
@@ -27,7 +27,7 @@ publishing are [the notebooks](hosts.md#the-notebooks) of `docs/hosts.md`.
 | File suffix | `.ckpt` |
 | Writer | The notebooks save through the training runtime |
 | Reader | A parameter-only mode reads the parameter section and stops |
-| Schema | [The schema in machine-readable form](#the-schema-in-machine-readable-form). The layout lives in `src/data.cc`. |
+| Schema | [The schema in machine-readable form](#the-schema-in-machine-readable-form). The layout lives in `src/data/data.cc`. |
 
 The `.ckpt` suffix names the `NCHKPT01` container. The suffix is cosmetic:
 the reader detects the container by the eight magic bytes. `nc.Model.save`
@@ -42,10 +42,10 @@ means open decision, and the code cites an answer by its ID.
 
 | ID | Question | Answer |
 |---|---|---|
-| O1 | How does `Checkpointer::SaveModel` learn the run facts? | A `CheckpointSaveOptions` struct in `src/train.h`, carrying `stage`, `step`, `world_size`, `precision`, `tokenizer_id`, `git_revision`, and `notes`. The config is not in it: `SaveModel` always records `model.config()`, and a second copy could drift. The three older overloads are thin wrappers over `SaveModel(model, optimizer, options, path, error)`, so no call site changed. |
-| O2 | Is `Precision` a new enum? | No. The block records `ComputePrecision` (`include/nanochat/mfu.h`), with `EnumValid` beside it in `src/checkpoint_metadata.cc`. One precision enum stays the source of truth, and the recorded value is informational: it never changes a load decision. |
-| O3 | What are the `Stage` values? | `Stage::kBase`, `Stage::kSft`, and `Stage::kRl`, stored as 0, 1, and 2. There is no `kPretrain`. `src/sft_command.cc` records `kSft`, and `RlWorker::SaveCheckpoint` records `kRl`. |
-| O4 | Is a `ConfigFields` mirror the right shape? | No mirror. One host-only `VisitConfig(Config&, IFieldsVisitor&)` in `src/checkpoint_metadata.cc`, visited through the `ConfigBlock` wrapper that carries the block's size word. No `Config` field is duplicated, so the drift test is unnecessary. |
+| O1 | How does `Checkpointer::SaveModel` learn the run facts? | A `CheckpointSaveOptions` struct in `src/harness/train.h`, carrying `stage`, `step`, `world_size`, `precision`, `tokenizer_id`, `git_revision`, and `notes`. The config is not in it: `SaveModel` always records `model.config()`, and a second copy could drift. The three older overloads are thin wrappers over `SaveModel(model, optimizer, options, path, error)`, so no call site changed. |
+| O2 | Is `Precision` a new enum? | No. The block records `ComputePrecision` (`include/nanochat/mfu.h`), with `EnumValid` beside it in `src/spec/checkpoint_metadata.cc`. One precision enum stays the source of truth, and the recorded value is informational: it never changes a load decision. |
+| O3 | What are the `Stage` values? | `Stage::kBase`, `Stage::kSft`, and `Stage::kRl`, stored as 0, 1, and 2. There is no `kPretrain`. `src/harness/sft_command.cc` records `kSft`, and `RlWorker::SaveCheckpoint` records `kRl`. |
+| O4 | Is a `ConfigFields` mirror the right shape? | No mirror. One host-only `VisitConfig(Config&, IFieldsVisitor&)` in `src/spec/checkpoint_metadata.cc`, visited through the `ConfigBlock` wrapper that carries the block's size word. No `Config` field is duplicated, so the drift test is unnecessary. |
 | O5 | New magic `NCHKPT02`, or version 1 only? | Version 1 only, with the existing `NCHKPT01` magic. `DetectFormat` reads the magic and then the version word. An unknown version word is the hard error `unsupported checkpoint version`. |
 | O6 | How does a 64-bit `step` fit the 32-bit word stream? | Two words, the low 32 bits first and then bits 32-63. The order is part of the contract, and the word-stream comment of `include/nanochat/fields.h` states it. The full range is kept, because a capped step loses a long run that a resume schedule needs. |
 | O7 | What does the Python surface return? | `checkpoint.parse_checkpoint` keeps its two-element tuple, and `read_metadata(path)` is added in `python/nanochat_cpp/checkpoint.py`. It returns one mapping keyed by `METADATA_KEYS`, and a version 0 file reports the defaults, so no caller breaks. |
@@ -86,7 +86,7 @@ the config before the write, so an impossible config fails at the save and at
 the load instead of at the first GEMM. A rejected save returns an `absl::Status`
 that names the reason and the path, and it creates no file. `created_utc` stays
 empty: a save has to be reproducible, and the field is informational, so a tool
-that wants a timestamp writes one. `src/sft_command.cc` records `Stage::kSft`
+that wants a timestamp writes one. `src/harness/sft_command.cc` records `Stage::kSft`
 and `RlWorker::SaveCheckpoint` records `Stage::kRl`, so a reader tells the
 stages apart without a side file.
 
@@ -100,7 +100,7 @@ code path as pretraining.
 
 The container is a flat little-endian byte stream. It uses no pickle, no
 language runtime, and no object graph. The writer is `Checkpoint::Save` in
-`src/data.cc`.
+`src/data/data.cc`.
 
 ### Header and sections
 
@@ -143,7 +143,7 @@ parameter-only file writes an optimizer count of zero.
 ### Integer encoding
 
 Every integer is little-endian. The helper functions `WriteU16`, `WriteU32`,
-`WriteU64`, and `WriteI64` in `src/data.cc` serialize the values by hand. A
+`WriteU64`, and `WriteI64` in `src/data/data.cc` serialize the values by hand. A
 `uint32` value is four bytes, least significant byte first. An `int64` value
 is the two's-complement form of a `uint64`.
 
@@ -199,7 +199,7 @@ only when the meaning of a field moves, which the append-only rule forbids, so
 it stays 1.
 
 The config block carries the `Config` members in the order
-`VisitConfig` writes them (`src/checkpoint_metadata.cc`): `num_layers`,
+`VisitConfig` writes them (`src/spec/checkpoint_metadata.cc`): `num_layers`,
 `num_heads`, `num_kv_heads`, `hidden_dim`, `seq_len`, `vocab_size`,
 `padded_vocab_size`, `rope_base`, `window_pattern`, `value_embedding`.
 `Config` stays the one declaration of the model shape: there is no mirror
@@ -346,7 +346,7 @@ raw little-endian `int32` step. See [optimizer records](#optimizer-records).
 ### Parameter records
 
 The parameter names are the names the model registers. The source of truth is
-`TrainModel` in `src/model.cc` and the canonical patterns in
+`TrainModel` in `src/graph/model.cc` and the canonical patterns in
 `python/nanochat_cpp/checkpoint.py`.
 
 | Name | Notes |
@@ -385,7 +385,7 @@ collide with a parameter record.
 
 `<kind>` is one of `lm_head`, `embedding`, `value_embedding`, `resid`, `x0`,
 or `smear`. The list is `ADAMW_KINDS` in `python/nanochat_cpp/checkpoint.py`
-and `KindName` in `src/optim.cc`.
+and `KindName` in `src/optim/optim.cc`.
 
 The step record uses dtype code 0 and shape `[1]`, but its four payload bytes
 are an integer, not a float. The reader must not read the step as a float.
@@ -425,7 +425,7 @@ const bool with_optimizer_state = (optimizer != nullptr) || (step != nullptr);
 A caller that passes no optimizer gets the parameter-only read. Therefore
 `nc.Model.load` skips the optimizer state by construction. A step-only caller
 also reads the optimizer section, so the step record stays reachable
-(`src/optimizer_state_test.cc`).
+(`src/optim/optimizer_state_test.cc`).
 
 ### The runtime load
 
@@ -549,7 +549,7 @@ block.
 
 | Constant | Source |
 |---|---|
-| `MAGIC` | `kCheckpointMagic` in `src/data.cc` |
+| `MAGIC` | `kCheckpointMagic` in `src/data/data.cc` |
 | `VERSION` | the `Checkpoint::Save` header, 1 |
 | `METADATA_SCHEMA` | `kMetadataSchema` in `include/nanochat/checkpoint_metadata.h`, 1 |
 | `STAGE_BASE`, `STAGE_SFT`, `STAGE_RL` | `Stage::kBase`, `kSft`, `kRl`, stored 0, 1, 2 |
@@ -557,7 +557,7 @@ block.
 | `MAX_NDIM` | the `ReadRecord` limit, 8 |
 | `MAX_METADATA_WORDS` | `kMaxBlockWords` in `include/nanochat/fields.h`, 64 KiB |
 
-The C source of truth is `src/data.cc` plus `include/nanochat/data.h`. The C
+The C source of truth is `src/data/data.cc` plus `include/nanochat/data.h`. The C
 surface exposes it, so a host tool does not repeat it (`docs/python.md`
 [dtype codes](#dtype-codes)).
 
@@ -601,7 +601,7 @@ sharded parameter. The runtime requires a full replica per device.
 Tensor parallel and pipeline parallel are out of scope by decision.
 
 A save writes one canonical file. `MeshRuntime::Save` in
-`src/mesh_runtime.cc` takes `replicas_[0]` and calls
+`src/dist/mesh_runtime.cc` takes `replicas_[0]` and calls
 `Checkpointer::SaveModel`. A load copies the same file into every replica.
 
 The multi-process path is the same idea. `DistributedPlan.checkpoint_path`

@@ -1,6 +1,6 @@
 # Devices
 
-The device table in `scripts/model_fit.py` mirrors `src/device_profile.cc` in
+The device table in `scripts/model_fit.py` mirrors `src/spec/device_profile.cc` in
 nanochat.cpp. The rates are dense (non-sparse) peaks.
 
 | Device | Memory | fp32 | fp16 | bf16 | Tensor cores |
@@ -11,7 +11,7 @@ nanochat.cpp. The rates are dense (non-sparse) peaks.
 | t4 | 16 GiB | 8.1 TFLOP/s | 65 TFLOP/s | none | yes |
 
 The source is `include/nanochat/device_profile.h` and its table in
-`src/device_profile.cc`. The same rates appear in `docs/precision.md`
+`src/spec/device_profile.cc`. The same rates appear in `docs/precision.md`
 section 3.
 
 ## The model budget

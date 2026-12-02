@@ -47,7 +47,7 @@ boolean copy of a feature bit. The dtype query reads `fp32`, `bf16`, and
 
 The backend combines device offers with build offers from its seam and override
 registrations. The generated `kBackendBuildFeatures` table in
-`src/device_profile.cc` holds the build offers. The `features[]` array keeps
+`src/spec/device_profile.cc` holds the build offers. The `features[]` array keeps
 `stateful_adamw` and `stateful_muon` as checked claims. The duplicate `stateful`
 array is absent. Run `python3 tools/contract_vocabulary.py --write` to regenerate
 the table. `--check` compares the table with its source and declaration claims in both directions.
@@ -144,8 +144,8 @@ constant of the flagship model. The contract does not know the model (Rule 1).
 |---|---|
 | **Name** | `value_gate` — `Caps::kFeatureValueGate` |
 | **Meaning** | A gate that scales a per-row value embedding before it is added into the value rows: for each row and key/value head, `gate = m * sigmoid(dot(h[row, :G], gate_w[kvh, :]))` and `v[row, kvh, :] += gate * ve[row, kvh, :]`, where `G` is the leading gate width of the hidden row and `m` is the gate multiplier |
-| **Numeric obligation** | The dot runs over the leading `G` channels of the hidden row (`G` is `kVeGateChannels` in `src/ops.h`, 12 in this release) and is a per-segment reduce with a dot combine op, not a host round trip. The sigmoid and the multiply run through `kGateMul` (or `kExp` where the composition forms the sigmoid itself), the gate factor `m` through `kScale`, and the per-head broadcast of the gate over the value rows through `kRowScale`, so the declared bound of each of those codes in [the pointwise op codes](#the-pointwise-op-codes) is the numeric obligation here; the gate itself is saved and read by the backward, so forward and backward cannot drift. The result matches the committed value-gate fixture within the model's `tolerances.json` |
-| **Owning layer** | Composition tier (`src/ops.cc`) over the device's primitives; the old override name is deprecated |
+| **Numeric obligation** | The dot runs over the leading `G` channels of the hidden row (`G` is `kVeGateChannels` in `src/graph/ops.h`, 12 in this release) and is a per-segment reduce with a dot combine op, not a host round trip. The sigmoid and the multiply run through `kGateMul` (or `kExp` where the composition forms the sigmoid itself), the gate factor `m` through `kScale`, and the per-head broadcast of the gate over the value rows through `kRowScale`, so the declared bound of each of those codes in [the pointwise op codes](#the-pointwise-op-codes) is the numeric obligation here; the gate itself is saved and read by the backward, so forward and backward cannot drift. The result matches the committed value-gate fixture within the model's `tolerances.json` |
+| **Owning layer** | Composition tier (`src/graph/ops.cc`) over the device's primitives; the old override name is deprecated |
 | **Declared by** | model `requires`; device `caps.json` |
 
 ### `fp32`
@@ -398,7 +398,7 @@ Six kind names across five groups. Every kind is listed once.
 
 | Kind | Computes | Saved slots its backward reads |
 |---|---|---|
-| `rms_norm` (a `spec.json` spells it `rms_norm`) | `out[r, c] = x[r, c] * rstd[r] * weight[c]` where `rstd[r] = rsqrt(mean_c(x[r, c]^2) + eps)`. The mean is over the full row width of the block's residual stream | The input rows `x` and the per-row `rstd`. In the tree's workspace these are `xr`/`x_mid` and `rstd1`/`rstd2` (`BlockActivations` in `src/ops.h`). `weight` is a parameter, not a slot |
+| `rms_norm` (a `spec.json` spells it `rms_norm`) | `out[r, c] = x[r, c] * rstd[r] * weight[c]` where `rstd[r] = rsqrt(mean_c(x[r, c]^2) + eps)`. The mean is over the full row width of the block's residual stream | The input rows `x` and the per-row `rstd`. In the tree's workspace these are `xr`/`x_mid` and `rstd1`/`rstd2` (`BlockActivations` in `src/graph/ops.h`). `weight` is a parameter, not a slot |
 
 ### Attention
 
@@ -421,7 +421,7 @@ names the attention kind `gqa_self_attention` and the residual kinds
 `plain_residual` and `value_gated_residual`.
 `include/nanochat/model_spec.h` declares `AttentionKind { kCausal,
 kSlidingWindow }`, `AttentionVariant { kMha, kGqa }`, and `ResidualKind {
-kPlain, kBlend }`, and `src/model_spec.cc` accepts those spellings alone. A
+kPlain, kBlend }`, and `src/spec/model_spec.cc` accepts those spellings alone. A
 `spec.json` therefore writes `causal` or `sliding_window` for the attention
 kind, `mha` or `gqa` for the variant, and `plain` or `blend` for the residual
 kind. The mismatch is a recorded defect of the vocabulary and not a second
@@ -495,7 +495,7 @@ A kind name does not name an owner:
 
 | Path | Who supplies it | When |
 |---|---|---|
-| The composition tier, `src/ops.cc` | The Workflow workstream, once, for every device | The default. Every kind has a composition, and the composition is the definition of the semantics |
+| The composition tier, `src/graph/ops.cc` | The Workflow workstream, once, for every device | The default. Every kind has a composition, and the composition is the definition of the semantics |
 | A backend's fused override, gated by an `override_*` bit | The backend | When the backend writes a faster single-kernel version of the same meaning |
 | `models/<name>/block_kinds/` | The model owner | Only for a kind that has no shared implementation, and only with a README stating why |
 
@@ -540,7 +540,7 @@ it rather than embedding it in a model package under a private name.
   cross-entropy are model-level steps: they appear in the `Embeddings`, `Head`,
   and `Loss` groups of `ModelSpec`, not as block entries. They are graph steps
   today (`ops::SmearForward`, `ops::BackoutForward` are called once around the
-  block loop in `src/model.cc`). A model that needs one of them *per block* asks
+  block loop in `src/graph/model.cc`). A model that needs one of them *per block* asks
   for a kind here instead of adding a field.
 - **A dtype policy.** The optional per-block dtype policy is a field of the
   entry, not a kind. `bf16` and the fp8 pair are precision declarations, and they
@@ -911,7 +911,7 @@ Related material:
 | Spec format | `spec_version` in `models/<name>/spec.json`; the field list is [docs/model-bringup.md](model-bringup.md) | this section | The closed `ModelSpec` field list, the block kind names of [the block kinds](#the-block-kinds), and the meaning of each field |
 | Capability vocabulary | [the capability bits](#the-capability-bits) (the version row at the top of that section) | this section | The bit names a model requirement or a device/build offer. A declaration's build claims are checked against the seam and registrations. Numeric bit *values* live in `include/nanochat/tensor.h` and are not a contract: a program never carries them across a build |
 | Kernel seam | The header comment preamble of `include/nanochat/kernels.h` | this section | The entry points, their parameter blocks, the closed `PointwiseOp` code list, and the declared accuracy bound per code in [the pointwise op codes](#the-pointwise-op-codes) |
-| Fixture format | The `version` word of the record header, written through `src/record_file.h` and read by `tests/oracle_fixture.h` | this section | The record encoding (name, dtype, shape, payload), the record header layout, and the meaning of a record name. It does not cover the set of magic words: a magic names a container, and the version word describes the bytes inside one container |
+| Fixture format | The `version` word of the record header, written through `src/data/record_file.h` and read by `tests/oracle_fixture.h` | this section | The record encoding (name, dtype, shape, payload), the record header layout, and the meaning of a record name. It does not cover the set of magic words: a magic names a container, and the version word describes the bytes inside one container |
 
 The four are independent on purpose. Adding a block kind moves the spec format
 and leaves the seam alone. Adding an op code moves the seam and leaves the

@@ -141,7 +141,7 @@ the `P5` evidence.
 
 ### D1 — Data loader packing and ordering
 
-**Status:** `closed`. The document-mode `DataLoader` in `src/data.cc`
+**Status:** `closed`. The document-mode `DataLoader` in `src/data/data.cc`
 implements the reference packing. `//tests:loader_parity_test` pins the C++
 rows against the reference rows on a fixed corpus.
 
@@ -157,7 +157,7 @@ rows against the reference rows on a fixed corpus.
 - Cropping discards roughly 35% of tokens at `T = 2048` (higher at shorter
   `T`), so the loader consumes more unique documents per step.
 
-**nanochat.cpp** (`src/data.cc`, `DataLoader`):
+**nanochat.cpp** (`src/data/data.cc`, `DataLoader`):
 
 - `DataLoader` reads raw documents from a `DocumentSource` and tokenizes them
   with the reference encoder ([data.md](data.md)).
@@ -297,7 +297,7 @@ consumer that needs exact reference text calls `Decode` per token.
 
 The reference applies RoPE, then RMSNorm over `head_dim`, then a `1.2` scale
 (`CausalSelfAttention.forward`). nanochat.cpp fuses the three as
-RMSNorm→RoPE→scale in `QkPrepForward` (`src/ops.cc`,
+RMSNorm→RoPE→scale in `QkPrepForward` (`src/graph/ops.cc`,
 `backends/cuda/kernels/qk_prep.cu`). The two orders are mathematically
 identical: RoPE is an orthogonal rotation within `head_dim` and RMSNorm is a
 scalar rescale, so `RMSNorm(R x) = R · RMSNorm(x)`. Only floating-point
@@ -318,7 +318,7 @@ and the same statistics contract; only the summation order differs. See
 ### D4 — Initialization RNG
 
 The reference initializes with PyTorch's global RNG; nanochat.cpp uses a
-xorshift64\* source in `src/model.cc` (`InitWeights`).
+xorshift64\* source in `src/graph/model.cc` (`InitWeights`).
 
 The **distributions** are identical (verified against `GPT.init_weights`). The
 values are `wte` normal std 0.8, `lm_head`
@@ -349,7 +349,7 @@ difference only; the sequence of batches presented to the model is the same.
 
 **Status:** `closed`. The reference `scripts/base_train.py` computes the
 warmdown length with Python's `round`. Python rounds half to even, so
-`round(2.5)` is 2. `Scheduler::WarmdownIters()` in `src/optim.cc` used
+`round(2.5)` is 2. `Scheduler::WarmdownIters()` in `src/optim/optim.cc` used
 `std::lround`, which rounds half away from zero, so `std::lround(2.5)` is 3.
 The two forms differ only when `warmdown_ratio * num_iterations` is exactly a
 half-integer.
@@ -364,7 +364,7 @@ regenerate it with `tools/dump_fixtures.py train --steps 5`.
 
 `WarmdownIters()` now uses `std::nearbyint` under the default `FE_TONEAREST`
 mode, and it evaluates the product in `double`. This matches Python's `round`.
-The regression test is `TestWarmdownRounding` in `src/optim_test.cc`.
+The regression test is `TestWarmdownRounding` in `src/optim/optim_test.cc`.
 Evidence: `//tests:train_parity` at the
 [`tests/data/sft_step_fixture.bin`](#testsdatasft_step_fixturebin) shape
 passes with a loss error of `9.54e-07`.
@@ -415,8 +415,8 @@ prerequisite.
 
 **Impact:** none. The SFT start is the reference start.
 
-**Evidence:** E3 and `//src:optimizer_state_test`. The SFT loop is in the tree
-(`src/sft_command.cc`, `post-training.md` [SFT](post-training.md#sft)), and
+**Evidence:** E3 and `//src/optim:optimizer_state_test`. The SFT loop is in the tree
+(`src/harness/sft_command.cc`, `post-training.md` [SFT](post-training.md#sft)), and
 `P5` pins the warm start against the reference.
 
 ### P4 — SFT data parity
@@ -526,7 +526,7 @@ can produce the value, and that run has not happened.
 ChatCORE path is wrong, which is the metric the reference reports.
 
 **Evidence:** the packed bits-per-byte path is pinned at T0 by
-`//tests:sft_loop_parity_test` and by `//src:eval_test`. ChatCORE has no SFT
+`//tests:sft_loop_parity_test` and by `//src/harness:eval_test`. ChatCORE has no SFT
 evidence; the chat scoring code itself is `E4`.
 
 **Missing run:** the phase G comparison at T2, which must record the
@@ -685,7 +685,7 @@ The map is one to one: `P4` is R1, `P5` is R2, `P6` is R3, and `P7` is R4.
 
 One dependency order applies. R2 consumes the packed rows that R1 produces.
 The warm start leans on entry `P3` and on `LoadOptimizerState`
-(`src/optim.cc`). No dependency forces R3 work earlier.
+(`src/optim/optim.cc`). No dependency forces R3 work earlier.
 
 ### Pinned settings
 

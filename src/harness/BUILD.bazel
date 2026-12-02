@@ -1,0 +1,441 @@
+# src/harness/ — the one binary's command table, the training loop, evaluation,
+# the performance meter, and the RL worker. It sits above the graph, the
+# optimizer, the data package, and the runtime; the mesh sits above it.
+
+load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
+load("//:nanochat.bzl", "gtest_deps", "nanochat_copts", "precision_defines")
+
+package(default_visibility = ["//visibility:public"])
+
+# The text a check reads rather than compiles: `//tools` lists both files as
+# data for the document gate and the contract gate.
+exports_files([
+    "commands.cc",
+    "train_command.cc",
+])
+
+# The tiny CLI helpers shared by the entry points, and the one flag parser of
+# `nanochat_cli`. The tokenizer trainer names it too, which is the one upward
+# edge from a data-path binary.
+cc_library(
+    name = "cli",
+    srcs = ["cli.cc"],
+    hdrs = ["cli.h"],
+    # `stringop-overread` is a GCC 11 false positive on the `string_view::find`
+    # of `DefaultFor`: the diagnostic reasons about the count `substr` clamps
+    # and then reports a bound the standard library would never pass. GCC 12,
+    # which the workstation leg uses, does not report it, so the H100 image is
+    # the one leg that stops on it. The suppression is this one class and this
+    # one target, and it changes no value.
+    copts = nanochat_copts() + ["-Wno-stringop-overread"],
+    deps = ["//include/nanochat:nanochat"],
+)
+
+# The header-only half of `:command`, so a command library can name its
+# handler's signature without depending on the table that calls it.
+cc_library(
+    name = "command_hdr",
+    hdrs = ["command.h"],
+)
+
+# The subcommand seam: the table, the one dispatch path, and the sandbox guard.
+cc_library(
+    name = "command",
+    srcs = ["commands.cc"],
+    hdrs = ["command.h"],
+    deps = [
+        ":eval_bench_command",
+        ":eval_command",
+        ":generate_command",
+        ":rl_step_command",
+        ":rl_worker_command",
+        ":roofline_command",
+        ":score_command",
+        ":sft_command",
+        ":train_command",
+        "//src/spec:device_profile",
+        "//include/nanochat:nanochat",
+    ],
+)
+
+# The training loop and its step. `train.cc` names the model, the optimizer, the
+# device table, and the data cursor; the gradient-sync factory is the one link
+# choice it makes, so a CUDA build takes the native ring and the CPU and
+# emulated builds take the host reference.
+cc_library(
+    name = "train",
+    srcs = ["train.cc"],
+    hdrs = ["train.h"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        ":eval",
+        ":performance_model",
+        ":train_step",
+        "//src/data:cursor",
+        "//src/data:data",
+        "//src/graph:model",
+        "//src/optim:optim",
+        "//src/parquet:parquet",
+        "//src/runtime:distributed_seam",
+        "//src/runtime:hw_gate",
+        "//src/runtime:logger",
+        "//src/spec:checkpoint_metadata",
+        "//src/spec:device_profile",
+        "//src/spec:fields",
+        "//src/tokenizer:tokenizer",
+        "//include/nanochat:nanochat",
+    ] + select({
+        "//:backend_cuda": ["//backends/cuda:gradient_sync"],
+        "//:backend_cpu": ["//src/runtime:distributed_host"],
+        "//:backend_cudasim": ["//src/runtime:distributed_host"],
+    }),
+)
+
+# One train step: the forward, the backward, the clip, and the update, with the
+# saved slots the backward reads.
+cc_library(
+    name = "train_step",
+    srcs = ["train_step.cc"],
+    hdrs = ["train_step.h"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        "//src/graph:model",
+        "//src/optim:optim",
+        "//include/nanochat:nanochat",
+    ],
+)
+
+# The evaluation path: the batched scorer, the forward-only workspace, and the
+# tokenizer stream decoder.
+cc_library(
+    name = "eval",
+    srcs = ["eval.cc"],
+    hdrs = ["eval.h"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        "@abseil-cpp//absl/status:statusor",
+        "//src/data:data",
+        "//src/data:sft_shard",
+        "//src/graph:model",
+        "//src/graph:ops",
+        "//src/tokenizer:tokenizer",
+        "//include/nanochat:nanochat",
+    ],
+)
+
+# The analytic counter: rates, flops, and the per-step bound.
+cc_library(
+    name = "performance_model",
+    srcs = ["performance_model.cc"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        "//src/graph:ops",
+        "//src/spec:device_profile",
+        "//include/nanochat:nanochat",
+    ],
+)
+
+# The reinforcement-learning optimizer step. One library so the divisor lives in
+# one place and the file-driven `rl_step` binary, the persistent worker, and the
+# C ABI all share `RlStep` instead of copying it.
+cc_library(
+    name = "rl",
+    srcs = ["rl.cc"],
+    hdrs = ["rl.h"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        "//src/graph:model",
+        "//src/optim:optim",
+        "//include/nanochat:nanochat",
+    ],
+)
+
+# The `NANOORC1` RL fixture. It is the shared record file under the RL magic.
+cc_library(
+    name = "rl_fixture",
+    hdrs = ["rl_fixture.h"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        "//src/data:record_file",
+        "//include/nanochat:nanochat",
+    ],
+)
+
+# The persistent reinforcement-learning worker and its pipe protocol. It holds
+# the model and the optimizer across messages and reaches the shared `RlStep`
+# through `:rl`.
+cc_library(
+    name = "rl_worker",
+    srcs = ["rl_worker.cc"],
+    hdrs = ["rl_worker.h"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        ":rl",
+        ":train",
+        "//src/optim:optim",
+        "//src/harness:cli",
+        "//include/nanochat:nanochat",
+    ],
+)
+
+# The training command, and the alias `train_main` that calls it. One handler
+# serves both names, so the flag list exists once.
+cc_library(
+    name = "train_command",
+    srcs = ["train_command.cc"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        ":command_hdr",
+        ":train",
+        "//src/parquet:parquet",
+        "//src/harness:cli",
+        "//include/nanochat:nanochat",
+    ],
+)
+
+# The evaluation, generation, scoring, finetune, reinforcement-learning, and
+# roofline commands. Each keeps the dependencies its own entry point had, so a
+# command cannot reach a package its predecessor could not.
+cc_library(
+    name = "eval_command",
+    srcs = ["eval_command.cc"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        ":command_hdr",
+        ":train",
+        "//src/parquet:parquet",
+        "//src/harness:cli",
+        "//include/nanochat:nanochat",
+    ],
+)
+
+cc_library(
+    name = "generate_command",
+    srcs = ["generate_command.cc"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        ":command_hdr",
+        ":eval",
+        ":train",
+        "//src/harness:cli",
+        "//src/tokenizer:tokenizer",
+        "//include/nanochat:nanochat",
+    ],
+)
+
+cc_library(
+    name = "score_command",
+    srcs = ["score_command.cc"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        ":command_hdr",
+        ":train",
+        "//src/data:record_file",
+        "//src/harness:cli",
+        "//include/nanochat:nanochat",
+    ],
+)
+
+cc_library(
+    name = "sft_command",
+    srcs = ["sft_command.cc"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        ":command_hdr",
+        ":eval",
+        ":train",
+        ":train_step",
+        "//src/data:sft_shard",
+        "//src/optim:optim",
+        "//src/harness:cli",
+        "//src/spec:checkpoint_metadata",
+        "//include/nanochat:nanochat",
+    ],
+)
+
+cc_library(
+    name = "rl_worker_command",
+    srcs = ["rl_worker_command.cc"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        ":command_hdr",
+        ":rl",
+        ":rl_fixture",
+        ":rl_worker",
+        ":train",
+        "//src/harness:cli",
+        "//include/nanochat:nanochat",
+    ],
+)
+
+cc_library(
+    name = "rl_step_command",
+    srcs = ["rl_step_command.cc"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        ":command_hdr",
+        ":rl",
+        ":rl_fixture",
+        "//src/harness:cli",
+        "//include/nanochat:nanochat",
+    ],
+)
+
+cc_library(
+    name = "roofline_command",
+    srcs = ["roofline_command.cc"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        ":command_hdr",
+        ":performance_model",
+        "//src/harness:cli",
+        "//src/spec:device_profile",
+        "//include/nanochat:nanochat",
+    ],
+)
+
+cc_library(
+    name = "eval_bench_command",
+    srcs = ["eval_bench_command.cc"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        ":command_hdr",
+        "//src/graph:model",
+        "//src/harness:cli",
+        "//include/nanochat:nanochat",
+    ],
+)
+
+# The one flag parser's rules, pinned directly.
+cc_test(
+    name = "cli_test",
+    srcs = ["cli_test.cc"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        ":cli",
+        "//include/nanochat:nanochat",
+    ] + gtest_deps(),
+    size = "small",
+)
+
+# Logger, the mfu numbers, the checkpointer round-trip, and one `TrainLoop` step
+# against a hand-run `TrainStep`.
+cc_test(
+    name = "harness_test",
+    srcs = ["harness_test.cc"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        ":train",
+        "//src/data:data",
+        "//src/graph:ops",
+        "//src/harness:cli",
+        "//src/tokenizer:tokenizer",
+        "//include/nanochat:nanochat",
+    ] + gtest_deps(),
+    size = "small",
+)
+
+# ScoreBatch: the NLL/argmax shape contract, the masking of a row's final
+# position and its padding, agreement with a hand-built ForwardLoss over the
+# same shifted targets, and the focused-logit extraction.
+cc_test(
+    name = "eval_test",
+    srcs = ["eval_test.cc"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        ":eval",
+        "//src/graph:model",
+        "//src/graph:ops",
+        "//include/nanochat:nanochat",
+    ] + gtest_deps(),
+    size = "small",
+)
+
+# Data parallel training on the CPU backend: two ranks that split one batch
+# equal one rank on the whole batch, and two `TrainLoop`s at rank 0 and rank 1
+# agree on the parameters after one step.
+cc_test(
+    name = "train_parallel_test",
+    srcs = ["train_parallel_test.cc"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        ":train",
+        "//src/data:cursor",
+        "//src/data:data",
+        "//src/graph:ops",
+        "//src/runtime:distributed_seam",
+        "//src/tokenizer:tokenizer",
+        "//include/nanochat:nanochat",
+    ] + gtest_deps(),
+    size = "small",
+)
+
+# The benchmark report's optional row keys. It reads its own document back as
+# text, so it needs no device and no GPU: the writer is a header.
+cc_test(
+    name = "bench_test",
+    srcs = ["bench_test.cc"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        "//include/nanochat:nanochat",
+    ] + gtest_deps(),
+    size = "small",
+)
+
+test_suite(
+    name = "all",
+    tests = [
+        ":bench_test",
+        ":cli_test",
+        ":eval_test",
+        ":harness_test",
+        ":train_parallel_test",
+    ],
+)

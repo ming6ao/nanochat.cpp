@@ -42,7 +42,7 @@
 #include "nanochat/model.h"
 #include "nanochat/optim.h"
 #include "nanochat/scheduler.h"
-#include "src/model_impl.h"
+#include "src/graph/model_impl.h"
 #include "tests/oracle_fixture.h"
 #include "tests/param_stage.h"
 #include "tests/test_main.h"

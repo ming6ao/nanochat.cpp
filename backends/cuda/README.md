@@ -13,7 +13,7 @@ model header, and above the seam nothing includes a CUDA header.
 ## `caps.json` — the single source of the declaration
 
 `caps.json` is the authority for what this backend offers. It is read, not
-maintained twice: `src/device_profile.cc` derives the profile table in
+maintained twice: `src/spec/device_profile.cc` derives the profile table in
 `nanochat/device_profile.h` from it, and `device.cu` reads that derived entry
 through `FindDeviceProfile` + `CapsFromProfile` instead of keeping a second list
 (`docs/emulation-engine.md`).
@@ -72,7 +72,7 @@ mask = (caps.json features, minus build-owned and precision bits)
 - The **device declaration** supplies architecture bits (`gqa`, `rope`,
   `sliding_window`, `value_gate`) and precision claims.
 - The **backend build** supplies `primitive_tier_complete`, the stateful bits,
-  and each registered override bit. `src/device_profile.cc` reads the generated
+  and each registered override bit. `src/spec/device_profile.cc` reads the generated
   `kBackendBuildFeatures` table. `python3 tools/contract_vocabulary.py --write`
   regenerates the table, and `--check` compares it with the seam and override
   registrations.

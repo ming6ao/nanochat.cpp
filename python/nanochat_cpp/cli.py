@@ -25,7 +25,7 @@ rule fetches its toolchain by the single name ``gcc`` or the ``CC`` variable,
 and the tracked ``.bazelrc`` names neither, so a host whose compiler is
 ``gcc-12`` alone failed every command inside a repository fetch.
 
-The ``plan`` value is the device-and-graph plan that ``//src:plan_main`` prints
+The ``plan`` value is the device-and-graph plan that ``//src/spec:plan_main`` prints
 for the probe spec: the user sees which implementation each composition
 resolved to on this host, before a model loads, without reading source. It is
 an object with ``available``, ``reason``, ``ok``, ``spec``, ``graph``,
@@ -1733,7 +1733,7 @@ def _compiler_status() -> str:
 def _plan_status() -> dict:
     """The device-and-graph plan for the probe spec, or why there is none.
 
-    `//src:plan_main` prints the plan that `nanochat::BuildPlan` resolves for
+    `//src/spec:plan_main` prints the plan that `nanochat::BuildPlan` resolves for
     `DOCTOR_PLAN_SPEC` and `DOCTOR_PLAN_GRAPH` (section 9.1 rule 3). The plan
     is pure, so the probe needs no device, no checkpoint, and no tokenizer.
 
@@ -1761,7 +1761,7 @@ def _plan_status() -> dict:
     binary = BAZEL_BIN / "src" / "plan_main"
     if not binary.exists():
         plan["reason"] = (f"{binary} is not built; "
-                          "run: tools/nanochat build //src:plan_main")
+                          "run: tools/nanochat build //src/spec:plan_main")
         return plan
     # The working directory is the repository root so the binary finds
     # `models/<name>/spec.json` relative to it; a plan is rejected with exit 1
@@ -1930,7 +1930,7 @@ def _print_doctor(values: dict) -> None:
 def _print_plan(plan: dict) -> None:
     """The plan section: the probe, the resolution, then one line per piece.
 
-    It reads like `//src:plan_main`'s own text report, so a user who runs the
+    It reads like `//src/spec:plan_main`'s own text report, so a user who runs the
     binary by hand sees the same sentences `doctor` prints.
     """
     if not plan["available"]:

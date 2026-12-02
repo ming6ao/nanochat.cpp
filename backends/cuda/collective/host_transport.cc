@@ -12,7 +12,7 @@
 #include <vector>
 
 #include "nanochat/kernels.h"
-#include "src/rendezvous.h"
+#include "src/runtime/rendezvous.h"
 
 namespace nanochat {
 namespace cuda_backend {

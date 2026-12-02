@@ -36,9 +36,9 @@ CHECKED_FILES = (
     "docs/contract.md",
     "include/nanochat/tensor.h",
     "include/nanochat/kernels.h",
-    "src/capability_names.h",
-    "src/device_profile.cc",
-    "src/model_spec.cc",
+    "src/spec/capability_names.h",
+    "src/spec/device_profile.cc",
+    "src/spec/model_spec.cc",
     "backends/cpu/caps.json",
     "backends/cuda/caps.json",
     "backends/cuda/fused_overrides.cc",
@@ -125,7 +125,7 @@ class ContractVocabularyTest(unittest.TestCase):
     def test_a_renamed_row_fails_with_the_file_and_row_named(self) -> None:
         with tempfile.TemporaryDirectory(prefix="nanochat-vocabulary-") as tmp:
             root = self.copy_tree(Path(tmp))
-            path = root / "src/capability_names.h"
+            path = root / "src/spec/capability_names.h"
             text = path.read_text(encoding="utf-8")
             # `sliding_window` is row 3 of the spec's table. Renaming it moves
             # the name and leaves the bit and the position alone, so the check
@@ -137,7 +137,7 @@ class ContractVocabularyTest(unittest.TestCase):
             result = self.run_tool(root)
             self.assertNotEqual(result.returncode, 0,
                                 "a renamed row must not pass the check")
-            self.assertIn("src/capability_names.h:", result.stderr,
+            self.assertIn("src/spec/capability_names.h:", result.stderr,
                           "the failure names the file and the line")
             self.assertIn("sliding_windowed", result.stderr,
                           "the failure names the spelling it found")
@@ -145,7 +145,7 @@ class ContractVocabularyTest(unittest.TestCase):
     def test_a_swapped_bit_fails_with_the_row_named(self) -> None:
         with tempfile.TemporaryDirectory(prefix="nanochat-vocabulary-") as tmp:
             root = self.copy_tree(Path(tmp))
-            path = root / "src/capability_names.h"
+            path = root / "src/spec/capability_names.h"
             text = path.read_text(encoding="utf-8")
             # The header gives `fp32` bit 5 and `bf16` bit 4. Swapping the two
             # constants keeps every name in place and moves the values, which is
@@ -158,7 +158,7 @@ class ContractVocabularyTest(unittest.TestCase):
             result = self.run_tool(root)
             self.assertNotEqual(result.returncode, 0,
                                 "a row on the wrong bit must not pass")
-            self.assertIn("src/capability_names.h:", result.stderr)
+            self.assertIn("src/spec/capability_names.h:", result.stderr)
             self.assertIn("kFeatureBf16", result.stderr)
 
     def test_a_feature_out_of_order_fails(self) -> None:
@@ -314,18 +314,18 @@ class ContractVocabularyTest(unittest.TestCase):
     def test_generated_build_feature_table_must_match_source(self) -> None:
         with tempfile.TemporaryDirectory(prefix="nanochat-vocabulary-") as tmp:
             root = self.copy_tree(Path(tmp))
-            self.mutate(root, "src/device_profile.cc",
+            self.mutate(root, "src/spec/device_profile.cc",
                         '    "override_qk_prep",', "")
             result = self.run_tool(root)
             self.assertNotEqual(result.returncode, 0,
                                 "a stale build-feature table must fail")
-            self.assertIn("src/device_profile.cc (cuda)", result.stderr)
+            self.assertIn("src/spec/device_profile.cc (cuda)", result.stderr)
             self.assertIn("override_qk_prep", result.stderr)
 
     def test_write_repairs_build_feature_table_and_is_idempotent(self) -> None:
         with tempfile.TemporaryDirectory(prefix="nanochat-vocabulary-") as tmp:
             root = self.copy_tree(Path(tmp))
-            profile_path = root / "src/device_profile.cc"
+            profile_path = root / "src/spec/device_profile.cc"
             original_profile = profile_path.read_text(encoding="utf-8")
             caps_test_path = root / "backends/cpu/caps_test.cc"
             caps_test_path.write_text(
@@ -333,7 +333,7 @@ class ContractVocabularyTest(unittest.TestCase):
                 f"{BEGIN}\n// kUtilities\n{END}\n"
                 f"{BEGIN}\n// kCompositionFamilies\n{END}\n",
                 encoding="utf-8")
-            self.mutate(root, "src/device_profile.cc",
+            self.mutate(root, "src/spec/device_profile.cc",
                         '    "override_qk_prep",', "")
             checked = self.run_tool(root)
             self.assertNotEqual(checked.returncode, 0,
@@ -385,7 +385,7 @@ class ContractVocabularyTest(unittest.TestCase):
             root = self.copy_tree(Path(tmp))
             # The reverse direction of F17: the reader accepts a spelling the
             # contract has no row for.
-            self.mutate(root, "src/model_spec.cc",
+            self.mutate(root, "src/spec/model_spec.cc",
                         '{"relu_square", MlpKind::kReluSquare},',
                         '{"relu_square", MlpKind::kReluSquare},\n'
                         '    {"geglu", MlpKind::kReluSquare},')
@@ -395,7 +395,7 @@ class ContractVocabularyTest(unittest.TestCase):
             self.assertIn("kMlpRows", result.stderr,
                           "the failure names the reader table")
             self.assertIn("`geglu`", result.stderr)
-            self.assertIn("src/model_spec.cc", result.stderr)
+            self.assertIn("src/spec/model_spec.cc", result.stderr)
 
     def test_linker_required_arrays_cannot_return(self) -> None:
         for field in ("utilities", "primitives"):

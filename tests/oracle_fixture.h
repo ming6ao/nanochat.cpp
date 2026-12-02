@@ -14,7 +14,7 @@
 #include <vector>
 
 #include "absl/status/status.h"
-#include "src/record_file.h"
+#include "src/data/record_file.h"
 
 // Reader for the CPU oracle fixture,
 // `tests/data/models/nanochat-default/debug_state.bin`, produced offline by
@@ -70,10 +70,10 @@ namespace oracle {
 // ---------------------------------------------------------------------------
 
 // The record-file version this reader accepts as the current one. It is the
-// writer's `kRecordFileVersion` from `src/record_file.h`; the two constants are
-// separate on purpose, because that header owns the layout and this header owns
-// the acceptance set a *reader* applies to it (`docs/contract.md`, the four
-// contracts, the fixture-format row).
+// writer's `kRecordFileVersion` from `src/data/record_file.h`; the two
+// constants are separate on purpose, because that header owns the layout and
+// this header owns the acceptance set a *reader* applies to it
+// (`docs/contract.md`, the four contracts, the fixture-format row).
 inline constexpr std::uint32_t kFixtureFormatVersion = 1;
 
 // The previous version accepted beside the current one. `0` is the sentinel
@@ -347,7 +347,7 @@ inline bool FixtureFileExists(const std::string& path) {
 
 // A path candidate list for a repository-relative path: the Bazel runfiles
 // tree first, then the tree relative to the working directory and up to four
-// parents above it. The same order `src/device_profile.cc` uses for
+// parents above it. The same order `src/spec/device_profile.cc` uses for
 // `backends/*/caps.json`, and for the same reason: a test and a simulated run
 // read one set of bytes.
 inline std::vector<std::string> FixturePathCandidates(

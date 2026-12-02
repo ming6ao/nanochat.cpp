@@ -210,7 +210,7 @@ def model_flags(config: Config | None = None) -> list[str]:
     `--padded-vocab`, `--window-pattern`, `--rope-base`, `--value-embedding`."""
 ```
 
-`nanochat::cli::IsModelFlag` and `nanochat::cli::ApplyModelFlag` (`src/cli.h`)
+`nanochat::cli::IsModelFlag` and `nanochat::cli::ApplyModelFlag` (`src/harness/cli.h`)
 are the same list on the C++ side, and every binary that prints the model
 flags prints `--value-embedding` too, so a stage command line reproduces a
 base run with the value embeddings off as well as on (B2). `--seq` is among
@@ -311,7 +311,7 @@ nanochat_status nanochat_params_get(const nanochat_config* config,
 The C++ side gains one function. Reuse the existing FLOP estimate.
 
 ```c
-// include/nanochat/mfu.h, or a new harness header. Defined in src/train.cc.
+// include/nanochat/mfu.h, or a new harness header. Defined in src/harness/train.cc.
 struct ParamBreakdown {
   int64_t total;
   int64_t transformer_matrices;
@@ -327,11 +327,11 @@ double EstimateFlopsPerToken(const Config& config);
 
 The design must state which reference function each count mirrors.
 `CountParams` mirrors `GPT.num_scaling_params()`. `NumMatmulParams`
-(`src/train.cc`) mirrors `GPT.num_matmul_params()`. The two are different
+(`src/harness/train.cc`) mirrors `GPT.num_matmul_params()`. The two are different
 functions, and they can drift. A fixture pins both.
 
 `CountParams` is a structural count of `Config`. It is not a walk of runtime
-parameter names. It lands in harness-owned `src/train.cc`, beside the
+parameter names. It lands in harness-owned `src/harness/train.cc`, beside the
 file-local `NumMatmulParams`.
 
 ### Build wiring
@@ -343,10 +343,10 @@ The narrow call keeps the build wiring small.
 | `include/nanochat/capi.h` | Add `nanochat_params` and `nanochat_params_get`. Architect-owned. |
 | `bindings/nanochat_capi.cc` | Implement the wrapper over `CountParams` and `EstimateFlopsPerToken`. |
 | `bindings/nanochat_capi_test.cc` | Call `nanochat_params_get` in the drift test. |
-| `src/train.cc` | Add `CountParams`, beside `NumMatmulParams`. Harness-owned. |
+| `src/harness/train.cc` | Add `CountParams`, beside `NumMatmulParams`. Harness-owned. |
 | `include/nanochat/mfu.h` | Declare `CountParams`, or add a new harness header. |
 | `python/nanochat_cpp/_core.py` | Declare the struct and the function. |
-| `src/BUILD.bazel` | No change when `CountParams` lands in `src/train.cc`. |
+| `src/BUILD.bazel` | No change when `CountParams` lands in `src/harness/train.cc`. |
 | `bindings/BUILD.bazel` | No change. `//bindings:nanochat_shared` already deps `//src:model`. |
 
 ### Parameter categories and parity fixture
@@ -613,8 +613,8 @@ not submit another job. `cli.py` reads `NANOCHAT_SANDBOX` and
 dictionary to the checkpoint container. It imports `torch` on use only. The
 tool `tools/convert_checkpoint.py` stays. The compute API does not import it.
 
-The container byte layout lives only in `src/data.cc` and the metadata block
-only in `src/fields.cc` and `src/checkpoint_metadata.cc`. The module builds an
+The container byte layout lives only in `src/data/data.cc` and the metadata block
+only in `src/spec/fields.cc` and `src/spec/checkpoint_metadata.cc`. The module builds an
 in-memory record list and hands it to the `nanochat_checkpoint_*` surface
 (`include/nanochat/capi.h`). That surface owns the magic, the version, the
 dtype codes, the attribute block, and the record framing. One call writes both
@@ -654,7 +654,7 @@ library search order.
 This section is the historical migration record. The steps are complete.
 
 1. Add `nanochat_params` and `nanochat_params_get` to `include/nanochat/capi.h`.
-   Add `CountParams` to `src/train.cc` and declare it in
+   Add `CountParams` to `src/harness/train.cc` and declare it in
    `include/nanochat/mfu.h` or a new harness header. Implement the wrapper in
    `bindings/nanochat_capi.cc`. Call it in `bindings/nanochat_capi_test.cc`,
    and declare it in `_core.py`.
@@ -723,7 +723,7 @@ The design decisions are closed:
    `EstimateFlopsPerToken` already exists in C.
 2. **HumanEval.** Keep the lazy reference `execute_code`. Add the per-task
    isolation in [humanEval and failure isolation](#humaneval-and-failure-isolation).
-3. **Ownership.** `CountParams` lands in harness-owned `src/train.cc`.
+3. **Ownership.** `CountParams` lands in harness-owned `src/harness/train.cc`.
    `include/nanochat/*.h` and `capi.h` stay architect-owned.
 4. **The parameter categories.** [parameter categories and parity fixture](#parameter-categories-and-parity-fixture) pins `total` and the category for
    every C++ name.

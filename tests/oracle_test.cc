@@ -53,7 +53,7 @@
 #include "nanochat/model.h"
 #include "nanochat/optim.h"
 #include "nanochat/scheduler.h"
-#include "src/model_impl.h"
+#include "src/graph/model_impl.h"
 #include "tests/oracle_fixture.h"
 #include "tests/param_stage.h"
 #include "tests/test_main.h"
@@ -748,7 +748,7 @@ void RunModelParity(const Fixture& fixture) {
   // The fixture's trajectory calls `optimizer.step()` directly with the
   // setup_optimizer defaults, so its schedules are constant: learning-rate
   // multiplier 1, Muon momentum 0.95, and zero weight decay. `num_iterations =
-  // 0` collapses the schedules to those constants (see src/optim.cc); the
+  // 0` collapses the schedules to those constants (see src/optim/optim.cc); the
   // momentum limits are all 0.95 so the schedule is pinned regardless of step.
   SchedulerConfig sched;
   sched.num_iterations = 0;

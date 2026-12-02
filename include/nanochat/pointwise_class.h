@@ -5,7 +5,7 @@
 // too small to pay for its own dispatch.
 //
 // **This header sits above the seam, because two layers read it.** The graph
-// refuses a step whose passes are under the floor (`src/ops.cc`), and the
+// refuses a step whose passes are under the floor (`src/graph/ops.cc`), and the
 // benchmark states the rate of a pass that clears it. So the rule lives here
 // and not in a backend: `backends/cuda/kernels/pointwise_class.h` is one alias
 // of this file, and there is one threshold in the tree.
@@ -28,7 +28,7 @@
 // 1. **`kTrafficMultiple` is a shape rule, so it stops.** A pass must move at
 //    least this many launches of traffic: `launch_us * bandwidth`, which is
 //    10.05 MB on an H100. The verdict is predictable from the count alone, and
-//    `src/ops.cc` ends the process on it.
+//    `src/graph/ops.cc` ends the process on it.
 // 2. **`kMemoryShare` is a rate rule, so it gates.** A pass that clears the
 //    floor should reach this share of the memory peak. The achieved share is a
 //    measurement, so only the `pointwise_bf16` entry of `docs/baselines.json`

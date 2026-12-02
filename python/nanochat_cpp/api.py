@@ -344,7 +344,7 @@ def model_flags(config: Config | None = None) -> list[str]:
 
     This is the one home of the model flag list on the Python side
     (docs/post-training.md B1 and B2). ``nanochat::cli::ApplyModelFlag``
-    (``src/cli.h``) is the home on the C++ side, and every binary parses the
+    (``src/harness/cli.h``) is the home on the C++ side, and every binary parses the
     same names, so a stage command line rebuilds the exact shape a stage was
     started with. The two facades (:func:`nanochat_cpp.sft.run` and
     :func:`nanochat_cpp.rl.run`) call this function instead of keeping lists of

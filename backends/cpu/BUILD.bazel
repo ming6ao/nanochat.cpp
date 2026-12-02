@@ -9,7 +9,7 @@ package(default_visibility = ["//visibility:public"])
 # The CPU declaration's device facts and feature claims
 # (`docs/contract.md`). The linked seam supplies its utilities, primitive
 # symbols, and stateful updates, so `caps.json` does not repeat those inventories.
-# Exported as a file so the device-profile derivation (`src/device_profile.cc`)
+# Exported as a file so the device-profile derivation (`src/spec/device_profile.cc`)
 # and `//backends/cpu:caps_test` read the same bytes. It declares no override bit,
 # so the planner resolves every composition to the composition path here.
 filegroup(
@@ -56,7 +56,7 @@ cc_library(
         # The device profile table the override reads. It is a leaf library, so
         # this does not point a backend at the workflow layer (dependency
         # invariants).
-        "//src:device_profile",
+        "//src/spec:device_profile",
     ],
 )
 
@@ -84,7 +84,7 @@ cc_library(
     defines = precision_defines(),
     deps = [
         "//include/nanochat:nanochat",
-        "//src:device_profile",
+        "//src/spec:device_profile",
     ],
 )
 

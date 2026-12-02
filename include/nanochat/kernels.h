@@ -31,7 +31,7 @@
 //      moves and no pointer changes type. The three codes exist so the
 //      `qk_prep` composition can rotate on the device and so a composition can
 //      add a scalar without uploading a constant vector; both were the last
-//      host staging in `src/ops.cc`.
+//      host staging in `src/graph/ops.cc`.
 //   4  adds `SumFp32` and turns `SmearParams::lambda` into a `ScalarArg`. Both
 //      close the last blocking host traffic of a training step: the per-row
 //      losses sum on the device, and the smear reads its coefficient where the

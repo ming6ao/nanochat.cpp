@@ -435,7 +435,7 @@ exact commands are:
 tools/nanochat test //src/tokenizer:all
 
 # The `LoadTokenizer` contract and the `DataLoader` shift.
-tools/nanochat test //src:data_test
+tools/nanochat test //src/data:data_test
 
 # The `NCTOKEN1` reader and merge reconstruction, torch-free.
 tools/nanochat test //python:data_test
@@ -646,8 +646,8 @@ accumulates in fp32, and dequantizes.
 
 The seam and both engines are present, except the operand reuse across calls.
 The seam, both backends, the build config, and the model plumbing are in.
-`--config=fp8` and `test --config=fp8` select the fp8 build. `src/ops.cc`
-quantizes the eligible forward and backward matmuls, and `src/model.cc` owns
+`--config=fp8` and `test --config=fp8` select the fp8 build. `src/graph/ops.cc`
+quantizes the eligible forward and backward matmuls, and `src/graph/model.cc` owns
 the workspace slots (one byte per operand, one fp32 per scale, rebuilt per
 step). `//tests:fp8_graph_test` compares the fp8 forward and backward against
 the dense path at an eligible shape.
@@ -753,16 +753,16 @@ cannot. Abort before the first optimizer step on a mismatch. Do not fall back
 to bf16, because [../README.md](../README.md) § What this is not forbids a
 runtime precision branch.
 
-`src/hw_gate.cc` implements the cases and a host reference.
-`src/train.cc` runs it before the first step when the device is real, and
+`src/runtime/hw_gate.cc` implements the cases and a host reference.
+`src/harness/train.cc` runs it before the first step when the device is real, and
 exits with code 2 on a mismatch. `nanochat_cli train --hw-check {auto,on,off}`
 selects the behaviour. `//tests:hw_gate_cuda_test` is the standalone twin.
 There is no stamp, by decision: the gate always runs on a fresh run.
 
 #### The shape of the gate
 
-Write one function, `RunHardwareCorrectnessGate`, in `src/hw_gate.cc` with its
-header in `src/hw_gate.h`. The Harness workstream owns `src/`. The same source
+Write one function, `RunHardwareCorrectnessGate`, in `src/runtime/hw_gate.cc` with its
+header in `src/runtime/hw_gate.h`. The Runtime workstream owns `src/runtime/`. The same source
 also builds as a standalone test target, so the project tests the logic once.
 
 The gate uses the real workspace and the real seam calls. Every case uses a
@@ -784,7 +784,7 @@ fast-accumulation contract. Step 7 is the tensor-core attention. Step 8 ties
 the graph to the device.
 
 The golden values come from the CPU reference with a fixed seed. They live in
-`src/hw_gate.cc`, not in a committed fixture, so the gate needs no torch at
+`src/runtime/hw_gate.cc`, not in a committed fixture, so the gate needs no torch at
 run time.
 
 #### The integration into training
@@ -800,9 +800,9 @@ run time.
 `auto` skips the gate on a resume when the checkpoint carries a passing stamp
 for the same commit and the same device.
 
-Put the call in `src/train.cc` inside `Train()`. Put it after the model and
+Put the call in `src/harness/train.cc` inside `Train()`. Put it after the model and
 the workspace exist, and before the first step. The analytic bound report at
-`src/train.cc` is the place to put it beside.
+`src/harness/train.cc` is the place to put it beside.
 
 On a mismatch, the gate logs the failing case with the two values. The process
 then exits with code 2.
@@ -831,7 +831,7 @@ the production shape.
 #### The warmup variant
 
 The learning-rate warmup is a schedule, not a correctness phase
-(`src/optim.cc`). Keep it separate.
+(`src/optim/optim.cc`). Keep it separate.
 
 If the operator wants a live check, add `--hw-check=warmup`. That mode logs
 the loss and the gradient norm of the first `N` steps. The operator compares
@@ -841,7 +841,7 @@ production step time.
 #### The continuous integration twin
 
 Add `//tests:hw_gate_cuda_test` with the tags `gpu` and `manual`. The target
-links the same `src/hw_gate.cc`. Run it through
+links the same `src/runtime/hw_gate.cc`. Run it through
 `tools/nanochat test --gpu`. It is the same check, without a training run
 around it.
 
@@ -1030,12 +1030,12 @@ eleven legs. `docs/precision.md` states the scheme, the band of each phase, and
 what a low-precision build does not compare.
 
 One phase has a golden of its own. `//tests:oracle_test` and
-`//src:model_oracle_test` compare `debug_state.bin` in an fp32 build and
+`//src/graph:model_oracle_test` compare `debug_state.bin` in an fp32 build and
 `debug_state_bf16.bin` in a bf16 build, which `tools/dump_fixtures.py oracle
 --precision bf16` writes from the reference's own bf16 path. A missing golden is
 a named failure, not a skip. The other five phases add no golden, and fp8 adds
 none at all: the fixture model has no matrix multiply that
-`src/fp8_policy.h` would convert, so an fp8 golden would duplicate a bf16 one.
+`src/graph/fp8_policy.h` would convert, so an fp8 golden would duplicate a bf16 one.
 
 | Artifact | Test | Bound |
 |---|---|---|
@@ -1061,7 +1061,7 @@ two Bazel targets. One committed fixture is the reference.
   compares its section against the fixture in process.
 - The **emulation leg** runs the same target under `--config=sim`.
 - The **device leg is retired.** The target that shared this source and carried
-  the `gpu` tag was removed when `src/ops.cc` began to refuse a run whose
+  the `gpu` tag was removed when `src/graph/ops.cc` began to refuse a run whose
   narrowest pointwise pass moves less than one launch of traffic
   (`include/nanochat/pointwise_class.h`). The trace is pinned to the shape of the
   committed golden, so a device run needs a new fixture, not a new flag.
@@ -1077,7 +1077,7 @@ emitter pins the thread count to one.
 #### Fixture format
 
 The fixture reuses the little-endian record layout of the `NCHKPT01` container
-(`src/data.cc`) under its own magic `NANONUM1`. The container is `[8-byte
+(`src/data/data.cc`) under its own magic `NANONUM1`. The container is `[8-byte
 magic][u32 version][u32 count]`, then one record per `[u16 name length][name][u8
 dtype][u8 width][u64 shape...][payload]`.
 
@@ -1159,7 +1159,7 @@ seed = 42
 steps = 5
 ```
 
-`padded_vocab_size` is a separate field. `src/model.cc` reads it directly. If
+`padded_vocab_size` is a separate field. `src/graph/model.cc` reads it directly. If
 the test leaves the field at the default 32768, the classifier stays wide and
 the logits use about 268 MB.
 
@@ -1305,7 +1305,7 @@ unit.
 | The parity gates | The stage: a loss, a gradient norm, a count of bits per byte |
 | The numeric trace | The record: `fp32/gen/ids`, `eval/argmax/<b>` |
 
-A stage is wider than one seam entry. `QkPrepForward` of `src/ops.cc` composes
+A stage is wider than one seam entry. `QkPrepForward` of `src/graph/ops.cc` composes
 one reduction and four pointwise calls for the norm of the query, then one more
 pointwise call for its rotation. It composes the same six for the key. So one
 stage reaches the seam twelve times, and the fused path reaches it once. A wrong
@@ -1319,7 +1319,7 @@ the parameters, so the tests do not show what a real step calls, in what order,
 or with which parameter values. A divergence that needs a shape the test does
 not build stays invisible.
 
-One composition also carries two arithmetic paths. `src/ops.cc` reads one
+One composition also carries two arithmetic paths. `src/graph/ops.cc` reads one
 override bit per composition, and each bit swaps a whole composition for one
 fused entry. Three compositions carry a bit today:
 `kFeatureOverrideRmsNorm`, `kFeatureOverrideQkPrep`, and
@@ -1386,7 +1386,7 @@ unblock them.
 **The record and the recorder.** `tests/replay.h` and
 `tests/replay_recorder.cc`. The recorder defines every entry of the seam, so it
 *is* the seam of the replay binary. A seam entry that the recorder misses is a
-link error at `//src:ops`, so the list cannot drift, and no ledger or count
+link error at `//src/graph:ops`, so the list cannot drift, and no ledger or count
 guards it. The recorder forwards each call to the `CpuRef` name and appends one
 record:
 
@@ -1399,7 +1399,7 @@ record:
 - a snapshot of every input, taken at call time, and a snapshot of every output,
   taken after the call returns.
 
-The snapshot is not optional. `src/ops.cc` passes a stack buffer to
+The snapshot is not optional. `src/graph/ops.cc` passes a stack buffer to
 `kernels::Memcpy` from inside the non-fused `RmsNormForward`, and that buffer
 lives only for the call.
 
@@ -1413,7 +1413,7 @@ re-enter the recorder.
 `GetCaps` needs one decision. It answers `CpuRefGetCaps()` with two changes.
 `is_device` stays false, and the recorder sets the override bits that
 `NANOCHAT_REPLAY_FEATURES` names. `is_device` false keeps the pointwise floor of
-`src/ops.cc` out of a tiny step, and the override bits choose the fused path or
+`src/graph/ops.cc` out of a tiny step, and the override bits choose the fused path or
 the composition. `Fused()` caches the answer in a function-local static, so one
 process states one feature set. The runner supplies the variable, and one
 process runs one feature set.
@@ -1492,20 +1492,19 @@ Acceptance has five clauses.
    workstream.
 4. A run with an override bit set records that composition's fused entry. A run
    with the bit clear records the composition and no fused entry. Clause 4 runs
-   for the three override bits of `src/ops.cc`, so the two arithmetic paths of
+   for the three override bits of `src/graph/ops.cc`, so the two arithmetic paths of
    one composition are compared on one input. `kFeatureFusedAttention` carries
-   no branch in `src/ops.cc`, so it changes no record.
+   no branch in `src/graph/ops.cc`, so it changes no record.
 5. The wall clock of one run stays under 5 seconds.
 
 ### The landings
 
-- **The graph split.** The Workflow workstream owns `src/ops.cc`, and the
-  Build workstream owns `src/BUILD.bazel`. A new `//src:ops` library compiles
-  `src/ops.cc` alone. It keeps the `NANOCHAT_SIMULATOR` select that
-  `//src:model` states today, and `//src:model` takes `":ops"` in its
-  dependencies. The
-  include list of `src/ops.cc` is `src/ops.h`, `nanochat/kernels.h`,
-  `nanochat/pointwise_class.h`, and `src/kernel_params_check.h`, so the library
+- **The graph split.** The Workflow workstream owns `src/graph/ops.cc`, and the
+  Harness workstream owns `src/BUILD.bazel`. The `//src/graph:ops` library
+  compiles `src/graph/ops.cc` alone. It keeps the `NANOCHAT_SIMULATOR` select,
+  and `//src/graph:model` takes `":ops"` in its dependencies. The
+  include list of `src/graph/ops.cc` is `src/graph/ops.h`, `nanochat/kernels.h`,
+  `nanochat/pointwise_class.h`, and `src/graph/kernel_params_check.h`, so the library
   is a leaf. The split is needed because `//src:model` links the backend the
   build selects, and that backend defines the seam names the recorder must own.
 - **The declarations.** The Runtime workstream owns
@@ -1564,7 +1563,7 @@ Acceptance has five clauses.
   clause 2 checks the clean run, and neither one proves a snapshot is faithful.
   Keep the size rule of one entry beside that entry in the recorder.
 - A recorded pointer may address a block the recorder did not allocate, if a
-  caller passes a stack buffer, which `src/ops.cc` does. The recorder stores the
+  caller passes a stack buffer, which `src/graph/ops.cc` does. The recorder stores the
   bytes and not the address, so the replay reads the snapshot. A pointer the
   replay cannot resolve is a recorded error and not a silent zero.
 - The replay judges the seam, not the graphs. A wrong composition order is

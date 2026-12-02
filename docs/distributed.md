@@ -72,7 +72,7 @@ The model exposes every gradient through `ParamView`. The `grad` pointer and
 the `count` field are all the synchronization needs. So the seam is small and
 it needs no change to a frozen header.
 
-New header `src/distributed.h`:
+New header `src/runtime/distributed.h`:
 
 ```cpp
 namespace nanochat {
@@ -99,9 +99,9 @@ std::unique_ptr<GradientSync> CreateGradientSync(const DistributedConfig& config
 
 Rules:
 
-- `src/distributed.h` includes only `nanochat/tensor.h` and the standard
+- `src/runtime/distributed.h` includes only `nanochat/tensor.h` and the standard
   library.
-- The host reference lives in `src/distributed.cc`. The device-specific
+- The host reference lives in `src/runtime/distributed.cc`. The device-specific
   factory lives in the backend, and the build selects it at link time in P3.
 - The `src` layer never includes a vendor header.
 - The seam method is `AllReduceSum`. The harness supplies the `1 / world_size`
@@ -115,7 +115,7 @@ backend. There is no host-reference fallback on the CUDA path.
 
 | Implementation | File | Use |
 |---|---|---|
-| Host reference | `src/distributed.cc` | The CPU backend and the CPU tests |
+| Host reference | `src/runtime/distributed.cc` | The CPU backend and the CPU tests |
 | Native ring | `backends/cuda/collective/native_sync.cu` | The CUDA backend, and the only collective |
 
 The native ring runs a ring reduce-scatter + all-gather over
@@ -254,7 +254,7 @@ Track 3 uses AdamW plus Muon. `OptimizerConfig` exposes the learning rates,
 AdamW uses betas (0.8, 0.95), epsilon 1e-10, and a weight decay of 0.001. Muon
 uses a weight decay of 0.05.
 
-Two values are not representable. `src/optim.cc` hardcodes the AdamW betas and
+Two values are not representable. `src/optim/optim.cc` hardcodes the AdamW betas and
 the AdamW weight decay, and `OptimizerConfig::weight_decay` has no effect. So
 the preset sets the learning rates, `adam_eps`, and the schedule, and records
 the gap in a comment. A follow-up must express the betas and the AdamW decay,
@@ -318,7 +318,7 @@ then the `NANOCHAT_*` variable, then the default.
 The names follow `torchrun`, so `nanochat_cli train` also runs under
 `torchrun`, `mpirun`, or a shell loop. On one node `NANOCHAT_LOCAL_RANK`
 equals `NANOCHAT_RANK`; the variable exists for a later multi-node change.
-`src/cli.h` holds the two helpers `EnvInt` and `EnvString`.
+`src/harness/cli.h` holds the two helpers `EnvInt` and `EnvString`.
 
 A C++ launcher would move host tooling into L6 and would run before the
 sandbox, so it could not apply the sandbox itself. The project does not add
@@ -351,7 +351,7 @@ def loss_rows(result) -> list[dict]: ...
 ```
 
 The summary carries the per-rank return code, the log path, the stdio path,
-and the seconds. `Logger::Log` in `src/train.cc` writes the log line, and one
+and the seconds. `Logger::Log` in `src/harness/train.cc` writes the log line, and one
 fixture test pins the format.
 
 ### When to use the mesh instead
@@ -389,7 +389,7 @@ stored one are never opened, so a resume costs no replay. A `Reset` after that
 opens the next epoch, and it starts at position 0. Both drivers resume this
 way: the in-process `MeshTrainDriver` and the multi-process `TrainLoop`. The
 sidecar keeps the main checkpoint byte-identical across ranks, so the
-checkpoint hash check stays valid, and `//src:train_parallel_test` pins the
+checkpoint hash check stays valid, and `//src/harness:train_parallel_test` pins the
 exact resume.
 
 Both drivers share this rule, and both stay. The mesh driver is the target
@@ -402,9 +402,9 @@ path.
 
 | Tier | Test | Gate |
 |---|---|---|
-| T0 CPU | `//src:distributed_test` | A two-process sum returns the correct buffer |
-| T0 CPU | `//src:train_parallel_test` | The mean scale, two equal ranks, and an exact resume |
-| T0 CPU | `//src:data_test` | The sharded start and the data cursor round-trip |
+| T0 CPU | `//src/runtime:distributed_test` | A two-process sum returns the correct buffer |
+| T0 CPU | `//src/harness:train_parallel_test` | The mean scale, two equal ranks, and an exact resume |
+| T0 CPU | `//src/data:data_test` | The sharded start and the data cursor round-trip |
 | T0 CPU | `//backends/cuda/collective:schedule_test` | The ring at world sizes 1, 2, 4, and 8 |
 | T1 GPU | `//backends/cuda/collective:nvlink_test` | The native ring sum matches the host reference |
 | T2 GPU | A two-rank run versus one rank | The validation loss matches one rank |
@@ -490,12 +490,12 @@ The step arithmetic already lives in C++ and is correct.
 | Gradient accumulation | `Model::BackwardAccumulate(scale)` |
 | Weighted policy-gradient backward | `Model::BackwardWeighted(row_weights, scale)` |
 | Forward plus backward plus one optimizer step | `Model::TrainStep` |
-| Valid-token normalization | `CountValidTargets` (`src/model.cc`) |
+| Valid-token normalization | `CountValidTargets` (`src/graph/model.cc`) |
 | Batched, tokenizer-agnostic sampling | `GenerateBatch` |
-| AdamW and Muon | `src/optim.cc` |
+| AdamW and Muon | `src/optim/optim.cc` |
 | Learning-rate schedule | `Scheduler` (`include/nanochat/scheduler.h`) |
 | Checkpoint container and optimizer state | `Checkpointer`, `Checkpoint` |
-| Step loop, logging, evaluation, checkpoint interval | `TrainLoop` (`src/train.cc`) |
+| Step loop, logging, evaluation, checkpoint interval | `TrainLoop` (`src/harness/train.cc`) |
 
 The gaps are in the driver, not in the arithmetic. `TrainLoop` reads parquet
 documents through `DataLoader` and uses the unweighted path only. The mesh
@@ -529,7 +529,7 @@ stays in C++.
 
 Two gaps remain. `Trainer` still owns gradient accumulation and the epoch
 reset in Python, and only a per-step loss fixture gates it against
-`src/train.cc`. The supervised and reinforcement-learning stages have no
+`src/harness/train.cc`. The supervised and reinforcement-learning stages have no
 `SftTrainer` and no `RlTrainer`; post-training.md [a standalone run on a
 GPU](post-training.md#a-standalone-run-on-a-gpu) lists what those need.
 

@@ -6,7 +6,7 @@ workflow, optimizer, and model run before any GPU kernel exists.
 
 It is also the proof of the primitive and composition tier
 (`docs/kernels.md`): the loops in `kernels.cc` are
-the primitives, `src/ops.cc` is the definition of the compositions over them, and
+the primitives, `src/graph/ops.cc` is the definition of the compositions over them, and
 this backend trades speed for clarity on purpose.
 
 - `kernels.cc` — all eleven compute families, `Gemm`, the two reductions, and the
@@ -32,7 +32,7 @@ against. JSON holds no comments, so the reasoning lives here.
 **The format is shared.** The file carries `"format": "nanochat.caps/1"`, the
 capability vocabulary number (`docs/contract.md`, the current versions), and a
 `devices` array with one entry, so the same derivation in
-`src/device_profile.cc` reads every backend's file. The entry has the device
+`src/spec/device_profile.cc` reads every backend's file. The entry has the device
 facts and rates that `include/nanochat/device_profile.h` reads. Precision
 support comes from `features[]`. The rates are zero because the
 host has no launch cost, HBM rate, or tensor cores, and `is_device` is false.
@@ -56,7 +56,7 @@ the same two updates.
 **It declares no fused-override bit, and that is the point.** The four
 `override_*` bits are absent, so on this backend the planner resolves every
 composition to the composition path: `RmsNorm`, `QkPrep`, `Classifier`, and
-`ValueGate` are served by `src/ops.cc` here and never by a single-kernel
+`ValueGate` are served by `src/graph/ops.cc` here and never by a single-kernel
 replacement. That is section 7.4's consequence expressed as data rather than as
 prose, and `caps_test.cc` fails if an `override_*` name appears in the file.
 
@@ -97,7 +97,7 @@ registration, and `grad_norm` and `attention` have no bit to register against.
 **Fused families still in the tree, and why.** `kernels.cc` still implements
 `RmsNormForward`/`RmsNormBackward`, `QkPrepForward`/`QkPrepBackward`,
 `ClassifierForward`/`ClassifierBackward`, and `ValueGateForward`/
-`ValueGateBackward`, because `src/ops.cc` and `src/model.cc` call those symbols
+`ValueGateBackward`, because `src/graph/ops.cc` and `src/graph/model.cc` call those symbols
 today and the tree has to keep building. They are **follow-up removals**: each
 one is deleted once `src/` calls the composition instead, in the same change set
 that stops needing the symbol. The declaration already says what the planner will

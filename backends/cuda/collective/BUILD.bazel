@@ -25,8 +25,8 @@ cc_library(
     defines = precision_defines(),
     deps = [
         "//include/nanochat:nanochat",
-        "//src:distributed_seam",
-        "//src:rendezvous",
+        "//src/runtime:distributed_seam",
+        "//src/runtime:rendezvous",
     ],
 )
 
@@ -70,7 +70,7 @@ cc_library(
     deps = [
         ":transport",
         "//include/nanochat:nanochat",
-        "//src:rendezvous",
+        "//src/runtime:rendezvous",
     ],
 )
 
@@ -92,8 +92,8 @@ cuda_library(
             ":transport",
             "//backends/cuda:device",
             "//include/nanochat:nanochat",
-            "//src:distributed_seam",
-            "//src:rendezvous",
+            "//src/runtime:distributed_seam",
+            "//src/runtime:rendezvous",
         ],
         "//conditions:default": [],
     }),
@@ -152,7 +152,7 @@ cc_test(
             ":native_sync",
             "//backends/cuda:device",
             "//include/nanochat:nanochat",
-            "//src:distributed_seam",
+            "//src/runtime:distributed_seam",
         ],
         "//conditions:default": [],
     }) + gtest_deps(),

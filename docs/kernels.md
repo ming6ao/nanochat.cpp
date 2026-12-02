@@ -15,12 +15,12 @@ The tier of an entry says who supplies the work.
 |---|---|---|
 | Primitive | the twenty entries named below | the backend |
 | Stateful | `AdamWUpdate`, `MuonUpdate` | the backend, for training, declared by a bit |
-| Composition | `RmsNorm`, `QkPrep`, `Classifier`, the value gate, `GradNorm`, `ScalarDot`, `SumFp32` | `src/ops.cc`, once, for every backend |
+| Composition | `RmsNorm`, `QkPrep`, `Classifier`, the value gate, `GradNorm`, `ScalarDot`, `SumFp32` | `src/graph/ops.cc`, once, for every backend |
 | Fused override | a single-kernel replacement for one composition | a backend, optional, behind a capability bit |
 
 The tiers are separate because the owners differ. The composition tier is
-`src/ops.cc`, and the Workflow workstream owns it. The stateful tier is
-`src/optim.cc`, and the Optimizer workstream owns it. A fused override belongs
+`src/graph/ops.cc`, and the Workflow workstream owns it. The stateful tier is
+`src/optim/optim.cc`, and the Optimizer workstream owns it. A fused override belongs
 to the backend that writes it.
 
 The optimizers are not compositions. `AdamWUpdate` carries per-parameter-group
@@ -112,7 +112,7 @@ Three conditions keep the chain honest.
 1. **The composition defines the semantics.** A fused override is an
    optimization, and both paths satisfy the same fixture within the record
    classes of [testing.md](testing.md#oracle-fixtures).
-2. **`src/ops.cc` is the composition tier.** Every function there is
+2. **`src/graph/ops.cc` is the composition tier.** Every function there is
    expressible over primitives alone, and each fused kernel lives in the
    backend as an override.
 3. **The resolution happens once.** The planner records the choice, and a launch
@@ -157,7 +157,7 @@ The contract model below states what the one version covers.
 ### A parameter check in a debug build
 
 The seam has no failure channel, so a bad parameter is a wrong number rather
-than a status. `src/kernel_params_check.h` gives a composition in `src/ops.cc`
+than a status. `src/graph/kernel_params_check.h` gives a composition in `src/graph/ops.cc`
 one way to state what the entry it calls assumes, and a debug build then names
 the boundary and the condition that a caller broke.
 
@@ -438,7 +438,7 @@ launch-bound 5 by 12 group shows why the split matters. Three rows of the
 sample are 1.96 ms of it, and all three are launch cost.
 
 **The fp8 tier is withdrawn.** `GemmScaledFp8` reaches cublasLt, and the
-callers are three sites in `src/ops.cc` and one in `src/hw_gate.cc`. The
+callers are three sites in `src/graph/ops.cc` and one in `src/runtime/hw_gate.cc`. The
 vendor fp8 arm held the tier's only device instantiation, and it left the tree
 with the rest of the vendor mainloop. The tier is therefore refused on the
 host and withdrawn in [the contract versions](contract.md#the-four-contracts).
@@ -478,7 +478,7 @@ number.
    0.014 to 0.43 and the fixed part was 3.46 ms a call, which is far more than
    the products themselves. `kernels::GetCaps` reads the device's properties
    from the driver, and the launcher asked it on every call. It is one static
-   now. The same rule is what `src/ops.cc` states about the same question.
+   now. The same rule is what `src/graph/ops.cc` states about the same question.
 2. **The body re-read the operands of every block.** A block read a whole A
    panel and a whole B panel for its own tile and shared neither with a
    neighbour, so the steady state was the memory system and not the tensor core.
@@ -685,7 +685,7 @@ production passes, so three of them are under it and a kernel change closes
 that gap, not a threshold change.
 
 **This rule stops a step, and it does not stop a kernel.** The rule lives
-above the seam (`include/nanochat/pointwise_class.h`), and `src/ops.cc`
+above the seam (`include/nanochat/pointwise_class.h`), and `src/graph/ops.cc`
 applies it at every pointwise call the graph issues: a pass under the floor
 ends the process with `fatal: unsupported pointwise pass`, the code, both
 numbers, and the count that would clear it. It is applied on a real device
@@ -811,10 +811,10 @@ about 17 GB less traffic per step.
 
 **The count applies to the fused classifier entry, and a GPU runs it.**
 `backends/cuda/caps.json` declares `override_classifier` on both `h100` and
-`t4`, so the CUDA path takes the fused kernel. `src/ops.cc` takes the
+`t4`, so the CUDA path takes the fused kernel. `src/graph/ops.cc` takes the
 composition only on a device without the bit. The CPU backend, the reference
 values, and the evaluation path keep the composition, and
-`src/reference_caps_test.cc` pins that the reference mask has no such bit.
+`src/spec/reference_caps_test.cc` pins that the reference mask has no such bit.
 
 The seam change is additive, and the architect owns the header. It landed with
 the two new arguments trailing and defaulted, so no call site moved:
@@ -839,7 +839,7 @@ behaviour, so the kernel test compares the two paths.
 
 `ops::ClassifierBackward` returns a bool that says whether the call folded the
 scale. Only the fused arm can fold it, and the composition must still see its
-pass. `src/model.cc` allocates `classifier_stats_` as `2 * rows` floats. It
+pass. `src/graph/model.cc` allocates `classifier_stats_` as `2 * rows` floats. It
 fills that buffer on the training forward only, and drops the full-buffer
 `kScale` pass when the call folded. The weighted path states `dlogit_scale` of
 one, because its per-row array already carries `scale / divisor`. It therefore
@@ -872,7 +872,7 @@ width and one that does not, and it did not run here.
 **The rejected option.** `llm.c` overwrites the logits buffer with the
 gradients, which would remove `dlogits_` and 4.3 GB of arena. This tree cannot
 do it. `BackwardAccumulate` may run more than once per forward pass, and
-`src/harness_test.cc` calls it twice with a half scale. The second call would
+`src/harness/harness_test.cc` calls it twice with a half scale. The second call would
 read gradients where it expects logits.
 
 ## See also

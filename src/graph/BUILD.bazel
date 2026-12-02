@@ -1,0 +1,269 @@
+# src/graph/ — the fixed graphs and the composite operations they call. The
+# operator layer (`ops`) carries the backend selection, so the graph and its
+# consumers link the backend the product links.
+
+load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
+load("//:nanochat.bzl", "gtest_deps", "nanochat_copts", "precision_defines")
+
+package(default_visibility = ["//visibility:public"])
+
+# The composite operations the graphs call: the fused RmsNorm, the attention
+# block, the MLP, the smear, the loss, and the Muon step. `--config=sim`
+# compiles the reference engine's capability override here, because `ops.cc` is
+# the one file that tells a simulated answer from a real device.
+cc_library(
+    name = "ops",
+    srcs = ["ops.cc"],
+    hdrs = [
+        # The fp8 eligibility policy, beside the graph that reads it.
+        "fp8_policy.h",
+        # The debug-only seam precondition check `ops.cc` calls at each family
+        # boundary (docs/kernels.md#a-parameter-check-in-a-debug-build).
+        "kernel_params_check.h",
+        "ops.h",
+    ],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    # The define is local to this library: `ops.cc` reads it to tell a simulated
+    # answer from a real device, and no dependent inherits it.
+    local_defines = select({
+        "//:sim": ["NANOCHAT_SIMULATOR"],
+        "//conditions:default": [],
+    }),
+    deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        "//include/nanochat:nanochat",
+    ] + select({
+        "//:backend_cuda": ["//backends/cuda:all_kernels"],
+        "//:backend_cpu": ["//backends/cpu"],
+        "//:backend_cudasim": ["//backends/cudasim:cudasim"],
+    }),
+)
+
+# The fixed train graph (`model.cc`), the two inference graphs (`generate.cc`),
+# and the factory that builds them from a spec. `model_factory.cc` stays in this
+# target because it is the body of the two public `Model::Create` overloads
+# (docs/model.md#public-api): it constructs `TrainModel`, and `model.cc` calls
+# it, so a separate library would be a cycle. `inference_view.cc` stays for the
+# same reason: it is the one source file that pairs the read-only view with
+# `model_impl.h`, so the inference graph itself names no training type.
+cc_library(
+    name = "model",
+    srcs = [
+        "generate.cc",
+        "inference_view.cc",
+        "model.cc",
+        "model_factory.cc",
+    ],
+    hdrs = [
+        "generate.h",
+        "inference_view.h",
+        "model_factory.h",
+        "model_impl.h",
+    ],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        # `model_factory.cc` reads the spec and builds the plan once.
+        "//src/spec:model_spec",
+        "//src/spec:plan",
+        # `inference_view.cc` and `generate.cc` stage through the tensor arena.
+        "//src/runtime:logger",
+        "//src/runtime:tensor",
+        "//include/nanochat:nanochat",
+        ":ops",
+    ],
+)
+
+# Model oracle parity: loads the committed CPU fixture and compares the model's
+# forward logits, loss, and every parameter gradient. A bf16 build reads the
+# bf16 golden of the same phase, so it is declared here too.
+cc_test(
+    name = "model_oracle_test",
+    srcs = ["model_oracle_test.cc"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    data = [
+        "//tests:data/models/nanochat-default/debug_state.bin",
+        "//tests:data/models/nanochat-default/debug_state_bf16.bin",
+    ],
+    args = ["$(rootpath //tests:data/models/nanochat-default/debug_state.bin)"],
+    deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        ":model",
+        "//include/nanochat:nanochat",
+        "//tests:oracle_fixture",
+    ] + gtest_deps(),
+    size = "small",
+)
+
+# CUDA flavor of the oracle-parity test: same source and fixture, but linked
+# against the CUDA backend under `--config=cuda` (which `tools/nanochat test
+# --gpu` selects). The `gpu` tag keeps it out of the default CPU test loop.
+cc_test(
+    name = "model_oracle_gpu_test",
+    srcs = ["model_oracle_test.cc"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    data = ["//tests:data/models/nanochat-default/debug_state.bin"],
+    args = ["$(rootpath //tests:data/models/nanochat-default/debug_state.bin)"],
+    deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        ":model",
+        "//include/nanochat:nanochat",
+        "//tests:oracle_fixture",
+    ] + gtest_deps(),
+    size = "small",
+    tags = ["gpu"],
+)
+
+# Configuration validation catches invalid graph dimensions and metadata before
+# model allocation, and the spec must derive today's `Config` field by field.
+cc_test(
+    name = "config_test",
+    srcs = ["config_test.cc"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    # The spec-equality check reads the flagship package's own description.
+    data = ["//models/nanochat-default:files"],
+    deps = [
+        ":model",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        "//include/nanochat:nanochat",
+    ] + gtest_deps(),
+    size = "small",
+)
+
+# The model factory's three-state selector (docs/model.md#public-api): the
+# plan-less `Create(config)` builds a model with no plan, and the named selector
+# reads a spec, so the same `Config` is accepted by one source and rejected by
+# the other.
+cc_test(
+    name = "model_factory_test",
+    srcs = ["model_factory_test.cc"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        ":model",
+        "//src/spec:plan",
+        "//include/nanochat:nanochat",
+    ] + gtest_deps(),
+    size = "small",
+)
+
+# Supplementary finite-difference check over every parameter, including the two
+# projections and `smear_lambda` that the fixture zero-initializes.
+cc_test(
+    name = "model_gradient_test",
+    srcs = ["model_gradient_test.cc"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        ":model",
+        "//include/nanochat:nanochat",
+    ] + gtest_deps(),
+    size = "small",
+)
+
+# Prefill/decode consistency and batched generation.
+cc_test(
+    name = "generate_test",
+    srcs = ["generate_test.cc"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        ":model",
+        "//include/nanochat:nanochat",
+    ] + gtest_deps(),
+    size = "small",
+)
+
+# CUDA flavor of the prefill/decode consistency test.
+cc_test(
+    name = "generate_gpu_test",
+    srcs = ["generate_test.cc"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        ":model",
+        "//include/nanochat:nanochat",
+    ] + gtest_deps(),
+    size = "small",
+    tags = ["gpu"],
+)
+
+# Grad mode: the forward-only path reproduces the training forward row for row,
+# the classifier tiling path agrees, and the evaluation arena is much smaller
+# than the training arena.
+cc_test(
+    name = "grad_mode_test",
+    srcs = ["grad_mode_test.cc"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        ":model",
+        "//include/nanochat:nanochat",
+    ] + gtest_deps(),
+    size = "small",
+)
+
+# CUDA flavor of the grad-mode test.
+cc_test(
+    name = "grad_mode_gpu_test",
+    srcs = ["grad_mode_test.cc"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        ":model",
+        "//include/nanochat:nanochat",
+    ] + gtest_deps(),
+    size = "small",
+    tags = ["gpu"],
+)
+
+# Masked loss and the weighted backward: the divisor of the forward mean, the
+# ignored target, the weighted backward, and the row weight.
+cc_test(
+    name = "masked_loss_test",
+    srcs = ["masked_loss_test.cc"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        ":model",
+        "//include/nanochat:nanochat",
+    ] + gtest_deps(),
+    size = "small",
+)
+
+test_suite(
+    name = "all",
+    tests = [
+        ":config_test",
+        ":generate_test",
+        ":grad_mode_test",
+        ":masked_loss_test",
+        ":model_factory_test",
+        ":model_gradient_test",
+        ":model_oracle_test",
+    ],
+)

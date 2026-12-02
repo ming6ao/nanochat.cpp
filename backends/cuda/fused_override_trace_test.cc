@@ -214,8 +214,8 @@ void TraceClassifier(const char* name) {
   p.ignore_index = -1;
   // The per-row weights are read by the *device* kernel, so the pointer the
   // backend receives is device memory; the host reference reads the same values
-  // from the host copy. `src/model.cc` stages them the same way, so the two
-  // params blocks below differ only in the memory the pointer names.
+  // from the host copy. `src/graph/model.cc` stages them the same way, so the
+  // two params blocks below differ only in the memory the pointer names.
   const std::vector<float> row_scale = {1.0f, 0.5f, 2.0f, 1.0f};
   DevBuf<float> row_scale_dev(row_scale);
   ClassifierParams device_params = p;

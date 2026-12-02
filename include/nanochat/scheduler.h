@@ -42,11 +42,11 @@ class Scheduler {
   // `MuonMomentum(int step)` keep their indexing and the SFT driver restarts
   // its counter at 1 after the warm start.
   //
-  // The pretraining driver (`src/train.cc`) is the caller that uses this one.
-  // The SFT driver (`src/sft_command.cc`) uses `LrMultiplierForProgress`
-  // instead (design decision D1), because a finetune's schedule follows the
-  // fraction of the run that happened, not a step total fixed before the run
-  // started.
+  // The pretraining driver (`src/harness/train.cc`) is the caller that uses
+  // this one. The SFT driver (`src/harness/sft_command.cc`) uses
+  // `LrMultiplierForProgress` instead (design decision D1), because a
+  // finetune's schedule follows the fraction of the run that happened, not a
+  // step total fixed before the run started.
   float LrMultiplier(int step) const;
 
   // The SFT learning-rate multiplier, indexed by `progress`, the fraction of
@@ -69,8 +69,8 @@ class Scheduler {
   //
   // The caller feeds the running maximum of the reference `approx_progress`
   // , so `progress` is monotone non-decreasing within one run.
-  // `src/optim.cc` implements this beside `LrMultiplier`, and nothing else
-  // defines the curve.
+  // `src/optim/optim.cc` implements this beside `LrMultiplier`, and nothing
+  // else defines the curve.
   float LrMultiplierForProgress(float progress) const;
 
   // Muon momentum: warm up from `muon_momentum_start` to

@@ -137,7 +137,7 @@ TEST(DispatchTest, TableMatchesTheCallSites) {
 }
 
 // Every Linear call of the throughput shape is one row, and the row matches it.
-// The three calls are the literals `src/ops.cc` issues: `LinearForward`
+// The three calls are the literals `src/graph/ops.cc` issues: `LinearForward`
 // transposes its weight, `LinearDgrad` transposes nothing, and `LinearWgrad`
 // transposes its first operand and stores fp32.
 TEST(DispatchTest, TableMatchesTheLinearCalls) {

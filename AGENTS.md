@@ -33,19 +33,20 @@ through the integrator.
 | Workstream | Owns | Depends on |
 |---|---|---|
 | **Architect / Integrator** | `include/nanochat/*.h`, `MODULE.bazel`, `.bazelrc`, top-level `BUILD` files, `tools/nanochat`, `python/nanochat_cpp/cli.py`, `python/nanochat_cpp/_entry.py`, `README.md`, `AGENTS.md`, `CONTRIBUTING.md`, `docs/**` | — |
-| **Contract** (the architect) | `docs/contract.md`, the frozen headers below, and this document | — |
+| **Contract** (the architect) | `docs/contract.md`, the frozen headers below, `src/spec/**` (the vocabulary, the model description, the plan, and the device table), and this document | — |
 | **Model owners** (one per model) | `models/<name>/**`: the definition and `tolerances.json`, never a fixture payload | `docs/**`, the frozen headers |
-| **Runtime** | `include/nanochat/tensor.h`, `src/tensor.cc`, `backends/cpu/` (`caps.json` is the device's single declaration; no header row is added per device) | frozen `kernels.h` |
+| **Runtime** | `include/nanochat/tensor.h`, `src/runtime/**`, `backends/cpu/` (`caps.json` is the device's single declaration; no header row is added per device) | frozen `kernels.h` |
 | **Oracle** | `tools/dump_*.py`, `tests/`, `tests/data/*.bin`, `tests/data/models/**` | frozen `tensor.h` |
 | **Kernel agents** (one per kernel file) | `backends/cuda/kernels/<kernel>.cu` + `<kernel>_test.cc` + `<kernel>_benchmark.cc` in the same directory | frozen `kernels.h` |
 | **Kernel agents** (shared) | `backends/cuda/kernels/testing/**` (host test scaffolding), `dev/kernels/**` (unpromoted prototypes) | — |
 | **Kernel agents** (the hand GEMM) | `backends/cuda/gemm/**` and `backends/cuda/gemm.cu` | frozen `kernels.h`, frozen `tensor.h` |
-| **Collective** | `backends/cuda/collective/**` | frozen `kernels.h`, `src/rendezvous.h` |
-| **Workflow** | `src/ops.cc`, `src/model.cc`, `src/generate.cc` (the rollout seed mix), and the private headers those units own: `src/model_factory.{h,cc}`, `src/inference_view.h`, `src/kernel_params_check.h`, `src/fp8_policy.h` | `kernels.h`, CPU backend |
-| **Optimizer** | `src/optim.cc` | `kernels.h` |
-| **Harness** | `src/cli.{h,cc}`, `src/command.h`, `src/commands.cc`, `src/nanochat_cli.cc`, `src/*_command.cc`, `src/plan_main.cc`, `src/train.cc`, `src/data.cc`, `src/eval.cc`, `src/performance_model.cc`, `src/device_profile.cc`, `include/nanochat/{data,scheduler,logger,mfu}.h` | Model API |
+| **Collective** | `backends/cuda/collective/**` | frozen `kernels.h`, `src/runtime/rendezvous.h` |
+| **Workflow** | `src/graph/**`: ops, the model, the factory, the inference view, generate (the rollout seed mix), and the private headers those units own | `kernels.h`, CPU backend |
+| **Optimizer** | `src/optim/**` | `kernels.h` |
+| **Harness** | `src/harness/**` (the flag parser, the command table, the loop, eval, the meter, the RL worker), `src/nanochat_cli.cc`, `src/plan_main.cc`, `include/nanochat/{data,scheduler,logger,mfu}.h` | Model API |
 | **Python surface** | `python/**` except `cli.py` and `_entry.py` (`pipeline.py` and `tests/pipeline_test.py` are here), `bindings/**`, `tools/modal/app.py`, `tools/modal/modal_app_test.py` | C ABI `capi.h`, Model API |
-| **Data pipeline** | `src/tokenizer/**`, `src/parquet/**`, `include/nanochat/{tokenizer,bpe_trainer}.h` | frozen `data.h` |
+| **Distributed** | `src/dist/**` (the mesh, the mesh collective, the mesh runtime, the mesh train driver), `include/nanochat/mesh*.h` | `src/harness/train.h`, the seam |
+| **Data pipeline** | `src/data/**`, `src/tokenizer/**`, `src/parquet/**`, `include/nanochat/{tokenizer,bpe_trainer}.h` | frozen `data.h` |
 | **Notebooks** | `notebooks/**` | `docs/hosts.md` |
 | **Simulator** | `tools/cuda_sim/**` (the API interposer, the emulation engine, `cuda_sim.map`, `check_symbols.py`), and `backends/cudasim/**` (the emulated backend: it serves the seam from the device sources, and it consumes `//backends/cpu:reference` and `//tools/cuda_sim/emu`) | `docs/emulation-engine.md`, frozen `tensor.h` |
 | **Build** | `MODULE.bazel`, `.bazelrc`, `BUILD.bazel` (setup only) | Architect |
@@ -57,11 +58,12 @@ workstream, because decision D9 gives each of its files an owner that already
 exists. `python/nanochat_cpp/pipeline.py` and `python/tests/pipeline_test.py`
 are the Python surface's, as are `tools/modal/app.py` and
 `tools/modal/modal_app_test.py`. `src/cli.{h,cc}` is the Harness's, beside
-`src/train_command.cc` and `src/nanochat_cli.cc`, so one workstream owns the
+`src/harness/train_command.cc` and `src/nanochat_cli.cc`, so one workstream owns the
 flag parser, the handler that reads it, and the binary that runs it.
-`src/generate.cc` is the Workflow's. A per-directory `BUILD.bazel` still
+`src/graph/generate.cc` is the Workflow's. A per-directory `BUILD.bazel` still
 belongs to the directory's owner (`AGENTS.md` §6), so `python/BUILD.bazel` is
-the Python surface's and `src/BUILD.bazel` is the owning workstream's; the
+the Python surface's and `src/BUILD.bazel` is the Harness's, because the two
+entry binaries and the test aggregation are its; the
 one stage binary is declared there and the chain's two tests in
 `python/BUILD.bazel`, so the root `BUILD.bazel` gains nothing.
 
@@ -287,7 +289,7 @@ The integrator runs, for each change that lands on `main`:
   gate](docs/post-training.md#the-integration-gate)): one job file, base then
   SFT then RL at the `demo` profile, over the
   committed fixtures and the real stage executables, about 5 s. It has no CUDA
-  twin: the chain's device leg was retired when `src/ops.cc` began to refuse a
+  twin: the chain's device leg was retired when `src/graph/ops.cc` began to refuse a
   run whose narrowest pointwise pass moves less than one launch of traffic
   (`include/nanochat/pointwise_class.h`). The floor is a shape floor, `rows *
   hidden` of at least 2.51 million, and the `demo` profile is 4,096 rows of

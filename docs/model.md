@@ -1,8 +1,8 @@
 # The model, its graphs, and the optimizer
 
 The model is a fixed set of five graphs over a described architecture. There
-is no autograd engine and no runtime topology: `src/model.cc` holds the train
-forward and backward, and `src/generate.cc` holds prefill, decode, and
+is no autograd engine and no runtime topology: `src/graph/model.cc` holds the train
+forward and backward, and `src/graph/generate.cc` holds prefill, decode, and
 generate. This page states what each graph is, how the description and the
 workspace work, and how to drive the model from C++ and from the command line.
 
@@ -22,7 +22,7 @@ Use it through `Model::Create` for a graph, `GenerateBatch` for sampling, and
 The topology lives in exactly two files: `model.cc` (train forward + backward)
 and `generate.cc` (prefill + decode + generate). No other file knows the
 architecture. Inference reads the weights through one narrow view,
-`src/inference_view.h`, so it names no training type and includes no training
+`src/graph/inference_view.h`, so it names no training type and includes no training
 header.
 
 ### No autograd engine
@@ -126,9 +126,9 @@ is what lets the emulation tier prove a backend before that backend exists.
 
 ### Who reads the plan
 
-`Model::Create` builds a plan before it allocates. `//src:plan_main` prints one,
+`Model::Create` builds a plan before it allocates. `//src/spec:plan_main` prints one,
 and `tools/nanochat doctor` runs it with a probe description, so a user sees the
-plan before a model loads. Two tests hold it: `//src:plan_test` for the same
+plan before a model loads. Two tests hold it: `//src/spec:plan_test` for the same
 device cases and `//tests:plan_gate_test` for the gate.
 
 ## The model description
@@ -170,7 +170,7 @@ slots its backward reads, and [the slot rule](contract.md#saved-slots-and-the-wo
 states how the workspace follows that declaration. None of the list is copied
 here.
 
-`src/model_spec.cc` holds the strings a `spec.json` may name. The tree accepts
+`src/spec/model_spec.cc` holds the strings a `spec.json` may name. The tree accepts
 `rms_norm`, `causal` or `sliding_window`, `rope` or `none`, `relu_square`, and
 `plain` or `blend`. A block that names any other string is refused at load with
 its name in the error.
@@ -187,7 +187,7 @@ value gate is the ResFormer mechanism that comes with it:
 (alternating, and always the last), so the gate's three slots are declared for
 the kind and are live only on those layers.
 
-The slot names above are the `BlockActivations` fields in `src/ops.h`, so the
+The slot names above are the `BlockActivations` fields in `src/graph/ops.h`, so the
 declaration and the workspace are the same list rather than two lists that
 must agree. A composition reads only the slots its kinds declare, which is
 what lets a fused override and a composition share one workspace
@@ -204,7 +204,7 @@ The rule from model-bringup.md:
 
 > One definition of semantics. N implementations. One golden trace.
 
-The composition in `src/ops.cc` defines what a kind computes. A fused kernel
+The composition in `src/graph/ops.cc` defines what a kind computes. A fused kernel
 in a backend is an optimization of that definition and must match its trace
 within the committed tolerance, so a fast path is always an optimization of a
 known reference and never a second definition. Two implementations of one
@@ -299,7 +299,7 @@ change either.
 
 `tests/train_parity_test.cc` is the gate, because a rebuild reproduces the
 same value from the same input, so the trajectory must not move. The
-finite-difference test, the arena comparison in `src/grad_mode_test.cc`, and
+finite-difference test, the arena comparison in `src/graph/grad_mode_test.cc`, and
 the `kReluSquare` and RMSNorm kernel tests follow it.
 
 ```bash
@@ -363,7 +363,7 @@ no spec at all and `Create(config, name)` reads one.
 The two overloads stay, and they do not merge. A defaulted name makes
 `Create(config)` ambiguous, so a request struct would move the ambiguity rather
 than remove it, and it would edit a frozen header for no behaviour gain. The
-factory in `src/model_factory.cc` holds the shared body, so the two names are two
+factory in `src/graph/model_factory.cc` holds the shared body, so the two names are two
 entry points over one implementation
 ([model-bringup.md](model-bringup.md#evolution-rules)).
 

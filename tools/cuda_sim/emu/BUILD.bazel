@@ -321,7 +321,7 @@ cc_library(
     local_defines = ["NANOCHAT_PRECISION=1"],
     deps = [
         "//include/nanochat:nanochat",
-        "//src:device_profile",
+        "//src/spec:device_profile",
     ],
 )
 

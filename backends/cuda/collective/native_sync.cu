@@ -10,7 +10,7 @@
 // is the 2x T4 case. The NVLink and RDMA transports are selected when the
 // hardware supports them (ring_schedule.cc SelectTransportKind).
 
-#include "src/distributed.h"
+#include "src/runtime/distributed.h"
 
 #include <chrono>
 #include <cstddef>
@@ -28,7 +28,7 @@
 #include "backends/cuda/collective/transport.h"
 #include "backends/cuda/device.h"
 #include "nanochat/kernels.h"
-#include "src/rendezvous.h"
+#include "src/runtime/rendezvous.h"
 
 namespace nanochat {
 namespace {

@@ -1,0 +1,173 @@
+# src/dist/ — the mesh, the mesh collective, the mesh runtime, and the
+# distributed train driver. It sits above the harness: the mesh runtime and the
+# mesh train driver both name the train header, and the harness reaches this
+# package only through the runtime's host sync.
+
+load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
+load("//:nanochat.bzl", "gtest_deps", "nanochat_copts", "precision_defines")
+
+package(default_visibility = ["//visibility:public"])
+
+# The device mesh for the single-client multi-device runtime: the data-mesh
+# construction, the rank-1 rule, the axis name, and the backend device
+# enumeration.
+cc_library(
+    name = "mesh",
+    srcs = ["mesh.cc"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        "//include/nanochat:nanochat",
+    ] + select({
+        "//:backend_cuda": ["//backends/cuda:all_kernels"],
+        "//:backend_cpu": ["//backends/cpu"],
+        "//:backend_cudasim": ["//backends/cudasim:cudasim"],
+    }),
+)
+
+# The in-process collective the single-client runtime reduces through.
+cc_library(
+    name = "mesh_collective",
+    srcs = ["mesh_collective.cc"],
+    hdrs = ["mesh_collective.h"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        "//src/runtime:distributed_seam",
+        "//include/nanochat:nanochat",
+    ] + select({
+        "//:backend_cuda": ["//backends/cuda:all_kernels"],
+        "//:backend_cpu": ["//backends/cpu"],
+        "//:backend_cudasim": ["//backends/cudasim:cudasim"],
+    }),
+)
+
+# The single-client multi-device runtime: replica construction, the batch split,
+# the reduction, and the per-replica state.
+cc_library(
+    name = "mesh_runtime",
+    srcs = ["mesh_runtime.cc"],
+    hdrs = ["mesh_runtime.h"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        ":mesh_collective",
+        "//src/harness:train",
+        "//include/nanochat:nanochat",
+    ] + select({
+        "//:backend_cuda": ["//backends/cuda:all_kernels"],
+        "//:backend_cpu": ["//backends/cpu"],
+        "//:backend_cudasim": ["//backends/cudasim:cudasim"],
+    }),
+)
+
+# The mesh training driver: the step loop, the metric record, the summary, the
+# resume, and the injected batch.
+cc_library(
+    name = "mesh_train",
+    srcs = ["mesh_train.cc"],
+    hdrs = ["mesh_train.h"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        ":mesh_runtime",
+        "//src/data:cursor",
+        "//src/data:data",
+        "//src/data:sft_shard",
+        "//src/harness:train",
+        "//src/parquet:parquet",
+        "//src/tokenizer:tokenizer",
+        "//include/nanochat:nanochat",
+    ],
+)
+
+# The vendor-free control plane shared by every gradient-sync backend. POSIX
+# sockets only; no vendor header, so the `src` layer stays vendor-free
+
+# The host reference for the gradient-sync seam. It defines `CreateGradientSync`
+# for the CPU backend. A CUDA build gets that symbol from
+
+# The data-mesh construction, the rank-1 rule, the axis name, and the backend
+# device enumeration.
+cc_test(
+    name = "mesh_test",
+    srcs = ["mesh_test.cc"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        ":mesh",
+        "//include/nanochat:nanochat",
+    ] + gtest_deps(),
+    size = "small",
+)
+
+# Two and four replicas that split one global batch and reduce with the
+# in-process collective equal one replica on the whole batch, and the replicas
+# of one runtime stay byte-identical.
+cc_test(
+    name = "mesh_runtime_test",
+    srcs = ["mesh_runtime_test.cc"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        "@abseil-cpp//absl/status",
+        ":mesh",
+        ":mesh_runtime",
+        "//src/harness:train",
+        "//include/nanochat:nanochat",
+    ] + gtest_deps(),
+    size = "small",
+)
+
+# The mesh training driver: the step loop, the metric record, the summary, the
+# resume, and the injected batch.
+cc_test(
+    name = "mesh_train_test",
+    srcs = ["mesh_train_test.cc"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        ":mesh",
+        ":mesh_runtime",
+        ":mesh_train",
+        "//src/data:cursor",
+        "//src/data:data",
+        "//src/data:record_file",
+        "//src/harness:train",
+        "//src/tokenizer:tokenizer",
+        "//include/nanochat:nanochat",
+    ] + gtest_deps(),
+    size = "small",
+)
+
+# Distributed gradient sync: two CPU processes reduce over loopback TCP and
+# match an independently computed sum, and the stride document sharding
+
+# CUDA flavor of the mesh runtime: two device threads that share one GPU.
+cc_test(
+    name = "runtime_gpu_test",
+    srcs = ["runtime_gpu_test.cc"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        ":mesh_runtime",
+        "//include/nanochat:nanochat",
+    ] + gtest_deps(),
+    size = "small",
+    tags = ["gpu"],
+)
+
+test_suite(
+    name = "all",
+    tests = [
+        ":mesh_runtime_test",
+        ":mesh_test",
+        ":mesh_train_test",
+    ],
+)

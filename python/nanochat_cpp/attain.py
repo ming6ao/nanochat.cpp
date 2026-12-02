@@ -38,7 +38,7 @@ BENCH_SCHEMA = "nanochat.bench.v3"
 IDENTITY_KEYS = ("family", "phase", "precision", "shape")
 
 # The aggregate rows of the counter table, and the measured families that cover
-# one. `src/performance_model.cc` prices a whole group of row kernels in one
+# one. `src/harness/performance_model.cc` prices a whole group of row kernels in one
 # traffic count, so a per-kernel row joins nothing: the bound covers every row
 # pass of the step and one kernel is one pass. This table is the single statement
 # of the members, and `group_records` sums them, so the comparison is made in the

@@ -73,8 +73,8 @@ the divisor equals `rows` there and the numbers do not change.
 `ClassifierBackward` zeroes every ignored row and the padded vocabulary tail.
 A row weight of 0 therefore means "do not train this position".
 
-Implementation: `src/model.cc` (`CountValidTargets`, `ForwardLoss`,
-`BackwardAccumulate`, `BackwardWeighted`); `src/masked_loss_test.cc`;
+Implementation: `src/graph/model.cc` (`CountValidTargets`, `ForwardLoss`,
+`BackwardAccumulate`, `BackwardWeighted`); `src/graph/masked_loss_test.cc`;
 `tests/post_training_core_test.cc`.
 
 ### Interface
@@ -97,14 +97,14 @@ The C ABI call `nanochat_backward_weighted` and the Python method
 `Model.backward_weighted` expose the same operation.
 
 Implementation: `include/nanochat/model.h`; `include/nanochat/kernels.h`;
-`src/model.cc`; `backends/cpu/kernels.cc`;
+`src/graph/model.cc`; `backends/cpu/kernels.cc`;
 `backends/cuda/kernels/classifier.cu`; `include/nanochat/capi.h`;
 `bindings/nanochat_capi.cc`; `python/nanochat_cpp/api.py`.
 
 ### One loop body
 
 One body orders every optimizer step, and it is `RunAccumulatedStep` in
-`src/train_step.cc`. It zeroes the gradient, runs each micro-batch's forward and
+`src/harness/train_step.cc`. It zeroes the gradient, runs each micro-batch's forward and
 backward with the divergence scale, reduces, and steps the optimizer. The
 pretraining loop and the SFT command both call it, so the two copies cannot
 disagree on accumulation.
@@ -175,7 +175,7 @@ the rows BOS-aligned with best-fit (`sft_data.iter_packed_rows`). Unlike
 pretraining, SFT pads the remainder of a row with BOS instead of cropping. The
 bridge masks the padding targets and the user targets to `-1`.
 
-The native C++ loader in `src/data.cc` reads parquet documents and tokenizes
+The native C++ loader in `src/data/data.cc` reads parquet documents and tokenizes
 during the run. It uses best-fit packing for pretraining. The bridge owns the
 SFT renderer, the mixture, and the mask. The C++ packed-row loader owns the
 padding and the batching ([mesh.md](mesh.md) [Native collectives
@@ -199,11 +199,11 @@ The SFT loop follows the base training loop with these differences:
 The bridge starts SFT as one job. The loop does not depend on fresh model
 output.
 
-Implementation: `src/sft_command.cc` runs the packed-row loop, the
+Implementation: `src/harness/sft_command.cc` runs the packed-row loop, the
 `LrMultiplierForProgress` schedule, the warm start and the `--resume` path,
 the gradient accumulation, the bits-per-byte evaluation on `--val-rows`, and
 the checkpoint write with the `Recipe` block of D7. `TrainLoop` in
-`src/train.cc` still provides the step loop for pretraining, which keeps the
+`src/harness/train.cc` still provides the step loop for pretraining, which keeps the
 step schedule and `Scheduler::LrMultiplier`.
 
 ## RL
@@ -331,17 +331,17 @@ model.md. The C++ engine does not depend on the tokenizer. The
 caller passes the terminal token ids.
 
 Implementation: `include/nanochat/model.h` (`GenerateParams`,
-`GeneratedSequence`, `GenerateBatch`); `src/generate.cc`;
-`src/generate_test.cc`; `tests/generate_parity_test.cc`.
+`GeneratedSequence`, `GenerateBatch`); `src/graph/generate.cc`;
+`src/graph/generate_test.cc`; `tests/generate_parity_test.cc`.
 
 ## Checkpoints and optimizer state
 
 Two containers exist:
 
 - `NCMDL001` is a legacy flat parameter file. The project no longer writes it.
-  `Checkpointer::LoadModel` still reads it (`src/train.cc`).
+  `Checkpointer::LoadModel` still reads it (`src/harness/train.cc`).
 - The checkpoint container is the self-describing file `Checkpointer` uses
-  (`src/data.cc`). Writers write version 1, which carries the run metadata
+  (`src/data/data.cc`). Writers write version 1, which carries the run metadata
   block; readers accept version 0 and version 1
   (`docs/checkpoint-format.md`). The reference converter in
   `python/nanochat_cpp/checkpoint.py` writes the same format.
@@ -363,8 +363,8 @@ Pretrain checkpoints load directly. Reference base and SFT checkpoints are
 torch `.pt` files. `tools/convert_checkpoint.py` remaps them. The converter
 also reads the reference optimizer state.
 
-Implementation: `include/nanochat/data.h`; `src/optim_state.h`;
-`src/optim.cc`; `src/train.h`; `src/optimizer_state_test.cc`;
+Implementation: `include/nanochat/data.h`; `src/optim/optim_state.h`;
+`src/optim/optim.cc`; `src/harness/train.h`; `src/optim/optimizer_state_test.cc`;
 `python/nanochat_cpp/checkpoint.py`; `tools/convert_checkpoint.py`.
 
 ## Orchestration and the sandbox
@@ -384,8 +384,8 @@ Implementation: `include/nanochat/data.h`; `src/optim_state.h`;
 - Every run goes through `tools/nanochat`, so the GPU queue and the resource
   sandbox apply ([sandbox.md](sandbox.md)).
 
-Implementation: `src/sft_command.cc` with `python/nanochat_cpp/sft.py`, and
-`src/rl_worker_command.cc` with `python/nanochat_cpp/rl.py`.
+Implementation: `src/harness/sft_command.cc` with `python/nanochat_cpp/sft.py`, and
+`src/harness/rl_worker_command.cc` with `python/nanochat_cpp/rl.py`.
 
 ## Invariants and non-goals
 
@@ -536,7 +536,7 @@ records.
 | D4 | The corpus is the committed fixture. Base reads `src/parquet/testdata/text.parquet` with `tests/data/loader_tokenizer.nctoken`. SFT reads one shard that `nc.sft.pack` writes, and RL reads four of those conversations. No stage reads the Hub. |
 | D5 | The demo shape has 2 layers, hidden 128, 1 head, sequence 64, and vocabulary 487 padded to 512. It costs about 4 s of CPU for the whole chain. Every profile states a head width of 128, because the attention tile instantiates one. |
 | D6 | `deliver/` is the artifact contract, below. |
-| D7 | No frozen header changes. B2 lands in `src/cli.h`, B4 stays inside `src/generate.cc`, and B1, B3, B5, and B6 are Python. |
+| D7 | No frozen header changes. B2 lands in `src/harness/cli.h`, B4 stays inside `src/graph/generate.cc`, and B1, B3, B5, and B6 are Python. |
 | D8 | Colab builds from source, not from the wheel. A wheel path lands when a binary wheel exists, and B6 makes that a one-line change. |
 | D9 | One owner per file, below. |
 | D10 | The entry is always wrapped by `tools/nanochat`, in two forms. See below. |
@@ -590,15 +590,15 @@ The owners of D9:
 |---|---|
 | `python/nanochat_cpp/pipeline.py`, `python/tests/pipeline_test.py` | Python surface |
 | `python/nanochat_cpp/sft.py`, `rl.py`, `api.py`, `toolchain.py`, `_build.py` | Python surface |
-| `src/cli.h` | Harness |
-| `src/generate.cc` | Workflow |
+| `src/harness/cli.h` | Harness |
+| `src/graph/generate.cc` | Workflow |
 | `tools/modal/app.py`, `tools/modal/modal_app_test.py` | Python surface |
 | `notebooks/colab_pipeline.ipynb`, `notebooks/colab_setup.py` | Notebooks |
 | `docs/**`, `AGENTS.md`, and the root `BUILD.bazel` files | Architect |
 
 A per-directory `BUILD.bazel` belongs to that directory's owner, as
 [../AGENTS.md](../AGENTS.md) states, so `python/BUILD.bazel` is the Python
-surface's and `src/BUILD.bazel` is the owning workstream's.
+surface's and `src/BUILD.bazel` is the Harness's.
 
 ### The pipeline module
 
@@ -919,7 +919,7 @@ Two targets, one source:
   loop. It holds A1 to A13: the `demo` shape and a short schedule, so the eval
   stage runs at the same size as the three training stages.
 - The chain's device leg, `//python:pipeline_gpu_test`, is **retired**. It ran the
-  `demo` profile on a GPU, and `src/ops.cc` now ends a run whose narrowest
+  `demo` profile on a GPU, and `src/graph/ops.cc` now ends a run whose narrowest
   pointwise pass moves less than one launch of traffic
   (`include/nanochat/pointwise_class.h`). That floor is a shape floor:
   `rows * hidden` must reach 2.51 million, the `demo` shape is 4,096, and the

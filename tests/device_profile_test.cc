@@ -2,9 +2,9 @@
 // the caps.json derivation gate.
 //
 // The simulator reads its capability data from `nanochat/device_profile.h` and
-// its MFU peak rate from `PeakFlopsForDevice` in `src/train.cc`. The two tables
-// must agree, or a simulated run would report a device whose peak rate is not
-// the one the table names. The test is objective:
+// its MFU peak rate from `PeakFlopsForDevice` in `src/harness/train.cc`. The
+// two tables must agree, or a simulated run would report a device whose peak
+// rate is not the one the table names. The test is objective:
 //
 //   1. The join key is the lowercased device name.
 //   2. Every profile name resolves to exactly one MFU entry (a nonzero rate).
@@ -16,8 +16,8 @@
 //
 // The table itself is derived, not maintained: every row comes from a
 // `devices[]` entry in `backends/<name>/caps.json` through
-// `src/device_profile.cc`. So the test also reads both declarations and holds
-// the derivation to three rules:
+// `src/spec/device_profile.cc`. So the test also reads both declarations and
+// holds the derivation to three rules:
 //
 //   5. Every declared field of a declared device appears in its derived row,
 //      field for field, so a declaration cannot drift from the table.
@@ -47,7 +47,7 @@
 #include "nanochat/mfu.h"
 #include "nanochat/sandbox.h"
 #include "nanochat/tensor.h"
-#include "src/json.h"
+#include "src/spec/json.h"
 #include "tests/test_main.h"
 
 namespace {
@@ -74,8 +74,8 @@ void ExpectNear(double actual, double expected, double tolerance,
 }
 
 // The declaration's path: the Bazel runfiles tree first, then the tree relative
-// to the working directory, the same order `src/device_profile.cc` uses, so the
-// test and the derivation read the same bytes.
+// to the working directory, the same order `src/spec/device_profile.cc` uses,
+// so the test and the derivation read the same bytes.
 std::string LocateCaps(const char* backend) {
   const std::string relative =
       std::string("backends/") + backend + "/caps.json";

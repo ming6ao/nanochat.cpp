@@ -196,7 +196,8 @@ and edits no frozen header
 
 ```text
 include/nanochat/   public headers and the frozen kernel seam
-src/                model, workflow, optimizer, harness, tokenizer, parquet
+src/                the entry binaries, then runtime, spec, data, graph,
+                    optim, dist, harness, tokenizer, and parquet
 backends/cpu/       the reference implementation of every kernel
 backends/cuda/      the CUDA kernels, the cuBLAS GEMM, the benchmarks
 backends/cudasim/   the emulated backend, served from the device sources

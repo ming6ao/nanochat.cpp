@@ -58,7 +58,7 @@ DOC = "docs/build.md"
 BAZELRC = ".bazelrc"
 
 #: The subcommand table of the stage binary: the authority for section one.
-COMMANDS = "src/commands.cc"
+COMMANDS = "src/harness/commands.cc"
 
 #: The command table of the entry point: the authority for its own region. The
 #: module states the table as data, so the reader parses the literal and never

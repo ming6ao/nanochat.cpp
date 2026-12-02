@@ -10,8 +10,8 @@ derived, and a table that also carries a hand-written sentence is not:
 
 * **emitted** -- ``backends/cpu/caps_names.h``, ``backends/cuda/caps_names.h``,
   the closed lists in ``backends/cpu/caps_test.cc``, ``kBackendNames``, and the
-  backend build-feature table in ``src/device_profile.cc``.
-* **checked** -- the rows of ``src/capability_names.h``, which keep a
+  backend build-feature table in ``src/spec/device_profile.cc``.
+* **checked** -- the rows of ``src/spec/capability_names.h``, which keep a
   hand-written ``consequence`` sentence per row that the spec does not supply,
   the ``features[]`` arrays, and their build-owned bits against the seam and
   fused registrations. The check compares names, bits, and order.
@@ -28,7 +28,7 @@ The same ``--check`` also checks the block-kind aliases and the seam tier table,
 which consume the same parse:
 
 * **kind half** -- the kinds table of ``docs/contract.md`` names a kind that
-  ``src/model_spec.cc`` does not accept, or ``src/model_spec.cc`` accepts a
+  ``src/spec/model_spec.cc`` does not accept, or ``src/spec/model_spec.cc`` accepts a
   spelling that has no prose row. The reader is the field-list authority
   (``include/nanochat/model_spec.h``), so the divergences are an explicit alias
   table with a comment per row rather than a silent rename.
@@ -75,10 +75,10 @@ KERNELS_H = "include/nanochat/kernels.h"
 SPEC_KINDS = "docs/contract.md"
 
 #: The reader whose closed block-entry vocabularies the kind half compares.
-MODEL_SPEC_CC = "src/model_spec.cc"
+MODEL_SPEC_CC = "src/spec/model_spec.cc"
 
 #: The hand-written table the check mode compares against the parse.
-CAPABILITY_NAMES_H = "src/capability_names.h"
+CAPABILITY_NAMES_H = "src/spec/capability_names.h"
 
 #: The device declarations whose `features[]` array the check mode compares.
 CAPS_JSON = ("backends/cpu/caps.json", "backends/cuda/caps.json")
@@ -90,7 +90,7 @@ FUSED_OVERRIDES_SOURCE = "backends/cuda/fused_overrides.cc"
 CPU_CAPS_NAMES_H = "backends/cpu/caps_names.h"
 CUDA_CAPS_NAMES_H = "backends/cuda/caps_names.h"
 CPU_CAPS_TEST_CC = "backends/cpu/caps_test.cc"
-DEVICE_PROFILE_CC = "src/device_profile.cc"
+DEVICE_PROFILE_CC = "src/spec/device_profile.cc"
 
 BEGIN = "// BEGIN GENERATED (tools/contract_vocabulary.py --write)"
 END = "// END GENERATED (tools/contract_vocabulary.py --write)"
@@ -142,7 +142,7 @@ READER_KIND_TABLES = (
     "kResidualRows",
 )
 
-#: `src/model_spec.cc` accepts these spellings; the kinds table of
+#: `src/spec/model_spec.cc` accepts these spellings; the kinds table of
 #: `docs/contract.md` names the kind each one stands for, or `None` when it
 #: names no kind at all.
 #: One row per divergence, with the reason on the row: the reader is the
@@ -176,7 +176,7 @@ KIND_ALIASES: dict[str, tuple[str | None, str]] = {
              "enters no position into q and k, so the kinds table lists no "
              "kind for it. Recorded, not resolved"),
     "rope": ("rope", "the same spelling on both sides"),
-    # A spelling divergence `src/model_spec.cc:213-214` does not record: the
+    # A spelling divergence `src/spec/model_spec.cc:213-214` does not record: the
     # prose spells the relu-squared MLP `relu2_mlp` and the reader
     # `relu_square`.
     "relu_square": ("relu2_mlp",
@@ -429,7 +429,7 @@ def backend_build_feature_names(root: Path, backend: str,
 
 def render_backend_build_features(root: Path,
                                   rows: list[CapabilityRow]) -> list[str]:
-    """The generated backend-to-build-feature table in `src/device_profile.cc`."""
+    """The generated backend-to-build-feature table in `src/spec/device_profile.cc`."""
     backends = [Path(path).parent.name for path in CAPS_JSON
                 if (root / path).is_file()]
     lines: list[str] = []
@@ -490,7 +490,7 @@ def parse_prose_kinds(text: str) -> dict[str, str]:
 
 
 def parse_reader_kinds(text: str) -> dict[str, list[str]]:
-    """The closed block-entry vocabularies of `src/model_spec.cc`.
+    """The closed block-entry vocabularies of `src/spec/model_spec.cc`.
 
     Returns `table -> spellings` in declaration order, for the six tables a
     block entry names a kind in. The dtype policy table is not one of them
@@ -680,7 +680,7 @@ class Mismatch:
 
 def check_capability_names(root: Path,
                            rows: list[CapabilityRow]) -> list[Mismatch]:
-    """The name, bit, and order of every row of `src/capability_names.h`.
+    """The name, bit, and order of every row of `src/spec/capability_names.h`.
 
     The `consequence` column is hand-written prose and is not compared: the
     spec does not supply it, so this script cannot be its authority.
@@ -932,7 +932,7 @@ def check_generated_backend_features(
 
 def check_block_kinds(root: Path) -> list[Mismatch]:
     """The kinds table of `docs/contract.md` against the spellings that
-    `src/model_spec.cc` accepts.
+    `src/spec/model_spec.cc` accepts.
 
     Both directions fail: a kind the prose names and the reader does not accept
     is a model package that cannot load, and a spelling the reader accepts with

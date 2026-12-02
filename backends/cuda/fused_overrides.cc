@@ -21,8 +21,8 @@
 // (`docs/contract.md`, the change log): its composition issues the gate sigmoid
 // and the gate scale over `rows * num_kv_heads` elements, which is below the
 // traffic floor of `include/nanochat/pointwise_class.h` at every shape this
-// model reaches, so `src/ops.cc` ends a device run before the first step. The
-// two unregistered compositions are `grad_norm` and `attention`:
+// model reaches, so `src/graph/ops.cc` ends a device run before the first step.
+// The two unregistered compositions are `grad_norm` and `attention`:
 //
 //   * `grad_norm` -- the vocabulary has no override bit at all: `GradNorm` is a
 //     composition with no fused counterpart in the partition, and
@@ -85,11 +85,11 @@ constexpr int kFusedOverrideCount =
 //
 // Membership of `composition` in `nanochat/plan.h`'s closed `CompositionKind`
 // list is checked by the planner's own registration test rather than here: the
-// spellings and the parser belong to `src/plan.cc`, and a backend that carried
-// its own copy of the name list would be the second list this file exists to
-// avoid. `fused_override_trace_test.cc` holds the composition strings to the
-// compositions the trace comparison covers, so a renamed composition fails
-// there.
+// spellings and the parser belong to `src/spec/plan.cc`, and a backend that
+// carried its own copy of the name list would be the second list this file
+// exists to avoid. `fused_override_trace_test.cc` holds the composition strings
+// to the compositions the trace comparison covers, so a renamed composition
+// fails there.
 void VerifyRegistrationsOnce() {
   static bool verified = false;
   if (verified) return;

@@ -34,7 +34,7 @@ cc_library(
         # one delegate.
         "//backends/cpu:reference",
         # The declaration row and the resolver.
-        "//src:device_profile",
+        "//src/spec:device_profile",
         "//include/nanochat:nanochat",
         # The emulated device code and the declarations of its entry points.
         "//tools/cuda_sim/emu:cuda_headers",

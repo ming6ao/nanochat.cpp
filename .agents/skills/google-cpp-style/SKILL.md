@@ -27,7 +27,7 @@ The bundled script `scripts/check.sh` calls the same gate.
 - Keep every line to 80 columns. Keep the tree `clang-format` clean.
 - Do not write `using namespace`. Use a using-declaration or a namespace alias.
 - Include a project header with a path from the repository root, for example
-  `"src/ops.h"`. Do not rely on a bare file name.
+  `"src/graph/ops.h"`. Do not rely on a bare file name.
 - Use `static_cast`, not a C-style cast.
 - Use ASCII characters in comments.
 
@@ -44,7 +44,7 @@ The bundled script `scripts/check.sh` calls the same gate.
 
 - Production code does not use exceptions or run-time type information. The
   tests are the current exception; see `docs/testing.md`.
-- `src/data.cc` keeps one raw `new` because `TokenShard` has a private
+- `src/data/data.cc` keeps one raw `new` because `TokenShard` has a private
   constructor. The comment records the reason.
 
 ## Read more

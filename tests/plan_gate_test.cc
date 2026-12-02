@@ -2,7 +2,7 @@
 // (the planner is pure).
 //
 // The gate is one sentence: **a plan is built under T0 CPU with no device
-// present**. That is why `BuildPlan` is pure and why `src/plan_internal.h`
+// present**. That is why `BuildPlan` is pure and why `src/spec/plan_internal.h`
 // exposes the fabricated-device seam: a plan can be decided before the silicon
 // exists, and a *rejection* can be read before it costs a queue slot.
 //
@@ -31,8 +31,8 @@
 //      the mask, so nothing answers behind a backend that stayed silent.
 //
 // The fabricated device answers are passed through `BuildPlanWithDevice`
-// (`src/plan_internal.h`), which is the same pure function `BuildPlan` calls
-// after it reads `kernels::GetCaps()`.
+// (`src/spec/plan_internal.h`), which is the same pure function `BuildPlan`
+// calls after it reads `kernels::GetCaps()`.
 //
 // Run with `tools/nanochat test //tests:plan_gate_test`.
 
@@ -46,7 +46,7 @@
 #include "nanochat/model_spec.h"
 #include "nanochat/plan.h"
 #include "nanochat/tensor.h"
-#include "src/plan_internal.h"
+#include "src/spec/plan_internal.h"
 #include "tests/test_main.h"
 
 namespace {

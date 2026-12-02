@@ -251,7 +251,7 @@ NO_LAYOUT_MIRROR = {
         "`nanochat::ScoreResult` holds vectors, so no field has the C "
         "buffer's type",
     "nanochat_sequences":
-        "no C++ struct: `src/generate.cc` fills model-owned buffers",
+        "no C++ struct: `src/graph/generate.cc` fills model-owned buffers",
     "nanochat_generate_multi_params":
         "`nanochat::GenerateMultiPrompt` holds a vector and a nested params "
         "struct",
