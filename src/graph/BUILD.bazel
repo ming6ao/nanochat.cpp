@@ -30,15 +30,13 @@ cc_library(
         "//:sim": ["NANOCHAT_SIMULATOR"],
         "//conditions:default": [],
     }),
+    # The seam's declarations come with `//include/nanochat:nanochat`; the
+    # definitions belong to the backend, which `:model` links below. That is what
+    # lets a test binary own the seam (`//tests:replay_recorder`), which it cannot
+    # do beside a second definition.
     deps = [
-        "@abseil-cpp//absl/status",
-        "@abseil-cpp//absl/status:statusor",
         "//include/nanochat:nanochat",
-    ] + select({
-        "//:backend_cuda": ["//backends/cuda:all_kernels"],
-        "//:backend_cpu": ["//backends/cpu"],
-        "//:backend_cudasim": ["//backends/cudasim:cudasim"],
-    }),
+    ],
 )
 
 # The fixed train graph (`model.cc`), the two inference graphs (`generate.cc`),
@@ -75,7 +73,11 @@ cc_library(
         "//src/runtime:tensor",
         "//include/nanochat:nanochat",
         ":ops",
-    ],
+    ] + select({
+        "//:backend_cuda": ["//backends/cuda:all_kernels"],
+        "//:backend_cpu": ["//backends/cpu"],
+        "//:backend_cudasim": ["//backends/cudasim:cudasim"],
+    }),
 )
 
 # Model oracle parity: loads the committed CPU fixture and compares the model's

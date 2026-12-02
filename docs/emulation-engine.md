@@ -422,6 +422,11 @@ the seam: `gemm_wgmma.cu`, `attention_hopper.cu`, and
 `attention_hopper_bwd.cu`. `collective/native_sync.cu` has
 neither.
 
+The replay reaches the same 24 entries in one step and in a training step's own
+order, so a divergence names the entry and not the stage, and it compares a fused
+composition against the composition it replaces on one input, which no per-kernel
+comparison can do.
+
 So the engine proves the seam. `--config=cudasim` links
 [the three backends](#the-three-backends) `cudasim` backend, and
 `//backends/cudasim:seam_test` runs the reference's own analytic identities and
@@ -478,10 +483,11 @@ tools/nanochat test --profile h100 --suite correctness
 # The model, from the device sources, against the committed fixture.
 tools/nanochat test --config=cudasim --suite graph
 
-# Each kernel against the CPU backend, then the coverage ledger.
-tools/nanochat test //tests:kernel_emu_test //tests:family_emu_test
-tools/nanochat test //tests:reduction_emu_test
-tools/nanochat test //tools/cuda_sim:coverage_test
+# Every kernel against the CPU backend, the coverage ledger, and the replay.
+tools/nanochat test --profile h100 --suite kernel
+
+# One step, recorded against the reference and replayed on the device sources.
+tools/nanochat test //tests:replay_test
 
 # The API conformance and the symbol gate.
 tools/nanochat test --profile h100 --suite api
@@ -510,6 +516,7 @@ tools/nanochat test //tools/cuda_sim/emu:mutation_test //tests:cuda_sim_test
 | `mma_emu_test` | the reduction scratch inside the poison fill, and the four `wmma` layouts |
 | `mutation_test` | that the comparison, its bound, and the launcher reject a one-token defect in a production kernel |
 | `cuda_sim_test` | the interposer's rules, as positive and as negative cases: a bad leading dimension and an fp8 call on a device that declares no fp8 path are refused, not recorded as accepted |
+| `replay_test` | the step's own shapes and order, one seam entry per verdict, and the two arithmetic paths of one composition compared on one input ([testing.md](testing.md#the-per-composition-replay)) |
 
 `--profile` names the declaration row, and it sets `NANOCHAT_PROFILE`. Every suite
 answers as that device: the reference backend reads the row, and the emulated unit

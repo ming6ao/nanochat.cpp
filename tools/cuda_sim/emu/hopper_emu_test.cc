@@ -1,4 +1,4 @@
-// The acceptance check for the four Hopper mechanisms.
+// The acceptance check for the Hopper mechanisms.
 //
 // It runs the real interface (`backends/cuda/kernels/hopper_ops.cuh`) through
 // the emulation arm and compares every element with a host reference:
@@ -10,7 +10,13 @@
 //      is the transposed staging.
 //   4. The `mbarrier` handoff between a producer thread and a consumer
 //      warpgroup, with the consumer polling before the producer arrives.
-//   5. The refusal: a descriptor that reads past its staged region.
+//   5. The named barrier: `bar.sync id, count` over the whole block, and two
+//      barriers that release their own group.
+//   6. The register budget: `setmaxnreg`, which the host arm accepts and does
+//      nothing.
+//   7. The refusal: a descriptor that reads past its staged region.
+//
+// The seven rows are the mechanism table of `docs/emulation-engine.md`.
 //
 // The operands are multiples of an eighth, so every product and every sum of
 // them is exact in both bf16 and fp32, and the comparison is exact. A wrong
@@ -293,6 +299,54 @@ __global__ void ValueKernel(const std::uint16_t* probability,
   }
 }
 
+// --- Case 5: the named barrier ----------------------------------------------
+
+//: Two warpgroups of the block.
+constexpr int kBlockThreads = 2 * hopper::kWarpgroupThreads;
+
+//: `bar.sync id, count` over the whole block. Each thread reads a neighbour's
+//: slot, and the emulator runs one fiber at a time, so a dropped barrier leaves
+//: the read before the write.
+__global__ void NamedBarrierKernel(float* out) {
+  __shared__ float slot[kBlockThreads];
+  const int thread = static_cast<int>(threadIdx.x);
+  slot[thread] = static_cast<float>(thread + 1);
+  hopper::NamedBarrier<kBlockThreads>(1);
+  out[thread] = slot[(thread + 1) % kBlockThreads] +
+                slot[(thread + kBlockThreads - 1) % kBlockThreads];
+}
+
+//: Two barriers of half a block each, on two ids. A group reads only its own
+//: slots, so one id serving both would release a group against the other's
+//: arrivals, which the emulator reports as a block that cannot release.
+__global__ void GroupBarrierKernel(float* out) {
+  __shared__ float slot[kBlockThreads];
+  const int thread = static_cast<int>(threadIdx.x);
+  const int group = thread / hopper::kWarpgroupThreads;
+  slot[thread] = static_cast<float>(thread + 1);
+  hopper::NamedBarrier<hopper::kWarpgroupThreads>(2 + group);
+  const int base = group * hopper::kWarpgroupThreads;
+  const int before = base + (thread - base + hopper::kWarpgroupThreads - 1) %
+                                hopper::kWarpgroupThreads;
+  const int after = base + (thread - base + 1) % hopper::kWarpgroupThreads;
+  out[thread] = slot[before] + slot[after];
+}
+
+// --- Case 6: the register budget --------------------------------------------
+
+//: `setmaxnreg`. The host arm has no register file, so the case states that a
+//: body which brackets a barrier with the give and the take computes the same
+//: value.
+__global__ void RegisterBudgetKernel(const float* in, float* out) {
+  __shared__ float stage[kBlockThreads];
+  const int thread = static_cast<int>(threadIdx.x);
+  hopper::RegistersGive<96>();
+  stage[thread] = in[thread] * 2.0f;
+  hopper::NamedBarrier<kBlockThreads>(4);
+  hopper::RegistersTake<96>();
+  out[thread] = stage[thread] + stage[(thread + 1) % kBlockThreads];
+}
+
 std::vector<float> ReferenceValue(const std::vector<float>& probability,
                                   const std::vector<float>& value) {
   std::vector<float> out(static_cast<std::size_t>(kQueryRows) * kDim, 0.0f);
@@ -487,6 +541,61 @@ void CheckLocalAcrossShuffle() {
 //: A descriptor whose stride is four times the staged tile. The last row group
 //: then sits past the end of the region, which is the defect the probe found on
 //: a GPU: `XID 13, Out Of Range Address`.
+//: The neighbour sum of a slot array, which both named-barrier cases read.
+std::vector<float> ReferenceNeighbours(int threads, int group_width) {
+  std::vector<float> out(static_cast<std::size_t>(threads), 0.0f);
+  auto value = [](int thread) { return static_cast<float>(thread + 1); };
+  for (int thread = 0; thread < threads; ++thread) {
+    if (group_width <= 0) {
+      out[static_cast<std::size_t>(thread)] =
+          value((thread + 1) % threads) +
+          value((thread + threads - 1) % threads);
+      continue;
+    }
+    const int base = (thread / group_width) * group_width;
+    const int local = thread - base;
+    out[static_cast<std::size_t>(thread)] =
+        value(base + (local + group_width - 1) % group_width) +
+        value(base + (local + 1) % group_width);
+  }
+  return out;
+}
+
+void RunNamedBarrierCase() {
+  std::vector<float> out(kBlockThreads, 0.0f);
+  ::nanochat::cuda_backend::Launch(NamedBarrierKernel, dim3(1u),
+                                   dim3(kBlockThreads), 0, out.data());
+  EXPECT_TRUE(Compare(out, ReferenceNeighbours(kBlockThreads, 0),
+                      "named barrier, whole block"));
+
+  std::vector<float> grouped(kBlockThreads, 0.0f);
+  ::nanochat::cuda_backend::Launch(GroupBarrierKernel, dim3(1u),
+                                   dim3(kBlockThreads), 0, grouped.data());
+  EXPECT_TRUE(Compare(
+      grouped, ReferenceNeighbours(kBlockThreads, hopper::kWarpgroupThreads),
+      "named barrier, two groups"));
+}
+
+void RunRegisterBudgetCase() {
+  std::vector<float> in(kBlockThreads);
+  for (int thread = 0; thread < kBlockThreads; ++thread) {
+    in[static_cast<std::size_t>(thread)] =
+        static_cast<float>((thread * 3) % 7) * 0.125f;
+  }
+  std::vector<float> out(kBlockThreads, 0.0f);
+  ::nanochat::cuda_backend::Launch(RegisterBudgetKernel, dim3(1u),
+                                   dim3(kBlockThreads), 0, in.data(),
+                                   out.data());
+  std::vector<float> want(kBlockThreads, 0.0f);
+  for (int thread = 0; thread < kBlockThreads; ++thread) {
+    const float here = in[static_cast<std::size_t>(thread)] * 2.0f;
+    const float next =
+        in[static_cast<std::size_t>((thread + 1) % kBlockThreads)] * 2.0f;
+    want[static_cast<std::size_t>(thread)] = here + next;
+  }
+  EXPECT_TRUE(Compare(out, want, "the register budget"));
+}
+
 void ReadPastTheRegion() {
   std::vector<char> stage(InterleavedBytes(kKeys), 0);
   // One atom of the operand is eight row groups of two hundred and fifty-six
@@ -663,6 +772,8 @@ TEST(HopperEmuTest, Harness) {
   CheckLocalAcrossShuffle();
   CheckValueOperandReads();
   RunValueCase();
+  RunNamedBarrierCase();
+  RunRegisterBudgetCase();
   RunRefusalCase();
 }
 
