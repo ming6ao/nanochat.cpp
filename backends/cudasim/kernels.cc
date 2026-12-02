@@ -16,9 +16,11 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 
 #include "backends/cpu/reference.h"
 #include "nanochat/kernels.h"
+#include "nanochat/mesh.h"
 #include "nanochat/tensor.h"
 #include "tools/cuda_sim/emu/emu_kernels.h"
 
@@ -216,4 +218,15 @@ void SmearBackward(const SmearParams& params, const ComputeType* emb_norm,
 }
 
 }  // namespace kernels
+
+// --- The device mesh -------------------------------------------------------
+//
+// `src/dist`'s select names this backend as the provider of the two device
+// entries (`include/nanochat/mesh.h`). The emulated answer is the reference's:
+// one device, index 0, which is what `emu_caps.cc` reports.
+
+std::vector<DeviceInfo> EnumerateDevices() { return CpuRefEnumerateDevices(); }
+
+void SelectDevice(int index) { CpuRefSelectDevice(index); }
+
 }  // namespace nanochat

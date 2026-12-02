@@ -16,8 +16,10 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 
 #include "nanochat/kernels.h"
+#include "nanochat/mesh.h"
 #include "nanochat/tensor.h"
 
 namespace nanochat {
@@ -147,6 +149,16 @@ void CpuRefSmearBackward(const SmearParams& params, const ComputeType* emb_norm,
                          float* lambda_grad, ComputeType* de);
 
 }  // namespace kernels
+
+// --- The device mesh -------------------------------------------------------
+//
+// `include/nanochat/mesh.h` declares these two in `nanochat`, and the backend
+// provides them. A delegating backend answers with the reference's: one host
+// device, index 0.
+
+std::vector<DeviceInfo> CpuRefEnumerateDevices();
+void CpuRefSelectDevice(int index);
+
 }  // namespace nanochat
 
 #endif  // NANOCHAT_BACKENDS_CPU_REFERENCE_H_
