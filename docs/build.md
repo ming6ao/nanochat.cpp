@@ -406,10 +406,19 @@ installs one extra, and the extras name a job rather than a package list.
 | build SFT data from the Hub | `pip install "nanochat-cpp[reference,nanochat,hfdata]"` |
 | develop on a workstation | the source tree and Bazel |
 
-The build resolves the interpreter through the path, so an activated
-environment becomes the test interpreter and its site packages can hide a
-layering break. Keep the tree's interpreter free of third-party packages, and
-install an extra in one environment outside the tree.
+One repository has one Python environment, at the checkout root:
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -e 'python[modal]'
+```
+
+A task adds its extra to that environment and nothing else. The base install
+carries no dependency, and the isolation gate runs its own `python3 -I -S`
+interpreter, so the environment cannot hide a layering break. `.gitignore`,
+`.bazelignore`, and `IMAGE_IGNORE` in `tools/modal/app.py` keep git, Bazel,
+and the image from reading it, and a host without one builds and tests from
+the system `python3`.
 
 ### The shared library
 

@@ -3734,7 +3734,7 @@ if _command == 'sft':
 
         What the run needs
         ------------------
-        The reference PyTorch checkout (``NANOCHAT_REPO``), ``torch``, ``numpy``, and
+        The reference PyTorch checkout (``NANOCHAT_REFERENCE``), ``torch``, ``numpy``, and
         the built ``nanochat_cpp`` shared library, on the CPU. Run it from anywhere::
 
             python3 tools/dump_fixtures.py sft
@@ -4099,7 +4099,7 @@ if _command == 'sft_loop':
 
         What the run needs
         ------------------
-        The reference PyTorch checkout (``NANOCHAT_REPO``), ``torch``, ``numpy``, and
+        The reference PyTorch checkout (``NANOCHAT_REFERENCE``), ``torch``, ``numpy``, and
         the built ``nanochat_cpp`` shared library, on the CPU::
 
             python3 tools/dump_fixtures.py sft_loop
