@@ -8,12 +8,12 @@
 // The runner is a template parameter, so the bf16 and fp32 stores cannot drift
 // apart in how they are measured.
 //
-// cuBLAS is the reference and not a host loop, because both sides accumulate
-// bf16 products in fp32. The only difference is the accumulation order, so the
-// tolerance is the tightest that order allows.
+// The reference is the CPU backend's own product, on the host. The tree carries
+// one body, so a gate that asked the seam for a reference would be asking the
+// body to check itself.
 //
-// Each launcher is called directly and the cuBLAS reference is named through
-// `NANOCHAT_GEMM_LIB`, so a measurement never compares an arm with itself.
+// Each launcher is called directly, so the gate covers the kernel and not the
+// seam's routing.
 //
 // A run needs a bf16 build, because the mainloop takes bf16 operands. The build
 // compiles this source only then; an fp32 build runs the stand-in `main`.
@@ -24,6 +24,7 @@
 #include <type_traits>
 #include <vector>
 
+#include "backends/cpu/reference.h"
 #include "backends/cuda/gemm/gemm_shape.h"
 #include "backends/cuda/gemm/gemm_wgmma_launch.h"
 #include "gtest/gtest.h"
@@ -40,6 +41,8 @@ using nanochat::GemmMode;
 using nanochat::GemmParams;
 using nanochat::GradientType;
 using nanochat::kernels::Alloc;
+using nanochat::kernels::CpuRefGemm;
+using nanochat::kernels::CpuRefGemmWgrad;
 using nanochat::kernels::Free;
 using nanochat::kernels::Gemm;
 using nanochat::kernels::GemmWgrad;
@@ -106,8 +109,26 @@ struct WgmmaRunner {
   }
 };
 
-// Runs one case: cuBLAS into one buffer, the arm into another, and every
-// element of the two compared.
+// The reference product on the host, from the CPU backend's own kernel. A
+// weight gradient stores fp32 and the other two forms store the compute type,
+// so the two instantiations are the two the seam states.
+template <typename COut>
+std::vector<COut> ReferenceProduct(const GemmParams& params,
+                                   const std::vector<ComputeType>& host_a,
+                                   const std::vector<ComputeType>& host_b,
+                                   const std::vector<COut>& host_init) {
+  std::vector<COut> want = host_init;
+  if constexpr (std::is_same_v<COut, float>) {
+    CpuRefGemmWgrad(params, host_a.data(), host_b.data(), want.data());
+  } else {
+    CpuRefGemm(GemmMode::kForward, params, host_a.data(), host_b.data(),
+               want.data());
+  }
+  return want;
+}
+
+// Runs one case: the reference into one buffer, the body into another, and
+// every element of the two compared.
 template <typename COut, class Runner>
 void RunCase(const Case& c) {
   const int rows_a = c.transpose_a ? c.k : c.m;
@@ -155,18 +176,13 @@ void RunCase(const Case& c) {
   const ComputeType* a = static_cast<const ComputeType*>(dev_a);
   const ComputeType* b = static_cast<const ComputeType*>(dev_b);
 
-  // cuBLAS first, into `dev_ref`. The reference names the library: the seam's
-  // shipped answer is the warpgroup body, and a gate that asked the seam for a
-  // reference would be asking the arm to check itself.
-  Memcpy(dev_ref, host_init.data(), host_init.size() * sizeof(COut),
+  // The reference is the CPU backend's product, on the host. The seam's one
+  // path is the warpgroup body, so a gate that asked the seam for a reference
+  // would be asking the body to check itself.
+  const std::vector<COut> want =
+      ReferenceProduct<COut>(params, host_a, host_b, host_init);
+  Memcpy(dev_ref, want.data(), want.size() * sizeof(COut),
          CopyDir::kHostToDevice);
-  setenv("NANOCHAT_GEMM_LIB", "cublas", 1);
-  if constexpr (std::is_same_v<COut, float>) {
-    GemmWgrad(params, a, b, static_cast<GradientType*>(dev_ref));
-  } else {
-    Gemm(GemmMode::kForward, params, a, b, static_cast<ComputeType*>(dev_ref));
-  }
-  unsetenv("NANOCHAT_GEMM_LIB");
   Synchronize();
 
   // `schedule` names one run of the sweep, or -1 for all of them. A runner with
@@ -230,8 +246,8 @@ TEST(GemmGpuTest, Harness) {
   const nanochat::Caps caps = nanochat::kernels::GetCaps();
   // A GoogleTest body returns `void`, so these guards skip where the
   // hand-written harness they replaced returned 1.
-  if (!caps.is_device || !caps.has_cublas) {
-    GTEST_SKIP() << "gemm gpu test: no device or cuBLAS available";
+  if (!caps.is_device) {
+    GTEST_SKIP() << "gemm gpu test: no device";
   }
   if (!caps.Supports(nanochat::DType::kBf16)) {
     GTEST_SKIP() << "gemm gpu test: " << caps.device_name
@@ -298,8 +314,9 @@ TEST(GemmGpuTest, Harness) {
     };
     RunCases<float, WgmmaRunner>(kWgmmaWgrad,
                                  sizeof(kWgmmaWgrad) / sizeof(kWgmmaWgrad[0]));
-    // The judge's own refusals, on the host: a batch, a tile the body does not
-    // divide, and a form the build does not instantiate.
+    // The judge's own refusals, on the host: a contraction axis off the
+    // instruction's atom, and a form the build does not instantiate. A batch is
+    // served, so it is not one of them.
     GemmParams refused;
     refused.m = 128;
     refused.n = 256;
@@ -310,8 +327,8 @@ TEST(GemmGpuTest, Harness) {
     ASSERT_EQ(JudgeWgmma(batched, reinterpret_cast<const void*>(1),
                          reinterpret_cast<const void*>(1),
                          reinterpret_cast<const void*>(1), true),
-              WgmmaRefusal::kBatch)
-        << "the judge accepted a batch of two";
+              WgmmaRefusal::kPointer)
+        << "a batch is served, so the pointer rule is what answers here";
     refused.batch_count = 1;
     refused.k = 40;
     const ResolvedGemm ragged = ResolveGemm(refused, false);

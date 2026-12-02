@@ -390,6 +390,90 @@ signal leaves, so a stopped run keeps the work it did.
 The container itself, its metadata block, and its version rules are
 [checkpoint-format.md](checkpoint-format.md)'s subject.
 
+## The step budget: where the time goes, and what to try
+
+The tables below decompose one training step of the reference throughput
+shape: 20 layers, hidden 1280, heads 10 and 5, batch 16, sequence 1024, and the
+`SSL` window. The source is a recorded trace of one run of the tree at 160.5
+milliseconds a step. It states device kernel time, divided to one step. A trace
+of this trainer marks two losses for every step, so a window of it holds two
+steps of marks. The body's own 67.8 milliseconds against the 68.29 of the
+`gemm_wgmma_production` entry is what fixes the divisor.
+
+| Family | ms a step | Share | Launches | Mean |
+|---|---:|---:|---:|---:|
+| The hand body, the model's own GEMMs | 67.79 | 42.2% | 363 | 187 us |
+| The optimizer's elementwise Muon and AdamW | 16.66 | 10.4% | 137 | 122 us |
+| The vendor's batched calls, the Muon products | 16.55 | 10.3% | 75 | 221 us |
+| Attention | 15.04 | 9.4% | 80 | 188 us |
+| The tail: QkPrep, classifier, smear, gate, grad-norm | 12.93 | 8.1% | 268 | 48 us |
+| The pointwise chain | 12.19 | 7.6% | 184 | 66 us |
+| Norm and its two reduction passes | 7.41 | 4.6% | 86 | 79 us |
+| Memsets, host traffic, and idle | 7.43 | 4.6% | 219 | |
+| Device-to-device copies, the Muon staging | 4.54 | 2.8% | 542 | 8 us |
+| **Step** | **160.5** | | 1954 | |
+
+**The step is device bound.** The device is busy 96.2 percent of the step, and
+the host spends 2.1 milliseconds in its own code. A change to the host path
+therefore buys a few milliseconds at most, and the rest of the work is kernels.
+That is the state the two host-path changes of the `train_h100_big_fused` entry
+left behind.
+
+**The reached fraction of the bound is what ranks the work.** The
+[roofline](roofline.md) bound of the same shape is 64.09 ms a step, split as
+17.73 forward, 32.52 backward, and 13.84 optimizer. The four families below are
+measured against their own rows of that bound.
+
+| Family | Measured | Bound | Gap | Reached | Share of the gap |
+|---|---:|---:|---:|---:|---:|
+| The model's GEMMs | 67.79 | 41.18 | 26.61 | 0.61 | 28% |
+| The optimizer, with its staging | 37.75 | 13.84 | 23.91 | 0.37 | 25% |
+| Pointwise and norm | 19.60 | 4.57 | 15.03 | 0.23 | 16% |
+| Attention | 15.04 | 3.19 | 11.85 | 0.21 | 12% |
+
+The four families hold 77 of the 96 milliseconds between the step and its
+bound. The rest is the tail, the staging copies, and the idle, which the bound
+charges inside the rows above and cannot be separated from them. Attention is
+the family furthest from its bound, at one fifth of it. The optimizer holds the
+next largest gap, and the GEMM holds the largest.
+
+**A few kernels run far under their own byte rate.** `SmearBackward` moves about
+84 MB in 2.06 ms, which is 41 GB/s, while its forward costs 70 us.
+`GradNormPartial` reads 800 MB of parameters in 1.18 ms, which is 28 percent of
+the peak. `ClassifierForward` reads the 2.1 GB logits plane at 1.05 TB/s, which
+is 31 percent. A pass at those rates is a candidate for vectorization before
+anything else changes.
+
+**The optimizer is the block that the plan mis-priced.** The closed list states
+thirteen Muon rows at 0.55 to 1.3 GFLOP/s and about 4.5 us a call. In the step
+the same family is 75 batched calls at 221 us, 16.66 ms of elementwise work,
+and 4.54 ms of staging copies. The elementwise part is about ten passes over
+400 million parameters at 20 to 30 percent of the bandwidth, against a bound of
+3.13 ms. The staged products are 1.54 times their own bound of 10.71 ms.
+
+### The ideas, their ceilings, and their gates
+
+A ceiling is the share of the step that one idea could return if it reached its
+own bound. It is an upper bound and not a promise, in the sense of the signature
+table above.
+
+| Idea | Why it is there | Ceiling | Gate |
+|---|---|---:|---|
+| The fp32 epilogue of the weight gradient | The weight gradient is 25.4 ms a step. The body's fp32 store costs 28 percent at the 2048 cube where the vendor's costs 11 | 3.3 ms | `linear:wgrad:fc` and `linear:wgrad:cproj` reach 560 TFLOP/s |
+| A fused Muon elementwise chain | 16.66 ms over 137 launches, about ten passes at 20 to 30 percent of the bandwidth | 8 to 12 ms | The optimizer family reaches half its 3.13 ms elementwise bound |
+| A batch axis in the hand body | 16.55 ms of vendor calls, 4.54 ms of staging, and the last reason the vendor library is in the tree | 8 to 9 ms | The Muon rows on the body at or above the vendor's rate |
+| A fused classifier epilogue | 3.0 ms of classifier pointwise, and the logits plane is 2.1 GB at 16384 rows | 3.0 ms | `linear:fwd:cls` keeps its tolerance, and the eval arena falls |
+| Norm fused with the residual and the smear | 7.41 ms of norm, 2.13 ms of smear, and `SmearBackward` at 41 GB/s | 4 to 6 ms | The family reaches 1 TB/s |
+| The pointwise chain | 12.19 ms over 184 launches at 66 us, against a 4.57 ms bound for both passes | 4 to 5 ms | The same fraction of the bound |
+| Attention | 15.04 ms at 0.21 of its bound, the worst reached fraction in the step | 5 to 7 ms | The family's own gates of 200 forward and 150 backward TFLOP/s |
+| The wide rows of the body | The six MLP rows are 45 ms a step at 1.15 to 1.33 of the vendor | 5.5 ms | `gemm_profile` on `linear:fwd:fc` and `linear:fwd:cls` |
+
+**What the order is.** The first three ideas hold 20 to 25 milliseconds between
+them and each one has a measured reason. The classifier epilogue is the same
+change for both training and evaluation, so it pays twice. Attention holds the
+worst reached fraction, and it is the only family whose own gates already state
+its target.
+
 ## Root-cause checklist
 
 Split the step before you choose a fix:
@@ -457,6 +541,48 @@ tools/nanochat bench -- bazel-bin/src/nanochat_cli eval_bench --batch 16 --seq 1
   --layers 12 --heads 6 --kv-heads 6 --hidden 768 \
   --vocab 32768 --padded-vocab 32768
 ```
+
+### The forward rate, and the batch it takes
+
+The evaluation path is one forward pass under `NoGradGuard`, so its arithmetic
+is one third of a training step and its cost is whatever batch a caller states.
+`nanochat_cli eval_bench` at the reference shape states that cost. One H100 80GB
+HBM3 at bf16, five forwards and one warm-up a point:
+
+| Batch | Rows | ms a forward | Tokens a second | Against the 55000 baseline |
+|---:|---:|---:|---:|---:|
+| 1 | 1024 | refused: the pointwise floor | | |
+| 2 | 2048 | 7.395 | 276958 | 5.04 |
+| 4 | 4096 | 11.978 | 341953 | 6.22 |
+| 8 | 8192 | 20.478 | 400049 | 7.27 |
+| 16 | 16384 | 37.555 | 436266 | 7.93 |
+| 32 | 32768 | 74.019 | 442696 | 8.05 |
+
+**The rate is linear plus a fixed cost.** The last two points fit 2.225 us a
+row and 1.1 ms a call, which is an asymptote of about 449000 tokens a second.
+The training batch of 16 already reads 98.6 percent of that asymptote, and a
+batch of 8 reads 90 percent. So the batch is worth 1.5 percent above the size a
+step uses, and it is not the lever that evaluation throughput turns on.
+
+**The batch of one is refused, and the reason is the pointwise floor.** The
+process stops with `unsupported pointwise pass: scale-add over 1310720
+elements`. The pass moves 7.86 MB where one launch of this GPU moves 10.05 MB,
+so it fails the fusion rule of `include/nanochat/pointwise_class.h`. Evaluation
+therefore has a floor of its own: 1675000 elements a call at hidden 1280, which
+is two sequences of 1024 tokens.
+
+**The arena is the logits plane.** At batches 2 to 8 the evaluation arena reads
+0.122 MiB a row, and one fp32 logits row of 32768 columns is 0.125 MiB. The
+arena is 250 MiB at batch 2, 1.5 GiB at batch 16, and 2.5 GiB at batch 32. That
+buffer is what a fused classifier epilogue would remove, and it is why the batch
+cannot rise much further than the training size.
+
+**The forward reaches 0.47 of its own bound.** The forward row of the
+[roofline](roofline.md) bound is 17.73 ms a step at the same shape, and the
+forward here is 37.56 ms at the training batch. The training step reaches 0.40
+of its whole bound. So evaluation runs nearer its bound than training does, and
+the families it saves are the backward and the optimizer.
+
 
 ## Baselines
 
@@ -988,6 +1114,129 @@ The findings below describe the scalar baseline at revision `759083e`.
 A dated record of a real run, newest first. An entry states the command and
 what happened. This is a record and not a reference: it holds the measurements
 that no other file holds.
+
+### 2026-12-01 — the evaluation forward at six batches on the H100
+
+`nanochat_cli eval_bench` ran at the reference throughput shape, one batch a
+call, through the H100 leg of the Modal image. This is the sweep that states
+where evaluation throughput turns, and it needed no code change: the binary is
+a command of the stage binary that the image already builds.
+
+```bash
+for B in 1 2 4 8 16 32; do
+  modal run tools/modal/app.py::gpu_job --name eval_bench \
+    --argv "[\"--batch\",\"$B\",\"--seq\",\"1024\",\"--layers\",\"20\",\"--heads\",\"10\",
+      \"--kv-heads\",\"5\",\"--hidden\",\"1280\",\"--vocab\",\"32768\",
+      \"--padded-vocab\",\"32768\",\"--window-pattern\",\"SSL\",
+      \"--iters\",\"5\",\"--warmup\",\"1\",\"--json\"]"
+done
+```
+
+| Batch | ms a forward | Tokens a second | Arena |
+|---:|---:|---:|---:|
+| 1 | the pointwise floor stops the process | | |
+| 2 | 7.395 | 276958 | 250 MiB |
+| 4 | 11.978 | 341953 | 501 MiB |
+| 8 | 20.478 | 400049 | 1003 MiB |
+| 16 | 37.555 | 436266 | 1494 MiB |
+| 32 | 74.019 | 442696 | 2476 MiB |
+
+Two facts came out of it. The rate fits 2.225 microseconds a row and 1.1
+milliseconds a call, so the asymptote is 449000 tokens a second. The training
+batch of 16 already reads 98.6 percent of that asymptote. The batch of one
+stops at the pointwise floor, and its message names 1310720 elements against the
+1675000 that one launch needs at hidden 1280. Both are stated as reference facts
+in [the forward rate and the batch it
+takes](#the-forward-rate-and-the-batch-it-takes).
+
+### 2026-12-01 — the GEMM imbalance, and why a unit range did not take it
+
+The measurement below refused a change to [the hand warpgroup
+mainloop](kernels.md#the-hand-warpgroup-mainloop). The change balanced a call's
+work over the multiprocessors. It read 51 percent slower on one row and 14
+percent slower on another, and the tree no longer holds it. This entry keeps
+the reasoning of both sides, because the next reader will ask the same
+question.
+
+**The profile made the imbalance the obvious loss.** Two rows of the
+`gemm_wgmma_production` entry stand out. `linear:wgrad:fc` reads 486 TFLOP/s
+against the vendor's 575, and `linear:wgrad:cproj` reads 482 against 577. Both
+shapes issue 200 output tiles: `5120 by 1280` is 40 tiles by 5, and `1280 by
+5120` is 10 by 20. One tile is 128 rows by 256 columns, one block holds one
+multiprocessor, and the H100 has 132 of them. 200 tiles over 132 slots leaves
+68 blocks with two tiles and 64 blocks with one. The call then runs two waves
+of tile time for one and a half waves of work, and a quarter of the slots wait
+in the second wave.
+
+**The headroom looked worth the work.** One call moves 214.7 GFLOP. At the
+vendor's own 575 TFLOP/s that is 373 microseconds. The walk measured 442
+microseconds, which is 1.19 times the balanced time, so a perfect balance was
+worth about 16 percent of the row.
+
+**The hypothesis, and the parts it reused.** A tile is the unit of work here,
+and 200 does not divide 132. A smaller unit is one staged slice of one tile. A
+`k` of 16384 holds 256 slices, so the same call holds 51200 units. Each block
+takes a contiguous range of 388 units, and the makespan falls from 512 units to
+388. The reduction a cut tile needs already existed: the split over the
+contraction axis writes one fp32 plane a tile, the reduction pass sums planes
+in a fixed order, and the emulated gate covered both. A host rule guarded the
+change. A call takes a unit range only when the predicted gain beats 10 percent
+and every block still owns a whole tile. Those conditions kept the wide shapes,
+such as `linear:fwd:cls` with its 16384 tiles, on the grouped raster.
+
+**What the hypothesis left out was the cache.** The grouped raster is not a
+preference about order. A group holds about one wave of tiles, so the blocks
+that run together read the same A panels and the same B panels. The second
+level cache then holds those panels. A contiguous range breaks that property.
+Block b starts at unit b times 51200 over 132, so neighbours start one and a
+half tiles apart. The 132 blocks that run at once then span the whole tile
+grid.
+
+The traffic follows from that. For `linear:wgrad:fc` the concurrent set holds
+all of A, which is 168 MB, and each block reads its own B panel of 8.4 MB. The
+memory time of that traffic has a floor near 388 microseconds, and the compute
+is 373 microseconds. The call therefore becomes memory bound, and the balance
+cannot show. The estimate is the number that the design left out.
+
+**The two readings.** One H100 80GB HBM3 at bf16, one run each, from the
+benchmark under the H100 leg of the Modal image:
+
+```bash
+modal run tools/modal/app.py::gpu_job --name gemm_bench \
+  --argv '["--shapes","production","--paths","cublas,wgmma","--json"]'
+```
+
+| Row | cuBLAS | Walk | Unit range | Ratio |
+|---|---:|---:|---:|---:|
+| `linear:wgrad:fc` | 360.4 us | 442.1 us | 667.7 us | 1.511 |
+| `linear:wgrad:cproj` | 379.5 us | 446.1 us | 508.1 us | 1.139 |
+
+The other thirteen rows of the sweep are the control, because the rule left
+them on the walk. They summed to 8472 microseconds against the committed
+entry's 8497, a ratio of 0.997. Every row of both runs verified against cuBLAS
+at a relative error of zero, so the loss is the schedule and not the
+arithmetic.
+
+**One defect of the first try is worth its own line.** The cut tile needed
+an fp32 store beside the output's own store, and the first version held both
+behind one runtime branch. Every walk row then read 2.2 to 2.4 times its
+baseline, because the pair of store bodies cost the accumulator its registers.
+A template parameter removed that cost, and the control above is the read after
+that fix. A change to the epilogue must therefore state one store body per
+instantiation.
+
+**What the measurement settles.** Three statements now hold for this tile.
+Balance and locality cannot both hold at one and a half tiles a block. A
+compact wave leaves a quarter of the slots idle, and a balanced range pays more
+than a quarter in traffic. The split over the contraction axis cannot pay for
+the gap either. Two fp32 planes a tile cost 8 percent at a split of two, and 20
+percent at five, and those are the depths that would balance such a call.
+The next lever on these rows is not the assignment. It is the epilogue,
+because the body's fp32 store costs 28 percent where the vendor's costs 11.
+
+The row `linear:fwd:cls` in the same sweep kept its 16384 tiles on the raster.
+It read 2272 microseconds against the entry's 2219, which is the noise of the
+shape and not a result.
 
 ### 2026-11-02 — the first iteration of the loop on `base` at the H100
 

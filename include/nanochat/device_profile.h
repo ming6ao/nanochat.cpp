@@ -101,9 +101,9 @@ const DeviceProfile* FindDeviceProfile(const std::string& name);
 std::uint64_t DeclaredFeatureMask(const std::string& device_name);
 
 // Projects a profile onto the vendor-free capability struct the kernel seam
-// reports. The result describes a *device*: `is_device` and `has_cublas` are
-// true, and the precision flags come from the profile. It changes capabilities,
-// never numerics.
+// reports. The result describes a *device*: `is_device` and `has_tensor_cores`
+// are true, and the precision flags come from the profile. It changes
+// capabilities, never numerics.
 Caps CapsFromProfile(const DeviceProfile& profile);
 
 // The dense peak FLOP/s `profile` declares at `precision`, or 0 when the device

@@ -14,9 +14,8 @@
 // and fifteen Linear rows. `GemmRowCount` states the count, and `dispatch_test`
 // is the gate that it matches the call sites.
 //
-// `GemmTileMode` is the measurement switch. A process reads it from
-// `NANOCHAT_GEMM_LIB`, and a gate passes it in directly. The two arms are the
-// warpgroup body and cuBLAS, and the body is the arm a shipped call takes.
+// There is no arm switch and no arm to name: the hand body is the one path, so
+// a row states a rate and not a comparison.
 
 #include <string>
 
@@ -25,28 +24,17 @@
 namespace nanochat {
 namespace kernels {
 
-enum class GemmTileMode {
-  // The shipped answer: the hand warpgroup tile of section 4 takes every call
-  // its judge accepts, and cuBLAS takes every other call. This is also the arm
-  // the A/B measurement names, so an unset variable and
-  // `NANOCHAT_GEMM_LIB=wgmma` are one run.
-  kWgmma,
-  // cuBLAS takes every call, for the other half of the same measurement.
-  kCublas,
-};
-
-// `mode` as a report or a log line spells it.
-const char* GemmTileModeName(GemmTileMode mode);
-
-// The mode `NANOCHAT_GEMM_LIB` names. It reads "cublas" for the library arm,
-// and it gives the body for every other value, including an unset variable.
-GemmTileMode GemmTileModeFromEnv();
-
 // The rows of the closed list, in table order. One row per shape, each with the
 // name the benchmark reports and the key it matches.
 int GemmRowCount();
 const char* GemmRowName(int index);
 const ResolvedGemm& GemmRowGemm(int index);
+
+// True when this call is one of the Muon family's products over a batch: the
+// square, the square of the square, or the apply product of one of the five
+// groups, at that group's own batch count. The seam reads it to decide whether
+// the hand body serves a batched call, which it does unconditionally.
+bool GemmServesBatchedProduct(const ResolvedGemm& gemm);
 
 }  // namespace kernels
 }  // namespace nanochat

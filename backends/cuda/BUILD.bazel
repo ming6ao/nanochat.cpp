@@ -122,9 +122,8 @@ cc_library(
     alwayslink = True,
 )
 
-# The GEMM entry point: the warpgroup body for a call of its class, cuBLAS for
-# every other call, and cublasLt for the scaled fp8 path
-# (docs/precision.md Part 1, section 5.2).
+# The GEMM entry point: the warpgroup body, and a stop for a call it cannot
+# take (docs/precision.md Part 1, section 5.2).
 cuda_library(
     name = "gemm",
     srcs = ["gemm.cu"],
@@ -136,8 +135,6 @@ cuda_library(
         "//backends/cuda/gemm:gemm_class",
         "//backends/cuda/gemm:gemm_wgmma",
         "//include/nanochat:nanochat",
-        # `cublas` brings both libcublas and libcublasLt.
-        "@cuda//:cublas",
     ],
     alwayslink = True,
 )

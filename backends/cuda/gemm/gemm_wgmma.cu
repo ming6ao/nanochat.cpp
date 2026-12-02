@@ -421,7 +421,7 @@ __global__ void __launch_bounds__(kThreads, 1)
                     const __grid_constant__ CUtensorMap map_c,
                     COut* __restrict__ c, int m, int n, int k, int grid_n,
                     int group_m, int group_n, int slices_per_split, float alpha,
-                    float beta, int ldc) {
+                    float beta, int ldc, long long stride_c) {
   //: This instantiation's schedule: a split call walks one tile a block, so it
   //: takes the fourth stage and lays its store over the window.
   constexpr int kStages = StagesFor<kPartial>();
@@ -452,6 +452,14 @@ __global__ void __launch_bounds__(kThreads, 1)
   const int thread = static_cast<int>(threadIdx.x);
   const int warpgroup = thread / kWarpgroupThreads;
   const int lane = thread % kWarpgroupThreads;
+
+  //: The plane of the batch this block serves. The launch states one plane on
+  //: the third axis, so the walk, the raster, and the split above are one
+  //: matrix's and this index only offsets through a map's third axis. The
+  //: accumulator path reads C with a plain pointer, so it adds the same stride
+  //: itself.
+  const int batch = static_cast<int>(blockIdx.z);
+  const long long plane_c = static_cast<long long>(batch) * stride_c;
 
   // The walk: every position of the padded grid this block owns, in the grouped
   // order the launch states.
@@ -510,26 +518,26 @@ __global__ void __launch_bounds__(kThreads, 1)
             // sixty-four, one box a panel, so the map's axes are the output
             // axis and then the contraction axis.
             for (int panel = 0; panel < kAPanels; ++panel) {
-              const int coordinates[2] = {m0 + panel * 64, k0};
-              hop::TmaLoad<2>(a + panel * kMnPanelBytes, map_a, coordinates,
+              const int coordinates[3] = {m0 + panel * 64, k0, batch};
+              hop::TmaLoad<3>(a + panel * kMnPanelBytes, map_a, coordinates,
                               &ready[stage]);
             }
           } else {
             // The k-major form stages the block's rows as one box: the whole
             // tile is contiguous because the map's inner axis is the
             // contraction axis.
-            const int coordinates[2] = {k0, m0};
-            hop::TmaLoad<2>(a, map_a, coordinates, &ready[stage]);
+            const int coordinates[3] = {k0, m0, batch};
+            hop::TmaLoad<3>(a, map_a, coordinates, &ready[stage]);
           }
           if constexpr (kBMn) {
             for (int panel = 0; panel < kBPanels; ++panel) {
-              const int coordinates[2] = {n0 + panel * 64, k0};
-              hop::TmaLoad<2>(b + panel * kMnPanelBytes, map_b, coordinates,
+              const int coordinates[3] = {n0 + panel * 64, k0, batch};
+              hop::TmaLoad<3>(b + panel * kMnPanelBytes, map_b, coordinates,
                               &ready[stage]);
             }
           } else {
-            const int coordinates[2] = {k0, n0};
-            hop::TmaLoad<2>(b, map_b, coordinates, &ready[stage]);
+            const int coordinates[3] = {k0, n0, batch};
+            hop::TmaLoad<3>(b, map_b, coordinates, &ready[stage]);
           }
           ++slice;
         }
@@ -649,15 +657,19 @@ __global__ void __launch_bounds__(kThreads, 1)
         const float scale = kPartial ? 1.0f : alpha;
         float low = scale * acc[slot];
         float high = scale * acc[slot + 1];
-        if (!kPartial && beta != 0.0f) {
+        // The read of the output is a plain pointer and not a map, so it takes
+        // the row bound itself: a partial tile computes rows past the output
+        // and the map drops their store, and a read there would leave the
+        // buffer.
+        const int out_row = region_row + row;
+        if (!kPartial && beta != 0.0f && out_row < m) {
           const int out_column = store_column_base + column;
-          const std::size_t index_out =
-              static_cast<std::size_t>(region_row + row) *
-                  static_cast<std::size_t>(ldc) +
-              static_cast<std::size_t>(out_column);
-          low += beta * static_cast<float>(c[index_out]);
+          const std::size_t index_out = static_cast<std::size_t>(out_row) *
+                                            static_cast<std::size_t>(ldc) +
+                                        static_cast<std::size_t>(out_column);
+          low += beta * static_cast<float>(c[plane_c + index_out]);
           if (out_column + 1 < n) {
-            high += beta * static_cast<float>(c[index_out + 1]);
+            high += beta * static_cast<float>(c[plane_c + index_out + 1]);
           }
         }
         char* target = region + StoreOffset<StoreType>(within, column);
@@ -680,9 +692,9 @@ __global__ void __launch_bounds__(kThreads, 1)
       if (lane == 0) {
         hop::FenceAsyncShared();
         for (int panel = 0; panel < kPanels; ++panel) {
-          const int coordinates[2] = {store_column_base + panel * kColumns,
-                                      region_row + pass_row};
-          hop::TmaStore<2>(map_c, coordinates,
+          const int coordinates[3] = {store_column_base + panel * kColumns,
+                                      region_row + pass_row, batch};
+          hop::TmaStore<3>(map_c, coordinates,
                            region + panel * kRows * kSwizzleBytes);
         }
         hop::TmaStoreCommit();
@@ -709,26 +721,15 @@ __global__ void __launch_bounds__(kThreads, 1)
 //: The one answer a shape outside the judge gets, modelled on
 //: `nanochat::RequireSandboxOrDie`: one line, and a stop.
 //:
-//: The body computes the product or nothing does. A fallback would move the
-//: cost to a library the tree no longer carries, and the seam returns void, so
+//: The body computes the product or nothing does. The seam returns void, so
 //: there is no status to return. The line states the shape, the condition that
 //: failed, and the correction, which is what a reader needs to add the shape.
+//: The seam prints the same line, because it is the same refusal.
 [[noreturn]] void StopOnWgmmaRefusal(const ResolvedGemm& gemm,
                                      WgmmaRefusal refusal, bool fp32_c) {
-  std::fprintf(stderr,
-               "fatal: the warpgroup GEMM tile cannot take "
-               "m=%d n=%d k=%d batch=%d lda=%d ldb=%d ldc=%d%s%s%s: the "
-               "condition that failed is %s.\n"
-               "  it takes: a bf16 product at sm_90a, one of the three "
-               "operand forms, a batch of one, m a multiple of %d, k a "
-               "multiple of %d, and every stride and pointer on 16 bytes.\n"
-               "  see: backends/cuda/gemm/README.md for the form of each "
-               "pass.\n",
-               gemm.m, gemm.n, gemm.k, gemm.batch_count, gemm.lda, gemm.ldb,
-               gemm.ldc, gemm.transpose_a ? " transpose_a" : "",
-               gemm.transpose_b ? " transpose_b" : "", fp32_c ? " fp32_c" : "",
-               WgmmaRefusalName(refusal), wgmma_tile::kDefault.tile_m,
-               wgmma_tile::kAtomK);
+  const std::string message =
+      WgmmaRefusalMessage(gemm, refusal, fp32_c, wgmma_tile::kAtomK);
+  std::fputs(message.c_str(), stderr);
   std::exit(1);
 }
 
@@ -805,14 +806,23 @@ template <typename COut>
 __global__ void WgmmaReduceKernel(const float* __restrict__ partials,
                                   COut* __restrict__ c, int grid_m, int split,
                                   int m, int n, float alpha, float beta,
-                                  int ldc) {
+                                  int ldc, long long stride_c) {
   const int tile = static_cast<int>(blockIdx.x);
   const int m_tile = tile % grid_m;
   const int n_tile = tile / grid_m;
   const int m0 = m_tile * kDefault.tile_m;
   const int n0 = n_tile * kDefault.tile_n;
+  //: The plane this block serves. A batch's partials start one whole slab past
+  //: the one before it, and its output starts one plane stride past.
+  const int batch = static_cast<int>(blockIdx.z);
+  const std::size_t slab = static_cast<std::size_t>(batch) *
+                           static_cast<std::size_t>(gridDim.x) *
+                           static_cast<std::size_t>(split);
+  c += static_cast<std::size_t>(batch) * static_cast<std::size_t>(stride_c);
   const float* source =
-      partials + static_cast<std::size_t>(tile) * split * kTileElements;
+      partials + (slab + static_cast<std::size_t>(tile) *
+                             static_cast<std::size_t>(split)) *
+                     kTileElements;
   constexpr int kRowsPerBlock = kDefault.tile_m / kReduceBlocks;
   constexpr int kElementsPerBlock = kRowsPerBlock * kDefault.tile_n;
   const int first = static_cast<int>(blockIdx.y) * kElementsPerBlock;
@@ -869,12 +879,15 @@ using EncodeTiledFunction =
 
 //: The emulation states the encoder directly, because its runtime header holds
 //: the driver's own symbol and no entry-point lookup.
+//: Every map this body states is rank three: the two axes of the product and
+//: the plane of the batch. A batch of one states a third extent of one, so one
+//: code path serves both, and the kernel reads the plane from `blockIdx.z`.
 CUresult Encode(CUtensorMap* map, CUtensorMapDataType type, void* base,
                 const cuuint64_t* dims, const cuuint64_t* strides,
                 const cuuint32_t* box) {
-  const cuuint32_t element[2] = {1, 1};
+  const cuuint32_t element[3] = {1, 1, 1};
   return cuTensorMapEncodeTiled(
-      map, type, 2, base, dims, strides, box, element,
+      map, type, 3, base, dims, strides, box, element,
       CU_TENSOR_MAP_INTERLEAVE_NONE, CU_TENSOR_MAP_SWIZZLE_128B,
       CU_TENSOR_MAP_L2_PROMOTION_NONE, CU_TENSOR_MAP_FLOAT_OOB_FILL_NONE);
 }
@@ -900,9 +913,9 @@ EncodeTiledFunction EncodeTiled() {
 CUresult Encode(CUtensorMap* map, CUtensorMapDataType type, void* base,
                 const cuuint64_t* dims, const cuuint64_t* strides,
                 const cuuint32_t* box) {
-  const cuuint32_t element[2] = {1, 1};
+  const cuuint32_t element[3] = {1, 1, 1};
   return EncodeTiled()(
-      map, type, 2, base, dims, strides, box, element,
+      map, type, 3, base, dims, strides, box, element,
       CU_TENSOR_MAP_INTERLEAVE_NONE, CU_TENSOR_MAP_SWIZZLE_128B,
       CU_TENSOR_MAP_L2_PROMOTION_NONE, CU_TENSOR_MAP_FLOAT_OOB_FILL_NONE);
 }
@@ -911,44 +924,57 @@ CUresult Encode(CUtensorMap* map, CUtensorMapDataType type, void* base,
 
 //: One k-major operand's map: the contraction axis is the inner one, the box
 //: spans the whole swizzle width, and the second box extent is the panel's
-//: rows.
+//: rows. The third axis is the batch, and `plane_stride` is the distance
+//: between two planes of it in elements.
 bool MakeKMap(CUtensorMap* map, const void* base, int k, int rows,
-              int stride_elements, int box_rows) {
-  const cuuint64_t dims[2] = {static_cast<cuuint64_t>(k),
-                              static_cast<cuuint64_t>(rows)};
-  const cuuint64_t strides[1] = {static_cast<cuuint64_t>(stride_elements) *
-                                 wt::kElementBytes};
-  const cuuint32_t box[2] = {static_cast<cuuint32_t>(kSwizzleColumns),
-                             static_cast<cuuint32_t>(box_rows)};
+              int stride_elements, int box_rows, int batch_count,
+              std::int64_t plane_stride) {
+  const cuuint64_t dims[3] = {static_cast<cuuint64_t>(k),
+                              static_cast<cuuint64_t>(rows),
+                              static_cast<cuuint64_t>(batch_count)};
+  const cuuint64_t strides[2] = {
+      static_cast<cuuint64_t>(stride_elements) * wt::kElementBytes,
+      static_cast<cuuint64_t>(plane_stride) * wt::kElementBytes};
+  const cuuint32_t box[3] = {static_cast<cuuint32_t>(kSwizzleColumns),
+                             static_cast<cuuint32_t>(box_rows), 1};
   return Encode(map, CU_TENSOR_MAP_DATA_TYPE_BFLOAT16, const_cast<void*>(base),
                 dims, strides, box) == CUDA_SUCCESS;
 }
 
 //: One mn-major operand's map: the output axis is the inner one, so the inner
 //: box extent is one swizzle span of output values and the second is the
-//: contraction axis of one slice.
+//: contraction axis of one slice. The third axis is the batch, as `MakeKMap`
+//: states it.
 bool MakeMnMap(CUtensorMap* map, const void* base, int rows, int k,
-               int stride_elements) {
-  const cuuint64_t dims[2] = {static_cast<cuuint64_t>(rows),
-                              static_cast<cuuint64_t>(k)};
-  const cuuint64_t strides[1] = {static_cast<cuuint64_t>(stride_elements) *
-                                 wt::kElementBytes};
-  const cuuint32_t box[2] = {64, static_cast<cuuint32_t>(kDefault.k_slice)};
+               int stride_elements, int batch_count,
+               std::int64_t plane_stride) {
+  const cuuint64_t dims[3] = {static_cast<cuuint64_t>(rows),
+                              static_cast<cuuint64_t>(k),
+                              static_cast<cuuint64_t>(batch_count)};
+  const cuuint64_t strides[2] = {
+      static_cast<cuuint64_t>(stride_elements) * wt::kElementBytes,
+      static_cast<cuuint64_t>(plane_stride) * wt::kElementBytes};
+  const cuuint32_t box[3] = {64, static_cast<cuuint32_t>(kDefault.k_slice), 1};
   return Encode(map, CU_TENSOR_MAP_DATA_TYPE_BFLOAT16, const_cast<void*>(base),
                 dims, strides, box) == CUDA_SUCCESS;
 }
 
 //: The partials' map: the same swizzled form as the output's, one plane a tile,
 //: so a split's epilogue writes its own plane with no change to its store path.
+//: The third axis is the batch, and a batch's partials start one whole slab
+//: past the one before it.
 bool MakePartialMap(CUtensorMap* map, const float* base, int planes, int tile_m,
-                    int tile_n) {
-  const cuuint64_t dims[2] = {
+                    int tile_n, int batch_count) {
+  const cuuint64_t dims[3] = {
       static_cast<cuuint64_t>(tile_n),
-      static_cast<cuuint64_t>(planes) * static_cast<cuuint64_t>(tile_m)};
-  const cuuint64_t strides[1] = {static_cast<cuuint64_t>(tile_n) *
-                                 sizeof(float)};
-  const cuuint32_t box[2] = {static_cast<cuuint32_t>(StoreColumns<float>()),
-                             static_cast<cuuint32_t>(StoreRows<float>())};
+      static_cast<cuuint64_t>(planes) * static_cast<cuuint64_t>(tile_m),
+      static_cast<cuuint64_t>(batch_count)};
+  const cuuint64_t strides[2] = {
+      static_cast<cuuint64_t>(tile_n) * sizeof(float),
+      static_cast<cuuint64_t>(planes) * static_cast<cuuint64_t>(tile_m) *
+          static_cast<cuuint64_t>(tile_n) * sizeof(float)};
+  const cuuint32_t box[3] = {static_cast<cuuint32_t>(StoreColumns<float>()),
+                             static_cast<cuuint32_t>(StoreRows<float>()), 1};
   return Encode(map, CU_TENSOR_MAP_DATA_TYPE_FLOAT32,
                 const_cast<void*>(static_cast<const void*>(base)), dims,
                 strides, box) == CUDA_SUCCESS;
@@ -956,14 +982,20 @@ bool MakePartialMap(CUtensorMap* map, const float* base, int planes, int tile_m,
 
 //: The output's map. A panel of the store buffer is one swizzle span wide, so
 //: the map states the same swizzled form the staging does, and every write past
-//: the last column or row is clamped by the map's own extent.
+//: the last column or row is clamped by the map's own extent. The third axis is
+//: the batch, and `plane_stride` is the distance between two planes in
+//: elements.
 template <typename COut>
-bool MakeCMap(CUtensorMap* map, COut* base, int n, int m, int ldc) {
-  const cuuint64_t dims[2] = {static_cast<cuuint64_t>(n),
-                              static_cast<cuuint64_t>(m)};
-  const cuuint64_t strides[1] = {static_cast<cuuint64_t>(ldc) * sizeof(COut)};
-  const cuuint32_t box[2] = {static_cast<cuuint32_t>(StoreColumns<COut>()),
-                             static_cast<cuuint32_t>(StoreRows<COut>())};
+bool MakeCMap(CUtensorMap* map, COut* base, int n, int m, int ldc,
+              int batch_count, std::int64_t plane_stride) {
+  const cuuint64_t dims[3] = {static_cast<cuuint64_t>(n),
+                              static_cast<cuuint64_t>(m),
+                              static_cast<cuuint64_t>(batch_count)};
+  const cuuint64_t strides[2] = {
+      static_cast<cuuint64_t>(ldc) * sizeof(COut),
+      static_cast<cuuint64_t>(plane_stride) * sizeof(COut)};
+  const cuuint32_t box[3] = {static_cast<cuuint32_t>(StoreColumns<COut>()),
+                             static_cast<cuuint32_t>(StoreRows<COut>()), 1};
   const CUtensorMapDataType type = sizeof(COut) == 2
                                        ? CU_TENSOR_MAP_DATA_TYPE_BFLOAT16
                                        : CU_TENSOR_MAP_DATA_TYPE_FLOAT32;
@@ -1010,6 +1042,11 @@ float* PartialBuffer(std::size_t bytes) {
   holding = buffer != nullptr ? bytes : 0;
   return buffer;
 }
+
+//: The tile count the split weighs, capped so a large batch cannot overflow the
+//: count the rule takes. The cap is far above any grid this body launches, and
+//: a count at or above the resident block count answers one split either way.
+constexpr int kMaxWeighedTiles = 1 << 24;
 
 //: The split this call takes: the rule's answer, or the count
 //: `NANOCHAT_WGMMA_SPLIT` names for a measurement or a test.
@@ -1059,18 +1096,23 @@ bool LaunchTyped(OperandForm form, const ResolvedGemm& gemm,
   CUtensorMap map_c{};
   const bool made_a =
       AMnMajor(form)
-          ? MakeMnMap(&map_a, a, gemm.m, gemm.k, gemm.lda)
-          : MakeKMap(&map_a, a, gemm.k, gemm.m, gemm.lda, kDefault.tile_m);
+          ? MakeMnMap(&map_a, a, gemm.m, gemm.k, gemm.lda, gemm.batch_count,
+                      gemm.stride_a)
+          : MakeKMap(&map_a, a, gemm.k, gemm.m, gemm.lda, kDefault.tile_m,
+                     gemm.batch_count, gemm.stride_a);
   if (!made_a) StopOnMapRefusal(gemm, "first operand");
   const bool made_b =
       BMnMajor(form)
-          ? MakeMnMap(&map_b, b, gemm.n, gemm.k, gemm.ldb)
-          : MakeKMap(&map_b, b, gemm.k, gemm.n, gemm.ldb, kDefault.tile_n);
+          ? MakeMnMap(&map_b, b, gemm.n, gemm.k, gemm.ldb, gemm.batch_count,
+                      gemm.stride_b)
+          : MakeKMap(&map_b, b, gemm.k, gemm.n, gemm.ldb, kDefault.tile_n,
+                     gemm.batch_count, gemm.stride_b);
   if (!made_b) StopOnMapRefusal(gemm, "second operand");
-  const bool made_c = fp32_c ? MakeCMap(&map_c, static_cast<float*>(c), gemm.n,
-                                        gemm.m, gemm.ldc)
-                             : MakeCMap(&map_c, static_cast<ComputeType*>(c),
-                                        gemm.n, gemm.m, gemm.ldc);
+  const bool made_c =
+      fp32_c ? MakeCMap(&map_c, static_cast<float*>(c), gemm.n, gemm.m,
+                        gemm.ldc, gemm.batch_count, gemm.stride_c)
+             : MakeCMap(&map_c, static_cast<ComputeType*>(c), gemm.n, gemm.m,
+                        gemm.ldc, gemm.batch_count, gemm.stride_c);
   if (!made_c) StopOnMapRefusal(gemm, "output");
 
   const int grid_m = (gemm.m + kDefault.tile_m - 1) / kDefault.tile_m;
@@ -1093,21 +1135,29 @@ bool LaunchTyped(OperandForm form, const ResolvedGemm& gemm,
   // writes a partial plane that the reduction pass sums.
   const int slices = (gemm.k + kDefault.k_slice - 1) / kDefault.k_slice;
   const int tiles = grid_m * grid_n;
-  int split = SplitCount(tiles, ResidentBlocks(), slices);
+  // The split answers one question: does this call fill the GPU? A batch fills
+  // it with the tiles of every plane, so the count it weighs is the batch's and
+  // a batched call therefore takes one block a tile and no partial pass.
+  const long long batch_tiles =
+      static_cast<long long>(tiles) * static_cast<long long>(gemm.batch_count);
+  const int weighed_tiles = batch_tiles > kMaxWeighedTiles
+                                ? kMaxWeighedTiles
+                                : static_cast<int>(batch_tiles);
+  int split = SplitCount(weighed_tiles, ResidentBlocks(), slices);
   int slices_per_split = (slices + split - 1) / split;
   split = slices_per_split > 0
               ? (slices + slices_per_split - 1) / slices_per_split
               : 1;
   const bool partial = split > 1;
-  const std::size_t partial_elements =
-      static_cast<std::size_t>(tiles) * split * kTileElements;
+  const std::size_t partial_elements = static_cast<std::size_t>(tiles) * split *
+                                       kTileElements * gemm.batch_count;
   float* partials = nullptr;
   if (partial) {
     partials = PartialBuffer(partial_elements * sizeof(float));
     if (partials == nullptr) return false;
     // The partials take the output's map shape, one plane a split, in fp32.
     if (!MakePartialMap(&map_c, partials, tiles * split, kDefault.tile_m,
-                        kDefault.tile_n)) {
+                        kDefault.tile_n, gemm.batch_count)) {
       StopOnMapRefusal(gemm, "partial");
     }
   }
@@ -1125,17 +1175,18 @@ bool LaunchTyped(OperandForm form, const ResolvedGemm& gemm,
                  auto* out) {
     auto* kernel = partial ? partial_kernel : direct_kernel;
     if (!Configured(kernel)) return false;
-    cuda_backend::Launch(kernel, dim3(blocks, split), dim3(kThreads),
-                         partial ? kSplitRequestBytes : kWalkRequestBytes,
-                         map_a, map_b, map_c, out, gemm.m, gemm.n, gemm.k,
-                         grid_n, group_m, group_n, slices_per_split, gemm.alpha,
-                         gemm.beta, gemm.ldc);
+    cuda_backend::Launch(
+        kernel, dim3(blocks, split, gemm.batch_count), dim3(kThreads),
+        partial ? kSplitRequestBytes : kWalkRequestBytes, map_a, map_b, map_c,
+        out, gemm.m, gemm.n, gemm.k, grid_n, group_m, group_n, slices_per_split,
+        gemm.alpha, gemm.beta, gemm.ldc, gemm.stride_c);
     if (partial) {
       // The reduction pass: sixteen blocks a tile, over the planes the split
-      // wrote.
-      cuda_backend::Launch(reduce_kernel, dim3(tiles, kReduceBlocks), dim3(256),
-                           0, partials, out, grid_m, split, gemm.m, gemm.n,
-                           gemm.alpha, gemm.beta, gemm.ldc);
+      // wrote, one plane of the batch at a time.
+      cuda_backend::Launch(
+          reduce_kernel, dim3(tiles, kReduceBlocks, gemm.batch_count),
+          dim3(256), 0, partials, out, grid_m, split, gemm.m, gemm.n,
+          gemm.alpha, gemm.beta, gemm.ldc, gemm.stride_c);
     }
     return true;
   };

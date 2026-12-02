@@ -1321,19 +1321,38 @@ def check_gemm_h100() -> str:
 
 @_job(H100, 1800)
 def bench_gemm_h100(argv_json: str = "[]") -> str:
-    """Time every GEMM arm against cuBLAS on the H100 leg.
+    """Time every GEMM arm against the roofline bound on the H100 leg.
 
     The report holds one row per shape of the closed list, once per arm: the
-    warpgroup body, cuBLAS, and the shipped seam, each named through the
-    ``NANOCHAT_GEMM_LIB`` switch, so a ratio of two columns is the fraction the
-    rate gate reads (``docs/kernels.md`` Part 3 section 6).
+    warpgroup body, the body over the optimizer's products, and the shipped
+    seam, each named through the ``NANOCHAT_GEMM_LIB`` switch. A row states its
+    arithmetic and its traffic, so ``gflops``, ``bytes``, and ``mfu`` place it
+    against the device's declared peak, and the body's correctness is checked
+    against the CPU backend's own product rather than against a library.
 
     ``argv_json`` is a JSON list of the benchmark's own arguments, such as
-    ``["--arms", "cublas,wgmma", "--json"]``, so a caller picks the arms without
-    a new deployment.
+    ``["--paths", "wgmma,wgmma-batched", "--json"]``, so a caller picks the
+    arms without a new deployment.
     """
     return _run_in_image(["tools/nanochat", "bench", "--", GEMM_BENCH_BIN],
                          argv_json, ("gemm:",))
+
+
+@_job(H100, 1800)
+def bench_eval_h100(argv_json: str = "[]") -> str:
+    """Time the forward-only evaluation path on the H100 leg.
+
+    The benchmark is a command of the stage binary and not a target of its own,
+    so the job names the binary and then the subcommand. It builds a model, runs
+    ``ForwardLoss`` under ``NoGradGuard`` on random tokens, and reports the
+    per-forward time, the token rate, and the bytes the evaluation arena
+    reserves. ``argv_json`` is a JSON list of the benchmark's own arguments, such
+    as ``["--batch", "16", "--seq", "1024", "--json"]``, so one call states one
+    batch of one shape. A batch sweep is one call a batch.
+    """
+    return _run_in_image(
+        ["tools/nanochat", "bench", "--", TRAIN_BIN, "eval_bench"], argv_json,
+        ("eval_forward",))
 
 
 @_job(H100, 1800)
@@ -2848,6 +2867,9 @@ GPU_JOBS = {
                             takes_argv=True),
     "muon_bench": GpuJob(bench_h100,
                           "the Muon optimizer stage and dispatch rows",
+                          takes_argv=True),
+    "eval_bench": GpuJob(bench_eval_h100,
+                          "the forward-only evaluation path at one batch",
                           takes_argv=True),
     "pointwise_bench": GpuJob(bench_pointwise_h100,
                                "the pointwise family's byte rate and class",

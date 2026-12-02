@@ -217,6 +217,200 @@ void RunCase(const Case& kase) {
       (::testing::Test::HasFailure() && !failed_before) ? "WRONG" : "ok");
 }
 
+//: One batched case: the same product over several planes.
+//:
+//: Every operand states a plane stride with padding in it, so a map that
+//: assumed a dense stack reads the wrong bytes and the comparison fails, and a
+//: store that ignored the stride writes into the padding the check reads back.
+//: Each plane carries its own pattern, so a plane read from the wrong offset
+//: fails too.
+struct BatchCase {
+  const char* name;
+  int m;
+  int n;
+  int k;
+  int batch;
+  //: The pair of transpose flags, which selects the instantiation.
+  bool transpose_a;
+  bool transpose_b;
+  bool fp32_c;
+  float alpha;
+  float beta;
+  //: The padding between two planes of the operands, in elements. A dense
+  //: stack states zero.
+  int pad;
+  //: The split over the contraction axis, which covers the reduction pass's
+  //: own share of the batch. Zero leaves the rule's count.
+  int split;
+};
+
+void RunBatchCase(const BatchCase& kase) {
+  const int a_rows = kase.transpose_a ? kase.k : kase.m;
+  const int a_columns = kase.transpose_a ? kase.m : kase.k;
+  const int b_rows = kase.transpose_b ? kase.n : kase.k;
+  const int b_columns = kase.transpose_b ? kase.k : kase.n;
+  const int ldc = kase.n + kase.pad;
+  const std::size_t a_plane = static_cast<std::size_t>(a_rows) * a_columns;
+  const std::size_t b_plane = static_cast<std::size_t>(b_rows) * b_columns;
+  const std::size_t c_plane = static_cast<std::size_t>(kase.m) * ldc;
+  const std::size_t a_stride = a_plane + static_cast<std::size_t>(kase.pad);
+  const std::size_t b_stride = b_plane + static_cast<std::size_t>(kase.pad);
+  const std::size_t planes = static_cast<std::size_t>(kase.batch);
+  //: The value a padding holds before the call and must hold after it.
+  const float kPadding = -1.0f;
+
+  std::vector<ComputeType> stored_a(a_stride * planes);
+  std::vector<ComputeType> stored_b(b_stride * planes);
+  std::vector<float> initial(c_plane * planes);
+  std::vector<float> want(c_plane * planes);
+  std::vector<std::vector<float>> a_logical(planes);
+  std::vector<std::vector<float>> b_logical(planes);
+
+  for (std::size_t plane = 0; plane < planes; ++plane) {
+    a_logical[plane] = Pattern(static_cast<std::size_t>(kase.m) * kase.k,
+                               1 + static_cast<int>(plane));
+    b_logical[plane] = Pattern(static_cast<std::size_t>(kase.k) * kase.n,
+                               5 + static_cast<int>(plane));
+    ComputeType* a = stored_a.data() + plane * a_stride;
+    ComputeType* b = stored_b.data() + plane * b_stride;
+    for (std::size_t i = 0; i < a_stride; ++i) a[i] = AsCompute(kPadding);
+    for (std::size_t i = 0; i < b_stride; ++i) b[i] = AsCompute(kPadding);
+    for (int row = 0; row < a_rows; ++row) {
+      for (int column = 0; column < a_columns; ++column) {
+        const int m = kase.transpose_a ? column : row;
+        const int inner = kase.transpose_a ? row : column;
+        a[static_cast<std::size_t>(row) * a_columns + column] = AsCompute(
+            a_logical[plane][static_cast<std::size_t>(m) * kase.k + inner]);
+      }
+    }
+    for (int row = 0; row < b_rows; ++row) {
+      for (int column = 0; column < b_columns; ++column) {
+        const int inner = kase.transpose_b ? column : row;
+        const int n = kase.transpose_b ? row : column;
+        b[static_cast<std::size_t>(row) * b_columns + column] = AsCompute(
+            b_logical[plane][static_cast<std::size_t>(inner) * kase.n + n]);
+      }
+    }
+    // The output's own pattern, with the row padding under the check.
+    const std::vector<float> filled =
+        Pattern(c_plane, 9 + static_cast<int>(plane));
+    float* start = initial.data() + plane * c_plane;
+    for (int row = 0; row < kase.m; ++row) {
+      for (int column = 0; column < ldc; ++column) {
+        const std::size_t slot = static_cast<std::size_t>(row) * ldc + column;
+        start[slot] = column < kase.n ? filled[slot] : kPadding;
+      }
+    }
+  }
+
+  // The reference: `alpha * A * B + beta * C`, in double, plane by plane.
+  for (std::size_t plane = 0; plane < planes; ++plane) {
+    const float* start = initial.data() + plane * c_plane;
+    float* out = want.data() + plane * c_plane;
+    for (std::size_t i = 0; i < c_plane; ++i) out[i] = start[i];
+    for (int row = 0; row < kase.m; ++row) {
+      for (int column = 0; column < kase.n; ++column) {
+        double sum = 0.0;
+        for (int inner = 0; inner < kase.k; ++inner) {
+          sum +=
+              static_cast<double>(
+                  a_logical[plane]
+                           [static_cast<std::size_t>(row) * kase.k + inner]) *
+              static_cast<double>(
+                  b_logical[plane]
+                           [static_cast<std::size_t>(inner) * kase.n + column]);
+        }
+        const std::size_t slot = static_cast<std::size_t>(row) * ldc + column;
+        out[slot] = static_cast<float>(
+            (kase.beta == 0.0f ? 0.0
+                               : kase.beta * static_cast<double>(start[slot])) +
+            kase.alpha * sum);
+      }
+    }
+  }
+
+  GemmParams params;
+  params.m = kase.m;
+  params.n = kase.n;
+  params.k = kase.k;
+  params.batch_count = kase.batch;
+  params.transpose_a = kase.transpose_a;
+  params.transpose_b = kase.transpose_b;
+  params.lda = a_columns;
+  params.ldb = b_columns;
+  params.ldc = ldc;
+  params.stride_a = static_cast<std::int64_t>(a_stride);
+  params.stride_b = static_cast<std::int64_t>(b_stride);
+  params.stride_c = static_cast<std::int64_t>(c_plane);
+  params.alpha = kase.alpha;
+  params.beta = kase.beta;
+
+  if (kase.split > 0) {
+    const std::string named = std::to_string(kase.split);
+    setenv("NANOCHAT_WGMMA_SPLIT", named.c_str(), 1);
+  }
+  bool launched = false;
+  std::vector<ComputeType> got;
+  std::vector<float> got_fp32;
+  if (kase.fp32_c) {
+    got_fp32 = initial;
+    launched = EmuLaunchGemmWgmmaToFp32(params, stored_a.data(),
+                                        stored_b.data(), got_fp32.data());
+  } else {
+    got.resize(c_plane * planes);
+    for (std::size_t i = 0; i < got.size(); ++i) got[i] = AsCompute(initial[i]);
+    launched = EmuLaunchGemmWgmma(params, stored_a.data(), stored_b.data(),
+                                  got.data());
+  }
+  if (kase.split > 0) unsetenv("NANOCHAT_WGMMA_SPLIT");
+  ASSERT_TRUE(launched) << kase.name << ": the tile refused the call";
+
+  const double relative = kase.fp32_c ? 1e-3 : 4e-3;
+  for (int plane = 0; plane < kase.batch; ++plane) {
+    const std::size_t base = static_cast<std::size_t>(plane) * c_plane;
+    for (int row = 0; row < kase.m; ++row) {
+      for (int column = 0; column < ldc; ++column) {
+        const std::size_t slot = base + static_cast<std::size_t>(row) * ldc +
+                                 static_cast<std::size_t>(column);
+        if (column >= kase.n) {
+          // The row padding holds the value the call started with, so a store
+          // past the output's last column is a failure and not a quiet write.
+          const float held =
+              kase.fp32_c ? got_fp32[slot] : static_cast<float>(got[slot]);
+          EXPECT_EQ(held, kPadding)
+              << kase.name << ": plane " << plane << ": the store wrote the "
+              << "row padding at column " << column;
+          continue;
+        }
+        if (kase.fp32_c) {
+          ExpectClose(got_fp32[slot], want[slot], relative, "C", kase.name);
+        } else {
+          ExpectClose(static_cast<float>(got[slot]), want[slot], relative, "C",
+                      kase.name);
+        }
+      }
+    }
+  }
+  // The operand padding between two planes is the second statement of the same
+  // rule: a plane read or written past its stride moves these values.
+  for (int plane = 1; plane < kase.batch; ++plane) {
+    const ComputeType* a =
+        stored_a.data() + static_cast<std::size_t>(plane) * a_stride;
+    const ComputeType* b =
+        stored_b.data() + static_cast<std::size_t>(plane) * b_stride;
+    for (std::size_t i = a_plane; i < a_stride; ++i) {
+      EXPECT_EQ(static_cast<float>(a[i]), kPadding)
+          << kase.name << ": the first operand's plane padding moved";
+    }
+    for (std::size_t i = b_plane; i < b_stride; ++i) {
+      EXPECT_EQ(static_cast<float>(b[i]), kPadding)
+          << kase.name << ": the second operand's plane padding moved";
+    }
+  }
+  std::printf("gemm wgmma: %-32s batch %d %s\n", kase.name, kase.batch,
+              ::testing::Test::HasFailure() ? "see above" : "ok");
+}
+
 }  // namespace
 
 TEST(GemmWgmmaEmuTest, Harness) {
@@ -239,6 +433,25 @@ TEST(GemmWgmmaEmuTest, Harness) {
   // A ragged n: the last column panel is partial and the store's map clamps it.
   RunCase(
       {"nt ragged n 128x192x64", 128, 192, 64, false, true, false, 1.0f, 0.0f});
+
+  // A row count that is not a whole number of the tile's rows. The map clamps
+  // the store, so the rows past the output's last whole tile are computed and
+  // dropped, and the beta read takes the row bound itself. The first case is a
+  // decoding step: one row of a thousand.
+  RunCase({"nt one row 1x256x64", 1, 256, 64, false, true, false, 1.0f, 0.0f});
+  RunCase(
+      {"nt one row beta 1x256x64", 1, 256, 64, false, true, false, 1.0f, 0.5f});
+  RunCase(
+      {"nt short row 8x256x64", 8, 256, 64, false, true, false, 1.0f, 0.25f});
+  RunCase(
+      {"nt ragged m 100x256x64", 100, 256, 64, false, true, false, 1.0f, 0.0f});
+  // One row past a whole tile, so the second tile's padding is live.
+  RunCase(
+      {"nt ragged m 129x256x64", 129, 256, 64, false, true, false, 1.0f, 0.5f});
+  RunCase(
+      {"nn short row 4x192x64", 4, 192, 64, false, false, false, 1.0f, 0.0f});
+  RunCase({"tn short row fp32 8x256x64", 8, 256, 64, true, false, true, 1.0f,
+           0.5f});
 
   // --- The input gradient: `A` stored m by k and `B` stored k by n, bf16 C.
   RunCase({"nn two slices 128x256x128", 128, 256, 128, false, false, false,
@@ -295,6 +508,24 @@ TEST(GemmWgmmaEmuTest, Harness) {
     RunCase({scaled.c_str(), 128, 256, 192, false, true, false, 0.5f, 0.25f});
     unsetenv("NANOCHAT_WGMMA_SPLIT");
   }
+
+  // --- The batch axis. One map holds every plane, `blockIdx.z` names the
+  // plane, and the plane stride is the caller's own. A dense stack first, then
+  // a padded one, so the stride is read and not assumed.
+  RunBatchCase({"nt batch 3 dense", 128, 256, 64, 3, false, true, false, 1.0f,
+                0.0f, 0, 0});
+  RunBatchCase({"nt batch 2 padded beta", 128, 256, 64, 2, false, true, false,
+                1.0f, 0.25f, 8, 0});
+  RunBatchCase({"nn batch 2 padded", 128, 256, 128, 2, false, false, false,
+                1.0f, 0.0f, 8, 0});
+  RunBatchCase({"tn batch 2 fp32 padded", 128, 256, 128, 2, true, false, true,
+                1.0f, 0.5f, 8, 0});
+  // The reduction pass and the batch together: a split writes one slab of
+  // partial planes a plane of the batch, and the reduction reads its own slab.
+  RunBatchCase({"nt batch 2 split 2", 128, 256, 256, 2, false, true, false,
+                1.0f, 0.3f, 0, 2});
+  RunBatchCase({"tn batch 3 fp32 split 3", 128, 256, 192, 3, true, false, true,
+                1.0f, 0.0f, 8, 3});
 
   // Every operand of this tile arrives in a box a tiled copy registered, so no
   // read of it may resolve through the block's window. The window answers only

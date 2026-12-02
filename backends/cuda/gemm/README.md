@@ -89,16 +89,15 @@ instruction's last two immediates state the orientation. A body that states one
 without the other reads the wrong bytes and returns a wrong answer, which is what
 the first GPU run of the two mn-major forms did.
 
-**The eight conditions, and the six names.** `JudgeWgmma` in `gemm_shape.h`
+**The seven conditions, and the five names.** `JudgeWgmma` in `gemm_shape.h`
 states them. The names are what the stop prints and what the benchmark's column
 spells.
 
 | The condition | The refusal |
 |---|---|
 | One of the four kernels, at the store type it pairs with | `form` |
-| A batch of exactly one | `batch` |
 | `m` a multiple of 128, and `k` a multiple of 16 | `tile` |
-| Every leading dimension on 16 bytes | `stride` |
+| Every leading dimension on 16 bytes, and every plane stride of a batch | `stride` |
 | Every pointer on 16 bytes | `pointer` |
 | A device at `sm_90a` | `device` |
 
@@ -139,10 +138,43 @@ prompts, and the attention family's products over the (batch, head) axis. The
 Muon product reaches `MuonBatchedGemm` in its own family's file, so it is not
 one of the callers of either path.
 
+The class rule and the judge now agree about a batch, and the mode decides when
+the class states it. The judge serves a batch. The class admits a batched call
+only when the shape is one of the Muon family's products, and only in the
+`wgmma-batched` arm, so the shipped mode keeps every batched call on the
+library and the arm is what measures the products. `NANOCHAT_GEMM_LIB` names the
+three arms: `wgmma` for the shipped answer, `cublas` for the reference, and
+`wgmma-batched` for the products.
+
+**The fallback is the call the family issued itself.** A promoted shape skips
+the tuned plan and takes the plain strided library call, which is the one the
+Muon family used before it reached the seam. The plan times its candidates and
+keeps the fastest, so it is a different algorithm and it would change the last
+bits of an optimizer step for no measured gain. A promoted call the judge
+refuses, on a device below `sm_90a` or a stride off the boundary, falls through
+to that same library call instead of stopping the host.
+
+**The batch axis.** The map's third axis is the batch, and its stride is the
+caller's own `stride_a`, `stride_b`, or `stride_c`, so a batched call reads its
+planes where they lie and no pass copies them into a stacked layout.
+`blockIdx.z` names the plane, so the walk, the raster, and the split over the
+contraction axis stay one matrix's. A batch fills the GPU with the tiles of
+every plane, so the split rule weighs the batch's tile count and a batched call
+takes one block a tile and no partial pass. When a split is forced anyway, a
+batch's partial planes are one whole slab, and the reduction pass reads its own
+slab.
+
+`gemm_wgmma_emu_test` covers the axis on the host: six batched cases over the
+three forms and both stores, with padding between the planes of every operand
+and of the output, so a map that assumed a dense stack fails the comparison and
+a store past its plane moves a value the check reads back. Two of the six force
+a split, which is the reduction pass's share of the batch.
+
 `NANOCHAT_GEMM_LIB` still names an arm for a measurement: `cublas` for the
-reference. An unset variable and `wgmma` are one run, because the body is the
-shipped answer. A gate states its reference with `cublas`, because a gate that
-asked the seam for a reference would be asking the body to check itself.
+reference, and `wgmma-batched` for the products. An unset variable and `wgmma`
+are one run, because the body is the shipped answer. A gate states its reference
+with `cublas`, because a gate that asked the seam for a reference would be asking
+the body to check itself.
 
 **Four mechanisms bought that reading.** `RasterTile` walks the grid in groups
 of about one wave, so the resident blocks share operand panels through the

@@ -278,8 +278,8 @@ TEST(CudaRuntimeTest, Harness) {
   nanochat::RequireSandboxOrDie("test");
 
   const nanochat::Caps caps = GetCaps();
-  if (!caps.is_device || !caps.has_cublas) {
-    GTEST_SKIP() << "no device or cuBLAS on this host";
+  if (!caps.is_device) {
+    GTEST_SKIP() << "no device on this host";
   }
   if (!caps.Supports(kComputeDType)) {
     GTEST_SKIP() << "the build precision is not supported by this device";

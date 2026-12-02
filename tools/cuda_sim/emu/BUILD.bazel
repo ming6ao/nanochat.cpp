@@ -226,8 +226,9 @@ cc_library(
         ":cuda_headers",
         # The scheduler and the runtime the launched kernel body runs on.
         ":emu_runtime",
-        # The Muon step's one library call. `muon_gemm.cu` is a cuBLAS call and no
-        # device code, so the engine supplies the seam's `Gemm` in its place.
+        # The Muon step's one seam call. `muon_gemm.cu` forwards to `Gemm` and
+        # holds no device code, so the engine supplies the same symbol in its
+        # place rather than compiling that file.
         ":muon_gemm_emu",
         # `attention.cu` asks the Hopper tile whether it covers the shape and
         # then launches it. The emulator maps the tiled copy and the warpgroup

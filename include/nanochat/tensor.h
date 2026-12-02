@@ -313,7 +313,6 @@ struct Caps {
   std::size_t total_memory_bytes = 0;
 
   bool is_device = false;         // false for the CPU reference backend
-  bool has_cublas = false;        // a batched GEMM library is available
   bool has_tensor_cores = false;  // fp16/bf16 MMA units
   // The mechanism bits: the OR of the kFeature* constants above. Precision
   // support comes from this mask. `Supports(DType)` reads `fp8_storage` for

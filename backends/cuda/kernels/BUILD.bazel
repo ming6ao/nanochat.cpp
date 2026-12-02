@@ -438,10 +438,9 @@ cuda_library(
     copts = nanochat_cuda_copts(),
     defines = precision_defines(),
     deps = [
-        # The batched products are the library's, which is what the seam's
-        # batched path was; the dependency is this family's now.
-        "@cuda//:cublas",
+        # The products are the seam's, which serves them from the hand body.
         "//backends/cuda:device",
+        "//backends/cuda:gemm",
         "//include/nanochat:nanochat",
     ],
     alwayslink = True,
