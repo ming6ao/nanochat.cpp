@@ -43,64 +43,57 @@ including the post-training rows that are still open.
 - A finished post-training product, an HTTP inference server, or a serving
   framework.
 
-## Requirements
+## The lifecycle
 
-- Linux, or WSL2 on Windows.
-- Python 3.11 or newer (the bootstrap reads its pin file with `tomllib`), git,
-  and Bazelisk. Bazel 9.2.0 arrives through Bazelisk.
-- For the device build only: GCC 12, CUDA 12.0, and an NVIDIA H100. `sm_90` is
-  the one device `backends/cuda/caps.json` declares, and the tracked `.bazelrc`
-  compiles it. Every other gate runs on the CPU and the emulator.
+One command starts each stage, and one document owns the facts behind it. This
+file gives the path, then a walkthrough; it never restates a fact that the
+document it links already holds, because a second copy is the one no gate
+reads.
 
-Install and check the host toolchain. No step needs root. Every download is
-checked against a pinned digest, and what the host lacks lands in `.nanochat/`:
+| Stage | What starts it | The document |
+|---|---|---|
+| Install the host toolchain | `python3 tools/bootstrap/bootstrap.py install` | [prerequisites.md](docs/prerequisites.md#the-one-command) |
+| Build | `tools/nanochat build` | [build.md](docs/build.md#build-configurations) |
+| Check | `tools/nanochat test` | [testing.md](docs/testing.md#test-tiers) |
+| Train the tokenizer | `tools/nanochat run t0-cpu -- bazel-bin/src/tokenizer/tok_train_main …` | [data.md](docs/data.md#artifact-format) |
+| Pretrain the base model | `tools/nanochat train -- bazel-bin/src/nanochat_cli train …` | [command-line.md](docs/command-line.md#the-model-flags) |
+| Post-train base, then SFT, then RL | `PYTHONPATH=python tools/nanochat train -- python3 -m nanochat_cpp.pipeline job.json` | [post-training.md](docs/post-training.md#the-shared-training-step) |
+| Generate, and evaluate | `tools/nanochat eval -- bazel-bin/src/nanochat_cli generate …` | [eval.md](docs/eval.md#base-evaluation) |
+| Scale out on one host | `tools/nanochat dist --nproc-per-node N -- …` | [distributed.md](docs/distributed.md#launch) |
+
+The sections below walk the same path in order. Each one is the shortest run
+that reaches its stage on a CPU, and each names the document to read before
+changing what it does.
+
+## Install on a host
+
+Linux, or WSL2 on Windows, and no step needs root. One script installs what the
+host lacks, checks every download against a pinned digest, and writes only
+inside `.nanochat/`. [prerequisites.md](docs/prerequisites.md#the-one-command)
+states the pins, the releases it serves, and the two steps a host must take
+itself.
 
 ```bash
 python3 tools/bootstrap/bootstrap.py install
 tools/nanochat doctor
 ```
 
-The script supports Ubuntu 22.04, 24.04, and 26.04. On 26.04 it installs the
-compiler set and leaves the CUDA toolkit to the host, because NVIDIA's 26.04
-repository starts at 13.x; a host without a toolkit runs every correctness gate
-through the emulation tier. [docs/prerequisites.md](docs/prerequisites.md)
-states the four pins, the toolkit setup, and the WSL2 rule: install the toolkit
-inside the distribution, never the driver.
-
-## Build and test
-
-Use `tools/nanochat` for every build and every run. The binaries refuse to start
-outside it, and it applies the resource sandbox and the build lock.
-`tools/nanochat help` lists every command.
+## Build and check
 
 ```bash
-tools/nanochat build                    # CPU backend, the default
-tools/nanochat build --config=hopper    # CUDA, sm_90 and bf16
-tools/nanochat build --backend=cudasim  # the emulator; no toolkit, no device
-tools/nanochat build --all              # every target, the CUDA ones included
-tools/nanochat build //src:nanochat_cli # one target
-
-tools/nanochat check                    # build, then every CPU test
-tools/nanochat test                     # every CPU test
-tools/nanochat lint                     # the style gate
-tools/nanochat test --gpu //backends/cuda/kernels:rms_norm_gpu_test
-tools/nanochat test --profile h100 --no-compile   # the emulated H100, CPU only
+tools/nanochat build     # the CPU backend, the default
+tools/nanochat test      # the CPU test tier, sandboxed per action
+tools/nanochat lint      # the style gate
 ```
 
-`--backend` names the product, a named config may state one too, and every
-statement must agree; a disagreement is a refusal. The target set follows the
-option, and an explicit target replaces the product set. `T0` is the CPU tier
-and the inner loop. The GPU tiers run through the one-device queue, and the
-emulation tier needs no device. [docs/testing.md](docs/testing.md) gives the
-tiers and the gates, and [docs/build.md](docs/build.md#dependency-invariants)
-gives the layers.
-
-On a host with no CUDA toolkit, name a suite with `--no-compile`:
-`correctness`, `fp8-fast`, `kernel`, `gemm`, or `profile`. `--suite api` and the
-default `all` analyze the CUDA targets, so they stop with
-`no such target '@@rules_cuda++toolchain+cuda//:cublas'`.
-[docs/emulation-engine.md](docs/emulation-engine.md) states what the emulator
-proves and what it cannot.
+A device build, the emulator, one named target, and the emulated device a host
+without a toolkit can run are all one flag away.
+[build.md](docs/build.md#build-configurations) holds the table of
+configurations, [testing.md](docs/testing.md#the-four-conformance-tiers) holds
+the four tiers and what each one proves, and
+[sandbox.md](docs/sandbox.md#profiles) holds the budget every run is placed in.
+A binary started outside `tools/nanochat` refuses to run, so the sandbox is not
+optional.
 
 ## Train a base model
 
@@ -127,11 +120,11 @@ tools/nanochat train -- \
 ```
 
 `--vocab` must match the tokenizer artifact, and
-[docs/command-line.md](docs/command-line.md) holds the ten model flags. For
-several ranks on one host, wrap the same command in
+[docs/command-line.md](docs/command-line.md#the-model-flags) holds the ten model
+flags. For several ranks on one host, wrap the same command in
 `tools/nanochat dist --nproc-per-node N -- ...`, which sets the rank variables
 and submits one queue job for the group
-([docs/distributed.md](docs/distributed.md)).
+([docs/distributed.md](docs/distributed.md#launch)).
 
 ## Post-train, then infer and evaluate
 
@@ -173,9 +166,8 @@ tools/nanochat eval -- bazel-bin/src/nanochat_cli eval \
 The Python surface (`PYTHONPATH=python`) reaches the same paths in process:
 `nc.Model(config).load(path)` and `model.generate(...)` for generation, and
 `python3 -m nanochat_cpp.chat --model ... --tasks arc,gsm8k` for ARC, MMLU,
-GSM8K, and ChatCORE.
-[docs/python.md](docs/python.md) and [docs/eval.md](docs/eval.md) hold the API
-and the metrics.
+GSM8K, and ChatCORE. [docs/python.md](docs/python.md#the-python-surface) holds
+the API and [docs/eval.md](docs/eval.md#chat-evaluation) the metrics.
 
 The tree ships no HTTP server. The serving surfaces are a batch binary, the
 Python API, and a single-client multi-device runtime. The host-side procedures
@@ -190,32 +182,12 @@ vocabulary in `docs/`, and the planner resolves them. The flagship model is
 `models/nanochat-default/`, the reference device is `backends/cpu/caps.json`,
 and the served device is `backends/cuda/caps.json`. A bring-up adds a directory
 and edits no frozen header
-([docs/model-bringup.md](docs/model-bringup.md)).
-
-## Repository layout
-
-```text
-include/nanochat/   public headers and the frozen kernel seam
-src/                the entry binaries, then runtime, spec, data, graph,
-                    optim, dist, harness, tokenizer, and parquet
-backends/cpu/       the reference implementation of every kernel
-backends/cuda/      the CUDA kernels, the cuBLAS GEMM, the benchmarks
-backends/cudasim/   the emulated backend, served from the device sources
-models/             one package per model
-bindings/           the C ABI for the Python surface
-python/             compute, planning, chat evaluation, orchestration
-tests/              oracle fixtures, parity tests, the numeric trace
-notebooks/          host setup and the pipeline job
-dev/                unpromoted kernel prototypes
-tools/              entry point, bootstrap, GPU queue, sandbox, fixtures
-docs/               the reference set, indexed by docs/README.md
-```
+([docs/model-bringup.md](docs/model-bringup.md#the-model-directory-contract)).
 
 ## Documentation
 
-[docs/README.md](docs/README.md) is the full index. Start with
-[docs/architecture.md](docs/architecture.md) for the map of the tree and
-[docs/build.md](docs/build.md) for what the build produces and the dependency
-rules. [docs/hosts.md](docs/hosts.md) states what each host can run.
-[CONTRIBUTING.md](CONTRIBUTING.md) holds the style and the Definition of Done,
-and [AGENTS.md](AGENTS.md) the multi-agent coordination rules.
+[docs/README.md](docs/README.md) is the full index.
+[docs/architecture.md](docs/architecture.md#the-source-packages) maps the tree
+and names what each package holds. [CONTRIBUTING.md](CONTRIBUTING.md) holds the
+style and the Definition of Done, and [AGENTS.md](AGENTS.md) the multi-agent
+coordination rules.

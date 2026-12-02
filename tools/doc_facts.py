@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check the fact tables and the prose rules of the document set.
 
-The script holds two kinds of check.
+The script holds three kinds of check.
 
 The first kind compares a generated table with the tree it describes.
 ``docs/command-line.md`` holds two such tables: the subcommand table of the
@@ -27,6 +27,16 @@ Every rule is enforced. A rule with no clean document is named in
 :data:`PENDING` and left unenforced, with its live count printed by ``--check``
 so the number cannot drift unseen; that tuple is empty now, and a rule returns
 to it only with a reason.
+
+The third kind reads the documents that cite the entry point instead of the
+reference set: ``README.md``, ``AGENTS.md``, and ``CONTRIBUTING.md``. Each one
+names a command, a suite, a configuration, a backend, or a device, and the
+reader runs what it names. So every command it cites is one the entry point's
+table holds, and every flag value it cites is one the tree declares. The value
+comes from the authority in each case rather than from a list here: the entry
+point's table holds the command names and the suite names its `test` row lists,
+the tracked configuration holds a configuration and a backend, and the device
+declarations and the profile file hold a profile.
 
     tools/doc_facts.py --check           # the enforced rules, and the counts
     tools/doc_facts.py --check-all       # every violation, enforced or pending
@@ -60,10 +70,16 @@ BAZELRC = ".bazelrc"
 #: The subcommand table of the stage binary: the authority for section one.
 COMMANDS = "src/harness/commands.cc"
 
-#: The command table of the entry point: the authority for its own region. The
-#: module states the table as data, so the reader parses the literal and never
-#: imports the tool it describes.
+#: The command table of the entry point: the authority for its own region, and
+#: for the suite names, because the row of `test` states them. The module states
+#: the table as data, so the reader parses the literal and never imports the
+#: tool it describes.
 ENTRY = "python/nanochat_cpp/_entry.py"
+
+#: The device declarations: with the profile file, the authority for a
+#: ``--profile`` name. ``test`` names a declared device and a queue submission
+#: names a sandbox profile, so the rule accepts either.
+CAPS = "backends/*/caps.json"
 
 #: The environment surface: the authority for the variable table. The module is
 #: data with no reader, so this reads the literal for the same reason it reads
@@ -88,7 +104,9 @@ PROSE_DIR = "docs"
 #: directory holds every document and one label carries them all.
 STRUCTURE_DIRS = ("docs",)
 
-#: The documents outside those directories that hold links into them.
+#: The documents outside those directories that hold links into them, and the
+#: commands they cite. A reader copies a command out of these three files, so
+#: the command and its flag values are checked against the tree.
 LINK_ONLY = ("README.md", "AGENTS.md", "CONTRIBUTING.md")
 
 #: The rules that no document satisfies yet. A rule here is reported by
@@ -214,6 +232,31 @@ LOG_HEADING = "Logs"
 
 #: One dated entry of the log.
 LOG_ENTRY = re.compile(r"^### (?P<date>\d{4}-\d\d-\d\d)\b", re.M)
+
+#: A citation of the entry point: the word a reader copies and runs.
+CITATION = re.compile(r"\btools/nanochat\s+(?P<name>[a-z][a-z0-9_]*)")
+
+#: A flag whose value names something the tree declares, in either spelling,
+#: with the vocabulary its value is read from.
+CITED_FLAG = re.compile(
+    r"--(?P<flag>suite|config|backend|profile)[= ](?P<value>[^\s`'\",]+)")
+
+#: The vocabulary each cited flag reads.
+FLAG_VOCABULARY = {
+    "suite": "suites",
+    "config": "configs",
+    "backend": "backends",
+    "profile": "profiles",
+}
+
+#: An inline span, which holds a command as a table cell does.
+SPAN = re.compile(r"`(?P<body>[^`\n]+)`")
+
+#: A placeholder instead of a value: a bare uppercase word is not a name.
+PLACEHOLDER = re.compile(r"^[A-Z][A-Z0-9_]*$")
+
+#: The suite list of the `test` row of the entry point's help text.
+SUITE_LIST = re.compile(r"Suites:\s*(?P<names>[^()]*)")
 
 
 def _slug(text: str) -> str:
@@ -352,6 +395,30 @@ def _position_rules(doc: str, text: str) -> list[Violation]:
     return failures
 
 
+def _flattened(text: str) -> tuple[str, list[int]]:
+    """The prose with its line breaks closed up, and the line of each offset.
+
+    A reference a writer wraps at the end of a line is one reference, so it is
+    read as one: every prose line joins the next with one space. A fenced line
+    becomes a blank run instead, because a literal block states content and not
+    a claim about the tree.
+    """
+    flat = ""
+    line_of: list[int] = []
+    fenced = False
+    for number, line in enumerate(text.splitlines(), start=1):
+        if line.lstrip().startswith("```"):
+            fenced = not fenced
+            continue
+        body = " " if fenced else line
+        if flat:
+            flat += " "
+            line_of.append(number)
+        flat += body
+        line_of.extend([number] * len(body))
+    return flat, line_of
+
+
 def _structure_rules(doc: str, text: str) -> list[Violation]:
     """A heading names its subject, and a reference is a link."""
     failures: list[Violation] = []
@@ -366,16 +433,22 @@ def _structure_rules(doc: str, text: str) -> list[Violation]:
                 f"{doc}:{number}: the heading `{line.strip()}` carries a "
                 f"number; name the subject instead"))
             continue
-        for found in SECTION_REFERENCE.finditer(line):
-            failures.append(Violation(
-                doc, "section-reference", subject,
-                f"{doc}:{number}: `{found.group(0)}` names a section by "
-                f"number; link the heading instead"))
         for found in ANCHOR.finditer(line):
             failures.append(Violation(
                 doc, "anchor", subject,
                 f"{doc}:{number}: the link `{found.group(0)}` uses a numeric "
                 f"anchor; link the heading by name instead"))
+
+    # A reference reads across the line break a writer wrapped it at, so the
+    # scan closes the breaks up rather than reading one line at a time.
+    flat, line_of = _flattened(text)
+    for found in SECTION_REFERENCE.finditer(flat):
+        number = line_of[found.start()]
+        subject = owners[number - 1] if number - 1 < len(owners) else ""
+        failures.append(Violation(
+            doc, "section-reference", subject,
+            f"{doc}:{number}: `{' '.join(found.group(0).split())}` names a "
+            f"section by number; link the heading instead"))
     return failures
 
 
@@ -414,6 +487,116 @@ def _link_rules(doc: str, text: str, root: Path) -> list[Violation]:
     return failures
 
 
+def _cited(text: str) -> list[tuple[int, str]]:
+    """Every line, or inline span, that a document cites the entry point on.
+
+    A command reaches a reader in both forms: inside a fenced block, where it
+    is run as written, and inside an inline span, where a table row holds it.
+    The one a table copies is as far from the tree as the one a block copies,
+    so both are read.
+    """
+    found: list[tuple[int, str]] = []
+    fenced = False
+    for number, line in enumerate(text.splitlines(), start=1):
+        if line.lstrip().startswith("```"):
+            fenced = not fenced
+            continue
+        if fenced:
+            found.append((number, line))
+            continue
+        found.extend((number, match.group("body"))
+                     for match in SPAN.finditer(line))
+    return found
+
+
+def _suites(table: list[tuple[str, str, bool]]) -> set[str]:
+    """The suite names the `test` row of the entry point's help text states.
+
+    The entry point turns a suite name into a target, so the row that lists the
+    names is the authority a citation is read against. A row that stopped
+    listing them yields no name, and then every citation fails at once; the
+    case in the suite that cites a real one is what keeps that visible.
+    """
+    for name, summary, _ in table:
+        if name != "test":
+            continue
+        match = SUITE_LIST.search(summary)
+        return set(match.group("names").split()) if match else set()
+    return set()
+
+
+def _citation_vocabulary(root: Path) -> dict[str, set[str]]:
+    """The names a citation may use, from the authority of each one.
+
+    The command names and the suite names come from the entry point's table, a
+    configuration and a backend from the tracked Bazel file, and a profile from
+    the sandbox profiles and the declared devices, because a test run names a
+    device and a queue submission names a profile.
+    """
+    import json
+
+    vocabulary: dict[str, set[str]] = {name: set() for name in
+                                       ("commands", "configs", "backends",
+                                        "suites", "profiles")}
+    entry = root / ENTRY
+    if entry.is_file():
+        table = _entry_commands(entry)
+        vocabulary["commands"] = {name for name, _, _ in table}
+        vocabulary["suites"] = _suites(table)
+
+    bazelrc = root / BAZELRC
+    if bazelrc.is_file():
+        text = bazelrc.read_text(encoding="utf-8")
+        vocabulary["configs"] = set(re.findall(
+            r"^build:(?P<name>[A-Za-z0-9_-]+)\s", text, re.M))
+        vocabulary["backends"] = set(re.findall(
+            r"^build(?::[A-Za-z0-9_-]+)?\s+--define=backend=(?P<name>\S+)",
+            text, re.M))
+
+    profiles = root / PROFILES
+    if profiles.is_file():
+        body = json.loads(profiles.read_text(encoding="utf-8"))
+        vocabulary["profiles"] |= set(body.get("profiles", {}))
+    # A profile name is a sandbox profile or a declared device: `test` runs a
+    # device and a queue submission runs a profile. A declaration whose
+    # `is_device` is false names no run, so it is not a name either.
+    for path in sorted(root.glob(CAPS)):
+        body = json.loads(path.read_text(encoding="utf-8"))
+        vocabulary["profiles"].update(
+            device["name"] for device in body.get("devices", [])
+            if device.get("is_device") and device.get("name"))
+    return vocabulary
+
+
+def _command_rules(doc: str, text: str,
+                   vocabulary: dict[str, set[str]]) -> list[Violation]:
+    """Every cited command exists, and every cited flag value is declared."""
+    failures: list[Violation] = []
+    owners = _enclosing(text)
+
+    for number, line in _cited(text):
+        subject = owners[number - 1] if number - 1 < len(owners) else ""
+        for match in CITATION.finditer(line):
+            name = match.group("name")
+            if name in vocabulary["commands"]:
+                continue
+            failures.append(Violation(
+                doc, "command", subject,
+                f"{doc}:{number}: `tools/nanochat {name}` is not a command "
+                f"of the entry point"))
+        for match in CITED_FLAG.finditer(line):
+            flag = match.group("flag")
+            value = match.group("value").rstrip(".,;:)")
+            declared = vocabulary[FLAG_VOCABULARY[flag]]
+            if value in declared or PLACEHOLDER.match(value):
+                continue
+            failures.append(Violation(
+                doc, "flag", subject,
+                f"{doc}:{number}: `--{flag}={value}` names nothing the tree "
+                f"declares"))
+    return failures
+
+
 def _check_log_order(doc: str, text: str) -> list[Violation]:
     """The log holds its entries newest first, so a reader meets the last.
 
@@ -434,6 +617,7 @@ def _check_log_order(doc: str, text: str) -> list[Violation]:
 def _violations(root: Path) -> list[Violation]:
     """Every rule failure in the set, in document and line order."""
     failures: list[Violation] = []
+    vocabulary = _citation_vocabulary(root)
     for doc, kind in _documents(root):
         path = root / doc
         if not path.is_file():
@@ -444,6 +628,8 @@ def _violations(root: Path) -> list[Violation]:
             failures += _position_rules(doc, text)
         if kind in ("prose", "structure"):
             failures += _structure_rules(doc, text)
+        if kind == "link":
+            failures += _command_rules(doc, text, vocabulary)
         failures += _link_rules(doc, text, root)
         if kind == "prose":
             failures += _check_log_order(doc, text)

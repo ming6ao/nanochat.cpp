@@ -8,6 +8,11 @@ and how a host satisfies it.
 The pins live in `tools/bootstrap/toolchain.toml`. That file holds four entries
 and nothing else, because the tree already owns its other pins.
 
+The script itself needs Python 3.11 or newer, because it reads the pin file
+with `tomllib`. That floor is the script's and not the distribution's: the
+package in `python/pyproject.toml` imports no TOML reader, so its own floor is
+the lower one that file states.
+
 ## The one command
 
 ```bash
