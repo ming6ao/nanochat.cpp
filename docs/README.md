@@ -58,10 +58,10 @@ meet in the attainment record, which `roofline.md` owns.
 | Document | Contents |
 |---|---|
 | [hosts.md](hosts.md) | The toolchain and the resources of each host, the run book for a Kaggle session, and the procedure the notebooks run |
-| [prerequisites.md](prerequisites.md) | What a host installs before it builds: the four host pins, the one command that installs them without root, and the two that need root |
+| [prerequisites.md](prerequisites.md) | What a host installs before it builds: the four host pins, the one command that installs them without root, the device-build image a host whose userspace cannot compile device code uses instead, and the two that need root |
 | [h100-run-book.md](h100-run-book.md) | The run book for one depth-24 pretraining run on eight H100 GPUs: the memory plan, the batch plan, the data plan, the launch, the acceptance criteria, and the record to keep |
 | [dependency-admission.md](dependency-admission.md) | How the tree admits a third-party dependency: the five facts a proposal needs, the admitted set, and the first record, the Abseil 20260817.0 pin with its graph cost, its boundary rule, its gates, and its rollback |
-| [sandbox.md](sandbox.md) | Execution sandbox and host resource governance: the profiles, the entry point, the runtime guard, and the Bazel routing |
+| [sandbox.md](sandbox.md) | Execution sandbox and host resource governance: the profiles, the entry point, the runtime guard, the Bazel routing, and the one image the tree builds for the device compile |
 | [session-isolation.md](session-isolation.md) | The session boundary: the session scope, the supervisor's namespace, the writable set, and the incidents it prevents |
 | [environment.md](environment.md) | The environment surface: the three kinds of `NANOCHAT_*` variable, what an axis is, and the generated table of every one, with its default and its rule |
 | [gpu-scheduling.md](gpu-scheduling.md) | Which device runs a job: the local queue, the three remote paths, and the capability matrix of each |

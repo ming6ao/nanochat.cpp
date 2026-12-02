@@ -61,7 +61,7 @@ if str(_PYTHON_DIR) not in sys.path:
     sys.path.insert(0, str(_PYTHON_DIR))
 
 from nanochat_cpp import (  # noqa: E402
-    _entry, gpu_queue, lint, paths, prune, sandbox, session)
+    _entry, gpu_queue, image, lint, paths, prune, sandbox, session)
 
 __all__ = ["main"]
 
@@ -752,7 +752,18 @@ def _test_argv(argv: list[str]) -> list[str]:
         configs.append("--config=sim")
     if not targets:
         if engine:
-            targets = ["//tests:sim_all"]
+            # The interposition suites preload the interposer over a binary
+            # `nvcc` built, so they are the emulation tier's device leg. A host
+            # with no toolkit cannot analyze them, and the rest of the tier is
+            # what it can run.
+            if shutil.which("nvcc"):
+                targets = ["//tests:sim_all"]
+            else:
+                targets = ["//tests:sim_host"]
+                print("nanochat test: no CUDA toolkit, so the profiled target "
+                      "set is //tests:sim_host (the emulation suites that "
+                      "need no device compile). `--suite api` is the leg that "
+                      "does.", file=sys.stderr)
         elif shutil.which("nvcc") or "cuda" in config_names:
             targets = ["//..."]
         else:
@@ -828,7 +839,10 @@ def cmd_test(argv: list[str], ctx: Context) -> int:
     A ``--profile`` run answers as one declared GPU, so the device backend is
     compiled for that GPU first: the default build compiles the oldest
     supported architecture, and the instantiation a simulated run answers as
-    would otherwise never be built on a host with no GPU.
+    would otherwise never be built on a host with no GPU. A host with no
+    toolkit cannot analyze that build, so the step is skipped and the run says
+    so; the profiled target set is the emulation suites that need no device
+    compile.
 
     The build phase of a test run compiles, so it belongs in the same memory
     boundary as a build. The network stays on the host unless ``--net deny`` is
@@ -838,6 +852,11 @@ def cmd_test(argv: list[str], ctx: Context) -> int:
     """
     net, argv = _take_net_flag(argv)
     compile_argv = _device_compile_argv(argv)
+    if compile_argv is None and _profile_of(argv) \
+            and "--no-compile" not in argv and shutil.which("nvcc") is None:
+        print("nanochat test: no CUDA toolkit, so the device compile is "
+              "skipped; the device leg is what tools/image/ builds",
+              file=sys.stderr)
     if compile_argv is not None:
         code = _bazel_in_boundary_or_host(compile_argv, ctx, net)
         if code != 0:
@@ -882,6 +901,11 @@ def _device_compile_argv(argv: list[str]) -> list[str] | None:
     device = _profile_of(argv)
     if device is None or "--no-compile" in argv:
         return None
+    if shutil.which("nvcc") is None:
+        # The device packages need the vendor headers at *analysis*, so this
+        # host cannot take the step at all; `_test_argv` narrows the profiled
+        # target set for the same reason, and `cmd_test` says so.
+        return None
     declaration = declared_devices()[device]
     arch = f"sm_{declaration['compute_major']}{declaration['compute_minor']}"
     precision = declaration.get("reference_precision", "fp32")
@@ -918,6 +942,12 @@ def cmd_shutdown(argv: list[str], ctx: Context) -> int:
 
 def cmd_prune(argv: list[str], ctx: Context) -> int:
     return prune.main(argv)
+
+
+def cmd_image(argv: list[str], ctx: Context) -> int:
+    """The device-build image: build it, report it, or run one command in it."""
+    del ctx
+    return image.main(argv)
 
 
 def cmd_gpuq(argv: list[str], ctx: Context) -> int:
@@ -2029,6 +2059,7 @@ COMMANDS = {
     "lint": cmd_lint,
     "shutdown": cmd_shutdown,
     "prune": cmd_prune,
+    "image": cmd_image,
     "gpuq": cmd_gpuq,
     "session": cmd_session,
     "run": cmd_run,

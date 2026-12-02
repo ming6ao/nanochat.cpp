@@ -29,6 +29,10 @@
 # destination this host unpacks them into. The script owns the mechanism, never
 # this file: this file names no package manager.
 #
+# A toolkit set reads the NVIDIA repository that carries its `series`, and the
+# host reads the tool entry's `host` step where no repository it can reach
+# carries that series. `host_packages.TOOLKIT_SOURCES` states the table.
+#
 # An `apt` entry states `{v}` for the package series and `{d}` for the same
 # series with dots, so one row serves every release. `strip` is the subtree of
 # the unpacked packages that becomes `dest`; a row that omits it keeps the whole
@@ -78,4 +82,4 @@ needed_by = ["build"]
 detect = { binary = "nvcc", args = ["--version"], pattern = "release ([0-9]+\\.[0-9]+)" }
 host = "Install the NVIDIA CUDA 12.x toolkit for this Ubuntu release from NVIDIA's own package repository or its runfile installer, then state its location with `CUDA_HOME` when autodetection fails. Only the device compile needs it."
 apt = { section = "cuda", series = "12-9", packages = ["cuda-nvcc-{v}", "cuda-cudart-dev-{v}", "libcublas-dev-{v}", "libcublas-{v}"], dest = "{local}/toolchain/cuda-{d}", strip = "usr/local/cuda-{d}", bin = "bin", wrapper = ["nvcc"] }
-note = "Only the device compile needs the toolkit. A host without it runs every correctness gate through the emulation tier, with `--no-compile`. A host that already has a system toolkit at or above the pin keeps it, so the install writes nothing there."
+note = "Only the device compile needs the toolkit. A host without it runs every correctness gate through the emulation tier, with `--no-compile`. A host that already has a system toolkit at or above the pin keeps it, so the install writes nothing there. 26.04 is the release with no toolkit: NVIDIA's repository for it starts at 13.x, and the pinned 12.9 headers do not compile against its glibc 2.43, which declares `sinpi`, `cospi`, and `rsqrt` with `noexcept` where CUDA declares them without. That host reads the `host` step below and runs the emulation tier until the tree moves to a 13.x series."

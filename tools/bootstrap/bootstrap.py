@@ -10,10 +10,13 @@ directory and unpacked there with ``dpkg-deb -x``, which runs no script.
 
 An entry this host already satisfies is used as it stands, so a system compiler
 and a system toolkit are left alone. An entry with an ``apt`` table is installed
-into the local directory when its probe fails. An entry whose repository serves
-no series this tree pins is that host's own step, so ``install`` reports it and
-does not fail on it. What neither rule reaches carries a ``host`` description,
-and the script prints it.
+into the local directory when its probe fails. A toolkit set resolves only
+where a repository this host can read carries the pinned series; 26.04 is the
+release that does not, because NVIDIA's repository for it starts at 13.x and the
+pinned 12.9 headers do not compile against its glibc. That host reads the
+toolkit entry's ``host`` description, and ``install`` reports it instead of
+failing on it. What neither rule reaches carries a ``host`` description, and the
+script prints it.
 
 Everything is written into one directory: ``.nanochat`` beside this checkout, or
 the directory ``NANOCHAT_LOCAL_DIR`` names. No file a host wrote at the checkout
@@ -357,17 +360,20 @@ def offline_directory(value: str | None) -> Path | None:
     return directory
 
 
-def host_block(entries: list[dict]) -> list[str]:
+def host_block(entries: list[dict],
+               host: host_packages.Host | None = None) -> list[str]:
     """The step for each entry this host must still supply itself.
 
     A package set this script can unpack needs no step, and an entry that a
     probe satisfies needs none either. What remains is a host with no package
-    manager, or a caller who named an offline directory: the entry's own
-    description is the answer.
+    manager, a caller who named an offline directory, or a release no repository
+    covers: the entry's own description is the answer.
     """
     lines: list[str] = []
     for entry in entries:
         if probe(entry)[0] == "ok":
+            continue
+        if installable(entry, host):
             continue
         step = str(entry.get("host", ""))
         if not step:
@@ -378,7 +384,7 @@ def host_block(entries: list[dict]) -> list[str]:
 
 
 def write_bazelrc(entries: list[dict]) -> bool:
-    """Write the compiler pin to the host file when this host needs one.
+    """Write the compiler pin into the host file when this host needs one.
 
     Two cases need the pin. A host with the CUDA toolkit needs it because CUDA
     12.0 rejects the distribution default gcc 13. A host with no unversioned
@@ -386,11 +392,12 @@ def write_bazelrc(entries: list[dict]) -> bool:
     and an Ubuntu ``apt-get install gcc-12 g++-12`` writes ``gcc-12`` alone.
 
     The tracked ``.bazelrc`` selects no compiler on purpose, so a host whose
-    plain ``gcc`` answers builds unchanged and writes nothing. An existing file
-    is left alone, because a host may have stated more than this one choice.
+    plain ``gcc`` answers builds unchanged and writes nothing. A file that
+    already states a compiler is left alone, because a host may have stated
+    more than this one choice. A file that states anything else keeps it and
+    gains these two lines: ``install`` writes the toolkit path into the same
+    file first, and one host file is what `.bazelrc` imports.
     """
-    if bazelrc().exists():
-        return False
     compilers = {entry["detect"].get("binary"): entry for entry in entries
                  if entry.get("detect")}
     gcc = next((entry for binary, entry in compilers.items()
@@ -401,20 +408,27 @@ def write_bazelrc(entries: list[dict]) -> bool:
     with_toolkit = toolkit is not None and probe(toolkit)[0] == "ok"
     if not with_toolkit and shutil.which("gcc"):
         return False
+    path = bazelrc()
+    rows = path.read_text(encoding="utf-8").splitlines() if path.is_file() \
+        else []
+    if any(row.startswith("build --repo_env=CC=") for row in rows):
+        return False
     cc = resolve(gcc) or shutil.which("gcc-12") or "/usr/bin/gcc-12"
     cxx = shutil.which("g++-12") or cc.replace("gcc", "g++", 1)
-    body = (
-        "# Written by tools/bootstrap/bootstrap.py.\n"
-        "#\n"
-        "# CUDA 12.0 rejects the default gcc, so a device build pins this pair.\n"
-        "# Bazel also looks for one `gcc` name, and a host with `gcc-12` alone\n"
-        "# has none. The tracked `.bazelrc` selects no compiler, and this file\n"
-        "# is the host's own statement. It is never tracked.\n"
-        "# See docs/prerequisites.md.\n"
-        f"build --repo_env=CC={cc}\n"
-        f"build --repo_env=CXX={cxx}\n")
-    bazelrc().parent.mkdir(parents=True, exist_ok=True)
-    bazelrc().write_text(body, encoding="utf-8")
+    body = [
+        "# Written by tools/bootstrap/bootstrap.py.",
+        "#",
+        "# CUDA 12.0 rejects the default gcc, so a device build pins this pair.",
+        "# Bazel also looks for one `gcc` name, and a host with `gcc-12` alone",
+        "# has none. The tracked `.bazelrc` selects no compiler, and this file",
+        "# is the host's own statement. It is never tracked.",
+        "# See docs/prerequisites.md.",
+        f"build --repo_env=CC={cc}",
+        f"build --repo_env=CXX={cxx}",
+    ]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join([*rows, *([""] if rows else []), *body]) + "\n",
+                    encoding="utf-8")
     return True
 
 
@@ -649,7 +663,7 @@ def main(argv: list[str] | None = None) -> int:
         for source, destination in legacy():
             warn(f"legacy    {source.name:<16} move it to {destination}")
             status = 1
-        block = host_block(entries)
+        block = host_block(entries, host)
         if block:
             print("\nThis host must supply these itself:")
             print("\n".join(block))

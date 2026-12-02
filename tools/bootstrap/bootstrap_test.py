@@ -25,6 +25,7 @@ import host_packages
 #: The files the checks read, from the workspace root.
 MANIFEST = "tools/bootstrap/toolchain.toml"
 LOCK = "tools/bootstrap/packages.lock.toml"
+MAP = "tools/cuda_sim/cuda_sim.map"
 ENTRY = "python/nanochat_cpp/_entry.py"
 DOCUMENT = "docs/prerequisites.md"
 
@@ -407,8 +408,13 @@ class HostStepTest(unittest.TestCase):
 class InstallableTest(unittest.TestCase):
     """An entry this host cannot serve is its own step, not a failure."""
 
+    #: 26.04: NVIDIA's repository for it starts at 13.x, and the pinned 12.9
+    #: headers do not compile against its glibc.
     HOST = host_packages.Host("26.04", "ubuntu2604", "ubuntu2604", "x86_64",
                               False)
+
+    SERVED = host_packages.Host("24.04", "ubuntu2404", "ubuntu2404",
+                                "x86_64", False)
 
     def entry(self) -> dict:
         return {"name": "CUDA toolkit", "pin": "12.0",
@@ -428,6 +434,12 @@ class InstallableTest(unittest.TestCase):
                                               host=self.HOST), 0)
             self.assertEqual(bootstrap.report([self.entry()],
                                               host=self.HOST), 1)
+
+    def test_a_served_host_installs_the_pinned_series(self) -> None:
+        self.assertTrue(bootstrap.installable(self.entry(), self.SERVED))
+        self.assertTrue(
+            bootstrap.apt_plan(self.entry(), self.SERVED)["installable"])
+        self.assertFalse(bootstrap.installable(self.entry(), self.HOST))
 
     def test_install_still_refuses_a_release_it_cannot_serve(self) -> None:
         """`install` aborts on a release, as it did before this change."""
@@ -463,6 +475,36 @@ class InstallableTest(unittest.TestCase):
                          {"section": "cuda", "packages": ["cuda-nvcc-12-9"],
                           "destination": "{local}/toolchain/cuda-{d}",
                           "installable": False})
+
+
+class MapPinTest(unittest.TestCase):
+    """The interposer's version nodes follow the pinned toolkit series.
+
+    `tools/cuda_sim/cuda_sim.map` names the sonames the binary under test asks
+    for, and `check_symbols.py` reads them from there. They follow the series
+    the pin file states, so a pin bump that forgets the script fails here
+    instead of at a link, and moving to the next series is one pin change and
+    one line of the script.
+    """
+
+    def setUp(self) -> None:
+        self.entries = bootstrap.load_manifest(ROOT / MANIFEST)
+
+    def test_the_version_script_names_the_pinned_series(self) -> None:
+        table = next(entry["apt"] for entry in self.entries
+                     if entry.get("apt", {}).get("section") == "cuda")
+        major = str(table["series"]).split("-")[0]
+        text = (ROOT / MAP).read_text(encoding="utf-8")
+        nodes = sorted(line.split("{", 1)[0].strip()
+                       for line in text.splitlines()
+                       if line.rstrip().endswith("{"))
+        # The interposer's own control node is not a toolkit soname; every
+        # statement of one carries the pinned series, which is what a binary
+        # under test asks for.
+        self.assertEqual(nodes, ["NANOCHAT_SIM_1.0",
+                                 f"libcublas.so.{major}",
+                                 f"libcublasLt.so.{major}",
+                                 f"libcudart.so.{major}"])
 
 
 class HostDiscoveryTest(unittest.TestCase):
@@ -508,11 +550,16 @@ class HostDiscoveryTest(unittest.TestCase):
         self.assertEqual(host_packages.series_for(host, table), "12-9")
         self.assertTrue(host_packages.can_install(host, table))
 
-    def test_a_release_whose_repository_starts_later_is_a_host_step(self) -> None:
-        """NVIDIA's `ubuntu2604` repository holds 13.x, not the pinned 12.9."""
+    def test_a_release_whose_own_repository_starts_later_is_a_host_step(self) -> None:
+        """NVIDIA's `ubuntu2604` repository holds 13.x, not the pinned 12.9.
+
+        The pinned 12.9 headers do not compile against 26.04's glibc either, so
+        that host reads the toolkit entry's `host` step.
+        """
         host = host_packages.read_host('ID=ubuntu\nVERSION_ID="26.04"\n',
                                        "7.0.0-14-generic", "x86_64")
         table = {"series": "12-9", "section": "cuda"}
+        self.assertEqual(host.toolkit, "")
         self.assertFalse(host.serves_toolkit)
         self.assertEqual(host_packages.series_for(host, table), "")
         self.assertFalse(host_packages.can_install(host, table))
@@ -555,6 +602,31 @@ class PackageSetTest(unittest.TestCase):
     def tearDown(self) -> None:
         self.scratch.cleanup()
 
+    def test_the_compiler_set_resolves_against_a_clean_host(self) -> None:
+        """It is unpacked, not installed, so this host is not its context.
+
+        Resolving it against a host with a newer C library makes apt refuse the
+        pinned `libc6-dev` and the installed `libc6` as a broken pair.
+        """
+        host = host_packages.Host("24.04", "ubuntu2404", "ubuntu2404",
+                                  "x86_64", False)
+        lock = {"compiler.ubuntu2404": {"gcc-12_12_amd64.deb": "x"},
+                "cuda.ubuntu2404": {"cuda-nvcc-12-9_12.9_amd64.deb": "y"}}
+        self.assertEqual(
+            host_packages.resolution_status(self.root, host, lock, "compiler"),
+            Path("/dev/null"))
+        installed = self.root / "status"
+        installed.write_text(
+            "Package: libc6\nStatus: install ok installed\n"
+            "Version: 2.39-0ubuntu8.9\n\n", encoding="utf-8")
+        with mock.patch.object(host_packages, "installed_status",
+                               return_value=installed):
+            toolkit = host_packages.resolution_status(self.root, host, lock,
+                                                      "cuda")
+        body = toolkit.read_text(encoding="utf-8")
+        self.assertIn("Version: 2.39-0ubuntu8.9", body, "the host's set wins")
+        self.assertIn("Package: build-essential", body)
+
     def test_a_file_name_states_a_package_and_a_version(self) -> None:
         self.assertEqual(
             host_packages.split_deb("gcc-12_12.4.0-2ubuntu1_amd64.deb"),
@@ -581,6 +653,42 @@ class PackageSetTest(unittest.TestCase):
         self.assertEqual(table["gcc-12"], "12.3.0-17ubuntu1")
         self.assertIn("build-essential", table)
 
+    def test_the_private_sources_name_the_repository_that_carries_the_pin(
+            self) -> None:
+        host = host_packages.Host("24.04", "ubuntu2404", "ubuntu2404",
+                                  "x86_64", False)
+        work = self.root / "work"
+        work.mkdir()
+        fetched: list[str] = []
+
+        def fake_fetch(url: str, into: Path) -> None:
+            fetched.append(url)
+            into.write_bytes(b"")
+
+        def fake_unpack(deb: Path, root: Path) -> None:
+            trusted = root / "usr/share/keyrings/cuda-archive-keyring.gpg"
+            trusted.parent.mkdir(parents=True, exist_ok=True)
+            trusted.write_bytes(b"")
+
+        with mock.patch.object(host_packages, "fetch", fake_fetch), \
+                mock.patch.object(host_packages, "unpack_deb", fake_unpack):
+            host_packages.sources(work, host, True)
+        self.assertEqual(
+            fetched, [host_packages.CUDA_REPOSITORIES["ubuntu2404"]
+                      + host_packages.KEYRING])
+        body = (work / "sources.list").read_text(encoding="utf-8")
+        self.assertIn(host_packages.CUDA_REPOSITORIES["ubuntu2404"] + " /",
+                      body)
+        self.assertIn("noble", body)
+
+    def test_a_host_that_cannot_reach_the_series_names_no_repository(
+            self) -> None:
+        host = host_packages.Host("26.04", "ubuntu2604", "ubuntu2604",
+                                  "x86_64", False)
+        with self.assertRaises(host_packages.Failure) as caught:
+            host_packages.sources(self.root, host, True)
+        self.assertIn("26.04", str(caught.exception))
+
     def test_a_status_file_keeps_the_host_set_and_adds_ours(self) -> None:
         installed = self.root / "status"
         installed.write_text(
@@ -592,6 +700,26 @@ class PackageSetTest(unittest.TestCase):
         self.assertTrue(body.startswith("Package: coreutils"))
         self.assertIn("Package: gcc-12", body)
         self.assertNotIn("\n\n\n", body)
+
+    def test_the_host_set_wins_over_a_supplied_package(self) -> None:
+        """The supplied rows are the base suite's build; the host may be newer.
+
+        Restating an installed package at the lock file's version tells the
+        resolver that this host runs an older library than it has, and every
+        package it installed from `-updates` then stops resolving.
+        """
+        installed = self.root / "status"
+        installed.write_text(
+            "Package: zlib1g\nStatus: install ok installed\n"
+            "Version: 1:1.3.dfsg+really1.3.1-1ubuntu3.2\n\n",
+            encoding="utf-8")
+        path = host_packages.status_with(
+            self.root, installed,
+            {"zlib1g": "1.3.dfsg+really1.3.1-1ubuntu3", "gcc-12": "12"})
+        body = path.read_text(encoding="utf-8")
+        self.assertEqual(body.count("Package: zlib1g"), 1)
+        self.assertIn("Version: 1:1.3.dfsg+really1.3.1-1ubuntu3.2", body)
+        self.assertIn("Package: gcc-12", body)
 
     def test_a_file_the_lock_does_not_name_is_refused(self) -> None:
         with self.assertRaises(host_packages.Failure) as caught:
@@ -641,8 +769,13 @@ class PackageSetTest(unittest.TestCase):
                  "sysroot": "{local}/toolchain/gcc", "wrapper": ["gcc-12"]}
         destination = self.local / "toolchain/gcc"
         script = host_packages.wrapper(destination, table, self.local)[0]
-        self.assertIn(f"--sysroot={destination}",
-                      script.read_text(encoding="utf-8"))
+        body = script.read_text(encoding="utf-8")
+        self.assertIn(f"--sysroot={destination}", body)
+        # The unpacked libraries, or `cc1plus` cannot find its own libisl.
+        self.assertIn(f"LD_LIBRARY_PATH=\"{destination}/usr/lib/x86_64-linux-gnu:"
+                      f"{destination}/usr/lib", body)
+        self.assertNotIn("--sysroot", script.read_text(encoding="utf-8")
+                         .split("exec", 1)[0])
 
 
 class LockTest(unittest.TestCase):
@@ -663,10 +796,12 @@ class LockTest(unittest.TestCase):
         self.assertIn("cuda.wsl-ubuntu", self.lock)
 
     def test_a_toolkit_section_exists_only_where_it_is_served(self) -> None:
+        """One section per repository that carries the pin, and no others."""
+        sources = set(host_packages.TOOLKIT_SOURCES.values())
+        for base in sources:
+            self.assertIn(f"cuda.{base}", self.lock)
         for base in host_packages.SUITES.values():
-            if base in host_packages.TOOLKIT_REPOSITORIES:
-                self.assertIn(f"cuda.{base}", self.lock)
-            else:
+            if base not in sources:
                 self.assertNotIn(f"cuda.{base}", self.lock)
 
     def test_a_toolkit_section_holds_only_the_toolkit(self) -> None:
@@ -728,13 +863,25 @@ class HostFileTest(unittest.TestCase):
         self.assertIn("build --repo_env=CC=", body)
         self.assertIn("g++-12", body)
 
-    def test_an_existing_host_file_is_left_alone(self) -> None:
+    def test_a_stated_compiler_is_left_alone(self) -> None:
         self.local.mkdir()
-        self.host_file.write_text("build --jobs=2\n", encoding="utf-8")
+        self.host_file.write_text("build --repo_env=CC=/usr/bin/gcc-13\n",
+                                  encoding="utf-8")
         with self.environment:
             self.assertFalse(bootstrap.write_bazelrc(self.entries))
         self.assertEqual(self.host_file.read_text(encoding="utf-8"),
-                         "build --jobs=2\n")
+                         "build --repo_env=CC=/usr/bin/gcc-13\n")
+
+    def test_the_pin_joins_a_file_that_states_something_else(self) -> None:
+        """`install` writes the toolkit path into this same file first."""
+        self.local.mkdir()
+        self.host_file.write_text(
+            "build --repo_env=CUDA_PATH=/opt/cuda\n", encoding="utf-8")
+        with self.environment:
+            self.assertTrue(bootstrap.write_bazelrc(self.entries))
+        body = self.host_file.read_text(encoding="utf-8")
+        self.assertIn("build --repo_env=CUDA_PATH=/opt/cuda", body)
+        self.assertIn("build --repo_env=CC=", body)
 
     def test_the_pin_is_written_without_the_toolkit(self) -> None:
         """An Ubuntu `gcc-12` pair leaves no `gcc`, and Bazel needs one."""

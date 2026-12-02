@@ -138,6 +138,14 @@ vendor headers degrades instead of failing to build, and
 `//tests:cuda_device_prop_abi_test` is the one case: it reports the gap and
 passes when `<driver_types.h>` is absent.
 
+The profiled run narrows for the same reason, one suite at a time. A
+`--profile NAME` run on a host with the toolkit compiles the device backend and
+states `//tests:sim_all`; on a host without it, the compile is skipped and the
+set is `//tests:sim_host`, which is `sim_all` minus `//tests:sim_api`. That
+suite is the interposition path: it preloads the interposer over a binary `nvcc`
+built, so both of its members need the vendor headers at analysis.
+`tools/image/` builds that binary where the host cannot.
+
 The per-kernel comparisons and the seam's own acceptance check also run at
 `--config=bf16`, and `//tests:precision_bf16` carries them. A stored bf16 value
 keeps seven mantissa bits, so the direct comparisons take the storage slack

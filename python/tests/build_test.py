@@ -314,9 +314,30 @@ class TestCommandTest(unittest.TestCase):
         from nanochat_cpp import cli
 
         argv = cli._test_argv(["--profile=h100"])
-        self.assertIn("//tests:sim_all", argv)
+        # The interposition suites preload the interposer over a binary `nvcc`
+        # built, so a host without the toolkit states the rest of the tier.
+        expected = "//tests:sim_all" if shutil.which("nvcc") \
+            else "//tests:sim_host"
+        self.assertIn(expected, argv)
         self.assertIn("--config=sim", argv)
         self.assertIn("--test_env=NANOCHAT_PROFILE=h100", argv)
+
+    def test_a_profile_without_the_toolkit_skips_the_device_compile(self) -> None:
+        """The device packages need the vendor headers at analysis."""
+        from nanochat_cpp import cli
+
+        with mock.patch.object(cli.shutil, "which", return_value=None):
+            self.assertIsNone(cli._device_compile_argv(["--profile=h100"]))
+            self.assertIn("//tests:sim_host", cli._test_argv(["--profile=h100"]))
+
+    def test_a_profile_with_the_toolkit_states_the_compile(self) -> None:
+        from nanochat_cpp import cli
+
+        with mock.patch.object(cli.shutil, "which", return_value="/bin/nvcc"):
+            argv = cli._device_compile_argv(["--profile=h100"])
+            self.assertIsNotNone(argv)
+            self.assertEqual(argv[0], "build")
+            self.assertIn("//tests:sim_all", cli._test_argv(["--profile=h100"]))
 
     def test_suite_selects_its_target(self) -> None:
         from nanochat_cpp import cli

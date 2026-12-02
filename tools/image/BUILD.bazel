@@ -1,0 +1,25 @@
+# tools/image/ — the device-build image.
+#
+# `Dockerfile` is the userspace, and `tools/bootstrap/bootstrap.py install` is
+# the content: the pins choose the bits, so this package holds no version.
+# `README.md` states the boundary: the loop runs on the host, and this image is
+# one command for the device compile. The tag is computed by
+# `python/nanochat_cpp/image.py` from these files and the pin files, so a stale
+# image cannot answer for the current pins.
+
+package(default_visibility = ["//visibility:public"])
+
+exports_files([
+    "Dockerfile",
+    "README.md",
+])
+
+# The files a test reads, so the check that the image holds no pin travels with
+# the run.
+filegroup(
+    name = "image_files",
+    srcs = [
+        "Dockerfile",
+        "README.md",
+    ],
+)

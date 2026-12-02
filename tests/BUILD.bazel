@@ -1217,6 +1217,24 @@ test_suite(
     tags = ["manual"],
 )
 
+# The emulation tier without its device leg. `sim_api` preloads the interposer
+# over a binary `nvcc` built, so both of its members need the toolkit at
+# analysis time; every other suite here compiles the device sources with the
+# host compiler and needs none. A host with no toolkit runs this set for a
+# profiled run (`tools/nanochat test --profile NAME`), which is why the same
+# membership is not repeated in a command.
+test_suite(
+    name = "sim_host",
+    tests = [
+        ":sim_correctness",
+        ":sim_fp8",
+        ":sim_gemm",
+        ":sim_kernel",
+        ":sim_profile",
+    ],
+    tags = ["manual"],
+)
+
 test_suite(
     name = "sim_correctness",
     tests = [
