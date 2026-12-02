@@ -13,11 +13,10 @@
 // read a ragged list of spans, so the shape varies per span and a wrong
 // `counts` index reads another span's bytes.
 //
-// It sits beside `family_emu_test` and not in it because of its launch shape:
-// each of these entry points reduces a fixed block budget, so one call
-// dispatches a few thousand blocks of a few hundred threads, and the engine
-// pays one context switch per thread per barrier. Same comparison, different
-// cost.
+// It sits apart from `kernel_emu_test` because of its launch shape: each of
+// these entry points reduces a fixed block budget, so one call dispatches a few
+// thousand blocks of a few hundred threads, and the engine pays one context
+// switch per thread per barrier. Same comparison, different cost.
 //
 // The reference is `//backends/cpu` through the same seam. CPU only.
 

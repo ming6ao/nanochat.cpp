@@ -71,8 +71,7 @@ The protocol above applied to a stage: before a campaign fuses an optimizer
 stage into one kernel, it measures three things separately -- what the
 dispatch costs, what an elementwise pass costs, and what the arithmetic it
 displaces costs in a hand-written kernel. The Muon optimizer stage is the
-worked example (`docs/kernels.md` [the GEMM: the warpgroup body and
-cuBLAS](kernels.md#the-gemm-the-warpgroup-body-and-cublas) has the arithmetic
+worked example (`docs/kernels.md` [the GEMM: the warpgroup body](kernels.md#the-gemm-the-warpgroup-body) has the arithmetic
 of the bet).
 
 The recorded rows for this stage were measured on a GPU the tree no longer

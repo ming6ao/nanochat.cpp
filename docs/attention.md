@@ -799,7 +799,7 @@ falls back to. Its measured rows are the `attention_tile` entry of
 ### The measured reason
 
 The ceiling probe of [the GEMM
-section](kernels.md#the-gemm-the-warpgroup-body-and-cublas) runs
+section](kernels.md#the-gemm-the-warpgroup-body) runs
 `wgmma.mma_async.m64n128k16` from a resident shared-memory tile on the H100
 leg and reads 972.1 TFLOP/s on 264 blocks, which is 98.3 percent of the 989
 TFLOP/s that `backends/cuda/caps.json` declares. The warp-level tile of the

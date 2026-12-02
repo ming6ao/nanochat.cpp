@@ -267,8 +267,7 @@ This tree fetches two archives: the ZSTD source that the native parquet reader
 compresses with, and the Abseil source that the host layer calls. It also
 fetched the NVIDIA CUTLASS headers for the Hopper GEMM mainloop, and that arm
 left the tree in this revision (`docs/kernels.md` [The GEMM: the warpgroup
-body and cuBLAS](kernels.md#the-gemm-the-warpgroup-body-and-cublas) states the
-removal). The fetch, the `MODULE.bazel` repository rule, and the `@cutlass`
+body](kernels.md#the-gemm-the-warpgroup-body) states the removal). The fetch, the `MODULE.bazel` repository rule, and the `@cutlass`
 dependency are gone. A device pass therefore compiles no vendor header, and
 the heaviest device object is the hand warpgroup body at nineteen seconds.
 

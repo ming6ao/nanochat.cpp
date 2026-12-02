@@ -37,8 +37,9 @@ Six utilities: `Alloc`, `Free`, `Memcpy`, `Memset`, `Synchronize`, and
 entries add `QuantizeFp8` and `GemmScaledFp8`.
 
 The tier boundary is what a backend supplies, not what it computes by hand. A
-primitive that delegates to a library is still a primitive: `Gemm` calls
-cuBLAS on CUDA and a reference loop on the CPU.
+primitive that delegates to a library is still a primitive: on CUDA, `Gemm` and
+`GemmWgrad` run the hand warpgroup body, and on the CPU they are a reference
+loop.
 
 `Attention` stays primitive. Its iteration space is T x T, and no composition
 of the other primitives reproduces its tiling without materializing a T x T
@@ -61,7 +62,7 @@ the linker requires the complete seam. This table is the readable tier view.
 | Entry point | Tier | Note |
 |---|---|---|
 | `Alloc`, `Free`, `Memcpy`, `Memset`, `Synchronize`, `GetCaps` | primitive | the six utilities |
-| `Gemm` | primitive | cuBLAS on CUDA, a reference loop on the CPU |
+| `Gemm` | primitive | the hand warpgroup body on CUDA, a reference loop on the CPU |
 | `GemmWgrad` | primitive | accumulates into fp32 parameter gradients |
 | `RowReduce` | primitive | per-segment scalars, with a combine op and an offset |
 | `SpanReduce` | primitive | a ragged list in device memory to one scalar |
@@ -70,7 +71,7 @@ the linker requires the complete seam. This table is the readable tier view.
 | `EmbeddingForward` | primitive | the gather |
 | `EmbeddingBackward` | primitive | the scatter-add |
 | `SmearForward`, `SmearBackward` | primitive | the bigram residual and its backward |
-| `QuantizeFp8`, `GemmScaledFp8` | primitive | optional, behind the `fp8_storage` and `fp8_gemm` bits |
+| `QuantizeFp8`, `GemmScaledFp8` | primitive | optional and withdrawn in this revision: the entries stop at the host |
 | `AdamWUpdate`, `MuonUpdate` | stateful | required for training |
 | `RmsNormForward`, `RmsNormBackward` | composition, plus fused override | sum of squares through a row reduction, then pointwise |
 | `QkPrepForward`, `QkPrepBackward` | composition, plus fused override | a row reduction on `head_dim`, the rotation, the scale |
@@ -179,14 +180,13 @@ compares those pins with `kKernelSeamVersion`. A backend cannot ship a partial
 seam with a composition fallback. Its bring-up cost covers the whole seam
 ([the primitive tier](#the-primitive-tier)).
 
-## The GEMM: the warpgroup body and cuBLAS
+## The GEMM: the warpgroup body
 
-The tree asks one device path for a GEMM call and keeps cuBLAS for every call
-it does not take.
-
-1. The hand warpgroup mainloop of `backends/cuda/gemm/gemm_wgmma.cu`. It is the
-   shipped answer for every call of its class ([the hand warpgroup mainloop](#the-hand-warpgroup-mainloop)).
-2. cuBLAS, through the seam's `Gemm`, `GemmWgrad`, and `GemmScaledFp8`.
+The tree asks one device path for every GEMM call: the hand warpgroup mainloop
+of `backends/cuda/gemm/gemm_wgmma.cu` ([the hand warpgroup
+mainloop](#the-hand-warpgroup-mainloop)). There is no second implementation and
+no library arm. A call the body cannot take stops at the host with its shape and
+its condition.
 
 **The arithmetic, the plan, the tile loop, and the results of this section are
 removed.** They held the Hopper mainloop that the tree borrowed from NVIDIA
@@ -200,21 +200,17 @@ and only these sections are missing.
 No frozen header changes, and the seam gains no entry point: `Gemm`,
 `GemmWgrad`, and `GemmScaledFp8` hold every signature these paths need.
 
-The seam names no vendor library. Which of the three entry points a backend
-serves itself, and which it delegates to the CPU backend, is that backend's
-**library policy**, and `Caps::has_cublas` states it. cuBLAS is therefore an
-arm of one entry point inside one backend, and it is not a layer of the tree.
-
-The warpgroup body is a measurement switch and not a build:
-`NANOCHAT_GEMM_LIB` names the library arm for an A/B run, and an unset
-variable leaves the body.
+The seam names no vendor library. There is no library policy to state for the
+GEMM: the CUDA backend serves `Gemm` and `GemmWgrad` itself, and
+`GemmScaledFp8` states the fp8 tier's withdrawal. `Caps::has_cublas` and
+`NANOCHAT_GEMM_LIB` are gone with the library arm; the body is the only path.
 
 ### The hand warpgroup mainloop
 
 **The performance class, and why a call stops.** The seam answers one path for
-a call of its class and cuBLAS for every other call. It also answers a third
-question before it dispatches: is this call worth the GPU at all. The rule is
-`backends/cuda/gemm/gemm_class.h`, and it holds three conditions.
+every call. It also answers a second question before it dispatches: is this call
+worth the GPU at all. The rule is `backends/cuda/gemm/gemm_class.h`, and it
+holds three conditions.
 
 1. **The pipeline depth.** A contraction axis shallower than two staged slices
    has no steady loop to overlap the fill with. That is a property of the
@@ -259,13 +255,13 @@ on an H100 80GB HBM3 over all three forms and both stores. The GPU row is the
 rows at a mean of 0.894, with `linear:wgrad:kv` and `linear:dgrad:fc` at or
 past parity, and every row in the performance class of the section above. The
 split's reduction pass is the last change, and it held 41 and 25 percent of the
-two rows that split. The judge and the host stop are in, and the library path
-stays for the Muon product until that product has a home of its own.
+two rows that split. The judge and the host stop are in, and the body serves
+every call, including the Muon product's batch.
 
 Four facts decide the body. The work is the big tensor shapes. A second kernel
-is a cost to avoid. The library is a baseline, so a shape the body cannot take
-stops at the host. And the Muon product is the benchmark's own question, which
-the model answers later.
+is a cost to avoid. cuBLAS is a baseline, so a shape the body cannot take stops
+at the host. And the Muon product is the benchmark's own question, which the
+model answers later.
 
 The subject is the warpgroup body: a hand-written kernel on the warpgroup
 instruction. The compile cost decided it. One candidate translation unit of
@@ -284,8 +280,10 @@ arm is not in the tree, so the body is the one device path.
    transposed second operand, the input gradient stores bf16 from a plain one,
    the weight gradient stores fp32 from a transposed first operand, and the
    attention backward's two gradients store bf16 from that same transposed
-   first operand. Each serves five rows of the closed list, and the batch axis
-   is not one of them. Those 15 `linear` rows are the class.
+   first operand. Each serves five rows of the closed list. The batch is the
+   map's third axis, so a batched call of any form is still one launch and no
+   pass copies a group into a stacked layout. Those 15 `linear` rows are the
+   class; the Muon products are batched calls the same body serves.
 3. **The Muon product is the benchmark's own shape set, not a GEMM row.** The
    benchmark states its own Muon shapes. It names the smallest square product
    whose rate is within the margin of the best rate of the set, and the model
@@ -300,11 +298,11 @@ arm is not in the tree, so the body is the one device path.
 
 **What the body replaces.**
 
-1. **A refusal replaces the fallback inside the class.** cuBLAS keeps no call of
-   the class, and it keeps every call outside it.
+1. **A refusal replaces the fallback everywhere.** No call reaches cuBLAS; a
+   shape the body cannot take stops at the host instead.
 2. **The fp8 tier is refused and withdrawn** in
-   [the contract versions](contract.md#the-four-contracts), because its arm
-   is parked and the library leaves. The k-split is the change that serves the
+   [the contract versions](contract.md#the-four-contracts), because its only arm
+   was the vendor fp8 path, which left the tree. The k-split is the change that serves the
    rows which under-fill the GPU. A stream-K tail serves the same rows, and it
    was measured and refused. A balanced range loses more in cache locality than
    it wins in idle slots. [The GEMM imbalance](profiling.md#logs) states both
@@ -367,10 +365,10 @@ preference.
   instruction's read must agree about the swizzle frame. One kilobyte is that
   frame, and the two numbers above are the cost of it.
 - **The wide tile replaces the narrow one.** The 128 by 128 schedule is deleted.
-  A second schedule is the cost this revision exists to avoid, and [the GEMM: the warpgroup body and cuBLAS](#the-gemm-the-warpgroup-body-and-cublas)
+  A second schedule is the cost this revision exists to avoid, and [the GEMM: the warpgroup body](#the-gemm-the-warpgroup-body)
   already states that tuning a narrow tile is not the work.
 
-**What the body takes.** Eight conditions. No row of the 15 linear rows fails
+**What the body takes.** Seven conditions. No row of the 15 linear rows fails
 one of them. The table therefore guards the shape the model adds next, and it
 lists no present exception.
 
@@ -378,11 +376,10 @@ lists no present exception.
 |---|---|
 | A bf16 product, with C at bf16 or fp32 | The two store paths |
 | One of the three operand forms the build instantiates | Each form states its own two maps and its own descriptor pair |
-| A batch of exactly one | The body maps one problem, so another slice would read the first slice's operands and write a wrong answer |
-| `M` is a multiple of 128 | The epilogue writes whole tiles, so no row is masked and no work is wasted |
+| Any batch, with every plane stride on 16 bytes | The maps are rank three, `blockIdx.z` names the plane, and the caller's own `stride_a`, `stride_b`, and `stride_c` place it |
+| Any `M` and any `N` | The epilogue's output map clamps the store at the row extent, and a partial column tile is clamped the same way |
 | `K` is a multiple of 16 | The instruction's k atom |
-| Any `N` | A partial N tile computes extra columns, and the bulk store clamps them |
-| Every pointer and every stride on 16 bytes | The copy engine's granularity |
+| Every pointer and every leading dimension on 16 bytes | The copy engine's granularity |
 | A device at `sm_90a` | The instruction |
 
 **The three instantiations, and the rows each one serves.** One k loop, one
@@ -406,22 +403,18 @@ answer for a shape the model does not have to issue.
 | The old refusal | Rows | Why the old body refused it | What replaces it |
 |---|---:|---|---|
 | `layout` | 10 | The body staged both operands k-contiguous, and one descriptor pair states one orientation. A call in another orientation reads the wrong bytes, which is a wrong answer and not a slow one | An axis of the same body. The k loop, the pipeline, and the epilogue stay shared, so the cost is one instantiation, and the three instantiations are the model's three passes |
-| `batch` | 10 | The body mapped one problem, so the grid was two dimensions and the pointer arithmetic held no slice base | Nothing, because the class holds no batched row. The Muon product moves to the benchmark's own shape set, and a later architecture that keeps a batched GEMM asks for the axis then |
+| `batch` | 10 | The body mapped one problem, so the grid was two dimensions and the pointer arithmetic held no slice base | An axis of the same body. The maps are rank three, `blockIdx.z` names the plane, and the caller's own plane strides place it, so no pass copies a group into a stacked layout. The Muon products are batched calls that reach this body |
 | `tiles`, the tiny group | 3 | A 128 by 256 tile cannot fill a GPU with ten tiles, and 60 outputs is launch cost | The fused Muon kernel, and the benchmark states which shape wins |
 | `tiles`, the weight gradients | 4 | The GPU holds 132 blocks, and 25 to 200 tiles is under two waves | It is served. The wave loss is a number in the report, and the row under-fills the GPU |
 
-**The Muon product has its own home, and it is not a row of this class.** A
-Muon polar product is a batched call of forty small matrices. The body maps
-one problem, so it cannot serve a batch, and the product therefore reaches
-`MuonBatchedGemm` in `backends/cuda/kernels/muon_gemm.cu`. That is one library
-call with the arithmetic the seam served before, so the step's rate and
-numerics are the ones they had, and the GEMM seam carries the model's
-single-problem calls only. The rest of this section states the class the
-benchmark measures: the 15 Linear rows.
+**The Muon product reaches the same body.** A Muon polar product is a batched
+call of forty small matrices. `MuonBatchedGemm` forwards to the seam's `Gemm`,
+which serves the body because the maps are rank three. There is no library call
+and no second path.
 
-**The Muon product belongs to the benchmark.** A Muon call is not a row of the
-GEMM class, and the GEMM body states nothing for it. The benchmark describes
-the shapes, times the arms, and names the smallest shape that keeps the rate.
+**The Muon product belongs to the benchmark.** A Muon call is not one of the
+15 Linear rows, though the same body serves it. The benchmark describes the
+shapes, times the arms, and names the smallest shape that keeps the rate.
 
 | Item | The benchmark's answer |
 |---|---|
@@ -435,18 +428,19 @@ launch and a partial wave cost it more than a large one. The answer is the
 smallest side that pays those costs within 4 percent, and it is the shape a
 later architecture change cites.
 
-The 13 Muon rows of the closed list hold 5.44 ms of that 9.80 ms, which is 55
-percent of a step. No instantiation of this body touches that share. The
-launch-bound 5 by 12 group shows why the split matters. Three rows of the
-sample are 1.96 ms of it, and all three are launch cost.
+The 13 Muon rows of the closed list hold 5.44 ms of that 9.80 ms, 55 percent of a
+step. They run on the same body now, and the benchmark's shape set still decides
+which side the model uses. The launch-bound 5 by 12 group shows why the split
+matters: three rows of the sample are 1.96 ms, all launch cost.
 
-**The fp8 tier is withdrawn.** `GemmScaledFp8` reaches cublasLt, and the
-callers are three sites in `src/graph/ops.cc` and one in `src/runtime/hw_gate.cc`. The
-vendor fp8 arm held the tier's only device instantiation, and it left the tree
-with the rest of the vendor mainloop. The tier is therefore refused on the
-host and withdrawn in [the contract versions](contract.md#the-four-contracts).
-Unparking one fp8 forward instantiation stays possible, and it is two more
-kernels and a 92-second target, which is the cost this plan exists to avoid.
+**The fp8 tier is withdrawn.** `GemmScaledFp8` prints the withdrawal and stops;
+it reaches no library. Its callers are three sites in `src/graph/ops.cc`, and no
+shipped call reaches them because the tier's capability bits are absent. The
+tier's only device instantiation was the vendor fp8 arm, which left the tree, so
+the tier is refused on the host and withdrawn in
+[the contract versions](contract.md#the-four-contracts). Unparking one fp8
+forward instantiation stays possible at the cost of two kernels and a
+92-second target.
 
 **The device floor is `sm_90a`.** The body compiles for that architecture and
 the host check refuses every other device. The T4 leaves the supported list,
@@ -594,19 +588,17 @@ memory rate before the fix.
 3. **The Muon product.** The report names the smallest square product within the
    margin of the best rate, and the model change that follows is a separate step
    with its own measurement.
-4. **The library is gone.** `bazel query 'somepath(//src:model,
-   @cuda//:cublasLt)'` returns nothing, and one run of a shipped profile reaches
-   no stop and issues no fp8 call.
+4. **The library is gone.** No device source names cuBLAS or cublasLt, and one
+   run of a shipped profile reaches no stop and issues no fp8 call.
 5. **Cost.** One body, three instantiations, and no vendor header. A clean build
    stays under two minutes on the development host.
 
 **The shape list is one function.** The function is the only answer the seam
 gives, so a new shape is added by one condition and a rebuild.
 
-The Muon product and the fp8 refusal are prerequisites of that answer. A
-profile that still issues either call through this seam stops on the host
-until its own kernel lands or the tier is withdrawn. That stop is the point:
-it costs no GPU time, and it names one shape.
+The fp8 refusal is a prerequisite of that answer. A profile that reaches the fp8
+seam stops on the host until the tier returns; the Muon product is served by the
+same body. The stop costs no GPU time and names one shape.
 
 **What the off-device leg requires.** Three lines, and each one is a contract
 of the emulation and not a preference:
@@ -649,9 +641,10 @@ of the emulation and not a preference:
    The answer is a deeper pipeline, and a fourth stage needs a store buffer the
    window cannot hold, so the store must split further before the depth rises.
 5. **The model waits for the Muon answer.** 55 percent of a sample is outside
-   this body, so a rate campaign on the 45 percent that remains cannot move the
-   whole step. The Muon rows are the ones to measure first for a step-time gain,
-   and this plan deliberately keeps them out of the GEMM class.
+   this body's Linear rows, so a rate campaign on the 45 percent that remains
+   cannot move the whole step. The Muon rows are the ones to measure first for a
+   step-time gain, and the benchmark's own shape set still names the answer even
+   though the body serves the product.
 6. **Two tries is the whole budget.** A body that misses its rate gate twice is
    not a third schedule. The record states the two numbers it read, and the
    question returns to the architect.

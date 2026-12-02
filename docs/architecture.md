@@ -48,7 +48,7 @@ The build edges that hold this shape are
 | Contract headers | The names both axes declare against: dtypes, precision tags, capability bits, the seam, the graphs | [The contract versions](contract.md#the-four-contracts) |
 | Backend seam | One declaration per kernel entry, with no vendor type | [kernels.md](kernels.md#the-seam-and-its-four-tiers) |
 | CPU backend | The reference loops that compute every value | [emulation-engine.md](emulation-engine.md#the-three-backends) |
-| CUDA backend | The device bodies, the hand GEMM, cuBLAS, the collectives | [kernels.md](kernels.md#the-gemm-the-warpgroup-body-and-cublas) |
+| CUDA backend | The device bodies, the hand GEMM, the collectives | [kernels.md](kernels.md#the-gemm-the-warpgroup-body) |
 | Capability data | One declaration per device, and the bits a model requires | [The capability bits](contract.md#the-four-places-a-bit-name-appears) |
 | Planner | A pure answer: which implementation runs each composition, on this device | [model.md](model.md#the-device-and-graph-plan) |
 | Engine | The five graphs, the workspace, and the batched sampler | [model.md](model.md#fixed-graphs) |
