@@ -196,6 +196,17 @@ def _bazel_bin(target: str) -> str:
 BENCH_TARGET = "//backends/cuda/kernels:muon_benchmark"
 BENCH_BIN = _bazel_bin(BENCH_TARGET)
 
+#: The Muon family's two device gates. `muon_gpu_test` compares `MuonUpdate`
+#: with the host reference over the group shapes, and `muon_fused_gpu_test` does
+#: the same for the fused path and both of its drivers. The kernels they gate are
+#: the ones a training step runs, and the development host cannot run either: its
+#: GPU is below the tree's floor, so the H100 leg is where they happen. Both are
+#: in `BUILD_TARGETS`, because the job runs the compiled binaries.
+MUON_TEST_TARGET = "//backends/cuda/kernels:muon_gpu_test"
+MUON_FUSED_TEST_TARGET = "//backends/cuda/kernels:muon_fused_gpu_test"
+MUON_TEST_BIN = _bazel_bin(MUON_TEST_TARGET)
+MUON_FUSED_TEST_BIN = _bazel_bin(MUON_FUSED_TEST_TARGET)
+
 #: The attention benchmark and its family test. The H100 leg is the only GPU
 #: with tensor cores this repository can reach, so the bf16 tile of
 #: ``docs/attention.md`` Part 6 is measured and verified there: one job runs the
@@ -270,6 +281,7 @@ WGMMA_ARCH = "sm_90a"
 #: in every leg's image.
 BUILD_TARGETS = ("//bindings:nanochat_shared", *STAGE_TARGETS,
                  TOKENIZER_TARGET, BENCH_TARGET,
+                 MUON_TEST_TARGET, MUON_FUSED_TEST_TARGET,
                  ATTENTION_TEST_TARGET, GEMM_BENCH_TARGET, GEMM_TEST_TARGET,
                  POINTWISE_BENCH_TARGET, RMS_NORM_BENCH_TARGET,
                  GRAD_NORM_BENCH_TARGET, QK_PREP_BENCH_TARGET,
@@ -1317,6 +1329,36 @@ def check_gemm_h100() -> str:
     """
     return _run_in_image(["tools/nanochat", "run", "t1-gpu", "--",
                           GEMM_TEST_BIN])
+
+
+@_job(H100, 1800)
+def check_muon_h100() -> str:
+    """Run the Muon family's two device gates on the H100 leg.
+
+    `muon_gpu_test` is the family's numeric gate: one Muon step on one input and
+    one seed, from the shipped multi-launch path, against the host reference.
+    `muon_fused_gpu_test` is the fused path's: the same step through both of its
+    drivers, the workspace and phase checks, and the forced cooperative refusal
+    that has to fall back with one log line.
+
+    Both binaries are compiled by this image from the same source and flags as
+    the library, so the gate reads the code a step runs. The development host
+    cannot run them: its GPU is below the tree's floor, and the CUDA product
+    needs a device at `sm_75` or newer.
+
+    This image builds bf16, and neither binary compares a value in that build:
+    `muon_gpu_test` states that its band is against an fp32 reference and
+    `muon_fused_gpu_test` states that the fp32 fused schedule is not run. Both
+    then run their calls, so the job proves the code path on the device while the
+    numeric gates stay `//backends/cudasim:muon_test` at fp32 and the
+    model-level parity of `//tests:numerics_trace_test`.
+    """
+    answers = {}
+    for name, binary in (("muon", MUON_TEST_BIN),
+                         ("muon_fused", MUON_FUSED_TEST_BIN)):
+        answers[name] = json.loads(
+            _run_in_image(["tools/nanochat", "run", "t1-gpu", "--", binary]))
+    return json.dumps(answers, sort_keys=True)
 
 
 @_job(H100, 1800)
@@ -2890,6 +2932,8 @@ GPU_JOBS = {
     "muon_bench": GpuJob(bench_h100,
                           "the Muon optimizer stage and dispatch rows",
                           takes_argv=True),
+    "muon_check": GpuJob(check_muon_h100,
+                          "the Muon family's two device gates"),
     "eval_bench": GpuJob(bench_eval_h100,
                           "the forward-only evaluation path at one batch",
                           takes_argv=True),

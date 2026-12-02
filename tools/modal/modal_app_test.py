@@ -204,7 +204,8 @@ class AppTest(unittest.TestCase):
                           "decode_bench",
                           "decode_sanitize", "eval_bench", "gemm_bench",
                           "gemm_check", "gemm_profile", "grad_norm_bench",
-                          "muon_bench", "pointwise_bench", "qk_prep_bench",
+                          "muon_bench", "muon_check", "pointwise_bench",
+                          "qk_prep_bench",
                           "rms_norm_bench", "step_bench", "wgmma_bench"])
         self.assertEqual(module.GPU_JOBS["pointwise_bench"].job.__name__,
                          "bench_pointwise_h100")
@@ -532,10 +533,11 @@ class ImageTest(unittest.TestCase):
         # One wrapper, so no function can forget the Volume: a container that
         # skipped the mount would compile into its own disk and keep nothing.
         _module, sdk = _load_app(with_sdk=True)
-        # 24: the WGMMA probe is one Function, because one binary carries both
-        # its row sets and `--rows` selects between them, and the step benchmark
-        # is one Function, because one subcommand times the whole step.
-        self.assertEqual(len(sdk.function_calls), 24)
+        # 25: the WGMMA probe is one Function, because one binary carries both
+        # its row sets and `--rows` selects between them; the step benchmark is
+        # one Function, because one subcommand times the whole step; and the
+        # Muon device gates are one Function, because one job runs both binaries.
+        self.assertEqual(len(sdk.function_calls), 25)
         for keywords in sdk.function_calls:
             volumes = keywords.get("volumes") or {}
             self.assertIn(self.app.CACHE_ROOT, volumes, keywords["name"])
@@ -950,6 +952,7 @@ class PipelineTest(_RemoteFixture):
                                          "bench_wgmma_h100",
                                          "check_attention_tile_h100",
                                          "check_gemm_h100",
+                                         "check_muon_h100",
                                          "corpus",
                                          "doctor",
                                          "measure_stage_h100",
@@ -1539,8 +1542,9 @@ class WeightsTest(unittest.TestCase):
         # and `train` adds the stage cache.
         mounted = {call["name"]: call["volumes"]
                    for call in self.sdk.function_calls if "volumes" in call}
-        # 24, the count of Functions: the two WGMMA row sets share one job.
-        self.assertEqual(len(mounted), 24)
+        # 25, the count of Functions: the two WGMMA row sets share one job, and
+        # the two Muon device gates share one.
+        self.assertEqual(len(mounted), 25)
         for name, volumes in mounted.items():
             self.assertIn(self.app.CACHE_ROOT, volumes, name)
         with_runs = sorted(name for name, volumes in mounted.items()

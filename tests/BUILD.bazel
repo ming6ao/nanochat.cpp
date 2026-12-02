@@ -1299,6 +1299,11 @@ test_suite(
         # identities and finite-difference checks. It links `//backends/cudasim:cudasim`
         # by name, so it answers as the profile's device in any configuration.
         "//backends/cudasim:seam_test",
+        # The Muon family's numeric gate, at fp32 through the device sources.
+        # The device binary needs a card this host does not have, and a bf16
+        # device build cannot meet its fp32 reference's band, so this is where
+        # the family's arithmetic is checked on every change.
+        "//backends/cudasim:muon_test",
         # The block reductions' scratch, inside the poison fill. The engine's
         # fill walks one named section, so this is the case that says a
         # compiler change cannot quietly take the scratch out of it.
