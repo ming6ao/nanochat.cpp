@@ -18,7 +18,9 @@
 #include <cstdarg>
 #include <cstdint>
 #include <cstdio>
+#include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "absl/status/status_matchers.h"
@@ -221,6 +223,60 @@ TEST(ModelGradientTest, FiniteDifference) {
         << Format("direction %d mismatch: analytic %.6g numeric %.6g",
                   direction, expected, numeric);
   }
+}
+
+// The model lays the parameters of one shape out as one contiguous run of one
+// device slab. The optimizer's Muon grouping depends on it: a group whose
+// members are `mat` elements apart in `value`, `grad`, and `master` is read
+// where it lies, so the step gathers no gradient, gathers no master, and
+// scatters nothing back (plans/optim-step-overlap.md, phase 1 route 1b).
+//
+// This test gates the layout and not the adoption: the optimizer detects a
+// contiguous run and keeps the gather path when it finds none, so a layout
+// change costs performance before it costs a value.
+TEST(ModelGradientTest, ShapeSlabLayout) {
+  Config config;
+  config.num_layers = 2;
+  config.num_heads = 8;
+  config.num_kv_heads = 2;
+  config.hidden_dim = 32;
+  config.seq_len = 8;
+  config.vocab_size = 64;
+  config.padded_vocab_size = 64;
+  config.window_pattern = "SL";
+
+  absl::StatusOr<std::unique_ptr<Model>> model_created = Model::Create(config);
+  ASSERT_THAT(model_created, IsOk());
+  std::unique_ptr<Model> model = std::move(*model_created);
+
+  std::map<std::pair<int, int>, std::vector<ParamView>> by_shape;
+  for (const ParamView& view : model->params()) {
+    if (!view.is_matrix()) continue;
+    by_shape[{view.rows, view.cols}].push_back(view);
+  }
+  ASSERT_FALSE(by_shape.empty());
+
+  int multi_member = 0;
+  for (const auto& entry : by_shape) {
+    const std::vector<ParamView>& members = entry.second;
+    if (members.size() < 2) continue;
+    ++multi_member;
+    const std::int64_t mat =
+        static_cast<std::int64_t>(entry.first.first) * entry.first.second;
+    for (std::size_t i = 1; i < members.size(); ++i) {
+      const std::int64_t offset = static_cast<std::int64_t>(i) * mat;
+      EXPECT_EQ(members[i].value, members[0].value + offset)
+          << "value run of shape " << entry.first.first << "x"
+          << entry.first.second;
+      EXPECT_EQ(members[i].grad, members[0].grad + offset)
+          << "grad run of shape " << entry.first.first << "x"
+          << entry.first.second;
+      EXPECT_EQ(members[i].master, members[0].master + offset)
+          << "master run of shape " << entry.first.first << "x"
+          << entry.first.second;
+    }
+  }
+  EXPECT_GT(multi_member, 0) << "no shape carries more than one matrix";
 }
 
 }  // namespace

@@ -2,8 +2,15 @@
 
 `backends/cuda/gemm/` holds the device path a GEMM call may take. The seam entry
 points are not here: `backends/cuda/gemm.cu` keeps `Gemm`, `GemmWgrad`, and
-`GemmScaledFp8`, asks the warpgroup body, and keeps cuBLAS for every call the
-body does not take.
+`GemmScaledFp8`, and asks the warpgroup body for every call it can state. A call
+the body cannot take stops at the host with its shape and its condition; the
+seam keeps no library arm.
+
+**One family states a stand-in.** `backends/cuda/kernels/muon_gemm.cu` sends a
+product whose layout the body refuses to the vendor library, because its group
+of value gates is `[kv_heads, kVeGateChannels]` and the gate width is below the
+contraction atom. That is the Muon family's call and not the seam's.
+`docs/kernels.md` states the stand-in, its cost, and the two ways to delete it.
 
 `docs/kernels.md` Part 3 is the design and the measured record. This document
 states what the package holds and how to gate it.
@@ -129,14 +136,14 @@ of the GPU peak, and the `gemm_wgmma` entry of `docs/baselines.json` holds the
 rows. The body is the shipped answer and not a promoted candidate: a shipped
 call of its class runs on it.
 
-**What the seam does with the reading.** A shipped call answers by class. `m` a
-whole number of the tile's rows, `k` a whole number of atoms, and a batch of one
-is the body's class: such a call runs on the body, and one the body cannot take
-stops at the host with its shape and its condition. A call outside the class
-keeps the library, and that is decoding's one-token step, evaluation's batch of
-prompts, and the attention family's products over the (batch, head) axis. The
-Muon product reaches `MuonBatchedGemm` in its own family's file, so it is not
-one of the callers of either path.
+**What the seam does with the reading.** A shipped call answers by the judge. `k`
+a whole number of atoms, every leading dimension and plane stride on a
+sixteen-byte boundary, and one of the three instantiated forms is the body's
+class: such a call runs on the body, and one the body cannot take stops at the
+host with its shape and its condition. The Muon product reaches
+`MuonBatchedGemm` in its own family's file, so it is not a caller of the seam's
+path: it asks the judge itself and keeps the library for a refusal of layout
+(`docs/kernels.md`, the library stand-in).
 
 The class rule and the judge now agree about a batch, and the mode decides when
 the class states it. The judge serves a batch. The class admits a batched call

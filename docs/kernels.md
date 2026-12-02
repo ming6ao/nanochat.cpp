@@ -184,9 +184,16 @@ seam with a composition fallback. Its bring-up cost covers the whole seam
 
 The tree asks one device path for every GEMM call: the hand warpgroup mainloop
 of `backends/cuda/gemm/gemm_wgmma.cu` ([the hand warpgroup
-mainloop](#the-hand-warpgroup-mainloop)). There is no second implementation and
-no library arm. A call the body cannot take stops at the host with its shape and
-its condition.
+mainloop](#the-hand-warpgroup-mainloop)). The seam has no second implementation
+and no library arm. A call the body cannot take stops at the host with its shape
+and its condition.
+
+**One family states a stand-in, and it is temporary.** The Muon batched product
+(`backends/cuda/kernels/muon_gemm.cu`) sends a call whose *layout* the body
+refuses to the vendor library, because one of its groups is degenerate. That
+stand-in is this family's and not the seam's, and
+[the section below](#the-library-stand-in-for-a-degenerate-group) states what it
+serves, what it costs, and the two ways to delete it.
 
 **The arithmetic, the plan, the tile loop, and the results of this section are
 removed.** They held the Hopper mainloop that the tree borrowed from NVIDIA
@@ -203,7 +210,64 @@ No frozen header changes, and the seam gains no entry point: `Gemm`,
 The seam names no vendor library. There is no library policy to state for the
 GEMM: the CUDA backend serves `Gemm` and `GemmWgrad` itself, and
 `GemmScaledFp8` states the fp8 tier's withdrawal. `Caps::has_cublas` and
-`NANOCHAT_GEMM_LIB` are gone with the library arm; the body is the only path.
+`NANOCHAT_GEMM_LIB` are gone with the library arm; the body is the only path
+that the seam answers.
+
+### The library stand-in for a degenerate group
+
+**The refusal.** The body's rules describe its staging layout and not the
+arithmetic. It consumes whole sixteen-element contraction atoms, and it stages
+both operands and the store through a copy engine that states sixteen-byte
+cells, so `k` must be a multiple of the atom and every leading dimension and
+plane stride must sit on that boundary (`backends/cuda/gemm/gemm_shape.h`,
+`JudgeWgmma`). The row count is relaxed, because the store clamps at the row
+extent.
+
+One Muon group is below the atom. The value gate is
+`transformer.h.N.attn.ve_gate.weight` of shape `[kv_heads, kVeGateChannels]`, and
+`kVeGateChannels` is 12 (`src/graph/ops.h`), so a `big` profile group states
+`m=5 n=5 k=12 batch=10 lda=12 ldb=12 ldc=5` with a plane stride of sixty
+elements. Three of the six conditions fail: `tile` on `k`, and `stride` on the
+two leading dimensions and on the plane stride. The gate is a Muon parameter
+because it is a `transformer_matrices` parameter of the reference's grouping
+(`docs/python.md`, the category table), so the grouping cannot simply move it.
+
+**The stand-in.** `MuonBatchedGemm` asks the judge before it asks the seam. A
+refusal of `tile`, `stride`, or `pointer` goes to
+`cublasGemmStridedBatchedEx`; a refusal of `form` or `device` keeps its stop,
+because the library is a stand-in for a layout and not a claim about a form the
+build does not instantiate. The library is column-major and the seam is
+row-major, so the call is the transposed product with the operands swapped:
+`m` and `n` exchange, `b` arrives with `ldb` and its own transpose flag, `a`
+with `lda` and its own, and the two plane strides swap with them. The arithmetic
+is unchanged: fp32 accumulation over the same operands in the same order per
+element, so an optimizer step keeps its values.
+
+**What it costs.** One library dispatch for each refused product, which is
+fifteen dispatches a step for this group. The group is ten matrices of sixty
+elements, so the dispatch is the whole cost and the arithmetic is nothing. No
+rate row covers it and none should be cited: `docs/baselines.json` measures the
+body against the library on the closed list of the model's Linear shapes only.
+
+**The two ways to delete it.** Either one removes the library from the tree
+again, and the check is a search for a library call under `backends/cuda/`.
+
+| Route | What it does | The constraint | Where it lives |
+|---|---|---|---|
+| Pad the operand to the atom | Stage `A`, `B`, and `C` into a sixteen-element contraction and sixteen-byte pitches, run the body, copy the result back | The pad must stay inside the product calls. NorMuon reduces the mean squares over the row and column counts and its global scale over them too, so a padded *group* changes the update even though a padded product does not | `backends/cuda/kernels/muon.cu`, beside the three product calls |
+| A small-matrix product | One kernel that walks a degenerate group with plain loops and fp32 accumulation, and states no atom | It must keep the element order the reference fixes, because the family's tolerance and the committed fixture are the gates | `backends/cuda/kernels/`, with a row in the family's benchmark |
+
+The pad is the smaller change and keeps one arithmetic path. The small-matrix
+product is the smaller *cost*, because this group's products are about ninety
+thousand operations a step, and it keeps a library out of the tree. Neither one
+is measured yet.
+
+**What this section does not decide.** `backends/cuda/gemm.cu` has no library
+fallback for any other caller, although `backends/cuda/gemm/README.md` still
+states that it keeps one for a call the body does not take. The two disagree,
+and this section fixes the disagreement for the Muon family only. Whether the
+seam restores a stand-in for every refusal is the GEMM workstream's question and
+stays open here.
 
 ### The hand warpgroup mainloop
 

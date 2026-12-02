@@ -314,12 +314,23 @@ __global__ void MuonNorMuonMomentsKernel(int red_index, int red_size,
   if (tid == 0) scale[p] = v_norm / denom;
 }
 
-// Applies `step_size * global_scale` along the reduction axis.
-__global__ void MuonNorMuonScaleKernel(long long total, long long mat, int cols,
-                                       int red_index, bool reduce_cols,
-                                       const float* __restrict__ vmean,
-                                       const float* __restrict__ scale,
-                                       ComputeType* __restrict__ x) {
+// --- NorMuon scale and the cautious update, in one pass ----------------------
+//
+// The scale pass used to write every element of `x` for the update pass to read
+// it again, and `x` is dead after the update. One pass now reads `x` once,
+// scales it in registers, and writes the fp32 master and the compute copy: one
+// full-matrix read, one full-matrix write, and one launch per group fewer than
+// the two passes it replaces.
+//
+// The product is rounded through `ComputeType` before the update reads it,
+// exactly as the written element was, so the values are bit identical to the
+// two-pass schedule. `value` is the group's compute copy, which the caller
+// overwrites on the next step.
+__global__ void MuonNorMuonApplyKernel(
+    long long total, long long mat, int cols, int red_index, bool reduce_cols,
+    const float* __restrict__ vmean, const float* __restrict__ scale, float lr,
+    float weight_decay, float* __restrict__ master,
+    ComputeType* __restrict__ value, const ComputeType* __restrict__ x) {
   const long long stride = static_cast<long long>(gridDim.x) * blockDim.x;
   for (long long i =
            static_cast<long long>(blockIdx.x) * blockDim.x + threadIdx.x;
@@ -328,24 +339,10 @@ __global__ void MuonNorMuonScaleKernel(long long total, long long mat, int cols,
     const long long within = i - p * mat;
     const long long index = reduce_cols ? within / cols : within % cols;
     const float s = vmean[p * red_index + index] * scale[p];
-    x[i] = ToComputeDev(AsFloatDev(x[i]) * s);
-  }
-}
-
-// --- Cautious weight decay + parameter update ------------------------------
-
-__global__ void MuonApplyKernel(long long total, float lr, float weight_decay,
-                                float* __restrict__ master,
-                                ComputeType* __restrict__ value,
-                                const ComputeType* __restrict__ x) {
-  const long long stride = static_cast<long long>(gridDim.x) * blockDim.x;
-  for (long long i =
-           static_cast<long long>(blockIdx.x) * blockDim.x + threadIdx.x;
-       i < total; i += stride) {
-    const float pv = master[i];
-    const float gv = AsFloatDev(x[i]);
     // Cautious decay: only shrink a parameter that agrees in sign with the
     // update direction.
+    const float gv = AsFloatDev(ToComputeDev(AsFloatDev(x[i]) * s));
+    const float pv = master[i];
     const float decay = (gv * pv >= 0.0f) ? lr * weight_decay * pv : 0.0f;
     const float pi = pv - lr * gv - decay;
     master[i] = pi;
@@ -420,17 +417,16 @@ __global__ void MuonScaleMatricesVectorKernel(long long vectors, long long mat,
   }
 }
 
-__global__ void MuonNorMuonScaleVectorKernel(long long vectors, long long mat,
-                                             int cols, int red_index,
-                                             bool reduce_cols,
-                                             const float* __restrict__ vmean,
-                                             const float* __restrict__ scale,
-                                             ComputeVector* __restrict__ x) {
+__global__ void MuonNorMuonApplyVectorKernel(
+    long long vectors, long long mat, int cols, int red_index, bool reduce_cols,
+    const float* __restrict__ vmean, const float* __restrict__ scale, float lr,
+    float weight_decay, FloatVector* __restrict__ master,
+    ComputeVector* __restrict__ value, const ComputeVector* __restrict__ x) {
   const long long stride = static_cast<long long>(gridDim.x) * blockDim.x;
   for (long long v =
            static_cast<long long>(blockIdx.x) * blockDim.x + threadIdx.x;
        v < vectors; v += stride) {
-    ComputeVector value = x[v];
+    ComputeVector update = x[v];
     const long long first = v * kVectorElems;
     const long long p = first / mat;
     const long long within = first - p * mat;
@@ -440,40 +436,10 @@ __global__ void MuonNorMuonScaleVectorKernel(long long vectors, long long mat,
       const long long w = within + k;
       const long long index = reduce_cols ? w / cols : w % cols;
       const float s = vmean[p * red_index + index] * global;
-      value.e[k] = ToComputeDev(AsFloatDev(value.e[k]) * s);
+      // Rounded through the compute type, as the written element was, so the
+      // values match the two-pass schedule bit for bit.
+      update.e[k] = ToComputeDev(AsFloatDev(update.e[k]) * s);
     }
-    x[v] = value;
-  }
-}
-
-__global__ void MuonAxpbyVectorKernel(long long vectors, float ca,
-                                      ComputeVector* __restrict__ x,
-                                      const ComputeVector* __restrict__ prod) {
-  const long long stride = static_cast<long long>(gridDim.x) * blockDim.x;
-  for (long long v =
-           static_cast<long long>(blockIdx.x) * blockDim.x + threadIdx.x;
-       v < vectors; v += stride) {
-    const ComputeVector p = prod[v];
-    ComputeVector value = x[v];
-#pragma unroll
-    for (int k = 0; k < kVectorElems; ++k) {
-      value.e[k] =
-          ToComputeDev(ca * AsFloatDev(value.e[k]) + AsFloatDev(p.e[k]));
-    }
-    x[v] = value;
-  }
-}
-
-__global__ void MuonApplyVectorKernel(long long vectors, float lr,
-                                      float weight_decay,
-                                      FloatVector* __restrict__ master,
-                                      ComputeVector* __restrict__ value,
-                                      const ComputeVector* __restrict__ x) {
-  const long long stride = static_cast<long long>(gridDim.x) * blockDim.x;
-  for (long long v =
-           static_cast<long long>(blockIdx.x) * blockDim.x + threadIdx.x;
-       v < vectors; v += stride) {
-    const ComputeVector update = x[v];
     FloatVector* mbase = master + v * kFloatPerVector;
     FloatVector next[kFloatPerVector];
     ComputeVector result;
@@ -495,6 +461,24 @@ __global__ void MuonApplyVectorKernel(long long vectors, float lr,
 #pragma unroll
     for (int j = 0; j < kFloatPerVector; ++j) mbase[j] = next[j];
     value[v] = result;
+  }
+}
+
+__global__ void MuonAxpbyVectorKernel(long long vectors, float ca,
+                                      ComputeVector* __restrict__ x,
+                                      const ComputeVector* __restrict__ prod) {
+  const long long stride = static_cast<long long>(gridDim.x) * blockDim.x;
+  for (long long v =
+           static_cast<long long>(blockIdx.x) * blockDim.x + threadIdx.x;
+       v < vectors; v += stride) {
+    const ComputeVector p = prod[v];
+    ComputeVector value = x[v];
+#pragma unroll
+    for (int k = 0; k < kVectorElems; ++k) {
+      value.e[k] =
+          ToComputeDev(ca * AsFloatDev(value.e[k]) + AsFloatDev(p.e[k]));
+    }
+    x[v] = value;
   }
 }
 
@@ -726,29 +710,21 @@ void MuonUpdate(const MuonParams& params, const float* stacked_grads,
   cuda_backend::Launch(MuonNorMuonMomentsKernel, dim3(num_params),
                        dim3(kThreads), 0, red_index, red_size, params.beta2,
                        vmean, buf2, scale);
-  if (mat % kVectorElems == 0 && VectorReady(total, {x, vmean, scale})) {
+  if (mat % kVectorElems == 0 &&
+      VectorReady(total, {x, stacked_master, stacked_values, vmean, scale})) {
     const int vector_grid = VectorGrid(total / kVectorElems, kThreads);
-    cuda_backend::Launch(MuonNorMuonScaleVectorKernel, dim3(vector_grid),
+    cuda_backend::Launch(MuonNorMuonApplyVectorKernel, dim3(vector_grid),
                          dim3(kThreads), 0, total / kVectorElems, mat, cols,
-                         red_index, reduce_cols, vmean, scale,
-                         reinterpret_cast<ComputeVector*>(x));
-  } else {
-    cuda_backend::Launch(MuonNorMuonScaleKernel, dim3(elem_grid),
-                         dim3(kThreads), 0, total, mat, cols, red_index,
-                         reduce_cols, vmean, scale, x);
-  }
-  if (VectorReady(total, {x, stacked_master, stacked_values})) {
-    const int vector_grid = VectorGrid(total / kVectorElems, kThreads);
-    cuda_backend::Launch(MuonApplyVectorKernel, dim3(vector_grid),
-                         dim3(kThreads), 0, total / kVectorElems, params.lr,
+                         red_index, reduce_cols, vmean, scale, params.lr,
                          params.weight_decay,
                          reinterpret_cast<FloatVector*>(stacked_master),
                          reinterpret_cast<ComputeVector*>(stacked_values),
                          reinterpret_cast<const ComputeVector*>(x));
   } else {
-    cuda_backend::Launch(MuonApplyKernel, dim3(elem_grid), dim3(kThreads), 0,
-                         total, params.lr, params.weight_decay, stacked_master,
-                         stacked_values, x);
+    cuda_backend::Launch(
+        MuonNorMuonApplyKernel, dim3(elem_grid), dim3(kThreads), 0, total, mat,
+        cols, red_index, reduce_cols, vmean, scale, params.lr,
+        params.weight_decay, stacked_master, stacked_values, x);
   }
 }
 

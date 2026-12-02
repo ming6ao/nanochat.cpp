@@ -1,9 +1,12 @@
 #ifndef NANOCHAT_SRC_MODEL_IMPL_H_
 #define NANOCHAT_SRC_MODEL_IMPL_H_
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "nanochat/model.h"
@@ -109,7 +112,32 @@ class TrainModel final : public Model {
     std::int64_t count = 0;
     int rows = 0;
     int cols = 0;
+    // True when the three pointers are one slice of a shape slab. The slab
+    // owns the memory, so the destructor frees it once and not once per
+    // member.
+    bool slab_owned = false;
   };
+
+  // One device allocation per shape, and one slice per parameter of that
+  // shape. The members of a shape are contiguous in `value`, `grad`, and
+  // `master`, in parameter order, so an optimizer that groups matrices by shape
+  // reads a group where it lies and copies nothing (the optimizer's
+  // `packed` path). A shape whose slice is not a whole number of 16-byte units
+  // keeps its own allocations instead, because a vectorized kernel may read the
+  // compute copy and the gradient copy in 16-byte loads.
+  struct ShapeSlab {
+    std::int64_t slice = 0;     // elements in one parameter of the shape
+    std::int64_t capacity = 0;  // parameters the plan reserved
+    std::int64_t used = 0;      // parameters handed out so far
+    ComputeType* value = nullptr;
+    GradientType* grad = nullptr;
+    float* master = nullptr;  // null when it aliases `value`
+  };
+
+  // The description of every parameter, run twice: once to count the shape
+  // slabs, and once to hand out the slices. `allocating_` selects the pass.
+  void BuildParams(bool allocating);
+  void AllocateSlabs();
 
   Param& AddParam(const std::string& name, std::int64_t count, int rows,
                   int cols);
@@ -160,6 +188,14 @@ class TrainModel final : public Model {
 
   // Parameters, in the optimizer's grouping order.
   std::vector<Param> params_;
+  // The shape slabs, and the count each shape takes from the counting pass.
+  std::map<std::pair<int, int>, ShapeSlab> slabs_;
+  std::map<std::pair<int, int>, std::int64_t> shape_counts_;
+  bool allocating_ = false;
+  // A non-null view for the counting pass, whose pointer assignments are
+  // thrown away. `Param` is default-constructed here and never written.
+  Param counting_view_;
+  std::array<std::uint64_t, 4> counting_storage_{};
   std::vector<ops::BlockWeights> lweights_;
   std::vector<ops::BlockGrads> lgrads_;
   std::vector<ops::BlockActivations> lacts_;
