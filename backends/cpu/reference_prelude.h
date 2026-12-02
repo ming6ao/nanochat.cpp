@@ -31,6 +31,13 @@
 #define QuantizeFp8 CpuRefQuantizeFp8
 #define GemmScaledFp8 CpuRefGemmScaledFp8
 
+// The two device entry points the reference states outside the seam's
+// namespace. A binary that links the reference beside a real backend holds both
+// definitions, and a sweep is such a binary: the CUDA device file enumerates
+// the GPUs and the reference enumerates the one host device.
+#define EnumerateDevices CpuRefEnumerateDevices
+#define SelectDevice CpuRefSelectDevice
+
 #define RmsNormForward CpuRefRmsNormForward
 #define RmsNormBackward CpuRefRmsNormBackward
 #define QkPrepForward CpuRefQkPrepForward

@@ -53,7 +53,6 @@ nanochat::Caps FabricatedDevice(std::uint64_t mask) {
   nanochat::Caps caps;
   caps.device_index = 0;
   caps.is_device = false;  // T0: the host, with no accelerator attached
-  caps.has_cublas = false;
   caps.has_tensor_cores = false;
   caps.device_name = "cpu";
   caps.feature_mask = mask;

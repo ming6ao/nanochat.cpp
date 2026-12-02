@@ -3,18 +3,19 @@
 
 // The batched product the Muon step issues, in the family's own file.
 //
-// **Why it is here and not in the seam.** A Muon group is forty small matrices
-// and the step issues three products over them, so every Muon call is batched.
-// The GEMM seam's body computes one problem and refuses a batch, and the seam's
-// design is that a call it cannot serve stops on the host. Those two facts
-// cannot both hold while the Muon step reaches the seam, so the step reaches
-// this entry instead.
+// **The seam owns the answer.** A Muon group is forty small matrices and the
+// step issues three products over them, so every Muon call is batched. The
+// body refused a batch while this file was written, and the seam stops a call
+// it cannot serve, so the family called the library itself. The body serves a
+// batch now, so the decision moved to the seam and this entry states the call.
+// The library is the seam's fallback and not a second path, and a shape leaves
+// it one measurement at a time.
 //
-// The products are the shapes `muon_gemm_shape.h` states, and they are the ones
-// the seam served before this file existed: bf16 operands with an fp32
-// accumulator, `alpha` of one and `beta` of zero, and a batch stride in
-// elements. Nothing about the arithmetic changed with the move, so the Muon
-// step's rate and its numerics are the ones it had.
+// The products are the shapes `muon_gemm_shape.h` states: bf16 operands with an
+// fp32 accumulator, `alpha` of one and `beta` of zero, and a batch stride in
+// elements. Nothing about the arithmetic changed with the move, and the seam
+// keeps the plain strided library call for these shapes, so the fallback is the
+// call this file issued itself.
 
 #include "nanochat/kernels.h"
 #include "nanochat/tensor.h"

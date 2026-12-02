@@ -304,8 +304,11 @@ arm is not in the tree, so the body is the one device path.
    the class, and it keeps every call outside it.
 2. **The fp8 tier is refused and withdrawn** in
    [the contract versions](contract.md#the-four-contracts), because its arm
-   is parked and the library leaves. The k-split, which stream-K also supplies, is the change
-   that serves the rows which under-fill the GPU.
+   is parked and the library leaves. The k-split is the change that serves the
+   rows which under-fill the GPU. A stream-K tail serves the same rows, and it
+   was measured and refused. A balanced range loses more in cache locality than
+   it wins in idle slots. [The GEMM imbalance](profiling.md#logs) states both
+   readings.
 3. **The device floor is `sm_90a`,** so the T4 leaves the supported list.
 4. **The closed shape list stops being a routing table.** It becomes the
    benchmark manifest, the seam reads no table, and the Muon rows move into the

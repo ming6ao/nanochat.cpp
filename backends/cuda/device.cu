@@ -52,9 +52,9 @@ void CheckLastError(const char* what) { CheckCuda(cudaGetLastError(), what); }
 
 namespace {
 
-// The fp8 path this backend ships: `QuantizeFp8` (kernels/fp8.cu) and
-// `GemmScaledFp8` (gemm.cu's cublasLt branch) are compiled into every CUDA
-// build, unconditionally. Precision is declared like anything else
+// The fp8 path this backend ships: `QuantizeFp8` (kernels/fp8.cu) is compiled
+// into every CUDA build, unconditionally, and `GemmScaledFp8` states the
+// withdrawal of the tier it served. Precision is declared like anything else
 // (`docs/contract.md`): a device that offers no fp8 path declares neither fp8
 // bit, so the pair below can only be offered when this is true. It is a build
 // fact and not a device fact, which is why it lives here and not in
@@ -234,7 +234,6 @@ void Synchronize() {
 Caps GetCaps() {
   Caps caps;
   caps.is_device = true;
-  caps.has_cublas = true;
   caps.device_name = "cuda (no device)";
 
   int device = 0;

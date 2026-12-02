@@ -36,14 +36,15 @@ using nanochat::kernels::GemmClassReport;
 using nanochat::kernels::GemmRowCount;
 using nanochat::kernels::GemmRowGemm;
 using nanochat::kernels::GemmRowName;
-using nanochat::kernels::GemmTileMode;
-using nanochat::kernels::GemmTileModeFromEnv;
-using nanochat::kernels::GemmTileModeName;
+using nanochat::kernels::GemmServesBatchedProduct;
 using nanochat::kernels::IsCallableGemm;
 using nanochat::kernels::IsWgmmaCallable;
+using nanochat::kernels::JudgeWgmma;
 using nanochat::kernels::ResolvedGemm;
 using nanochat::kernels::ResolveGemm;
 using nanochat::kernels::SameShape;
+using nanochat::kernels::WgmmaRefusal;
+namespace wgmma_tile = nanochat::kernels::wgmma_tile;
 
 void Expect(bool condition, const std::string& what, const char* case_name) {
   EXPECT_TRUE(condition) << what << " (" << case_name << ")";
@@ -214,35 +215,6 @@ TEST(DispatchTest, TableMatchesTheLinearCalls) {
   }
 }
 
-// The arm switch names itself, and one name per arm is the whole table.
-TEST(DispatchTest, ModeNames) {
-  const char* kCase = "mode names";
-  Expect(std::string(GemmTileModeName(GemmTileMode::kCublas)) == "cublas",
-         "the cublas mode names itself", kCase);
-  Expect(std::string(GemmTileModeName(GemmTileMode::kWgmma)) == "wgmma",
-         "the wgmma mode names itself", kCase);
-}
-
-TEST(DispatchTest, ModeFromEnv) {
-  const char* kCase = "mode from the environment";
-  unsetenv("NANOCHAT_GEMM_LIB");
-  Expect(GemmTileModeFromEnv() == GemmTileMode::kWgmma, "unset is wgmma",
-         kCase);
-  setenv("NANOCHAT_GEMM_LIB", "cublas", 1);
-  Expect(GemmTileModeFromEnv() == GemmTileMode::kCublas, "cublas is cublas",
-         kCase);
-  setenv("NANOCHAT_GEMM_LIB", "wgmma", 1);
-  Expect(GemmTileModeFromEnv() == GemmTileMode::kWgmma, "wgmma is wgmma",
-         kCase);
-  setenv("NANOCHAT_GEMM_LIB", "hand", 1);
-  Expect(GemmTileModeFromEnv() == GemmTileMode::kWgmma,
-         "a name the switch no longer holds is the shipped arm", kCase);
-  setenv("NANOCHAT_GEMM_LIB", "something else", 1);
-  Expect(GemmTileModeFromEnv() == GemmTileMode::kWgmma,
-         "an unknown value is the shipped arm", kCase);
-  unsetenv("NANOCHAT_GEMM_LIB");
-}
-
 TEST(DispatchTest, Resolve) {
   const char* kCase = "resolve";
   struct Case {
@@ -325,14 +297,98 @@ TEST(DispatchTest, TheBodyServesEveryLinearRow) {
   void* c = storage;
   for (int i = 0; i < GemmRowCount(); ++i) {
     const std::string name = GemmRowName(i);
-    // The Muon product is a batched call of its own family, so it is outside
-    // the body's class by construction and this check does not cover it.
+    // The Muon product is a batched call and the class still states a batch of
+    // one, so it is outside the body's class by construction and this check
+    // does not cover it. `TheJudgeServesTheMuonProduct` covers the other half.
     if (name.rfind("linear:", 0) != 0) continue;
     const ResolvedGemm gemm = GemmRowGemm(i);
     Expect(IsWgmmaCallable(gemm, a, b, c, /*device_ok=*/true),
            "the body takes " + name + ", which is what keeps cuBLAS off it",
            kCase);
   }
+}
+
+// The judge serves the Muon product wherever the tile divides its extents, and
+// the seam's class does not admit a batch yet. Both halves are stated here,
+// because the gap between them is the decision: the body's batched schedule
+// exists and is measured by `gemm_bench`, and a shape joins the class when that
+// measurement says so.
+//
+// The batch is no longer what refuses a Muon row. The one row the tile still
+// refuses is the `5x12` micro group, whose extents are five rows and twelve
+// columns: those break the tile's row count and the instruction's atom, and no
+// batch axis changes that.
+TEST(DispatchTest, TheJudgeServesTheMuonProduct) {
+  const char* kCase = "the judge serves the Muon product";
+  // The judge reads the three pointers only for their sixteen-byte alignment.
+  alignas(64) static char storage[64];
+  int covered = 0;
+  int refused = 0;
+  for (int i = 0; i < GemmRowCount(); ++i) {
+    const std::string name = GemmRowName(i);
+    if (name.rfind("muon:", 0) != 0) continue;
+    const ResolvedGemm gemm = GemmRowGemm(i);
+    Expect(gemm.batch_count > 1, name + " is a batched call", kCase);
+    const WgmmaRefusal refusal =
+        JudgeWgmma(gemm, storage, storage, storage, /*device_ok=*/true);
+    // The rows are free and the contraction axis is not, so the one extent that
+    // can refuse a Muon row is its `k`.
+    const bool extent_holds = gemm.k % wgmma_tile::kAtomK == 0;
+    if (extent_holds) {
+      Expect(refusal == WgmmaRefusal::kNone,
+             name +
+                 " is served: its extents hold and a batch is no longer a "
+                 "refusal",
+             kCase);
+    } else {
+      Expect(refusal == WgmmaRefusal::kTile,
+             name + " is refused by its extent and not by its batch", kCase);
+      ++refused;
+    }
+    ++covered;
+  }
+  Expect(covered > 0, "the table holds Muon rows", kCase);
+  // The model-sized groups are the ones a promotion would carry, so a rule that
+  // refused every one of them would pass the loop above and lie.
+  Expect(covered > refused, "some Muon row is served", kCase);
+}
+
+// The batch rule names exactly the Muon products. A Linear row at a batch, and
+// a Muon product at one plane, are both outside it: the rule states one family
+// and not "any batched call", which is what keeps the attention backward's
+// products on the library.
+TEST(DispatchTest, TheBatchRuleNamesTheMuonProducts) {
+  const char* kCase = "the batch rule";
+  int products = 0;
+  int others = 0;
+  for (int i = 0; i < GemmRowCount(); ++i) {
+    const std::string name = GemmRowName(i);
+    const ResolvedGemm row = GemmRowGemm(i);
+    if (name.rfind("muon:", 0) == 0) {
+      Expect(GemmServesBatchedProduct(row), name + " is a promoted product",
+             kCase);
+      ++products;
+      ResolvedGemm single = row;
+      single.batch_count = 1;
+      Expect(!GemmServesBatchedProduct(single),
+             name + " at one plane is outside the rule", kCase);
+      // The group states how many products one call carries, so a batch the
+      // group does not name is outside the rule too.
+      ResolvedGemm wider = row;
+      wider.batch_count = row.batch_count + 1;
+      Expect(!GemmServesBatchedProduct(wider),
+             name + " at another batch is outside the rule", kCase);
+      continue;
+    }
+    ++others;
+    Expect(!GemmServesBatchedProduct(row), name + " is not a Muon product",
+           kCase);
+    ResolvedGemm batched = row;
+    batched.batch_count = 4;
+    Expect(!GemmServesBatchedProduct(batched),
+           name + " at a batch is still not a Muon product", kCase);
+  }
+  Expect(products > 0 && others > 0, "the table holds both families", kCase);
 }
 
 // The class accepts every shipped row of the body's class. The seam stops a

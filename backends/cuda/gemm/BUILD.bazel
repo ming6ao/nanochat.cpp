@@ -173,6 +173,7 @@ cc_test(
     defines = precision_defines(),
     deps = [
         ":gemm_wgmma",
+        "//backends/cpu:reference",
         "//backends/cuda:gemm",
         "//include/nanochat:nanochat",
     ] + gtest_deps(),
@@ -205,6 +206,7 @@ cuda_binary(
         ":bench_shapes",
         ":dispatch",
         ":gemm_class",
+        "//backends/cpu:reference",
         "//backends/cuda:gemm",
         "//backends/cuda/kernels/testing:bench_utils",
         "//include/nanochat:nanochat",
