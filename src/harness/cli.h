@@ -184,11 +184,11 @@ inline constexpr FlagSpec kFlagSpecs[] = {
                   "encoded documents held in memory", "train eval", {}),
     // `--batch` describes different existing workloads in these commands.
     NANOCHAT_FLAG("--batch", kInt, "N", "8", true, "batch size",
-                  "train eval sft eval_bench roofline",
+                  "train eval sft eval_bench step_bench roofline",
                   "eval_bench=32,roofline=16"),
     NANOCHAT_FLAG("--grad-accum", kInt, "N", "1", true,
-                  "micro-batches per optimizer step", "train sft roofline",
-                  "sft=-1"),
+                  "micro-batches per optimizer step",
+                  "train sft roofline step_bench", "sft=-1"),
     // The worker takes its iteration count from its fixture by default.
     NANOCHAT_FLAG("--num-iterations", kInt, "N", "100", true, "optimizer steps",
                   "train sft rl_worker", "rl_worker=0"),
@@ -202,7 +202,7 @@ inline constexpr FlagSpec kFlagSpecs[] = {
     NANOCHAT_FLAG("--eval-steps", kInt, "N", "8", true,
                   "validation batches per evaluation", "train", {}),
     NANOCHAT_FLAG("--seed", kU64, "N", "42", true, "random seed",
-                  "train eval generate score sft eval_bench", {}),
+                  "train eval generate score sft eval_bench step_bench", {}),
     NANOCHAT_FLAG("--checkpoint", kString, "PATH", {}, false, "checkpoint path",
                   "train sft rl_worker", {}),
     NANOCHAT_FLAG("--resume", kString, "PATH", {}, false,
@@ -316,7 +316,7 @@ inline constexpr FlagSpec kFlagSpecs[] = {
     NANOCHAT_FLAG("--list-devices", kSwitch, {}, "false", true,
                   "print declared device names and exit", "roofline", {}),
     NANOCHAT_FLAG("--json", kSwitch, {}, "false", true, "write a JSON report",
-                  "roofline eval_bench", {}),
+                  "roofline eval_bench step_bench", {}),
     NANOCHAT_FLAG("--reference-copies", kSwitchOff, {}, "true", true,
                   "model reference per-step weight copies", "roofline", {}),
     NANOCHAT_FLAG("--precision", kString, "P", "auto", true,
@@ -331,41 +331,53 @@ inline constexpr FlagSpec kFlagSpecs[] = {
     NANOCHAT_FLAG("--overlap", kDouble, "F", "0", true,
                   "fraction of sync hidden by backward", "roofline", {}),
     NANOCHAT_FLAG("--iters", kInt, "N", "10", true, "timed forwards",
-                  "eval_bench", {}),
+                  "eval_bench step_bench", {}),
     NANOCHAT_FLAG("--warmup", kInt, "N", "3", true, "warm-up forwards",
-                  "eval_bench", {}),
+                  "eval_bench step_bench", {}),
     // These overrides preserve roofline's measured throughput shape.
     NANOCHAT_FLAG("--layers", kModel, "N", "12", true, "model layer count",
-                  "train eval generate score sft rl_worker roofline eval_bench",
+                  "train eval generate score sft rl_worker roofline eval_bench "
+                  "step_bench",
                   "roofline=20"),
     NANOCHAT_FLAG("--heads", kModel, "N", "6", true, "query head count",
-                  "train eval generate score sft rl_worker roofline eval_bench",
+                  "train eval generate score sft rl_worker roofline eval_bench "
+                  "step_bench",
                   "roofline=10"),
     NANOCHAT_FLAG("--kv-heads", kModel, "N", "6", true, "key/value head count",
-                  "train eval generate score sft rl_worker roofline eval_bench",
+                  "train eval generate score sft rl_worker roofline eval_bench "
+                  "step_bench",
                   "roofline=5"),
     NANOCHAT_FLAG("--hidden", kModel, "N", "768", true, "hidden width",
-                  "train eval generate score sft rl_worker roofline eval_bench",
+                  "train eval generate score sft rl_worker roofline eval_bench "
+                  "step_bench",
                   "roofline=1280"),
     NANOCHAT_FLAG("--seq", kModel, "N", "2048", true, "sequence length",
-                  "train eval generate score sft rl_worker roofline eval_bench",
+                  "train eval generate score sft rl_worker roofline eval_bench "
+                  "step_bench",
                   "roofline=1024"),
     NANOCHAT_FLAG("--vocab", kModel, "N", "32768", true, "vocabulary size",
-                  "train eval generate score sft rl_worker roofline eval_bench",
+                  "train eval generate score sft rl_worker roofline eval_bench "
+                  "step_bench",
                   {}),
-    NANOCHAT_FLAG(
-        "--padded-vocab", kModel, "N", "32768", true, "padded vocabulary size",
-        "train eval generate score sft rl_worker roofline eval_bench", {}),
+    NANOCHAT_FLAG("--padded-vocab", kModel, "N", "32768", true,
+                  "padded vocabulary size",
+                  "train eval generate score sft rl_worker roofline eval_bench "
+                  "step_bench",
+                  {}),
     NANOCHAT_FLAG("--window-pattern", kModel, "VALUE", "SSSL", true,
                   "attention window pattern",
-                  "train eval generate score sft rl_worker roofline eval_bench",
+                  "train eval generate score sft rl_worker roofline eval_bench "
+                  "step_bench",
                   "roofline=SSL"),
-    NANOCHAT_FLAG(
-        "--rope-base", kModel, "F", "100000", true, "rotary position base",
-        "train eval generate score sft rl_worker roofline eval_bench", {}),
+    NANOCHAT_FLAG("--rope-base", kModel, "F", "100000", true,
+                  "rotary position base",
+                  "train eval generate score sft rl_worker roofline eval_bench "
+                  "step_bench",
+                  {}),
     NANOCHAT_FLAG("--value-embedding", kModel, "0|1", "1", true,
                   "enable value embeddings",
-                  "train eval generate score sft rl_worker roofline eval_bench",
+                  "train eval generate score sft rl_worker roofline eval_bench "
+                  "step_bench",
                   {}),
 };
 #undef NANOCHAT_ALIAS

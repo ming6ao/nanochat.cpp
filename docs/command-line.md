@@ -92,6 +92,7 @@ subcommand adds one row and one handler. The generator is
 | `rl_step` | one file-driven reinforcement-learning step |
 | `roofline` | the roofline bound and the attainment record |
 | `eval_bench` | the forward-only evaluation benchmark |
+| `step_bench` | one training step, phase by phase, against the roofline |
 <!-- END GENERATED: subcommands -->
 
 ## The entry point

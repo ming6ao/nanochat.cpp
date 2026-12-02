@@ -57,6 +57,8 @@ int RunRlWorker(int argc, char** argv);
 int RunRlStep(int argc, char** argv);
 int RunRoofline(int argc, char** argv);
 int RunEvalBench(int argc, char** argv);
+// One training step, phase by phase, against the roofline bound.
+int RunStepBench(int argc, char** argv);
 
 }  // namespace nanochat
 

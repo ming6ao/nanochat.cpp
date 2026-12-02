@@ -674,6 +674,15 @@ reports](#the-numbers-a-benchmark-reports), and prints the fraction of the
 bound the device reached. `--json` writes `nanochat.attainment.v1` for a
 reader that wants the numbers.
 
+**A phase total is a row.** The bound states `forward`, `backward`,
+`optimizer`, and `step` as rows named `<phase>_phase`, beside the rows of the
+counter table, because a join reads rows and the four totals are fields. The
+family is `<phase>_phase` and not the phase name, because a total and an
+operation can share a name: `optimizer` is both the state's traffic row and the
+phase that carries it. A benchmark that times a training step states the same
+keys, so one command prints the fraction for the step and for each phase; the
+`step_bench` subcommand of the stage binary is that benchmark.
+
 | Column | Meaning |
 |---|---|
 | Bound (ms) | The row's roofline bound |

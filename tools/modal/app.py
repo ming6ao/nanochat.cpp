@@ -1361,6 +1361,28 @@ def bench_eval_h100(argv_json: str = "[]") -> str:
 
 
 @_job(H100, 1800)
+def bench_step_h100(argv_json: str = "[]") -> str:
+    """Time one whole training step, phase by phase, on the H100 leg.
+
+    The step is the stage binary's `step_bench` subcommand: the loop's own
+    `RunAccumulatedStep`, which is a gradient reset, a micro-batch fetch, a
+    forward, a backward, and the optimizer step. It reads no parquet, writes no
+    log, and saves no checkpoint, so the number is the step's own time and not
+    the pipeline's. ``argv_json`` is a JSON list of the subcommand's arguments,
+    such as ``["--layers","20","--heads","10","--kv-heads","5","--hidden",
+    "1280","--seq","1024","--vocab","32768","--batch","16",
+    "--window-pattern","SSL","--iters","12","--json"]``.
+
+    The rows carry the phase join key (`<phase>_phase`) and the roofline's shape
+    string, so `tools/nanochat attain` states the fraction of the bound for the
+    step and for each phase.
+    """
+    return _run_in_image(
+        ["tools/nanochat", "bench", "--", TRAIN_BIN, "step_bench"], argv_json,
+        ("{",))
+
+
+@_job(H100, 1800)
 def bench_pointwise_h100(argv_json: str = "[]") -> str:
     """Time the pointwise family at the model's own counts on the H100 leg.
 
@@ -2876,6 +2898,9 @@ GPU_JOBS = {
     "eval_bench": GpuJob(bench_eval_h100,
                           "the forward-only evaluation path at one batch",
                           takes_argv=True),
+    "step_bench": GpuJob(bench_step_h100,
+                          "one training step, phase by phase, against the "
+                          "roofline", takes_argv=True),
     "pointwise_bench": GpuJob(bench_pointwise_h100,
                                "the pointwise family's byte rate and class",
                                takes_argv=True),

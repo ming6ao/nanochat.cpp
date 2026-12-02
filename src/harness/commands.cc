@@ -34,6 +34,8 @@ const Command kCommands[] = {
      &RunRoofline},
     {"eval_bench", "eval_bench", "the forward-only evaluation benchmark",
      &RunEvalBench},
+    {"step_bench", "step_bench",
+     "one training step, phase by phase, against the roofline", &RunStepBench},
     {},
 };
 

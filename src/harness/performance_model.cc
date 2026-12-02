@@ -736,7 +736,67 @@ PerformanceEstimate EstimatePerformance(const Config& config,
           estimate.optimizer_flops / (estimate.step_seconds * optim_peak);
     }
   }
+
+  // The phase totals as rows, so a benchmark that times one phase joins its own
+  // bound. The four numbers above are document fields and not rows, and a join
+  // reads rows only (`docs/roofline.md`, the attainment record). Each row sums
+  // the member rows of its phase, and the step row also carries the sync, which
+  // no row of the counter table owns. These rows are appended after every
+  // derived number is computed, so no sum above counts them twice.
+  {
+    struct PhaseTotal {
+      const char* name;
+      double seconds;
+    };
+    const PhaseTotal totals[] = {
+        {"forward", estimate.forward_seconds},
+        {"backward", estimate.backward_seconds},
+        {"optimizer", estimate.optimizer_seconds},
+        {"step", estimate.step_seconds},
+    };
+    for (const PhaseTotal& total : totals) {
+      const bool whole_step = std::string(total.name) == "step";
+      // The family is `<phase>_phase` and not the phase name, because a total
+      // and an operation can share a name: `optimizer` is both the state's
+      // traffic row and the phase that carries it. The join key must name one
+      // row, and the benchmark states the same spelling.
+      RooflineRow row;
+      row.name = std::string(total.name) + "_phase";
+      row.family = row.name;
+      row.phase_label = total.name;
+      row.precision = row_precision;
+      for (const RooflineRow& part : estimate.rows) {
+        if (!whole_step && PhaseName(part.phase) != total.name) continue;
+        row.flops += part.flops;
+        row.issued_flops += part.issued_flops;
+        row.bytes += part.bytes;
+        row.launches += part.launches;
+        row.compute_seconds += part.compute_seconds;
+        row.memory_seconds += part.memory_seconds;
+      }
+      row.bound_seconds = total.seconds;
+      // The binding limit of the total: the largest of its two counts, and the
+      // sync when the step's reduction is larger than either.
+      row.limit =
+          row.compute_seconds >= row.memory_seconds ? "compute" : "memory";
+      if (whole_step && estimate.sync_seconds > row.compute_seconds &&
+          estimate.sync_seconds > row.memory_seconds) {
+        row.limit = "sync";
+      }
+      if (total.seconds > 0.0) {
+        row.flops_per_second = row.flops / total.seconds;
+      }
+      estimate.rows.push_back(std::move(row));
+    }
+  }
   return estimate;
+}
+
+// The phase a row joins on: its own label when it states one, and the phase of
+// the operation it prices otherwise.
+const char* PhaseLabel(const RooflineRow& row) {
+  return row.phase_label.empty() ? PhaseName(row.phase)
+                                 : row.phase_label.c_str();
 }
 
 std::string FormatPerformanceReport(const PerformanceEstimate& estimate) {
@@ -749,7 +809,7 @@ std::string FormatPerformanceReport(const PerformanceEstimate& estimate) {
   for (const RooflineRow& row : estimate.rows) {
     std::snprintf(
         line, sizeof(line), "%-30s %-9s %6s %14.3f %14.3f %12.3f %10s\n",
-        row.name.c_str(), PhaseName(row.phase), PrecisionName(row.precision),
+        row.name.c_str(), PhaseLabel(row), PrecisionName(row.precision),
         row.compute_seconds * 1000.0, row.memory_seconds * 1000.0,
         row.bound_seconds * 1000.0, row.limit.c_str());
     out += line;
@@ -803,7 +863,7 @@ std::string PerformanceReportJson(const PerformanceEstimate& estimate) {
         row.flops > 0.0 ? row.issued_flops / row.flops : 0.0;
     out += "{\"name\":" + JsonString(row.name) +
            ",\"family\":" + JsonString(row.family) +
-           ",\"phase\":" + JsonString(PhaseName(row.phase)) +
+           ",\"phase\":" + JsonString(PhaseLabel(row)) +
            ",\"precision\":" + JsonString(PrecisionName(row.precision)) +
            ",\"shape\":" + JsonString(estimate.shape) +
            ",\"flops\":" + JsonDouble(row.flops) +
