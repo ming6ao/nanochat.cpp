@@ -373,6 +373,34 @@ Three edits remove the dependency.
 2. Delete `gtest_deps()` from `nanochat.bzl` and from the test targets.
 3. Delete `//tests:test_main`, and give each test file its `main` back.
 
+## Host tools, outside the admitted set
+
+A host tool is not part of the build: no target links it, no header reaches the
+tree, and a binary a user runs carries nothing of it. `tools/bootstrap/`
+installs four of them (Bazelisk, clang-format, gcc-12, the CUDA toolkit), and
+their facts are `toolchain.toml`'s: a version, a digest, and the gate that needs
+each one. This section records the fifth, because it is the one a person may
+ask about.
+
+### Record 3: a container runtime (Docker or Podman)
+
+| Fact | Value |
+|---|---|
+| Owner | Architect |
+| Counted cost to a shipped binary | zero; no target links it and no header reaches the tree |
+| Boundary rule | none. It runs one command for `tools/nanochat image`, and the tree reads nothing from it |
+| Gate | `//python:image_test`: the image must state the userspace and must restate no pin, and the command line must mount the caller's paths, run as the caller, and carry a profile's limits |
+| Rollback | delete `tools/image/`, `python/nanochat_cpp/image.py`, one row of `python/nanochat_cpp/_entry.py`, one handler and its table row in `cli.py`, and `//python:image_test` |
+
+The dependency is optional and dev-only. It exists for one reason: the device
+compile needs `nvcc`, the CUDA headers, and the C library headers to be one
+build, and a host whose userspace is newer than the pinned toolkit cannot
+produce it ([sandbox.md](sandbox.md#the-one-image-is-a-toolchain-not-a-boundary)).
+A host whose userspace matches the pin installs the same toolchain with
+`tools/bootstrap/bootstrap.py install` and needs no runtime at all, and the
+loop, the queue, the session, and the fixtures never use one. The image is
+built by that installer, so the runtime adds no second statement of a version.
+
 ## Reopening a record
 
 A record closes when its row in [the admitted set](#the-admitted-set) lands.

@@ -213,7 +213,10 @@ class DocFactsTest(unittest.TestCase):
             root = self.copy_tree(Path(scratch))
             self.mutate(root, "| `gpuq` |", "| `gpu_queue` |",
                         "docs/command-line.md")
-            self.check_fails(root, "command row 7 is `gpu_queue`")
+            # No row number: a new subcommand shifts every index, and the
+            # message's subject is the name the two tables disagree on.
+            self.check_fails(
+                root, "is `gpu_queue`, python/nanochat_cpp/_entry.py has `gpuq`")
 
     def test_an_alias_row_says_so(self) -> None:
         """A row the command table marks as an alias states it."""

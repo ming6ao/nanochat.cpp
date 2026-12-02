@@ -386,7 +386,10 @@ A tree whose output base holds no external repository needs one run with
     error and not an empty plan.
 19. A credential directory is hidden, because a build never needs one.
 20. `--architect` is the only way to keep the frozen headers writable.
-21. Kernel primitives only. No container runtime and no bubblewrap.
+21. Kernel primitives for the session boundary. No container runtime and no
+    bubblewrap. The one image the tree builds is the device compile's
+    toolchain (`tools/image/`), which supplies a compiler and nothing about the
+    boundary: it runs one command, as the caller, with the caller's mounts.
 22. `unshare`, `systemd-run`, and the supervisor stay wrapped by
     `python/nanochat_cpp/`. `tools/nanochat` gains subcommands, not scripts.
 
@@ -395,7 +398,9 @@ A tree whose output base holds no external repository needs one run with
 - A change to the GPU queue, the existing profile budgets, or the fixture
   format. S1 adds one profile and changes no other.
 - A change to a frozen header, to the C++ guard, or to `kernels.h`.
-- A container image or an environment per session.
+- A container image or an environment per session. The device-build image is
+  a toolchain for one command, not a session environment: it grants no
+  workspace, no network policy, and no lifecycle.
 - A proxy with a domain allowlist. That comes after S2 has run for a while.
 - A virtual machine per session. The host cannot hold them.
 - A process namespace. The measurement in [the boundary](#the-boundary) rejects it.

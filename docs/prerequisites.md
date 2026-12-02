@@ -43,6 +43,7 @@ into the tree. Git ignores it, so no host artifact appears in `git status`.
 | `.nanochat/apt` | The private index cache, which `install` removes when it ends |
 | `.nanochat/bootstrap.log` | This script's log |
 | `.nanochat/bazelrc` | The host file that `.bazelrc` imports through `try-import` |
+| `.nanochat/image/home` | The Bazel home a containerized run mounts, so its cache survives |
 | `.nanochat/profiles/` | The profile artifacts of [profiling.md](profiling.md) |
 | `.nanochat/compile_commands.json` | The editor database, which `.clangd` names |
 
@@ -109,10 +110,19 @@ mechanism.
 The supported releases are 22.04, 24.04, and 26.04. The compiler set resolves
 from the Ubuntu archive on all three. The toolkit resolves only where NVIDIA
 publishes the pinned 12.9 series, which is `ubuntu2204`, `ubuntu2404`, and
-`wsl-ubuntu`, the one repository every WSL2 host reads. NVIDIA's `ubuntu2604`
-repository starts at 13.x, so on 26.04 the toolkit is the host's own step:
-`check` reports it, `install` neither installs nor fails on it, and every gate
-still runs through the emulation tier with `--no-compile`.
+`wsl-ubuntu`, the one repository every WSL2 host reads. 26.04 is the release
+that does not, for two reasons that agree: NVIDIA's `ubuntu2604` repository
+starts at 13.x, and the pinned 12.9 headers do not compile against 26.04's
+glibc 2.43, which declares `sinpi`, `cospi`, and `rsqrt` with `noexcept` where
+CUDA's `math_functions.h` declares them without, so `nvcc` reports "exception
+specification is incompatible". On 26.04 the toolkit is therefore the host's
+own step: `check` reports it, `install` neither installs nor fails on it, and
+the toolkit-free suites still run through the emulation tier: a profiled run
+skips the device compile, states `//tests:sim_host`, and says so. The
+interposition suites (`//tests:sim_api`) are the ones that need the device
+compile, because they preload the interposer over a binary `nvcc` built, and
+[the device-build image](#the-device-build-image-when-the-host-cannot-compile-device-code)
+is where that leg runs.
 
 The lock file holds one `compiler.<base>` section per release, and a
 `cuda.<base>` section only where the toolkit is served. 26.04 also publishes
@@ -129,16 +139,70 @@ from its own package names.
   builds with no host file at all.
 - The CUDA toolkit, for the device compile only. The Ubuntu archive does not
   hold a toolkit, so the packages come from NVIDIA's own repository. A host
-  without a toolkit runs every correctness gate through the emulation tier,
-  with `--no-compile` on the profiled run. On 26.04 the toolkit comes from
-  NVIDIA's `ubuntu2604` repository, which carries 13.x, or from the runfile
-  installer; the tree's device compile is pinned to 12.x, so that leg is
-  untested there and the host states its own choice with `CUDA_HOME`.
+  without a toolkit runs the emulation tier's toolkit-free suites, with
+  `--no-compile` on the profiled run. On 26.04 the toolkit comes from NVIDIA's
+  `ubuntu2604` repository, which carries 13.x, or from the runfile installer;
+  the tree's device compile is pinned to 12.x, and 12.x does not accept that
+  release's glibc headers, so that leg is untested there and the host states its
+  own choice with `CUDA_HOME`.
 
 A host that is not Ubuntu, or that has no `apt-get` and no `dpkg-deb`, gets the
 entry's description instead. The same is true of a caller who names an offline
 directory: `--from` serves the two pinned downloads, and the package sets stay
 online.
+
+## The device-build image, when the host cannot compile device code
+
+The device compile is the one step whose toolchain must agree with itself:
+`nvcc`, the CUDA headers, and the C library headers are one build. A host whose
+userspace is newer than the pinned toolkit cannot produce it — 26.04 is that
+host — so for that step the tree builds the toolchain as an image instead.
+
+```bash
+tools/nanochat image build
+tools/nanochat image run -- tools/nanochat test //tests:sim_api
+tools/nanochat image status
+```
+
+The image is built by this script (`tools/bootstrap/bootstrap.py install`)
+inside `ubuntu:24.04`, so the pins above stay the only statement of what goes in
+and the digest table stays the only statement of what may be downloaded. It is
+a toolchain and not an environment: the checkout, the Bazel home, and the build
+lock are the caller's, the command runs as the caller, and it carries a sandbox
+profile's memory, CPU, and pid limits. The loop, the queue, the session, and the
+fixtures never use it.
+[sandbox.md](sandbox.md#the-one-image-is-a-toolchain-not-a-boundary) states the
+boundary, `tools/image/README.md` the commands, and
+[dependency-admission.md](dependency-admission.md#record-3-a-container-runtime-docker-or-podman)
+the cost of the runtime.
+
+One of two runtimes must be on `PATH`; the image needs no device and no driver.
+Docker is the shorter path on a host that grants `sudo`. A rootless Podman needs
+no daemon and no group, and the run states `--userns=keep-id` for it, because
+its default mapping puts the host user at uid 0 inside the container.
+
+```bash
+# Docker
+sudo apt-get install -y docker.io && sudo systemctl enable --now docker
+sudo usermod -aG docker "$USER"        # then start a new shell
+
+# Rootless Podman
+sudo apt-get install -y podman uidmap slirp4netns
+# A host that restricts unprivileged user namespaces (current Ubuntu sets
+# kernel.apparmor_restrict_unprivileged_userns=1) needs the restriction lifted.
+sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+```
+
+`tools/nanochat image status` then reports the runtime it found and the tag the
+pins need. The build downloads the base image and the whole pinned toolchain
+(about 1.2 GB) and unpacks it into an image of about 4.5 GB; a device build in a
+container starts with a separate Bazel cache under
+`.nanochat/image/home`, so the first run is cold.
+
+The base image is pinned by digest, and it moves in one commit with the pins:
+`ubuntu:24.04` is a rolling tag, and a rebuilt base carries a newer C library
+than the digest table recorded. `tools/image/README.md` states the command that
+reads a digest and the two failures that mean the pair has drifted.
 
 ## The compiler the build gets
 
@@ -217,7 +281,9 @@ tools/nanochat test --profile h100 --no-compile
 ```
 
 A host with the toolkit drops `--no-compile`, and the profiled run then compiles
-the device backend for `sm_90` before it answers as that device.
+the device backend for `sm_90` before it answers as that device. A host without
+the toolkit needs neither: the compile is skipped, the target set is
+`//tests:sim_host`, and the run says both.
 `tools/ci/gates.sh` runs the two per-commit gates in order. A container image
 that carries them waits for a second machine or a forge that runs them.
 [hosts.md](hosts.md#host-differences) states what each class of host can run.

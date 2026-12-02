@@ -293,6 +293,22 @@ py_test(
     size = "small",
 )
 
+# T0: the device-build image's command lines, its tag, and its Dockerfile. A
+# fake container runtime on `PATH` records the argv, and a temporary checkout
+# holds the inputs a tag is computed from, so the suite is hermetic: no daemon,
+# no image, and no network. The Dockerfile and the pin file are data, because
+# the image must state the userspace and must not restate a pin.
+py_test(
+    name = "image_test",
+    srcs = ["tests/image_test.py"],
+    data = [
+        "//tools/bootstrap:toolchain.toml",
+        "//tools/image:image_files",
+    ],
+    deps = [":nanochat_cpp"],
+    size = "small",
+)
+
 # T0: the session supervisor, stage S3 ofHermetic: a temporary Unix socket and a
 # real child process, so it needs no namespace and no cgroup. It covers the wire
 # protocol, the streaming, the exit codes, and the unit that holds one namespace
@@ -586,6 +602,7 @@ test_suite(
         ":pipeline_test",
         ":toolchain_test",
         ":prune_test",
+        ":image_test",
         ":session_test",
         ":supervisor_test",
         ":contract_test",

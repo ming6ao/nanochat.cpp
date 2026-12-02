@@ -437,11 +437,11 @@ never reaps it:
 rm -f /mnt/c/Users/*/AppData/Local/Temp/wsl-crashes/*.dmp
 ```
 
-## Deliberately not used
+## Deliberately not used, for the boundary
 
-No Docker, Podman, bubblewrap, or firejail. The kernel already provides
-cgroup v2 and user namespaces, and a container runtime would be a new
-third-party dependency and an image to maintain for no isolation we need.
+No Docker, Podman, bubblewrap, or firejail for the session boundary. The kernel
+already provides cgroup v2 and user namespaces, and a container runtime would be
+a new third-party dependency and an image to maintain for no isolation we need.
 
 A container per session is also the wrong size for this host. One image plus
 one Bazel server per session exceeds 7.8 GiB before a compile starts. The GPU
@@ -451,6 +451,24 @@ The tree uses the kernel primitives directly: `systemd-run` for the cgroup,
 `unshare` for the namespaces, and `taskset` for the affinity. The command
 `unshare --user --map-root-user --mount --pid --net --mount-proc` is verified
 working unprivileged on this host.
+
+### The one image is a toolchain, not a boundary
+
+A container answers a different question in one place. The device compile needs
+`nvcc`, the CUDA headers, and the C library headers to be one build, and a host
+whose userspace is newer than the pinned toolkit cannot produce that build at
+all: Ubuntu 26.04's glibc 2.43 declares `sinpi`, `cospi`, and `rsqrt` with
+`noexcept` where CUDA 12.9 declares them without. `tools/image/` builds that
+toolchain as an image, and `tools/nanochat image` runs one command in it.
+
+That image supplies a `PATH` entry and a `CUDA_PATH` and nothing else. It
+mounts the checkout, the Bazel home, and the build lock, runs as the caller's
+uid, and carries a sandbox profile's memory, CPU, and pid limits on the
+container — but its processes belong to the daemon, so they are bounded by the
+runtime and not by `nanochat.slice`. One containerized compile at a time: it is
+a step on the device path, not a way to run the loop. The queue, the session,
+and the fixtures are unchanged, and a host whose userspace matches the pin
+needs no runtime at all.
 
 ## Logs
 

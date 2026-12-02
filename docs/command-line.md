@@ -117,11 +117,12 @@ alias forwards to another command and reads the same. The generator is
 | Command | Summary |
 |---|---|
 | `build` | build one backend product: cpu (default), cuda, or cudasim; --all builds every target; [targets...] replaces the product |
-| `test` | run tests; every test is sandboxed per action, and every GPU action is submitted to the queue `--profile NAME` runs the suites as one `--no-compile` skips the device compile that a profiled run performs first declared device (backends/*/caps.json): it compiles the device backend for that GPU, then selects the reference engine and passes the profile. Suites: api correctness fp8 gemm graph kernel profile all (default all, as //tests:sim_all). `graph` is the model on the emulated backend, and it needs `--config=cudasim` with `--config=sim`. A host with no CUDA toolkit runs `//:host_tests` by default, because `//...` cannot be analyzed. |
+| `test` | run tests; every test is sandboxed per action, and every GPU action is submitted to the queue `--profile NAME` runs the suites as one `--no-compile` skips the device compile that a profiled run performs first declared device (backends/*/caps.json): it compiles the device backend for that GPU, then selects the reference engine and passes the profile. Suites: api correctness fp8 gemm graph host kernel profile all (default all, as //tests:sim_all; a host with no toolkit states //tests:sim_host, which is that suite minus the device leg). `graph` is the model on the emulated backend, and it needs `--config=cudasim` with `--config=sim`. A host with no CUDA toolkit runs `//:host_tests` by default, because `//...` cannot be analyzed. |
 | `check` | build, then CPU tests (and GPU tests with --gpu) |
 | `lint` | style gate: clang-format + the text checks |
 | `shutdown` | stop this workspace's Bazel server now |
 | `prune` | reap orphaned Bazel output bases (dry run by default) |
+| `image` | the device-build image: build, status, run; `run -- <cmd...>` mounts the checkout, the Bazel home, and the build lock, and runs as you, so only the toolchain is the image's; --profile NAME sets the container's limits (default build), --net host\|deny its network, and --print prints the command |
 | `gpuq` | the GPU job queue: submit, list, status, wait, logs, cancel, start, stop, prune |
 | `session` | the agent session scope: start, status, stop; options: --id NAME --net host\|deny --agent NAME --architect; a build in a session worktree runs inside the boundary |
 | `run` | run a command under a sandbox profile; a GPU profile is submitted to the queue |

@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -295,18 +296,25 @@ class ContractTest(unittest.TestCase):
                           if part.startswith("--repo_env=CC")], [])
 
     def test_dry_run_covers_four_commands_only(self) -> None:
-        """A profiled run plans two Bazel steps: the device compile, then the
-        suite. The compile is why a simulated run needs no GPU to prove the
-        GPU's instantiation."""
+        """A profiled run plans the device compile, then the suite.
+
+        The compile is why a simulated run needs no GPU to prove the GPU's
+        instantiation. A host with no toolkit cannot analyze that build, so
+        there it plans the suite alone and says why.
+        """
         plan = self.plan("--dry-run", "test", "--profile", "h100",
                          "--suite", "api")
         self.assertEqual(plan[0], {
             "layer": "argv",
             "argv": ["test", "--profile", "h100", "--suite", "api"]})
         bazel = [step for step in plan[1:] if step["layer"] == "bazel"]
-        self.assertEqual(len(bazel), 2, plan)
-        self.assertIn("//backends/cuda:device_compile", bazel[0]["argv"])
-        self.assertIn("//tests:sim_api", bazel[1]["argv"])
+        suite = bazel[-1]
+        self.assertIn("//tests:sim_api", suite["argv"])
+        if shutil.which("nvcc"):
+            self.assertEqual(len(bazel), 2, plan)
+            self.assertIn("//backends/cuda:device_compile", bazel[0]["argv"])
+        else:
+            self.assertEqual(len(bazel), 1, plan)
         rejected = self.run_script(self.entry, "--dry-run", "lint")
         self.assertEqual(rejected.returncode, 2)
         self.assertIn("--dry-run", rejected.stderr)
