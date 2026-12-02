@@ -85,6 +85,7 @@ the path, or the run has no such record at all.
 | `NANOCHAT_STAGE_RL` | `prebuilt` | `harness` | — | the reinforcement stage binary the build wrote |
 | `NANOCHAT_STAGE_SFT` | `prebuilt` | `harness` | — | the supervised stage binary the build wrote |
 | `NANOCHAT_PROFILE` | `device` | `setting` | — | the declaration row a run answers as; the build derives its precision and architecture from it |
+| `NANOCHAT_REFERENCE` | `paths` | `setting` | — | the PyTorch reference checkout a producer reads |
 | `NANOCHAT_REPO` | `provenance` | `setting` | — | the model or data repository |
 | `NANOCHAT_RL_WORKER` | `prebuilt` | `harness` | — | the reinforcement worker binary the build wrote |
 | `NANOCHAT_RUNS_DIR` | `paths` | `setting` | — | the run directory root |

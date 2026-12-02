@@ -570,7 +570,7 @@ class ImageTest(unittest.TestCase):
         # every action.
         self.assertEqual(self.app.IMAGE_IGNORE, (
             ".git", "bazel-*", "**/__pycache__", ".pi",
-            ".sliceme", "sliceme.sandbox.json", ".nanochat"))
+            ".sliceme", "sliceme.sandbox.json", ".nanochat", ".venv"))
 
     def test_the_ignore_list_reaches_the_copy(self) -> None:
         # The constant is the one home of the list, so the call cannot hold a

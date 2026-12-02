@@ -339,14 +339,14 @@ G3_RATIO_BAND = (1.0, 200.0)
 def _repo_root() -> Path:
     """The tree this file belongs to, on the host and inside the image.
 
-    Three sources, in order: `NANOCHAT_REPO`, the nearest ancestor that holds
-    `MODULE.bazel` (the host layout, `tools/modal/app.py`), and the path the
-    image copies the tree to. A layout none of them explain fails here with a
-    message, not with an `IndexError` from `Path.parents`.
+    Two sources, in order: the nearest ancestor that holds ``MODULE.bazel``
+    (the host layout, ``tools/modal/app.py``), and the path the image copies
+    the tree to. A layout none of them explain fails here with a message, not
+    with an ``IndexError`` from ``Path.parents``.
+
+    The environment does not name the tree: ``NANOCHAT_REPO`` is the
+    provenance variable, the model or the data repository.
     """
-    override = os.environ.get("NANOCHAT_REPO")
-    if override:
-        return Path(override).expanduser().resolve()
     here = Path(__file__).resolve()
     for candidate in here.parents:
         if (candidate / "MODULE.bazel").is_file():
@@ -356,7 +356,7 @@ def _repo_root() -> Path:
         return image_tree
     raise RuntimeError(
         f"cannot find the repository: no MODULE.bazel above {here} and "
-        f"{REPO_ROOT} is not a directory; set NANOCHAT_REPO")
+        f"{REPO_ROOT} is not a directory")
 
 
 REPO = _repo_root()
@@ -676,6 +676,11 @@ IMAGE_IGNORE = (
     "sliceme.sandbox.json",
     # Every artifact a host writes into the tree, in one parent.
     ".nanochat",
+    # The repository's one Python environment (``docs/build.md``, Installing).
+    # ``add_local_dir`` hashes every file it copies, so a site-packages tree of
+    # gigabytes would be uploaded and re-hashed on every run, and a change to
+    # an installed package would rebuild the layer above it.
+    ".venv",
 )
 
 
