@@ -85,11 +85,14 @@ answers for a clean host.
 
 `SUITES` names each supported release and the archive suite it reads, and
 `CODENAMES` names that suite's code name. `CUDA_REPOSITORIES` names the NVIDIA
-repository of each host key, and `TOOLKIT_REPOSITORIES` names the ones that
-serve the toolkit series `toolchain.toml` states. NVIDIA's `ubuntu2604`
-repository starts at 13.x, so a 26.04 host installs the compiler set and reads
-the toolkit entry's `host` description; `install` does not fail on it, and
-`check` still reports it. `wsl-ubuntu` serves every WSL2 host on any release.
+repository of each host key, and `TOOLKIT_SOURCES` names the repository that
+carries the toolkit series `toolchain.toml` states. 26.04 has no entry there,
+for two reasons that point the same way: NVIDIA's `ubuntu2604` repository starts
+at 13.x, and the pinned 12.9 headers do not compile against 26.04's glibc,
+whose `sinpi`, `cospi`, and `rsqrt` declarations carry `noexcept`. So a 26.04
+host installs the compiler set and reads the toolkit entry's `host`
+description; `install` does not fail on it, and `check` still reports it.
+`wsl-ubuntu` serves every WSL2 host on any release.
 
 `ARCHITECTURES` names the index directories a release may publish. 26.04
 publishes `amd64v3` beside `amd64`, and apt reads the variant the CPU supports,
@@ -97,8 +100,16 @@ so `pin` resolves each section twice and the lock file names both. A host
 without the newer variant then resolves its own package names, and `install`
 still finds a digest for every file it downloads.
 
+`install` resolves a package set against the host's own installed set, so a
+name the host already holds keeps the host's version. The supplied rows are the
+lock file's, which is the base suite's build; restating one over a host that
+installed a newer one from `-updates` makes every package in its set depend on
+a version that is no longer installed, and the resolution stops with unmet
+dependencies.
+
 Adding a release is one row in `SUITES` and `CODENAMES`, a `cuda.` row in
-`CUDA_REPOSITORIES` when it has a repository, `pin` run over every release, and
+`CUDA_REPOSITORIES` when it has a repository, a row in `TOOLKIT_SOURCES` when
+that repository carries the pinned series, `pin` run over every release, and
 a case in `HostDiscoveryTest`.
 
 ## The host Bazel file

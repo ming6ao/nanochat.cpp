@@ -38,12 +38,21 @@ CUDA_REPOSITORIES = {
                   "ubuntu2604/x86_64/",
 }
 
-#: The repositories that serve the toolkit series the pin file names.
-#: NVIDIA's `ubuntu2604` repository starts at 13.x, so a host that resolves to
-#: it reads the toolkit entry's `host` description instead, and the lock file
-#: holds no `cuda.ubuntu2604` section. `wsl-ubuntu` serves one repository for
-#: every release, because WSL2 hosts share it.
-TOOLKIT_REPOSITORIES = ("ubuntu2204", "ubuntu2404", "wsl-ubuntu")
+#: The NVIDIA repository that carries the toolkit series the pin file names,
+#: per host repository. Nearly every host reads its own, and `wsl-ubuntu` is one
+#: repository for every WSL2 host. `ubuntu2604` is absent on purpose, for two
+#: reasons that point the same way: NVIDIA's `ubuntu2604` repository starts at
+#: 13.x, and the pinned 12.9 headers do not compile against 26.04's glibc 2.43,
+#: which declares `sinpi`, `cospi`, and `rsqrt` with `noexcept` where CUDA's
+#: `math_functions.h` declares them without. A body compiled with `nvcc` 12.9
+#: against those headers fails with "exception specification is incompatible".
+#: So a 26.04 host is a toolkit-free host until the tree moves to a 13.x
+#: series, and the toolkit entry's `host` step is its answer.
+TOOLKIT_SOURCES = {
+    "ubuntu2204": "ubuntu2204",
+    "ubuntu2404": "ubuntu2404",
+    "wsl-ubuntu": "wsl-ubuntu",
+}
 
 #: The Ubuntu archive, and the release each supported version names.
 ARCHIVE = "http://archive.ubuntu.com/ubuntu/"
@@ -96,14 +105,24 @@ class Host:
         return f"compiler.{self.base}"
 
     @property
+    def toolkit(self) -> str:
+        """The repository that carries the pinned toolkit series, or ``""``.
+
+        Empty means no repository this host can read serves the series, so the
+        toolkit entry's ``host`` step is the answer: 26.04 is that case, because
+        the pinned 12.9 headers do not compile against its glibc.
+        """
+        return TOOLKIT_SOURCES.get(self.cuda, "")
+
+    @property
     def cuda_key(self) -> str:
         """The lock section that holds this host's toolkit packages."""
-        return f"cuda.{self.cuda}"
+        return f"cuda.{self.toolkit or self.cuda}"
 
     @property
     def serves_toolkit(self) -> bool:
-        """True when the repository serves the pinned toolkit series."""
-        return self.cuda in TOOLKIT_REPOSITORIES
+        """True when a repository carries the pinned toolkit series."""
+        return bool(self.toolkit)
 
     def __str__(self) -> str:
         where = "WSL2" if self.wsl else "native"
@@ -212,8 +231,8 @@ def series_for(host: Host | None, apt: dict) -> str:
     """The series one package set resolves to on this host, or ``""``.
 
     A set that names no ``series`` needs none. A toolkit set resolves to the
-    series the pin file states only where the host's repository serves it, so
-    a release whose repository starts later reads the entry's ``host`` step.
+    series the pin file states when a repository carries it, and to nothing
+    when none does, so that host reads the entry's ``host`` step.
     """
     if "series" not in apt:
         return ""
@@ -270,16 +289,34 @@ def provides(lock: dict[str, dict[str, str]], host: Host) -> dict[str, str]:
     return table
 
 
+def installed_names(text: str) -> set[str]:
+    """The package names a status file states."""
+    return {line.split(":", 1)[1].strip() for line in text.splitlines()
+            if line.startswith("Package:")}
+
+
 def status_with(work: Path, installed: Path | None,
                 supplied: dict[str, str]) -> Path:
-    """A status file: the host's own set, plus what this script supplies."""
+    """A status file: the host's own set, plus what this script supplies.
+
+    A name the host's own set already holds is kept as the host states it. The
+    supplied version is the one the lock file pinned, which is the base suite's
+    build, so restating it would tell the resolver that this host runs an older
+    library than the one it has: every package the host installed from
+    ``-updates`` then depends on a version that is no longer the installed one,
+    and the resolution stops with unmet dependencies. The supplied rows are for
+    a clean host, which holds none of them.
+    """
     text = ""
     if installed is not None and installed.is_file():
         text = installed.read_text(encoding="utf-8", errors="replace")
     text = text.strip("\n")
+    present = installed_names(text)
     if text:
         text += "\n\n"
     for name in sorted(supplied):
+        if name in present:
+            continue
         text += (f"Package: {name}\nStatus: install ok installed\n"
                  f"Version: {supplied[name]}\nArchitecture: amd64\n\n")
     path = work / "status"
@@ -302,14 +339,17 @@ def sources(work: Path, host: Host, with_cuda: bool) -> None:
     lines = [f"deb {ARCHIVE} {CODENAMES[host.release]} {component}"
              for component in COMPONENTS]
     if with_cuda:
+        if not host.serves_toolkit:
+            raise Failure(f"{host}: no NVIDIA repository carries the pinned "
+                          "toolkit series")
         keyring = work / "keyring"
-        fetch(f"{CUDA_REPOSITORIES[host.cuda]}{KEYRING}", keyring)
+        fetch(f"{CUDA_REPOSITORIES[host.toolkit]}{KEYRING}", keyring)
         unpack_deb(keyring, work / "keyring-root")
         trusted = work / "keyring-root/usr/share/keyrings/cuda-archive-keyring.gpg"
         if not trusted.is_file():
             raise Failure(f"{KEYRING}: no keyring at {trusted}")
         lines.append(f"deb [signed-by={trusted}] "
-                     f"{CUDA_REPOSITORIES[host.cuda]} /")
+                     f"{CUDA_REPOSITORIES[host.toolkit]} /")
     (work / "sources.list").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
@@ -476,6 +516,12 @@ def wrapper(destination: Path, apt: dict, local: Path,
     A script is necessary where a symbolic link is not: a tool reads its own
     directory from ``argv[0]``, so a link that names another directory breaks
     the search path. ``exec`` passes the real path.
+
+    A compiler set names a ``sysroot``, and its libraries are the unpacked ones:
+    ``cc1plus`` needs the `libisl`, `libmpfr`, and `libmpc` beside it, which no
+    host installs, because the distribution's own `gcc-12` uses its own copies.
+    The script therefore states the tree's library directories as well, or a
+    bare host cannot run the compiler it just unpacked.
     """
     bindir = str(apt.get("bin", "bin"))
     root = expand_path(str(apt["sysroot"]), apt, local, series) \
@@ -490,16 +536,44 @@ def wrapper(destination: Path, apt: dict, local: Path,
             raise Failure(f"{destination}: no {bindir}/{tool}")
         tail = f'exec "{real}" "--sysroot={root}" "$@"' if sysroot \
             else f'exec "{real}" "$@"'
-        script = local / "toolchain/bin" / tool
-        script.parent.mkdir(parents=True, exist_ok=True)
-        script.write_text("\n".join([
+        lines = [
             "#!/bin/sh",
             "# Written by tools/bootstrap/bootstrap.py. `install` replaces it.",
             f'PATH="{real.parent}:$PATH"',
-            tail]) + "\n", encoding="utf-8")
+        ]
+        if sysroot:
+            libs = [real.parent.parent / "lib/x86_64-linux-gnu",
+                    real.parent.parent / "lib"]
+            lines += [
+                f'LD_LIBRARY_PATH="{":".join(str(path) for path in libs)}'
+                '${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"',
+                "export PATH LD_LIBRARY_PATH",
+            ]
+        script = local / "toolchain/bin" / tool
+        script.parent.mkdir(parents=True, exist_ok=True)
+        script.write_text("\n".join([*lines, tail]) + "\n", encoding="utf-8")
         script.chmod(0o755)
         scripts.append(script)
     return scripts
+
+
+def resolution_status(work: Path, host: Host,
+                      lock: dict[str, dict[str, str]], section: str) -> Path:
+    """The installed set one section resolves against.
+
+    The compiler set is unpacked into the local directory and is never
+    registered with the package manager, so the host's own packages are not its
+    context: it resolves against a clean host, which is the set `pin` recorded.
+    A host's newer C library otherwise contradicts the pinned `libc6-dev`, and
+    apt refuses the pair as broken -- which is what a container image carries,
+    and what any host with `-updates` packages has.
+
+    The toolkit resolves against this host, because its dependencies are the
+    host's: `build-essential` and the C library the compiler set supplies.
+    """
+    if section != "cuda":
+        return Path("/dev/null")
+    return status_with(work, installed_status(), provides(lock, host))
 
 
 def install_entry(entry: dict, local: Path, host: Host,
@@ -527,8 +601,7 @@ def install_entry(entry: dict, local: Path, host: Host,
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True, exist_ok=True)
     prepare(work, host, toolkit)
-    status = status_with(work, installed_status(), provides(lock, host)) \
-        if toolkit else None
+    status = resolution_status(work, host, lock, section)
     files = resolve(work, host, packages, status)
     verify([name for name, _ in files], known, section)
     if dry_run:
@@ -610,9 +683,10 @@ def generate(entries: list[dict], local: Path, path: Path,
 
     A clean host is ``/dev/null`` as the installed set, so a section holds a row
     for every package a new machine needs. One work directory per host serves
-    both sections, and each index is read once. A host whose repository serves
-    no series this tree pins writes no section, so the entry is the host's own
-    step there.
+    both sections, and each index is read once. The toolkit section is named by
+    the repository that carries the pinned series, so two releases that read
+    one repository write one section. A host whose series no repository carries
+    writes no section, so the entry is that host's own step.
     """
     for release in releases:
         if release not in SUITES:
@@ -639,8 +713,10 @@ def generate(entries: list[dict], local: Path, path: Path,
             apt(work, host, ["update"], None, variants=False)
         archive.setdefault(host.release,
                            index_digests(ARCHIVE, CODENAMES[host.release]))
-        cuda.setdefault(host.cuda, index_digests(CUDA_REPOSITORIES[host.cuda],
-                                                 None))
+        if host.serves_toolkit:
+            cuda.setdefault(host.toolkit,
+                            index_digests(CUDA_REPOSITORIES[host.toolkit],
+                                          None))
         for entry in entries:
             table = entry.get("apt") or {}
             section = str(table.get("section", ""))
@@ -657,7 +733,7 @@ def generate(entries: list[dict], local: Path, path: Path,
                 if variants else resolve(work, host, packages, status)
             digests = dict(archive[host.release])
             if section == "cuda":
-                digests.update(cuda[host.cuda])
+                digests.update(cuda[host.toolkit])
             missing = sorted(name for name, _ in files if name not in digests)
             if missing:
                 raise Failure(f"{section}: no digest for {', '.join(missing)}")
