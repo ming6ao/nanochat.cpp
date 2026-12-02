@@ -67,7 +67,33 @@ cc_test(
     tags = ["sim"],
 )
 
+# The Muon family's numeric gate, served by the emulated backend. The source is
+# `//backends/cuda/kernels:muon_test.cc`, the device family's own test: it runs
+# several sequential steps on the device buffers and compares the stacked
+# parameter, the momentum buffer, and the factored second moment against the
+# host reference in `optim_ref.h`, at the family's 1e-5 band. The device binary
+# needs a card this repository's host does not have, and a bf16 device build
+# cannot meet 1e-5 against an fp32 reference at all, so this target is where the
+# family's arithmetic is checked on every change. It is fp32, because the
+# emulated backend runs the build's compute type and the default build is fp32.
+cc_test(
+    name = "muon_test",
+    srcs = ["//backends/cuda/kernels:muon_test.cc"],
+    copts = nanochat_copts() + ["-I."],
+    defines = precision_defines(),
+    deps = [
+        ":cudasim",
+        "//backends/cuda/kernels/testing:optim_test_utils",
+        "//include/nanochat:nanochat",
+    ] + gtest_deps(),
+    size = "small",
+    tags = ["sim"],
+)
+
 test_suite(
     name = "all",
-    tests = [":seam_test"],
+    tests = [
+        ":muon_test",
+        ":seam_test",
+    ],
 )

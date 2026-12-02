@@ -81,8 +81,22 @@ them without a caller noticing:
 ### The gate
 
 ```bash
+tools/nanochat test --config=cudasim //backends/cudasim:muon_test
+tools/nanochat test --gpu //backends/cuda/kernels:muon_gpu_test
 tools/nanochat test --gpu //backends/cuda/kernels:muon_fused_gpu_test
 ```
+
+**The numeric gate is the first line, and it runs on the host.** `optim_ref.h`
+is an fp32 reference while the running matrix is the build's compute type, so a
+bf16 build rounds every store of it to eight mantissa bits and cannot meet the
+1e-5 band: on these tiny shapes it reads 36 mismatches, a factored second moment
+off by 19 percent among them, and the same source at fp32 reads 1.2e-7. The
+emulated backend serves the device sources at the build's precision, so
+`//backends/cudasim:muon_test` compiles this family's own `muon_test.cc` at fp32
+and is the band that runs on every change. `muon_gpu_test` compares in an fp32
+build and, in a bf16 build, runs its calls and states the band it does not test.
+`muon_fused_gpu_test` states the same for the fp32 fused schedule. The model's
+bf16 parity is `//tests:numerics_trace_test`, not a kernel row.
 
 `muon_fused_test.cc` runs three implementations of one Muon step on one input
 and one seed -- the host reference `testing/optim_ref.h`, the shipped
