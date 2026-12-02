@@ -32,19 +32,25 @@ FAKE_READELF = """#!/bin/sh
 printf '%s' "$NANOCHAT_TEST_NODES"
 """
 
-#: The map fixture: one global name and one private name.
+#: The map fixture: two version nodes, one global name and one private name.
+#: The script is the single statement of the nodes, so the gate reads them here.
 MAP = """libcudart.so.12 {
   global:
     cudaMalloc;
   local:
     nanochatPrivateHelper;
 };
+libcublas.so.12 {
+  global:
+    cublasCreate_v2;
+};
 """
 
-#: The two version nodes the gate requires.
+#: The version nodes of the mock, as `readelf -V` prints them.
 NODES = "  0x0010  Name: libcudart.so.12\n  0x0011  Name: libcublas.so.12\n"
 
-DEFINED = "0000000000000000 T cudaMalloc@@libcudart.so.12\n"
+DEFINED = ("0000000000000000 T cudaMalloc@@libcudart.so.12\n"
+           "0000000000000001 T cublasCreate_v2@@libcublas.so.12\n")
 
 
 class CheckSymbolsTest(unittest.TestCase):
@@ -93,7 +99,7 @@ class CheckSymbolsTest(unittest.TestCase):
     def test_a_global_name_is_required(self) -> None:
         result = self.run_gate()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("check_symbols: OK (1 required symbols)", result.stdout)
+        self.assertIn("check_symbols: OK (2 required symbols)", result.stdout)
 
     def test_a_local_name_is_not_required(self) -> None:
         """The gate reads only `global:` blocks, so a private name passes."""
@@ -114,14 +120,20 @@ class CheckSymbolsTest(unittest.TestCase):
         self.assertIn("the mock has no version node 'libcublas.so.12'",
                       result.stderr)
 
+    def test_a_node_the_script_does_not_name_is_not_required(self) -> None:
+        """The script states the nodes, and the gate reads them from there."""
+        result = self.run_gate(
+            nodes=NODES + "  0x0012  Name: libcublasLt.so.12\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_a_binary_that_asks_for_a_missing_symbol_fails(self) -> None:
-        undefined = ("                 U cudaMalloc@libcudart.so.12\n"
-                     "                 U cublasCreate_v2@libcublas.so.12\n"
+        """The mock exports what the script states; the binary asks for more."""
+        undefined = ("                 U cudaMemcpy@libcudart.so.12\n"
                      "                 U malloc\n")
         result = self.run_gate(str(self.binary), undefined=undefined)
         self.assertEqual(result.returncode, 1)
         self.assertIn("asks for symbols the mock lacks:", result.stderr)
-        self.assertIn("cublasCreate_v2", result.stderr)
+        self.assertIn("cudaMemcpy", result.stderr)
         self.assertNotIn("malloc", result.stderr)
 
     # -- the inputs -------------------------------------------------------

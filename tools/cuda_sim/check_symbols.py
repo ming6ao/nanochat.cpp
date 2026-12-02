@@ -37,7 +37,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-__all__ = ["main", "required_symbols"]
+__all__ = ["main", "required_symbols", "version_script_nodes"]
 
 HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parents[1]
@@ -45,8 +45,11 @@ DEFAULT_MAP = HERE / "cuda_sim.map"
 DEFAULT_MOCK = (REPO_ROOT / "bazel-bin" / "tools" / "cuda_sim"
                 / "libcuda_sim_interposer.so")
 
-#: The version nodes the binary under test references.
-VERSION_NODES = ("libcudart.so.12", "libcublas.so.12")
+#: A version node: the name a block of the script attaches its exports to. They
+#: follow the toolkit series the tree pins, so the script is the one statement
+#: of them: `tools/bootstrap/bootstrap_test.py` holds it to that pin, and this
+#: gate reads it here instead of naming a second copy.
+VERSION_NODE = re.compile(r"^([A-Za-z0-9_.]+)\s*\{\s*$")
 
 #: A required name: a line that holds only an identifier and a semicolon.
 NAMED_ENTRY = re.compile(r"^\s*([A-Za-z_][A-Za-z_0-9]*);\s*$")
@@ -94,6 +97,17 @@ def required_symbols(text: str) -> list[str]:
             if entry:
                 names.add(entry.group(1))
     return sorted(names)
+
+
+def version_script_nodes(text: str) -> list[str]:
+    """The version nodes a script attaches its exports to, sorted.
+
+    These are the sonames the binary under test asks for, so they follow the
+    toolkit series, and the script states them once.
+    """
+    return sorted(line.split("{", 1)[0].strip()
+                  for line in text.splitlines()
+                  if VERSION_NODE.match(line))
 
 
 def read_text(path: Path) -> str:
@@ -196,6 +210,10 @@ def check(map_file: Path, mock: Path, binaries: list[str]) -> int:
     if not required:
         return complaint("check_symbols: the version script lists no global "
                          "symbols")
+    declared = version_script_nodes(read_text(map_file))
+    if not declared:
+        return complaint("check_symbols: the version script lists no version "
+                         "node")
     defined = defined_symbols(mock)
     failed = False
     missing = [name for name in required if name not in defined]
@@ -205,7 +223,7 @@ def check(map_file: Path, mock: Path, binaries: list[str]) -> int:
             print(name, file=sys.stderr)
         failed = True
     nodes = version_nodes(mock)
-    for node in VERSION_NODES:
+    for node in declared:
         if node not in nodes:
             print(f"check_symbols: the mock has no version node '{node}'",
                   file=sys.stderr)
