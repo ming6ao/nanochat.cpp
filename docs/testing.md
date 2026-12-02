@@ -1301,9 +1301,12 @@ One composition also carries two arithmetic paths. `src/graph/ops.cc` reads one
 override bit per composition, and each bit swaps a whole composition for one
 fused entry. Three compositions carry a bit today:
 `kFeatureOverrideRmsNorm`, `kFeatureOverrideQkPrep`, and
-`kFeatureOverrideClassifier`. No gate compares a fused path against the
-composition it replaces on the same input. A replay compares them, because both
-paths are seam calls, and the record states which path ran.
+`kFeatureOverrideClassifier`. The device compares the two paths per family at
+the tiny shapes (`//backends/cuda:fused_override_trace_gpu_test`: the fused
+kernel's forward, saved slots, and backward against the composition's reference
+arithmetic). What no gate had was that comparison at a step's shapes, through
+the seam, on a host with no device. A replay compares them, because both paths
+are seam calls, and the record states which path ran.
 
 This host pays for the ambiguity. The local device is below the compute
 capability the tree supports ([hosts.md](hosts.md)), so the emulated kernels are
