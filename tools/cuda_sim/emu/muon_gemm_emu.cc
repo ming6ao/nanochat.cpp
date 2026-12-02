@@ -1,10 +1,16 @@
 // The Muon step's batched product, for the emulated build.
 //
-// `backends/cuda/kernels/muon_gemm.cu` forwards the call to the seam's `Gemm`
-// and holds no device code: the hand body serves the products, and the library
-// is the seam's fallback. The emulated build cannot link the device file's
-// translation unit, so this file answers the same symbol, and it answers it the
-// same way: the seam's `Gemm`, which is the reference loops in this build.
+// `backends/cuda/kernels/muon_gemm.cu` asks the judge, runs the hand body for a
+// call it can state, and sends a layout it refuses to the vendor library. The
+// emulated build cannot link that translation unit, so this file answers the
+// same symbol, and it answers it the way the reference does: the seam's `Gemm`,
+// which is the reference loops in this build, computes every shape.
+//
+// One difference follows from that and it is not a value. The device file sends
+// a refused layout to the library; here the reference loops compute it. Both
+// accumulate in fp32 over the same operands, so the emulated build proves the
+// arithmetic of a degenerate group against the reference and proves nothing
+// about the library call.
 //
 // The seam's `Gemm` already runs the same product. It takes the batch count,
 // the two transpose flags, the leading dimensions, and the batch strides, and

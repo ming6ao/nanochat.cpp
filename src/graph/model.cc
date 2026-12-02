@@ -195,6 +195,45 @@ TrainModel::TrainModel(const ModelSpec& spec, const Config& config,
                        const Plan& plan)
     : Model(config), spec_(spec), plan_(plan) {
   const int layers = config_.num_layers;
+
+  backout_layer_ = layers / 2;
+  lweights_.resize(static_cast<std::size_t>(layers));
+  lgrads_.resize(static_cast<std::size_t>(layers));
+  lacts_.resize(static_cast<std::size_t>(layers));
+  params_.reserve(256);
+
+  // Two device buffers that no parameter owns. The pointwise family has no
+  // negation code, and both backout legs multiply by `-backout_lambda`. One
+  // element of device memory holds that value, so neither leg reads the host:
+  // one 1-element pointwise call per forward refreshes it, in place of two
+  // blocking device-to-host copies per step. The second buffer is the running
+  // total of the per-micro-batch means: four bytes that a step reads once
+  // instead of one row per micro-batch.
+  neg_backout_dev_ = static_cast<float*>(kernels::Alloc(sizeof(float)));
+  kernels::Memset(neg_backout_dev_, 0, sizeof(float));
+  loss_sum_dev_ = static_cast<float*>(kernels::Alloc(sizeof(float)));
+  kernels::Memset(loss_sum_dev_, 0, sizeof(float));
+
+  // Two passes over one description. The first counts the matrices of each
+  // shape, and the second hands out one slice per matrix from the shape's own
+  // device slab. The members of a shape are therefore contiguous in `value`,
+  // `grad`, and `master` alike, and the optimizer reads a Muon group where it
+  // lies: no gradient gather, no master gather, and no scatter writes it back
+  // (plans/optim-step-overlap.md, phase 1 route 1b).
+  BuildParams(/*allocating=*/false);
+  AllocateSlabs();
+  params_.reserve(static_cast<std::size_t>(layers) * 8 + 16);
+  BuildParams(/*allocating=*/true);
+}
+
+// The description of every parameter, in the optimizer's grouping order:
+// unembedding, embedding, value embeddings, the per-layer scalars, then the
+// per-block matrices. Both passes run this one body, so the counting pass and
+// the allocating pass cannot disagree about the shapes. `allocating_` selects
+// the pass, and it is the only difference between them.
+void TrainModel::BuildParams(bool allocating) {
+  allocating_ = allocating;
+  const int layers = config_.num_layers;
   const int hidden = config_.hidden_dim;
   const int heads = config_.num_heads;
   const int kv_heads = config_.num_kv_heads;
@@ -204,14 +243,6 @@ TrainModel::TrainModel(const ModelSpec& spec, const Config& config,
   const int mlp_dim = config_.mlp_dim();
   const int padded_vocab = config_.padded_vocab_size;
 
-  backout_layer_ = layers / 2;
-  lweights_.resize(static_cast<std::size_t>(layers));
-  lgrads_.resize(static_cast<std::size_t>(layers));
-  lacts_.resize(static_cast<std::size_t>(layers));
-  params_.reserve(256);
-
-  // Optimizer grouping order: unembedding, embedding, value embeddings, the
-  // per-layer scalars, then the per-block matrices.
   {
     const Param& p = AddParam("lm_head.weight",
                               static_cast<std::int64_t>(padded_vocab) * hidden,
@@ -266,18 +297,7 @@ TrainModel::TrainModel(const ModelSpec& spec, const Config& config,
     backout_lambda_ = p.value;
     backout_lambda_grad_ = p.grad;
     backout_lambda_f32_ = ScalarSource(p);
-    // The pointwise family has no negation code, and both backout legs multiply
-    // by `-backout_lambda`. One element of device memory holds that value, so
-    // neither leg reads the host: one 1-element pointwise call per forward
-    // refreshes it, in place of two blocking device-to-host copies per step.
-    neg_backout_dev_ = static_cast<float*>(kernels::Alloc(sizeof(float)));
-    kernels::Memset(neg_backout_dev_, 0, sizeof(float));
   }
-  // The running total of the per-micro-batch means, and the one buffer
-  // `SumFp32` folds each micro-batch into. Four bytes that a step reads once
-  // instead of one row per micro-batch.
-  loss_sum_dev_ = static_cast<float*>(kernels::Alloc(sizeof(float)));
-  kernels::Memset(loss_sum_dev_, 0, sizeof(float));
 
   for (int i = 0; i < layers; ++i) {
     ops::BlockWeights& w = lweights_[i];
@@ -337,12 +357,60 @@ TrainModel::TrainModel(const ModelSpec& spec, const Config& config,
   }
 }
 
+// One slab for each shape the counting pass saw, sized for exactly the number
+// of parameters of that shape. A shape whose slice is not a whole number of
+// 16-byte units keeps its own allocations, because a vectorized kernel may read
+// its compute copy or its gradient copy in 16-byte loads and a slab slice would
+// then start at an odd offset.
+void TrainModel::AllocateSlabs() {
+  constexpr std::int64_t kVectorBytes = 16;
+  for (const auto& entry : shape_counts_) {
+    const int rows = entry.first.first;
+    const int cols = entry.first.second;
+    const std::int64_t slice = static_cast<std::int64_t>(rows) * cols;
+    const std::int64_t members = entry.second;
+    const bool aligned =
+        slice > 0 &&
+        (slice * static_cast<std::int64_t>(sizeof(ComputeType))) %
+                kVectorBytes ==
+            0 &&
+        (slice * static_cast<std::int64_t>(sizeof(GradientType))) %
+                kVectorBytes ==
+            0;
+    if (!aligned) continue;
+    ShapeSlab slab;
+    slab.slice = slice;
+    slab.capacity = members;
+    const std::size_t elements = static_cast<std::size_t>(slice * members);
+    slab.value = static_cast<ComputeType*>(
+        kernels::Alloc(elements * sizeof(ComputeType)));
+    slab.grad = static_cast<GradientType*>(
+        kernels::Alloc(elements * sizeof(GradientType)));
+    if constexpr (std::is_same_v<ComputeType, float>) {
+      slab.master = reinterpret_cast<float*>(slab.value);
+    } else {
+      slab.master =
+          static_cast<float*>(kernels::Alloc(elements * sizeof(float)));
+    }
+    slabs_.emplace(entry.first, slab);
+  }
+}
+
 TrainModel::~TrainModel() {
   for (Param& p : params_) {
+    if (p.slab_owned) continue;
     if (p.value != nullptr) kernels::Free(p.value);
     if (p.grad != nullptr) kernels::Free(p.grad);
     if constexpr (!std::is_same_v<ComputeType, float>) {
       if (p.master != nullptr) kernels::Free(p.master);
+    }
+  }
+  for (auto& entry : slabs_) {
+    ShapeSlab& slab = entry.second;
+    if (slab.value != nullptr) kernels::Free(slab.value);
+    if (slab.grad != nullptr) kernels::Free(slab.grad);
+    if constexpr (!std::is_same_v<ComputeType, float>) {
+      if (slab.master != nullptr) kernels::Free(slab.master);
     }
   }
   if (cos_table_dev_ != nullptr) kernels::Free(cos_table_dev_);
@@ -360,6 +428,46 @@ TrainModel::Param& TrainModel::AddParam(const std::string& name,
   p.rows = rows;
   p.cols = cols;
   const std::size_t elements = static_cast<std::size_t>(count);
+  // The counting pass reserves the slab for this shape and hands back a view
+  // that is non-null and never written: the caller's pointer assignments are
+  // thrown away, and a bf16 build's `ScalarSource` aborts on a missing master.
+  if (!allocating_) {
+    if (rows > 0 && cols > 0) {
+      shape_counts_[std::make_pair(rows, cols)] += 1;
+    }
+    counting_view_ = Param();
+    counting_view_.name = name;
+    counting_view_.count = count;
+    counting_view_.rows = rows;
+    counting_view_.cols = cols;
+    ComputeType* scratch =
+        reinterpret_cast<ComputeType*>(counting_storage_.data());
+    counting_view_.value = scratch;
+    counting_view_.grad = reinterpret_cast<GradientType*>(scratch);
+    counting_view_.master = reinterpret_cast<float*>(scratch);
+    return counting_view_;
+  }
+  const bool candidate =
+      rows > 0 && cols > 0 && count == static_cast<std::int64_t>(rows) * cols;
+  if (candidate) {
+    auto slab = slabs_.find(std::make_pair(rows, cols));
+    if (slab != slabs_.end() && slab->second.used < slab->second.capacity) {
+      ShapeSlab& shape = slab->second;
+      const std::int64_t offset = shape.used * shape.slice;
+      p.value = shape.value + offset;
+      p.grad = shape.grad + offset;
+      p.master = shape.master + offset;
+      p.slab_owned = true;
+      shape.used += 1;
+      FillZero(p.value, count);
+      kernels::Memset(p.grad, 0, elements * sizeof(GradientType));
+      if constexpr (!std::is_same_v<ComputeType, float>) {
+        kernels::Memset(p.master, 0, elements * sizeof(float));
+      }
+      params_.push_back(std::move(p));
+      return params_.back();
+    }
+  }
   p.value =
       static_cast<ComputeType*>(kernels::Alloc(elements * sizeof(ComputeType)));
   p.grad = static_cast<GradientType*>(

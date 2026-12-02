@@ -438,10 +438,13 @@ cuda_library(
     copts = nanochat_cuda_copts(),
     defines = precision_defines(),
     deps = [
-        # The products are the seam's, which serves them from the hand body.
+        # The products are the seam's, which serves them from the hand body,
+        # and the vendor library serves a layout the body refuses
+        # (docs/kernels.md, the batched product).
         "//backends/cuda:device",
         "//backends/cuda:gemm",
         "//include/nanochat:nanochat",
+        "@cuda//:cublas",
     ],
     alwayslink = True,
 )

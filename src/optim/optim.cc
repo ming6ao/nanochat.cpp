@@ -132,8 +132,16 @@ struct MuonGroup {
   std::int64_t mat = 0;
   std::int64_t buf2_len = 0;
   std::vector<ParamView> params;
+  // True when the model allocated the group's parameters as one contiguous run
+  // of one shape slab, in this order. The run is then the stack the kernel
+  // reads, so the step gathers no gradient, gathers no master, and scatters
+  // nothing back (`src/graph/model_impl.h`, the shape slab). A group that is
+  // not packed keeps its own buffers and is gathered and scattered as before.
+  bool packed = false;
+  bool owns_buffers = false;
   float* stacked_master = nullptr;
   ComputeType* stacked_values = nullptr;
+  const GradientType* stacked_grads = nullptr;
   float* buf1 = nullptr;
   float* buf2 = nullptr;
 };
@@ -221,8 +229,9 @@ class NanochatOptimizer final : public Optimizer {
       params.red_dim = group.red_dim;
       params.nesterov = true;
       params.grad_scale.dev = grad_scale_dev;
-      kernels::MuonUpdate(params, muon_stack_, group.stacked_master,
-                          group.stacked_values, group.buf1, group.buf2);
+      kernels::MuonUpdate(
+          params, group.packed ? group.stacked_grads : muon_stack_,
+          group.stacked_master, group.stacked_values, group.buf1, group.buf2);
       ScatterStacked(group);
     }
 
@@ -526,9 +535,12 @@ class NanochatOptimizer final : public Optimizer {
 
     // One reusable gradient stack, sized for the widest Muon group:
     // `MuonUpdate` reads `[num_params, rows, cols]`, and each group is gathered
-    // into this buffer immediately before its update.
+    // into this buffer immediately before its update. A packed group needs no
+    // stack, because the model's slab already is one.
     std::int64_t stack_len = 0;
-    for (const MuonGroup& group : muon_groups_) {
+    for (MuonGroup& group : muon_groups_) {
+      group.packed = PackedRun(group);
+      if (group.packed) continue;
       const std::int64_t len =
           static_cast<std::int64_t>(group.num_params) * group.mat;
       if (len > stack_len) stack_len = len;
@@ -558,13 +570,26 @@ class NanochatOptimizer final : public Optimizer {
     for (MuonGroup& group : muon_groups_) {
       const std::int64_t mat_total =
           static_cast<std::int64_t>(group.num_params) * group.mat;
-      group.stacked_values =
-          static_cast<ComputeType*>(kernels::Alloc(ComputeBytes(mat_total)));
-      if constexpr (std::is_same_v<ComputeType, float>) {
-        group.stacked_master = reinterpret_cast<float*>(group.stacked_values);
+      // A packed group reads and writes the model's own slabs, so it allocates
+      // nothing: `stacked_grads`, `stacked_master`, and `stacked_values` are
+      // the run the model laid out (`src/graph/model_impl.h`, ShapeSlab). The
+      // arithmetic and the order are the same, so the values are the same, and
+      // the fixture is the gate.
+      if (group.packed) {
+        group.stacked_grads = group.params[0].grad;
+        group.stacked_values = group.params[0].value;
+        group.stacked_master = group.params[0].master;
       } else {
-        group.stacked_master = static_cast<float*>(kernels::Alloc(
-            static_cast<std::size_t>(mat_total) * sizeof(float)));
+        group.owns_buffers = true;
+        group.stacked_values =
+            static_cast<ComputeType*>(kernels::Alloc(ComputeBytes(mat_total)));
+        if constexpr (std::is_same_v<ComputeType, float>) {
+          group.stacked_master = reinterpret_cast<float*>(group.stacked_values);
+        } else {
+          group.stacked_master = static_cast<float*>(kernels::Alloc(
+              static_cast<std::size_t>(mat_total) * sizeof(float)));
+        }
+        group.stacked_grads = nullptr;
       }
       group.buf1 = static_cast<float*>(
           kernels::Alloc(static_cast<std::size_t>(mat_total) * sizeof(float)));
@@ -592,10 +617,15 @@ class NanochatOptimizer final : public Optimizer {
       if (group.v != nullptr) kernels::Free(group.v);
     }
     for (MuonGroup& group : muon_groups_) {
-      if (group.stacked_values != nullptr) kernels::Free(group.stacked_values);
-      if constexpr (!std::is_same_v<ComputeType, float>) {
-        if (group.stacked_master != nullptr)
-          kernels::Free(group.stacked_master);
+      // buf1 and buf2 belong to the optimizer whether or not the group adopted
+      // the model's slabs; only the two adopted pointers are the model's.
+      if (group.owns_buffers) {
+        if (group.stacked_values != nullptr)
+          kernels::Free(group.stacked_values);
+        if constexpr (!std::is_same_v<ComputeType, float>) {
+          if (group.stacked_master != nullptr)
+            kernels::Free(group.stacked_master);
+        }
       }
       if (group.buf1 != nullptr) kernels::Free(group.buf1);
       if (group.buf2 != nullptr) kernels::Free(group.buf2);
@@ -606,10 +636,34 @@ class NanochatOptimizer final : public Optimizer {
     norm_dev_ = nullptr;
   }
 
+  // True when the model laid the group's parameters out as one run of one shape
+  // slab: every member's `mat` elements are the next `mat` elements of the
+  // first member's buffer, in `value`, `grad`, and `master` alike. The kernel
+  // then reads `[num_params, rows, cols]` where the parameters already lie, and
+  // the step copies nothing.
+  static bool PackedRun(const MuonGroup& group) {
+    if (group.num_params < 1) return false;
+    const ParamView& first = group.params[0];
+    if (first.value == nullptr || first.grad == nullptr ||
+        first.master == nullptr) {
+      return false;
+    }
+    for (int i = 1; i < group.num_params; ++i) {
+      const std::int64_t offset = static_cast<std::int64_t>(i) * group.mat;
+      const ParamView& view = group.params[static_cast<std::size_t>(i)];
+      if (view.value != first.value + offset) return false;
+      if (view.grad != first.grad + offset) return false;
+      if (view.master != first.master + offset) return false;
+    }
+    return true;
+  }
+
   // Gather one Muon group's gradients into the reusable stack, in the group's
   // parameter order, so the kernel sees the `[num_params, rows, cols]` layout
-  // the flat buffer used to provide.
+  // the flat buffer used to provide. A packed group skips this: its gradients
+  // are already the stack.
   void GatherStackedGrads(const MuonGroup& group) {
+    if (group.packed) return;
     for (int i = 0; i < group.num_params; ++i) {
       kernels::Memcpy(muon_stack_ + static_cast<std::int64_t>(i) * group.mat,
                       group.params[static_cast<std::size_t>(i)].grad,
@@ -620,6 +674,7 @@ class NanochatOptimizer final : public Optimizer {
   // Gather the fp32 master of every parameter in a stacked group.
   template <typename Group>
   static void GatherStackedMaster(Group& group) {
+    if (group.packed) return;
     for (int i = 0; i < group.num_params; ++i) {
       kernels::Memcpy(
           group.stacked_master + static_cast<std::int64_t>(i) * group.mat,
@@ -632,6 +687,7 @@ class NanochatOptimizer final : public Optimizer {
   // Write the updated master and the compute copy back to every parameter.
   template <typename Group>
   static void ScatterStacked(Group& group) {
+    if (group.packed) return;
     for (int i = 0; i < group.num_params; ++i) {
       const std::int64_t offset = static_cast<std::int64_t>(i) * group.mat;
       kernels::Memcpy(group.params[static_cast<std::size_t>(i)].master,

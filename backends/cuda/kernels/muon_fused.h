@@ -30,7 +30,7 @@
 //
 // Phases 1 to 7 run once, 8 to 10 run once per Polar Express iteration, and 11
 // to 16 run once, which is 28 executions and therefore 27 grid barriers in the
-// cooperative driver against the 39 launches the multi-launch path issues.
+// cooperative driver against the 38 launches the multi-launch path issues.
 //
 // md, and.
 

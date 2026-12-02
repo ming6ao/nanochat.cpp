@@ -295,11 +295,21 @@ struct Profile {
   int hidden;
   int heads;
   int kv_heads;
+  // The model shape this group set is, in the spelling `tools/nanochat
+  // roofline` states on its rows (`ShapeString` in
+  // `src/harness/performance_model.cc`): `B`, `T`, `H`, `KV`, `D`, `wl`, `L` in
+  // that order. The benchmark states it on its step row so
+  // `tools/nanochat attain` joins that row to the bound it belongs to, and a
+  // join is the only way a fraction is produced (`docs/roofline.md`, the
+  // attainment record). Empty when the group set is not a model shape's set:
+  // the `h100` row here is eight heads at hidden 512, which is a probe shape
+  // and not the profile of the same name in `python/nanochat_cpp/pipeline.py`.
+  const char* model_shape;
 };
 
 constexpr Profile kProfiles[] = {
-    {"h100", 8, 512, 8, 4},
-    {"big", 20, 1280, 10, 5},
+    {"h100", 8, 512, 8, 4, ""},
+    {"big", 20, 1280, 10, 5, "B=16 T=1024 H=10 KV=5 D=128 wl=mixed L=20"},
 };
 
 // The Muon groups of one model shape, in the ascending shape order
@@ -680,7 +690,7 @@ int main(int argc, char** argv) {
   opt.iters = 1;
   opt.rounds = 3;
   std::vector<std::string> wanted = {"h100", "big"};
-  Profile custom = {"custom", 0, 0, 0, 0};
+  Profile custom = {"custom", 0, 0, 0, 0, ""};
   bool stage = true;
   bool sync = false;
   bool muon = false;
@@ -803,9 +813,16 @@ int main(int argc, char** argv) {
 
       const double step_flops = StepFlops(bench.groups);
       const nanochat::dev::Timing polar = bench.PolarStepMs(opt);
+      const std::string model_shape = bench.profile.model_shape;
       nanochat::BenchRow step_row;
       step_row.name = "polar:" + shape + ":step";
-      step_row.shape = std::to_string(bench.groups.size()) + " groups";
+      // The products are the roofline's `muon_orthogonalisation` row, so the
+      // step row states that row's shape and the two join. The `muon:` step
+      // rows below keep a descriptive shape: they measure the products beside
+      // the elementwise passes, and the bound prices the products only.
+      step_row.shape = model_shape.empty()
+                           ? std::to_string(bench.groups.size()) + " groups"
+                           : model_shape;
       nanochat::dev::AddTiming(&report, step_row, polar, step_flops);
 
       if (muon) {

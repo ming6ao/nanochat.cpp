@@ -2,8 +2,8 @@
 // phases, the three epilogue folds of the Polar Express iteration, and the two
 // drivers over one device body.
 //
-// `MuonUpdate` (muon.cu) issues 39 launches for one shape group of one step at
-// the shipped `ns_steps` of 5: fifteen batched cuBLAS GEMMs and twenty-four
+// `MuonUpdate` (muon.cu) issues 38 launches for one shape group of one step at
+// the shipped `ns_steps` of 5: fifteen batched cuBLAS GEMMs and twenty-three
 // hand-written kernels. This file folds the whole stage into 28 phase
 // executions over one device function, so one launch per shape group carries
 // the step and the epilogue folds drop two buffers and two passes over the
@@ -121,7 +121,7 @@ constexpr int kPhaseNorMuonScale = 16;
 constexpr int kPhaseCount = 16;
 // Seven executions before the Polar Express loop, three per iteration, and six
 // after it: 28 at the shipped `ns_steps` of 5, which is 27 grid barriers
-// against the multi-launch path's 39 launches.
+// against the multi-launch path's 38 launches.
 constexpr int kExecsBefore = 7;
 constexpr int kExecsAfter = 6;
 
@@ -1157,7 +1157,7 @@ __device__ void FusedPhase(const FusedPlan& p, int phase, int iter,
 //
 // `grid.sync()` is the design's barrier and needs the launch to be
 // cooperative, which is what the driver checks before it launches. At
-// `ns_steps` 5 there are 27 of them per group, against the 39 launches the
+// `ns_steps` 5 there are 27 of them per group, against the 38 launches the
 // multi-launch path issues.
 //
 // The emulator compiles this file with the host compiler, which has no
