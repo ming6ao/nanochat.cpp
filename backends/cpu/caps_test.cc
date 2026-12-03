@@ -22,6 +22,7 @@
 
 #include "backends/cpu/caps_names.h"
 #include "gtest/gtest.h"
+#include "nanochat/kernels.h"
 #include "nanochat/sandbox.h"
 #include "tests/test_main.h"
 
@@ -247,16 +248,21 @@ TEST(CapsTest, Harness) {
   const std::string text = ReadFile(path);
 
   // The declaration's own identity and the two contract versions it belongs to
-  // (docs/contract.md, current versions): capability vocabulary 3 and kernel
-  // seam 4. The file format is shared with every other backend's `caps.json`,
-  // so one derivation reads all of them.
+  // (docs/contract.md, current versions): capability vocabulary 3, and whatever
+  // seam version the header states. The seam number is read from the header and
+  // not written here, because a copy of it is a second place to bump; the pin
+  // is the fact this test checks, not the number. The file format is shared
+  // with every other backend's `caps.json`, so one derivation reads all of
+  // them.
   EXPECT_TRUE(text.find("\"format\": \"nanochat.caps/1\"") != std::string::npos)
       << "caps.json declares the shared nanochat.caps/1 format";
   EXPECT_TRUE(text.find("\"capability_vocabulary\": 3") != std::string::npos)
       << "caps.json declares capability vocabulary 3";
   EXPECT_TRUE(text.find("\"backend\": \"cpu\"") != std::string::npos)
       << "caps.json names the cpu backend";
-  EXPECT_TRUE(text.find("\"seam\": 4") != std::string::npos)
+  const std::string seam_pin =
+      "\"seam\": " + std::to_string(nanochat::kKernelSeamVersion);
+  EXPECT_TRUE(text.find(seam_pin) != std::string::npos)
       << "caps.json pins the kernel seam version";
   EXPECT_TRUE(text.find("\"devices\"") != std::string::npos)
       << "caps.json declares a devices array";

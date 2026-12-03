@@ -1328,7 +1328,7 @@ therefore needs a list of **calls** instead of a list of nodes, and the seam
 supplies it. `include/nanochat/kernels.h` is closed and versioned, and every
 device kernel reaches the model through it.
 
-The seam is at version 4 (`kKernelSeamVersion`) and holds 33 entries. A replay
+The seam is at version 5 (`kKernelSeamVersion`) and holds 34 entries. A replay
 records the seam and not the graph, so it attributes a divergence to a seam
 entry. A wrong composition order stays the parity gates' business.
 
@@ -1526,5 +1526,5 @@ Acceptance has five clauses, the last three as restated above.
 - Three entries have no device leg, and the replay reports them as skipped. A
   change to the hand GEMM needs `//tests:kernel_emu_test` or a device gate, and
   this replay cannot replace either.
-- The recorder pins `kKernelSeamVersion` 4. A seam bump is a link error in the
+- The recorder pins `kKernelSeamVersion` 5. A seam bump is a link error in the
   recorder, which is the intended prompt to review the record of the new entry.

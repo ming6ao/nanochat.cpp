@@ -24,7 +24,96 @@
 namespace nanochat {
 namespace cuda_backend {
 
-cudaStream_t Stream() { return nullptr; }
+namespace {
+
+// The lane the calling thread fills, and the one overlap lane this thread
+// creates at most once. Both are thread-local: the stream and its two events
+// belong to the thread that made them, so two host threads running two models
+// cannot interleave their work on one stream.
+thread_local int g_lane = 0;
+
+struct OverlapLane {
+  bool tried = false;      // the creation was attempted, once per thread
+  bool available = false;  // the stream and both events exist
+  cudaStream_t stream = nullptr;
+  cudaEvent_t to_lane = nullptr;    // recorded on the current stream
+  cudaEvent_t from_lane = nullptr;  // recorded on the overlap stream
+};
+
+thread_local OverlapLane g_overlap;
+
+// Creates the overlap lane on first use. A failure is not fatal: the caller
+// keeps the sequential schedule, and the seam's answer is unchanged, so this
+// reports nothing and leaves `available` false. The settings are the ones the
+// lane needs and not the default ones: `cudaStreamNonBlocking` keeps the lane
+// from ordering itself against the legacy default stream, and
+// `cudaEventDisableTiming` makes the two joins the cheapest events the runtime
+// offers, because no one measures the interval between them.
+void EnsureOverlapLane() {
+  if (g_overlap.tried) return;
+  g_overlap.tried = true;
+  if (cudaStreamCreateWithFlags(&g_overlap.stream, cudaStreamNonBlocking) !=
+      cudaSuccess) {
+    g_overlap.stream = nullptr;
+    cudaGetLastError();
+    return;
+  }
+  if (cudaEventCreateWithFlags(&g_overlap.to_lane, cudaEventDisableTiming) !=
+          cudaSuccess ||
+      cudaEventCreateWithFlags(&g_overlap.from_lane, cudaEventDisableTiming) !=
+          cudaSuccess) {
+    cudaGetLastError();
+    if (g_overlap.to_lane != nullptr) cudaEventDestroy(g_overlap.to_lane);
+    if (g_overlap.from_lane != nullptr) cudaEventDestroy(g_overlap.from_lane);
+    cudaStreamDestroy(g_overlap.stream);
+    g_overlap.to_lane = nullptr;
+    g_overlap.from_lane = nullptr;
+    g_overlap.stream = nullptr;
+    cudaGetLastError();
+    return;
+  }
+  g_overlap.available = true;
+}
+
+}  // namespace
+
+cudaStream_t Stream() { return g_lane == 0 ? nullptr : g_overlap.stream; }
+
+int CurrentLane() { return g_lane; }
+
+bool LaneUsable(int lane) {
+  if (lane == 0 || lane >= kLaneCount) return false;
+  EnsureOverlapLane();
+  return g_overlap.available;
+}
+
+void LaneWaitForCurrent(int lane) {
+  if (!LaneUsable(lane)) return;
+  // Recorded on the calling thread's stream and waited by the lane: the lane's
+  // first launch then sees every buffer the current stream has finished
+  // writing, which is the gradients and the clip scale of the step.
+  CheckCuda(cudaEventRecord(g_overlap.to_lane, Stream()),
+            "cudaEventRecord (lane join)");
+  CheckCuda(cudaStreamWaitEvent(g_overlap.stream, g_overlap.to_lane, 0),
+            "cudaStreamWaitEvent (lane join)");
+}
+
+void CurrentWaitForLane(int lane) {
+  if (!LaneUsable(lane)) return;
+  CheckCuda(cudaEventRecord(g_overlap.from_lane, g_overlap.stream),
+            "cudaEventRecord (lane release)");
+  CheckCuda(cudaStreamWaitEvent(Stream(), g_overlap.from_lane, 0),
+            "cudaStreamWaitEvent (lane release)");
+}
+
+LaneScope::LaneScope(int lane) : previous_(g_lane) {
+  // A lane the backend cannot fill, and a lane outside the count, are the
+  // current lane: a caller that asks for overlap on a device without it keeps
+  // the ordered schedule rather than failing.
+  g_lane = LaneUsable(lane) ? lane : previous_;
+}
+
+LaneScope::~LaneScope() { g_lane = previous_; }
 
 namespace {
 

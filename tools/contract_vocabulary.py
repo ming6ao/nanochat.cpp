@@ -225,6 +225,7 @@ SEAM_TIERS: dict[str, tuple[str, str]] = {
     # The two build-owned training update features.
     "AdamWUpdate": ("stateful", "the `stateful_adamw` bit"),
     "MuonUpdate": ("stateful", "the `stateful_muon` bit"),
+    "OptimizerStage": ("stateful", "the `stateful_adamw` and `stateful_muon` bits"),
     # The four compositions a backend may serve with one fused kernel, one
     # `override_*` bit each (docs/contract.md, the bits table, 12 to 15).
     "RmsNormForward": ("override", "the `override_rms_norm` family"),

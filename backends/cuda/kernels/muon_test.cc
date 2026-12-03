@@ -17,6 +17,7 @@
 // model-level parity of `//tests:numerics_trace_test`.
 
 #include <cstdio>
+#include <memory>
 #include <vector>
 
 #include "backends/cuda/kernels/testing/gpu_test_utils.h"
@@ -26,11 +27,15 @@
 
 namespace {
 
+using nanochat::AdamWGroupArgs;
+using nanochat::AdamWParams;
 using nanochat::ComputeType;
+using nanochat::MuonGroupArgs;
 using nanochat::MuonParams;
 using nanochat::dev::CheckVectorClose;
 using nanochat::dev::DevBuf;
 using nanochat::dev::Failures;
+using nanochat::dev::FromStorage;
 using nanochat::dev::RandomVec;
 using nanochat::dev::Rng;
 using nanochat::dev::ToStorage;
@@ -101,6 +106,292 @@ void RunCase(int num_params, int rows, int cols, int red_dim, bool nesterov,
 
 }  // namespace
 
+namespace {
+
+// The set form of the Muon stage runs the same arithmetic over two independent
+// groups that the single-group entry does, whichever schedule the device picks.
+// Both runs start from equal buffers and are compared byte for byte, so the
+// overlap
+// (`backends/cuda/device.h`, the lanes) is gated on the values it produces and
+// not only on the rate it reaches. A build with one lane, and the emulated one,
+// take the ordered loop through the same entry, so this case covers both.
+//
+// The comparison is exact and not banded: the two runs issue the same kernels
+// over the same bytes, so an inexact difference is a defect and not a
+// tolerance. That is why this case runs in a bf16 build too, where the
+// reference band above cannot apply.
+void RunGroupsCase(const char* name) {
+  struct Shape {
+    int num_params;
+    int rows;
+    int cols;
+    int red_dim;
+  };
+  constexpr int kGroups = 2;
+  const Shape shapes[kGroups] = {{2, 4, 3, -1}, {1, 3, 6, -1}};
+
+  // `DevBuf` owns device memory and is not assignable, so each buffer is held
+  // by a pointer and built once with its content.
+  std::vector<std::unique_ptr<DevBuf<float>>> grads;
+  std::vector<std::unique_ptr<DevBuf<float>>> master;
+  std::vector<std::unique_ptr<DevBuf<float>>> master_single;
+  std::vector<std::unique_ptr<DevBuf<ComputeType>>> values;
+  std::vector<std::unique_ptr<DevBuf<ComputeType>>> values_single;
+  std::vector<std::unique_ptr<DevBuf<float>>> buf1;
+  std::vector<std::unique_ptr<DevBuf<float>>> buf1_single;
+  std::vector<std::unique_ptr<DevBuf<float>>> buf2;
+  std::vector<std::unique_ptr<DevBuf<float>>> buf2_single;
+
+  Rng rng;
+  std::vector<MuonParams> params;
+  for (int g = 0; g < kGroups; ++g) {
+    const Shape& shape = shapes[g];
+    const int total = shape.num_params * shape.rows * shape.cols;
+    const int red =
+        shape.num_params * RedIndex(shape.rows, shape.cols, shape.red_dim);
+    MuonParams p;
+    p.num_params = shape.num_params;
+    p.rows = shape.rows;
+    p.cols = shape.cols;
+    p.lr = 0.02f;
+    p.momentum = 0.95f;
+    p.beta2 = 0.9f;
+    p.weight_decay = 0.01f;
+    p.ns_steps = 2;
+    p.red_dim = shape.red_dim;
+    p.nesterov = true;
+    params.push_back(p);
+
+    const std::vector<float> grads_host = RandomVec(total, &rng);
+    const std::vector<float> master_host = RandomVec(total, &rng);
+    const std::vector<ComputeType> values_host = ToStorage(master_host);
+    grads.push_back(std::make_unique<DevBuf<float>>(grads_host));
+    master.push_back(std::make_unique<DevBuf<float>>(master_host));
+    master_single.push_back(std::make_unique<DevBuf<float>>(master_host));
+    values.push_back(std::make_unique<DevBuf<ComputeType>>(values_host));
+    values_single.push_back(std::make_unique<DevBuf<ComputeType>>(values_host));
+    const std::vector<float> zeros(total, 0.0f);
+    buf1.push_back(std::make_unique<DevBuf<float>>(zeros));
+    buf1_single.push_back(std::make_unique<DevBuf<float>>(zeros));
+    const std::vector<float> zeros_red(red, 0.0f);
+    buf2.push_back(std::make_unique<DevBuf<float>>(zeros_red));
+    buf2_single.push_back(std::make_unique<DevBuf<float>>(zeros_red));
+  }
+
+  // The single-group entry, one group at a time.
+  for (int g = 0; g < kGroups; ++g) {
+    const std::size_t i = static_cast<std::size_t>(g);
+    nanochat::kernels::MuonUpdate(params[i], grads[i]->ptr,
+                                  master_single[i]->ptr, values_single[i]->ptr,
+                                  buf1_single[i]->ptr, buf2_single[i]->ptr);
+  }
+  nanochat::kernels::Synchronize();
+
+  // The same groups through the set entry, which is what the optimizer issues.
+  std::vector<nanochat::MuonGroupArgs> args(kGroups);
+  for (int g = 0; g < kGroups; ++g) {
+    const std::size_t i = static_cast<std::size_t>(g);
+    args[i].params = params[i];
+    args[i].stacked_grads = grads[i]->ptr;
+    args[i].stacked_master = master[i]->ptr;
+    args[i].stacked_values = values[i]->ptr;
+    args[i].buf1 = buf1[i]->ptr;
+    args[i].buf2 = buf2[i]->ptr;
+  }
+  nanochat::kernels::OptimizerStage(nullptr, 0, args.data(), kGroups);
+  nanochat::kernels::Synchronize();
+
+  for (int g = 0; g < kGroups; ++g) {
+    const std::size_t i = static_cast<std::size_t>(g);
+    char label[128];
+    std::snprintf(label, sizeof(label), "%s group %d master", name, g);
+    CheckVectorClose(master[i]->Download(), master_single[i]->Download(), 0.0,
+                     label);
+    std::snprintf(label, sizeof(label), "%s group %d value", name, g);
+    // The compute copy is `ComputeType`, which is `Bf16` in a bf16 build; the
+    // comparison is over floats. `FromStorage` is `ToStorage`'s inverse, and a
+    // bf16 value widens to float with no rounding, so the comparison stays
+    // exact in both builds.
+    CheckVectorClose(FromStorage(values[i]->Download()),
+                     FromStorage(values_single[i]->Download()), 0.0, label);
+    std::snprintf(label, sizeof(label), "%s group %d buf1", name, g);
+    CheckVectorClose(buf1[i]->Download(), buf1_single[i]->Download(), 0.0,
+                     label);
+    std::snprintf(label, sizeof(label), "%s group %d buf2", name, g);
+    CheckVectorClose(buf2[i]->Download(), buf2_single[i]->Download(), 0.0,
+                     label);
+  }
+}
+
+// The optimizer stage of one step: both halves in one call, on the device's
+// lanes, against the same halves issued one after the other. The comparison is
+// byte for byte, because the two runs issue the same kernels over the same
+// bytes: the joint entry changes the schedule and nothing else. This is the
+// gate of the overlap, and it runs in a bf16 build too.
+void RunStageCase(const char* name) {
+  // Two AdamW records of different sizes, so a schedule that shared a buffer
+  // between them would show.
+  constexpr int kAdamW = 2;
+  const int counts[kAdamW] = {1024, 300};
+  // One Muon group of two matrices, which is the smallest group that fills both
+  // lanes with its own work.
+  const int rows = 8;
+  const int cols = 16;
+  const int num_params = 2;
+  const int total = num_params * rows * cols;
+  const int red = num_params * RedIndex(rows, cols, -2);
+
+  Rng rng;
+  std::vector<MuonParams> muon_params(1);
+  muon_params[0].num_params = num_params;
+  muon_params[0].rows = rows;
+  muon_params[0].cols = cols;
+  muon_params[0].lr = 0.02f;
+  muon_params[0].momentum = 0.95f;
+  muon_params[0].beta2 = 0.9f;
+  muon_params[0].weight_decay = 0.01f;
+  muon_params[0].ns_steps = 2;
+  muon_params[0].red_dim = -2;
+  muon_params[0].nesterov = true;
+
+  using FloatBufs = std::vector<std::unique_ptr<DevBuf<float>>>;
+  using ValueBufs = std::vector<std::unique_ptr<DevBuf<ComputeType>>>;
+  FloatBufs muon_grads, muon_master, muon_master_single;
+  ValueBufs muon_values, muon_values_single;
+  FloatBufs muon_buf1, muon_buf1_single, muon_buf2, muon_buf2_single;
+  const std::vector<float> muon_grads_host = RandomVec(total, &rng);
+  const std::vector<float> muon_master_host = RandomVec(total, &rng);
+  const std::vector<ComputeType> muon_values_host = ToStorage(muon_master_host);
+  const std::vector<float> muon_buf1_host(total, 0.0f);
+  const std::vector<float> muon_buf2_host(red, 0.0f);
+  muon_grads.push_back(std::make_unique<DevBuf<float>>(muon_grads_host));
+  muon_master.push_back(std::make_unique<DevBuf<float>>(muon_master_host));
+  muon_master_single.push_back(
+      std::make_unique<DevBuf<float>>(muon_master_host));
+  muon_values.push_back(
+      std::make_unique<DevBuf<ComputeType>>(muon_values_host));
+  muon_values_single.push_back(
+      std::make_unique<DevBuf<ComputeType>>(muon_values_host));
+  muon_buf1.push_back(std::make_unique<DevBuf<float>>(muon_buf1_host));
+  muon_buf1_single.push_back(std::make_unique<DevBuf<float>>(muon_buf1_host));
+  muon_buf2.push_back(std::make_unique<DevBuf<float>>(muon_buf2_host));
+  muon_buf2_single.push_back(std::make_unique<DevBuf<float>>(muon_buf2_host));
+
+  FloatBufs adamw_master, adamw_master_single, adamw_grads, adamw_m;
+  FloatBufs adamw_m_single, adamw_v, adamw_v_single;
+  ValueBufs adamw_value, adamw_value_single;
+  std::vector<AdamWParams> adamw_params(kAdamW);
+  for (int i = 0; i < kAdamW; ++i) {
+    const std::size_t size = static_cast<std::size_t>(counts[i]);
+    const std::vector<float> master_host = RandomVec(size, &rng);
+    const std::vector<float> grads_host = RandomVec(size, &rng);
+    adamw_master.push_back(std::make_unique<DevBuf<float>>(master_host));
+    adamw_master_single.push_back(std::make_unique<DevBuf<float>>(master_host));
+    adamw_grads.push_back(std::make_unique<DevBuf<float>>(grads_host));
+    adamw_value.push_back(
+        std::make_unique<DevBuf<ComputeType>>(ToStorage(master_host)));
+    adamw_value_single.push_back(
+        std::make_unique<DevBuf<ComputeType>>(ToStorage(master_host)));
+    adamw_m.push_back(
+        std::make_unique<DevBuf<float>>(std::vector<float>(size, 0.0f)));
+    adamw_m_single.push_back(
+        std::make_unique<DevBuf<float>>(std::vector<float>(size, 0.0f)));
+    adamw_v.push_back(
+        std::make_unique<DevBuf<float>>(std::vector<float>(size, 0.0f)));
+    adamw_v_single.push_back(
+        std::make_unique<DevBuf<float>>(std::vector<float>(size, 0.0f)));
+    adamw_params[i].lr = 0.01f;
+    adamw_params[i].beta1 = 0.9f;
+    adamw_params[i].beta2 = 0.95f;
+    adamw_params[i].eps = 1e-10f;
+    adamw_params[i].weight_decay = 0.0f;
+    adamw_params[i].step = 2;
+  }
+
+  // One after the other, which is the schedule the step ran before seam 6.
+  std::vector<MuonGroupArgs> muon_single(1);
+  muon_single[0].params = muon_params[0];
+  muon_single[0].stacked_grads = muon_grads[0]->ptr;
+  muon_single[0].stacked_master = muon_master_single[0]->ptr;
+  muon_single[0].stacked_values = muon_values_single[0]->ptr;
+  muon_single[0].buf1 = muon_buf1_single[0]->ptr;
+  muon_single[0].buf2 = muon_buf2_single[0]->ptr;
+  std::vector<AdamWGroupArgs> adamw_single(kAdamW);
+  for (int i = 0; i < kAdamW; ++i) {
+    const std::size_t j = static_cast<std::size_t>(i);
+    adamw_single[j].n = counts[i];
+    adamw_single[j].params = adamw_params[j];
+    adamw_single[j].master = adamw_master_single[j]->ptr;
+    adamw_single[j].value = adamw_value_single[j]->ptr;
+    adamw_single[j].grads = adamw_grads[j]->ptr;
+    adamw_single[j].m = adamw_m_single[j]->ptr;
+    adamw_single[j].v = adamw_v_single[j]->ptr;
+  }
+  for (const AdamWGroupArgs& record : adamw_single) {
+    nanochat::kernels::AdamWUpdate(record.n, record.params, record.master,
+                                   record.value, record.grads, record.m,
+                                   record.v);
+  }
+  nanochat::kernels::OptimizerStage(nullptr, 0, muon_single.data(), 1);
+  nanochat::kernels::Synchronize();
+
+  // Both halves in one call, which is what the optimizer issues now.
+  std::vector<MuonGroupArgs> muon_set(1);
+  muon_set[0].params = muon_params[0];
+  muon_set[0].stacked_grads = muon_grads[0]->ptr;
+  muon_set[0].stacked_master = muon_master[0]->ptr;
+  muon_set[0].stacked_values = muon_values[0]->ptr;
+  muon_set[0].buf1 = muon_buf1[0]->ptr;
+  muon_set[0].buf2 = muon_buf2[0]->ptr;
+  std::vector<AdamWGroupArgs> adamw_set(kAdamW);
+  for (int i = 0; i < kAdamW; ++i) {
+    const std::size_t j = static_cast<std::size_t>(i);
+    adamw_set[j].n = counts[i];
+    adamw_set[j].params = adamw_params[j];
+    adamw_set[j].master = adamw_master[j]->ptr;
+    adamw_set[j].value = adamw_value[j]->ptr;
+    adamw_set[j].grads = adamw_grads[j]->ptr;
+    adamw_set[j].m = adamw_m[j]->ptr;
+    adamw_set[j].v = adamw_v[j]->ptr;
+  }
+  nanochat::kernels::OptimizerStage(adamw_set.data(), kAdamW, muon_set.data(),
+                                    1);
+  nanochat::kernels::Synchronize();
+
+  for (int i = 0; i < kAdamW; ++i) {
+    const std::size_t j = static_cast<std::size_t>(i);
+    char label[128];
+    std::snprintf(label, sizeof(label), "%s adamw %d master", name, i);
+    CheckVectorClose(adamw_master[j]->Download(),
+                     adamw_master_single[j]->Download(), 0.0, label);
+    std::snprintf(label, sizeof(label), "%s adamw %d value", name, i);
+    CheckVectorClose(FromStorage(adamw_value[j]->Download()),
+                     FromStorage(adamw_value_single[j]->Download()), 0.0,
+                     label);
+    std::snprintf(label, sizeof(label), "%s adamw %d m", name, i);
+    CheckVectorClose(adamw_m[j]->Download(), adamw_m_single[j]->Download(), 0.0,
+                     label);
+    std::snprintf(label, sizeof(label), "%s adamw %d v", name, i);
+    CheckVectorClose(adamw_v[j]->Download(), adamw_v_single[j]->Download(), 0.0,
+                     label);
+  }
+  char label[128];
+  std::snprintf(label, sizeof(label), "%s muon master", name);
+  CheckVectorClose(muon_master[0]->Download(),
+                   muon_master_single[0]->Download(), 0.0, label);
+  std::snprintf(label, sizeof(label), "%s muon value", name);
+  CheckVectorClose(FromStorage(muon_values[0]->Download()),
+                   FromStorage(muon_values_single[0]->Download()), 0.0, label);
+  std::snprintf(label, sizeof(label), "%s muon buf1", name);
+  CheckVectorClose(muon_buf1[0]->Download(), muon_buf1_single[0]->Download(),
+                   0.0, label);
+  std::snprintf(label, sizeof(label), "%s muon buf2", name);
+  CheckVectorClose(muon_buf2[0]->Download(), muon_buf2_single[0]->Download(),
+                   0.0, label);
+}
+
+}  // namespace
+
 int main() {
   nanochat::RequireSandboxOrDie("test");
   std::printf("muon gpu test\n");
@@ -121,6 +412,12 @@ int main() {
   RunCase(2, 3, 6, -2, true, 5, "wide red=-2", 3);
   // Square matrices take the wide branch with a square A.
   RunCase(1, 4, 4, -1, true, 5, "square", 2);
+  // The same branches at an extent that is a whole number of 16-byte groups in
+  // both build precisions, so the vector forms of the row and column
+  // reductions, of the combination, and of the two passes that state the
+  // statistic of their own write are the ones these two cases run.
+  RunCase(1, 4, 8, -1, true, 5, "square-vectors", 2);
+  RunCase(2, 3, 8, -2, true, 5, "wide-vectors red=-2", 2);
   // Nesterov off and a short iteration count.
   RunCase(2, 4, 3, -1, false, 5, "no-nesterov", 2);
   RunCase(2, 3, 6, -1, true, 3, "ns-steps=3", 2);
@@ -138,6 +435,11 @@ int main() {
                                   one_value.ptr, onef.ptr, onef.ptr);
     nanochat::kernels::Synchronize();
   }
+
+  // The set entry against the single-group entry, byte for byte. This is the
+  // gate of the schedule a device chooses, so it runs in every build.
+  RunGroupsCase("groups");
+  RunStageCase("stage");
 
   if (Failures() != 0) {
     std::printf("muon: %d check(s) failed\n", Failures());

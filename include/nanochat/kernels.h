@@ -37,6 +37,13 @@
 //      losses sum on the device, and the smear reads its coefficient where the
 //      optimizer writes it. No pointer changes type, no entry point moves, and
 //      no composition's arithmetic changes.
+//   5  adds `OptimizerStage` and the `AdamWGroupArgs` block it takes, which
+//      states both halves of an optimizer step in one call: every AdamW
+//      parameter and every Muon group. The two halves share no buffer, so a
+//      backend may run them at the same time, and the arithmetic of each half
+//      stays `AdamWUpdate`'s and `MuonUpdate`'s. A caller with only a Muon half
+//      states no AdamW records, and one with only an AdamW half states no Muon
+//      group.
 // One bump covers one change set, however many symbols that set adds. A worker
 // who later wants a second header edit reports it instead of making it.
 //
@@ -55,7 +62,7 @@ namespace nanochat {
 // The seam version this header declares. One number covers the whole header;
 // backends do not pin versions per family. See the preamble for what each
 // version covers.
-inline constexpr int kKernelSeamVersion = 4;
+inline constexpr int kKernelSeamVersion = 5;
 
 enum class CopyDir {
   kHostToDevice = 0,
@@ -449,6 +456,30 @@ struct MuonParams {
   ScalarArg grad_scale{1.0f};
 };
 
+// One AdamW parameter of one step: the count, the scalars, and the five buffers
+// `AdamWUpdate` reads and writes, so a caller can state the whole set in one
+// call.
+struct AdamWGroupArgs {
+  int n = 0;
+  AdamWParams params;
+  float* master = nullptr;
+  ComputeType* value = nullptr;
+  const float* grads = nullptr;
+  float* m = nullptr;
+  float* v = nullptr;
+};
+
+// One Muon group of one step: the parameters and the five buffers `MuonUpdate`
+// reads and writes, so a caller can state a whole set of groups in one call.
+struct MuonGroupArgs {
+  MuonParams params;
+  const float* stacked_grads = nullptr;
+  float* stacked_master = nullptr;
+  ComputeType* stacked_values = nullptr;
+  float* buf1 = nullptr;
+  float* buf2 = nullptr;
+};
+
 // Softmax statistics saved by attention forward and consumed by its backward.
 // Layout is `[batch, num_heads, seq, 2]` with (max, sum_exp) per query row.
 inline int AttentionStatsCount(const AttentionParams& params) {
@@ -577,6 +608,26 @@ void AdamWUpdate(int n, const AdamWParams& params, float* master,
 void MuonUpdate(const MuonParams& params, const float* stacked_grads,
                 float* stacked_master, ComputeType* stacked_values, float* buf1,
                 float* buf2);
+
+// The optimizer stage of one training step: every AdamW parameter and every
+// Muon group, in one call. The two halves are independent by construction,
+// because no buffer of an AdamW parameter is read or written by a Muon group
+// and the two parameter sets are disjoint. A backend may therefore run them at
+// the same time, and the point of stating them together is that it can: the
+// AdamW half streams and the Muon half computes, and a step that runs them one
+// after the other leaves the memory system idle under the products.
+//
+// The contract is the two entries this one stands for. Every AdamW update is
+// `AdamWUpdate` over that record's buffers, and every Muon group is what
+// `MuonUpdate` gives it. The order inside each half is the caller's, and the
+// order between the halves is the backend's, so a backend with one stream
+// conforms by running the AdamW set and then the Muon set.
+//
+// The overlap is inside the call. When it returns, both halves are ordered
+// against the seam's next entry, so a caller that reads a written buffer after
+// this call reads a finished one.
+void OptimizerStage(const AdamWGroupArgs* adamw, int adamw_count,
+                    const MuonGroupArgs* muon, int muon_count);
 
 // --- Reductions ------------------------------------------------------------
 

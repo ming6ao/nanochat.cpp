@@ -79,20 +79,25 @@ cublasHandle_t Library() {
           stderr);
       std::exit(1);
     }
-    // The backend runs on the legacy default stream (backends/cuda/device.h),
-    // and the handle is told so explicitly, so the products stay ordered with
-    // the hand kernels that read and write the same buffers.
-    if (cublasSetStream(made, cuda_backend::Stream()) !=
-        CUBLAS_STATUS_SUCCESS) {
-      std::fputs(
-          "fatal: the batched Muon product could not join the backend "
-          "stream.\n",
-          stderr);
-      std::exit(1);
-    }
     return made;
   }();
   return handle;
+}
+
+// Binds the handle to the stream of the lane the caller is filling. The handle
+// is created without a stream and bound here on every call, because two lanes
+// issue products at the same time: a handle bound once to one of them would
+// order the other lane's product behind it, which is the overlap this stage
+// exists for. The setter is a field write in the library and costs far less
+// than the product it precedes.
+void BindLaneStream() {
+  if (cublasSetStream(Library(), cuda_backend::Stream()) !=
+      CUBLAS_STATUS_SUCCESS) {
+    std::fputs(
+        "fatal: the batched Muon product could not join the lane's stream.\n",
+        stderr);
+    std::exit(1);
+  }
 }
 
 // The store type of one operand, which the build's compute type states.
@@ -164,6 +169,7 @@ void LogStandIn(const ResolvedGemm& gemm, WgmmaRefusal refusal) {
 // One batched product from the library, on the default stream.
 void LibraryProduct(const ResolvedGemm& gemm, const ComputeType* a,
                     const ComputeType* b, ComputeType* c) {
+  BindLaneStream();
   const cublasOperation_t trans_a =
       gemm.transpose_b ? CUBLAS_OP_T : CUBLAS_OP_N;
   const cublasOperation_t trans_b =

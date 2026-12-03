@@ -28,7 +28,22 @@
 // scale) is reduced by many blocks per matrix, and every per-row or per-column
 // statistic (the row equilibration, the NorMuon mean squares) by one block or
 // one thread per row or column, so no stage serialises a matrix on one block.
-// The pure elementwise stages run grid-stride over the stack.
+//
+// Two properties of the passes hold the stage's rate together, and both come
+// from the same fact: a pass over the stack costs the stack's traffic, so a
+// pass must either move a wide load or not exist.
+//
+//   * Every pass that walks a whole 16-byte group at a time has a scalar twin,
+//     and the caller takes the wide one whenever the count and the pointers
+//     allow it. The wide form states the same arithmetic on each element, so
+//     the two forms agree; only the order of a block's reduction can differ.
+//   * The two passes that write the whole stack state the whole-matrix
+//     statistic of their own write, so the tree no longer reads the stack back
+//     to sum it (`MuonMomentumPartialsVectorKernel` for the Frobenius norm and
+//     `MuonAxpbyPartialsVectorKernel` for the renormalisation). Both slice the
+//     stack into the chunks `MuonPartialBlocks` states, which is the slice the
+//     partials pass takes, so the partials buffer and the statistic are the
+//     ones that pass produced.
 //
 // Layout notes for the tall (rows > cols) and wide (rows <= cols) cases:
 //  * tall: A = X^T X (cols x cols), prod = X B
@@ -134,6 +149,48 @@ __global__ void MuonMatrixPartialsKernel(int rows, int cols,
   }
 }
 
+// The element range, in 16-byte groups, of one (matrix, chunk) block. Three
+// passes slice the stack this way: the partials pass, and the two passes that
+// write the stack and state the statistic of their own write beside it
+// (`MuonMomentumPartialsVectorKernel`, `MuonAxpbyPartialsVectorKernel`). One
+// statement of the rule, so the chunk boundaries cannot drift between them.
+__device__ __forceinline__ void MuonChunkRange(long long chunk_vectors,
+                                               long long mat_vectors,
+                                               long long* begin,
+                                               long long* end) {
+  const long long first = static_cast<long long>(blockIdx.y) * mat_vectors;
+  const long long limit = first + mat_vectors;
+  *begin = first + static_cast<long long>(blockIdx.x) * chunk_vectors;
+  *end = *begin + chunk_vectors < limit ? *begin + chunk_vectors : limit;
+}
+
+// The same partials, one 16-byte group an iteration. Every element is squared
+// in double and added in the same order the scalar form uses inside a block, so
+// a group that takes this form and one that takes the scalar form produce a
+// statistic that differs only by the order of a double sum.
+__global__ void MuonMatrixPartialsVectorKernel(
+    long long chunk_vectors, long long mat_vectors,
+    const ComputeVector* __restrict__ x, int blocks_per_matrix,
+    double* __restrict__ partials) {
+  long long begin = 0;
+  long long end = 0;
+  MuonChunkRange(chunk_vectors, mat_vectors, &begin, &end);
+  double local = 0.0;
+  for (long long v = begin + threadIdx.x; v < end; v += blockDim.x) {
+    const ComputeVector value = x[v];
+#pragma unroll
+    for (int k = 0; k < kVectorElems; ++k) {
+      const double e = AsFloatDev(value.e[k]);
+      local += e * e;
+    }
+  }
+  const double sum = BlockReduceSum(local);
+  if (threadIdx.x == 0) {
+    partials[static_cast<long long>(blockIdx.y) * blocks_per_matrix +
+             blockIdx.x] = sum;
+  }
+}
+
 // Which whole-matrix statistic the finish kernel writes.
 enum class MatrixStat {
   kFrobenius,  // sqrt(sum of squares): the norm the rows normalise to
@@ -203,6 +260,41 @@ __global__ void MuonEquilibrateRowKernel(int rows, int cols,
   }
 }
 
+// The same row equilibration, one 16-byte group an iteration. One block still
+// owns one row and still reads it twice, and the block reduction still sums the
+// row's squares, so only the width of a load changes.
+__global__ void MuonEquilibrateRowVectorKernel(int rows, int cols,
+                                               ComputeVector* __restrict__ x,
+                                               const float* __restrict__ frob) {
+  const int p = blockIdx.y;
+  const int r = blockIdx.x;
+  const int vectors = cols / kVectorElems;
+  const long long mat_vectors =
+      static_cast<long long>(rows) * (cols / kVectorElems);
+  ComputeVector* row = x + static_cast<long long>(p) * mat_vectors +
+                       static_cast<long long>(r) * vectors;
+  float local = 0.0f;
+  for (int c = threadIdx.x; c < vectors; c += blockDim.x) {
+    const ComputeVector value = row[c];
+#pragma unroll
+    for (int k = 0; k < kVectorElems; ++k) {
+      const float v = AsFloatDev(value.e[k]);
+      local += v * v;
+    }
+  }
+  const float row_norm = fmaxf(sqrtf(BlockReduceSum(local)), 1e-6f);
+  const float target = frob[p] / sqrtf(static_cast<float>(rows));
+  const float s = target / row_norm;
+  for (int c = threadIdx.x; c < vectors; c += blockDim.x) {
+    ComputeVector value = row[c];
+#pragma unroll
+    for (int k = 0; k < kVectorElems; ++k) {
+      value.e[k] = ToComputeDev(AsFloatDev(value.e[k]) * s);
+    }
+    row[c] = value;
+  }
+}
+
 // --- Polar Express elementwise steps ---------------------------------------
 
 // b = cb * a + cc * a2, elementwise over the stacked min x min buffers. `b` may
@@ -217,6 +309,30 @@ __global__ void MuonBKernel(long long count, float cb, float cc,
            static_cast<long long>(blockIdx.x) * blockDim.x + threadIdx.x;
        i < count; i += stride) {
     b[i] = ToComputeDev(cb * AsFloatDev(a[i]) + cc * AsFloatDev(a2[i]));
+  }
+}
+
+// The same combination, one 16-byte group an iteration. The arithmetic of an
+// element does not change, so the two forms are bit identical; the scalar form
+// serves a group whose count is not a whole number of groups, such as the value
+// gate's `5 x 12` matrix.
+__global__ void MuonBVectorKernel(long long vectors, float cb, float cc,
+                                  const ComputeVector* __restrict__ a,
+                                  const ComputeVector* __restrict__ a2,
+                                  ComputeVector* __restrict__ b) {
+  const long long stride = static_cast<long long>(gridDim.x) * blockDim.x;
+  for (long long v =
+           static_cast<long long>(blockIdx.x) * blockDim.x + threadIdx.x;
+       v < vectors; v += stride) {
+    const ComputeVector left = a[v];
+    const ComputeVector right = a2[v];
+    ComputeVector value;
+#pragma unroll
+    for (int k = 0; k < kVectorElems; ++k) {
+      value.e[k] = ToComputeDev(cb * AsFloatDev(left.e[k]) +
+                                cc * AsFloatDev(right.e[k]));
+    }
+    b[v] = value;
   }
 }
 
@@ -253,6 +369,32 @@ __global__ void MuonRowMeanSquareKernel(int rows, int cols,
   for (int c = threadIdx.x; c < cols; c += blockDim.x) {
     const float v = AsFloatDev(row[c]);
     local += v * v;
+  }
+  const float sum = BlockReduceSum(local);
+  if (threadIdx.x == 0) {
+    vmean[static_cast<long long>(p) * rows + r] =
+        sum / static_cast<float>(cols);
+  }
+}
+
+// The same mean square, one 16-byte group an iteration.
+__global__ void MuonRowMeanSquareVectorKernel(
+    int rows, int cols, const ComputeVector* __restrict__ x,
+    float* __restrict__ vmean) {
+  const int p = blockIdx.y;
+  const int r = blockIdx.x;
+  const int vectors = cols / kVectorElems;
+  const long long mat_vectors = static_cast<long long>(rows) * vectors;
+  const ComputeVector* row = x + static_cast<long long>(p) * mat_vectors +
+                             static_cast<long long>(r) * vectors;
+  float local = 0.0f;
+  for (int c = threadIdx.x; c < vectors; c += blockDim.x) {
+    const ComputeVector value = row[c];
+#pragma unroll
+    for (int k = 0; k < kVectorElems; ++k) {
+      const float v = AsFloatDev(value.e[k]);
+      local += v * v;
+    }
   }
   const float sum = BlockReduceSum(local);
   if (threadIdx.x == 0) {
@@ -362,6 +504,34 @@ __global__ void MuonNorMuonApplyKernel(
 // momentum buffer are fp32 and the parameter copy is `ComputeType`, so the fp32
 // streams advance `kFloatPerVector` groups at a time and the parameter stream
 // advances one vector.
+// The momentum update of one 16-byte group: `buf1` and the gradient are fp32,
+// the parameter copy is the build's compute type. One function, because the
+// standalone pass and the pass that also states the Frobenius partials do the
+// same arithmetic.
+__device__ __forceinline__ ComputeVector MuonMomentumStep(
+    const FloatVector* __restrict__ gbase, FloatVector* __restrict__ bbase,
+    float momentum, bool nesterov, float scale) {
+  ComputeVector value;
+  FloatVector next[kFloatPerVector];
+#pragma unroll
+  for (int j = 0; j < kFloatPerVector; ++j) {
+    const FloatVector g = gbase[j];
+    const FloatVector b = bbase[j];
+#pragma unroll
+    for (int s = 0; s < 4; ++s) {
+      const float gr = g.e[s] * scale;
+      const float bv = b.e[s];
+      const float nb = bv + (1.0f - momentum) * (gr - bv);
+      next[j].e[s] = nb;
+      value.e[4 * j + s] =
+          ToComputeDev(nesterov ? (1.0f - momentum) * gr + momentum * nb : nb);
+    }
+  }
+#pragma unroll
+  for (int j = 0; j < kFloatPerVector; ++j) bbase[j] = next[j];
+  return value;
+}
+
 __global__ void MuonMomentumVectorKernel(long long vectors, float momentum,
                                          bool nesterov, ScalarArg grad_scale,
                                          const FloatVector* __restrict__ grads,
@@ -372,27 +542,42 @@ __global__ void MuonMomentumVectorKernel(long long vectors, float momentum,
   for (long long v =
            static_cast<long long>(blockIdx.x) * blockDim.x + threadIdx.x;
        v < vectors; v += stride) {
-    ComputeVector value = x[v];
-    const FloatVector* gbase = grads + v * kFloatPerVector;
-    FloatVector* bbase = buf1 + v * kFloatPerVector;
-    FloatVector next[kFloatPerVector];
-#pragma unroll
-    for (int j = 0; j < kFloatPerVector; ++j) {
-      const FloatVector g = gbase[j];
-      const FloatVector b = bbase[j];
-#pragma unroll
-      for (int s = 0; s < 4; ++s) {
-        const float gr = g.e[s] * scale;
-        const float bv = b.e[s];
-        const float nb = bv + (1.0f - momentum) * (gr - bv);
-        next[j].e[s] = nb;
-        value.e[4 * j + s] = ToComputeDev(
-            nesterov ? (1.0f - momentum) * gr + momentum * nb : nb);
-      }
-    }
-#pragma unroll
-    for (int j = 0; j < kFloatPerVector; ++j) bbase[j] = next[j];
+    x[v] =
+        MuonMomentumStep(grads + v * kFloatPerVector,
+                         buf1 + v * kFloatPerVector, momentum, nesterov, scale);
+  }
+}
+
+// The momentum pass and the Frobenius partials in one walk. The statistic is
+// the sum of the squares of the written values, and this pass writes every one
+// of them, so the pass that read the stack back to sum them is gone. One block
+// per (matrix, chunk), which is the geometry the separate partials pass uses,
+// so the partials buffer and the statistic are the ones it produced.
+__global__ void MuonMomentumPartialsVectorKernel(
+    long long chunk_vectors, long long mat_vectors, float momentum,
+    bool nesterov, ScalarArg grad_scale, const FloatVector* __restrict__ grads,
+    FloatVector* __restrict__ buf1, ComputeVector* __restrict__ x,
+    int blocks_per_matrix, double* __restrict__ partials) {
+  long long begin = 0;
+  long long end = 0;
+  MuonChunkRange(chunk_vectors, mat_vectors, &begin, &end);
+  const float scale = grad_scale.host();
+  double local = 0.0;
+  for (long long v = begin + threadIdx.x; v < end; v += blockDim.x) {
+    const ComputeVector value =
+        MuonMomentumStep(grads + v * kFloatPerVector,
+                         buf1 + v * kFloatPerVector, momentum, nesterov, scale);
     x[v] = value;
+#pragma unroll
+    for (int k = 0; k < kVectorElems; ++k) {
+      const double e = AsFloatDev(value.e[k]);
+      local += e * e;
+    }
+  }
+  const double sum = BlockReduceSum(local);
+  if (threadIdx.x == 0) {
+    partials[static_cast<long long>(blockIdx.y) * blocks_per_matrix +
+             blockIdx.x] = sum;
   }
 }
 
@@ -482,22 +667,65 @@ __global__ void MuonAxpbyVectorKernel(long long vectors, float ca,
   }
 }
 
+// The last Polar Express combination and the Muon+ partials in one walk, for
+// the same reason as the momentum pass: this pass writes the whole stack, so
+// the sum of the squares of the written values costs no second read. The
+// geometry is the partials pass's (one block per (matrix, chunk)), and the
+// caller states this form only for the final iteration.
+__global__ void MuonAxpbyPartialsVectorKernel(
+    long long chunk_vectors, long long mat_vectors, float ca,
+    ComputeVector* __restrict__ x, const ComputeVector* __restrict__ prod,
+    int blocks_per_matrix, double* __restrict__ partials) {
+  long long begin = 0;
+  long long end = 0;
+  MuonChunkRange(chunk_vectors, mat_vectors, &begin, &end);
+  double local = 0.0;
+  for (long long v = begin + threadIdx.x; v < end; v += blockDim.x) {
+    const ComputeVector p = prod[v];
+    ComputeVector value = x[v];
+#pragma unroll
+    for (int k = 0; k < kVectorElems; ++k) {
+      value.e[k] =
+          ToComputeDev(ca * AsFloatDev(value.e[k]) + AsFloatDev(p.e[k]));
+      const double e = AsFloatDev(value.e[k]);
+      local += e * e;
+    }
+    x[v] = value;
+  }
+  const double sum = BlockReduceSum(local);
+  if (threadIdx.x == 0) {
+    partials[static_cast<long long>(blockIdx.y) * blocks_per_matrix +
+             blockIdx.x] = sum;
+  }
+}
+
 int GridSize(long long count, int threads) {
   const long long blocks = (count + threads - 1) / threads;
   constexpr long long kMaxBlocks = 512;
   return static_cast<int>(blocks < kMaxBlocks ? blocks : kMaxBlocks);
 }
 
-// Cached working buffers for MuonUpdate. cudaMalloc/cudaFree synchronize the
-// device and dominate the update when they run once per group per step, so the
-// buffers are allocated once at the largest size any group needs and reused.
-// They are per device thread, so two device threads do not share one buffer.
-thread_local ComputeType* g_muon_workspace = nullptr;
-thread_local std::size_t g_muon_workspace_capacity = 0;
-thread_local float* g_muon_scratch = nullptr;
-thread_local std::size_t g_muon_scratch_capacity = 0;
-thread_local double* g_muon_partials = nullptr;
-thread_local std::size_t g_muon_partials_capacity = 0;
+// Cached working buffers, one set per lane (`backends/cuda/device.h`, the
+// lanes). cudaMalloc/cudaFree synchronize the device and dominate the update
+// when they run once per group per step, so the buffers are allocated once per
+// lane at the largest size any group needs and reused. They are per device
+// thread and per lane, so neither two device threads nor two lanes share one
+// buffer: a lane's stack is being written while the other lane works.
+struct MuonLaneWorkspace {
+  ComputeType* workspace = nullptr;
+  std::size_t workspace_capacity = 0;
+  float* scratch = nullptr;
+  std::size_t scratch_capacity = 0;
+  double* partials = nullptr;
+  std::size_t partials_capacity = 0;
+};
+
+thread_local MuonLaneWorkspace g_muon_lane[cuda_backend::kLaneCount];
+
+// The cached buffers of the lane this thread is filling.
+MuonLaneWorkspace& LaneWorkspace() {
+  return g_muon_lane[cuda_backend::CurrentLane()];
+}
 
 // Grows the three cached buffers to the sizes the caller asks for, which is
 // `[x | prod | a | b]` in `ComputeType`, `[stat | vmean | scale]` in floats,
@@ -507,23 +735,46 @@ thread_local std::size_t g_muon_partials_capacity = 0;
 // therefore the statistic cannot drift between them.
 void EnsureMuonWorkspace(std::size_t elements, std::size_t scratch_floats,
                          std::size_t partial_doubles) {
-  if (elements > g_muon_workspace_capacity) {
-    if (g_muon_workspace != nullptr) Free(g_muon_workspace);
-    g_muon_workspace =
+  MuonLaneWorkspace& lane = LaneWorkspace();
+  if (elements > lane.workspace_capacity) {
+    if (lane.workspace != nullptr) Free(lane.workspace);
+    lane.workspace =
         static_cast<ComputeType*>(Alloc(elements * sizeof(ComputeType)));
-    g_muon_workspace_capacity = elements;
+    lane.workspace_capacity = elements;
   }
-  if (scratch_floats > g_muon_scratch_capacity) {
-    if (g_muon_scratch != nullptr) Free(g_muon_scratch);
-    g_muon_scratch = static_cast<float*>(Alloc(scratch_floats * sizeof(float)));
-    g_muon_scratch_capacity = scratch_floats;
+  if (scratch_floats > lane.scratch_capacity) {
+    if (lane.scratch != nullptr) Free(lane.scratch);
+    lane.scratch = static_cast<float*>(Alloc(scratch_floats * sizeof(float)));
+    lane.scratch_capacity = scratch_floats;
   }
-  if (partial_doubles > g_muon_partials_capacity) {
-    if (g_muon_partials != nullptr) Free(g_muon_partials);
-    g_muon_partials =
+  if (partial_doubles > lane.partials_capacity) {
+    if (lane.partials != nullptr) Free(lane.partials);
+    lane.partials =
         static_cast<double*>(Alloc(partial_doubles * sizeof(double)));
-    g_muon_partials_capacity = partial_doubles;
+    lane.partials_capacity = partial_doubles;
   }
+}
+
+// The working set one group needs: the three sizes `EnsureMuonWorkspace` takes.
+// One function, so the pass that sizes both lanes before the pipeline starts
+// and the pass that runs a group cannot ask for different buffers.
+struct MuonWorkspaceSizes {
+  std::size_t elements = 0;
+  std::size_t scratch_floats = 0;
+  std::size_t partials = 0;
+};
+
+MuonWorkspaceSizes SizesFor(const MuonParams& params) {
+  const int num_params = params.num_params > 0 ? params.num_params : 1;
+  const int rows = params.rows;
+  const int cols = params.cols;
+  const long long mat = static_cast<long long>(rows) * cols;
+  const long long total = static_cast<long long>(num_params) * mat;
+  const int min_dim = rows < cols ? rows : cols;
+  const long long min_sq = static_cast<long long>(min_dim) * min_dim;
+  return {static_cast<std::size_t>(2 * total + 2 * min_sq * num_params),
+          MuonFusedScratchFloats(num_params, rows, cols),
+          static_cast<std::size_t>(MuonPartialBlocks(mat)) * num_params};
 }
 
 }  // namespace
@@ -567,17 +818,17 @@ void MuonUpdate(const MuonParams& params, const float* stacked_grads,
   const std::size_t stat_len = static_cast<std::size_t>(num_params);
   const std::size_t vmean_len =
       static_cast<std::size_t>(num_params) * red_index;
-  EnsureMuonWorkspace(static_cast<std::size_t>(2 * total + 2 * min_total),
-                      MuonFusedScratchFloats(num_params, rows, cols),
-                      static_cast<std::size_t>(partial_blocks) * num_params);
-  ComputeType* x = g_muon_workspace;
+  const MuonWorkspaceSizes sizes = SizesFor(params);
+  EnsureMuonWorkspace(sizes.elements, sizes.scratch_floats, sizes.partials);
+  MuonLaneWorkspace& lane = LaneWorkspace();
+  ComputeType* x = lane.workspace;
   ComputeType* prod = x + total;
   ComputeType* a = prod + total;
   ComputeType* b = a + min_total;
-  float* stat = g_muon_scratch;
+  float* stat = lane.scratch;
   float* vmean = stat + MuonScratchOffset(stat_len);
   float* scale = vmean + MuonScratchOffset(vmean_len);
-  double* partials_dev = g_muon_partials;
+  double* partials_dev = lane.partials;
 
   // The fused path, when the group is one the folds pay for
   // (`MuonFusedSelected`, section 4's shape rule). It runs the whole stage out
@@ -585,7 +836,7 @@ void MuonUpdate(const MuonParams& params, const float* stacked_grads,
   // it and one that does not are interchangeable at this seam.
   if (MuonFusedSelected(params)) {
     MuonFusedUpdate(params, stacked_grads, stacked_master, stacked_values, buf1,
-                    buf2, g_muon_workspace, g_muon_scratch, g_muon_partials);
+                    buf2, lane.workspace, lane.scratch, lane.partials);
     return;
   }
 
@@ -594,37 +845,87 @@ void MuonUpdate(const MuonParams& params, const float* stacked_grads,
   const int min_grid = GridSize(min_total, kThreads);
   const dim3 partial_grid(partial_blocks, num_params);
   const int col_blocks = (cols + kThreads - 1) / kThreads;
+  // The chunk of one matrix that one partials block covers, in 16-byte groups.
+  // `MuonPartialBlocks` states the block count, so this is the slice the scalar
+  // partials pass takes as well.
+  const long long chunk = (mat + partial_blocks - 1) / partial_blocks;
+  const long long chunk_vectors = chunk / kVectorElems;
+  const long long mat_vectors = mat / kVectorElems;
+  // True when a whole number of 16-byte groups covers both the matrix and the
+  // chunk. Then a pass that writes the stack states the statistic of its own
+  // write, and the pass that read the stack back to sum it is not issued.
+  const bool write_gives_partials =
+      mat % kVectorElems == 0 && chunk % kVectorElems == 0;
+  // The same question for the `min x min` combination of one iteration and for
+  // the final combination, which also states the Muon+ partials.
+  const bool b_vectors =
+      min_total % kVectorElems == 0 && VectorReady(min_total, {a, b});
+  const bool axpby_states_renorm =
+      write_gives_partials && VectorReady(total, {x, prod});
 
-  // The whole-matrix statistic of every matrix of the group, from one blocked
-  // partial pass and one short finish.
-  const auto matrix_stat = [&](MatrixStat mode, float target) {
-    cuda_backend::Launch(MuonMatrixPartialsKernel, partial_grid, dim3(kThreads),
-                         0, rows, cols, x, partial_blocks, partials_dev);
+  // The statistic of every matrix, from partials a pass has already written.
+  const auto matrix_finish = [&](MatrixStat mode, float target) {
     cuda_backend::Launch(MuonMatrixStatKernel, dim3(1), dim3(kThreads), 0,
                          num_params, partial_blocks, mode, target, partials_dev,
                          stat);
   };
+  // The whole-matrix statistic of every matrix of the group, from one blocked
+  // partial pass and one short finish.
+  const auto matrix_stat = [&](MatrixStat mode, float target) {
+    if (write_gives_partials && VectorReady(mat, {x})) {
+      cuda_backend::Launch(MuonMatrixPartialsVectorKernel, partial_grid,
+                           dim3(kThreads), 0, chunk_vectors, mat_vectors,
+                           reinterpret_cast<const ComputeVector*>(x),
+                           partial_blocks, partials_dev);
+    } else {
+      cuda_backend::Launch(MuonMatrixPartialsKernel, partial_grid,
+                           dim3(kThreads), 0, rows, cols, x, partial_blocks,
+                           partials_dev);
+    }
+    matrix_finish(mode, target);
+  };
 
   // The clip scale is either the host value or a device scalar the reduction
   // wrote, so the optimizer step needs no host read of the clip.
-  if (VectorReady(total, {x, stacked_grads, buf1})) {
-    const int vector_grid = VectorGrid(total / kVectorElems, kThreads);
-    cuda_backend::Launch(MuonMomentumVectorKernel, dim3(vector_grid),
-                         dim3(kThreads), 0, total / kVectorElems,
-                         params.momentum, params.nesterov, params.grad_scale,
-                         reinterpret_cast<const FloatVector*>(stacked_grads),
-                         reinterpret_cast<FloatVector*>(buf1),
-                         reinterpret_cast<ComputeVector*>(x));
+  const bool momentum_states_frobenius =
+      write_gives_partials && VectorReady(total, {x, stacked_grads, buf1});
+  if (momentum_states_frobenius) {
+    cuda_backend::Launch(
+        MuonMomentumPartialsVectorKernel, partial_grid, dim3(kThreads), 0,
+        chunk_vectors, mat_vectors, params.momentum, params.nesterov,
+        params.grad_scale, reinterpret_cast<const FloatVector*>(stacked_grads),
+        reinterpret_cast<FloatVector*>(buf1),
+        reinterpret_cast<ComputeVector*>(x), partial_blocks, partials_dev);
   } else {
-    cuda_backend::Launch(MuonMomentumKernel, dim3(elem_grid), dim3(kThreads), 0,
-                         total, params.momentum, params.nesterov,
-                         params.grad_scale, stacked_grads, buf1, x);
+    if (VectorReady(total, {x, stacked_grads, buf1})) {
+      const int vector_grid = VectorGrid(total / kVectorElems, kThreads);
+      cuda_backend::Launch(MuonMomentumVectorKernel, dim3(vector_grid),
+                           dim3(kThreads), 0, total / kVectorElems,
+                           params.momentum, params.nesterov, params.grad_scale,
+                           reinterpret_cast<const FloatVector*>(stacked_grads),
+                           reinterpret_cast<FloatVector*>(buf1),
+                           reinterpret_cast<ComputeVector*>(x));
+    } else {
+      cuda_backend::Launch(MuonMomentumKernel, dim3(elem_grid), dim3(kThreads),
+                           0, total, params.momentum, params.nesterov,
+                           params.grad_scale, stacked_grads, buf1, x);
+    }
   }
   // MuonEq: each row to the mean row norm, then the matrix to unit Frobenius
   // norm, which is what makes the Polar Express coefficients apply.
-  matrix_stat(MatrixStat::kFrobenius, 0.0f);
-  cuda_backend::Launch(MuonEquilibrateRowKernel, dim3(rows, num_params),
-                       dim3(kThreads), 0, rows, cols, x, stat);
+  if (!momentum_states_frobenius) {
+    matrix_stat(MatrixStat::kFrobenius, 0.0f);
+  } else {
+    matrix_finish(MatrixStat::kFrobenius, 0.0f);
+  }
+  if (cols % kVectorElems == 0 && VectorReady(total, {x, stat})) {
+    cuda_backend::Launch(MuonEquilibrateRowVectorKernel, dim3(rows, num_params),
+                         dim3(kThreads), 0, rows, cols,
+                         reinterpret_cast<ComputeVector*>(x), stat);
+  } else {
+    cuda_backend::Launch(MuonEquilibrateRowKernel, dim3(rows, num_params),
+                         dim3(kThreads), 0, rows, cols, x, stat);
+  }
   matrix_stat(MatrixStat::kEquilibrationDivisor, 0.0f);
   if (mat % kVectorElems == 0 && VectorReady(total, {x, stat})) {
     const int vector_grid = VectorGrid(total / kVectorElems, kThreads);
@@ -650,8 +951,17 @@ void MuonUpdate(const MuonParams& params, const float* stacked_grads,
       MuonBatchedGemm(muon_shape::SquareSquareGemm(rows, cols, num_params), a,
                       a, b);
 
-      cuda_backend::Launch(MuonBKernel, dim3(min_grid), dim3(kThreads), 0,
-                           min_total, cb, cc, a, b, b);
+      if (b_vectors) {
+        const int b_grid = VectorGrid(min_total / kVectorElems, kThreads);
+        cuda_backend::Launch(MuonBVectorKernel, dim3(b_grid), dim3(kThreads), 0,
+                             min_total / kVectorElems, cb, cc,
+                             reinterpret_cast<const ComputeVector*>(a),
+                             reinterpret_cast<const ComputeVector*>(b),
+                             reinterpret_cast<ComputeVector*>(b));
+      } else {
+        cuda_backend::Launch(MuonBKernel, dim3(min_grid), dim3(kThreads), 0,
+                             min_total, cb, cc, a, b, b);
+      }
 
       // prod = X B (rows x cols).
       MuonBatchedGemm(muon_shape::ApplyGemm(rows, cols, num_params), x, b,
@@ -665,15 +975,32 @@ void MuonUpdate(const MuonParams& params, const float* stacked_grads,
       MuonBatchedGemm(muon_shape::SquareSquareGemm(rows, cols, num_params), a,
                       a, b);
 
-      cuda_backend::Launch(MuonBKernel, dim3(min_grid), dim3(kThreads), 0,
-                           min_total, cb, cc, a, b, b);
+      if (b_vectors) {
+        const int b_grid = VectorGrid(min_total / kVectorElems, kThreads);
+        cuda_backend::Launch(MuonBVectorKernel, dim3(b_grid), dim3(kThreads), 0,
+                             min_total / kVectorElems, cb, cc,
+                             reinterpret_cast<const ComputeVector*>(a),
+                             reinterpret_cast<const ComputeVector*>(b),
+                             reinterpret_cast<ComputeVector*>(b));
+      } else {
+        cuda_backend::Launch(MuonBKernel, dim3(min_grid), dim3(kThreads), 0,
+                             min_total, cb, cc, a, b, b);
+      }
 
       // prod = B X (rows x cols).
       MuonBatchedGemm(muon_shape::ApplyGemm(rows, cols, num_params), b, x,
                       prod);
     }
 
-    if (VectorReady(total, {x, prod})) {
+    // The final combination can state the Muon+ partials of its own write, so
+    // the pass that read the stack back for them is not issued.
+    if (it + 1 == ns_steps && axpby_states_renorm) {
+      cuda_backend::Launch(MuonAxpbyPartialsVectorKernel, partial_grid,
+                           dim3(kThreads), 0, chunk_vectors, mat_vectors, ca,
+                           reinterpret_cast<ComputeVector*>(x),
+                           reinterpret_cast<const ComputeVector*>(prod),
+                           partial_blocks, partials_dev);
+    } else if (VectorReady(total, {x, prod})) {
       const int vector_grid = VectorGrid(total / kVectorElems, kThreads);
       cuda_backend::Launch(MuonAxpbyVectorKernel, dim3(vector_grid),
                            dim3(kThreads), 0, total / kVectorElems, ca,
@@ -687,7 +1014,12 @@ void MuonUpdate(const MuonParams& params, const float* stacked_grads,
 
   // Muon+ renormalisation: the Frobenius norm snaps back to sqrt(min) of the
   // matrix's extents.
-  matrix_stat(MatrixStat::kRenormScale, sqrtf(static_cast<float>(min_dim)));
+  const float renorm_target = sqrtf(static_cast<float>(min_dim));
+  if (ns_steps > 0 && axpby_states_renorm) {
+    matrix_finish(MatrixStat::kRenormScale, renorm_target);
+  } else {
+    matrix_stat(MatrixStat::kRenormScale, renorm_target);
+  }
   if (mat % kVectorElems == 0 && VectorReady(total, {x, stat})) {
     const int vector_grid = VectorGrid(total / kVectorElems, kThreads);
     cuda_backend::Launch(MuonScaleMatricesVectorKernel, dim3(vector_grid),
@@ -700,9 +1032,20 @@ void MuonUpdate(const MuonParams& params, const float* stacked_grads,
 
   // NorMuon: one mean square per row (or per column), the factored second
   // moment, then the normalized step.
+  // The row statistic has a wide form and the column one does not: a thread
+  // that owns `kVectorElems` columns walks the rows with `kVectorElems` fewer
+  // threads, and that cost this kernel 3.2 times its time in lost latency
+  // hiding at the `big` profile. The column walk therefore keeps one thread per
+  // column, whose warp still reads 64 contiguous bytes of a row.
   if (reduce_cols) {
-    cuda_backend::Launch(MuonRowMeanSquareKernel, dim3(rows, num_params),
-                         dim3(kThreads), 0, rows, cols, x, vmean);
+    if (cols % kVectorElems == 0 && VectorReady(total, {x, vmean})) {
+      cuda_backend::Launch(
+          MuonRowMeanSquareVectorKernel, dim3(rows, num_params), dim3(kThreads),
+          0, rows, cols, reinterpret_cast<const ComputeVector*>(x), vmean);
+    } else {
+      cuda_backend::Launch(MuonRowMeanSquareKernel, dim3(rows, num_params),
+                           dim3(kThreads), 0, rows, cols, x, vmean);
+    }
   } else {
     cuda_backend::Launch(MuonColMeanSquareKernel, dim3(col_blocks, num_params),
                          dim3(kThreads), 0, rows, cols, x, vmean);

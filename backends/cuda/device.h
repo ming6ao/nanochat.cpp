@@ -18,7 +18,65 @@ namespace cuda_backend {
 // uses the legacy default stream (a null handle) so kernel launches, the
 // synchronous cudaMemcpy/cudaMemset calls below, and kernels::Synchronize()
 // stay ordered without any extra bookkeeping.
+//
+// A caller inside a `LaneScope` gets that lane's stream instead; see the lanes
+// below.
 cudaStream_t Stream();
+
+// ---------------------------------------------------------------------------
+// Execution lanes
+// ---------------------------------------------------------------------------
+//
+// A stateful stage that states several independent groups of work can fill the
+// device with one group's products while another group's elementwise passes
+// run, because the tensor pipes and the memory system are idle in turn on a
+// chain of dependent passes. A lane is one of the backend's own streams. Lane 0
+// is the legacy default stream, which every entry uses unless it states
+// another; lane 1 is a non-blocking stream, created on first use, so work on it
+// does not order itself against the legacy default stream and the two lanes
+// really do run at once. A stream that synchronized with the default stream by
+// default would serialize the two and buy nothing, which is why the flag is
+// `cudaStreamNonBlocking` and not the default.
+//
+// A lane is a *thread-local* choice, and `LaneScope` makes it for the length of
+// one scope: every launch, copy, and memset inside the scope runs on that
+// lane's stream. `kernels::OptimizerStage` is the only entry in the tree that
+// selects a lane; it joins the lanes before it returns, so no other entry has
+// to know that a second stream exists. `Synchronize()` drains the device, so it
+// covers every lane.
+//
+// The emulated backend answers `LaneUsable` with false. It runs one kernel at a
+// time, so there is nothing for a second lane to overlap.
+constexpr int kLaneCount = 2;
+
+// The lane the calling thread is filling. 0 until a `LaneScope` states another.
+int CurrentLane();
+
+// True when `lane` is one this backend can fill at the same time as lane 0: the
+// stream was created and the two events the join needs were created with it. A
+// device that refuses either keeps the sequential schedule, and the caller
+// falls back to it with no value changed.
+bool LaneUsable(int lane);
+
+// Makes lane `lane` wait for everything the calling thread's current stream has
+// queued, and makes the current stream wait for lane `lane`. A stage that fills
+// lane 1 calls the first before it starts and the second before it returns,
+// which is what keeps the seam's one-stream ordering for every later entry.
+void LaneWaitForCurrent(int lane);
+void CurrentWaitForLane(int lane);
+
+// Selects `lane` for the lifetime of the scope and restores the one in force
+// when the scope was entered, so nested scopes compose.
+class LaneScope {
+ public:
+  explicit LaneScope(int lane);
+  ~LaneScope();
+  LaneScope(const LaneScope&) = delete;
+  LaneScope& operator=(const LaneScope&) = delete;
+
+ private:
+  int previous_;
+};
 
 // Fail-fast wrapper around a CUDA runtime call. The seam has no error channel,
 // so an unrecoverable driver error aborts rather than silently producing

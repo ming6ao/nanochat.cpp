@@ -1788,6 +1788,28 @@ void MuonUpdate(const MuonParams& params, const float* stacked_grads,
   }
 }
 
+void OptimizerStage(const AdamWGroupArgs* adamw, int adamw_count,
+                    const MuonGroupArgs* muon, int muon_count) {
+  // One stream and one queue of loops, so the two halves run in the order the
+  // caller stated them: the AdamW parameters, then the Muon groups. The
+  // reference backend has nothing to overlap them on, and the answer is the
+  // answer the two single-family entries give when a caller writes the loops
+  // itself.
+  if (adamw != nullptr) {
+    for (int i = 0; i < adamw_count; ++i) {
+      const AdamWGroupArgs& record = adamw[i];
+      AdamWUpdate(record.n, record.params, record.master, record.value,
+                  record.grads, record.m, record.v);
+    }
+  }
+  if (muon == nullptr) return;
+  for (int i = 0; i < muon_count; ++i) {
+    const MuonGroupArgs& group = muon[i];
+    MuonUpdate(group.params, group.stacked_grads, group.stacked_master,
+               group.stacked_values, group.buf1, group.buf2);
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Reductions (the primitive tier's two entries)
 // ---------------------------------------------------------------------------

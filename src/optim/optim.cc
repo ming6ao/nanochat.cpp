@@ -142,6 +142,10 @@ struct MuonGroup {
   float* stacked_master = nullptr;
   ComputeType* stacked_values = nullptr;
   const GradientType* stacked_grads = nullptr;
+  // The gathered gradient stack of a group the model did not lay out as one
+  // run. Each such group owns its stack, because the whole stage is one
+  // `OptimizerStage` call and two groups cannot share one buffer inside it.
+  GradientType* stack = nullptr;
   float* buf1 = nullptr;
   float* buf2 = nullptr;
 };
@@ -189,22 +193,26 @@ class NanochatOptimizer final : public Optimizer {
     const float lrm = lr_multiplier_override_ >= 0.0f
                           ? lr_multiplier_override_
                           : scheduler_.LrMultiplier(step);
-
+    // The AdamW records, refilled each step for the same reason: the rate is
+    // the step's.
+    adamw_args_.clear();
     for (AdamWGroup& group : adamw_groups_) {
       for (std::size_t i = 0; i < group.params.size(); ++i) {
-        AdamWParams params;
-        params.lr = group.lr * lrm;
-        params.beta1 = group.beta1;
-        params.beta2 = group.beta2;
-        params.eps = group.eps;
-        params.weight_decay = group.weight_decay;
-        params.step = step;
-        params.grad_scale.dev = grad_scale_dev;
-        kernels::AdamWUpdate(static_cast<int>(group.params[i].count), params,
-                             group.params[i].master, group.params[i].value,
-                             group.params[i].grad,
-                             group.m + group.moment_offsets[i],
-                             group.v + group.moment_offsets[i]);
+        AdamWGroupArgs record;
+        record.n = static_cast<int>(group.params[i].count);
+        record.params.lr = group.lr * lrm;
+        record.params.beta1 = group.beta1;
+        record.params.beta2 = group.beta2;
+        record.params.eps = group.eps;
+        record.params.weight_decay = group.weight_decay;
+        record.params.step = step;
+        record.params.grad_scale.dev = grad_scale_dev;
+        record.master = group.params[i].master;
+        record.value = group.params[i].value;
+        record.grads = group.params[i].grad;
+        record.m = group.m + group.moment_offsets[i];
+        record.v = group.v + group.moment_offsets[i];
+        adamw_args_.push_back(record);
       }
     }
 
@@ -214,26 +222,40 @@ class NanochatOptimizer final : public Optimizer {
     const float momentum = scheduler_.MuonMomentum(step);
     const float muon_weight_decay = scheduler_.WeightDecay(step);
 
+    // The set is the step's: a refilled list, because the learning rate and the
+    // momentum of every group are the step's own.
+    muon_args_.clear();
     for (MuonGroup& group : muon_groups_) {
       GatherStackedGrads(group);
       GatherStackedMaster(group);
-      MuonParams params;
-      params.num_params = group.num_params;
-      params.rows = group.rows;
-      params.cols = group.cols;
-      params.lr = group.lr * lrm;
-      params.momentum = momentum;
-      params.beta2 = config_.muon_beta2;
-      params.weight_decay = muon_weight_decay;
-      params.ns_steps = config_.muon_ns_steps;
-      params.red_dim = group.red_dim;
-      params.nesterov = true;
-      params.grad_scale.dev = grad_scale_dev;
-      kernels::MuonUpdate(
-          params, group.packed ? group.stacked_grads : muon_stack_,
-          group.stacked_master, group.stacked_values, group.buf1, group.buf2);
-      ScatterStacked(group);
+      MuonGroupArgs args;
+      args.params.num_params = group.num_params;
+      args.params.rows = group.rows;
+      args.params.cols = group.cols;
+      args.params.lr = group.lr * lrm;
+      args.params.momentum = momentum;
+      args.params.beta2 = config_.muon_beta2;
+      args.params.weight_decay = muon_weight_decay;
+      args.params.ns_steps = config_.muon_ns_steps;
+      args.params.red_dim = group.red_dim;
+      args.params.nesterov = true;
+      args.params.grad_scale.dev = grad_scale_dev;
+      args.stacked_grads = group.packed ? group.stacked_grads : group.stack;
+      args.stacked_master = group.stacked_master;
+      args.stacked_values = group.stacked_values;
+      args.buf1 = group.buf1;
+      args.buf2 = group.buf2;
+      muon_args_.push_back(args);
     }
+    // One call for the whole stage: the AdamW parameters and the Muon groups.
+    // Neither half reads a buffer of the other, so the backend chooses the
+    // order and runs how much of it at once it likes; the gathers above and the
+    // scatters below stay outside the call, so no parameter buffer is touched
+    // by two groups inside it.
+    kernels::OptimizerStage(
+        adamw_args_.data(), static_cast<int>(adamw_args_.size()),
+        muon_args_.data(), static_cast<int>(muon_args_.size()));
+    for (MuonGroup& group : muon_groups_) ScatterStacked(group);
 
     // The pre-clip norm stays on the device; the accessor copies it back. A
     // caller that does not read it therefore pays neither a copy nor a drain.
@@ -533,22 +555,14 @@ class NanochatOptimizer final : public Optimizer {
                       CopyDir::kHostToDevice);
     }
 
-    // One reusable gradient stack, sized for the widest Muon group:
-    // `MuonUpdate` reads `[num_params, rows, cols]`, and each group is gathered
-    // into this buffer immediately before its update. A packed group needs no
-    // stack, because the model's slab already is one.
-    std::int64_t stack_len = 0;
-    for (MuonGroup& group : muon_groups_) {
-      group.packed = PackedRun(group);
-      if (group.packed) continue;
-      const std::int64_t len =
-          static_cast<std::int64_t>(group.num_params) * group.mat;
-      if (len > stack_len) stack_len = len;
-    }
-    if (stack_len > 0) {
-      muon_stack_ =
-          static_cast<GradientType*>(kernels::Alloc(GradientBytes(stack_len)));
-    }
+    // A gathered gradient stack per group the model did not lay out as one run:
+    // `MuonUpdate` reads `[num_params, rows, cols]`, and the whole Muon stage
+    // is one `OptimizerStage` call, so a group cannot borrow a buffer another
+    // group is using at the same time. A packed group needs no stack at all,
+    // because the model's slab already is one, so only the odd shapes allocate.
+    // One stack per group is at most one fp32 copy of a group's gradients, and
+    // the shapes that need one are the ones no slab holds.
+    for (MuonGroup& group : muon_groups_) group.packed = PackedRun(group);
     // One two-element buffer: the norm and the clip scale.
     norm_dev_ = static_cast<float*>(kernels::Alloc(2 * sizeof(float)));
 
@@ -567,6 +581,12 @@ class NanochatOptimizer final : public Optimizer {
       }
     }
 
+    muon_args_.reserve(muon_groups_.size());
+    std::size_t adamw_records = 0;
+    for (const AdamWGroup& group : adamw_groups_) {
+      adamw_records += group.params.size();
+    }
+    adamw_args_.reserve(adamw_records);
     for (MuonGroup& group : muon_groups_) {
       const std::int64_t mat_total =
           static_cast<std::int64_t>(group.num_params) * group.mat;
@@ -590,6 +610,8 @@ class NanochatOptimizer final : public Optimizer {
               static_cast<std::size_t>(mat_total) * sizeof(float)));
         }
         group.stacked_grads = nullptr;
+        group.stack = static_cast<GradientType*>(
+            kernels::Alloc(GradientBytes(mat_total)));
       }
       group.buf1 = static_cast<float*>(
           kernels::Alloc(static_cast<std::size_t>(mat_total) * sizeof(float)));
@@ -608,7 +630,6 @@ class NanochatOptimizer final : public Optimizer {
   }
 
   void Release() {
-    if (muon_stack_ != nullptr) kernels::Free(muon_stack_);
     if (norm_grads_ != nullptr) kernels::Free(norm_grads_);
     if (norm_counts_ != nullptr) kernels::Free(norm_counts_);
     if (norm_dev_ != nullptr) kernels::Free(norm_dev_);
@@ -629,8 +650,8 @@ class NanochatOptimizer final : public Optimizer {
       }
       if (group.buf1 != nullptr) kernels::Free(group.buf1);
       if (group.buf2 != nullptr) kernels::Free(group.buf2);
+      if (group.stack != nullptr) kernels::Free(group.stack);
     }
-    muon_stack_ = nullptr;
     norm_grads_ = nullptr;
     norm_counts_ = nullptr;
     norm_dev_ = nullptr;
@@ -658,14 +679,14 @@ class NanochatOptimizer final : public Optimizer {
     return true;
   }
 
-  // Gather one Muon group's gradients into the reusable stack, in the group's
+  // Gather one Muon group's gradients into its own stack, in the group's
   // parameter order, so the kernel sees the `[num_params, rows, cols]` layout
   // the flat buffer used to provide. A packed group skips this: its gradients
   // are already the stack.
   void GatherStackedGrads(const MuonGroup& group) {
     if (group.packed) return;
     for (int i = 0; i < group.num_params; ++i) {
-      kernels::Memcpy(muon_stack_ + static_cast<std::int64_t>(i) * group.mat,
+      kernels::Memcpy(group.stack + static_cast<std::int64_t>(i) * group.mat,
                       group.params[static_cast<std::size_t>(i)].grad,
                       GradientBytes(group.mat), CopyDir::kDeviceToDevice);
     }
@@ -711,7 +732,11 @@ class NanochatOptimizer final : public Optimizer {
   const GradientType** norm_grads_ = nullptr;  // device table, `num_spans_`
   int* norm_counts_ = nullptr;                 // device table, `num_spans_`
   int num_spans_ = 0;
-  GradientType* muon_stack_ = nullptr;
+  // One entry per Muon group, refilled each step: the learning rate and the
+  // momentum of the stage are the step's, so the set is the step's too.
+  std::vector<MuonGroupArgs> muon_args_;
+  // One entry per AdamW parameter, refilled each step for the same reason.
+  std::vector<AdamWGroupArgs> adamw_args_;
   float* norm_dev_ = nullptr;
   std::int64_t total_count_ = 0;
   // The norm, and whether the device holds a newer one. The accessor is
