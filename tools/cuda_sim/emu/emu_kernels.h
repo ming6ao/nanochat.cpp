@@ -115,6 +115,12 @@ void EmuMuonUpdate(const MuonParams& params, const float* stacked_grads,
                    float* stacked_master, ComputeType* stacked_values,
                    float* buf1, float* buf2);
 
+// The optimizer stage: both halves of a step in one call. The engine has one
+// lane and no schedule to choose, so it runs the AdamW records and then the
+// Muon groups, which is the order the caller stated.
+void EmuOptimizerStage(const AdamWGroupArgs* adamw, int adamw_count,
+                       const MuonGroupArgs* muon, int muon_count);
+
 void EmuRowReduce(const RowReduceParams& params, const ComputeType* a,
                   float* out);
 

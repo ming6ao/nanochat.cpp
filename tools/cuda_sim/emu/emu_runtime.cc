@@ -369,6 +369,23 @@ namespace nanochat {
 namespace cuda_backend {
 
 cudaStream_t Stream() { return nullptr; }
+
+// The lanes (`backends/cuda/device.h`). The engine runs one kernel at a time
+// and completes it where it is written, so there is nothing for a second stream
+// to overlap and the answer is the ordered path: `LaneUsable` is false for
+// every lane, the joins have nothing to wait for, and a `LaneScope` never moves
+// off lane 0. The kernel bodies that ask are the device sources, so the answers
+// live here rather than in the emulated source.
+int CurrentLane() { return 0; }
+bool LaneUsable(int lane) {
+  (void)lane;
+  return false;
+}
+void LaneWaitForCurrent(int lane) { (void)lane; }
+void CurrentWaitForLane(int lane) { (void)lane; }
+LaneScope::LaneScope(int lane) : previous_(0) { (void)lane; }
+LaneScope::~LaneScope() = default;
+
 void CheckCuda(cudaError_t status, const char* what) {
   if (status != cudaSuccess) {
     std::fprintf(stderr, "emu: %s failed with status %d\n", what, status);

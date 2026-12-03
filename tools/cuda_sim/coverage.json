@@ -90,6 +90,11 @@
       "emulated": "EmuMuonUpdate",
       "note": "the seam's Muon entry, `muon.cu`: momentum, equilibration, three Polar Express products over the stack, renormalisation, the NorMuon moments, and the cautious weight decay. `MuonFusedSelected` thresholds at zero elements, so every group reaches the multi-launch path this comparison drives; the fused driver behind the same entry has its own case on its own launcher (`EmuMuonFusedUpdate`). The one library call of the path, `MuonBatchedGemm`, is the engine's stand-in `muon_gemm_emu.cc`, which forwards to the seam's `Gemm`"
     },
+    "OptimizerStage": {
+      "status": "compared",
+      "emulated": "EmuOptimizerStage",
+      "note": "both halves of the optimizer stage in one call, `optimizer_stage.cu`: the AdamW records and then the Muon groups, which is the order a backend with one lane keeps, and with no AdamW half the set form of the Muon stage"
+    },
     "PointwiseBackward": {
       "status": "compared",
       "emulated": "EmuPointwiseBackward"

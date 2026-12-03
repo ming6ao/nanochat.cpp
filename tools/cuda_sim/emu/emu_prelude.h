@@ -65,6 +65,11 @@
 // entries, so the emulated backend serves `MuonUpdate` from the device source
 // and a simulator suite can compare it with the reference in one binary.
 #define MuonUpdate EmuMuonUpdate
+// The optimizer stage of one step, which states the AdamW half and the Muon
+// half in one call (`backends/cuda/kernels/optimizer_stage.cu`). Renamed
+// like the two entries it stands for, so the emulated backend serves it from
+// the device source.
+#define OptimizerStage EmuOptimizerStage
 // The warpgroup GEMM tile's launcher (`backends/cuda/gemm/gemm_wgmma.cu`). The
 // seam keeps its one `Gemm` entry point and this launcher is backend-internal,
 // so it is renamed like the seam entries: a simulator test calls

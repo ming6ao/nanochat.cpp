@@ -6622,6 +6622,276 @@
       },
       "origin": "docs/roofline.md, the attainment record; .nanochat/profiles/pgo/d20-head/iter-01/verdict.json and its two measurement.json files",
       "validated_on_host": "Modal H100 image, bf16, tools/modal/app.py H100 leg"
+    },
+        "muon_set_and_loop": {
+      "note": "**The Muon half of the optimizer stage, as one call, against the per-group loop.** One run of `//backends/cuda/kernels:muon_benchmark` on an H100 80GB HBM3 at bf16, `--profile big --muon --iters 3 --rounds 9`. The `muon:` rows are one `MuonUpdate` per group, which is the schedule the optimizer issued before seam 5. The `muon_set:` rows are the same groups through `OptimizerStage` with no AdamW records, which is the set form of the Muon stage. The buffers and the arithmetic are the same, so the pair is the schedule's own effect. **The stage reads 28.479 ms against 29.406 ms at five iterations, which is 0.927 ms or 3.2 percent.** The win grows where the chain is many short passes and shrinks where the products dominate: 6.4 percent at zero iterations, 4.8 percent at one, and 3.2 percent at five. **The five groups sum to 29.39 ms, and a perfect two-lane packing of them would finish in 16.8 ms, so the packing is not the limit and the device is.** Both kinds of kernel size their grid to the whole device, so two of them time-share one set of multiprocessors and the schedule recovers the launch tails alone. The finding for the plan that asked for this: the elementwise passes are work the device must still do, not capacity the products leave free, so no overlap schedule hides them. The revision is the commit the tree stood on; the tree also carried the uncommitted seam-5 change (`OptimizerStage`, the two lanes, and the per-group stack in `src/optim/optim.cc`), which is the change measured here.",
+      "date": "2026-12-03",
+      "revision": "6077ae8b238df1ea9f721ba27abb959e7a10fb29",
+      "device": "NVIDIA H100 80GB HBM3 (sm_90)",
+      "validated_on": "NVIDIA H100 80GB HBM3 (sm_90)",
+      "precision": "bf16",
+      "sandbox_profile": "t3-bench",
+      "host": "A Modal H100 80GB HBM3 container, built at sm_90 and bf16 by tools/modal/app.py",
+      "origin": "modal run tools/modal/app.py::gpu_job --name muon_bench --argv '[\"--profile\",\"big\",\"--muon\",\"--iters\",\"3\",\"--rounds\",\"9\",\"--json\"]'",
+      "measurement": "tools/nanochat run t3-bench -- bazel-bin/backends/cuda/kernels/muon_benchmark --profile big --muon --iters 3 --rounds 9 --json",
+      "rows": [
+        {
+          "name": "polar:big:5x12",
+          "family": "muon_orthogonalisation",
+          "phase": "optimizer",
+          "precision": "bf16",
+          "shape": "batch=10",
+          "ms": 0.07008
+        },
+        {
+          "name": "polar:big:640x1280",
+          "family": "muon_orthogonalisation",
+          "phase": "optimizer",
+          "precision": "bf16",
+          "shape": "batch=40",
+          "ms": 1.37753
+        },
+        {
+          "name": "polar:big:1280x1280",
+          "family": "muon_orthogonalisation",
+          "phase": "optimizer",
+          "precision": "bf16",
+          "shape": "batch=40",
+          "ms": 4.28668
+        },
+        {
+          "name": "polar:big:1280x5120",
+          "family": "muon_orthogonalisation",
+          "phase": "optimizer",
+          "precision": "bf16",
+          "shape": "batch=20",
+          "ms": 5.44675
+        },
+        {
+          "name": "polar:big:5120x1280",
+          "family": "muon_orthogonalisation",
+          "phase": "optimizer",
+          "precision": "bf16",
+          "shape": "batch=20",
+          "ms": 5.32889
+        },
+        {
+          "name": "polar:big:step",
+          "family": "muon_orthogonalisation",
+          "phase": "optimizer",
+          "precision": "bf16",
+          "shape": "B=16 T=1024 H=10 KV=5 D=128 wl=mixed L=20",
+          "ms": 16.4118
+        },
+        {
+          "name": "muon:big:5x12",
+          "family": "muon_orthogonalisation",
+          "phase": "optimizer",
+          "precision": "bf16",
+          "shape": "batch=10",
+          "ms": 0.123915
+        },
+        {
+          "name": "muon:big:640x1280",
+          "family": "muon_orthogonalisation",
+          "phase": "optimizer",
+          "precision": "bf16",
+          "shape": "batch=40",
+          "ms": 2.61791
+        },
+        {
+          "name": "muon:big:1280x1280",
+          "family": "muon_orthogonalisation",
+          "phase": "optimizer",
+          "precision": "bf16",
+          "shape": "batch=40",
+          "ms": 7.09534
+        },
+        {
+          "name": "muon:big:1280x5120",
+          "family": "muon_orthogonalisation",
+          "phase": "optimizer",
+          "precision": "bf16",
+          "shape": "batch=20",
+          "ms": 9.71212
+        },
+        {
+          "name": "muon:big:5120x1280",
+          "family": "muon_orthogonalisation",
+          "phase": "optimizer",
+          "precision": "bf16",
+          "shape": "batch=20",
+          "ms": 9.85362
+        },
+        {
+          "name": "muon:big:step",
+          "family": "muon_orthogonalisation",
+          "phase": "optimizer",
+          "precision": "bf16",
+          "shape": "5 groups, ns=0",
+          "ms": 7.42772
+        },
+        {
+          "name": "muon:big:step",
+          "family": "muon_orthogonalisation",
+          "phase": "optimizer",
+          "precision": "bf16",
+          "shape": "5 groups, ns=1",
+          "ms": 11.9542
+        },
+        {
+          "name": "muon:big:step",
+          "family": "muon_orthogonalisation",
+          "phase": "optimizer",
+          "precision": "bf16",
+          "shape": "5 groups, ns=5",
+          "ms": 29.4059
+        },
+        {
+          "name": "muon_set:big:step",
+          "family": "muon_orthogonalisation",
+          "phase": "optimizer",
+          "precision": "bf16",
+          "shape": "5 groups, ns=0",
+          "ms": 6.94953
+        },
+        {
+          "name": "muon_set:big:step",
+          "family": "muon_orthogonalisation",
+          "phase": "optimizer",
+          "precision": "bf16",
+          "shape": "5 groups, ns=1",
+          "ms": 11.3758
+        },
+        {
+          "name": "muon_set:big:step",
+          "family": "muon_orthogonalisation",
+          "phase": "optimizer",
+          "precision": "bf16",
+          "shape": "5 groups, ns=5",
+          "ms": 28.479
+        }
+      ]
+    },
+            "step_bench_big_lanes_pair": {
+      "note": "**The optimizer stage of a step, both points in one tree: one call against one call per record.** Two runs of the stage binary's `step_bench` at the `big` profile on an H100 80GB HBM3 at bf16: 20 layers, 10 query heads, 5 key-value heads, hidden 1280, sequence 1024, vocabulary 32768, window SSL, batch 16, twelve timed steps after two warm-up steps, and the median of the twelve. The `before` rows issue one `AdamWUpdate` per parameter and one `MuonUpdate` per group on the default stream, which is the schedule the step ran before seam 5. The `after` rows state both halves in one `OptimizerStage` call, so the AdamW records fill the overlap lane while the Muon groups run on both. The two runs differ in one statement of `src/optim/optim.cc`. **The optimizer phase reads 33.556 ms against 34.852 ms, which is 1.295 ms or 3.72 percent of the phase. The step reads 95.335 ms against 95.929 ms, which is 0.594 ms or 0.62 percent of the step.** The forward and backward rows moved by 0.041 and 0.409 ms between the two points, which bounds the run-to-run noise; the optimizer row clears it by about a factor of 3. **That does not reach the plan's 5 percent pair gate**, and the entry beside this one states why. AdamW hid part of its own cost and no more: the Muon groups that share its lane wait behind it, and the products still read memory. The revision is the commit the tree stood on; the tree also carried the uncommitted seam-5 change (`OptimizerStage`, the two lanes, and the per-group stack in `src/optim/optim.cc`), which is the change measured here.",
+      "date": "2026-12-03",
+      "revision": "6077ae8b238df1ea9f721ba27abb959e7a10fb29",
+      "device": "NVIDIA H100 80GB HBM3 (sm_90)",
+      "validated_on": "NVIDIA H100 80GB HBM3 (sm_90)",
+      "precision": "bf16",
+      "sandbox_profile": "t3-bench",
+      "host": "A Modal H100 80GB HBM3 container, built at sm_90 and bf16 by tools/modal/app.py",
+      "origin": "modal run tools/modal/app.py::gpu_job --name step_bench --argv '[\"--layers\",\"20\",\"--heads\",\"10\",\"--kv-heads\",\"5\",\"--hidden\",\"1280\",\"--seq\",\"1024\",\"--vocab\",\"32768\",\"--padded-vocab\",\"32768\",\"--window-pattern\",\"SSL\",\"--batch\",\"16\",\"--iters\",\"12\",\"--warmup\",\"2\",\"--json\"]'",
+      "measurement": "tools/nanochat run t3-bench -- bazel-bin/src/nanochat_cli step_bench --layers 20 --heads 10 --kv-heads 5 --hidden 1280 --seq 1024 --vocab 32768 --padded-vocab 32768 --window-pattern SSL --batch 16 --iters 12 --warmup 2 --json",
+      "bound_ms": {
+        "forward": 17.7306,
+        "backward": 32.5234,
+        "optimizer": 13.8382,
+        "step": 64.0922
+      },
+      "fraction_of_bound": {
+        "before_step": 0.6681,
+        "after_step": 0.6723,
+        "before_optimizer": 0.3971,
+        "after_optimizer": 0.4124
+      },
+      "runs": [
+        {
+          "point": "before",
+          "steps": 12,
+          "warmup_steps": 2,
+          "statistic": "median"
+        },
+        {
+          "point": "after",
+          "steps": 12,
+          "warmup_steps": 2,
+          "statistic": "median"
+        }
+      ],
+      "rows": [
+        {
+          "name": "step_bench:data",
+          "family": "data_phase",
+          "phase": "data",
+          "precision": "bf16",
+          "shape": "before",
+          "ms": 0.0010855
+        },
+        {
+          "name": "step_bench:forward",
+          "family": "forward_phase",
+          "phase": "forward",
+          "precision": "bf16",
+          "shape": "before",
+          "ms": 19.2749
+        },
+        {
+          "name": "step_bench:backward",
+          "family": "backward_phase",
+          "phase": "backward",
+          "precision": "bf16",
+          "shape": "before",
+          "ms": 40.5846
+        },
+        {
+          "name": "step_bench:optimizer",
+          "family": "optimizer_phase",
+          "phase": "optimizer",
+          "precision": "bf16",
+          "shape": "before",
+          "ms": 34.8515
+        },
+        {
+          "name": "step_bench:step",
+          "family": "step_phase",
+          "phase": "step",
+          "precision": "bf16",
+          "shape": "before",
+          "ms": 95.9288
+        },
+        {
+          "name": "step_bench:data",
+          "family": "data_phase",
+          "phase": "data",
+          "precision": "bf16",
+          "shape": "after",
+          "ms": 0.00107
+        },
+        {
+          "name": "step_bench:forward",
+          "family": "forward_phase",
+          "phase": "forward",
+          "precision": "bf16",
+          "shape": "after",
+          "ms": 19.2343
+        },
+        {
+          "name": "step_bench:backward",
+          "family": "backward_phase",
+          "phase": "backward",
+          "precision": "bf16",
+          "shape": "after",
+          "ms": 40.9934
+        },
+        {
+          "name": "step_bench:optimizer",
+          "family": "optimizer_phase",
+          "phase": "optimizer",
+          "precision": "bf16",
+          "shape": "after",
+          "ms": 33.5561
+        },
+        {
+          "name": "step_bench:step",
+          "family": "step_phase",
+          "phase": "step",
+          "precision": "bf16",
+          "shape": "after",
+          "ms": 95.3349
+        }
+      ]
     }
   }
 }

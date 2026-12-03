@@ -1267,7 +1267,7 @@ def bench_h100(argv_json: str = "[]") -> str:
     there, so ``tools/nanochat bench`` runs the binary in place (section 7).
     """
     return _run_in_image(["tools/nanochat", "bench", "--", BENCH_BIN],
-                         argv_json, ("polar:", "muon:"))
+                         argv_json, ("polar:", "muon:", "lane:"))
 
 
 @_job(H100, 3600)
@@ -1359,11 +1359,18 @@ def check_muon_h100() -> str:
     model-level parity of `//tests:numerics_trace_test`.
     """
     answers = {}
+    status = 0
     for name, binary in (("muon", MUON_TEST_BIN),
                          ("muon_fused", MUON_FUSED_TEST_BIN)):
-        answers[name] = json.loads(
+        run = json.loads(
             _run_in_image(["tools/nanochat", "run", "t1-gpu", "--", binary]))
-    return json.dumps(answers, sort_keys=True)
+        answers[name] = run
+        # The gate is the worse of the two runs. `_print_answer` fails a job
+        # whose document states no zero status, and a document of two runs
+        # states none of its own, so the pair states one: a red gate fails the
+        # job and a green pair passes it.
+        status = max(status, int(run.get("status", 1)))
+    return json.dumps({**answers, "status": status}, sort_keys=True)
 
 
 @_job(H100, 1800)
@@ -2232,6 +2239,21 @@ def _profile_in_image(command: list, argv_json: str, stem: str,
 
 
 @_job(H100, 1800, image=profile_image_for(H100))
+def profile_muon_h100(argv_json: str = "[]") -> str:
+    """Profile the Muon benchmark with Nsight Systems on the H100 leg.
+
+    The kernel sums are the one attribution the benchmark's own rows cannot
+    give: a stage row states a whole group or a whole stage, and a pass of it is
+    a kernel in this trace.
+
+        modal run tools/modal/app.py::gpu_job --name muon_profile \\
+            --argv '["--profile","big","--muon","--parts","stage"]'
+    """
+    return _profile_in_image(["tools/nanochat", "bench", "--", BENCH_BIN],
+                             argv_json, "muon_profile")
+
+
+@_job(H100, 1800, image=profile_image_for(H100))
 def profile_gemm_h100(argv_json: str = "[]") -> str:
     """Profile the hand GEMM benchmark with Nsight Systems on the H100 leg.
 
@@ -2939,6 +2961,9 @@ GPU_JOBS = {
                           takes_argv=True),
     "muon_check": GpuJob(check_muon_h100,
                           "the Muon family's two device gates"),
+    "muon_profile": GpuJob(profile_muon_h100,
+                            "the Muon stage's kernel-time profile",
+                            takes_argv=True),
     "eval_bench": GpuJob(bench_eval_h100,
                           "the forward-only evaluation path at one batch",
                           takes_argv=True),

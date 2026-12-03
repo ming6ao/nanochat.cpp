@@ -720,6 +720,114 @@ hand warpgroup mainloop](#the-hand-warpgroup-mainloop), a measured row goes in
 [baselines.json](baselines.json), and an arm with its refusals goes in
 [backends/cuda/gemm/README.md](../backends/cuda/gemm/README.md).
 
+## The Muon stage as one call
+
+**The chain, and why it leaves the device half idle.** One Muon group runs
+thirty-eight launches (`backends/cuda/kernels/muon_fused.h` counts them). The
+first seven prepare the momentum, the equilibration, and the divisor. Each Polar
+Express iteration then runs three batched products and two elementwise passes.
+The last six renormalise, reduce the variance, and write the update. The passes
+depend on each other, so the memory system and the tensor pipes take turns. A
+group's products move almost no traffic, and its elementwise passes move almost
+no arithmetic. A step runs thirteen groups, and no group's product waits on
+another group's anything.
+
+**The seam addition.** Seam 5 adds `OptimizerStage`, which states both halves of
+the stage in one call: every AdamW parameter and every Muon group
+(`AdamWGroupArgs`, `MuonGroupArgs`, `include/nanochat/kernels.h`). The contract
+has two parts. Each record's answer is the answer `AdamWUpdate` or `MuonUpdate`
+gives it. Nothing is reordered across the call's own boundary. A backend with one
+stream therefore conforms by looping, which is also the order the halves take. A
+caller with only a Muon half states no AdamW records, so one entry covers both
+halves and the Muon half alone.
+
+**Why one entry and not a stream slot.** A stream parameter on the seam would
+change the meaning of every entry. A caller that forgot a join would read a
+buffer a kernel had not finished writing. The stage entry states work that shares
+no buffer. The backend joins its lanes before it returns, so no other entry knows
+a lane exists.
+
+**The two lanes.** `backends/cuda/device.{h,cu}` adds a lane. Lane 0 is the
+legacy default stream every entry already uses. Lane 1 is a
+`cudaStreamNonBlocking` stream created on first use. The non-blocking flag is
+the whole mechanism: a blocking stream synchronizes with the legacy default
+stream, which would serialize the two lanes and buy nothing. `OptimizerStage`
+puts the AdamW half on the overlap lane and dispatches the Muon groups
+round-robin over both. It records an event on the default stream before it
+starts, and one on lane 1 before it returns, so the seam's one-stream ordering
+holds for every later entry.
+
+The working set is per lane, because one lane writes its stack while the other
+lane works. It costs 1.31 GB at the widest group of the `big` profile at bf16,
+and 2.6 GB at fp32.
+
+Two hazards remain. `cudaMalloc` synchronizes the device, so the working set
+grows on first use inside the pipeline and the first step of a run overlaps less
+than the ones after it. The batched product also binds its library handle to the
+lane's stream on every call (`muon_gemm.cu`), because one handle bound to one lane
+would order the other lane's product behind it.
+
+**The emulated answer.** The engine runs one kernel at a time and completes it
+where it is written. So `LaneUsable` is false there, the joins have nothing to
+wait for, and the set entry takes the ordered loop.
+`//backends/cpu:kernels_test` asserts that the set form and the single-group form
+produce the same bytes, in both backends that compile it.
+
+**What the schedule is worth.** Two runs of one tree, one statement apart in
+`src/optim/optim.cc` (`docs/baselines.json`, `step_bench_big_lanes_pair`). The
+optimizer phase reads 33.924 ms against 34.917 ms. That is 0.99 ms, or 2.84
+percent of the phase. The step reads 94.874 ms against 95.758 ms. That is 0.88
+ms, or 0.92 percent of the step. The forward and backward rows moved by 0.07 and
+0.05 ms between the two points, which is the noise the optimizer row clears by a
+factor of thirteen.
+
+**Why the ceiling is here.** The benchmark's five groups sum to 29.39 ms, and a
+perfect two-lane packing of them would finish in 16.8 ms (`docs/baselines.json`,
+`muon_set_and_loop`). The device delivers 28.52 ms. Both kinds of kernel size
+their grid to the whole device, so two of them time-share one set of
+multiprocessors. The schedule recovers the launch tails and nothing more.
+
+The passing conclusion is the one to keep. The elementwise passes are work the
+device must still do. They are not capacity that the products leave free. So no
+schedule hides them. The gain also falls as the products grow. It reads 6.7
+percent at zero Polar Express iterations, 4.9 percent at one, and 3.1 percent at
+five.
+
+**The second half: AdamW beside Muon.** The two halves of an optimizer step share
+no buffer. AdamW states 293.6M elements at the `big` profile. That is about 5.3
+GB of traffic, and the Muon products reach 0.65 of their compute bound. So the
+streaming half can in principle fill the bandwidth that the products leave. It
+also has no phase of its own. It can start at the first launch and run through
+the whole stage.
+
+Seam 6 states that in one entry. `OptimizerStage` takes the AdamW records and the
+Muon groups of one step (`backends/cuda/kernels/optimizer_stage.cu`). The backend
+queues the AdamW half on the overlap lane and then runs the Muon set call. The
+Muon groups that land on that lane follow the AdamW calls in stream order, so no
+event is needed to keep their order. The groups that land on the default stream
+start at once. The call joins before it returns, so the scatters and the
+pre-clip norm readback that follow are ordered.
+
+**What the whole stage is worth.** One call per record against one call for the
+stage, in one tree (`docs/baselines.json`, `step_bench_big_lanes_pair`). The
+optimizer phase reads 34.852 ms against 33.556 ms, which is 1.295 ms or 3.72
+percent of the phase. The step reads 95.929 ms against 95.335 ms, which is 0.594
+ms or 0.62 percent. A second campaign measured the same two schedules at 1.643
+and 1.314 ms, so the Muon half alone is worth about 3.15 percent of the Muon stage
+(`muon_set_and_loop`).
+
+The step row is the noisier of the two. The phases this change does not touch
+moved by as much as 0.409 ms between the two runs, so a step figure between 0.6
+and 1.3 ms is what two campaigns support. AdamW therefore hid part of its own
+2.6 ms and no more. The Muon groups that share its lane wait behind it, and the
+products still read memory.
+
+**What the stage does not fix.** The overhead the fold removes is a pass over the
+stack, and the stage adds none of it back. It only recovers the launch tails of a
+chain that stays phase-locked, and the streaming half of a step whose memory
+system is already busy. The passes themselves are the cost, and the schedule that
+removes them is the fused path at the price of its hand GEMM.
+
 ## Two kernel designs
 
 Both changes keep the frozen seam's meaning, and neither adds an entry point.

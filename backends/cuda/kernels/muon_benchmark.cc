@@ -15,6 +15,12 @@
 //       one, and five Polar Express iterations. The zero row is the rest of
 //       the arithmetic, so the difference against five is the loop's own
 //       cost.
+//   muon_set:<shape>:step
+//       the same phase through `OptimizerStage` with no AdamW half, which is
+//       the set form of the Muon stage. The backend chooses how many groups it
+//       fills the device with at once, so the pair against `muon:<shape>:step`
+//       is the schedule's effect alone: same groups, same buffers, same
+//       arithmetic.
 //
 // Every row also carries its model FLOPs utilization: the achieved rate over
 // the peak dense rate of the running GPU at the build's compute precision. The
@@ -78,6 +84,7 @@ namespace {
 using nanochat::ComputeType;
 using nanochat::GemmMode;
 using nanochat::GemmParams;
+using nanochat::MuonGroupArgs;
 using nanochat::MuonParams;
 using nanochat::dev::BenchDeviceName;
 using nanochat::dev::BenchOptions;
@@ -274,7 +281,7 @@ std::vector<std::string> SplitList(const std::string& text) {
 }
 
 constexpr char kUsage[] =
-    "usage: muon_benchmark [--parts stage|sync|all] [--sizes h100,big] "
+    "usage: muon_benchmark [--parts stage|sync|lanes|all] [--sizes h100,big] "
     "[--layers N --hidden N --heads N --kv-heads N] [--muon] [--peak GFLOP/s]";
 
 // The Polar Express iteration count of the reference recipe.
@@ -553,15 +560,53 @@ struct Bench {
     }
   }
 
-  // The workspace slices of one group, at that group's offsets.
-  void Slice(const Group& group, ComputeType** x, ComputeType** prod,
-             ComputeType** a, ComputeType** b) const {
+  // The workspace slices of one group, at that group's offsets, in a caller's
+  // own workspace. Two lanes that run products at the same time need two of
+  // these: one slice is written while the other lane reads the second.
+  static void SliceAt(ComputeType* base, const Group& group, ComputeType** x,
+                      ComputeType** prod, ComputeType** a, ComputeType** b) {
     const std::int64_t total = Total(group);
     const std::int64_t min_total = MinTotal(group);
-    *x = workspace.ptr;
+    *x = base;
     *prod = *x + total;
     *a = *prod + total;
     *b = *a + min_total;
+  }
+
+  // The workspace slices of one group, at that group's offsets.
+  void Slice(const Group& group, ComputeType** x, ComputeType** prod,
+             ComputeType** a, ComputeType** b) const {
+    SliceAt(workspace.ptr, group, x, prod, a, b);
+  }
+
+  // The products of every group: the fifteen batched calls of the five Polar
+  // Express iterations, over the given workspace, which is what the `polar:`
+  // rows time. `base` selects the workspace, because two lanes running
+  // products at the same time must not share one.
+  void Products(ComputeType* base) {
+    for (const Group& group : groups) {
+      ComputeType *x, *prod, *a, *b;
+      SliceAt(base, group, &x, &prod, &a, &b);
+      PolarIteration(group, x, prod, a, b);
+    }
+  }
+
+  // Every pass of the stage that is not one of those products: the momentum,
+  // the two whole-matrix statistics, the row equilibration, the two
+  // renormalisation scales, the variance reduction, and the update. It is
+  // `MuonUpdate` at zero Polar Express iterations, which is the row set the
+  // `muon:...:step` row at `ns=0` states, and it runs out of the calling
+  // lane's own cached workspace.
+  void Elementwise(int ns_steps) {
+    for (std::size_t i = 0; i < groups.size(); ++i) {
+      RunMuon(groups[i], *states[i], ns_steps);
+    }
+  }
+
+  long long TotalElements() const {
+    long long total = 0;
+    for (const Group& group : groups) total += Total(group);
+    return total;
   }
 
   nanochat::dev::Timing PolarStepMs(const BenchOptions& opt) {
@@ -638,6 +683,30 @@ struct Bench {
         },
         opt);
   }
+
+  // The same phase through `OptimizerStage` with no AdamW half, which is the
+  // set form of the Muon stage. The pair against `MuonStepMs` is the schedule's
+  // own effect, because every group runs the same arithmetic over the same
+  // buffers.
+  nanochat::dev::Timing MuonSetMs(const BenchOptions& opt, int ns_steps) {
+    std::vector<MuonGroupArgs> args(groups.size());
+    for (std::size_t i = 0; i < groups.size(); ++i) {
+      const GroupState& state = *states[i];
+      args[i].params = GroupParams(groups[i], ns_steps);
+      args[i].stacked_grads = state.grads.ptr;
+      args[i].stacked_master = state.master.ptr;
+      args[i].stacked_values = state.values.ptr;
+      args[i].buf1 = state.buf1.ptr;
+      args[i].buf2 = state.buf2.ptr;
+    }
+    EventTimer timer;
+    return timer.Measure(
+        [&] {
+          nanochat::kernels::OptimizerStage(nullptr, 0, args.data(),
+                                            static_cast<int>(args.size()));
+        },
+        opt);
+  }
 };
 
 // The widest group's workspace, in `ComputeType` elements. `MuonUpdate` and
@@ -693,6 +762,7 @@ int main(int argc, char** argv) {
   Profile custom = {"custom", 0, 0, 0, 0, ""};
   bool stage = true;
   bool sync = false;
+  bool lanes = false;
   bool muon = false;
   bool verbose = true;
   // The peak rate the MFU column divides by, in GFLOP/s: zero until the GPU's
@@ -724,12 +794,19 @@ int main(int argc, char** argv) {
       if (value == "stage") {
         stage = true;
         sync = false;
+        lanes = false;
       } else if (value == "sync") {
         stage = false;
         sync = true;
+        lanes = false;
+      } else if (value == "lanes") {
+        stage = true;
+        sync = false;
+        lanes = true;
       } else if (value == "all") {
         stage = true;
         sync = true;
+        lanes = true;
       } else {
         return nanochat::BenchUsage(kUsage, nanochat::BenchParse::kBadValue);
       }
@@ -845,6 +922,20 @@ int main(int argc, char** argv) {
                       " groups, ns=" + std::to_string(ns_steps);
           nanochat::dev::AddTiming(&report, row, ms, flops);
         }
+        // The same phase through the set entry, which is what the optimizer
+        // issues: one call for every group, and the backend decides how many it
+        // fills the device with at once. The `muon_set:` rows against the
+        // `muon:` rows are the schedule's own effect, because every group runs
+        // the same arithmetic over the same buffers.
+        for (int ns_steps : {0, 1, kPolarIters}) {
+          const nanochat::dev::Timing ms = bench.MuonSetMs(opt, ns_steps);
+          const double flops = step_flops * ns_steps / kPolarIters;
+          nanochat::BenchRow row;
+          row.name = "muon_set:" + shape + ":step";
+          row.shape = std::to_string(bench.groups.size()) +
+                      " groups, ns=" + std::to_string(ns_steps);
+          nanochat::dev::AddTiming(&report, row, ms, flops);
+        }
         // The fused schedule is fp32: its workspace is sized in float elements
         // and its passes load float quads, so a bf16 build must not reach it.
         // One line says why the rows are absent.
@@ -881,6 +972,128 @@ int main(int argc, char** argv) {
         } else if (verbose) {
           std::printf("muon_fused: skipped, the fused path is fp32 only\n");
         }
+      }
+
+      if (lanes) {
+        // What one lane can hide behind the other. The products are the
+        // compute half of the stage and the elementwise passes are its
+        // streaming half, and the two touch no common buffer: a schedule that
+        // ran one on each lane at the same time would take the larger of the
+        // two rows and not their sum. The rows below state whether this device
+        // can do that. `lane:gemm` and `lane:elementwise` are each half alone;
+        // `lane:pair` is both at once, in three enqueue orders; and
+        // `lane:gemm_two` and `lane:elementwise_two` are the control, where one
+        // half is split over both lanes, so a reader can tell two lanes that
+        // carry different work from two lanes that are each full.
+        //
+        // The elementwise half states the traffic of the passes it runs at zero
+        // Polar Express iterations: 16 bytes an element for the momentum, 2 for
+        // the Frobenius pass, 4 for the row equilibration, 2 for the divisor
+        // pass, 4 for the divisor scale, 2 for the renormalisation pass, 4 for
+        // its scale, 2 for the mean squares, and 12 for the update, which is 48
+        // bytes an element of the grouped stack.
+        DevBuf<ComputeType> second(
+            static_cast<int>(WorkspaceLen(bench.groups)));
+        const double half_flops = step_flops;
+        const double elementwise_bytes =
+            48.0 * static_cast<double>(bench.TotalElements());
+        EventTimer timer;
+
+        const auto gemm_split = [&](int parity) {
+          ComputeType* base = parity == 0 ? bench.workspace.ptr : second.ptr;
+          for (std::size_t i = static_cast<std::size_t>(parity);
+               i < bench.groups.size(); i += 2) {
+            ComputeType *x, *prod, *a, *b;
+            Bench::SliceAt(base, bench.groups[i], &x, &prod, &a, &b);
+            PolarIteration(bench.groups[i], x, prod, a, b);
+          }
+        };
+        const auto elementwise_split = [&](int parity) {
+          for (std::size_t i = static_cast<std::size_t>(parity);
+               i < bench.groups.size(); i += 2) {
+            RunMuon(bench.groups[i], *bench.states[i], 0);
+          }
+        };
+        // Both halves at once, with the elementwise passes on the overlap lane.
+        // `order` is 0 for the elementwise half first, 1 for the products
+        // first, and 2 for the two halves interleaved group by group, which is
+        // the shape a staggered schedule takes.
+        const auto pair = [&](int order) {
+          nanochat::cuda_backend::LaneWaitForCurrent(1);
+          if (order == 2) {
+            for (std::size_t i = 0; i < bench.groups.size(); ++i) {
+              {
+                const nanochat::cuda_backend::LaneScope scope(1);
+                RunMuon(bench.groups[i], *bench.states[i], 0);
+              }
+              ComputeType *x, *prod, *a, *b;
+              Bench::SliceAt(bench.workspace.ptr, bench.groups[i], &x, &prod,
+                             &a, &b);
+              PolarIteration(bench.groups[i], x, prod, a, b);
+            }
+          } else if (order == 1) {
+            bench.Products(bench.workspace.ptr);
+            const nanochat::cuda_backend::LaneScope scope(1);
+            bench.Elementwise(0);
+          } else {
+            {
+              const nanochat::cuda_backend::LaneScope scope(1);
+              bench.Elementwise(0);
+            }
+            bench.Products(bench.workspace.ptr);
+          }
+          nanochat::cuda_backend::CurrentWaitForLane(1);
+        };
+
+        const auto lane_row =
+            [&](const std::string& name, const std::string& label,
+                const nanochat::dev::Timing& ms, double flops, double bytes) {
+              nanochat::BenchRow row;
+              row.name = "lane:" + name + ":" + shape + ":step";
+              row.shape = label;
+              row.bytes = bytes;
+              nanochat::dev::AddTiming(&report, row, ms, flops);
+            };
+        lane_row(
+            "gemm", "products only, lane 0",
+            timer.Measure([&] { bench.Products(bench.workspace.ptr); }, opt),
+            half_flops, 0.0);
+        lane_row("elementwise", "elementwise only, lane 0",
+                 timer.Measure([&] { bench.Elementwise(0); }, opt), 0.0,
+                 elementwise_bytes);
+        lane_row("gemm_two", "products split over both lanes",
+                 timer.Measure(
+                     [&] {
+                       nanochat::cuda_backend::LaneWaitForCurrent(1);
+                       {
+                         const nanochat::cuda_backend::LaneScope scope(1);
+                         gemm_split(1);
+                       }
+                       gemm_split(0);
+                       nanochat::cuda_backend::CurrentWaitForLane(1);
+                     },
+                     opt),
+                 half_flops, 0.0);
+        lane_row("elementwise_two", "elementwise split over both lanes",
+                 timer.Measure(
+                     [&] {
+                       nanochat::cuda_backend::LaneWaitForCurrent(1);
+                       {
+                         const nanochat::cuda_backend::LaneScope scope(1);
+                         elementwise_split(1);
+                       }
+                       elementwise_split(0);
+                       nanochat::cuda_backend::CurrentWaitForLane(1);
+                     },
+                     opt),
+                 0.0, elementwise_bytes);
+        lane_row("pair", "products + elementwise, elementwise first",
+                 timer.Measure([&] { pair(0); }, opt), half_flops, 0.0);
+        lane_row("pair_products_first",
+                 "products + elementwise, products first",
+                 timer.Measure([&] { pair(1); }, opt), half_flops, 0.0);
+        lane_row("pair_by_group", "products + elementwise, group by group",
+                 timer.Measure([&] { pair(2); }, opt), half_flops, 0.0);
       }
     }
   }

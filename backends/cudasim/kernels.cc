@@ -156,6 +156,14 @@ void MuonUpdate(const MuonParams& params, const float* stacked_grads,
                 buf2);
 }
 
+void OptimizerStage(const AdamWGroupArgs* adamw, int adamw_count,
+                    const MuonGroupArgs* muon, int muon_count) {
+  // The device source serves this entry too: one lane, so the two halves run in
+  // the order the caller stated them, and the same call on a device overlaps
+  // them.
+  EmuOptimizerStage(adamw, adamw_count, muon, muon_count);
+}
+
 // --- Reductions ------------------------------------------------------------
 
 void RowReduce(const RowReduceParams& params, const ComputeType* a,

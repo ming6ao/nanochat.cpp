@@ -449,6 +449,23 @@ cuda_library(
     alwayslink = True,
 )
 
+# The optimizer stage of one training step: both halves in one call, with the
+# AdamW work on the overlap lane and the Muon groups on both lanes
+# (`docs/kernels.md`, the Muon stage as one call). The seam entry is
+# `OptimizerStage`; the two halves keep their own entries and their own
+# arithmetic.
+cuda_library(
+    name = "optimizer_stage",
+    srcs = ["optimizer_stage.cu"],
+    copts = nanochat_cuda_copts(),
+    defines = precision_defines(),
+    deps = [
+        "//backends/cuda:device",
+        "//include/nanochat:nanochat",
+    ],
+    alwayslink = True,
+)
+
 # Muon: Nesterov momentum, MuonEq equilibration, Polar Express through batched
 # cuBLAS GEMMs, NorMuon, and the cautious update for the stacked matrix
 # parameters. The fused single-kernel variant this path selects by shape lives in
@@ -556,14 +573,16 @@ cc_library(
     ],
 )
 
-# Aggregate for the optimizer families: AdamW, Muon, and the
-# gradient-norm GradNorm. The optimizer tests link this target.
+# Aggregate for the optimizer families: AdamW, Muon, the optimizer stage that
+# states both in one call, and the gradient-norm GradNorm. The optimizer tests
+# link this target.
 cc_library(
     name = "optimizer_kernels",
     deps = [
         ":adamw",
         ":grad_norm",
         ":muon",
+        ":optimizer_stage",
     ],
 )
 

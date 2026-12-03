@@ -35,7 +35,7 @@ Shape, one object per device this backend supports:
   supplies the primitive tier, stateful updates, and registered overrides. The
   check compares the claims with the bits table of `docs/contract.md`. |
 | `devices[].is_device` / `devices[].seam` | this backend is a device, and it
-  implements `kKernelSeamVersion` 4 |
+  implements `kKernelSeamVersion` 5 |
 | `devices[].pointwise_codes`, `devices[].reduce_ops` | the closed code lists of
   `nanochat/kernels.h` that the implementation covers: all twelve pointwise
   codes and all four combine ops |

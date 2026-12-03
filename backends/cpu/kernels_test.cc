@@ -34,6 +34,7 @@ using nanochat::CopyDir;
 using nanochat::GemmMode;
 using nanochat::GemmParams;
 using nanochat::kComputeDType;
+using nanochat::MuonGroupArgs;
 using nanochat::MuonParams;
 using nanochat::PointwiseOp;
 using nanochat::PointwiseParams;
@@ -1885,6 +1886,107 @@ TEST(KernelsTest, Muon) {
   }
   for (int i = 0; i < 3; ++i)
     EXPECT_TRUE(std::isfinite(buf2[i])) << "muon buf2 finite";
+}
+
+// The Muon half of the optimizer stage computes every group exactly as the
+// single-group entry does. Two runs use equal buffers and are compared byte for
+// byte, because the device paths differ in the order they fill the device and
+// in nothing else: a schedule that shared a buffer between two groups, or that
+// read a group's gradient after another group's update had started, would move
+// a value here.
+TEST(KernelsTest, OptimizerStageMuonHalfMatchesSingleCalls) {
+  // One tall group of two matrices and one square group of one, so the two
+  // groups disagree about the branch and about the extent NorMuon reduces.
+  struct Shape {
+    int num_params;
+    int rows;
+    int cols;
+    int red_dim;
+  };
+  constexpr int kGroups = 2;
+  const Shape shapes[kGroups] = {{2, 3, 5, -2}, {1, 4, 4, -1}};
+
+  // Every buffer a group owns, seeded once and copied, so the two runs start
+  // from the same bytes.
+  struct Buffers {
+    std::vector<float> grads;
+    std::vector<float> master;
+    std::vector<ComputeType> values;
+    std::vector<float> buf1;
+    std::vector<float> buf2;
+  };
+  Rng rng;
+  Buffers single[kGroups];
+  for (int g = 0; g < kGroups; ++g) {
+    const Shape& shape = shapes[g];
+    const std::size_t total =
+        static_cast<std::size_t>(shape.num_params) * shape.rows * shape.cols;
+    const std::size_t red = static_cast<std::size_t>(shape.num_params) *
+                            std::max(shape.rows, shape.cols);
+    single[g].grads = RandomVec(total, &rng);
+    single[g].master = RandomVec(total, &rng);
+    single[g].values = ToStorage(single[g].master);
+    single[g].buf1 = RandomVec(total, &rng);
+    single[g].buf2 = RandomVec(red, &rng);
+  }
+  Buffers grouped[kGroups];
+  for (int g = 0; g < kGroups; ++g) grouped[g] = single[g];
+
+  const auto params_of = [&](int g) {
+    MuonParams p;
+    p.num_params = shapes[g].num_params;
+    p.rows = shapes[g].rows;
+    p.cols = shapes[g].cols;
+    p.lr = 0.05f;
+    p.momentum = 0.9f;
+    p.beta2 = 0.9f;
+    p.weight_decay = 0.01f;
+    p.ns_steps = 2;
+    p.red_dim = shapes[g].red_dim;
+    p.nesterov = true;
+    return p;
+  };
+
+  for (int g = 0; g < kGroups; ++g) {
+    Buffers& b = single[g];
+    kernels::MuonUpdate(params_of(g), b.grads.data(), b.master.data(),
+                        b.values.data(), b.buf1.data(), b.buf2.data());
+  }
+
+  MuonGroupArgs args[kGroups];
+  for (int g = 0; g < kGroups; ++g) {
+    Buffers& b = grouped[g];
+    args[g].params = params_of(g);
+    args[g].stacked_grads = b.grads.data();
+    args[g].stacked_master = b.master.data();
+    args[g].stacked_values = b.values.data();
+    args[g].buf1 = b.buf1.data();
+    args[g].buf2 = b.buf2.data();
+  }
+  kernels::OptimizerStage(nullptr, 0, args, kGroups);
+
+  const auto same = [](const void* a, const void* b, std::size_t bytes) {
+    return bytes == 0 || std::memcmp(a, b, bytes) == 0;
+  };
+  for (int g = 0; g < kGroups; ++g) {
+    const Buffers& want = single[g];
+    const Buffers& got = grouped[g];
+    EXPECT_TRUE(same(got.master.data(), want.master.data(),
+                     want.master.size() * sizeof(float)))
+        << "group " << g << " master";
+    EXPECT_TRUE(same(got.values.data(), want.values.data(),
+                     want.values.size() * sizeof(ComputeType)))
+        << "group " << g << " values";
+    EXPECT_TRUE(same(got.buf1.data(), want.buf1.data(),
+                     want.buf1.size() * sizeof(float)))
+        << "group " << g << " buf1";
+    EXPECT_TRUE(same(got.buf2.data(), want.buf2.data(),
+                     want.buf2.size() * sizeof(float)))
+        << "group " << g << " buf2";
+  }
+
+  // The empty stage: a caller that holds neither half states two null sets.
+  kernels::OptimizerStage(nullptr, 0, nullptr, 0);
 }
 
 TEST(KernelsTest, GradNorm) {
