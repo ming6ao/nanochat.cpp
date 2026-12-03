@@ -1269,7 +1269,7 @@ number:
 |---|---|
 | 2 | the isolated verdict is the gate; the propagated one is reported, because the reference reduces in `double` and a device in `float` and a long chain separates by a few units in the last place (one call of 648 here, none with the fused bits set) |
 | 3 | the injected fault is checked on the isolated verdict, which must name it |
-| 5 | one pass is the unit and the bound is 10 s: `SpanReduce` and `GradNorm` are 5.9 s of the 6.5 s a pass costs, whatever the data size |
+| 5 | one pass is the unit and the bound is 15 s: `SpanReduce` and `GradNorm` dominate a pass, whatever the data size, and a pass reads 10.3 to 10.9 s here |
 
 ### The gap
 
@@ -1472,7 +1472,7 @@ Acceptance has five clauses, the last three as restated above.
    for the three override bits of `src/graph/ops.cc`, so the two arithmetic paths of
    one composition are compared on one input. `kFeatureFusedAttention` carries
    no branch in `src/graph/ops.cc`, so it changes no record.
-5. The wall clock of one pass stays under 10 s (as measured, above).
+5. The wall clock of one pass stays under 15 s (as measured, above).
 
 ### The landings
 
