@@ -156,6 +156,7 @@ cc_test(
     copts = nanochat_copts(),
     defines = precision_defines(),
     deps = [
+        ":mesh",
         ":mesh_runtime",
         "//include/nanochat:nanochat",
     ] + gtest_deps(),
