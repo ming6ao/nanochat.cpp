@@ -200,7 +200,12 @@ class DocFactsTest(unittest.TestCase):
             kept = [line for line in text.splitlines()
                     if not line.startswith("| `eval_bench` |")]
             doc.write_text("\n".join(kept) + "\n", encoding="utf-8")
-            self.check_fails(root, "8 subcommand rows")
+            # The tool names the first row that disagrees with the command
+            # table, and which row that is follows the table's own order. The
+            # assertion is that the tool refuses the document at all, so it does
+            # not pin a row number: a row added to the table would make a pinned
+            # number a test of the table's length instead of the missing row.
+            self.check_fails(root, "subcommand row")
 
     # -- the entry point's commands ------------------------------------------
 
