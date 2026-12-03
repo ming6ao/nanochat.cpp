@@ -229,7 +229,7 @@ TEST(ModelGradientTest, FiniteDifference) {
 // device slab. The optimizer's Muon grouping depends on it: a group whose
 // members are `mat` elements apart in `value`, `grad`, and `master` is read
 // where it lies, so the step gathers no gradient, gathers no master, and
-// scatters nothing back (plans/optim-step-overlap.md, phase 1 route 1b).
+// scatters nothing back.
 //
 // This test gates the layout and not the adoption: the optimizer detects a
 // contiguous run and keeps the gather path when it finds none, so a layout

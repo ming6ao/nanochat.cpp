@@ -218,8 +218,7 @@ TrainModel::TrainModel(const ModelSpec& spec, const Config& config,
   // shape, and the second hands out one slice per matrix from the shape's own
   // device slab. The members of a shape are therefore contiguous in `value`,
   // `grad`, and `master` alike, and the optimizer reads a Muon group where it
-  // lies: no gradient gather, no master gather, and no scatter writes it back
-  // (plans/optim-step-overlap.md, phase 1 route 1b).
+  // lies: no gradient gather, no master gather, and no scatter writes it back.
   BuildParams(/*allocating=*/false);
   AllocateSlabs();
   params_.reserve(static_cast<std::size_t>(layers) * 8 + 16);
