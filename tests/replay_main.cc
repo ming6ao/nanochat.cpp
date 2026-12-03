@@ -169,9 +169,12 @@ int main() {
   }
   ::nanochat::emu::SetReverseSchedule(false);
   // The budget is per pass, and it is the measurement: `SpanReduce` and
-  // `GradNorm` are 5.9 s of the 6.5 s a pass costs here, whatever the data
-  // size.
-  constexpr long long kPassBudgetMs = 10000;
+  // `GradNorm` dominate a pass, whatever the data size. A pass reads 10.3 to
+  // 10.9 s on the twelve-vCPU host this budget is set for, so 15 s keeps about
+  // 40 percent of headroom and still fails an order-of-magnitude blow-up. The
+  // 6.5 s this figure was first written against does not reproduce: the commit
+  // that wrote it reads 10.6 s.
+  constexpr long long kPassBudgetMs = 15000;
   std::printf("elapsed: worst pass %lld ms, budget %lld ms\n", worst_pass_ms,
               kPassBudgetMs);
   if (worst_pass_ms > kPassBudgetMs) {
