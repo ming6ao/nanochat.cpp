@@ -228,6 +228,36 @@ cc_test(
     size = "small",
 )
 
+# The side-by-side device agreement runner. The same source builds for the
+# emulated backend on CPU and for the CUDA backend on a Modal GPU. It writes a
+# JSON report with deterministic cases, reference errors, and emulation
+# counters.
+cc_binary(
+    name = "device_agreement",
+    srcs = ["device_agreement.cc"],
+    copts = select({
+        "//:backend_cuda": ["-DNANOCHAT_BACKEND_CUDA"],
+        "//:backend_cudasim": ["-DNANOCHAT_BACKEND_CUDASIM"],
+        "//conditions:default": [],
+    }) + nanochat_copts(),
+    defines = precision_defines(),
+    data = [
+        "//backends/cpu:caps_json",
+        "//backends/cuda:caps_json",
+    ],
+    deps = [
+        "//backends/cuda/kernels/testing:sequence_test_utils",
+        "//include/nanochat:nanochat",
+    ] + select({
+        "//:backend_cuda": ["//backends/cuda:all_kernels"],
+        "//:backend_cpu": ["//backends/cpu"],
+        "//:backend_cudasim": [
+            "//backends/cudasim:cudasim",
+            "//tools/cuda_sim/emu:cuda_headers",
+        ],
+    }),
+)
+
 # CPU oracle: checks the reference softcap, cross-entropy, classifier
 # gradients, parameter gradients, and the first optimizer step, then builds the
 # C++ model from the same fixture and checks forward, backward, and the
@@ -1262,6 +1292,7 @@ test_suite(
     name = "sim_host",
     tests = [
         ":sim_correctness",
+        ":sim_device",
         ":sim_fp8",
         ":sim_gemm",
         ":sim_kernel",
@@ -1313,6 +1344,10 @@ test_suite(
         # comparison that has never rejected anything is a false comfort.
         "//tools/cuda_sim/emu:mutation_test",
         ":kernel_emu_test",
+        # The Hopper attention tile and backward and the hand GEMM tile.
+        "//tools/cuda_sim/emu:attention_hopper_emu_test",
+        "//tools/cuda_sim/emu:attention_hopper_bwd_emu_test",
+        "//tools/cuda_sim/emu:gemm_seam_emu_test",
         # The reductions `:kernel_emu_test` leaves out. With it they are the 24
         # seam entries that have a device leg, so this suite is what makes the
         # ledger's `compared` rows reachable from one command.
@@ -1346,6 +1381,26 @@ test_suite(
     tests = [
         ":oracle_test",
         ":sim_numerics_test",
+    ],
+    tags = ["manual"],
+)
+
+# The device suite: the seam on the emulated backend at a declared profile and
+# bf16. It runs the device-shaped seam, the Hopper attention and GEMM
+# comparisons, the profile runtime test, and the bf16 kernel comparison.
+test_suite(
+    name = "sim_device",
+    tests = [
+        ":device_profile_test",
+        ":kernel_emu_test",
+        "//backends/cudasim:device_seam_test",
+        "//backends/cudasim:seam_test",
+        "//tools/cuda_sim:coverage_test",
+        "//tools/cuda_sim/emu:attention_hopper_emu_test",
+        "//tools/cuda_sim/emu:attention_hopper_bwd_emu_test",
+        "//tools/cuda_sim/emu:gemm_seam_emu_test",
+        "//tools/cuda_sim/emu:gemm_wgmma_emu_test",
+        "//tools/cuda_sim/emu:profile_runtime_test",
     ],
     tags = ["manual"],
 )
@@ -1428,6 +1483,7 @@ test_suite(
     tests = [
         ":sim_api",
         ":sim_correctness",
+        ":sim_device",
         ":sim_fp8",
         ":sim_gemm",
         ":sim_kernel",

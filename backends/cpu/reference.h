@@ -108,6 +108,9 @@ void CpuRefMuonUpdate(const MuonParams& params, const float* stacked_grads,
                       float* stacked_master, ComputeType* stacked_values,
                       float* buf1, float* buf2);
 
+void CpuRefOptimizerStage(const AdamWGroupArgs* adamw, int adamw_count,
+                          const MuonGroupArgs* muon, int muon_count);
+
 // --- Reductions ------------------------------------------------------------
 
 void CpuRefRowReduce(const RowReduceParams& params, const ComputeType* a,

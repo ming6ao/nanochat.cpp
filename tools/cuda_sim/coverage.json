@@ -25,16 +25,16 @@
       "reason": "the engine's host runtime serves the allocation in `emu_runtime.cc`; there is no arithmetic to compare"
     },
     "AttentionBackward": {
-      "status": "partial",
+      "status": "compared",
       "emulated": "EmuAttentionBackward",
-      "reason": "the emulated unit compiles `attention.cu`, so the comparison covers the dense and the banded backward that this file states; a bf16 Hopper run takes the two warpgroup kernels of `attention_hopper_bwd.cu` instead, and those are compared on their own launcher",
-      "gate": "`//tools/cuda_sim/emu:attention_hopper_bwd_emu_test` for the warpgroup pair, and `//backends/cuda/kernels:attention_hopper_test` for the same two kernels on the device"
+      "reason": "the emulated unit compiles attention.cu and links the real Hopper backward and row dot for bf16 and fp8 builds; the seam case compares the composed backward with the CPU reference, and the kernels' own comparison is in attention_hopper_bwd_emu_test",
+      "gate": "`//tests:kernel_emu_test`, `--profile h100 --config=bf16`, and `//tools/cuda_sim/emu:attention_hopper_bwd_emu_test`"
     },
     "AttentionForward": {
-      "status": "partial",
+      "status": "compared",
       "emulated": "EmuAttentionForward",
-      "reason": "the emulated unit links the two absent stand-ins, so the forward the seam reaches here is the cuBLAS arm and the fused windowed arm of `attention.cu`; the Hopper tile itself is compared on its own launcher by `attention_hopper_emu_test`, so its values are proven, and the seam's emulated forward still keeps the family because the stand-in answers that the tile covers no shape",
-      "gate": "//backends/cuda/kernels:attention_hopper_test on a device, and case 7 of the hardware correctness gate"
+      "reason": "the emulated unit compiles attention.cu and links the real Hopper forward tile for bf16 and fp8 builds; the bf16 seam case and the narrow fallback cases are compared with the CPU reference, and the tile's own comparison is in attention_hopper_emu_test",
+      "gate": "`//tests:kernel_emu_test`, `--profile h100 --config=bf16`, and `//tools/cuda_sim/emu:attention_hopper_emu_test`"
     },
     "ClassifierBackward": {
       "status": "compared",
@@ -57,16 +57,20 @@
       "reason": "the host runtime releases the allocation; there is no arithmetic to compare"
     },
     "Gemm": {
-      "status": "delegated",
-      "reason": "the library policy hands the seam's matrix multiply to the CPU backend, which sits in the same binary; the device tile body the CUDA backend adds is `LaunchGemmWgmma`, and its comparison is the `gemm_wgmma_emu_test` target"
+      "status": "compared",
+      "emulated": "EmuGemm",
+      "note": "the hand warpgroup body compiled from gemm.cu and gemm_wgmma.cu at bf16, compared with the CPU reference over three forms, both stores, batch, ragged edges, and both schedule orders; the fp32 build delegates to the CPU reference because it has no device GEMM body",
+      "gate": "`//backends/cudasim:device_seam_test` and `//tools/cuda_sim/emu:gemm_seam_emu_test` under `--config=cudasim --config=bf16 --profile h100`, and `//tools/cuda_sim/emu:gemm_wgmma_emu_test`"
     },
     "GemmScaledFp8": {
       "status": "delegated",
       "reason": "the library policy hands it to the CPU backend, which sits in the same binary: its one device body is `gemm.cu`'s `cublasLtMatmul` call, and a vendor library call is not device code, so there is nothing for the host compiler to build and nothing for a value comparison to judge. The call shape is the interposer's, and the fp8 tier is withdrawn"
     },
     "GemmWgrad": {
-      "status": "delegated",
-      "reason": "the same library policy as `Gemm`: the seam's weight-gradient multiply is the CPU backend, and the device tile body is compared by `gemm_wgmma_emu_test`"
+      "status": "compared",
+      "emulated": "EmuGemmWgrad",
+      "note": "the same hand body with an fp32 store, compared with the CPU reference; a device-invalid shape stops with the device's own message",
+      "gate": "`//backends/cudasim:device_seam_test` and `//tools/cuda_sim/emu:gemm_seam_emu_test` under `--config=cudasim --config=bf16 --profile h100`, and `//tools/cuda_sim/emu:gemm_wgmma_emu_test`"
     },
     "GetCaps": {
       "status": "delegated",

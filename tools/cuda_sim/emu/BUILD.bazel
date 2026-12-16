@@ -42,6 +42,8 @@ cc_library(
         "cuda_runtime.h",
         "emu_kernels.h",
         "emu_prelude.h",
+        "emu_profile.h",
+        "gemm_emu_prelude.h",
         "hopper_ops_host.h",
         "math_constants.h",
         # The warp-level matrix multiply-accumulate interface. A tensor-core
@@ -135,6 +137,23 @@ genrule(
     ]
 ]
 
+# The active device declaration: the one resolver of `NANOCHAT_PROFILE` for the
+# capability answer, the runtime attributes, and the launch checks.
+cc_library(
+    name = "emu_profile",
+    srcs = ["emu_profile.cc"],
+    copts = nanochat_copts() + [
+        "-I.",
+        "-Itools/cuda_sim/emu",
+    ],
+    local_defines = precision_defines(),
+    deps = [
+        ":cuda_headers",
+        "//include/nanochat:nanochat",
+        "//src/spec:device_profile",
+    ],
+)
+
 # The engine's host runtime: the execution geometry, the fiber scheduler's entry
 # point and barrier release, the launch counters, and the runtime entry points
 # `backends/cuda/device.h` declares. It has no kernel in it, so a test of the
@@ -153,7 +172,9 @@ cc_library(
     local_defines = precision_defines(),
     deps = [
         ":cuda_headers",
+        ":emu_profile",
         "//include/nanochat:nanochat",
+        "//src/spec:device_profile",
     ],
 )
 
@@ -232,17 +253,20 @@ cc_library(
         # holds no device code, so the engine supplies the same symbol in its
         # place rather than compiling that file.
         ":muon_gemm_emu",
-        # `attention.cu` asks the Hopper tile whether it covers the shape and
-        # then launches it. The emulator maps the tiled copy and the warpgroup
-        # product for addressing and not for a rate, so it links the stand-in,
-        # which answers false and launches nothing. It is compiled at the
-        # workspace precision, which is what this library compiles at too.
-        #
-        # The stand-in is compiled with the prelude so the launcher it defines
-        # carries the renamed symbol an emulated `attention.cu` calls.
-        ":emulated_attention_hopper_absent",
         "//include/nanochat:nanochat",
-    ],
+    ] + select({
+        # A bf16 or fp8 build reaches the real Hopper tile and backward. The
+        # stand-in remains for the fp32 build, whose tile predicates refuse.
+        "//:bf16": [
+            ":emulated_attention_hopper",
+            ":emulated_attention_hopper_bwd",
+        ],
+        "//:fp8": [
+            ":emulated_attention_hopper",
+            ":emulated_attention_hopper_bwd",
+        ],
+        "//conditions:default": [":emulated_attention_hopper_absent"],
+    }),
 )
 
 # The acceptance check for the tensor-core vocabulary this package adds: the
@@ -323,6 +347,7 @@ cc_library(
     # resolver, so no second row exists here. The tile is bf16 by construction.
     local_defines = ["NANOCHAT_PRECISION=1"],
     deps = [
+        ":emu_profile",
         "//include/nanochat:nanochat",
         "//src/spec:device_profile",
     ],
@@ -474,6 +499,43 @@ cc_library(
     ],
 )
 
+# The emulated seam GEMM entry: `backends/cuda/gemm.cu` compiled at bf16 with
+# its seam names renamed. `GemmWgmmaAvailable` reads the emulated capability
+# answer, so this library links `emulated_caps` and the host class libraries.
+genrule(
+    name = "gemm_emulated_source",
+    srcs = ["//backends/cuda:gemm.cu"],
+    outs = ["gemm_emu.cc"],
+    cmd = "cp $< $@",
+)
+
+cc_library(
+    name = "emulated_gemm",
+    srcs = [":gemm_emulated_source"],
+    hdrs = [
+        "//backends/cuda/gemm:gemm_shape.h",
+        "//backends/cuda/gemm:gemm_wgmma_launch.h",
+        "//backends/cuda/gemm:wgmma_tile.h",
+    ],
+    copts = nanochat_copts() + [
+        "-I.",
+        "-Itools/cuda_sim/emu",
+        "-include",
+        "tools/cuda_sim/emu/gemm_emu_prelude.h",
+        "-Wno-unknown-pragmas",
+    ] + _EMU_LINKAGE_COPTS,
+    defines = precision_defines(),
+    deps = [
+        ":cuda_headers",
+        ":emu_runtime",
+        ":emulated_caps",
+        ":emulated_gemm_wgmma",
+        "//backends/cuda/gemm:dispatch",
+        "//backends/cuda/gemm:gemm_class",
+        "//include/nanochat:nanochat",
+    ],
+)
+
 # The warpgroup tile against a host reference in double: one whole tile, a k
 # tail, the alpha and beta terms, a ragged edge on both axes, and a block count
 # above one.
@@ -497,6 +559,28 @@ cc_test(
     # It states the tree's one launch form and takes the encoder from the
     # emulation's own header, so it rides the default loop like the fp32 gate
     # beside it.
+    tags = ["sim"],
+)
+
+# The emulated seam GEMM entries against a host reference in double. The cases
+# cover the three forms, both stores, a batch above one, a ragged edge, and
+# alpha and beta.
+cc_test(
+    name = "gemm_seam_emu_test",
+    srcs = ["gemm_seam_emu_test.cc"],
+    copts = nanochat_copts() + [
+        "-I.",
+        "-Itools/cuda_sim/emu",
+    ],
+    defines = precision_defines(),
+    deps = [
+        ":cuda_headers",
+        ":emu_runtime",
+        ":emulated_caps",
+        ":emulated_gemm",
+        "//include/nanochat:nanochat",
+    ] + gtest_deps(),
+    size = "medium",
     tags = ["sim"],
 )
 
@@ -671,6 +755,27 @@ cc_test(
     tags = ["sim"],
 )
 
+# The profile runtime gate: the capability answer, the runtime attributes, and
+# the launch limits all answer from the selected declaration row.
+cc_test(
+    name = "profile_runtime_test",
+    srcs = ["profile_runtime_test.cc"],
+    copts = nanochat_copts() + [
+        "-I.",
+        "-Itools/cuda_sim/emu",
+    ],
+    defines = precision_defines(),
+    deps = [
+        ":cuda_headers",
+        ":emu_runtime",
+        ":emulated_caps",
+        "//include/nanochat:nanochat",
+        "//src/spec:device_profile",
+    ] + gtest_deps(),
+    size = "small",
+    tags = ["sim"],
+)
+
 # The engine's own acceptance checks, for the root host set (`//:host_tests`).
 # The root wildcard `//...` reaches them today; this suite is what keeps a host
 # with no CUDA toolkit able to name them without a wildcard that also reaches
@@ -680,9 +785,11 @@ test_suite(
     tests = [
         ":attention_hopper_bwd_emu_test",
         ":attention_hopper_emu_test",
+        ":gemm_seam_emu_test",
         ":gemm_wgmma_emu_test",
         ":hopper_emu_test",
         ":mma_emu_test",
         ":mutation_test",
+        ":profile_runtime_test",
     ],
 )

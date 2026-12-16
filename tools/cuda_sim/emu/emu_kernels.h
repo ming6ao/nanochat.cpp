@@ -25,6 +25,14 @@ bool EmuLaunchGemmWgmma(const GemmParams& params, const ComputeType* a,
 bool EmuLaunchGemmWgmmaToFp32(const GemmParams& params, const ComputeType* a,
                               const ComputeType* b, float* c);
 
+// The seam's two GEMM entries, compiled from `backends/cuda/gemm.cu` at bf16.
+// The emulated backend routes a device-valid call here; the CPU reference stays
+// the comparison oracle and the explicit small-shape harness.
+void EmuGemm(GemmMode mode, const GemmParams& params, const ComputeType* a,
+             const ComputeType* b, ComputeType* c);
+void EmuGemmWgrad(const GemmParams& params, const ComputeType* a,
+                  const ComputeType* b, float* c);
+
 // The Hopper attention forward tile's launcher. Its operands are bf16 and its
 // instructions are Hopper's, so the emulated unit states bf16 for itself. The
 // host arm of `hopper_ops.cuh` gives the tiled copy, the warpgroup product, and

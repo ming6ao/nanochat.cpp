@@ -27,6 +27,8 @@ filegroup(
     srcs = ["caps.json"],
 )
 
+exports_files(["gemm.cu"])
+
 # The contract check reads the registrations as the CUDA build's override bits.
 filegroup(
     name = "fused_overrides_source",

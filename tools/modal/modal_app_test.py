@@ -182,8 +182,9 @@ class AppTest(unittest.TestCase):
     def test_the_demo_is_a_local_entry_point(self) -> None:
         _module, sdk = _load_app(with_sdk=True)
         self.assertEqual(sdk.local_entrypoints,
-                         ["gpu_job", "warm_cache", "profile_stage",
-                          "measure_stage", "profile_demo", "pipeline_demo"])
+                         ["gpu_job", "agreement_demo", "warm_cache",
+                          "profile_stage", "measure_stage", "profile_demo",
+                          "pipeline_demo"])
 
     def test_the_warm_entry_point_covers_every_leg(self) -> None:
         # A leg with no warm function pays its cold build inside a GPU job,
@@ -217,7 +218,8 @@ class AppTest(unittest.TestCase):
         # spell, and each row holds the Function the image built.
         module, _sdk = _load_app(with_sdk=True)
         self.assertEqual(sorted(module.GPU_JOBS),
-                         ["attention_bench", "attention_check", "base_bench",
+                         ["agreement_h100", "agreement_h200",
+                          "attention_bench", "attention_check", "base_bench",
                           "decode_bench",
                           "decode_sanitize", "eval_bench", "gemm_bench",
                           "gemm_check", "gemm_profile", "grad_norm_bench",
@@ -393,7 +395,7 @@ class ImageTest(unittest.TestCase):
         self.app.image_for(self.app.H100)
         self.assertIs(self.app.image_for(self.app.H100),
                       self.app.image_for(self.app.H100))
-        self.assertEqual(sorted(self.app._IMAGES), ["h100"])
+        self.assertEqual(sorted(self.app._IMAGES), ["h100", "h200"])
 
     def test_the_h100_image_names_its_row(self) -> None:
         env = self.app.image_env(self.app.H100)
@@ -559,7 +561,7 @@ class ImageTest(unittest.TestCase):
         # Muon device gates are one Function, because one job runs both binaries.
         # The Muon stage's profile is one Function of its own, because a kernel
         # time question asks for sums and not for a rate report.
-        self.assertEqual(len(sdk.function_calls), 29)
+        self.assertEqual(len(sdk.function_calls), 31)
         for keywords in sdk.function_calls:
             volumes = keywords.get("volumes") or {}
             self.assertIn(self.app.CACHE_ROOT, volumes, keywords["name"])
@@ -961,6 +963,8 @@ class PipelineTest(_RemoteFixture):
     def test_the_functions_are_declared(self) -> None:
         names = [keywords["name"] for keywords in self.sdk.function_calls]
         self.assertEqual(sorted(names), [
+                                         "agreement_h100",
+                                         "agreement_h200",
                                          "bench_attention_h100",
                                          "bench_base_h100",
                                          "bench_decode_h100",
@@ -1570,7 +1574,7 @@ class WeightsTest(unittest.TestCase):
                    for call in self.sdk.function_calls if "volumes" in call}
         # 26, the count of Functions: the two WGMMA row sets share one job, and
         # the two Muon device gates share one.
-        self.assertEqual(len(mounted), 29)
+        self.assertEqual(len(mounted), 31)
         for name, volumes in mounted.items():
             self.assertIn(self.app.CACHE_ROOT, volumes, name)
         with_runs = sorted(name for name, volumes in mounted.items()

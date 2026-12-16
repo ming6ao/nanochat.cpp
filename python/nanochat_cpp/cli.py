@@ -697,6 +697,7 @@ def _test_argv(argv: list[str]) -> list[str]:
     """
     gpu = False
     engine = False
+    suite_name: str | None = None
     device: str | None = None
     targets: list[str] = []
     configs: list[str] = []
@@ -720,13 +721,15 @@ def _test_argv(argv: list[str]) -> list[str]:
                 device, engine = value, True
             else:
                 engine = True
+                suite_name = value
                 targets.append(f"//tests:sim_{value}")
         elif argument.startswith("--profile="):
             device, engine = argument.split("=", 1)[1], True
             index += 1
         elif argument.startswith("--suite="):
             engine = True
-            targets.append(f"//tests:sim_{argument.split('=', 1)[1]}")
+            suite_name = argument.split("=", 1)[1]
+            targets.append(f"//tests:sim_{suite_name}")
             index += 1
         elif argument == "--config":
             if index + 1 >= len(argv):
@@ -748,8 +751,20 @@ def _test_argv(argv: list[str]) -> list[str]:
         if gpu or "cuda" in config_names:
             die("test: --profile runs the reference backend, so it takes no "
                 "--gpu and no --config=cuda; a GPU run reads the GPU")
+    if suite_name == "device":
+        if "cudasim" not in config_names:
+            configs.append("--config=cudasim")
+            config_names.append("cudasim")
+        if not any(name in ("fp32", "bf16", "fp8") for name in config_names):
+            precision = "bf16"
+            if device is not None:
+                declared = declared_devices().get(device, {})
+                precision = str(declared.get("reference_precision", "bf16"))
+            configs.append(f"--config={precision}")
+            config_names.append(precision)
     if engine and "sim" not in config_names:
         configs.append("--config=sim")
+        config_names.append("sim")
     if not targets:
         if engine:
             # The interposition suites preload the interposer over a binary

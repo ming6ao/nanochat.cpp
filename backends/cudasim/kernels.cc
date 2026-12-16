@@ -38,6 +38,8 @@ namespace kernels {
 
 // --- Library-backed GEMM ---------------------------------------------------
 
+#ifdef NANOCHAT_CUDASIM_REFERENCE_GEMM
+// The explicit reference harness for small-shape tests.
 void Gemm(GemmMode mode, const GemmParams& params, const ComputeType* a,
           const ComputeType* b, ComputeType* c) {
   CpuRefGemm(mode, params, a, b, c);
@@ -47,6 +49,25 @@ void GemmWgrad(const GemmParams& params, const ComputeType* a,
                const ComputeType* b, float* c) {
   CpuRefGemmWgrad(params, a, b, c);
 }
+#else
+void Gemm(GemmMode mode, const GemmParams& params, const ComputeType* a,
+          const ComputeType* b, ComputeType* c) {
+  if constexpr (kComputeIsBf16) {
+    EmuGemm(mode, params, a, b, c);
+  } else {
+    CpuRefGemm(mode, params, a, b, c);
+  }
+}
+
+void GemmWgrad(const GemmParams& params, const ComputeType* a,
+               const ComputeType* b, float* c) {
+  if constexpr (kComputeIsBf16) {
+    EmuGemmWgrad(params, a, b, c);
+  } else {
+    CpuRefGemmWgrad(params, a, b, c);
+  }
+}
+#endif
 
 void GemmScaledFp8(GemmMode mode, const ScaledGemmParams& params,
                    const std::uint8_t* a, const std::uint8_t* b, void* c) {

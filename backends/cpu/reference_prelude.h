@@ -52,6 +52,7 @@
 #define EmbeddingBackward CpuRefEmbeddingBackward
 #define AdamWUpdate CpuRefAdamWUpdate
 #define MuonUpdate CpuRefMuonUpdate
+#define OptimizerStage CpuRefOptimizerStage
 #define RowReduce CpuRefRowReduce
 #define SpanReduce CpuRefSpanReduce
 #define GradNorm CpuRefGradNorm
