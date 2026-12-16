@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <csignal>
 #include <cstdint>
 #include <cstdio>
@@ -113,6 +114,9 @@ std::string JsonString(const std::string& value) {
 }
 
 std::string JsonDouble(double value) {
+  // JSON has no NaN or infinity. A diverged step still writes one valid line
+  // with a null field, so its step time stays in the steady window.
+  if (!std::isfinite(value)) return "null";
   char buffer[40];
   std::snprintf(buffer, sizeof(buffer), "%.17g", value);
   return buffer;

@@ -155,6 +155,27 @@ The accumulation token count includes `grad_accum`, each phase sums its
 micro-batches, and the source serves every step. A phase row and the step row
 therefore describe the same optimizer step.
 
+### The three benchmark anchors
+
+The benchmark keeps three shapes, one per anchor. Each anchor keeps head width
+128, vocabulary 32768, the `SSL` window, and value embeddings on.
+
+| Anchor | Layers | Hidden | Heads | KV heads | Sequence | Batch | Tokens per step |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| small | 8 | 512 | 4 | 2 | 2048 | 116 | 237,568 |
+| reference | 20 | 1280 | 10 | 5 | 2048 | 27 | 55,296 |
+| large | 24 | 1536 | 12 | 12 | 1024 | 30 | 30,720 |
+
+`model_fit.py --anchors` produces the candidate batches from the memory model.
+The model includes the attention scratch term, value embeddings on, and a
+headroom floor below the device total. The sweep runs each anchor across
+sequences 512, 1024, and 2048 at the candidate memory fractions. The Modal job
+rejects a candidate whose sampled peak exceeds `max_memory_fraction` (default
+0.92). The final shape of each anchor is the candidate with the highest model
+MFU in the 85 to 92 percent memory band. The selected pair is stored in
+`STEP_BENCH_SHAPES` in `tools/modal/app.py` and in the `anchor_*` profiles of
+`python/nanochat_cpp/pipeline.py`.
+
 ### The base stage over the real corpus
 
 The Modal job `base_bench` runs `nanochat_cpp.pipeline.stage_base` over the real
@@ -163,7 +184,7 @@ runs:
 
 ```bash
 modal run tools/modal/app.py::gpu_job --name base_bench --argv \
-  '{"job": {"profile": "big", "batch": 16, "grad_accum": 1,
+  '{"job": {"profile": "anchor_reference", "batch": 27, "grad_accum": 1,
             "corpus": "files",
             "corpus_path": "/runs/corpus/h100-42ff097e4481",
             "tokenizer_path": "/runs/corpus/h100-42ff097e4481/tokenizer.nctoken"},
@@ -176,14 +197,26 @@ hardware snapshot before and after the run. The Modal wrapper samples
 `nvidia-smi` while the step loop runs, so peak memory use, clock range, power
 draw, and temperature travel beside the rate.
 
-`step_suite` runs the shape ladder of `step_bench` on the H100 leg. The ladder
-covers depth 8, 12, 20, and 24 shapes, including the depth-24 sequence-2048
-shape at a safe batch:
+The measured anchor results are in `docs/baselines.json`. The small anchor is
+input bound: the loader adds 35.00 ms of its 329.23 ms base step, and its loss
+under the default optimizer rates diverges to a missing value after step 3.
+The timing rows remain valid, and the metrics serializer writes `null` for a
+non-finite value so every step remains in the record. The reference and large
+base stages are compute bound: the loader adds 0.59 ms and 0.45 ms, their
+median steps are 432.39 ms and 440.64 ms, their model MFU is 35.38 percent and
+32.47 percent, and their sampled memory is 87.8 percent and 91.6 percent of the
+device total.
+
+`step_suite` runs the three selected anchor shapes on the H100 leg:
 
 ```bash
 modal run tools/modal/app.py::gpu_job --name step_suite --argv \
   '{"runs": 3}'
 ```
+
+`step_suite` accepts a `sweep` list instead of `shapes` to run candidates. Each
+candidate names an anchor, a sequence, and a batch. The job records rejected
+candidates with their sampled memory and MFU.
 
 `multi_bench` runs the same base-stage measurement on the eight-GPU H100 leg
 (`H100X8` in `tools/modal/app.py`). The leg stays outside the chain leg table
@@ -199,15 +232,17 @@ the hardware and software facts, and compares a report with a stored baseline:
 ```bash
 PYTHONPATH=python python3 -m nanochat_cpp.bench_report \
   --bench report.json --baseline docs/baselines.json \
-  --name step_bench_big_comprehensive --tolerance 0.05
+  --name step_bench_reference_anchor --tolerance 0.05
 ```
 
 A row that exceeds the baseline by more than the tolerance fails. A baseline
 row that is missing from the report also fails. A row whose baseline and
 measurement are both below `floor_ms` (default 0.05 ms) passes, because a
-microsecond-scale row is timer noise and not a regression. Every base-training
-baseline entry therefore carries the run count, the spread, the hardware facts,
-and the revision it measured.
+microsecond-scale row is timer noise and not a regression. When a document
+states its memory use, the memory share must sit inside the 85 to 92 percent
+band and keep 3072 MiB of headroom. Every base-training baseline entry
+therefore carries the run count, the spread, the hardware facts, the memory
+share and headroom, the optimizer share, and the revision it measured.
 
 ## The debugging interface
 

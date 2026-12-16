@@ -1311,14 +1311,22 @@ def _gpu_summary(before: dict, samples: list, after: dict) -> dict:
             if isinstance(gpu, Mapping):
                 gpus.append(gpu)
     peak = None
+    total = None
     for gpu in gpus:
         value = gpu.get("memory.used")
         if isinstance(value, (int, float)):
             peak = value if peak is None else max(peak, value)
+        value = gpu.get("memory.total")
+        if isinstance(value, (int, float)):
+            total = value if total is None else max(total, value)
     record = {"before": before, "after": after, "samples": len(samples),
               "gpus": after.get("gpus") or before.get("gpus") or [],
               "software": after.get("software") or before.get("software") or {},
-              "peak_memory_used_mib": peak}
+              "peak_memory_used_mib": peak,
+              "memory_peak_mib": peak, "memory_total_mib": total}
+    if peak is not None and total:
+        record["memory_headroom_mib"] = total - peak
+        record["memory_utilization"] = peak / total
     for field in ("clocks.current.sm", "power.draw", "temperature.gpu"):
         values = [float(gpu[field]) for gpu in gpus
                   if isinstance(gpu.get(field), (int, float))]
@@ -1680,6 +1688,13 @@ def _base_bench(leg: Leg, argv_json: str) -> str:
                         or _gpu_summary(before, [], after))
     if report:
         report["hardware"] = overall_hardware
+        for key in ("memory_total_mib", "memory_peak_mib",
+                    "memory_headroom_mib", "memory_utilization"):
+            if overall_hardware.get(key) is not None:
+                report[key] = overall_hardware[key]
+        report["batch"] = int(job.get("batch", 1))
+        report["grad_accum"] = int(job.get("grad_accum", 1))
+        report["profile"] = str(job.get("profile") or "")
     status = 0 if documents and len(documents) == len(
         measured.get("runs") or ()) else 1
     return json.dumps({
@@ -1712,37 +1727,54 @@ def bench_multi_h100(argv_json: str = "{}") -> str:
     return _base_bench(H100X8, argv_json)
 
 
-#: The shape ladder of the step benchmark: one small shape, the reference
-#: throughput shape, and the depth-24 shapes. Each row keeps head width 128.
-#: The depth-24 rows use a smaller batch so the run fits one H100 with margin;
-#: the run book states the memory plan for the full training run.
-STEP_BENCH_LADDER = (
-    {"name": "d8_seq1024_b16",
+#: The three benchmark anchors: small, reference, and large. Each row keeps
+#: head width 128, vocabulary 32768, the SSL window, and value embeddings on,
+#: matching the tree defaults. The sweep chooses one sequence and batch pair
+#: per anchor; :data:`STEP_BENCH_SHAPES` stores the selected pair.
+STEP_BENCH_ANCHORS = {
+    "small": {"layers": 8, "heads": 4, "kv_heads": 2, "hidden": 512},
+    "reference": {"layers": 20, "heads": 10, "kv_heads": 5, "hidden": 1280},
+    "large": {"layers": 24, "heads": 12, "kv_heads": 12, "hidden": 1536},
+}
+
+#: The selected finalist of each anchor. Updated from the sweep of the three
+#: anchors; the names carry the anchor, sequence, and batch. Small and
+#: reference use sequence 2048; large uses sequence 1024 at batch 30, the
+#: largest batch inside the 92 percent memory target.
+STEP_BENCH_SHAPES = (
+    {"name": "small_seq2048_b116",
      "argv": ["--layers", "8", "--heads", "4", "--kv-heads", "2",
-              "--hidden", "512", "--seq", "1024", "--vocab", "32768",
-              "--window-pattern", "SSL", "--batch", "16", "--grad-accum", "1",
+              "--hidden", "512", "--seq", "2048", "--vocab", "32768",
+              "--window-pattern", "SSL", "--batch", "116", "--grad-accum", "1",
               "--iters", "12", "--warmup", "3"]},
-    {"name": "d12_seq1024_b16",
-     "argv": ["--layers", "12", "--heads", "6", "--kv-heads", "3",
-              "--hidden", "768", "--seq", "1024", "--vocab", "32768",
-              "--window-pattern", "SSL", "--batch", "16", "--grad-accum", "1",
-              "--iters", "12", "--warmup", "3"]},
-    {"name": "d20_seq1024_b16_reference",
+    {"name": "reference_seq2048_b27",
      "argv": ["--layers", "20", "--heads", "10", "--kv-heads", "5",
-              "--hidden", "1280", "--seq", "1024", "--vocab", "32768",
-              "--window-pattern", "SSL", "--batch", "16", "--grad-accum", "1",
+              "--hidden", "1280", "--seq", "2048", "--vocab", "32768",
+              "--window-pattern", "SSL", "--batch", "27", "--grad-accum", "1",
               "--iters", "12", "--warmup", "3"]},
-    {"name": "d24_seq1024_b8",
+    {"name": "large_seq1024_b30",
      "argv": ["--layers", "24", "--heads", "12", "--kv-heads", "12",
               "--hidden", "1536", "--seq", "1024", "--vocab", "32768",
-              "--window-pattern", "SSL", "--batch", "8", "--grad-accum", "1",
-              "--iters", "12", "--warmup", "3"]},
-    {"name": "d24_seq2048_b4",
-     "argv": ["--layers", "24", "--heads", "12", "--kv-heads", "12",
-              "--hidden", "1536", "--seq", "2048", "--vocab", "32768",
-              "--window-pattern", "SSL", "--batch", "4", "--grad-accum", "1",
+              "--window-pattern", "SSL", "--batch", "30", "--grad-accum", "1",
               "--iters", "12", "--warmup", "3"]},
 )
+
+
+def anchor_shape_argv(anchor: str, seq: int, batch: int, *,
+                      iters: int = 12, warmup: int = 3) -> list[str]:
+    """The ``step_bench`` flags of one anchor, sequence, and batch."""
+    spec = STEP_BENCH_ANCHORS.get(str(anchor).strip().lower())
+    if spec is None:
+        raise ValueError(f"unknown anchor {anchor!r}; the anchors are "
+                         + ", ".join(sorted(STEP_BENCH_ANCHORS)))
+    return [
+        "--layers", str(spec["layers"]), "--heads", str(spec["heads"]),
+        "--kv-heads", str(spec["kv_heads"]), "--hidden", str(spec["hidden"]),
+        "--seq", str(int(seq)), "--vocab", "32768",
+        "--window-pattern", "SSL", "--batch", str(int(batch)),
+        "--grad-accum", "1", "--iters", str(int(iters)),
+        "--warmup", str(int(warmup)),
+    ]
 
 
 @_job(H100, TIMEOUT_SECONDS, volumes=RUN_VOLUMES, secrets=True)
@@ -1757,9 +1789,32 @@ def bench_suite_h100(argv_json: str = "{}") -> str:
     """
     spec = json.loads(argv_json or "{}")
     runs = max(1, int(spec.get("runs", 2)))
-    shapes = list(spec.get("shapes") or STEP_BENCH_LADDER)
+    sweep = list(spec.get("sweep") or ())
+    if sweep:
+        shapes = []
+        for entry in sweep:
+            if not isinstance(entry, Mapping):
+                continue
+            anchor = str(entry.get("anchor") or "")
+            seq = int(entry.get("seq", 0))
+            batch = int(entry.get("batch", 0))
+            if not anchor or seq <= 0 or batch <= 0:
+                continue
+            shapes.append({
+                "name": str(entry.get("name") or
+                            f"{anchor}_seq{seq}_b{batch}"),
+                "argv": anchor_shape_argv(
+                    anchor, seq, batch,
+                    iters=int(entry.get("iters", 12)),
+                    warmup=int(entry.get("warmup", 3))),
+                "_sweep": {"anchor": anchor, "seq": seq, "batch": batch},
+            })
+    else:
+        shapes = list(spec.get("shapes") or STEP_BENCH_SHAPES)
+    max_fraction = float(spec.get("max_memory_fraction", 0.92))
     before = _hardware_snapshot()
     reports = {}
+    rejected = {}
     failures = []
     for entry in shapes:
         if not isinstance(entry, Mapping):
@@ -1770,6 +1825,8 @@ def bench_suite_h100(argv_json: str = "{}") -> str:
             failures.append({"name": name, "error": "no argv"})
             continue
         documents = []
+        peaks = []
+        totals = []
         for _ in range(runs):
             command = json.dumps([*argv, "--json"]
                                  if "--json" not in argv else argv)
@@ -1777,9 +1834,29 @@ def bench_suite_h100(argv_json: str = "{}") -> str:
                 ["tools/nanochat", "bench", "--", TRAIN_BIN, "step_bench"],
                 command))
             if int(answer.get("status", 1)) == 0 and answer.get("report"):
-                documents.append(answer["report"])
+                document = answer["report"]
+                documents.append(document)
+                gpus = ((document.get("hardware") or {}).get("gpus") or ())
+                for gpu in gpus:
+                    if isinstance(gpu.get("memory.used"), (int, float)):
+                        peaks.append(float(gpu["memory.used"]))
+                    if isinstance(gpu.get("memory.total"), (int, float)):
+                        totals.append(float(gpu["memory.total"]))
         if not documents:
             failures.append({"name": name, "error": "no report"})
+            continue
+        peak = max(peaks) if peaks else None
+        total = max(totals) if totals else None
+        fraction = (peak / total if peak is not None and total else None)
+        if fraction is not None and fraction > max_fraction:
+            mfu = max(float(document.get("mfu") or 0.0)
+                      for document in documents)
+            rejected[name] = {
+                "name": name, "peak_memory_mib": peak,
+                "memory_total_mib": total, "memory_utilization": fraction,
+                "mfu": mfu, "target_fraction": max_fraction,
+                **(entry.get("_sweep") or {}),
+            }
             continue
         try:
             from nanochat_cpp import bench_report  # noqa: PLC0415
@@ -1789,7 +1866,8 @@ def bench_suite_h100(argv_json: str = "{}") -> str:
     after = _hardware_snapshot()
     return json.dumps({
         "leg": H100.name, "status": 0 if reports else 1, "runs": runs,
-        "reports": reports, "failures": failures,
+        "reports": reports, "rejected": rejected, "failures": failures,
+        "max_memory_fraction": max_fraction,
         "hardware": _gpu_summary(before, [], after),
     }, sort_keys=True)
 

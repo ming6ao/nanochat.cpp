@@ -52,7 +52,22 @@ Useful options:
 - `--precision fp32|fp16|bf16` selects the compute precision.
 - `--min-seq N` and `--min-params N` set the minimums for the balanced pick.
 - `--presets quick|default|wide` sets the search size.
+- `--anchors` prints the small, reference, and large benchmark anchors with
+  the maximum batch at each sequence under `--headroom-gib` (default 3.0).
+  `--seqs 512,1024,2048` sets the sequences.
 - `--json` prints the full machine-readable answer.
+
+The benchmark anchors are:
+
+```bash
+python3 .agents/skills/model-fit/scripts/model_fit.py \
+    --anchors --hardware h100 --precision bf16 --seqs 512,1024,2048 \
+    --headroom-gib 3.0 --json
+```
+
+Each row states the anchor, the sequence, the batch, the tokens per step, the
+total memory, the memory breakdown, the attention scratch, and the headroom.
+A sweep runs those rows on the GPU to choose one shape per anchor.
 - `--list-devices` and `--list-interconnects` print the tables.
 
 ## Interpret the answer
@@ -93,7 +108,12 @@ The memory model is exact. It mirrors the nanochat.cpp source:
 - the training arena: `BuildTrainWorkspace` in `src/graph/model.cc`;
 - the parameter counts: `CountParams` in `src/harness/train.cc`;
 - the optimizer state: `NanochatOptimizer::Build` in `src/optim/optim.cc`;
+- the attention scratch: the three dense attention buffers, one layer at a
+  time (`docs/h100-run-book.md`, the memory plan);
 - the arithmetic: `EstimateFlopsPerToken` in `src/harness/train.cc`.
+
+`ModelSpec.value_embedding` defaults to true, matching `Config`. Pass false
+for the Track 3 reference shape; `BEST_FIT_T4` states that exception.
 
 The device table mirrors `src/spec/device_profile.cc`. See
 `references/devices.md`.

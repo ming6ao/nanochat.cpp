@@ -135,6 +135,20 @@ class ProfileShapeTest(unittest.TestCase):
                     int(shape.hidden_dim) // int(shape.num_heads), 128,
                     f"the {name!r} profile states one head width, and it is 128")
 
+    def test_the_three_anchor_profiles_pin_the_selected_shapes(self) -> None:
+        expected = {
+            "anchor_small": (8, 512, 4, 2, 2048),
+            "anchor_reference": (20, 1280, 10, 5, 2048),
+            "anchor_large": (24, 1536, 12, 12, 1024),
+        }
+        for name, values in expected.items():
+            shape = pipeline.PROFILES[name]
+            self.assertEqual(
+                (shape.num_layers, shape.hidden_dim, shape.num_heads,
+                 shape.num_kv_heads, shape.seq_len), values, name)
+            self.assertTrue(shape.value_embedding, name)
+            self.assertEqual(shape.window_pattern, "SSL", name)
+
     def test_a_profile_of_another_width_is_refused(self) -> None:
         narrow = api.Config(num_layers=2, num_heads=8, num_kv_heads=4,
                             hidden_dim=512, seq_len=64, vocab_size=487,
