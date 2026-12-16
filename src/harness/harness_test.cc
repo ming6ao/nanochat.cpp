@@ -114,6 +114,14 @@ TEST(HarnessTest, Mfu) {
              1e-12, "ComputeMfu");
   ExpectNear(nanochat::ComputeMfu(config, 1000.0, 0.0), 0.0, 1e-12,
              "ComputeMfu unknown device");
+  // The clamped form hides an accounting error. The raw form keeps a share
+  // above 1.0 so the caller can flag it, and both agree below 1.0.
+  ExpectNear(nanochat::ComputeRawMfu(config, 1000.0, 11.34e12), expected_mfu,
+             1e-12, "ComputeRawMfu");
+  ExpectNear(nanochat::ComputeRawMfu(config, 1000.0, 1.0e6), 147.744, 1e-9,
+             "ComputeRawMfu keeps a share above 1.0");
+  ExpectNear(nanochat::ComputeMfu(config, 1000.0, 1.0e6), 1.0, 1e-12,
+             "ComputeMfu clamps a share above 1.0");
 }
 
 // The 20-layer throughput shape: the `big` profile of the chain, and the shape

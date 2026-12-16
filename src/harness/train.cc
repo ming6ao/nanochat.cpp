@@ -82,17 +82,22 @@ double PeakFlopsForCompute(const std::string& device_name,
   return PeakFlopsFor(device_name, precision);
 }
 
-double ComputeMfu(const Config& config, double tokens_per_second,
-                  double peak_flops) {
+double ComputeRawMfu(const Config& config, double tokens_per_second,
+                     double peak_flops) {
   if (!(peak_flops > 0.0) || !std::isfinite(peak_flops)) return 0.0;
   if (!(tokens_per_second > 0.0) || !std::isfinite(tokens_per_second)) {
     return 0.0;
   }
   const double mfu =
       tokens_per_second * EstimateFlopsPerToken(config) / peak_flops;
-  if (mfu < 0.0) return 0.0;
-  if (mfu > 1.0) return 1.0;
+  if (!std::isfinite(mfu) || mfu < 0.0) return 0.0;
   return mfu;
+}
+
+double ComputeMfu(const Config& config, double tokens_per_second,
+                  double peak_flops) {
+  const double mfu = ComputeRawMfu(config, tokens_per_second, peak_flops);
+  return mfu > 1.0 ? 1.0 : mfu;
 }
 
 // ---------------------------------------------------------------------------

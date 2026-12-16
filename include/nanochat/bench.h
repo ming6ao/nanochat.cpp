@@ -235,12 +235,19 @@ inline const char* BenchPrecisionName(BuildPrecision precision) {
   }
 }
 
-// Achieved rate over `peak_flops`, clamped to [0, 1] as `ComputeMfu` does. A
-// row with no rate, or a report with no peak, states no share.
-inline double MfuOf(double gflops, double peak_flops) {
+// The rate over `peak_flops` without the clamp. A value above 1.0 is a finding,
+// so the report keeps it and the writer states it beside the clamped share.
+inline double RawMfuOf(double gflops, double peak_flops) {
   if (!(peak_flops > 0.0) || !(gflops > 0.0)) return 0.0;
   const double mfu = gflops * 1e9 / peak_flops;
   if (!std::isfinite(mfu) || mfu < 0.0) return 0.0;
+  return mfu;
+}
+
+// Achieved rate over `peak_flops`, clamped to [0, 1]. A row with no rate, or a
+// report with no peak, states no share.
+inline double MfuOf(double gflops, double peak_flops) {
+  const double mfu = RawMfuOf(gflops, peak_flops);
   return mfu > 1.0 ? 1.0 : mfu;
 }
 
@@ -274,6 +281,17 @@ struct BenchRow {
   // running GPU. Zero means the report states no peak, or that the GPU
   // declares no rate at the precision the benchmark named.
   double mfu = 0.0;
+  // The unclamped rate over the peak. A value above 1.0 is a finding, so the
+  // writer emits it only beside the clamped share when it exceeds one.
+  double mfu_raw = 0.0;
+  // The spread of one row, for a benchmark that times repeated samples. Zero
+  // `repeats` means the benchmark states one number and the writer omits the
+  // keys, as it does for every other optional row field.
+  double ms_min = 0.0;
+  double ms_median = 0.0;
+  double ms_max = 0.0;
+  double ms_mean = 0.0;
+  int repeats = 0;
   // The algorithmic traffic of one measured call, in bytes. A memory-bound row
   // states it, and the report then gives the row its byte rate and its share of
   // the declared peak bandwidth. Zero means the benchmark does not state its
@@ -330,6 +348,7 @@ class BenchReport {
     row.phase = phase_;
     row.precision = precision_;
     row.mfu = MfuOf(row.gflops, peak_flops_);
+    row.mfu_raw = RawMfuOf(row.gflops, peak_flops_);
     row.memory_share = MemoryShareOf(row.bytes, row.ms, peak_bandwidth_);
     rows_.push_back(std::move(row));
   }
@@ -344,6 +363,7 @@ class BenchReport {
     if (copy.phase.empty()) copy.phase = phase_;
     if (copy.precision.empty()) copy.precision = precision_;
     copy.mfu = MfuOf(copy.gflops, peak_flops_);
+    copy.mfu_raw = RawMfuOf(copy.gflops, peak_flops_);
     copy.memory_share = MemoryShareOf(copy.bytes, copy.ms, peak_bandwidth_);
     rows_.push_back(std::move(copy));
   }
@@ -420,6 +440,18 @@ class BenchReport {
   void SetExtraText(const std::string& key, const std::string& value) {
     extras_.emplace_back(key, JsonString(value));
   }
+  void SetExtraBool(const std::string& key, bool value) {
+    extras_.emplace_back(key, value ? "true" : "false");
+  }
+
+  // True when any row's unclamped rate exceeds its peak. The writer still
+  // states the clamped row share, and the caller writes this flag beside it.
+  bool MfuOutOfRange() const {
+    for (const BenchRow& row : rows_) {
+      if (row.mfu_raw > 1.0) return true;
+    }
+    return false;
+  }
 
   double peak_flops() const { return peak_flops_; }
   double peak_bandwidth() const { return peak_bandwidth_; }
@@ -487,6 +519,16 @@ class BenchReport {
           text += ",\"memory_share\":" + JsonDouble(row.memory_share);
         }
       }
+      if (row.repeats > 0) {
+        text += ",\"ms_min\":" + JsonDouble(row.ms_min) +
+                ",\"ms_median\":" + JsonDouble(row.ms_median) +
+                ",\"ms_max\":" + JsonDouble(row.ms_max) +
+                ",\"ms_mean\":" + JsonDouble(row.ms_mean) +
+                ",\"repeats\":" + std::to_string(row.repeats);
+      }
+      if (row.mfu_raw > 1.0) {
+        text += ",\"mfu_raw\":" + JsonDouble(row.mfu_raw);
+      }
       if (row.iterations > 0) {
         text += ",\"iterations\":" + std::to_string(row.iterations);
       }
@@ -530,6 +572,7 @@ class BenchReport {
   void FillShare() {
     for (BenchRow& row : rows_) {
       row.mfu = MfuOf(row.gflops, peak_flops_);
+      row.mfu_raw = RawMfuOf(row.gflops, peak_flops_);
       row.memory_share = MemoryShareOf(row.bytes, row.ms, peak_bandwidth_);
     }
   }

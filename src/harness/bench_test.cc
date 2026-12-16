@@ -133,6 +133,52 @@ TEST(BenchTest, TrafficWithoutABandwidth) {
   EXPECT_TRUE(!HasKey(text, "memory_share")) << "no bandwidth means no share";
 }
 
+// A row that states repeated samples states the spread beside the median. An
+// older row states one number and writes no spread key.
+TEST(BenchTest, SpreadKeysAreOptional) {
+  nanochat::BenchReport report;
+  report.Add("step", "B=16", 1.0, 0.0);
+  const std::string text = report.Json();
+  EXPECT_TRUE(!HasKey(text, "repeats")) << "one sample writes no spread";
+  EXPECT_TRUE(!HasKey(text, "ms_min")) << "one sample writes no range";
+}
+
+TEST(BenchTest, SpreadKeysAreWritten) {
+  nanochat::BenchReport report;
+  nanochat::BenchRow row;
+  row.name = "step";
+  row.shape = "B=16";
+  row.ms = 2.0;
+  row.ms_min = 1.5;
+  row.ms_median = 2.0;
+  row.ms_max = 2.5;
+  row.ms_mean = 2.0;
+  row.repeats = 5;
+  report.Add(row);
+  const std::string text = report.Json();
+  EXPECT_TRUE(HasKey(text, "repeats")) << "repeated samples write the count";
+  EXPECT_TRUE(HasKey(text, "ms_min")) << "the range is written";
+  EXPECT_TRUE(HasKey(text, "ms_median")) << "the median is written";
+  EXPECT_TRUE(HasKey(text, "ms_max")) << "the range is written";
+  EXPECT_TRUE(text.find("\"repeats\":5") != std::string::npos)
+      << "the repeat count is an integer";
+}
+
+// An unclamped share above 1.0 is a finding. The row writes its raw value
+// beside the clamped share, and the report answers the flag.
+TEST(BenchTest, MfuOutOfRangeIsStated) {
+  nanochat::BenchReport report;
+  report.SetPeakFlops(1.0e12);
+  report.Add("row", "shape", 1.0, /*gflops=*/2000.0);
+  const std::string text = report.Json();
+  EXPECT_TRUE(report.MfuOutOfRange()) << "the report flags the row";
+  EXPECT_TRUE(HasKey(text, "mfu_raw")) << "the raw share is written";
+  EXPECT_TRUE(text.find("\"mfu_raw\":2") != std::string::npos)
+      << "the raw share is above one";
+  EXPECT_TRUE(report.rows()[0].mfu == 1.0)
+      << "the clamped share stays in range";
+}
+
 // The shared controls. A benchmark's own flag is left to the benchmark.
 TEST(BenchTest, ControlReader) {
   char program[] = "bench";

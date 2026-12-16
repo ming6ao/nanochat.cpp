@@ -64,17 +64,25 @@ double EstimateDecodeFlops(const Config& config, int context_len);
 // one precision per GPU.
 double PeakFlopsForDevice(const std::string& device_name);
 
-// Peak dense FLOPs for `device_name` at the build's compute precision. fp32 is
-// the only compute type today, so the MFU denominator is the CUDA-core fp32
-// rate. A future bf16 build reads the tensor-core rate. `PeakFlopsForDevice`
-// reads the reference rate, which is the tensor-core rate on a device whose
-// reference recipe uses tensor cores, so the two differ on such a device by
-// design. Both read the same declaration. Returns 0 for an unknown device.
+// Peak dense FLOPs for `device_name` at the build's compute precision. The
+// denominator is the declared rate for the build precision: the bf16 tensor
+// core rate on a bf16 build, the fp32 rate on a fp32 build.
+// `PeakFlopsForDevice` reads the reference rate, which is the tensor-core rate
+// on a device whose reference recipe uses tensor cores, so the two differ on
+// such a device by design. Both read the same declaration. Returns 0 for an
+// unknown device.
 double PeakFlopsForCompute(const std::string& device_name);
 
-// tokens_per_second * flops_per_token / peak_flops, clamped to [0, 1].
+// tokens_per_second * flops_per_token / peak_flops, clamped to [0, 1]. The
+// clamped form is the reference log line. A caller that must detect a counting
+// error uses `ComputeRawMfu` and reports a value above 1.0 as a finding.
 double ComputeMfu(const Config& config, double tokens_per_second,
                   double peak_flops);
+
+// The same rate without the clamp. Returns 0 for a bad denominator or rate, and
+// keeps a value above 1.0 so the caller can flag it.
+double ComputeRawMfu(const Config& config, double tokens_per_second,
+                     double peak_flops);
 
 // ---------------------------------------------------------------------------
 // The performance model

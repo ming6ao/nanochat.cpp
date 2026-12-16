@@ -77,6 +77,31 @@ double Median(std::vector<double> samples) {
   return value;
 }
 
+// The spread of one row's samples. A single number hides the run-to-run noise
+// that decides whether a change is real, so every row states the count and the
+// range beside the median.
+struct SampleStats {
+  double min = 0.0;
+  double median = 0.0;
+  double max = 0.0;
+  double mean = 0.0;
+  int count = 0;
+};
+
+SampleStats Stats(const std::vector<double>& samples) {
+  SampleStats stats;
+  stats.count = static_cast<int>(samples.size());
+  if (samples.empty()) return stats;
+  auto bounds = std::minmax_element(samples.begin(), samples.end());
+  stats.min = *bounds.first;
+  stats.max = *bounds.second;
+  stats.median = Median(samples);
+  double sum = 0.0;
+  for (double sample : samples) sum += sample;
+  stats.mean = sum / static_cast<double>(samples.size());
+  return stats;
+}
+
 // Deterministic xorshift64* so a run reproduces on any backend.
 class Rng {
  public:
@@ -96,25 +121,22 @@ class Rng {
   std::uint64_t state_;
 };
 
-// One micro-batch, in host memory, handed to the step `accum` times. The tokens
-// are drawn once, so the corpus contributes no variance between steps and the
-// step time is the step's own.
+// One micro-batch, in host memory. The tokens are drawn once, so the corpus
+// contributes no variance between steps and the step time is the step's own.
+// `RunAccumulatedStep` asks for exactly `accum` micro-batches per step, so the
+// source serves the same rows on every call and never runs out. A source that
+// counted calls and returned false across a step boundary would make every
+// later step run no micro-batch at all.
 class InMemorySource final : public MicroBatchSource {
  public:
   InMemorySource(std::vector<int> tokens, std::vector<int> targets, int batch,
-                 int seq, int accum)
+                 int seq)
       : tokens_(std::move(tokens)),
         targets_(std::move(targets)),
         batch_(batch),
-        seq_(seq),
-        accum_(accum) {}
+        seq_(seq) {}
 
   bool Next(Batch* batch) override {
-    if (served_ >= accum_) {
-      served_ = 0;
-      return false;
-    }
-    ++served_;
     batch->tokens = tokens_.data();
     batch->targets = targets_.data();
     batch->batch = batch_;
@@ -127,8 +149,6 @@ class InMemorySource final : public MicroBatchSource {
   std::vector<int> targets_;
   int batch_ = 0;
   int seq_ = 0;
-  int accum_ = 1;
-  int served_ = 0;
 };
 
 // The phase clock. Each region ends with a drain, because a region's time is
@@ -147,10 +167,19 @@ class PhaseClock final : public StepObserver {
     kernels::Synchronize();
     mark_ = Clock::now();
   }
-  void AfterData() override { data_ms_ = Stamp(); }
-  void AfterForward() override { forward_ms_ = Stamp(); }
-  void AfterBackward() override { backward_ms_ = Stamp(); }
-  void AfterOptimizer() override { optimizer_ms_ = Stamp(); }
+  // The accumulation loop calls the data, forward, and backward hooks once per
+  // micro-batch, so each phase sums its micro-batches. An assignment here would
+  // report the last micro-batch alone.
+  void AfterData() override { data_ms_ += Stamp(); }
+  void AfterForward() override { forward_ms_ += Stamp(); }
+  void AfterBackward() override { backward_ms_ += Stamp(); }
+  // The reduce sits between the last backward and the optimizer. Reset the mark
+  // so the optimizer row measures the optimizer and not the reduce.
+  void BeforeOptimizer() override {
+    kernels::Synchronize();
+    mark_ = Clock::now();
+  }
+  void AfterOptimizer() override { optimizer_ms_ += Stamp(); }
 
   double data_ms() const { return data_ms_; }
   double forward_ms() const { return forward_ms_; }
@@ -245,7 +274,7 @@ int RunStepBench(int argc, char** argv) {
     tokens[static_cast<std::size_t>(i)] = rng.Token(recipe.model.vocab_size);
     targets[static_cast<std::size_t>(i)] = rng.Token(recipe.model.vocab_size);
   }
-  InMemorySource source(tokens, targets, batch, recipe.model.seq_len, accum);
+  InMemorySource source(tokens, targets, batch, recipe.model.seq_len);
 
   PhaseClock clock;
   std::vector<double> step_ms;
@@ -275,48 +304,126 @@ int RunStepBench(int argc, char** argv) {
     optimizer_ms.push_back(clock.optimizer_ms());
   }
 
+  const std::int64_t tokens_per_step =
+      static_cast<std::int64_t>(recipe.model.seq_len) * batch * accum;
   const double step_median = Median(step_ms);
   const double tokens_per_second =
-      step_median > 0.0 ? static_cast<double>(recipe.model.seq_len) * batch /
-                              (step_median * 1e-3)
-                        : 0.0;
+      step_median > 0.0
+          ? static_cast<double>(tokens_per_step) / (step_median * 1e-3)
+          : 0.0;
   const std::string shape = ShapeLabel(recipe.model, batch);
+
+  const FlopCounts flop_counts = CountFlopsPerToken(recipe.model);
+  const double flops_per_token = flop_counts.total();
+  const double forward_flops_per_token =
+      flop_counts.gemm_forward + flop_counts.attention_forward;
+  const double backward_flops_per_token =
+      flop_counts.gemm_backward + flop_counts.attention_backward;
+  const double model_flops_per_step =
+      static_cast<double>(tokens_per_step) * flops_per_token;
+  const double optim_flops_per_step =
+      EstimateMuonFlopsPerStep(recipe.model, recipe.optimizer.muon_ns_steps);
+  const ParamBreakdown params = CountParams(recipe.model);
+
+  // The precision-weighted denominator and the bound. The model plan uses one
+  // device, because this command times one process's step. The analytic
+  // estimate is computed once, before the report is built, and never touches
+  // the timed path.
+  ModelPlan plan;
+  const Caps caps = kernels::GetCaps();
+  if (caps.device_name != nullptr) plan.device_name = caps.device_name;
+  plan.batch = batch;
+  plan.grad_accum = accum;
+  plan.world_size = 1;
+  plan.muon_ns_steps = recipe.optimizer.muon_ns_steps;
+  plan.build = BuildComputePrecision();
+  const PerformanceEstimate estimate = EstimatePerformance(recipe.model, plan);
+  const double weighted_peak = estimate.weighted_peak_flops;
+  const double weighted_mfu =
+      weighted_peak > 0.0 ? tokens_per_second * flops_per_token / weighted_peak
+                          : 0.0;
 
   BenchReport report;
   // The running device names its own rate. The seam's capability answer is the
   // one source of that name above the backend, and it is cached by the graph
   // (`src/graph/ops.cc`), so the call is not on the timed path.
-  const Caps caps = kernels::GetCaps();
   if (caps.device_name != nullptr && caps.device_name[0] != '\0') {
     report.UseDevicePeak(caps.device_name, kBuildPrecision);
   }
+  const double peak_flops = report.peak_flops();
+  const double mfu_raw =
+      ComputeRawMfu(recipe.model, tokens_per_second, peak_flops);
+  const double mfu = ComputeMfu(recipe.model, tokens_per_second, peak_flops);
+
   report.SetExtraText("shape_label", shape);
   report.SetExtraText(
       "phases",
-      "each phase row ends with a device drain, and the loop's "
-      "own work sits outside the four phases, so the phase rows "
-      "do not sum to the step row");
+      "each phase row ends with a device drain, and the loop's own work sits "
+      "outside the four phases, so the phase rows do not sum to the step row");
   report.SetExtraInt("batch", batch);
   report.SetExtraInt("grad_accum", accum);
   report.SetExtraInt("muon_ns_steps", recipe.optimizer.muon_ns_steps);
+  report.SetExtraInt("tokens_per_step", tokens_per_step);
+  report.SetExtraInt("steps_timed", iters);
+  report.SetExtraInt("warmup_steps", warmup);
+  report.SetExtraInt("seed", static_cast<long long>(seed));
+  report.SetExtraInt("parameters", params.total);
+  report.SetExtra("flops_per_token", flops_per_token);
+  report.SetExtra("model_flops_per_step", model_flops_per_step);
+  report.SetExtra("optim_flops_per_step", optim_flops_per_step);
   report.SetExtra("tokens_per_second", tokens_per_second);
   report.SetExtra("step_ms", step_median);
+  report.SetExtra("model_tflops",
+                  step_median > 0.0
+                      ? model_flops_per_step / (step_median * 1e-3) / 1e12
+                      : 0.0);
+  report.SetExtra("optim_tflops",
+                  step_median > 0.0
+                      ? optim_flops_per_step / (step_median * 1e-3) / 1e12
+                      : 0.0);
+  report.SetExtra("mfu", mfu);
+  report.SetExtra("mfu_raw", mfu_raw);
+  report.SetExtra("peak_flops", peak_flops);
+  report.SetExtra("weighted_peak_flops", weighted_peak);
+  report.SetExtra("precision_weighted_mfu", weighted_mfu);
+  report.SetExtra("roofline_step_ms", estimate.step_seconds * 1e3);
+  report.SetExtra("attainment", step_median > 0.0
+                                    ? estimate.step_seconds * 1e3 / step_median
+                                    : 0.0);
+  report.SetExtra("roofline_forward_ms", estimate.forward_seconds * 1e3);
+  report.SetExtra("roofline_backward_ms", estimate.backward_seconds * 1e3);
+  report.SetExtra("roofline_optimizer_ms", estimate.optimizer_seconds * 1e3);
+  report.SetExtraInt("device_total_memory_bytes",
+                     static_cast<long long>(caps.total_memory_bytes));
+  report.SetExtraBool("mfu_out_of_range", report.MfuOutOfRange() ||
+                                              mfu_raw > 1.0 ||
+                                              weighted_mfu > 1.0);
 
-  auto add_phase = [&](const char* phase, double ms) {
+  auto add_phase = [&](const char* phase, const std::vector<double>& samples,
+                       double flops) {
+    const SampleStats stats = Stats(samples);
     BenchRow row;
     row.name = std::string("step_bench:") + phase;
     row.shape = shape;
     row.family = std::string(phase) + "_phase";
     row.phase = phase;
-    row.ms = ms;
+    row.ms = stats.median;
+    row.gflops = stats.median > 0.0 ? flops / (stats.median * 1e-3) / 1e9 : 0.0;
+    row.ms_min = stats.min;
+    row.ms_median = stats.median;
+    row.ms_max = stats.max;
+    row.ms_mean = stats.mean;
+    row.repeats = stats.count;
     row.iterations = iters;
     report.Add(row);
   };
-  add_phase("data", Median(data_ms));
-  add_phase("forward", Median(forward_ms));
-  add_phase("backward", Median(backward_ms));
-  add_phase("optimizer", Median(optimizer_ms));
-  add_phase("step", step_median);
+  add_phase("data", data_ms, 0.0);
+  add_phase("forward", forward_ms,
+            static_cast<double>(tokens_per_step) * forward_flops_per_token);
+  add_phase("backward", backward_ms,
+            static_cast<double>(tokens_per_step) * backward_flops_per_token);
+  add_phase("optimizer", optimizer_ms, optim_flops_per_step);
+  add_phase("step", step_ms, model_flops_per_step);
 
   BenchOptions options;
   options.json = json;
