@@ -128,6 +128,87 @@ there, not because the hand kernel is fast. A rate gate against cuBLAS is
 therefore a poor selector on its own. The end-to-end `muon_fused:` row against
 the `muon:` row is the measurement that decides.
 
+## The base-training benchmark record
+
+`step_bench` and the base stage write the numbers a base-training run reports:
+the step time, the phase split, tokens per second, model and optimizer TFLOP/s,
+and Model FLOPs Utilization (MFU). Three additions make the record
+comprehensive.
+
+### The step benchmark
+
+`step_bench` (`src/harness/step_bench_command.cc`) now reports:
+
+- `mfu`, the reference MFU over the declared build-precision peak, and `mfu_raw`,
+  the unclamped value, with `mfu_out_of_range` when any row exceeds 1.0;
+- `precision_weighted_mfu`, the model rate over the harmonic peak of the
+  operation precision assignment, beside `weighted_peak_flops`;
+- `tokens_per_step`, `flops_per_token`, `parameters`, `model_flops_per_step`,
+  `optim_flops_per_step`, `model_tflops`, and `optim_tflops`;
+- `roofline_step_ms`, the phase bounds, and `attainment` (bound over measured);
+- the spread of every row: `ms_min`, `ms_median`, `ms_max`, `ms_mean`, and
+  `repeats`;
+- the total device memory of the running device in
+  `device_total_memory_bytes`.
+
+The accumulation token count includes `grad_accum`, each phase sums its
+micro-batches, and the source serves every step. A phase row and the step row
+therefore describe the same optimizer step.
+
+### The base stage over the real corpus
+
+The Modal job `base_bench` runs `nanochat_cpp.pipeline.stage_base` over the real
+corpus and writes one `nanochat.bench.v3` document per run, then merges the
+runs:
+
+```bash
+modal run tools/modal/app.py::gpu_job --name base_bench --argv \
+  '{"job": {"profile": "big", "batch": 16, "grad_accum": 1,
+            "corpus": "files",
+            "corpus_path": "/runs/corpus/h100-42ff097e4481",
+            "tokenizer_path": "/runs/corpus/h100-42ff097e4481/tokenizer.nctoken"},
+    "steps": 12, "runs": 3}'
+```
+
+The report states the base stage's steady window, its compute/data/other split,
+the reference MFU, the roofline attainment, the spread across runs, and the
+hardware snapshot before and after the run. The Modal wrapper samples
+`nvidia-smi` while the step loop runs, so peak memory use, clock range, power
+draw, and temperature travel beside the rate.
+
+`step_suite` runs the shape ladder of `step_bench` on the H100 leg. The ladder
+covers depth 8, 12, 20, and 24 shapes, including the depth-24 sequence-2048
+shape at a safe batch:
+
+```bash
+modal run tools/modal/app.py::gpu_job --name step_suite --argv \
+  '{"runs": 3}'
+```
+
+`multi_bench` runs the same base-stage measurement on the eight-GPU H100 leg
+(`H100X8` in `tools/modal/app.py`). The leg stays outside the chain leg table
+and only this job names it. A Modal workspace must grant eight H100 GPUs for
+this job: the check in `_check_gpus` stops a container with one GPU before the
+run begins.
+
+### Hardware facts, spread, and the baseline gate
+
+`nanochat_cpp.bench_report` parses the GPU query, merges repeated runs, records
+the hardware and software facts, and compares a report with a stored baseline:
+
+```bash
+PYTHONPATH=python python3 -m nanochat_cpp.bench_report \
+  --bench report.json --baseline docs/baselines.json \
+  --name step_bench_big_comprehensive --tolerance 0.05
+```
+
+A row that exceeds the baseline by more than the tolerance fails. A baseline
+row that is missing from the report also fails. A row whose baseline and
+measurement are both below `floor_ms` (default 0.05 ms) passes, because a
+microsecond-scale row is timer noise and not a regression. Every base-training
+baseline entry therefore carries the run count, the spread, the hardware facts,
+and the revision it measured.
+
 ## The debugging interface
 
 ### The attention benchmark

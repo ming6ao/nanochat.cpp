@@ -200,14 +200,16 @@ class AppTest(unittest.TestCase):
         # spell, and each row holds the Function the image built.
         module, _sdk = _load_app(with_sdk=True)
         self.assertEqual(sorted(module.GPU_JOBS),
-                         ["attention_bench", "attention_check",
+                         ["attention_bench", "attention_check", "base_bench",
                           "decode_bench",
                           "decode_sanitize", "eval_bench", "gemm_bench",
                           "gemm_check", "gemm_profile", "grad_norm_bench",
+                          "multi_bench",
                           "muon_bench", "muon_check", "muon_profile",
                           "pointwise_bench",
                           "qk_prep_bench",
-                          "rms_norm_bench", "step_bench", "wgmma_bench"])
+                          "rms_norm_bench", "step_bench", "step_suite",
+                          "wgmma_bench"])
         self.assertEqual(module.GPU_JOBS["pointwise_bench"].job.__name__,
                          "bench_pointwise_h100")
         # The evaluation benchmark is a command of the stage binary, so its job
@@ -540,7 +542,7 @@ class ImageTest(unittest.TestCase):
         # Muon device gates are one Function, because one job runs both binaries.
         # The Muon stage's profile is one Function of its own, because a kernel
         # time question asks for sums and not for a rate report.
-        self.assertEqual(len(sdk.function_calls), 26)
+        self.assertEqual(len(sdk.function_calls), 29)
         for keywords in sdk.function_calls:
             volumes = keywords.get("volumes") or {}
             self.assertIn(self.app.CACHE_ROOT, volumes, keywords["name"])
@@ -943,15 +945,18 @@ class PipelineTest(_RemoteFixture):
         names = [keywords["name"] for keywords in self.sdk.function_calls]
         self.assertEqual(sorted(names), [
                                          "bench_attention_h100",
+                                         "bench_base_h100",
                                          "bench_decode_h100",
                                          "bench_eval_h100",
                                          "bench_gemm_h100",
                                          "bench_grad_norm_h100",
                                          "bench_h100",
+                                         "bench_multi_h100",
                                          "bench_pointwise_h100",
                                          "bench_qk_prep_h100",
                                          "bench_rms_norm_h100",
                                          "bench_step_h100",
+                                         "bench_suite_h100",
                                          "bench_wgmma_h100",
                                          "check_attention_tile_h100",
                                          "check_gemm_h100",
@@ -1548,12 +1553,14 @@ class WeightsTest(unittest.TestCase):
                    for call in self.sdk.function_calls if "volumes" in call}
         # 26, the count of Functions: the two WGMMA row sets share one job, and
         # the two Muon device gates share one.
-        self.assertEqual(len(mounted), 26)
+        self.assertEqual(len(mounted), 29)
         for name, volumes in mounted.items():
             self.assertIn(self.app.CACHE_ROOT, volumes, name)
         with_runs = sorted(name for name, volumes in mounted.items()
                            if self.app.REMOTE_ROOT in volumes)
-        self.assertEqual(with_runs, ["corpus", "measure_stage_h100",
+        self.assertEqual(with_runs, ["bench_base_h100", "bench_multi_h100",
+                                     "bench_suite_h100", "corpus",
+                                     "measure_stage_h100",
                                      "pipeline", "profile_h100",
                                      "profile_stage_h100", "step_split",
                                      "train"])
@@ -1568,7 +1575,8 @@ class WeightsTest(unittest.TestCase):
         # outlives one run, and no stage cache holds it (section 9 row 3). The
         # profile writes its trace beside the run it traced, so it takes the
         # run root as well and never the stage cache.
-        for name in ("corpus", "measure_stage_h100", "pipeline",
+        for name in ("bench_base_h100", "bench_multi_h100", "bench_suite_h100",
+                     "corpus", "measure_stage_h100", "pipeline",
                      "profile_h100", "profile_stage_h100", "step_split"):
             self.assertEqual(sorted(mounted[name]),
                              sorted([self.app.CACHE_ROOT, "/runs"]))

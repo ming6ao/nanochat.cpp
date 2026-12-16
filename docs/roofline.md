@@ -736,6 +736,8 @@ from the `train_h100_big` and `train_h100_big_fused` entries of
 |---|---|---|---|---|---|---|---|---|---|
 | `d6f0365` | 1 x H100 | bf16 | bf16 | d20, hidden 1280, batch 16, grad-accum 1, 5.84e9 tokens | 64.09 ms | 180.37 ms | 0.355 | NVIDIA H100 80GB HBM3 | Split at this shape by a trace ([the split at the throughput shape](#the-split-at-the-throughput-shape)): half the step carries the counted multiplies, and half carries none |
 | `ac5ea66` | 1 x H100 | bf16 | bf16 | d20, hidden 1280, batch 16, grad-accum 1, 5.84e9 tokens | 64.09 ms | 158.73 ms | 0.404 | NVIDIA H100 80GB HBM3 | Two host-path changes, not a rate change: the pointwise floor read the device caps once per pass and now reads them once per process, and the value gate's composition is one kernel. The split at this revision is not measured, because its trace predates the caps change |
+| `5b0bd08` | 1 x H100 | bf16 | bf16 | d20, hidden 1280, batch 16, grad-accum 1 | 64.09 ms | 154.33 ms | 0.415 | NVIDIA H100 80GB HBM3 | The corrected step benchmark: three runs of twelve steps after three warm-up steps, median 154.33 ms with a run range of 154.25 to 154.59 ms. The rows state the spread, the reference MFU 27.65 percent, 273.4 model TFLOP/s, and 68.6 optimizer TFLOP/s |
+| `5b0bd08` | 1 x H100 | bf16 | bf16 | d20, hidden 1280, batch 16, grad-accum 1, 5.84e9 tokens | 64.09 ms | 152.46 ms | 0.420 | NVIDIA H100 80GB HBM3 | The base stage over the real corpus: three runs of twelve steps, nine-step steady window, median 152.46 ms with a run range of 152.40 to 152.54 ms. The split is compute 151.92 ms, data 0.23 ms, other 0.29 ms; MFU 27.95 percent, 276.5 model TFLOP/s, peak device memory 29,469 MiB |
 
 The revision names the run, and the date is in the log at the end of this
 document. This row is transcribed from that entry and not generated, because a step
@@ -746,6 +748,14 @@ report, so it does not join either.
 The measured row is the median of eleven steady steps of the better of two
 runs. The eleven read 179.6 to 181.1 ms, so the spread of the shape itself is
 under one percent and the gap is not noise.
+
+The two `5b0bd08` rows come from the comprehensive benchmark record of
+`docs/baselines.json` (`step_bench_big_comprehensive` and
+`base_bench_h100_big`). The step row measures random tokens and excludes the
+corpus loader, the log, the checkpoint write, and evaluation. The base row
+measures the real corpus and states the phase split beside the rate. Both rows
+carry the hardware record, the run spread, the reference MFU, the
+precision-weighted MFU, and the roofline attainment.
 
 The `ac5ea66` row is the median of 198 steady steps of the better of two runs of
 200, the loop's protocol, and the two runs read 158.73 and 158.90 ms. The same

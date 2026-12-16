@@ -252,6 +252,16 @@ py_test(
     size = "small",
 )
 
+# T0: the base-training benchmark record: hardware parsing, the spread merge,
+# and the baseline comparison. Hermetic: a fake subprocess answers the GPU
+# query, and the reports are hand built.
+py_test(
+    name = "bench_report_test",
+    srcs = ["tests/bench_report_test.py"],
+    deps = [":nanochat_cpp"],
+    size = "small",
+)
+
 # T0: the declared device set has one source. The test reads the real
 # `backends/*/caps.json`, so the runfiles carry them.
 py_test(

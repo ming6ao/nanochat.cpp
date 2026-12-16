@@ -438,6 +438,15 @@ H100 = Leg(name="h100", gpu_type="H100", count=1, arch="sm_90", precision="bf16"
            build=("--config=cuda", "--define=precision=bf16",
                   "--@rules_cuda//cuda:archs=sm_90"))
 
+#: The eight-GPU H100 leg for the scaling measurement. It stays outside
+#: :data:`LEGS` and :data:`LEG_ORDER` so a chain run never picks it up: only the
+#: explicit multi-device benchmark job names it. It carries the same build
+#: flags as :data:`H100`, so one source builds one library.
+H100X8 = Leg(name="h100x8", gpu_type="H100", count=8, arch="sm_90",
+             precision="bf16",
+             build=("--config=cuda", "--define=precision=bf16",
+                    "--@rules_cuda//cuda:archs=sm_90"))
+
 #: The leg by name, and the one the chain runs. A leg outside
 #: :data:`LEG_ORDER` is an image one GPU job names, so a run never picks it up.
 LEGS = {H100.name: H100}
@@ -1251,6 +1260,117 @@ def _run_in_image(command: list, argv_json: str = "[]",
                       sort_keys=True)
 
 
+def _hardware_snapshot() -> dict:
+    """The GPU and software facts of this container, or an error record.
+
+    The helper lives in ``nanochat_cpp.bench_report`` so the host and the
+    container parse the same query. A container whose package import fails
+    still records the error and never fails the benchmark.
+    """
+    try:
+        from nanochat_cpp import bench_report  # noqa: PLC0415 - image only
+        return bench_report.hardware_snapshot()
+    except Exception as error:  # noqa: BLE001 - a missing package is a fact
+        return {"gpus": [], "software": {}, "errors": [str(error)],
+                "captured_at": ""}
+
+
+def _run_with_gpu_monitor(full: list, env: dict):
+    """Run one command and sample the GPU state until it exits.
+
+    The samples record the peak memory use, the clock range, the power draw,
+    and the temperature over the timed window. A host with no ``nvidia-smi``
+    produces an empty sample list and never changes the exit status.
+    """
+    before = _hardware_snapshot()
+    process = subprocess.Popen(full, env=env, stdout=subprocess.PIPE,
+                               stderr=subprocess.PIPE, text=True)
+    samples = []
+    stop = threading.Event()
+
+    def poll():
+        while not stop.is_set() and process.poll() is None:
+            samples.append(_hardware_snapshot())
+            stop.wait(0.5)
+
+    monitor = threading.Thread(target=poll, daemon=True)
+    monitor.start()
+    stdout, stderr = process.communicate()
+    stop.set()
+    monitor.join(timeout=1.0)
+    after = _hardware_snapshot()
+    return process.returncode, stdout, stderr, before, samples, after
+
+
+def _gpu_summary(before: dict, samples: list, after: dict) -> dict:
+    """The hardware record of one run: before, samples, after, and peak use."""
+    snapshots = [before, *samples, after]
+    gpus = []
+    for snapshot in snapshots:
+        for gpu in snapshot.get("gpus") or ():
+            if isinstance(gpu, Mapping):
+                gpus.append(gpu)
+    peak = None
+    for gpu in gpus:
+        value = gpu.get("memory.used")
+        if isinstance(value, (int, float)):
+            peak = value if peak is None else max(peak, value)
+    record = {"before": before, "after": after, "samples": len(samples),
+              "gpus": after.get("gpus") or before.get("gpus") or [],
+              "software": after.get("software") or before.get("software") or {},
+              "peak_memory_used_mib": peak}
+    for field in ("clocks.current.sm", "power.draw", "temperature.gpu"):
+        values = [float(gpu[field]) for gpu in gpus
+                  if isinstance(gpu.get(field), (int, float))]
+        if values:
+            record[f"{field}_min"] = min(values)
+            record[f"{field}_max"] = max(values)
+    return record
+
+
+def _run_json_report(command: list, argv_json: str = "[]") -> str:
+    """Run one benchmark that writes a JSON document and attach hardware.
+
+    The command runs in place, so the image's built binary answers. The answer
+    holds the parsed report, the hardware summary, and the raw output tail.
+    """
+    argv = [str(item) for item in json.loads(argv_json or "[]")]
+    full = [*command, *argv]
+    code, stdout, stderr, before, samples, after = _run_with_gpu_monitor(
+        full, worker_env(package_source()))
+    document = _last_json_block(stdout)
+    hardware = _gpu_summary(before, samples, after)
+    if isinstance(document, dict):
+        document = dict(document)
+        document["hardware"] = hardware
+    return json.dumps({"command": full, "status": int(code),
+                       "report": document or {}, "hardware": hardware,
+                       "rows": [line for line in stdout.splitlines()
+                                if line.startswith("{")],
+                       "stdout": stdout.strip(), "tail": (
+                           str(stderr).strip().splitlines()[-8:]
+                           if stderr else [])},
+                      sort_keys=True)
+
+
+def _device_peak_flops(leg: Leg) -> float:
+    """The declared peak rate of the leg's GPU at the leg's precision."""
+    try:
+        document = json.loads(
+            (Path(REPO_ROOT) / "backends" / "cuda" / "caps.json")
+            .read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return 0.0
+    key = {"bf16": "peak_bf16_flops", "fp8": "peak_fp8_flops",
+           "fp32": "peak_fp32_flops"}.get(leg.precision, "peak_bf16_flops")
+    for device in document.get("devices") or ():
+        if isinstance(device, Mapping) and str(device.get("name")) == \
+                leg.device:
+            value = device.get(key, 0.0)
+            return float(value) if isinstance(value, (int, float)) else 0.0
+    return 0.0
+
+
 @_job(H100, TIMEOUT_SECONDS)
 def bench_h100(argv_json: str = "[]") -> str:
     """Time the Muon benchmark on the H100 leg and return what it printed.
@@ -1426,9 +1546,252 @@ def bench_step_h100(argv_json: str = "[]") -> str:
     string, so `tools/nanochat attain` states the fraction of the bound for the
     step and for each phase.
     """
-    return _run_in_image(
-        ["tools/nanochat", "bench", "--", TRAIN_BIN, "step_bench"], argv_json,
-        ("{",))
+    argv = [str(item) for item in json.loads(argv_json or "[]")]
+    if "--json" not in argv:
+        argv.append("--json")
+    return _run_json_report(
+        ["tools/nanochat", "bench", "--", TRAIN_BIN, "step_bench"],
+        json.dumps(argv))
+
+
+def _job_shape(job: Mapping) -> str:
+    """The shape string of a job, in the roofline's spelling, or empty."""
+    try:
+        from nanochat_cpp import pipeline as chain  # noqa: PLC0415 - image only
+        shape = chain.config(chain.Job.from_dict(dict(job)))
+        head_dim = int(shape.hidden_dim) // max(1, int(shape.num_heads))
+        batch = int(job.get("batch", 1))
+        return (f"B={batch} T={shape.seq_len} H={shape.num_heads} "
+                f"KV={shape.num_kv_heads} D={head_dim} L={shape.num_layers}")
+    except Exception:  # noqa: BLE001 - a shape string is not worth a failed run
+        return ""
+
+
+def _base_run_document(run: Mapping, job: Mapping, leg: Leg,
+                       peak_flops: float, roofline: Mapping) -> dict:
+    """One base-stage run as a ``nanochat.bench.v3`` document."""
+    rates = dict(run.get("rates") or {})
+    step_ms = float(rates.get("step_ms") or 0.0)
+    if step_ms <= 0.0:
+        times = [float(value) for value in (run.get("step_ms") or ())
+                 if isinstance(value, (int, float))]
+        step_ms = _median(times) if times else 0.0
+    compute_ms = float(rates.get("compute_ms") or 0.0)
+    data_ms = float(rates.get("data_ms") or 0.0)
+    other_ms = float(rates.get("other_ms") or 0.0)
+    tokens_per_step = float(rates.get("tokens_per_step") or 0.0)
+    tokens_per_second = float(rates.get("tokens_per_sec")
+                              or run.get("tokens_per_second") or 0.0)
+    mfu = float(rates.get("mfu") or run.get("mfu") or 0.0)
+    flops_per_token = (mfu * peak_flops / tokens_per_second
+                       if mfu > 0.0 and tokens_per_second > 0.0
+                       and peak_flops > 0.0 else 0.0)
+    model_flops_per_step = (flops_per_token * tokens_per_step
+                            if flops_per_token > 0.0 and tokens_per_step > 0.0
+                            else float(roofline.get("step_flops") or 0.0))
+    shape = _job_shape(job)
+    rows = []
+    for name, family, phase, ms, flops in (
+            ("step", "step_phase", "step", step_ms, model_flops_per_step),
+            ("compute", "compute_phase", "compute", compute_ms, 0.0),
+            ("data", "data_phase", "data", data_ms, 0.0),
+            ("other", "other_phase", "other", other_ms, 0.0)):
+        rows.append({
+            "name": f"base_bench:{name}", "shape": shape,
+            "family": family, "phase": phase, "precision": leg.precision,
+            "ms": ms,
+            "gflops": (flops / (ms * 1e-3) / 1e9
+                       if flops > 0.0 and ms > 0.0 else 0.0),
+            "work_ratio": 0.0, "mfu": 0.0,
+        })
+    gpus = ((run.get("hardware") or {}).get("gpus") or ())
+    device = str(gpus[0].get("name")) if gpus else "NVIDIA H100 80GB HBM3"
+    predicted = float(roofline.get("predicted_step_ms") or 0.0)
+    weighted_peak = float(roofline.get("weighted_peak_flops") or 0.0)
+    weighted_mfu = (tokens_per_second * flops_per_token / weighted_peak
+                    if weighted_peak > 0.0 and tokens_per_second > 0.0
+                    and flops_per_token > 0.0 else 0.0)
+    return {
+        "schema": "nanochat.bench.v3",
+        "device": device,
+        "precision": leg.precision,
+        "peak_flops": peak_flops,
+        "rows": rows,
+        "tokens_per_step": tokens_per_step,
+        "tokens_per_second": tokens_per_second,
+        "step_ms": step_ms,
+        "compute_ms": compute_ms,
+        "data_ms": data_ms,
+        "other_ms": other_ms,
+        "mfu": mfu,
+        "flops_per_token": flops_per_token,
+        "model_flops_per_step": model_flops_per_step,
+        "model_tflops": (model_flops_per_step / (step_ms * 1e-3) / 1e12
+                         if step_ms > 0.0 else 0.0),
+        "weighted_peak_flops": weighted_peak,
+        "precision_weighted_mfu": weighted_mfu,
+        "roofline_step_ms": predicted,
+        "attainment": (predicted / step_ms
+                       if predicted > 0.0 and step_ms > 0.0 else 0.0),
+        "window_steps": float(rates.get("window_steps") or 0.0),
+        "warmup_steps": float(rates.get("warmup_steps") or 0.0),
+    }
+
+
+def _median(values: Sequence[float]) -> float:
+    sample = sorted(float(value) for value in values
+                    if isinstance(value, (int, float)))
+    if not sample:
+        return 0.0
+    middle = len(sample) // 2
+    if len(sample) % 2:
+        return sample[middle]
+    return 0.5 * (sample[middle - 1] + sample[middle])
+
+
+def _base_bench(leg: Leg, argv_json: str) -> str:
+    """Measure the base stage over the real corpus and return a report."""
+    payload = json.loads(argv_json or "{}")
+    job = dict(payload.get("job") or demo_job())
+    steps = int(payload.get("steps", job.get("base_steps", 12)))
+    runs = int(payload.get("runs", 2))
+    seconds = int(payload.get("seconds", 900))
+    tag = str(payload.get("run_id") or
+              f"base-bench-{job.get('run_id') or 'demo'}")
+    before = _hardware_snapshot()
+    measured = json.loads(_measure_on(
+        leg, "base", json.dumps(job, sort_keys=True), tag, steps, seconds,
+        runs))
+    after = _hardware_snapshot()
+    roofline = measure_roofline(leg, job)
+    peak_flops = _device_peak_flops(leg)
+    documents = []
+    for run in measured.get("runs") or ():
+        if isinstance(run, Mapping) and int(run.get("status", 1)) == 0:
+            documents.append(_base_run_document(run, job, leg, peak_flops,
+                                                roofline))
+    try:
+        from nanochat_cpp import bench_report  # noqa: PLC0415 - image only
+        report = (bench_report.merge_reports(documents)
+                  if documents else {})
+    except Exception:  # noqa: BLE001 - keep the raw runs when merge fails
+        report = documents[0] if documents else {}
+    overall_hardware = (measured.get("hardware")
+                        or _gpu_summary(before, [], after))
+    if report:
+        report["hardware"] = overall_hardware
+    status = 0 if documents and len(documents) == len(
+        measured.get("runs") or ()) else 1
+    return json.dumps({
+        "leg": leg.name, "status": status, "report": report,
+        "runs": measured.get("runs") or [],
+        "hardware": overall_hardware, "roofline": roofline,
+    }, sort_keys=True)
+
+
+@_job(H100, TIMEOUT_SECONDS, volumes=RUN_VOLUMES, secrets=True)
+def bench_base_h100(argv_json: str = "{}") -> str:
+    """Measure the base training stage over the real corpus on the H100.
+
+    ``argv_json`` is one JSON object with ``job`` (a chain job file as a
+    mapping), ``steps``, ``runs``, ``seconds``, and ``run_id``. The report is
+    one ``nanochat.bench.v3`` document whose step row joins the roofline, with
+    the steady-window split, the run spread, and the hardware facts beside it.
+    """
+    return _base_bench(H100, argv_json)
+
+
+@_job(H100, TIMEOUT_SECONDS, volumes=RUN_VOLUMES, secrets=True)
+def bench_multi_h100(argv_json: str = "{}") -> str:
+    """Measure the base stage on the eight-GPU H100 leg and return its report.
+
+    The shape of the work is the same as :func:`bench_base_h100`. The leg has
+    eight devices, so the step, the per-device rate, and the aggregate tokens
+    per second are the scaling measurement.
+    """
+    return _base_bench(H100X8, argv_json)
+
+
+#: The shape ladder of the step benchmark: one small shape, the reference
+#: throughput shape, and the depth-24 shapes. Each row keeps head width 128.
+#: The depth-24 rows use a smaller batch so the run fits one H100 with margin;
+#: the run book states the memory plan for the full training run.
+STEP_BENCH_LADDER = (
+    {"name": "d8_seq1024_b16",
+     "argv": ["--layers", "8", "--heads", "4", "--kv-heads", "2",
+              "--hidden", "512", "--seq", "1024", "--vocab", "32768",
+              "--window-pattern", "SSL", "--batch", "16", "--grad-accum", "1",
+              "--iters", "12", "--warmup", "3"]},
+    {"name": "d12_seq1024_b16",
+     "argv": ["--layers", "12", "--heads", "6", "--kv-heads", "3",
+              "--hidden", "768", "--seq", "1024", "--vocab", "32768",
+              "--window-pattern", "SSL", "--batch", "16", "--grad-accum", "1",
+              "--iters", "12", "--warmup", "3"]},
+    {"name": "d20_seq1024_b16_reference",
+     "argv": ["--layers", "20", "--heads", "10", "--kv-heads", "5",
+              "--hidden", "1280", "--seq", "1024", "--vocab", "32768",
+              "--window-pattern", "SSL", "--batch", "16", "--grad-accum", "1",
+              "--iters", "12", "--warmup", "3"]},
+    {"name": "d24_seq1024_b8",
+     "argv": ["--layers", "24", "--heads", "12", "--kv-heads", "12",
+              "--hidden", "1536", "--seq", "1024", "--vocab", "32768",
+              "--window-pattern", "SSL", "--batch", "8", "--grad-accum", "1",
+              "--iters", "12", "--warmup", "3"]},
+    {"name": "d24_seq2048_b4",
+     "argv": ["--layers", "24", "--heads", "12", "--kv-heads", "12",
+              "--hidden", "1536", "--seq", "2048", "--vocab", "32768",
+              "--window-pattern", "SSL", "--batch", "4", "--grad-accum", "1",
+              "--iters", "12", "--warmup", "3"]},
+)
+
+
+@_job(H100, TIMEOUT_SECONDS, volumes=RUN_VOLUMES, secrets=True)
+def bench_suite_h100(argv_json: str = "{}") -> str:
+    """Run the shape ladder of the step benchmark on the H100 leg.
+
+    ``argv_json`` is a JSON object with ``runs`` and ``shapes``. Each shape is
+    an object with ``name`` and ``argv``, the arguments of ``step_bench``. A
+    shape that states no argv is skipped. The answer holds one merged
+    ``nanochat.bench.v3`` report per shape, each with its run spread and
+    hardware record.
+    """
+    spec = json.loads(argv_json or "{}")
+    runs = max(1, int(spec.get("runs", 2)))
+    shapes = list(spec.get("shapes") or STEP_BENCH_LADDER)
+    before = _hardware_snapshot()
+    reports = {}
+    failures = []
+    for entry in shapes:
+        if not isinstance(entry, Mapping):
+            continue
+        name = str(entry.get("name") or "")
+        argv = [str(item) for item in (entry.get("argv") or ())]
+        if not name or not argv:
+            failures.append({"name": name, "error": "no argv"})
+            continue
+        documents = []
+        for _ in range(runs):
+            command = json.dumps([*argv, "--json"]
+                                 if "--json" not in argv else argv)
+            answer = json.loads(_run_json_report(
+                ["tools/nanochat", "bench", "--", TRAIN_BIN, "step_bench"],
+                command))
+            if int(answer.get("status", 1)) == 0 and answer.get("report"):
+                documents.append(answer["report"])
+        if not documents:
+            failures.append({"name": name, "error": "no report"})
+            continue
+        try:
+            from nanochat_cpp import bench_report  # noqa: PLC0415
+            reports[name] = bench_report.merge_reports(documents)
+        except Exception:  # noqa: BLE001 - keep the first report
+            reports[name] = documents[0]
+    after = _hardware_snapshot()
+    return json.dumps({
+        "leg": H100.name, "status": 0 if reports else 1, "runs": runs,
+        "reports": reports, "failures": failures,
+        "hardware": _gpu_summary(before, [], after),
+    }, sort_keys=True)
 
 
 @_job(H100, 1800)
@@ -1712,9 +2075,21 @@ def measure_roofline(leg: Leg, job: Mapping, run=None) -> dict:
     if predicted is None:
         return dict(record, limit=limit,
                     error="the tool wrote no positive step_seconds")
-    return dict(record, schema=str(document.get("schema") or ""),
-                limit=limit, predicted_step_ms=predicted,
-                rows=len(document.get("rows") or ()))
+    record = dict(record, schema=str(document.get("schema") or ""),
+                  limit=limit, predicted_step_ms=predicted,
+                  rows=len(document.get("rows") or ()))
+    for key in ("tokens_per_step", "tokens_per_second",
+                "weighted_peak_flops", "model_mfu", "optim_mfu",
+                "optimizer_flops", "step_seconds"):
+        if key in document:
+            record[key] = document[key]
+    for row in document.get("rows") or ():
+        if isinstance(row, Mapping) and str(row.get("family") or "") == \
+                "step_phase":
+            if "flops" in row:
+                record["step_flops"] = row["flops"]
+            break
+    return record
 
 
 def _pipeline_on(leg: Leg, job_json: str, run_id: str, stage_json: str = "",
@@ -2410,6 +2785,7 @@ PGO_DRIVER = (
     "        answer['step_ms'] = metric_times(record.extra.get('metrics'))\n"
     "        answer['mfu'] = record.extra.get('mfu')\n"
     "        answer['tokens_per_second'] = record.extra.get('tokens_per_sec')\n"
+    "        answer['rates'] = dict(record.extra or {})\n"
     "        return answer\n"
     "    tokenizer = api.Tokenizer.load(corpus['tokenizer'])\n"
     "    if stage == 'sft':\n"
@@ -2583,6 +2959,8 @@ def _measure_on(leg: Leg, stage: str, job_json: str, run_id: str,
     run_dir.mkdir(parents=True, exist_ok=True)
     log_path = run_dir / "measure.log"
     results = []
+    all_samples = []
+    overall_before = _hardware_snapshot()
     with _committed(runs):
         with log_path.open("w", encoding="utf-8") as log:
             for index in range(max(1, int(times))):
@@ -2593,16 +2971,36 @@ def _measure_on(leg: Leg, stage: str, job_json: str, run_id: str,
                 job_path = run_dir / f"job-{index}.json"
                 job_path.write_text(json.dumps(job, sort_keys=True) + "\n",
                                     encoding="utf-8")
+                before = _hardware_snapshot()
+                samples = []
+                stop = threading.Event()
+
+                def poll():
+                    while not stop.is_set():
+                        samples.append(_hardware_snapshot())
+                        stop.wait(0.5)
+
+                monitor = threading.Thread(target=poll, daemon=True)
+                monitor.start()
                 code = _timeout_run(
                     pgo_driver_argv(driver_path, stage, job_path, steps),
                     env, log, seconds)
+                stop.set()
+                monitor.join(timeout=1.0)
+                after = _hardware_snapshot()
+                all_samples.extend(samples)
                 answer = _last_json_block(
                     log_path.read_text(encoding="utf-8"))
-                results.append({"run": index, "status": int(code),
-                                **(answer or {})})
+                results.append({
+                    "run": index, "status": int(code),
+                    "hardware": _gpu_summary(before, samples, after),
+                    **(answer or {})})
+    overall_after = _hardware_snapshot()
     document = {"leg": leg.name, "stage": stage, "steps": int(steps),
                 "seconds": int(seconds), "source": source,
                 "run_dir": str(run_dir), "runs": results,
+                "hardware": _gpu_summary(overall_before, all_samples,
+                                         overall_after),
                 "log_tail": "\n".join(
                     log_path.read_text(encoding="utf-8").splitlines()[-20:])}
     return json.dumps(document, sort_keys=True)
@@ -2970,6 +3368,16 @@ GPU_JOBS = {
     "step_bench": GpuJob(bench_step_h100,
                           "one training step, phase by phase, against the "
                           "roofline", takes_argv=True),
+    "base_bench": GpuJob(bench_base_h100,
+                          "the base training stage over the real corpus, "
+                          "with rates, spread, and hardware facts",
+                          takes_argv=True),
+    "step_suite": GpuJob(bench_suite_h100,
+                          "the shape ladder of the step benchmark",
+                          takes_argv=True),
+    "multi_bench": GpuJob(bench_multi_h100,
+                           "the base training stage on eight H100 GPUs",
+                           takes_argv=True),
     "pointwise_bench": GpuJob(bench_pointwise_h100,
                                "the pointwise family's byte rate and class",
                                takes_argv=True),
