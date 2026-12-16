@@ -411,28 +411,23 @@ A row that is not a full comparison states no reason or no gate.
 
 | Status | Count | Meaning |
 |---|---|---|
-| `compared` | 22 | the emulated device code is compared with the CPU backend in full |
-| `delegated` | 9 | the library policy or the host runtime serves the entry point |
-| `partial` | 2 | part of the entry point compares, and the row names the rest and its gate |
+| `compared` | 34 | the emulated device code is compared with the CPU backend in full |
+| `delegated` | 7 | the library policy or the host runtime serves the entry point |
 
 Every comparison runs twice, in both schedule orders, so a missing barrier is a
-mismatch and not a coincidence.
+mismatch and not a coincidence. The ledger has no `partial` row: the Hopper
+attention forward and backward and the hand GEMM entry are compared through the
+seam at bf16 as well as through their own launchers.
 
-The two entry points that are not `compared` are one item.
+Three sources also have a comparison target of their own: `gemm_wgmma.cu`,
+`attention_hopper.cu`, and `attention_hopper_bwd.cu`. The row dot body is part
+of the emulated backward comparison. `collective/native_sync.cu` has no
+comparison target of its own.
 
-| Entry point | Why |
-|---|---|
-| `AttentionForward`, `AttentionBackward` | the emulated `attention.cu` links the tile's stand-in, so the seam entry takes the batched arm here. The tile's arithmetic is compared through its own two launchers, which are rows of the auxiliary table |
-
-Three sources also have a comparison target of their own and no comparison at
-the seam: `gemm_wgmma.cu`, `attention_hopper.cu`, and
-`attention_hopper_bwd.cu`. `collective/native_sync.cu` has
-neither.
-
-The replay reaches the same 24 entries in one step and in a training step's own
-order, so a divergence names the entry and not the stage, and it compares a fused
-composition against the composition it replaces on one input, which no per-kernel
-comparison can do.
+The replay reaches the same seam entries in one step and in a training step's
+own order, so a divergence names the entry and not the stage, and it compares a
+fused composition against the composition it replaces on one input, which no
+per-kernel comparison can do.
 
 So the engine proves the seam. `--config=cudasim` links
 [the three backends](#the-three-backends) `cudasim` backend, and
@@ -460,13 +455,14 @@ for the attention parity, and 77.9 s for the harness, which is why that target
 is `size = "moderate"` and not `small`. `sim_numerics_test` adds 21 s and pins
 that a capability answer moves no value.
 
-Two facts follow from the ledger and are not defects:
+Two facts follow from the fixture shape and are not defects:
 
-- the graph takes the dense and the batched attention arm, because the emulated
-  `attention.cu` links the tile's stand-in; the tile is proven on its own
-  launcher and on a device;
-- the three matrix multiplies are the CPU reference's, so the graph proves the
-  composition and the kernels around the GEMM and not the GEMM itself.
+- the committed fixture uses `head_dim` 4, so it takes the dense and the batched
+  attention arm; the device-shaped seam test reaches the Hopper tile at `head_dim`
+  128 and bf16;
+- the fp32 control build keeps the reference matrix multiplies; the bf16 device
+  suite routes the hand GEMM body through the seam and compares it with the
+  reference.
 
 `--config=sim` is part of the pair and not an extra. It compiles the pointwise
 floor out, and the emulated answer is a host whose traffic is zero, so a product
@@ -493,6 +489,10 @@ tools/nanochat test --config=cudasim --suite graph
 # Every kernel against the CPU backend, the coverage ledger, and the replay.
 tools/nanochat test --profile h100 --suite kernel
 
+# The device-shaped seam, Hopper attention, hand GEMM, profile runtime, and
+# bf16 kernel comparison.
+tools/nanochat test --profile h100 --suite device
+
 # One step, recorded against the reference and replayed on the device sources.
 tools/nanochat test //tests:replay_test
 
@@ -517,6 +517,7 @@ tools/nanochat test //tools/cuda_sim/emu:mutation_test //tests:cuda_sim_test
 |---|---|
 | `--suite api` | the call shape, under `LD_PRELOAD` |
 | `--suite gemm`, `attention_hopper_emu_test` | the hand tile and the Hopper tile, on their own launchers |
+| `--suite device` | the device-shaped seam, Hopper attention, hand GEMM, profile runtime, and bf16 kernel comparison |
 | `--suite graph` | the model: forward, backward, and one optimizer step against the committed fixture |
 | `coverage_test` | the ledger matches the seam and the exports |
 | `//backends/cudasim:seam_test` | the seam the emulated backend serves, against the reference's identities |
@@ -530,6 +531,63 @@ answers as that device: the reference backend reads the row, and the emulated un
 reads it through the same resolver. The api suite adds `LD_PRELOAD` and the log
 path through its own wrapper, so it runs alone. A full matrix of gates is in
 [testing.md](testing.md).
+
+## Agreement with a real GPU
+
+The side-by-side agreement check runs one deterministic case manifest on two
+legs. The CPU leg runs the emulated device sources with `cudasim`,
+`--config=sim`, bf16, and a declared profile. The Modal leg runs the CUDA
+backend with bf16 on an H100 or H200 container. Both legs use the same inputs,
+case identifiers, shapes, and tolerances.
+
+The case manifest covers the seam families, the Hopper attention forward,
+backward, and row dot, and the hand GEMM forms, stores, batch, and ragged edges.
+Each case states its input hash and its tolerance. The reference is the CPU
+reference or a double-precision host reference for the same input.
+
+Each leg writes one JSON report. The report states:
+
+- the manifest hash and case count;
+- the leg identity: backend, profile, architecture, precision, compute
+  capability, GPU name, driver, and toolkit;
+- for each case: input hash, output size, maximum absolute error, maximum
+  relative error, reference bound, and verdict;
+- for the CPU leg: launch counters, element reads, window reads, and poison
+  coverage.
+
+The comparator passes when both reports name the same manifest and case set,
+both legs pass their reference bounds, every identity matches the expected
+profile, and each simulator value stays inside the case tolerance of the real
+GPU value. It fails on a missing case, a skipped case, a changed input hash, an
+identity mismatch, or an out-of-tolerance value. A mutation test changes one
+value and requires the comparator to reject it.
+
+The Modal leg writes its report and case output under the run volume. The CPU
+leg writes its report beside the local run. The comparator prints one table of
+case name, worst absolute difference, worst relative difference, and verdict.
+The report is the record of one agreement run. The shared runner is
+`//tests:device_agreement`, the comparator is `nanochat_cpp.agreement`, and the
+Modal entry point runs a leg and calls the comparator.
+
+## Correctness metrics and observation
+
+The emulation tier reports these signals:
+
+| Signal | Source | Use | Failure rule |
+|---|---|---|---|
+| Coverage summary | `tools/cuda_sim/coverage.json`, `//tools/cuda_sim:coverage_test` | number of `compared`, `delegated`, and `partial` seam rows | missing row, unclaimed export, or missing reason or gate |
+| Case error | comparison tests and the agreement report | maximum absolute and relative error per case | value above the case bound |
+| Replay verdict | `//tests:replay_test` | per-entry propagated and isolated result | divergence at an entry |
+| Launch geometry | `LaunchStats` in `tools/cuda_sim/emu/cuda_emu.h` | launches, total threads, maximum block threads, maximum dynamic shared memory, attribute and occupancy queries, cooperative launches | impossible geometry, wrong arm, or missing expected launch |
+| Hopper operand reads | `ElementReads` and `WindowReads` | descriptor reads and reads answered by the block window | nonzero window reads for a declared operand; abort names descriptor, layout, row, and region |
+| Poison coverage | `PoisonedSharedBytes` and `PoisonCovers` | bytes filled before each block and scratch inside the filled range | scratch outside the fill or stale read that passes |
+| Fault rejection | `//tools/cuda_sim/emu:mutation_test` | deliberately broken kernel copy | mutant accepted |
+| Hardware gate | `//tests:hw_gate_cuda_test` | cases run on the real device and skipped cases | first mismatch or missing expected case |
+| Agreement report | side-by-side CPU and Modal legs | identity, manifest, per-case differences, and verdict | missing case, identity mismatch, or value outside tolerance |
+
+The counters are diagnostic and not a rate claim. They show which emulated arm
+ran and whether a bounds check or poison fill was active. A failing report names
+the case and the counter that moved.
 
 ## Limits
 

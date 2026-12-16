@@ -79,6 +79,7 @@ tools/nanochat test --profile h100 --suite api           # API interposer
 tools/nanochat test --profile h100 --suite kernel        # every emulated kernel
 tools/nanochat test --profile h100 --suite gemm          # emulated tensor-core GEMM
 tools/nanochat test --profile h100 --suite profile       # device table
+tools/nanochat test --profile h100 --suite device        # bf16 device suite
 
 # The kernel suite is the whole kernel tier: the seam, the poison fill, the
 # tier's own failure mode, the kernel and reduction comparisons, the coverage
@@ -201,6 +202,30 @@ The fabricated `cudaDeviceProp` layout is pinned by
 `//tests:cuda_device_prop_abi_test`, a compile-time cross-check of
 `cudaDevicePropPrefix` against the real `<driver_types.h>`; it needs the CUDA
 toolkit headers but no device.
+
+#### Side-by-side GPU agreement and correctness metrics
+
+The emulation tier is paired with a Modal run on a real H100 or H200. Both legs
+run one deterministic case manifest. The CPU leg uses the emulated backend at
+bf16 with the declared profile. The Modal leg uses the CUDA backend at bf16.
+Each leg writes a report with the manifest hash, leg identity, per-case error
+metrics, and emulation counters. The comparator fails on a missing case, an
+identity mismatch, a reference-bound failure, or a simulator-to-GPU difference
+outside the case tolerance. The design and the metric table are in
+[emulation-engine.md](emulation-engine.md#correctness-metrics-and-observation).
+
+The agreement report records the launch geometry, element reads, window reads,
+and poison coverage beside the per-case differences. The coverage summary is
+printed by `python3 tools/cuda_sim/check_coverage.py`. Fault rejection is
+`//tools/cuda_sim/emu:mutation_test`, and the per-entry seam replay is
+`//tests:replay_test`.
+
+The local leg builds `//tests:device_agreement` with the emulated backend at
+bf16. The Modal leg runs the same target through `agreement_h100` or
+`agreement_h200`, and `agreement_demo` compares the two reports. The comparator
+is `python/nanochat_cpp/agreement.py`; it rejects a missing case, a changed
+input hash, an identity mismatch, a failed reference bound, and an
+out-of-tolerance value.
 
 ## The test harness
 

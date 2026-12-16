@@ -31,7 +31,7 @@ cc_library(
     defines = precision_defines(),
     deps = [
         # The reference loops under their `CpuRef` names: the library policy's
-        # one delegate.
+        # one delegate and the comparison oracle.
         "//backends/cpu:reference",
         # The declaration row and the resolver.
         "//src/spec:device_profile",
@@ -40,8 +40,31 @@ cc_library(
         "//tools/cuda_sim/emu:cuda_headers",
         "//tools/cuda_sim/emu:emulated_caps",
         "//tools/cuda_sim/emu:emulated_kernels",
-        # The host runtime: the launcher, the memory entry points, and the two
-        # runtime helpers `backends/cuda/device.h` declares.
+        # The device-faithful GEMM entry exists only in the bf16 and fp8 builds.
+        # The fp32 build has no device body and keeps the reference loops.
+        "//tools/cuda_sim/emu:emu_runtime",
+    ] + select({
+        "//:bf16": ["//tools/cuda_sim/emu:emulated_gemm"],
+        "//:fp8": ["//tools/cuda_sim/emu:emulated_gemm"],
+        "//conditions:default": [],
+    }),
+)
+
+# The explicit reference harness: the same emulated backend with the three
+# matrix multiplies served by the reference loops. Generic small-shape tests
+# need shapes the device refuses, so they link this target and not `:cudasim`.
+cc_library(
+    name = "cudasim_reference",
+    srcs = ["kernels.cc"],
+    copts = nanochat_copts() + ["-I."],
+    defines = precision_defines() + ["NANOCHAT_CUDASIM_REFERENCE_GEMM"],
+    deps = [
+        "//backends/cpu:reference",
+        "//src/spec:device_profile",
+        "//include/nanochat:nanochat",
+        "//tools/cuda_sim/emu:cuda_headers",
+        "//tools/cuda_sim/emu:emulated_caps",
+        "//tools/cuda_sim/emu:emulated_kernels",
         "//tools/cuda_sim/emu:emu_runtime",
     ],
 )
@@ -58,11 +81,29 @@ cc_test(
     copts = nanochat_copts() + ["-I."],
     defines = precision_defines() + ["NANOCHAT_CUDASIM"],
     deps = [
-        ":cudasim",
+        ":cudasim_reference",
         "//include/nanochat:nanochat",
     ] + gtest_deps(),
     # The engine runs one fiber per device thread, so the same identities cost
     # more here than on the reference loops.
+    size = "medium",
+    tags = ["sim"],
+)
+
+# The device-shaped seam check: the Hopper attention tile, the row dot, and the
+# hand GEMM body, compared with the CPU reference at shapes the device takes.
+cc_test(
+    name = "device_seam_test",
+    srcs = ["device_seam_test.cc"],
+    copts = nanochat_copts() + ["-I."],
+    defines = precision_defines(),
+    deps = [
+        ":cudasim",
+        "//backends/cpu:reference",
+        "//backends/cuda/kernels/testing:sequence_test_utils",
+        "//tools/cuda_sim/emu:cuda_headers",
+        "//include/nanochat:nanochat",
+    ] + gtest_deps(),
     size = "medium",
     tags = ["sim"],
 )
@@ -93,6 +134,7 @@ cc_test(
 test_suite(
     name = "all",
     tests = [
+        ":device_seam_test",
         ":muon_test",
         ":seam_test",
     ],

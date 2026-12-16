@@ -51,7 +51,7 @@ COMMANDS = (
         "                             compiles the device backend for that GPU,",
         "                             then selects the reference engine and",
         "                             passes the profile. Suites: api correctness",
-        "                             fp8 gemm graph host kernel profile all",
+        "                             device fp8 gemm graph host kernel profile all",
         "                             (default all, as //tests:sim_all; a host with",
         "                             no toolkit states //tests:sim_host, which is",
         "                             that suite minus the device leg). `graph` is",

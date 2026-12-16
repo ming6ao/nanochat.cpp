@@ -70,7 +70,8 @@ __global__ void __launch_bounds__(kRowDotThreads)
                           const ComputeType* __restrict__ out,
                           const ComputeType* __restrict__ dout,
                           float* __restrict__ row_dot) {
-#if defined(__CUDA_ARCH__) && (__CUDA_ARCH__ >= 800)
+#if defined(NANOCHAT_HOPPER_EMU_ARM) || \
+    (defined(__CUDA_ARCH__) && (__CUDA_ARCH__ >= 800))
   constexpr int kPerLoad = 16 / static_cast<int>(sizeof(ComputeType));
   const int dim = params.head_dim;
   const int seq = params.seq;

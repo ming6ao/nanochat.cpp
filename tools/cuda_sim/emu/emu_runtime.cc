@@ -16,7 +16,9 @@
 #include <cstring>
 
 #include "backends/cuda/device.h"
+#include "nanochat/device_profile.h"
 #include "nanochat/kernels.h"
+#include "tools/cuda_sim/emu/emu_profile.h"
 
 namespace nanochat {
 namespace emu {
@@ -215,13 +217,6 @@ bool ReleaseBarriers(BlockRuntime& runtime) {
 constexpr int kMultiprocessors = 1;
 constexpr int kActiveBlocksPerMultiprocessor = 1;
 
-// The architecture the emulated part answers with. One Hopper part is what the
-// engine stands for: `attention_hopper.cu` reads the pair before it takes a
-// shape, and a stand-in that answered another number would silently move the
-// tile onto a path it was not written for.
-constexpr int kComputeCapabilityMajor = 9;
-constexpr int kComputeCapabilityMinor = 0;
-
 }  // namespace emu
 
 // The seam's memory entry points, weakly. An emulated tile that splits a call
@@ -274,6 +269,7 @@ cudaError_t cudaDeviceGetAttribute(int* value, cudaDeviceAttr attribute,
   // no information and is not checked.
   (void)device;
   if (value == nullptr) return cudaErrorInvalidValue;
+  const nanochat::DeviceProfile& profile = nanochat::emu::ActiveProfile();
   nanochat::emu::LaunchStats& stats = nanochat::emu::Stats();
   ++stats.device_attribute_queries;
   switch (attribute) {
@@ -288,19 +284,16 @@ cudaError_t cudaDeviceGetAttribute(int* value, cudaDeviceAttr attribute,
       stats.multiprocessors = *value;
       return cudaSuccess;
     case cudaDevAttrComputeCapabilityMajor:
-      // The emulated part is a Hopper one, which is the only architecture this
-      // engine stands for: `attention_hopper.cu` asks the two numbers before it
-      // takes a shape, and the answer is the answer the tile is written for.
-      *value = nanochat::emu::kComputeCapabilityMajor;
+      *value = profile.compute_major;
       return cudaSuccess;
     case cudaDevAttrComputeCapabilityMinor:
-      *value = nanochat::emu::kComputeCapabilityMinor;
+      *value = profile.compute_minor;
       return cudaSuccess;
     case cudaDevAttrMaxSharedMemoryPerBlockOptin:
-      // The opt-in ceiling the Hopper tile measures its window against. The
-      // engine's dynamic buffer is sized from the launch, so a tile that asks
-      // for more than this is refused here as the device would refuse it.
-      *value = static_cast<int>(nanochat::emu::kMaxDynamicSharedBytesOptin);
+      // The opt-in ceiling the active profile declares. The engine's dynamic
+      // buffer is sized from the launch, so a tile that asks for more than
+      // this is refused here as the device would refuse it.
+      *value = static_cast<int>(profile.max_shared_memory_per_block);
       return cudaSuccess;
   }
   // An attribute no emulated launch path asks about. The emulation has no
@@ -321,16 +314,17 @@ cudaError_t cudaOccupancyMaxActiveBlocksPerMultiprocessor(
     int* num_blocks, const void* kernel, int block_threads,
     std::size_t dynamic_shared_bytes) {
   if (num_blocks == nullptr) return cudaErrorInvalidValue;
-  // The emulation has neither a register file nor a shared-memory budget to
-  // weigh against, so the kernel's own resources cannot narrow the answer.
+  // The engine has no register file to weigh, so the profile's thread and
+  // shared-memory limits are the only device facts that can narrow the answer.
   (void)kernel;
-  (void)dynamic_shared_bytes;
+  const nanochat::DeviceProfile& profile = nanochat::emu::ActiveProfile();
   nanochat::emu::LaunchStats& stats = nanochat::emu::Stats();
   ++stats.occupancy_queries;
+  const bool runnable =
+      block_threads > 0 && block_threads <= profile.max_threads_per_block &&
+      dynamic_shared_bytes <= profile.max_shared_memory_per_block;
   const int blocks =
-      block_threads > 0 && block_threads <= nanochat::emu::kMaxBlockThreads
-          ? nanochat::emu::kActiveBlocksPerMultiprocessor
-          : 0;
+      runnable ? nanochat::emu::kActiveBlocksPerMultiprocessor : 0;
   *num_blocks = blocks;
   stats.active_blocks_per_multiprocessor = blocks;
   return cudaSuccess;

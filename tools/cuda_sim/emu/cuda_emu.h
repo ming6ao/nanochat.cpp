@@ -70,6 +70,8 @@
 #include <mutex>
 #include <vector>
 
+#include "tools/cuda_sim/emu/emu_profile.h"
+
 // ---------------------------------------------------------------------------
 // Types the kernel sources and `backends/cuda/device.h` name
 // ---------------------------------------------------------------------------
@@ -185,11 +187,6 @@ cudaError_t cudaLaunchCooperativeKernel(const void* func, dim3 grid, dim3 block,
 
 namespace nanochat {
 namespace emu {
-
-//: The largest dynamic shared window a launch may opt into. It is the Hopper
-//: figure the tile states as its own ceiling, so a tile that asks for more than
-//: the window it needs is refused here as it would be on the device.
-constexpr std::size_t kMaxDynamicSharedBytesOptin = 227 * 1024;
 
 extern thread_local dim3 t_thread_idx;
 extern thread_local dim3 t_block_idx;
@@ -1237,18 +1234,35 @@ void RunBlock(Kernel kernel, const dim3& block_idx, const dim3& block_dim,
 template <typename Kernel, typename... Args>
 void LaunchEmulatedKernel(Kernel kernel, dim3 grid, dim3 block,
                           std::size_t shared_bytes, Args... args) {
-  const std::size_t threads = RecordLaunchStats(grid, block, shared_bytes);
-  if (threads == 0 || threads > kMaxBlockThreads) {
-    std::fprintf(
-        stderr, "emu: launch geometry invalid (block of %zu threads, max %d)\n",
-        static_cast<std::size_t>(threads), kMaxBlockThreads);
+  const int profile_threads = ActiveMaxThreadsPerBlock();
+  if (profile_threads <= 0 || profile_threads > kMaxBlockThreads) {
+    std::fprintf(stderr,
+                 "emu: the active profile allows %d block threads, and the "
+                 "engine supports at most %d\n",
+                 profile_threads, kMaxBlockThreads);
     std::abort();
   }
-  if (shared_bytes > kMaxDynamicSharedBytesOptin) {
+  if (ActiveWarpSize() != kWarpSize) {
+    std::fprintf(stderr,
+                 "emu: the active profile declares warp size %d; the engine "
+                 "maps warp size %d\n",
+                 ActiveWarpSize(), kWarpSize);
+    std::abort();
+  }
+  const std::size_t threads = RecordLaunchStats(grid, block, shared_bytes);
+  if (threads == 0 || threads > static_cast<std::size_t>(profile_threads)) {
+    std::fprintf(
+        stderr,
+        "emu: launch geometry invalid (block of %zu threads, profile max %d)\n",
+        static_cast<std::size_t>(threads), profile_threads);
+    std::abort();
+  }
+  const std::size_t profile_shared = ActiveMaxSharedMemoryBytes();
+  if (shared_bytes > profile_shared) {
     std::fprintf(stderr,
                  "emu: a launch asked for %zu dynamic shared bytes, above the "
-                 "%zu the device offers\n",
-                 shared_bytes, kMaxDynamicSharedBytesOptin);
+                 "%zu the active profile offers\n",
+                 shared_bytes, profile_shared);
     std::abort();
   }
 

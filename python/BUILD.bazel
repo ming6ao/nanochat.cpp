@@ -220,6 +220,14 @@ py_test(
 # the committed fixture corpus, so the runfiles carry the shared library,
 # `//src:nanochat_cli`, the parquet document set, and the NCTOKEN1 tokenizer
 # artifact. About 5 s at the demo shape, so it stays in the default T0 loop.
+# T0: the side-by-side agreement comparator and its rejection cases.
+py_test(
+    name = "agreement_test",
+    srcs = ["tests/agreement_test.py"],
+    deps = [":nanochat_cpp"],
+    size = "small",
+)
+
 py_test(
     name = "pipeline_test",
     srcs = ["tests/pipeline_test.py"],

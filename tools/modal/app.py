@@ -196,6 +196,12 @@ def _bazel_bin(target: str) -> str:
 BENCH_TARGET = "//backends/cuda/kernels:muon_benchmark"
 BENCH_BIN = _bazel_bin(BENCH_TARGET)
 
+#: The side-by-side device agreement runner. The same source builds for the
+#: local emulated backend and for a Modal GPU image, and each writes a JSON
+#: report the comparator reads.
+AGREEMENT_TARGET = "//tests:device_agreement"
+AGREEMENT_BIN = _bazel_bin(AGREEMENT_TARGET)
+
 #: The Muon family's two device gates. `muon_gpu_test` compares `MuonUpdate`
 #: with the host reference over the group shapes, and `muon_fused_gpu_test` does
 #: the same for the fused path and both of its drivers. The kernels they gate are
@@ -285,7 +291,7 @@ BUILD_TARGETS = ("//bindings:nanochat_shared", *STAGE_TARGETS,
                  ATTENTION_TEST_TARGET, GEMM_BENCH_TARGET, GEMM_TEST_TARGET,
                  POINTWISE_BENCH_TARGET, RMS_NORM_BENCH_TARGET,
                  GRAD_NORM_BENCH_TARGET, QK_PREP_BENCH_TARGET,
-                 DECODE_BENCH_TARGET)
+                 DECODE_BENCH_TARGET, AGREEMENT_TARGET)
 
 #: The files the module graph reads before it needs a package of the tree. The
 #: fetch layer holds these and the tooling, and nothing else, so a source change
@@ -446,6 +452,11 @@ H100X8 = Leg(name="h100x8", gpu_type="H100", count=8, arch="sm_90",
              precision="bf16",
              build=("--config=cuda", "--define=precision=bf16",
                     "--@rules_cuda//cuda:archs=sm_90"))
+
+#: The H200 agreement leg. It shares the Hopper instruction set and build flags
+#: of the H100 leg; only the declared device row and the Modal GPU type differ.
+H200 = Leg(name="h200", gpu_type="H200", count=1, arch="sm_90", precision="bf16",
+           build=H100.build)
 
 #: The leg by name, and the one the chain runs. A leg outside
 #: :data:`LEG_ORDER` is an image one GPU job names, so a run never picks it up.
@@ -3411,6 +3422,34 @@ class GpuJob:
     takes_argv: bool = False
 
 
+def _agreement_on(leg: Leg, report_path: str) -> str:
+    """Run the agreement runner on one leg and return its report document."""
+    _check_gpus(leg, json.dumps({"mesh": {"count": leg.count}}))
+    result = subprocess.run(
+        ["tools/nanochat", "run", "t1-gpu", "--", AGREEMENT_BIN,
+         "--report", report_path],
+        cwd=REPO_ROOT, env=worker_env(package_source()), capture_output=True,
+        text=True, check=False)
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"agreement runner failed on {leg.name}: "
+            f"{result.stderr.strip() or result.stdout.strip()}")
+    report = json.loads(Path(report_path).read_text(encoding="utf-8"))
+    return json.dumps({"status": 0, "report": report})
+
+
+@_job(H100, 1800)
+def agreement_h100(report_path: str = "/tmp/agreement-h100.json") -> str:
+    """Run the device agreement report on the H100 leg."""
+    return _agreement_on(H100, report_path)
+
+
+@_job(H200, 1800)
+def agreement_h200(report_path: str = "/tmp/agreement-h200.json") -> str:
+    """Run the device agreement report on the H200 leg."""
+    return _agreement_on(H200, report_path)
+
+
 #: The GPU jobs, by the name a command spells. A name is `<family>_<kind>`:
 #:   `_check`  a test target that compares against a reference;
 #:   `_bench`  a rate report that states a `nanochat.bench.v3` document and
@@ -3476,6 +3515,10 @@ GPU_JOBS = {
         "the WGMMA probe: the Part 3 ceiling rows, the Part 8 H1 rows, and the "
         "H2 flash rows, from one binary and one job",
         takes_argv=True),
+    "agreement_h100": GpuJob(
+        agreement_h100, "the side-by-side device agreement report on H100"),
+    "agreement_h200": GpuJob(
+        agreement_h200, "the side-by-side device agreement report on H200"),
 }
 
 
@@ -3510,6 +3553,53 @@ def gpu_job(name: str = "", argv: str = "[]") -> None:
         print(f"modal: {name} takes no --argv", file=sys.stderr)
         raise SystemExit(2)
     _print_answer(entry.job.remote(), entry.what)
+
+
+@app.local_entrypoint()
+def agreement_demo(device: str = "h100", sim_report: str = "",
+                   run_id: str = "agreement") -> None:
+    """Run the CPU emulator and Modal GPU agreement reports and compare them.
+
+    The local leg is built with the emulated backend at bf16. The Modal leg runs
+    the same runner on the requested H100 or H200 function. The comparator reads
+    both reports and prints one verdict table.
+    """
+    python_path = str(REPO / "python")
+    if python_path not in sys.path:
+        sys.path.insert(0, python_path)
+    from nanochat_cpp import agreement  # noqa: PLC0415 - local host path
+
+    if device not in ("h100", "h200"):
+        raise SystemExit(f"unknown agreement device {device!r}; use h100 or h200")
+    if not sim_report:
+        entry = str(REPO / "tools" / "nanochat")
+        local_bin = str(REPO / "bazel-bin" / "tests" / "device_agreement")
+        build = subprocess.run(
+            [entry, "build", "--backend=cudasim", "--config=bf16",
+             "--config=sim", AGREEMENT_TARGET],
+            cwd=REPO, capture_output=True, text=True, check=False)
+        if build.returncode != 0:
+            raise SystemExit("local agreement build failed:\n" + build.stderr)
+        local_path = f"/tmp/agreement-sim-{device}.json"
+        run = subprocess.run(
+            [entry, "run", "t0-cpu", "--", "env",
+             f"NANOCHAT_PROFILE={device}", local_bin, "--report", local_path],
+            cwd=REPO, capture_output=True, text=True, check=False)
+        if run.returncode != 0:
+            raise SystemExit("local agreement run failed:\n" + run.stderr)
+        sim = json.loads(Path(local_path).read_text(encoding="utf-8"))
+    else:
+        sim = json.loads(Path(sim_report).read_text(encoding="utf-8"))
+
+    function = {"h100": agreement_h100, "h200": agreement_h200}[device]
+    answer = json.loads(function.remote(f"/tmp/agreement-gpu-{device}.json"))
+    gpu = answer.get("report") or {}
+    verdict = agreement.compare_reports(sim, gpu)
+    document = {"run_id": run_id, "device": device, "verdict": verdict}
+    print(json.dumps(document, indent=1, sort_keys=True))
+    print(agreement.format_table(verdict))
+    if not verdict.get("ok"):
+        raise SystemExit(1)
 
 
 @app.local_entrypoint()

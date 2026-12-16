@@ -65,6 +65,67 @@
         "override_classifier",
         "override_value_gate"
       ]
+    },
+    {
+      "name": "h200",
+      "is_device": true,
+      "seam": 5,
+      "compute_major": 9,
+      "compute_minor": 0,
+      "total_memory_bytes": 151397597184,
+      "has_tensor_cores": true,
+      "peak_fp32_flops": 66900000000000.0,
+      "peak_bf16_flops": 989000000000000.0,
+      "peak_fp8_flops": 1979000000000000.0,
+      "peak_bandwidth_bytes_per_second": 4800000000000.0,
+      "reference_peak_flops": 989000000000000.0,
+      "reference_precision": "bf16",
+      "warp_size": 32,
+      "max_threads_per_block": 1024,
+      "max_shared_memory_per_block": 232448,
+      "launch_us": 3.0,
+      "pointwise_codes": [
+        "kScale",
+        "kScaleAdd",
+        "kGateMul",
+        "kReluSquare",
+        "kSoftcap",
+        "kExp",
+        "kRsqrt",
+        "kLog",
+        "kRowScale",
+        "kAffine",
+        "kSigmoid",
+        "kRotatePair"
+      ],
+      "reduce_ops": [
+        "kSumSq",
+        "kSum",
+        "kMax",
+        "kLogSumExp"
+      ],
+      "attention": {
+        "variants": [
+          "full",
+          "sliding"
+        ],
+        "tile_rows": 1
+      },
+      "features": [
+        "gqa",
+        "rope",
+        "sliding_window",
+        "value_gate",
+        "fp32",
+        "bf16",
+        "primitive_tier_complete",
+        "stateful_adamw",
+        "stateful_muon",
+        "override_rms_norm",
+        "override_qk_prep",
+        "override_classifier",
+        "override_value_gate"
+      ]
     }
   ]
 }

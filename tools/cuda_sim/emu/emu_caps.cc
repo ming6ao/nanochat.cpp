@@ -6,37 +6,22 @@
 // run states one device.
 //
 // A row cannot state two facts, and this file states them: the device index is
-// 0, and every matrix multiply delegates to the
-// CPU backend.
+// 0, and every matrix multiply delegates to the CPU reference.
 
-#include <cstdio>
-#include <cstdlib>
-#include <string>
+#include <cstdint>
 
 #include "nanochat/device_profile.h"
 #include "nanochat/tensor.h"
+#include "tools/cuda_sim/emu/emu_profile.h"
 
 namespace nanochat {
 namespace kernels {
-namespace {
-
-constexpr char kDefaultProfile[] = "h100";
-
-}  // namespace
 
 Caps GetCaps() {
-  const char* named = std::getenv("NANOCHAT_PROFILE");
-  const std::string wanted =
-      (named != nullptr && *named != '\0') ? named : kDefaultProfile;
-  const DeviceProfile* profile = FindDeviceProfile(wanted);
-  if (profile == nullptr) {
-    // An unknown name stops the run. Answering as another device would prove
-    // the wrong instruction.
-    std::fprintf(stderr, "emu: no declaration names \"%s\"; declared: %s\n",
-                 wanted.c_str(), DeviceNameList().c_str());
-    std::abort();
-  }
-  Caps caps = CapsFromProfile(*profile);
+  // The arm check refuses a profile with no instruction set before the first
+  // kernel reaches a device instruction.
+  (void)::nanochat::emu::ActiveEmulationArch();
+  Caps caps = CapsFromProfile(::nanochat::emu::ActiveProfile());
   caps.device_index = 0;
   return caps;
 }
