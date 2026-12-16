@@ -12,13 +12,13 @@ import model_fit
 
 class ParameterCountsTest(unittest.TestCase):
     def test_track3_total(self) -> None:
-        spec = model_fit.ModelSpec(12, 768, 6, 6, 1024)
+        spec = model_fit.ModelSpec(12, 768, 6, 6, 1024, value_embedding=False)
         counts = model_fit.parameter_counts(spec)
         self.assertEqual(counts["total"], 135_266_354)
         self.assertEqual(counts["embeddings"], 25_165_824)
 
     def test_value_embeddings_add_parameters(self) -> None:
-        plain = model_fit.ModelSpec(4, 768, 6, 6, 1024)
+        plain = model_fit.ModelSpec(4, 768, 6, 6, 1024, value_embedding=False)
         ve = model_fit.ModelSpec(4, 768, 6, 6, 1024, value_embedding=True)
         extra = model_fit.parameter_counts(ve)["total"] \
             - model_fit.parameter_counts(plain)["total"]
@@ -138,7 +138,7 @@ class AnswerTest(unittest.TestCase):
         self.assertTrue(corners["biggest"]["spec"]["layers"] >= 12)
         self.assertEqual(corners["longest"]["spec"]["seq"], 8192)
         self.assertEqual(corners["fastest"]["label"],
-                         "L12 C768 H6 KV1 T1024 b13")
+                         "L12 C768 H6 KV1 T1024 b12")
         self.assertEqual(result["balanced"]["label"],
                          "L16 C1024 H8 KV4 T4096 b1")
 
@@ -169,6 +169,59 @@ class AnswerTest(unittest.TestCase):
         self.assertEqual(flags[flags.index("--hidden") + 1], "1024")
         self.assertEqual(flags[flags.index("--seq") + 1], "4096")
         self.assertNotIn("--batch", flags)
+
+
+class AttentionScratchTest(unittest.TestCase):
+    def test_default_value_embedding_matches_the_tree(self) -> None:
+        self.assertTrue(model_fit.ModelSpec(8, 512, 4, 2, 1024).value_embedding)
+        self.assertFalse(model_fit.BEST_FIT_T4.value_embedding)
+
+    def test_d24_sequence_2048_batch_16_matches_the_run_book(self) -> None:
+        spec = model_fit.ModelSpec(24, 1536, 12, 12, 2048, window="SSL",
+                                   value_embedding=True)
+        got = model_fit.attention_scratch_bytes(spec, 16, "bf16")
+        self.assertAlmostEqual(got / model_fit.GIB, 4.5, delta=0.05)
+
+    def test_d20_sequence_1024_batch_16(self) -> None:
+        spec = model_fit.ModelSpec(20, 1280, 10, 5, 1024, window="SSL")
+        got = model_fit.attention_scratch_bytes(spec, 16, "bf16")
+        self.assertAlmostEqual(got / model_fit.GIB, 0.9375, delta=0.01)
+        self.assertEqual(model_fit.attention_scratch_bytes(spec, 0, "bf16"),
+                         0)
+
+    def test_scratch_is_a_row_of_the_memory_breakdown(self) -> None:
+        spec = model_fit.ModelSpec(20, 1280, 10, 5, 1024, window="SSL")
+        parts = model_fit.memory_breakdown(spec, 16, "bf16")
+        self.assertIn("attention_scratch", parts)
+        self.assertEqual(parts["attention_scratch"],
+                         model_fit.attention_scratch_bytes(spec, 16, "bf16"))
+
+
+class AnchorShapesTest(unittest.TestCase):
+    def test_three_anchors_and_the_memory_floor(self) -> None:
+        hw = model_fit.hardware("h100")
+        rows = model_fit.anchor_shapes(hw, "bf16", (512, 1024, 2048), 3.0)
+        self.assertEqual({row["anchor"] for row in rows},
+                         {"small", "reference", "large"})
+        self.assertEqual(len(rows), 9)
+        for row in rows:
+            self.assertGreater(row["batch"], 0)
+            self.assertLessEqual(row["memory_bytes"],
+                                 hw.memory_bytes - 3 * model_fit.GIB)
+            self.assertIn("attention_scratch", row["breakdown"])
+            self.assertAlmostEqual(row["headroom_gib"],
+                                   (hw.memory_bytes - row["memory_bytes"])
+                                   / model_fit.GIB, places=6)
+        small = next(row for row in rows
+                     if row["anchor"] == "small" and row["seq"] == 512)
+        self.assertGreater(small["batch"], 256)
+        self.assertEqual(small["tokens_per_step"],
+                         small["batch"] * 512)
+
+    def test_anchor_defaults_state_value_embeddings_on(self) -> None:
+        for spec in model_fit.ANCHORS.values():
+            self.assertTrue(spec.value_embedding)
+            self.assertEqual(spec.window, "SSL")
 
 
 class SpecFromTest(unittest.TestCase):

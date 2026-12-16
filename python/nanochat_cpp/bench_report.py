@@ -246,7 +246,42 @@ def merge_reports(documents: Sequence[Mapping]) -> dict:
     if hardware:
         merged["hardware_runs"] = hardware
         merged["hardware"] = hardware[0]
+        for key in ("memory_total_mib", "memory_peak_mib",
+                    "memory_headroom_mib", "memory_utilization"):
+            if merged["hardware"].get(key) is not None:
+                merged.setdefault(key, merged["hardware"][key])
+    _phase_shares(merged)
     return merged
+
+
+def _phase_shares(document: dict) -> None:
+    """Derive optimizer and model step shares from the phase rows."""
+    rows = {str(row.get("name") or ""): row
+            for row in document.get("rows") or ()
+            if isinstance(row, Mapping)}
+    step = next((row for row in rows.values()
+                 if str(row.get("family") or "") == "step_phase"), None)
+    if step is None or float(step.get("ms", 0.0)) <= 0.0:
+        return
+    step_ms = float(step.get("ms", 0.0))
+    optimizer = next((row for row in rows.values()
+                      if str(row.get("family") or "") == "optimizer_phase"),
+                     None)
+    if optimizer is not None and float(optimizer.get("ms", 0.0)) >= 0.0:
+        document["optimizer_share"] = float(optimizer.get("ms", 0.0)) / step_ms
+    forward = next((row for row in rows.values()
+                    if str(row.get("family") or "") == "forward_phase"), None)
+    backward = next((row for row in rows.values()
+                     if str(row.get("family") or "") == "backward_phase"), None)
+    if forward is not None and backward is not None:
+        document["model_step_share"] = (
+            float(forward.get("ms", 0.0)) + float(backward.get("ms", 0.0))
+        ) / step_ms
+        return
+    compute = next((row for row in rows.values()
+                    if str(row.get("family") or "") == "compute_phase"), None)
+    if compute is not None:
+        document["model_step_share"] = float(compute.get("ms", 0.0)) / step_ms
 
 
 def peak_memory_used(gpus: Sequence[Mapping]) -> float | None:
@@ -259,7 +294,10 @@ def peak_memory_used(gpus: Sequence[Mapping]) -> float | None:
 
 def compare_to_baseline(document: Mapping, entry: Mapping,
                         tolerance: float = 0.05,
-                        floor_ms: float = 0.05) -> dict:
+                        floor_ms: float = 0.05,
+                        min_memory_utilization: float = 0.85,
+                        max_memory_utilization: float = 0.92,
+                        min_headroom_mib: float = 3072.0) -> dict:
     """Compare one benchmark document with a stored baseline entry.
 
     Every row of the baseline entry that also appears in the document is
@@ -267,7 +305,8 @@ def compare_to_baseline(document: Mapping, entry: Mapping,
     document that misses a baseline row also fails, because a shorter report
     is not a faster one. A row whose baseline and measurement are both below
     ``floor_ms`` passes, because a microsecond-scale row is timer noise and not
-    a regression.
+    a regression. When the document states its memory use, the memory share
+    must sit inside the target band and keep the headroom floor.
     """
     baseline_rows = {}
     for row in entry.get("rows") or ():
@@ -306,10 +345,37 @@ def compare_to_baseline(document: Mapping, entry: Mapping,
         if not passed:
             failures.append({"name": name, "reason": "slower than baseline",
                              "ratio": ratio})
+    memory = None
+    if document.get("memory_utilization") is not None:
+        utilization = float(document.get("memory_utilization", 0.0))
+        headroom = document.get("memory_headroom_mib")
+        memory = {
+            "memory_peak_mib": document.get("memory_peak_mib"),
+            "memory_total_mib": document.get("memory_total_mib"),
+            "memory_headroom_mib": headroom,
+            "memory_utilization": utilization,
+            "min_memory_utilization": float(min_memory_utilization),
+            "max_memory_utilization": float(max_memory_utilization),
+            "min_headroom_mib": float(min_headroom_mib),
+        }
+        if utilization < float(min_memory_utilization):
+            failures.append({"name": "memory",
+                             "reason": "memory use is below the target band",
+                             "memory_utilization": utilization})
+        if utilization > float(max_memory_utilization):
+            failures.append({"name": "memory",
+                             "reason": "memory use is above the target band",
+                             "memory_utilization": utilization})
+        if isinstance(headroom, (int, float)) and \
+                float(headroom) < float(min_headroom_mib):
+            failures.append({"name": "memory",
+                             "reason": "memory headroom is below the floor",
+                             "memory_headroom_mib": float(headroom)})
     return {
         "name": str(entry.get("name") or entry.get("subject") or ""),
         "status": "pass" if not failures and comparisons else "fail",
         "comparisons": comparisons,
+        "memory": memory,
         "failures": failures,
     }
 
@@ -340,9 +406,16 @@ def baseline_entry(document: Mapping, *, measurement: str, note: str,
     for key in ("tokens_per_step", "tokens_per_second", "mfu", "mfu_raw",
                 "model_tflops", "optim_tflops", "step_ms", "parameters",
                 "flops_per_token", "peak_flops", "weighted_peak_flops",
-                "precision_weighted_mfu", "roofline_step_ms", "attainment"):
+                "precision_weighted_mfu", "roofline_step_ms", "attainment",
+                "batch", "grad_accum", "optimizer_share",
+                "model_step_share", "memory_total_mib", "memory_peak_mib",
+                "memory_headroom_mib", "memory_utilization"):
         if key in document:
             entry[key] = document[key]
+    for key in ("memory_total_mib", "memory_peak_mib",
+                "memory_headroom_mib", "memory_utilization"):
+        if key not in entry and hardware.get(key) is not None:
+            entry[key] = hardware[key]
     if "run_spread" in document:
         entry["run_spread"] = document["run_spread"]
     return entry
@@ -372,6 +445,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--baseline", help="docs/baselines.json or an entry")
     parser.add_argument("--name", default="", help="baseline entry name")
     parser.add_argument("--tolerance", type=float, default=0.05)
+    parser.add_argument("--min-memory-utilization", type=float, default=0.85)
+    parser.add_argument("--max-memory-utilization", type=float, default=0.92)
+    parser.add_argument("--min-headroom-mib", type=float, default=3072.0)
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(list(argv) if argv is not None else None)
     with open(args.bench, encoding="utf-8") as handle:
@@ -381,7 +457,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
     with open(args.baseline, encoding="utf-8") as handle:
         entry = _lookup_named(json.load(handle), args.name)
-    result = compare_to_baseline(document, entry, args.tolerance)
+    result = compare_to_baseline(
+        document, entry, args.tolerance,
+        min_memory_utilization=args.min_memory_utilization,
+        max_memory_utilization=args.max_memory_utilization,
+        min_headroom_mib=args.min_headroom_mib)
     if args.json:
         print(json.dumps(result, indent=1, sort_keys=True))
     else:

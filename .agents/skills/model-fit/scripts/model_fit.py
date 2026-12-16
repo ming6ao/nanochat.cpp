@@ -25,6 +25,7 @@ from dataclasses import asdict, dataclass, replace
 from typing import Iterable
 
 __all__ = [
+    "ANCHORS",
     "DEVICES",
     "INTERCONNECTS",
     "PRECISIONS",
@@ -33,7 +34,9 @@ __all__ = [
     "Hardware",
     "ModelSpec",
     "Topology",
+    "anchor_shapes",
     "answer",
+    "attention_scratch_bytes",
     "best_batch",
     "gpu_bytes",
     "flops_per_token",
@@ -232,7 +235,8 @@ class ModelSpec:
     seq: int
     vocab: int = 32768
     window: str = "SSSL"
-    value_embedding: bool = False
+    # The tree's ``Config`` defaults to on. Pass False for the Track 3 preset.
+    value_embedding: bool = True
 
     @property
     def head_dim(self) -> int:
@@ -387,7 +391,33 @@ def memory_breakdown(spec: ModelSpec, batch: int,
         "master": count * layout["master"],
         "optimizer": optimizer_bytes(spec),
         "arena": train_arena_bytes(spec, batch, layout["value"]),
+        "attention_scratch": attention_scratch_bytes(spec, batch, precision),
     }
+
+
+def attention_scratch_bytes(spec: ModelSpec, batch: int,
+                            precision: str) -> int:
+    """The dense attention scratch for one device at ``batch``.
+
+    The attention decomposition allocates three ``[batch, heads, seq, kv_len]``
+    buffers. One layer runs at a time, so the largest layer sets the term and
+    the buffers are reused across layers. The sliding-window layers use their
+    window as ``kv_len``; a full-window layer uses the sequence length. The
+    layout matches ``docs/h100-run-book.md``: d24, sequence 2048, batch 16 is
+    about 4.5 GiB.
+    """
+    if precision not in PRECISIONS:
+        raise ValueError(f"unknown precision: {precision}")
+    if batch < 0:
+        raise ValueError("batch must not be negative")
+    layout = PRECISIONS[precision]
+    longest = 0
+    for layer in range(spec.layers):
+        left = spec.window_left(layer)
+        effective = min(left, spec.seq) if left >= 0 else spec.seq
+        longest = max(longest, effective)
+    return (3 * int(batch) * spec.heads * spec.seq * longest
+            * int(layout["value"]))
 
 
 def gpu_bytes(spec: ModelSpec, batch: int, precision: str) -> int:
@@ -463,17 +493,22 @@ def scaling_efficiency(spec: ModelSpec, batch: int, hw: Hardware,
         / (topo.world_size * single)
 
 
+def _batch_for_budget(spec: ModelSpec, precision: str, budget: int) -> int:
+    """The largest micro-batch whose total fits ``budget`` bytes."""
+    if precision not in PRECISIONS or budget <= 0:
+        return 0
+    base = gpu_bytes(spec, 0, precision)
+    per_batch = gpu_bytes(spec, 1, precision) - base
+    if per_batch <= 0:
+        return 0
+    return max(0, (int(budget) - int(base)) // int(per_batch))
+
+
 def best_batch(spec: ModelSpec, hw: Hardware, precision: str,
-               max_batch: int = 256) -> int:
+               max_batch: int = 2048) -> int:
     """The largest micro-batch that fits one device."""
-    budget = hw.budget_bytes()
-    best = 0
-    for batch in range(1, max_batch + 1):
-        if gpu_bytes(spec, batch, precision) <= budget:
-            best = batch
-        else:
-            break
-    return best
+    return min(int(max_batch),
+               _batch_for_budget(spec, precision, hw.budget_bytes()))
 
 
 # ---------------------------------------------------------------------------
@@ -548,7 +583,8 @@ def grid(presets: str = "default") -> Iterable[ModelSpec]:
                 if kv_heads < 1:
                     continue
                 for seq in seqs:
-                    yield ModelSpec(layer, hidden, heads, kv_heads, seq)
+                    yield ModelSpec(layer, hidden, heads, kv_heads, seq,
+                                    value_embedding=False)
 
 
 def search(hw: Hardware, topo: Topology, precision: str,
@@ -640,8 +676,60 @@ def answer(hw: Hardware, topo: Topology, precision: str = "fp32",
     }
 
 
-#: The balanced fit for the two Kaggle T4 GPUs at fp32.
-BEST_FIT_T4 = ModelSpec(layers=16, hidden=1024, heads=8, kv_heads=4, seq=4096)
+#: The balanced fit for the two Kaggle T4 GPUs at fp32. The Track 3 preset
+#: turns value embeddings off, so the T4 reference keeps that shape.
+BEST_FIT_T4 = ModelSpec(layers=16, hidden=1024, heads=8, kv_heads=4, seq=4096,
+                        value_embedding=False)
+
+#: The three benchmark anchors: small, reference, and large. The sequence and
+#: batch are selected by :func:`anchor_shapes` and then by a measurement.
+ANCHORS = {
+    "small": ModelSpec(layers=8, hidden=512, heads=4, kv_heads=2, seq=1024,
+                       window="SSL", value_embedding=True),
+    "reference": ModelSpec(layers=20, hidden=1280, heads=10, kv_heads=5,
+                           seq=1024, window="SSL", value_embedding=True),
+    "large": ModelSpec(layers=24, hidden=1536, heads=12, kv_heads=12,
+                       seq=1024, window="SSL", value_embedding=True),
+}
+
+
+def anchor_shapes(hw: Hardware, precision: str = "bf16",
+                  sequences: Iterable[int] = (512, 1024, 2048),
+                  headroom_gib: float = 3.0) -> list[dict]:
+    """The maximum batch for each anchor and sequence under a memory floor.
+
+    The returned rows state the architecture, the sequence, the batch, the
+    tokens per step, the total memory, the memory breakdown, the attention
+    scratch, and the headroom below the device total. A sweep measures these
+    rows to choose one shape per anchor.
+    """
+    headroom = int(float(headroom_gib) * GIB)
+    budget = max(0, int(hw.memory_bytes) - headroom)
+    rows = []
+    for name, base in ANCHORS.items():
+        for seq in sequences:
+            spec = replace(base, seq=int(seq))
+            batch = _batch_for_budget(spec, precision, budget)
+            memory = gpu_bytes(spec, batch, precision) if batch > 0 else 0
+            breakdown = (memory_breakdown(spec, batch, precision)
+                         if batch > 0 else {})
+            rows.append({
+                "anchor": name,
+                "spec": asdict(spec),
+                "seq": int(seq),
+                "batch": int(batch),
+                "tokens_per_step": int(batch) * int(seq),
+                "params": parameter_counts(spec)["total"],
+                "memory_bytes": int(memory),
+                "memory_gib": memory / GIB,
+                "memory_utilization": (memory / hw.memory_bytes
+                                       if hw.memory_bytes > 0 else 0.0),
+                "headroom_gib": (hw.memory_bytes - memory) / GIB,
+                "attention_scratch_bytes": attention_scratch_bytes(
+                    spec, batch, precision) if batch > 0 else 0,
+                "breakdown": breakdown,
+            })
+    return rows
 
 
 def recommend(hw: Hardware, topo: Topology, precision: str = "fp32",
@@ -718,6 +806,12 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--presets", default="default",
                        choices=("quick", "default", "wide"))
     parser.add_argument("--top", type=int, default=12)
+    parser.add_argument("--anchors", action="store_true",
+                       help="print the small, reference, and large anchors")
+    parser.add_argument("--seqs", default="512,1024,2048",
+                       help="comma-separated sequence lengths for --anchors")
+    parser.add_argument("--headroom-gib", type=float, default=3.0,
+                       help="memory headroom below the device total")
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--list-devices", action="store_true")
     parser.add_argument("--list-interconnects", action="store_true")
@@ -757,6 +851,25 @@ def main(argv: list[str] | None = None) -> int:
     topo = Topology(world_size=args.devices, interconnect=args.interconnect,
                     bandwidth_gbps=args.bandwidth_gbps,
                     latency_us=args.latency_us, overlap=args.overlap)
+
+    if args.anchors:
+        seqs = [int(value) for value in str(args.seqs).split(",")
+                if value.strip()]
+        rows = anchor_shapes(hw, args.precision, seqs, args.headroom_gib)
+        if args.json:
+            print(json.dumps({
+                "hardware": asdict(hw), "precision": args.precision,
+                "headroom_gib": float(args.headroom_gib), "shapes": rows,
+            }, indent=2))
+            return 0
+        print(f"{'anchor':10} {'seq':>5} {'batch':>6} {'tok/step':>9} "
+              f"{'GiB':>6} {'util':>6} {'headroom':>8}")
+        for row in rows:
+            print(f"{row['anchor']:10} {row['seq']:5d} {row['batch']:6d} "
+                  f"{row['tokens_per_step']:9d} {row['memory_gib']:6.2f} "
+                  f"{row['memory_utilization']:6.2%} "
+                  f"{row['headroom_gib']:7.2f}G")
+        return 0
 
     result = answer(hw, topo, args.precision, min_seq=args.min_seq,
                     min_params=args.min_params, presets=args.presets)

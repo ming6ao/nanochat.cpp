@@ -736,8 +736,9 @@ from the `train_h100_big` and `train_h100_big_fused` entries of
 |---|---|---|---|---|---|---|---|---|---|
 | `d6f0365` | 1 x H100 | bf16 | bf16 | d20, hidden 1280, batch 16, grad-accum 1, 5.84e9 tokens | 64.09 ms | 180.37 ms | 0.355 | NVIDIA H100 80GB HBM3 | Split at this shape by a trace ([the split at the throughput shape](#the-split-at-the-throughput-shape)): half the step carries the counted multiplies, and half carries none |
 | `ac5ea66` | 1 x H100 | bf16 | bf16 | d20, hidden 1280, batch 16, grad-accum 1, 5.84e9 tokens | 64.09 ms | 158.73 ms | 0.404 | NVIDIA H100 80GB HBM3 | Two host-path changes, not a rate change: the pointwise floor read the device caps once per pass and now reads them once per process, and the value gate's composition is one kernel. The split at this revision is not measured, because its trace predates the caps change |
-| `5b0bd08` | 1 x H100 | bf16 | bf16 | d20, hidden 1280, batch 16, grad-accum 1 | 64.09 ms | 154.33 ms | 0.415 | NVIDIA H100 80GB HBM3 | The corrected step benchmark: three runs of twelve steps after three warm-up steps, median 154.33 ms with a run range of 154.25 to 154.59 ms. The rows state the spread, the reference MFU 27.65 percent, 273.4 model TFLOP/s, and 68.6 optimizer TFLOP/s |
-| `5b0bd08` | 1 x H100 | bf16 | bf16 | d20, hidden 1280, batch 16, grad-accum 1, 5.84e9 tokens | 64.09 ms | 152.46 ms | 0.420 | NVIDIA H100 80GB HBM3 | The base stage over the real corpus: three runs of twelve steps, nine-step steady window, median 152.46 ms with a run range of 152.40 to 152.54 ms. The split is compute 151.92 ms, data 0.23 ms, other 0.29 ms; MFU 27.95 percent, 276.5 model TFLOP/s, peak device memory 29,469 MiB |
+| `247c81f` worktree | 1 x H100 | bf16 | bf16 | small anchor: d8, hidden 512, sequence 2048, batch 116, grad-accum 1 | 100.77 ms | 294.40 ms | 0.342 | NVIDIA H100 80GB HBM3 | Three runs of twelve timed steps after three warm-up steps; run range 294.09 to 294.88 ms; model MFU 23.87 percent, 236.1 model TFLOP/s, 237,568 tokens per step; peak memory 72,689 MiB, 89.1 percent of the device total |
+| `247c81f` worktree | 1 x H100 | bf16 | bf16 | reference anchor: d20, hidden 1280, sequence 2048, batch 27, grad-accum 1 | 187.92 ms | 435.02 ms | 0.432 | NVIDIA H100 80GB HBM3 | Three runs; run range 433.99 to 435.82 ms; model MFU 35.17 percent, 347.9 model TFLOP/s, 55,296 tokens per step; peak memory 71,607 MiB, 87.8 percent |
+| `247c81f` worktree | 1 x H100 | bf16 | bf16 | large anchor: d24, hidden 1536, sequence 1024, batch 30, grad-accum 1 | 194.83 ms | 450.45 ms | 0.433 | NVIDIA H100 80GB HBM3 | Three runs; run range 449.60 to 452.46 ms; model MFU 31.76 percent, 314.1 model TFLOP/s, 30,720 tokens per step; peak memory 74,683 MiB, 91.6 percent |
 
 The revision names the run, and the date is in the log at the end of this
 document. This row is transcribed from that entry and not generated, because a step
@@ -749,13 +750,15 @@ The measured row is the median of eleven steady steps of the better of two
 runs. The eleven read 179.6 to 181.1 ms, so the spread of the shape itself is
 under one percent and the gap is not noise.
 
-The two `5b0bd08` rows come from the comprehensive benchmark record of
-`docs/baselines.json` (`step_bench_big_comprehensive` and
-`base_bench_h100_big`). The step row measures random tokens and excludes the
-corpus loader, the log, the checkpoint write, and evaluation. The base row
-measures the real corpus and states the phase split beside the rate. Both rows
-carry the hardware record, the run spread, the reference MFU, the
-precision-weighted MFU, and the roofline attainment.
+The three anchor rows come from the `step_bench_small_anchor`,
+`step_bench_reference_anchor`, and `step_bench_large_anchor` entries of
+`docs/baselines.json`. Each entry states the run count, the spread, the
+hardware record, the reference MFU, the precision-weighted MFU, the optimizer
+share, the memory share, and the roofline attainment. The step benchmark
+measures random tokens and excludes the corpus loader, the log, the checkpoint
+write, and evaluation. The base-stage runs over the real corpus are recorded
+beside them as `base_bench_small_anchor`,
+`base_bench_reference_anchor`, and `base_bench_large_anchor`.
 
 The `ac5ea66` row is the median of 198 steady steps of the better of two runs of
 200, the loop's protocol, and the two runs read 158.73 and 158.90 ms. The same

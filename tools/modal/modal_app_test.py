@@ -193,6 +193,23 @@ class AppTest(unittest.TestCase):
         for name, function in self.app.WARM_FUNCTIONS.items():
             self.assertTrue(callable(function), name)
 
+    def test_the_three_anchor_benchmarks_are_pinned(self) -> None:
+        self.assertEqual(sorted(self.app.STEP_BENCH_ANCHORS),
+                         ["large", "reference", "small"])
+        self.assertEqual([entry["name"] for entry in self.app.STEP_BENCH_SHAPES],
+                         ["small_seq2048_b116", "reference_seq2048_b27",
+                          "large_seq1024_b30"])
+        argv = self.app.anchor_shape_argv("small", 2048, 116, iters=8,
+                                          warmup=2)
+        self.assertEqual(argv[argv.index("--layers") + 1], "8")
+        self.assertEqual(argv[argv.index("--hidden") + 1], "512")
+        self.assertEqual(argv[argv.index("--seq") + 1], "2048")
+        self.assertEqual(argv[argv.index("--batch") + 1], "116")
+        self.assertEqual(argv[argv.index("--iters") + 1], "8")
+        self.assertEqual(argv[argv.index("--warmup") + 1], "2")
+        with self.assertRaises(ValueError):
+            self.app.anchor_shape_argv("unknown", 1024, 8)
+
     def test_the_gpu_job_table_names_the_gates_and_the_probe(self) -> None:
         # One entrypoint serves the gates and benchmarks of the two tensor-core
         # families, and the WGMMA probe of docs/kernels.md Part 3 phase 0 and

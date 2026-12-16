@@ -6893,9 +6893,9 @@
         }
       ]
     },
-    "step_bench_d8_seq1024_b16": {
+    "step_bench_small_anchor": {
       "date": "2026-12-16",
-      "nanochat_cpp_revision": "5b0bd084bd36a493f47a016bc585d8aec57da0ac",
+      "nanochat_cpp_revision": "247c81f1f6b643cbe8561b5558f62db8b462416e",
       "measurement": "modal run tools/modal/app.py::gpu_job --name step_suite --argv '{\"runs\":3}'",
       "device": "NVIDIA H100 80GB HBM3",
       "validated_on": "NVIDIA H100 80GB HBM3",
@@ -6904,7 +6904,7 @@
       "runs": 3,
       "hardware": {
         "after": {
-          "captured_at": "2026-12-16T20:37:26.750700+00:00",
+          "captured_at": "2026-12-16T22:11:04.188902+00:00",
           "errors": [],
           "gpus": [
             {
@@ -6919,11 +6919,11 @@
               "memory.total": 81559.0,
               "memory.used": 4.0,
               "name": "NVIDIA H100 80GB HBM3",
-              "pci.bus_id": "00000000:0A:00.0",
-              "power.draw": 269.49,
+              "pci.bus_id": "00000000:B9:00.0",
+              "power.draw": 345.12,
               "power.limit": 700.0,
-              "temperature.gpu": 44.47,
-              "utilization.gpu": 2.0
+              "temperature.gpu": 43.62,
+              "utilization.gpu": 0.0
             }
           ],
           "software": {
@@ -6932,7 +6932,7 @@
           }
         },
         "before": {
-          "captured_at": "2026-12-16T20:37:23.736064+00:00",
+          "captured_at": "2026-12-16T22:10:56.476936+00:00",
           "errors": [],
           "gpus": [
             {
@@ -6947,10 +6947,10 @@
               "memory.total": 81559.0,
               "memory.used": 4.0,
               "name": "NVIDIA H100 80GB HBM3",
-              "pci.bus_id": "00000000:0A:00.0",
-              "power.draw": 75.68,
+              "pci.bus_id": "00000000:B9:00.0",
+              "power.draw": 70.98,
               "power.limit": 700.0,
-              "temperature.gpu": 41.41,
+              "temperature.gpu": 38.84,
               "utilization.gpu": 0.0
             }
           ],
@@ -6974,145 +6974,157 @@
             "memory.total": 81559.0,
             "memory.used": 4.0,
             "name": "NVIDIA H100 80GB HBM3",
-            "pci.bus_id": "00000000:0A:00.0",
-            "power.draw": 269.49,
+            "pci.bus_id": "00000000:B9:00.0",
+            "power.draw": 345.12,
             "power.limit": 700.0,
-            "temperature.gpu": 44.47,
-            "utilization.gpu": 2.0
+            "temperature.gpu": 43.62,
+            "utilization.gpu": 0.0
           }
         ],
-        "peak_memory_used_mib": 7019.0,
-        "power.draw_max": 269.49,
-        "power.draw_min": 75.68,
-        "samples": 6,
+        "memory_headroom_mib": 8870.0,
+        "memory_peak_mib": 72689.0,
+        "memory_total_mib": 81559.0,
+        "memory_utilization": 0.8912443752375581,
+        "peak_memory_used_mib": 72689.0,
+        "power.draw_max": 537.51,
+        "power.draw_min": 70.98,
+        "samples": 13,
         "software": {
           "cuda_runtime": "620.70.10",
           "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver"
         },
-        "temperature.gpu_max": 44.47,
-        "temperature.gpu_min": 41.38
+        "temperature.gpu_max": 52.62,
+        "temperature.gpu_min": 38.75
       },
-      "note": "The step benchmark at the d8_seq1024_b16 shape, three runs of twelve timed steps after three warm-up steps on one H100 80GB HBM3 at bf16. Every row states the median across runs and its range. The step reads 25.559 ms, 641033 tokens per second, 17.23 percent reference MFU, 170.4 model TFLOP/s, and 10.6 optimizer TFLOP/s. The roofline bound at the shape is 7.757 ms, so the attainment is 0.303. The hardware record states the GPU, the clock range, the power draw, the temperature, and the peak memory use of the run. The measurement is a step measurement over random tokens and not the training loop; step_bench excludes the corpus loader, the log, the checkpoint write, and evaluation.",
+      "note": "The small anchor: 8 layers, hidden 512, 4 query heads, 2 key-value heads, sequence 2048, batch 116, 237,568 tokens per step, three runs of twelve timed steps after three warm-up steps on one H100 80GB HBM3 at bf16. Every row states the median across runs and its range: 294.404 ms with a range of 294.088 to 294.879 ms. It reads 806946 tokens per second, 23.87 percent reference MFU, 236.1 model TFLOP/s, 0.9 optimizer TFLOP/s, and 0.342 roofline attainment against the 100.771 ms bound. Sampled memory peak is 72689 of 81559 MiB (89.1 percent), with 8870 MiB headroom. The optimizer holds 1.0 percent of the step. The small anchor took the highest model MFU of the three small sequences at the memory target: 23.87 percent at sequence 2048, against 22.0 percent at sequence 512 and 22.7 percent at sequence 1024. The measurement uses random tokens and excludes the corpus loader, the log, checkpoint writes, and evaluation.",
       "rows": [
         {
           "family": "data_phase",
           "gflops": 0.0,
           "iterations": 12,
           "mfu": 0,
-          "ms": 0.001558,
-          "ms_max": 0.001562,
-          "ms_mean": 0.0015391666666666668,
-          "ms_median": 0.001558,
-          "ms_min": 0.0014975,
-          "ms_relative_spread": 0.04190579317812676,
+          "ms": 0.00208,
+          "ms_max": 0.0022555,
+          "ms_mean": 0.0021051666666666666,
+          "ms_median": 0.00208,
+          "ms_min": 0.00198,
+          "ms_relative_spread": 0.13086849813949814,
           "name": "step_bench:data",
           "phase": "data",
           "precision": "bf16",
           "repeats": 3,
-          "shape": "B=16 T=1024 H=4 KV=2 D=128 wl=mixed L=8",
+          "shape": "B=116 T=2048 H=4 KV=2 D=128 wl=mixed L=8",
           "work_ratio": 0
         },
         {
           "family": "forward_phase",
-          "gflops": 175570.0,
+          "gflops": 203901.0,
           "iterations": 12,
-          "mfu": 0.177523,
-          "ms": 8.26852,
-          "ms_max": 8.27446,
-          "ms_mean": 8.24893,
-          "ms_median": 8.26852,
-          "ms_min": 8.20381,
-          "ms_relative_spread": 0.008564747185392381,
+          "mfu": 0.206169,
+          "ms": 113.619,
+          "ms_max": 113.729,
+          "ms_mean": 113.58433333333333,
+          "ms_median": 113.619,
+          "ms_min": 113.405,
+          "ms_relative_spread": 0.0028525060674447302,
           "name": "step_bench:forward",
           "phase": "forward",
           "precision": "bf16",
           "repeats": 3,
-          "shape": "B=16 T=1024 H=4 KV=2 D=128 wl=mixed L=8",
+          "shape": "B=116 T=2048 H=4 KV=2 D=128 wl=mixed L=8",
           "work_ratio": 0
         },
         {
           "family": "backward_phase",
-          "gflops": 205165.0,
+          "gflops": 260875.0,
           "iterations": 12,
-          "mfu": 0.207447,
-          "ms": 14.1516,
-          "ms_max": 14.1716,
-          "ms_mean": 14.150833333333333,
-          "ms_median": 14.1516,
-          "ms_min": 14.1293,
-          "ms_relative_spread": 0.0029892232495141004,
+          "mfu": 0.263776,
+          "ms": 177.611,
+          "ms_max": 177.896,
+          "ms_mean": 177.6353333333333,
+          "ms_median": 177.611,
+          "ms_min": 177.399,
+          "ms_relative_spread": 0.0027978667907660212,
           "name": "step_bench:backward",
           "phase": "backward",
           "precision": "bf16",
           "repeats": 3,
-          "shape": "B=16 T=1024 H=4 KV=2 D=128 wl=mixed L=8",
+          "shape": "B=116 T=2048 H=4 KV=2 D=128 wl=mixed L=8",
           "work_ratio": 0
         },
         {
           "family": "optimizer_phase",
-          "gflops": 93605.9,
+          "gflops": 92665.2,
           "iterations": 12,
-          "mfu": 0.0947262,
-          "ms": 2.8964,
-          "ms_max": 2.91107,
-          "ms_mean": 2.90048,
-          "ms_median": 2.8964,
-          "ms_min": 2.89397,
-          "ms_relative_spread": 0.0058955759046778865,
+          "mfu": 0.0936697,
+          "ms": 2.9258,
+          "ms_max": 2.92662,
+          "ms_mean": 2.9236299999999997,
+          "ms_median": 2.9258,
+          "ms_min": 2.91847,
+          "ms_relative_spread": 0.00278763044571307,
           "name": "step_bench:optimizer",
           "phase": "optimizer",
           "precision": "bf16",
           "repeats": 3,
-          "shape": "B=16 T=1024 H=4 KV=2 D=128 wl=mixed L=8",
+          "shape": "B=116 T=2048 H=4 KV=2 D=128 wl=mixed L=8",
           "work_ratio": 0
         },
         {
           "family": "step_phase",
-          "gflops": 170396.0,
+          "gflops": 236075.0,
           "iterations": 12,
-          "mfu": 0.172291,
-          "ms": 25.5588,
-          "ms_max": 25.6198,
-          "ms_mean": 25.553466666666665,
-          "ms_median": 25.5588,
-          "ms_min": 25.4818,
-          "ms_relative_spread": 0.005400441427386304,
+          "mfu": 0.2387,
+          "ms": 294.404,
+          "ms_max": 294.879,
+          "ms_mean": 294.457,
+          "ms_median": 294.404,
+          "ms_min": 294.088,
+          "ms_relative_spread": 0.002686300546429519,
           "name": "step_bench:step",
           "phase": "step",
           "precision": "bf16",
           "repeats": 3,
-          "shape": "B=16 T=1024 H=4 KV=2 D=128 wl=mixed L=8",
+          "shape": "B=116 T=2048 H=4 KV=2 D=128 wl=mixed L=8",
           "work_ratio": 0
         }
       ],
-      "tokens_per_step": 16384,
-      "tokens_per_second": 641033,
-      "mfu": 0.172291,
-      "mfu_raw": 0.172291,
-      "model_tflops": 170.396,
-      "optim_tflops": 10.6077,
-      "step_ms": 25.5588,
-      "parameters": 90177674,
-      "flops_per_token": 265815000.0,
+      "tokens_per_step": 237568.0,
+      "tokens_per_second": 806946.0,
+      "mfu": 0.2387,
+      "mfu_raw": 0.2387,
+      "model_tflops": 236.075,
+      "optim_tflops": 0.920911,
+      "step_ms": 294.404,
+      "parameters": 90177674.0,
+      "flops_per_token": 292553000.0,
       "peak_flops": 989000000000000.0,
       "weighted_peak_flops": 989000000000000.0,
-      "precision_weighted_mfu": 0.172291,
-      "roofline_step_ms": 7.75663,
-      "attainment": 0.303482,
+      "precision_weighted_mfu": 0.2387,
+      "roofline_step_ms": 100.771,
+      "attainment": 0.342288,
+      "batch": 116.0,
+      "grad_accum": 1.0,
+      "optimizer_share": 0.00993804432005,
+      "model_step_share": 0.9892188964823848,
+      "memory_total_mib": 81559.0,
+      "memory_peak_mib": 72689.0,
+      "memory_headroom_mib": 8870.0,
+      "memory_utilization": 0.8912443752375581,
       "run_spread": {
         "attainment": {
-          "max": 0.304399,
-          "mean": 0.3035466666666667,
-          "median": 0.303482,
-          "min": 0.302759,
-          "relative_spread": 0.005402793639637973,
+          "max": 0.342655,
+          "mean": 0.3422263333333333,
+          "median": 0.342288,
+          "min": 0.341736,
+          "relative_spread": 0.0026853573512266343,
           "repeats": 3
         },
         "batch": {
-          "max": 16.0,
-          "mean": 16.0,
-          "median": 16.0,
-          "min": 16.0,
+          "max": 116.0,
+          "mean": 116.0,
+          "median": 116.0,
+          "min": 116.0,
           "relative_spread": 0.0,
           "repeats": 3
         },
@@ -7125,10 +7137,10 @@
           "repeats": 3
         },
         "flops_per_token": {
-          "max": 265815000.0,
-          "mean": 265815000.0,
-          "median": 265815000.0,
-          "min": 265815000.0,
+          "max": 292553000.0,
+          "mean": 292553000.0,
+          "median": 292553000.0,
+          "min": 292553000.0,
           "relative_spread": 0.0,
           "repeats": 3
         },
@@ -7141,35 +7153,35 @@
           "repeats": 3
         },
         "mfu": {
-          "max": 0.172812,
-          "mean": 0.17232766666666666,
-          "median": 0.172291,
-          "min": 0.17188,
-          "relative_spread": 0.00540830162693931,
+          "max": 0.238956,
+          "mean": 0.23865733333333336,
+          "median": 0.2387,
+          "min": 0.238316,
+          "relative_spread": 0.0026816691155520118,
           "repeats": 3
         },
         "mfu_raw": {
-          "max": 0.172812,
-          "mean": 0.17232766666666666,
-          "median": 0.172291,
-          "min": 0.17188,
-          "relative_spread": 0.00540830162693931,
+          "max": 0.238956,
+          "mean": 0.23865733333333336,
+          "median": 0.2387,
+          "min": 0.238316,
+          "relative_spread": 0.0026816691155520118,
           "repeats": 3
         },
         "model_flops_per_step": {
-          "max": 4355110000000.0,
-          "mean": 4355110000000.0,
-          "median": 4355110000000.0,
-          "min": 4355110000000.0,
+          "max": 69501300000000.0,
+          "mean": 69501300000000.0,
+          "median": 69501300000000.0,
+          "min": 69501300000000.0,
           "relative_spread": 0.0,
           "repeats": 3
         },
         "model_tflops": {
-          "max": 170.911,
-          "mean": 170.43233333333333,
-          "median": 170.396,
-          "min": 169.99,
-          "relative_spread": 0.00540390418875913,
+          "max": 236.328,
+          "mean": 236.03233333333333,
+          "median": 236.075,
+          "min": 235.694,
+          "relative_spread": 0.002686072670834707,
           "repeats": 3
         },
         "muon_ns_steps": {
@@ -7189,11 +7201,11 @@
           "repeats": 3
         },
         "optim_tflops": {
-          "max": 10.6397,
-          "mean": 10.609933333333332,
-          "median": 10.6077,
-          "min": 10.5824,
-          "relative_spread": 0.0054005994382622284,
+          "max": 0.921899,
+          "mean": 0.920746,
+          "median": 0.920911,
+          "min": 0.919428,
+          "relative_spread": 0.0026836934398846166,
           "repeats": 3
         },
         "parameters": {
@@ -7221,26 +7233,26 @@
           "repeats": 3
         },
         "precision_weighted_mfu": {
-          "max": 0.172812,
-          "mean": 0.17232766666666666,
-          "median": 0.172291,
-          "min": 0.17188,
-          "relative_spread": 0.00540830162693931,
+          "max": 0.238956,
+          "mean": 0.23865733333333336,
+          "median": 0.2387,
+          "min": 0.238316,
+          "relative_spread": 0.0026816691155520118,
           "repeats": 3
         },
         "roofline_backward_ms": {
-          "max": 4.35762,
-          "mean": 4.35762,
-          "median": 4.35762,
-          "min": 4.35762,
+          "max": 61.8369,
+          "mean": 61.83689999999999,
+          "median": 61.8369,
+          "min": 61.8369,
           "relative_spread": 0.0,
           "repeats": 3
         },
         "roofline_forward_ms": {
-          "max": 2.68817,
-          "mean": 2.68817,
-          "median": 2.68817,
-          "min": 2.68817,
+          "max": 38.2231,
+          "mean": 38.2231,
+          "median": 38.2231,
+          "min": 38.2231,
           "relative_spread": 0.0,
           "repeats": 3
         },
@@ -7253,10 +7265,10 @@
           "repeats": 3
         },
         "roofline_step_ms": {
-          "max": 7.75663,
-          "mean": 7.75663,
-          "median": 7.75663,
-          "min": 7.75663,
+          "max": 100.771,
+          "mean": 100.771,
+          "median": 100.771,
+          "min": 100.771,
           "relative_spread": 0.0,
           "repeats": 3
         },
@@ -7269,11 +7281,11 @@
           "repeats": 3
         },
         "step_ms": {
-          "max": 25.6198,
-          "mean": 25.553466666666665,
-          "median": 25.5588,
-          "min": 25.4818,
-          "relative_spread": 0.005400441427386304,
+          "max": 294.879,
+          "mean": 294.457,
+          "median": 294.404,
+          "min": 294.088,
+          "relative_spread": 0.002686300546429519,
           "repeats": 3
         },
         "steps_timed": {
@@ -7285,18 +7297,18 @@
           "repeats": 3
         },
         "tokens_per_second": {
-          "max": 642969.0,
-          "mean": 641169.0,
-          "median": 641033.0,
-          "min": 639505.0,
-          "relative_spread": 0.005402631755434215,
+          "max": 807811.0,
+          "mean": 806801.0,
+          "median": 806946.0,
+          "min": 805646.0,
+          "relative_spread": 0.00268343742756888,
           "repeats": 3
         },
         "tokens_per_step": {
-          "max": 16384.0,
-          "mean": 16384.0,
-          "median": 16384.0,
-          "min": 16384.0,
+          "max": 237568.0,
+          "mean": 237568.0,
+          "median": 237568.0,
+          "min": 237568.0,
           "relative_spread": 0.0,
           "repeats": 3
         },
@@ -7318,15 +7330,17 @@
         }
       },
       "origin": "modal run tools/modal/app.py::gpu_job --name step_suite --argv '{\"runs\":3}'",
-      "shape": "d8_seq1024_b16",
+      "anchor": "small",
+      "profile": "anchor_small",
+      "shape": "small_seq2048_b116",
       "sandbox_profile": "t3-bench",
       "host": "A Modal H100 80GB HBM3 container, built at sm_90 and bf16 by tools/modal/app.py",
-      "fraction_of_bound": 0.303482,
+      "fraction_of_bound": 0.342288,
       "runs_protocol": "three runs; rows state median across runs and range"
     },
-    "step_bench_d12_seq1024_b16": {
+    "step_bench_reference_anchor": {
       "date": "2026-12-16",
-      "nanochat_cpp_revision": "5b0bd084bd36a493f47a016bc585d8aec57da0ac",
+      "nanochat_cpp_revision": "247c81f1f6b643cbe8561b5558f62db8b462416e",
       "measurement": "modal run tools/modal/app.py::gpu_job --name step_suite --argv '{\"runs\":3}'",
       "device": "NVIDIA H100 80GB HBM3",
       "validated_on": "NVIDIA H100 80GB HBM3",
@@ -7335,7 +7349,7 @@
       "runs": 3,
       "hardware": {
         "after": {
-          "captured_at": "2026-12-16T20:37:36.350992+00:00",
+          "captured_at": "2026-12-16T22:11:34.647331+00:00",
           "errors": [],
           "gpus": [
             {
@@ -7350,11 +7364,11 @@
               "memory.total": 81559.0,
               "memory.used": 4.0,
               "name": "NVIDIA H100 80GB HBM3",
-              "pci.bus_id": "00000000:0A:00.0",
-              "power.draw": 478.73,
+              "pci.bus_id": "00000000:B9:00.0",
+              "power.draw": 422.97,
               "power.limit": 700.0,
-              "temperature.gpu": 46.28,
-              "utilization.gpu": 0.0
+              "temperature.gpu": 48.72,
+              "utilization.gpu": 80.0
             }
           ],
           "software": {
@@ -7363,7 +7377,7 @@
           }
         },
         "before": {
-          "captured_at": "2026-12-16T20:37:32.573659+00:00",
+          "captured_at": "2026-12-16T22:11:19.491488+00:00",
           "errors": [],
           "gpus": [
             {
@@ -7378,10 +7392,10 @@
               "memory.total": 81559.0,
               "memory.used": 4.0,
               "name": "NVIDIA H100 80GB HBM3",
-              "pci.bus_id": "00000000:0A:00.0",
-              "power.draw": 265.3,
+              "pci.bus_id": "00000000:B9:00.0",
+              "power.draw": 293.49,
               "power.limit": 700.0,
-              "temperature.gpu": 44.62,
+              "temperature.gpu": 46.03,
               "utilization.gpu": 0.0
             }
           ],
@@ -7391,7 +7405,7 @@
           }
         },
         "clocks.current.sm_max": 1980.0,
-        "clocks.current.sm_min": 1980.0,
+        "clocks.current.sm_min": 1710.0,
         "gpus": [
           {
             "clocks.current.memory": 2619.0,
@@ -7405,145 +7419,157 @@
             "memory.total": 81559.0,
             "memory.used": 4.0,
             "name": "NVIDIA H100 80GB HBM3",
-            "pci.bus_id": "00000000:0A:00.0",
-            "power.draw": 478.73,
+            "pci.bus_id": "00000000:B9:00.0",
+            "power.draw": 422.97,
             "power.limit": 700.0,
-            "temperature.gpu": 46.28,
-            "utilization.gpu": 0.0
+            "temperature.gpu": 48.72,
+            "utilization.gpu": 80.0
           }
         ],
-        "peak_memory_used_mib": 12095.0,
-        "power.draw_max": 509.63,
-        "power.draw_min": 138.43,
-        "samples": 7,
+        "memory_headroom_mib": 9952.0,
+        "memory_peak_mib": 71607.0,
+        "memory_total_mib": 81559.0,
+        "memory_utilization": 0.8779779055652963,
+        "peak_memory_used_mib": 71607.0,
+        "power.draw_max": 695.9,
+        "power.draw_min": 127.76,
+        "samples": 25,
         "software": {
           "cuda_runtime": "620.70.10",
           "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver"
         },
-        "temperature.gpu_max": 52.41,
-        "temperature.gpu_min": 44.25
+        "temperature.gpu_max": 60.5,
+        "temperature.gpu_min": 43.72
       },
-      "note": "The step benchmark at the d12_seq1024_b16 shape, three runs of twelve timed steps after three warm-up steps on one H100 80GB HBM3 at bf16. Every row states the median across runs and its range. The step reads 51.559 ms, 317769 tokens per second, 21.68 percent reference MFU, 214.4 model TFLOP/s, and 26.6 optimizer TFLOP/s. The roofline bound at the shape is 17.482 ms, so the attainment is 0.339. The hardware record states the GPU, the clock range, the power draw, the temperature, and the peak memory use of the run. The measurement is a step measurement over random tokens and not the training loop; step_bench excludes the corpus loader, the log, the checkpoint write, and evaluation.",
+      "note": "The reference anchor: 20 layers, hidden 1280, 10 query heads, 5 key-value heads, sequence 2048, batch 27, 55,296 tokens per step, three runs of twelve timed steps after three warm-up steps on one H100 80GB HBM3 at bf16. Every row states the median across runs and its range: 435.022 ms with a range of 433.987 to 435.819 ms. It reads 127111 tokens per second, 35.17 percent reference MFU, 347.9 model TFLOP/s, 24.3 optimizer TFLOP/s, and 0.432 roofline attainment against the 187.919 ms bound. Sampled memory peak is 71607 of 81559 MiB (87.8 percent), with 9952 MiB headroom. The optimizer holds 7.4 percent of the step. The reference anchor selects sequence 2048 batch 27 from the sweep. Sequence 512 read 34.85 percent MFU at 90.5 percent memory, sequence 1024 read 35.12 percent at 87.8 percent, and sequence 2048 reads 35.17 percent at 87.8 percent. The measurement uses random tokens and excludes the corpus loader, the log, checkpoint writes, and evaluation.",
       "rows": [
         {
           "family": "data_phase",
           "gflops": 0.0,
           "iterations": 12,
           "mfu": 0,
-          "ms": 0.001554,
-          "ms_max": 0.00156,
-          "ms_mean": 0.0015515,
-          "ms_median": 0.001554,
-          "ms_min": 0.0015405,
-          "ms_relative_spread": 0.012568482114083138,
+          "ms": 0.002315,
+          "ms_max": 0.0025655,
+          "ms_mean": 0.0023418333333333334,
+          "ms_median": 0.002315,
+          "ms_min": 0.002145,
+          "ms_relative_spread": 0.1795601736531207,
           "name": "step_bench:data",
           "phase": "data",
           "precision": "bf16",
           "repeats": 3,
-          "shape": "B=16 T=1024 H=6 KV=3 D=128 wl=mixed L=12",
+          "shape": "B=27 T=2048 H=10 KV=5 D=128 wl=mixed L=20",
           "work_ratio": 0
         },
         {
           "family": "forward_phase",
-          "gflops": 254975.0,
+          "gflops": 371299.0,
           "iterations": 12,
-          "mfu": 0.257816,
-          "ms": 14.4527,
-          "ms_max": 14.4646,
-          "ms_mean": 14.4566,
-          "ms_median": 14.4527,
-          "ms_min": 14.4525,
-          "ms_relative_spread": 0.0008369879501404356,
+          "mfu": 0.375429,
+          "ms": 135.859,
+          "ms_max": 136.743,
+          "ms_mean": 136.125,
+          "ms_median": 135.859,
+          "ms_min": 135.773,
+          "ms_relative_spread": 0.0071258034894398446,
           "name": "step_bench:forward",
           "phase": "forward",
           "precision": "bf16",
           "repeats": 3,
-          "shape": "B=16 T=1024 H=6 KV=3 D=128 wl=mixed L=12",
+          "shape": "B=27 T=2048 H=10 KV=5 D=128 wl=mixed L=20",
           "work_ratio": 0
         },
         {
           "family": "backward_phase",
-          "gflops": 249114.0,
+          "gflops": 379951.0,
           "iterations": 12,
-          "mfu": 0.252039,
-          "ms": 29.5856,
-          "ms_max": 29.5967,
-          "ms_mean": 29.58323333333333,
-          "ms_median": 29.5856,
-          "ms_min": 29.5674,
-          "ms_relative_spread": 0.0009904258831297194,
+          "mfu": 0.384821,
+          "ms": 265.531,
+          "ms_max": 265.834,
+          "ms_mean": 265.484,
+          "ms_median": 265.531,
+          "ms_min": 265.087,
+          "ms_relative_spread": 0.0028137288876166327,
           "name": "step_bench:backward",
           "phase": "backward",
           "precision": "bf16",
           "repeats": 3,
-          "shape": "B=16 T=1024 H=6 KV=3 D=128 wl=mixed L=12",
+          "shape": "B=27 T=2048 H=10 KV=5 D=128 wl=mixed L=20",
           "work_ratio": 0
         },
         {
           "family": "optimizer_phase",
-          "gflops": 193668.0,
+          "gflops": 330371.0,
           "iterations": 12,
-          "mfu": 0.196051,
-          "ms": 7.08709,
-          "ms_max": 7.09242,
-          "ms_mean": 7.0861133333333335,
-          "ms_median": 7.08709,
-          "ms_min": 7.07883,
-          "ms_relative_spread": 0.0019178355412510716,
+          "mfu": 0.334046,
+          "ms": 32.0567,
+          "ms_max": 32.1673,
+          "ms_mean": 32.07516666666667,
+          "ms_median": 32.0567,
+          "ms_min": 32.0015,
+          "ms_relative_spread": 0.005169107980732673,
           "name": "step_bench:optimizer",
           "phase": "optimizer",
           "precision": "bf16",
           "repeats": 3,
-          "shape": "B=16 T=1024 H=6 KV=3 D=128 wl=mixed L=12",
+          "shape": "B=27 T=2048 H=10 KV=5 D=128 wl=mixed L=20",
           "work_ratio": 0
         },
         {
           "family": "step_phase",
-          "gflops": 214272.0,
+          "gflops": 347876.0,
           "iterations": 12,
-          "mfu": 0.216803,
-          "ms": 51.5945,
-          "ms_max": 51.6241,
-          "ms_mean": 51.5927,
-          "ms_median": 51.5945,
-          "ms_min": 51.5595,
-          "ms_relative_spread": 0.0012521151248141434,
+          "mfu": 0.352583,
+          "ms": 435.022,
+          "ms_max": 435.819,
+          "ms_mean": 434.94266666666664,
+          "ms_median": 435.022,
+          "ms_min": 433.987,
+          "ms_relative_spread": 0.004212049404212648,
           "name": "step_bench:step",
           "phase": "step",
           "precision": "bf16",
           "repeats": 3,
-          "shape": "B=16 T=1024 H=6 KV=3 D=128 wl=mixed L=12",
+          "shape": "B=27 T=2048 H=10 KV=5 D=128 wl=mixed L=20",
           "work_ratio": 0
         }
       ],
-      "tokens_per_step": 16384,
-      "tokens_per_second": 317769,
-      "mfu": 0.216803,
-      "mfu_raw": 0.216803,
-      "model_tflops": 214.418,
-      "optim_tflops": 26.6206,
-      "step_ms": 51.5595,
-      "parameters": 203686154,
-      "flops_per_token": 674760000.0,
+      "tokens_per_step": 55296.0,
+      "tokens_per_second": 127111.0,
+      "mfu": 0.351745,
+      "mfu_raw": 0.351745,
+      "model_tflops": 347.876,
+      "optim_tflops": 24.345,
+      "step_ms": 435.022,
+      "parameters": 654049946.0,
+      "flops_per_token": 2736790000.0,
       "peak_flops": 989000000000000.0,
       "weighted_peak_flops": 989000000000000.0,
-      "precision_weighted_mfu": 0.216803,
-      "roofline_step_ms": 17.4817,
-      "attainment": 0.339059,
+      "precision_weighted_mfu": 0.351745,
+      "roofline_step_ms": 187.919,
+      "attainment": 0.431976,
+      "batch": 27.0,
+      "grad_accum": 1.0,
+      "optimizer_share": 0.07368983637609132,
+      "model_step_share": 0.9226889674545196,
+      "memory_total_mib": 81559.0,
+      "memory_peak_mib": 71607.0,
+      "memory_headroom_mib": 9952.0,
+      "memory_utilization": 0.8779779055652963,
       "run_spread": {
         "attainment": {
-          "max": 0.339059,
-          "mean": 0.3388406666666666,
-          "median": 0.338829,
-          "min": 0.338634,
-          "relative_spread": 0.001254276838081248,
+          "max": 0.433005,
+          "mean": 0.4320553333333333,
+          "median": 0.431976,
+          "min": 0.431185,
+          "relative_spread": 0.004212423408730028,
           "repeats": 3
         },
         "batch": {
-          "max": 16.0,
-          "mean": 16.0,
-          "median": 16.0,
-          "min": 16.0,
+          "max": 27.0,
+          "mean": 27.0,
+          "median": 27.0,
+          "min": 27.0,
           "relative_spread": 0.0,
           "repeats": 3
         },
@@ -7556,10 +7582,10 @@
           "repeats": 3
         },
         "flops_per_token": {
-          "max": 674760000.0,
-          "mean": 674760000.0,
-          "median": 674760000.0,
-          "min": 674760000.0,
+          "max": 2736790000.0,
+          "mean": 2736790000.0,
+          "median": 2736790000.0,
+          "min": 2736790000.0,
           "relative_spread": 0.0,
           "repeats": 3
         },
@@ -7572,466 +7598,35 @@
           "repeats": 3
         },
         "mfu": {
-          "max": 0.216803,
-          "mean": 0.21666333333333332,
-          "median": 0.216656,
-          "min": 0.216531,
-          "relative_spread": 0.0012554039292911943,
+          "max": 0.352583,
+          "mean": 0.35180966666666663,
+          "median": 0.351745,
+          "min": 0.351101,
+          "relative_spread": 0.004212505057185231,
           "repeats": 3
         },
         "mfu_raw": {
-          "max": 0.216803,
-          "mean": 0.21666333333333332,
-          "median": 0.216656,
-          "min": 0.216531,
-          "relative_spread": 0.0012554039292911943,
+          "max": 0.352583,
+          "mean": 0.35180966666666663,
+          "median": 0.351745,
+          "min": 0.351101,
+          "relative_spread": 0.004212505057185231,
           "repeats": 3
         },
         "model_flops_per_step": {
-          "max": 11055300000000.0,
-          "mean": 11055300000000.0,
-          "median": 11055300000000.0,
-          "min": 11055300000000.0,
+          "max": 151333000000000.0,
+          "mean": 151333000000000.0,
+          "median": 151333000000000.0,
+          "min": 151333000000000.0,
           "relative_spread": 0.0,
           "repeats": 3
         },
         "model_tflops": {
-          "max": 214.418,
-          "mean": 214.27966666666666,
-          "median": 214.272,
-          "min": 214.149,
-          "relative_spread": 0.0012553687626295487,
-          "repeats": 3
-        },
-        "muon_ns_steps": {
-          "max": 5.0,
-          "mean": 5.0,
-          "median": 5.0,
-          "min": 5.0,
-          "relative_spread": 0.0,
-          "repeats": 3
-        },
-        "optim_flops_per_step": {
-          "max": 1372540000000.0,
-          "mean": 1372540000000.0,
-          "median": 1372540000000.0,
-          "min": 1372540000000.0,
-          "relative_spread": 0.0,
-          "repeats": 3
-        },
-        "optim_tflops": {
-          "max": 26.6206,
-          "mean": 26.603466666666666,
-          "median": 26.6025,
-          "min": 26.5873,
-          "relative_spread": 0.001251716568266813,
-          "repeats": 3
-        },
-        "parameters": {
-          "max": 203686154.0,
-          "mean": 203686154.0,
-          "median": 203686154.0,
-          "min": 203686154.0,
-          "relative_spread": 0.0,
-          "repeats": 3
-        },
-        "peak_bandwidth": {
-          "max": 3350000000000.0,
-          "mean": 3350000000000.0,
-          "median": 3350000000000.0,
-          "min": 3350000000000.0,
-          "relative_spread": 0.0,
-          "repeats": 3
-        },
-        "peak_flops": {
-          "max": 989000000000000.0,
-          "mean": 989000000000000.0,
-          "median": 989000000000000.0,
-          "min": 989000000000000.0,
-          "relative_spread": 0.0,
-          "repeats": 3
-        },
-        "precision_weighted_mfu": {
-          "max": 0.216803,
-          "mean": 0.21666333333333332,
-          "median": 0.216656,
-          "min": 0.216531,
-          "relative_spread": 0.0012554039292911943,
-          "repeats": 3
-        },
-        "roofline_backward_ms": {
-          "max": 9.58401,
-          "mean": 9.58401,
-          "median": 9.58401,
-          "min": 9.58401,
-          "relative_spread": 0.0,
-          "repeats": 3
-        },
-        "roofline_forward_ms": {
-          "max": 5.53103,
-          "mean": 5.53103,
-          "median": 5.53103,
-          "min": 5.53103,
-          "relative_spread": 0.0,
-          "repeats": 3
-        },
-        "roofline_optimizer_ms": {
-          "max": 2.36664,
-          "mean": 2.36664,
-          "median": 2.36664,
-          "min": 2.36664,
-          "relative_spread": 0.0,
-          "repeats": 3
-        },
-        "roofline_step_ms": {
-          "max": 17.4817,
-          "mean": 17.4817,
-          "median": 17.4817,
-          "min": 17.4817,
-          "relative_spread": 0.0,
-          "repeats": 3
-        },
-        "seed": {
-          "max": 42.0,
-          "mean": 42.0,
-          "median": 42.0,
-          "min": 42.0,
-          "relative_spread": 0.0,
-          "repeats": 3
-        },
-        "step_ms": {
-          "max": 51.6241,
-          "mean": 51.5927,
-          "median": 51.5945,
-          "min": 51.5595,
-          "relative_spread": 0.0012521151248141434,
-          "repeats": 3
-        },
-        "steps_timed": {
-          "max": 12.0,
-          "mean": 12.0,
-          "median": 12.0,
-          "min": 12.0,
-          "relative_spread": 0.0,
-          "repeats": 3
-        },
-        "tokens_per_second": {
-          "max": 317769.0,
-          "mean": 317564.3333333333,
-          "median": 317553.0,
-          "min": 317371.0,
-          "relative_spread": 0.001253289359741281,
-          "repeats": 3
-        },
-        "tokens_per_step": {
-          "max": 16384.0,
-          "mean": 16384.0,
-          "median": 16384.0,
-          "min": 16384.0,
-          "relative_spread": 0.0,
-          "repeats": 3
-        },
-        "warmup_steps": {
-          "max": 3.0,
-          "mean": 3.0,
-          "median": 3.0,
-          "min": 3.0,
-          "relative_spread": 0.0,
-          "repeats": 3
-        },
-        "weighted_peak_flops": {
-          "max": 989000000000000.0,
-          "mean": 989000000000000.0,
-          "median": 989000000000000.0,
-          "min": 989000000000000.0,
-          "relative_spread": 0.0,
-          "repeats": 3
-        }
-      },
-      "origin": "modal run tools/modal/app.py::gpu_job --name step_suite --argv '{\"runs\":3}'",
-      "shape": "d12_seq1024_b16",
-      "sandbox_profile": "t3-bench",
-      "host": "A Modal H100 80GB HBM3 container, built at sm_90 and bf16 by tools/modal/app.py",
-      "fraction_of_bound": 0.339059,
-      "runs_protocol": "three runs; rows state median across runs and range"
-    },
-    "step_bench_big_comprehensive": {
-      "date": "2026-12-16",
-      "nanochat_cpp_revision": "5b0bd084bd36a493f47a016bc585d8aec57da0ac",
-      "measurement": "modal run tools/modal/app.py::gpu_job --name step_suite --argv '{\"runs\":3}'",
-      "device": "NVIDIA H100 80GB HBM3",
-      "validated_on": "NVIDIA H100 80GB HBM3",
-      "precision": "bf16",
-      "protocol": "median of repeated runs; each row states its range, and the document states run_count and run_spread",
-      "runs": 3,
-      "hardware": {
-        "after": {
-          "captured_at": "2026-12-16T20:37:52.826104+00:00",
-          "errors": [],
-          "gpus": [
-            {
-              "clocks.current.memory": 2619.0,
-              "clocks.current.sm": 1965.0,
-              "clocks.max.memory": 2619.0,
-              "clocks.max.sm": 1980.0,
-              "compute_cap": 9.0,
-              "driver_version": "620.70.10",
-              "index": 0.0,
-              "memory.free": 81089.0,
-              "memory.total": 81559.0,
-              "memory.used": 4.0,
-              "name": "NVIDIA H100 80GB HBM3",
-              "pci.bus_id": "00000000:0A:00.0",
-              "power.draw": 532.13,
-              "power.limit": 700.0,
-              "temperature.gpu": 49.62,
-              "utilization.gpu": 0.0
-            }
-          ],
-          "software": {
-            "cuda_runtime": "620.70.10",
-            "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver"
-          }
-        },
-        "before": {
-          "captured_at": "2026-12-16T20:37:45.028823+00:00",
-          "errors": [],
-          "gpus": [
-            {
-              "clocks.current.memory": 2619.0,
-              "clocks.current.sm": 1980.0,
-              "clocks.max.memory": 2619.0,
-              "clocks.max.sm": 1980.0,
-              "compute_cap": 9.0,
-              "driver_version": "620.70.10",
-              "index": 0.0,
-              "memory.free": 81089.0,
-              "memory.total": 81559.0,
-              "memory.used": 4.0,
-              "name": "NVIDIA H100 80GB HBM3",
-              "pci.bus_id": "00000000:0A:00.0",
-              "power.draw": 427.82,
-              "power.limit": 700.0,
-              "temperature.gpu": 47.06,
-              "utilization.gpu": 0.0
-            }
-          ],
-          "software": {
-            "cuda_runtime": "620.70.10",
-            "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver"
-          }
-        },
-        "clocks.current.sm_max": 1980.0,
-        "clocks.current.sm_min": 1830.0,
-        "gpus": [
-          {
-            "clocks.current.memory": 2619.0,
-            "clocks.current.sm": 1965.0,
-            "clocks.max.memory": 2619.0,
-            "clocks.max.sm": 1980.0,
-            "compute_cap": 9.0,
-            "driver_version": "620.70.10",
-            "index": 0.0,
-            "memory.free": 81089.0,
-            "memory.total": 81559.0,
-            "memory.used": 4.0,
-            "name": "NVIDIA H100 80GB HBM3",
-            "pci.bus_id": "00000000:0A:00.0",
-            "power.draw": 532.13,
-            "power.limit": 700.0,
-            "temperature.gpu": 49.62,
-            "utilization.gpu": 0.0
-          }
-        ],
-        "peak_memory_used_mib": 29469.0,
-        "power.draw_max": 685.62,
-        "power.draw_min": 138.73,
-        "samples": 14,
-        "software": {
-          "cuda_runtime": "620.70.10",
-          "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver"
-        },
-        "temperature.gpu_max": 59.97,
-        "temperature.gpu_min": 45.66
-      },
-      "note": "The step benchmark at the d20_seq1024_b16_reference shape, three runs of twelve timed steps after three warm-up steps on one H100 80GB HBM3 at bf16. Every row states the median across runs and its range. The step reads 154.327 ms, 106164 tokens per second, 27.65 percent reference MFU, 273.4 model TFLOP/s, and 68.6 optimizer TFLOP/s. The roofline bound at the shape is 64.092 ms, so the attainment is 0.415. The hardware record states the GPU, the clock range, the power draw, the temperature, and the peak memory use of the run. The measurement is a step measurement over random tokens and not the training loop; step_bench excludes the corpus loader, the log, the checkpoint write, and evaluation.",
-      "rows": [
-        {
-          "family": "data_phase",
-          "gflops": 0.0,
-          "iterations": 12,
-          "mfu": 0,
-          "ms": 0.0015905,
-          "ms_max": 0.001635,
-          "ms_mean": 0.001603,
-          "ms_median": 0.0015905,
-          "ms_min": 0.0015835,
-          "ms_relative_spread": 0.03212726138490324,
-          "name": "step_bench:data",
-          "phase": "data",
-          "precision": "bf16",
-          "repeats": 3,
-          "shape": "B=16 T=1024 H=10 KV=5 D=128 wl=mixed L=20",
-          "work_ratio": 0
-        },
-        {
-          "family": "forward_phase",
-          "gflops": 357828.0,
-          "iterations": 12,
-          "mfu": 0.361808,
-          "ms": 39.3095,
-          "ms_max": 39.5515,
-          "ms_mean": 39.3817,
-          "ms_median": 39.3095,
-          "ms_min": 39.2841,
-          "ms_relative_spread": 0.006789955740864283,
-          "name": "step_bench:forward",
-          "phase": "forward",
-          "precision": "bf16",
-          "repeats": 3,
-          "shape": "B=16 T=1024 H=10 KV=5 D=128 wl=mixed L=20",
-          "work_ratio": 0
-        },
-        {
-          "family": "backward_phase",
-          "gflops": 341859.0,
-          "iterations": 12,
-          "mfu": 0.347853,
-          "ms": 82.2916,
-          "ms_max": 82.3383,
-          "ms_mean": 82.13433333333334,
-          "ms_median": 82.2916,
-          "ms_min": 81.7731,
-          "ms_relative_spread": 0.006881409723095956,
-          "name": "step_bench:backward",
-          "phase": "backward",
-          "precision": "bf16",
-          "repeats": 3,
-          "shape": "B=16 T=1024 H=10 KV=5 D=128 wl=mixed L=20",
-          "work_ratio": 0
-        },
-        {
-          "family": "optimizer_phase",
-          "gflops": 334813.0,
-          "iterations": 12,
-          "mfu": 0.337846,
-          "ms": 31.6314,
-          "ms_max": 31.6962,
-          "ms_mean": 31.648600000000002,
-          "ms_median": 31.6314,
-          "ms_min": 31.6182,
-          "ms_relative_spread": 0.0024645639933519774,
-          "name": "step_bench:optimizer",
-          "phase": "optimizer",
-          "precision": "bf16",
-          "repeats": 3,
-          "shape": "B=16 T=1024 H=10 KV=5 D=128 wl=mixed L=20",
-          "work_ratio": 0
-        },
-        {
-          "family": "step_phase",
-          "gflops": 273433.0,
-          "iterations": 12,
-          "mfu": 0.276475,
-          "ms": 154.327,
-          "ms_max": 154.588,
-          "ms_mean": 154.389,
-          "ms_median": 154.327,
-          "ms_min": 154.252,
-          "ms_relative_spread": 0.0021763208518740603,
-          "name": "step_bench:step",
-          "phase": "step",
-          "precision": "bf16",
-          "repeats": 3,
-          "shape": "B=16 T=1024 H=10 KV=5 D=128 wl=mixed L=20",
-          "work_ratio": 0
-        }
-      ],
-      "tokens_per_step": 16384,
-      "tokens_per_second": 106164,
-      "mfu": 0.276475,
-      "mfu_raw": 0.276475,
-      "model_tflops": 273.433,
-      "optim_tflops": 68.6246,
-      "step_ms": 154.327,
-      "parameters": 654049946,
-      "flops_per_token": 2575570000.0,
-      "peak_flops": 989000000000000.0,
-      "weighted_peak_flops": 989000000000000.0,
-      "precision_weighted_mfu": 0.276475,
-      "roofline_step_ms": 64.0922,
-      "attainment": 0.415302,
-      "run_spread": {
-        "attainment": {
-          "max": 0.415504,
-          "mean": 0.415135,
-          "median": 0.415302,
-          "min": 0.414599,
-          "relative_spread": 0.0021800137304731934,
-          "repeats": 3
-        },
-        "batch": {
-          "max": 16.0,
-          "mean": 16.0,
-          "median": 16.0,
-          "min": 16.0,
-          "relative_spread": 0.0,
-          "repeats": 3
-        },
-        "device_total_memory_bytes": {
-          "max": 85031190528.0,
-          "mean": 85031190528.0,
-          "median": 85031190528.0,
-          "min": 85031190528.0,
-          "relative_spread": 0.0,
-          "repeats": 3
-        },
-        "flops_per_token": {
-          "max": 2575570000.0,
-          "mean": 2575570000.0,
-          "median": 2575570000.0,
-          "min": 2575570000.0,
-          "relative_spread": 0.0,
-          "repeats": 3
-        },
-        "grad_accum": {
-          "max": 1.0,
-          "mean": 1.0,
-          "median": 1.0,
-          "min": 1.0,
-          "relative_spread": 0.0,
-          "repeats": 3
-        },
-        "mfu": {
-          "max": 0.276609,
-          "mean": 0.2763636666666667,
-          "median": 0.276475,
-          "min": 0.276007,
-          "relative_spread": 0.0021782892348366756,
-          "repeats": 3
-        },
-        "mfu_raw": {
-          "max": 0.276609,
-          "mean": 0.2763636666666667,
-          "median": 0.276475,
-          "min": 0.276007,
-          "relative_spread": 0.0021782892348366756,
-          "repeats": 3
-        },
-        "model_flops_per_step": {
-          "max": 42198100000000.0,
-          "mean": 42198100000000.0,
-          "median": 42198100000000.0,
-          "min": 42198100000000.0,
-          "relative_spread": 0.0,
-          "repeats": 3
-        },
-        "model_tflops": {
-          "max": 273.567,
-          "mean": 273.32366666666667,
-          "median": 273.433,
-          "min": 272.971,
-          "relative_spread": 0.002180564922418001,
+          "max": 348.705,
+          "mean": 347.94,
+          "median": 347.876,
+          "min": 347.239,
+          "relative_spread": 0.004213370121285302,
           "repeats": 3
         },
         "muon_ns_steps": {
@@ -8051,11 +7646,11 @@
           "repeats": 3
         },
         "optim_tflops": {
-          "max": 68.658,
-          "mean": 68.597,
-          "median": 68.6246,
-          "min": 68.5084,
-          "relative_spread": 0.0021808533900900423,
+          "max": 24.4031,
+          "mean": 24.34953333333333,
+          "median": 24.345,
+          "min": 24.3005,
+          "relative_spread": 0.004213633115487453,
           "repeats": 3
         },
         "parameters": {
@@ -8083,26 +7678,26 @@
           "repeats": 3
         },
         "precision_weighted_mfu": {
-          "max": 0.276609,
-          "mean": 0.2763636666666667,
-          "median": 0.276475,
-          "min": 0.276007,
-          "relative_spread": 0.0021782892348366756,
+          "max": 0.352583,
+          "mean": 0.35180966666666663,
+          "median": 0.351745,
+          "min": 0.351101,
+          "relative_spread": 0.004212505057185231,
           "repeats": 3
         },
         "roofline_backward_ms": {
-          "max": 32.5234,
-          "mean": 32.5234,
-          "median": 32.5234,
-          "min": 32.5234,
+          "max": 112.773,
+          "mean": 112.77299999999998,
+          "median": 112.773,
+          "min": 112.773,
           "relative_spread": 0.0,
           "repeats": 3
         },
         "roofline_forward_ms": {
-          "max": 17.7306,
-          "mean": 17.7306,
-          "median": 17.7306,
-          "min": 17.7306,
+          "max": 61.308,
+          "mean": 61.308,
+          "median": 61.308,
+          "min": 61.308,
           "relative_spread": 0.0,
           "repeats": 3
         },
@@ -8115,10 +7710,10 @@
           "repeats": 3
         },
         "roofline_step_ms": {
-          "max": 64.0922,
-          "mean": 64.0922,
-          "median": 64.0922,
-          "min": 64.0922,
+          "max": 187.919,
+          "mean": 187.919,
+          "median": 187.919,
+          "min": 187.919,
           "relative_spread": 0.0,
           "repeats": 3
         },
@@ -8131,11 +7726,11 @@
           "repeats": 3
         },
         "step_ms": {
-          "max": 154.588,
-          "mean": 154.389,
-          "median": 154.327,
-          "min": 154.252,
-          "relative_spread": 0.0021763208518740603,
+          "max": 435.819,
+          "mean": 434.94266666666664,
+          "median": 435.022,
+          "min": 433.987,
+          "relative_spread": 0.004212049404212648,
           "repeats": 3
         },
         "steps_timed": {
@@ -8147,18 +7742,18 @@
           "repeats": 3
         },
         "tokens_per_second": {
-          "max": 106216.0,
-          "mean": 106121.66666666667,
-          "median": 106164.0,
-          "min": 105985.0,
-          "relative_spread": 0.0021767468157617826,
+          "max": 127414.0,
+          "mean": 127134.33333333333,
+          "median": 127111.0,
+          "min": 126878.0,
+          "relative_spread": 0.004216012983641975,
           "repeats": 3
         },
         "tokens_per_step": {
-          "max": 16384.0,
-          "mean": 16384.0,
-          "median": 16384.0,
-          "min": 16384.0,
+          "max": 55296.0,
+          "mean": 55296.0,
+          "median": 55296.0,
+          "min": 55296.0,
           "relative_spread": 0.0,
           "repeats": 3
         },
@@ -8180,15 +7775,17 @@
         }
       },
       "origin": "modal run tools/modal/app.py::gpu_job --name step_suite --argv '{\"runs\":3}'",
-      "shape": "d20_seq1024_b16_reference",
+      "anchor": "reference",
+      "profile": "anchor_reference",
+      "shape": "reference_seq2048_b27",
       "sandbox_profile": "t3-bench",
       "host": "A Modal H100 80GB HBM3 container, built at sm_90 and bf16 by tools/modal/app.py",
-      "fraction_of_bound": 0.415302,
+      "fraction_of_bound": 0.431976,
       "runs_protocol": "three runs; rows state median across runs and range"
     },
-    "step_bench_d24_seq1024_b8": {
+    "step_bench_large_anchor": {
       "date": "2026-12-16",
-      "nanochat_cpp_revision": "5b0bd084bd36a493f47a016bc585d8aec57da0ac",
+      "nanochat_cpp_revision": "247c81f1f6b643cbe8561b5558f62db8b462416e",
       "measurement": "modal run tools/modal/app.py::gpu_job --name step_suite --argv '{\"runs\":3}'",
       "device": "NVIDIA H100 80GB HBM3",
       "validated_on": "NVIDIA H100 80GB HBM3",
@@ -8197,35 +7794,7 @@
       "runs": 3,
       "hardware": {
         "after": {
-          "captured_at": "2026-12-16T20:38:21.717005+00:00",
-          "errors": [],
-          "gpus": [
-            {
-              "clocks.current.memory": 2619.0,
-              "clocks.current.sm": 1965.0,
-              "clocks.max.memory": 2619.0,
-              "clocks.max.sm": 1980.0,
-              "compute_cap": 9.0,
-              "driver_version": "620.70.10",
-              "index": 0.0,
-              "memory.free": 81089.0,
-              "memory.total": 81559.0,
-              "memory.used": 4.0,
-              "name": "NVIDIA H100 80GB HBM3",
-              "pci.bus_id": "00000000:0A:00.0",
-              "power.draw": 466.73,
-              "power.limit": 700.0,
-              "temperature.gpu": 50.75,
-              "utilization.gpu": 0.0
-            }
-          ],
-          "software": {
-            "cuda_runtime": "620.70.10",
-            "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver"
-          }
-        },
-        "before": {
-          "captured_at": "2026-12-16T20:38:09.085198+00:00",
+          "captured_at": "2026-12-16T22:12:25.154772+00:00",
           "errors": [],
           "gpus": [
             {
@@ -8240,10 +7809,38 @@
               "memory.total": 81559.0,
               "memory.used": 4.0,
               "name": "NVIDIA H100 80GB HBM3",
-              "pci.bus_id": "00000000:0A:00.0",
-              "power.draw": 456.45,
+              "pci.bus_id": "00000000:B9:00.0",
+              "power.draw": 390.51,
               "power.limit": 700.0,
-              "temperature.gpu": 50.47,
+              "temperature.gpu": 50.03,
+              "utilization.gpu": 0.0
+            }
+          ],
+          "software": {
+            "cuda_runtime": "620.70.10",
+            "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver"
+          }
+        },
+        "before": {
+          "captured_at": "2026-12-16T22:12:01.590914+00:00",
+          "errors": [],
+          "gpus": [
+            {
+              "clocks.current.memory": 2619.0,
+              "clocks.current.sm": 1980.0,
+              "clocks.max.memory": 2619.0,
+              "clocks.max.sm": 1980.0,
+              "compute_cap": 9.0,
+              "driver_version": "620.70.10",
+              "index": 0.0,
+              "memory.free": 81089.0,
+              "memory.total": 81559.0,
+              "memory.used": 4.0,
+              "name": "NVIDIA H100 80GB HBM3",
+              "pci.bus_id": "00000000:B9:00.0",
+              "power.draw": 207.29,
+              "power.limit": 700.0,
+              "temperature.gpu": 50.19,
               "utilization.gpu": 0.0
             }
           ],
@@ -8253,11 +7850,11 @@
           }
         },
         "clocks.current.sm_max": 1980.0,
-        "clocks.current.sm_min": 1755.0,
+        "clocks.current.sm_min": 1710.0,
         "gpus": [
           {
             "clocks.current.memory": 2619.0,
-            "clocks.current.sm": 1965.0,
+            "clocks.current.sm": 1980.0,
             "clocks.max.memory": 2619.0,
             "clocks.max.sm": 1980.0,
             "compute_cap": 9.0,
@@ -8267,145 +7864,157 @@
             "memory.total": 81559.0,
             "memory.used": 4.0,
             "name": "NVIDIA H100 80GB HBM3",
-            "pci.bus_id": "00000000:0A:00.0",
-            "power.draw": 466.73,
+            "pci.bus_id": "00000000:B9:00.0",
+            "power.draw": 390.51,
             "power.limit": 700.0,
-            "temperature.gpu": 50.75,
+            "temperature.gpu": 50.03,
             "utilization.gpu": 0.0
           }
         ],
-        "peak_memory_used_mib": 37939.0,
-        "power.draw_max": 648.24,
-        "power.draw_min": 140.31,
-        "samples": 22,
+        "memory_headroom_mib": 6876.0,
+        "memory_peak_mib": 74683.0,
+        "memory_total_mib": 81559.0,
+        "memory_utilization": 0.9156929339496561,
+        "peak_memory_used_mib": 74683.0,
+        "power.draw_max": 693.72,
+        "power.draw_min": 127.02,
+        "samples": 38,
         "software": {
           "cuda_runtime": "620.70.10",
           "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver"
         },
-        "temperature.gpu_max": 61.94,
-        "temperature.gpu_min": 47.22
+        "temperature.gpu_max": 62.69,
+        "temperature.gpu_min": 45.06
       },
-      "note": "The step benchmark at the d24_seq1024_b8 shape, three runs of twelve timed steps after three warm-up steps on one H100 80GB HBM3 at bf16. Every row states the median across runs and its range. The step reads 195.731 ms, 41853 tokens per second, 19.49 percent reference MFU, 192.8 model TFLOP/s, and 133.3 optimizer TFLOP/s. The roofline bound at the shape is 77.415 ms, so the attainment is 0.396. The hardware record states the GPU, the clock range, the power draw, the temperature, and the peak memory use of the run. The measurement is a step measurement over random tokens and not the training loop; step_bench excludes the corpus loader, the log, the checkpoint write, and evaluation.",
+      "note": "The large anchor: 24 layers, hidden 1536, 12 query heads, 12 key-value heads, sequence 1024, batch 30, 30,720 tokens per step, three runs of twelve timed steps after three warm-up steps on one H100 80GB HBM3 at bf16. Every row states the median across runs and its range: 450.451 ms with a range of 449.595 to 452.458 ms. It reads 68198 tokens per second, 31.76 percent reference MFU, 314.1 model TFLOP/s, 57.9 optimizer TFLOP/s, and 0.433 roofline attainment against the 194.833 ms bound. Sampled memory peak is 74683 of 81559 MiB (91.6 percent), with 6876 MiB headroom. The optimizer holds 15.8 percent of the step. The large anchor selects sequence 1024 batch 30 at 91.6 percent memory, the highest model MFU of the large sweep. Sequence 2048 batch 14 read 31.81 percent at 87.5 percent memory. The measurement uses random tokens and excludes the corpus loader, the log, checkpoint writes, and evaluation.",
       "rows": [
         {
           "family": "data_phase",
           "gflops": 0.0,
           "iterations": 12,
           "mfu": 0,
-          "ms": 0.00159,
-          "ms_max": 0.001653,
-          "ms_mean": 0.0016110000000000002,
-          "ms_median": 0.00159,
-          "ms_min": 0.00159,
-          "ms_relative_spread": 0.039106145251396586,
+          "ms": 0.002685,
+          "ms_max": 0.0027,
+          "ms_mean": 0.0026318333333333332,
+          "ms_median": 0.002685,
+          "ms_min": 0.0025105,
+          "ms_relative_spread": 0.07200303970616174,
           "name": "step_bench:data",
           "phase": "data",
           "precision": "bf16",
           "repeats": 3,
-          "shape": "B=8 T=1024 H=12 KV=12 D=128 wl=mixed L=24",
+          "shape": "B=30 T=1024 H=12 KV=12 D=128 wl=mixed L=24",
           "work_ratio": 0
         },
         {
           "family": "forward_phase",
-          "gflops": 369283.0,
+          "gflops": 396653.0,
           "iterations": 12,
-          "mfu": 0.37533,
-          "ms": 34.0544,
-          "ms_max": 34.1143,
-          "ms_mean": 34.0157,
-          "ms_median": 34.0544,
-          "ms_min": 33.8784,
-          "ms_relative_spread": 0.006935032940671539,
+          "mfu": 0.400254,
+          "ms": 118.892,
+          "ms_max": 119.133,
+          "ms_mean": 118.91266666666667,
+          "ms_median": 118.892,
+          "ms_min": 118.713,
+          "ms_relative_spread": 0.0035320038795979268,
           "name": "step_bench:forward",
           "phase": "forward",
           "precision": "bf16",
           "repeats": 3,
-          "shape": "B=8 T=1024 H=12 KV=12 D=128 wl=mixed L=24",
+          "shape": "B=30 T=1024 H=12 KV=12 D=128 wl=mixed L=24",
           "work_ratio": 0
         },
         {
           "family": "backward_phase",
-          "gflops": 282631.0,
+          "gflops": 366289.0,
           "iterations": 12,
-          "mfu": 0.286628,
-          "ms": 88.9901,
-          "ms_max": 89.0245,
-          "ms_mean": 88.91326666666667,
-          "ms_median": 88.9901,
-          "ms_min": 88.7252,
-          "ms_relative_spread": 0.0033662018191511238,
+          "mfu": 0.368225,
+          "ms": 257.495,
+          "ms_max": 258.99,
+          "ms_mean": 257.9556666666667,
+          "ms_median": 257.495,
+          "ms_min": 257.382,
+          "ms_relative_spread": 0.006233629292888845,
           "name": "step_bench:backward",
           "phase": "backward",
           "precision": "bf16",
           "repeats": 3,
-          "shape": "B=8 T=1024 H=12 KV=12 D=128 wl=mixed L=24",
+          "shape": "B=30 T=1024 H=12 KV=12 D=128 wl=mixed L=24",
           "work_ratio": 0
         },
         {
           "family": "optimizer_phase",
-          "gflops": 366921.0,
+          "gflops": 365960.0,
           "iterations": 12,
-          "mfu": 0.371084,
-          "ms": 71.1104,
-          "ms_max": 71.2393,
-          "ms_mean": 71.14813333333335,
-          "ms_median": 71.1104,
-          "ms_min": 71.0947,
-          "ms_relative_spread": 0.0020323793924787474,
+          "mfu": 0.369037,
+          "ms": 71.2973,
+          "ms_max": 71.489,
+          "ms_mean": 71.278,
+          "ms_median": 71.2973,
+          "ms_min": 71.0477,
+          "ms_relative_spread": 0.006191251157439858,
           "name": "step_bench:optimizer",
           "phase": "optimizer",
           "precision": "bf16",
           "repeats": 3,
-          "shape": "B=8 T=1024 H=12 KV=12 D=128 wl=mixed L=24",
+          "shape": "B=30 T=1024 H=12 KV=12 D=128 wl=mixed L=24",
           "work_ratio": 0
         },
         {
           "family": "step_phase",
-          "gflops": 192200.0,
+          "gflops": 314078.0,
           "iterations": 12,
-          "mfu": 0.194894,
-          "ms": 196.291,
-          "ms_max": 196.479,
-          "ms_mean": 196.167,
-          "ms_median": 196.291,
-          "ms_min": 195.731,
-          "ms_relative_spread": 0.0038130776328333454,
+          "mfu": 0.316162,
+          "ms": 450.451,
+          "ms_max": 452.458,
+          "ms_mean": 450.8346666666667,
+          "ms_median": 450.451,
+          "ms_min": 449.595,
+          "ms_relative_spread": 0.006350443325860772,
           "name": "step_bench:step",
           "phase": "step",
           "precision": "bf16",
           "repeats": 3,
-          "shape": "B=8 T=1024 H=12 KV=12 D=128 wl=mixed L=24",
+          "shape": "B=30 T=1024 H=12 KV=12 D=128 wl=mixed L=24",
           "work_ratio": 0
         }
       ],
-      "tokens_per_step": 8192,
-      "tokens_per_second": 41853.4,
-      "mfu": 0.194894,
-      "mfu_raw": 0.194894,
-      "model_tflops": 192.75,
-      "optim_tflops": 133.305,
-      "step_ms": 195.731,
-      "parameters": 1384122122,
+      "tokens_per_step": 30720.0,
+      "tokens_per_second": 68198.4,
+      "mfu": 0.317571,
+      "mfu_raw": 0.317571,
+      "model_tflops": 314.078,
+      "optim_tflops": 57.9241,
+      "step_ms": 450.451,
+      "parameters": 1384122122.0,
       "flops_per_token": 4605360000.0,
       "peak_flops": 989000000000000.0,
       "weighted_peak_flops": 989000000000000.0,
-      "precision_weighted_mfu": 0.194894,
-      "roofline_step_ms": 77.4153,
-      "attainment": 0.39552,
+      "precision_weighted_mfu": 0.317571,
+      "roofline_step_ms": 194.833,
+      "attainment": 0.43253,
+      "batch": 30.0,
+      "grad_accum": 1.0,
+      "optimizer_share": 0.15827981289862827,
+      "model_step_share": 0.8355781205946928,
+      "memory_total_mib": 81559.0,
+      "memory_peak_mib": 74683.0,
+      "memory_headroom_mib": 6876.0,
+      "memory_utilization": 0.9156929339496561,
       "run_spread": {
         "attainment": {
-          "max": 0.39552,
-          "mean": 0.3946416666666666,
-          "median": 0.394391,
-          "min": 0.394014,
-          "relative_spread": 0.003816120108959624,
+          "max": 0.433353,
+          "mean": 0.4321646666666667,
+          "median": 0.43253,
+          "min": 0.430611,
+          "relative_spread": 0.006344803755358605,
           "repeats": 3
         },
         "batch": {
-          "max": 8.0,
-          "mean": 8.0,
-          "median": 8.0,
-          "min": 8.0,
+          "max": 30.0,
+          "mean": 30.0,
+          "median": 30.0,
+          "min": 30.0,
           "relative_spread": 0.0,
           "repeats": 3
         },
@@ -8434,35 +8043,35 @@
           "repeats": 3
         },
         "mfu": {
-          "max": 0.194894,
-          "mean": 0.194461,
-          "median": 0.194337,
-          "min": 0.194152,
-          "relative_spread": 0.003815675122518245,
+          "max": 0.318176,
+          "mean": 0.317303,
+          "median": 0.317571,
+          "min": 0.316162,
+          "relative_spread": 0.006347245377446843,
           "repeats": 3
         },
         "mfu_raw": {
-          "max": 0.194894,
-          "mean": 0.194461,
-          "median": 0.194337,
-          "min": 0.194152,
-          "relative_spread": 0.003815675122518245,
+          "max": 0.318176,
+          "mean": 0.317303,
+          "median": 0.317571,
+          "min": 0.316162,
+          "relative_spread": 0.006347245377446843,
           "repeats": 3
         },
         "model_flops_per_step": {
-          "max": 37727100000000.0,
-          "mean": 37727100000000.0,
-          "median": 37727100000000.0,
-          "min": 37727100000000.0,
+          "max": 141477000000000.0,
+          "mean": 141477000000000.0,
+          "median": 141477000000000.0,
+          "min": 141477000000000.0,
           "relative_spread": 0.0,
           "repeats": 3
         },
         "model_tflops": {
-          "max": 192.75,
-          "mean": 192.322,
-          "median": 192.2,
-          "min": 192.016,
-          "relative_spread": 0.0038165160512058363,
+          "max": 314.676,
+          "mean": 313.81266666666664,
+          "median": 314.078,
+          "min": 312.684,
+          "relative_spread": 0.006347736122824749,
           "repeats": 3
         },
         "muon_ns_steps": {
@@ -8482,11 +8091,11 @@
           "repeats": 3
         },
         "optim_tflops": {
-          "max": 133.305,
-          "mean": 133.00933333333333,
-          "median": 132.925,
-          "min": 132.798,
-          "relative_spread": 0.0038117625830769147,
+          "max": 58.0343,
+          "mean": 57.875166666666665,
+          "median": 57.9241,
+          "min": 57.6671,
+          "relative_spread": 0.006344690152080264,
           "repeats": 3
         },
         "parameters": {
@@ -8514,26 +8123,26 @@
           "repeats": 3
         },
         "precision_weighted_mfu": {
-          "max": 0.194894,
-          "mean": 0.194461,
-          "median": 0.194337,
-          "min": 0.194152,
-          "relative_spread": 0.003815675122518245,
+          "max": 0.318176,
+          "mean": 0.317303,
+          "median": 0.317571,
+          "min": 0.316162,
+          "relative_spread": 0.006347245377446843,
           "repeats": 3
         },
         "roofline_backward_ms": {
-          "max": 28.8884,
-          "mean": 28.8884,
-          "median": 28.8884,
-          "min": 28.8884,
+          "max": 105.213,
+          "mean": 105.21300000000001,
+          "median": 105.213,
+          "min": 105.213,
           "relative_spread": 0.0,
           "repeats": 3
         },
         "roofline_forward_ms": {
-          "max": 15.528,
-          "mean": 15.528,
-          "median": 15.528,
-          "min": 15.528,
+          "max": 56.6214,
+          "mean": 56.6214,
+          "median": 56.6214,
+          "min": 56.6214,
           "relative_spread": 0.0,
           "repeats": 3
         },
@@ -8546,10 +8155,10 @@
           "repeats": 3
         },
         "roofline_step_ms": {
-          "max": 77.4153,
-          "mean": 77.4153,
-          "median": 77.4153,
-          "min": 77.4153,
+          "max": 194.833,
+          "mean": 194.833,
+          "median": 194.833,
+          "min": 194.833,
           "relative_spread": 0.0,
           "repeats": 3
         },
@@ -8562,11 +8171,11 @@
           "repeats": 3
         },
         "step_ms": {
-          "max": 196.479,
-          "mean": 196.167,
-          "median": 196.291,
-          "min": 195.731,
-          "relative_spread": 0.0038130776328333454,
+          "max": 452.458,
+          "mean": 450.8346666666667,
+          "median": 450.451,
+          "min": 449.595,
+          "relative_spread": 0.006350443325860772,
           "repeats": 3
         },
         "steps_timed": {
@@ -8578,18 +8187,18 @@
           "repeats": 3
         },
         "tokens_per_second": {
-          "max": 41853.4,
-          "mean": 41760.5,
-          "median": 41734.0,
-          "min": 41694.1,
-          "relative_spread": 0.0038146094994074044,
+          "max": 68328.2,
+          "mean": 68140.8,
+          "median": 68198.4,
+          "min": 67895.8,
+          "relative_spread": 0.006345684230299529,
           "repeats": 3
         },
         "tokens_per_step": {
-          "max": 8192.0,
-          "mean": 8192.0,
-          "median": 8192.0,
-          "min": 8192.0,
+          "max": 30720.0,
+          "mean": 30720.0,
+          "median": 30720.0,
+          "min": 30720.0,
           "relative_spread": 0.0,
           "repeats": 3
         },
@@ -8611,16 +8220,18 @@
         }
       },
       "origin": "modal run tools/modal/app.py::gpu_job --name step_suite --argv '{\"runs\":3}'",
-      "shape": "d24_seq1024_b8",
+      "anchor": "large",
+      "profile": "anchor_large",
+      "shape": "large_seq1024_b30",
       "sandbox_profile": "t3-bench",
       "host": "A Modal H100 80GB HBM3 container, built at sm_90 and bf16 by tools/modal/app.py",
-      "fraction_of_bound": 0.39552,
+      "fraction_of_bound": 0.43253,
       "runs_protocol": "three runs; rows state median across runs and range"
     },
-    "step_bench_d24_seq2048_b4": {
+    "base_bench_small_anchor": {
       "date": "2026-12-16",
-      "nanochat_cpp_revision": "5b0bd084bd36a493f47a016bc585d8aec57da0ac",
-      "measurement": "modal run tools/modal/app.py::gpu_job --name step_suite --argv '{\"runs\":3}'",
+      "nanochat_cpp_revision": "247c81f1f6b643cbe8561b5558f62db8b462416e",
+      "measurement": "modal run tools/modal/app.py::gpu_job --name base_bench --argv '{\"job\": {\"profile\": \"anchor_small\", \"batch\": 116, \"grad_accum\": 1, \"base_steps\": 12}, \"steps\": 12, \"runs\": 3}'",
       "device": "NVIDIA H100 80GB HBM3",
       "validated_on": "NVIDIA H100 80GB HBM3",
       "precision": "bf16",
@@ -8628,468 +8239,7 @@
       "runs": 3,
       "hardware": {
         "after": {
-          "captured_at": "2026-12-16T20:38:59.616732+00:00",
-          "errors": [],
-          "gpus": [
-            {
-              "clocks.current.memory": 2619.0,
-              "clocks.current.sm": 1980.0,
-              "clocks.max.memory": 2619.0,
-              "clocks.max.sm": 1980.0,
-              "compute_cap": 9.0,
-              "driver_version": "620.70.10",
-              "index": 0.0,
-              "memory.free": 81089.0,
-              "memory.total": 81559.0,
-              "memory.used": 4.0,
-              "name": "NVIDIA H100 80GB HBM3",
-              "pci.bus_id": "00000000:0A:00.0",
-              "power.draw": 447.17,
-              "power.limit": 700.0,
-              "temperature.gpu": 51.5,
-              "utilization.gpu": 9.0
-            }
-          ],
-          "software": {
-            "cuda_runtime": "620.70.10",
-            "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver"
-          }
-        },
-        "before": {
-          "captured_at": "2026-12-16T20:38:46.803804+00:00",
-          "errors": [],
-          "gpus": [
-            {
-              "clocks.current.memory": 2619.0,
-              "clocks.current.sm": 1980.0,
-              "clocks.max.memory": 2619.0,
-              "clocks.max.sm": 1980.0,
-              "compute_cap": 9.0,
-              "driver_version": "620.70.10",
-              "index": 0.0,
-              "memory.free": 81089.0,
-              "memory.total": 81559.0,
-              "memory.used": 4.0,
-              "name": "NVIDIA H100 80GB HBM3",
-              "pci.bus_id": "00000000:0A:00.0",
-              "power.draw": 457.42,
-              "power.limit": 700.0,
-              "temperature.gpu": 51.62,
-              "utilization.gpu": 9.0
-            }
-          ],
-          "software": {
-            "cuda_runtime": "620.70.10",
-            "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver"
-          }
-        },
-        "clocks.current.sm_max": 1980.0,
-        "clocks.current.sm_min": 1800.0,
-        "gpus": [
-          {
-            "clocks.current.memory": 2619.0,
-            "clocks.current.sm": 1980.0,
-            "clocks.max.memory": 2619.0,
-            "clocks.max.sm": 1980.0,
-            "compute_cap": 9.0,
-            "driver_version": "620.70.10",
-            "index": 0.0,
-            "memory.free": 81089.0,
-            "memory.total": 81559.0,
-            "memory.used": 4.0,
-            "name": "NVIDIA H100 80GB HBM3",
-            "pci.bus_id": "00000000:0A:00.0",
-            "power.draw": 447.17,
-            "power.limit": 700.0,
-            "temperature.gpu": 51.5,
-            "utilization.gpu": 9.0
-          }
-        ],
-        "peak_memory_used_mib": 37939.0,
-        "power.draw_max": 656.47,
-        "power.draw_min": 142.9,
-        "samples": 23,
-        "software": {
-          "cuda_runtime": "620.70.10",
-          "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver"
-        },
-        "temperature.gpu_max": 61.75,
-        "temperature.gpu_min": 48.22
-      },
-      "note": "The step benchmark at the d24_seq2048_b4 shape, three runs of twelve timed steps after three warm-up steps on one H100 80GB HBM3 at bf16. Every row states the median across runs and its range. The step reads 200.258 ms, 40907 tokens per second, 19.99 percent reference MFU, 197.7 model TFLOP/s, and 130.3 optimizer TFLOP/s. The roofline bound at the shape is 79.004 ms, so the attainment is 0.395. The hardware record states the GPU, the clock range, the power draw, the temperature, and the peak memory use of the run. The measurement is a step measurement over random tokens and not the training loop; step_bench excludes the corpus loader, the log, the checkpoint write, and evaluation.",
-      "rows": [
-        {
-          "family": "data_phase",
-          "gflops": 0.0,
-          "iterations": 12,
-          "mfu": 0,
-          "ms": 0.0016295,
-          "ms_max": 0.0018415,
-          "ms_mean": 0.0016893333333333335,
-          "ms_median": 0.0016295,
-          "ms_min": 0.001597,
-          "ms_relative_spread": 0.14473164956590379,
-          "name": "step_bench:data",
-          "phase": "data",
-          "precision": "bf16",
-          "repeats": 3,
-          "shape": "B=4 T=2048 H=12 KV=12 D=128 wl=mixed L=24",
-          "work_ratio": 0
-        },
-        {
-          "family": "forward_phase",
-          "gflops": 375077.0,
-          "iterations": 12,
-          "mfu": 0.379248,
-          "ms": 35.1773,
-          "ms_max": 35.1936,
-          "ms_mean": 35.100500000000004,
-          "ms_median": 35.1773,
-          "ms_min": 34.9306,
-          "ms_relative_spread": 0.007492770758251455,
-          "name": "step_bench:forward",
-          "phase": "forward",
-          "precision": "bf16",
-          "repeats": 3,
-          "shape": "B=4 T=2048 H=12 KV=12 D=128 wl=mixed L=24",
-          "work_ratio": 0
-        },
-        {
-          "family": "backward_phase",
-          "gflops": 287101.0,
-          "iterations": 12,
-          "mfu": 0.290115,
-          "ms": 91.9132,
-          "ms_max": 91.9698,
-          "ms_mean": 91.89106666666667,
-          "ms_median": 91.9132,
-          "ms_min": 91.7902,
-          "ms_relative_spread": 0.001954488140305344,
-          "name": "step_bench:backward",
-          "phase": "backward",
-          "precision": "bf16",
-          "repeats": 3,
-          "shape": "B=4 T=2048 H=12 KV=12 D=128 wl=mixed L=24",
-          "work_ratio": 0
-        },
-        {
-          "family": "optimizer_phase",
-          "gflops": 367169.0,
-          "iterations": 12,
-          "mfu": 0.371253,
-          "ms": 71.0624,
-          "ms_max": 71.2495,
-          "ms_mean": 71.11403333333334,
-          "ms_median": 71.0624,
-          "ms_min": 71.0302,
-          "ms_relative_spread": 0.0030837795259351626,
-          "name": "step_bench:optimizer",
-          "phase": "optimizer",
-          "precision": "bf16",
-          "repeats": 3,
-          "shape": "B=4 T=2048 H=12 KV=12 D=128 wl=mixed L=24",
-          "work_ratio": 0
-        },
-        {
-          "family": "step_phase",
-          "gflops": 197658.0,
-          "iterations": 12,
-          "mfu": 0.199856,
-          "ms": 200.258,
-          "ms_max": 200.407,
-          "ms_mean": 200.17466666666667,
-          "ms_median": 200.258,
-          "ms_min": 199.859,
-          "ms_relative_spread": 0.002737609154671596,
-          "name": "step_bench:step",
-          "phase": "step",
-          "precision": "bf16",
-          "repeats": 3,
-          "shape": "B=4 T=2048 H=12 KV=12 D=128 wl=mixed L=24",
-          "work_ratio": 0
-        }
-      ],
-      "tokens_per_step": 8192,
-      "tokens_per_second": 40907.3,
-      "mfu": 0.199856,
-      "mfu_raw": 0.199856,
-      "model_tflops": 197.658,
-      "optim_tflops": 130.292,
-      "step_ms": 200.258,
-      "parameters": 1384122122,
-      "flops_per_token": 4831850000.0,
-      "peak_flops": 989000000000000.0,
-      "weighted_peak_flops": 989000000000000.0,
-      "precision_weighted_mfu": 0.199856,
-      "roofline_step_ms": 79.0039,
-      "attainment": 0.394512,
-      "run_spread": {
-        "attainment": {
-          "max": 0.395298,
-          "mean": 0.39467599999999997,
-          "median": 0.394512,
-          "min": 0.394218,
-          "relative_spread": 0.002736421773809327,
-          "repeats": 3
-        },
-        "batch": {
-          "max": 4.0,
-          "mean": 4.0,
-          "median": 4.0,
-          "min": 4.0,
-          "relative_spread": 0.0,
-          "repeats": 3
-        },
-        "device_total_memory_bytes": {
-          "max": 85031190528.0,
-          "mean": 85031190528.0,
-          "median": 85031190528.0,
-          "min": 85031190528.0,
-          "relative_spread": 0.0,
-          "repeats": 3
-        },
-        "flops_per_token": {
-          "max": 4831850000.0,
-          "mean": 4831850000.0,
-          "median": 4831850000.0,
-          "min": 4831850000.0,
-          "relative_spread": 0.0,
-          "repeats": 3
-        },
-        "grad_accum": {
-          "max": 1.0,
-          "mean": 1.0,
-          "median": 1.0,
-          "min": 1.0,
-          "relative_spread": 0.0,
-          "repeats": 3
-        },
-        "mfu": {
-          "max": 0.200255,
-          "mean": 0.19993966666666665,
-          "median": 0.199856,
-          "min": 0.199708,
-          "relative_spread": 0.0027358253073009957,
-          "repeats": 3
-        },
-        "mfu_raw": {
-          "max": 0.200255,
-          "mean": 0.19993966666666665,
-          "median": 0.199856,
-          "min": 0.199708,
-          "relative_spread": 0.0027358253073009957,
-          "repeats": 3
-        },
-        "model_flops_per_step": {
-          "max": 39582500000000.0,
-          "mean": 39582500000000.0,
-          "median": 39582500000000.0,
-          "min": 39582500000000.0,
-          "relative_spread": 0.0,
-          "repeats": 3
-        },
-        "model_tflops": {
-          "max": 198.052,
-          "mean": 197.74033333333333,
-          "median": 197.658,
-          "min": 197.511,
-          "relative_spread": 0.002735911237127463,
-          "repeats": 3
-        },
-        "muon_ns_steps": {
-          "max": 5.0,
-          "mean": 5.0,
-          "median": 5.0,
-          "min": 5.0,
-          "relative_spread": 0.0,
-          "repeats": 3
-        },
-        "optim_flops_per_step": {
-          "max": 26091900000000.0,
-          "mean": 26091900000000.0,
-          "median": 26091900000000.0,
-          "min": 26091900000000.0,
-          "relative_spread": 0.0,
-          "repeats": 3
-        },
-        "optim_tflops": {
-          "max": 130.552,
-          "mean": 130.34633333333332,
-          "median": 130.292,
-          "min": 130.195,
-          "relative_spread": 0.0027388572495326505,
-          "repeats": 3
-        },
-        "parameters": {
-          "max": 1384122122.0,
-          "mean": 1384122122.0,
-          "median": 1384122122.0,
-          "min": 1384122122.0,
-          "relative_spread": 0.0,
-          "repeats": 3
-        },
-        "peak_bandwidth": {
-          "max": 3350000000000.0,
-          "mean": 3350000000000.0,
-          "median": 3350000000000.0,
-          "min": 3350000000000.0,
-          "relative_spread": 0.0,
-          "repeats": 3
-        },
-        "peak_flops": {
-          "max": 989000000000000.0,
-          "mean": 989000000000000.0,
-          "median": 989000000000000.0,
-          "min": 989000000000000.0,
-          "relative_spread": 0.0,
-          "repeats": 3
-        },
-        "precision_weighted_mfu": {
-          "max": 0.200255,
-          "mean": 0.19993966666666665,
-          "median": 0.199856,
-          "min": 0.199708,
-          "relative_spread": 0.0027358253073009957,
-          "repeats": 3
-        },
-        "roofline_backward_ms": {
-          "max": 29.9475,
-          "mean": 29.9475,
-          "median": 29.9475,
-          "min": 29.9475,
-          "relative_spread": 0.0,
-          "repeats": 3
-        },
-        "roofline_forward_ms": {
-          "max": 16.0576,
-          "mean": 16.0576,
-          "median": 16.0576,
-          "min": 16.0576,
-          "relative_spread": 0.0,
-          "repeats": 3
-        },
-        "roofline_optimizer_ms": {
-          "max": 32.9989,
-          "mean": 32.9989,
-          "median": 32.9989,
-          "min": 32.9989,
-          "relative_spread": 0.0,
-          "repeats": 3
-        },
-        "roofline_step_ms": {
-          "max": 79.0039,
-          "mean": 79.0039,
-          "median": 79.0039,
-          "min": 79.0039,
-          "relative_spread": 0.0,
-          "repeats": 3
-        },
-        "seed": {
-          "max": 42.0,
-          "mean": 42.0,
-          "median": 42.0,
-          "min": 42.0,
-          "relative_spread": 0.0,
-          "repeats": 3
-        },
-        "step_ms": {
-          "max": 200.407,
-          "mean": 200.17466666666667,
-          "median": 200.258,
-          "min": 199.859,
-          "relative_spread": 0.002737609154671596,
-          "repeats": 3
-        },
-        "steps_timed": {
-          "max": 12.0,
-          "mean": 12.0,
-          "median": 12.0,
-          "min": 12.0,
-          "relative_spread": 0.0,
-          "repeats": 3
-        },
-        "tokens_per_second": {
-          "max": 40988.9,
-          "mean": 40924.36666666667,
-          "median": 40907.3,
-          "min": 40876.9,
-          "relative_spread": 0.00273675585287005,
-          "repeats": 3
-        },
-        "tokens_per_step": {
-          "max": 8192.0,
-          "mean": 8192.0,
-          "median": 8192.0,
-          "min": 8192.0,
-          "relative_spread": 0.0,
-          "repeats": 3
-        },
-        "warmup_steps": {
-          "max": 3.0,
-          "mean": 3.0,
-          "median": 3.0,
-          "min": 3.0,
-          "relative_spread": 0.0,
-          "repeats": 3
-        },
-        "weighted_peak_flops": {
-          "max": 989000000000000.0,
-          "mean": 989000000000000.0,
-          "median": 989000000000000.0,
-          "min": 989000000000000.0,
-          "relative_spread": 0.0,
-          "repeats": 3
-        }
-      },
-      "origin": "modal run tools/modal/app.py::gpu_job --name step_suite --argv '{\"runs\":3}'",
-      "shape": "d24_seq2048_b4",
-      "sandbox_profile": "t3-bench",
-      "host": "A Modal H100 80GB HBM3 container, built at sm_90 and bf16 by tools/modal/app.py",
-      "fraction_of_bound": 0.394512,
-      "runs_protocol": "three runs; rows state median across runs and range"
-    },
-    "base_bench_h100_big": {
-      "date": "2026-12-16",
-      "nanochat_cpp_revision": "5b0bd084bd36a493f47a016bc585d8aec57da0ac",
-      "measurement": "modal run tools/modal/app.py::gpu_job --name base_bench --argv '{\"job\": {\"run_id\": \"big-ref\", \"profile\": \"big\", \"batch\": 16, \"grad_accum\": 1, \"devices\": 1, \"base_steps\": 12, \"seed\": 42, \"corpus\": \"files\", \"corpus_path\": \"/runs/corpus/h100-42ff097e4481\", \"tokenizer_path\": \"/runs/corpus/h100-42ff097e4481/tokenizer.nctoken\"}, \"steps\": 12, \"runs\": 3, \"seconds\": 600}'",
-      "device": "NVIDIA H100 80GB HBM3",
-      "validated_on": "NVIDIA H100 80GB HBM3",
-      "precision": "bf16",
-      "protocol": "median of repeated runs; each row states its range, and the document states run_count and run_spread",
-      "runs": 3,
-      "hardware": {
-        "gpus": [
-          {
-            "clocks.current.memory": 2619.0,
-            "clocks.current.sm": 1980.0,
-            "clocks.max.memory": 2619.0,
-            "clocks.max.sm": 1980.0,
-            "compute_cap": 9.0,
-            "driver_version": "620.70.10",
-            "index": 0.0,
-            "memory.free": 81089.0,
-            "memory.total": 81559.0,
-            "memory.used": 4.0,
-            "name": "NVIDIA H100 80GB HBM3",
-            "pci.bus_id": "00000000:40:00.0",
-            "power.draw": 119.94,
-            "power.limit": 700.0,
-            "temperature.gpu": 28.38,
-            "utilization.gpu": 0.0
-          }
-        ],
-        "software": {
-          "cuda_runtime": "620.70.10",
-          "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver"
-        },
-        "samples": 164,
-        "peak_memory_used_mib": 29469.0,
-        "clocks.current.sm_max": 1980.0,
-        "clocks.current.sm_min": 345.0,
-        "power.draw_max": 687.83,
-        "temperature.gpu_max": 46.44,
-        "before": {
-          "captured_at": "2026-12-16T20:42:25.010399+00:00",
+          "captured_at": "2026-12-16T22:35:59.904605+00:00",
           "errors": [],
           "gpus": [
             {
@@ -9104,10 +8254,10 @@
               "memory.total": 81559.0,
               "memory.used": 4.0,
               "name": "NVIDIA H100 80GB HBM3",
-              "pci.bus_id": "00000000:40:00.0",
-              "power.draw": 73.36,
+              "pci.bus_id": "00000000:44:00.0",
+              "power.draw": 71.0,
               "power.limit": 700.0,
-              "temperature.gpu": 26.84,
+              "temperature.gpu": 33.12,
               "utilization.gpu": 0.0
             }
           ],
@@ -9116,13 +8266,13 @@
             "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver"
           }
         },
-        "after": {
-          "captured_at": "2026-12-16T20:43:58.075085+00:00",
+        "before": {
+          "captured_at": "2026-12-16T22:35:17.778712+00:00",
           "errors": [],
           "gpus": [
             {
               "clocks.current.memory": 2619.0,
-              "clocks.current.sm": 1980.0,
+              "clocks.current.sm": 345.0,
               "clocks.max.memory": 2619.0,
               "clocks.max.sm": 1980.0,
               "compute_cap": 9.0,
@@ -9132,10 +8282,10 @@
               "memory.total": 81559.0,
               "memory.used": 4.0,
               "name": "NVIDIA H100 80GB HBM3",
-              "pci.bus_id": "00000000:40:00.0",
-              "power.draw": 120.09,
+              "pci.bus_id": "00000000:44:00.0",
+              "power.draw": 70.29,
               "power.limit": 700.0,
-              "temperature.gpu": 28.81,
+              "temperature.gpu": 31.41,
               "utilization.gpu": 0.0
             }
           ],
@@ -9143,153 +8293,196 @@
             "cuda_runtime": "620.70.10",
             "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver"
           }
-        }
+        },
+        "clocks.current.sm_max": 1980.0,
+        "clocks.current.sm_min": 345.0,
+        "gpus": [
+          {
+            "clocks.current.memory": 2619.0,
+            "clocks.current.sm": 345.0,
+            "clocks.max.memory": 2619.0,
+            "clocks.max.sm": 1980.0,
+            "compute_cap": 9.0,
+            "driver_version": "620.70.10",
+            "index": 0.0,
+            "memory.free": 81089.0,
+            "memory.total": 81559.0,
+            "memory.used": 4.0,
+            "name": "NVIDIA H100 80GB HBM3",
+            "pci.bus_id": "00000000:44:00.0",
+            "power.draw": 71.0,
+            "power.limit": 700.0,
+            "temperature.gpu": 33.12,
+            "utilization.gpu": 0.0
+          }
+        ],
+        "memory_headroom_mib": 8869.0,
+        "memory_peak_mib": 72690.0,
+        "memory_total_mib": 81559.0,
+        "memory_utilization": 0.8912566363001018,
+        "peak_memory_used_mib": 72690.0,
+        "power.draw_max": 485.07,
+        "power.draw_min": 70.29,
+        "samples": 58,
+        "software": {
+          "cuda_runtime": "620.70.10",
+          "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver"
+        },
+        "temperature.gpu_max": 47.09,
+        "temperature.gpu_min": 31.34
       },
-      "note": "The base training stage over the real corpus at the reference throughput shape (20 layers, hidden 1280, sequence 1024, vocabulary 32768, window SSL, batch 16, one H100 80GB HBM3 at bf16), three runs of twelve steps with three warm-up steps and a nine-step steady window. The step reads 152.46 ms, 107462 tokens per second, 27.95 percent reference MFU, 276.5 model TFLOP/s, and a roofline attainment of 0.420 against the 64.09 ms bound. The phase split is compute 151.92 ms, data 0.23 ms, and other 0.29 ms, so the corpus loader and the log record are not the limit at this shape. The three runs read 152.40, 152.46, and 152.54 ms, a spread of 0.09 percent. The sampled hardware reads 29,469 MiB of peak device memory, an SM clock maximum of 1980 MHz, a power draw maximum of 688 W, and a temperature maximum of 44.7 C.",
+      "note": "The base stage over the real corpus at the small anchor: 8 layers, hidden 512, sequence 2048, batch 116, 237,568 tokens per step, three runs of twelve steps with a nine-step steady window on one H100 80GB HBM3 at bf16. The median step is 329.226 ms with a run range of 329.220 to 329.491 ms. The split is compute 294.09 ms, data 34.99 ms, and other 0.14 ms. The rate is 721595 tokens per second, 21.72 percent model MFU, 214.8 model TFLOP/s, and 0.306 roofline attainment against the 100.77 ms bound. Sampled memory peak is 72690 of 81559 MiB (89.1 percent), with 8869 MiB headroom. The data load adds 35.00 ms of the step, so this anchor is input-bound. The base loss under the default optimizer rates diverged to a missing value after step 3; the timing rows remain valid, and the metrics serializer now writes a null field for a non-finite value so every step stays in the record.",
       "rows": [
         {
           "family": "step_phase",
-          "gflops": 276451.80681118614,
+          "gflops": 214770.32230185097,
           "mfu": 0.0,
-          "ms": 152.462815,
-          "ms_max": 152.538771,
-          "ms_mean": 152.46697266666666,
-          "ms_median": 152.462815,
-          "ms_min": 152.399332,
-          "ms_relative_spread": 0.0009145521653719774,
+          "ms": 329.226392,
+          "ms_max": 329.491106,
+          "ms_mean": 329.312487,
+          "ms_median": 329.226392,
+          "ms_min": 329.219963,
+          "ms_relative_spread": 0.0008233608220267549,
           "name": "base_bench:step",
           "phase": "step",
           "precision": "bf16",
           "repeats": 3,
-          "shape": "B=16 T=1024 H=10 KV=5 D=128 L=20",
+          "shape": "B=116 T=2048 H=4 KV=2 D=128 L=8",
           "work_ratio": 0.0
         },
         {
           "family": "compute_phase",
           "gflops": 0.0,
           "mfu": 0.0,
-          "ms": 151.9232988357544,
-          "ms_max": 151.96426212787628,
-          "ms_mean": 151.92370613416037,
-          "ms_median": 151.9232988357544,
-          "ms_min": 151.8835574388504,
-          "ms_relative_spread": 0.0005312185377745487,
+          "ms": 294.0930128097534,
+          "ms_max": 294.16826367378235,
+          "ms_mean": 294.0894862016042,
+          "ms_median": 294.0930128097534,
+          "ms_min": 294.00718212127686,
+          "ms_relative_spread": 0.0005477297219495585,
           "name": "base_bench:compute",
           "phase": "compute",
           "precision": "bf16",
           "repeats": 3,
-          "shape": "B=16 T=1024 H=10 KV=5 D=128 L=20",
+          "shape": "B=116 T=2048 H=4 KV=2 D=128 L=8",
           "work_ratio": 0.0
         },
         {
           "family": "data_phase",
           "gflops": 0.0,
           "mfu": 0.0,
-          "ms": 0.228709,
-          "ms_max": 0.234091,
-          "ms_mean": 0.22959366666666667,
-          "ms_median": 0.228709,
-          "ms_min": 0.225981,
-          "ms_relative_spread": 0.035323274015978984,
+          "ms": 34.994885000000004,
+          "ms_max": 35.503156000000004,
+          "ms_mean": 35.10685366666667,
+          "ms_median": 34.994885000000004,
+          "ms_min": 34.822520000000004,
+          "ms_relative_spread": 0.019387553395200763,
           "name": "base_bench:data",
           "phase": "data",
           "precision": "bf16",
           "repeats": 3,
-          "shape": "B=16 T=1024 H=10 KV=5 D=128 L=20",
+          "shape": "B=116 T=2048 H=4 KV=2 D=128 L=8",
           "work_ratio": 0.0
         },
         {
           "family": "other_phase",
           "gflops": 0.0,
           "mfu": 0.0,
-          "ms": 0.2870655611495841,
-          "ms_max": 0.3894911642456025,
-          "ms_mean": 0.313672865839637,
-          "ms_median": 0.2870655611495841,
-          "ms_min": 0.26446187212372446,
-          "ms_relative_spread": 0.3985977294759004,
+          "ms": 0.13849419024655418,
+          "ms_max": 0.6614038787231422,
+          "ms_mean": 0.26663268965656545,
+          "ms_median": 0.13849419024655418,
+          "ms_min": 0.0,
+          "ms_relative_spread": 2.4805806053828556,
           "name": "base_bench:other",
           "phase": "other",
           "precision": "bf16",
           "repeats": 3,
-          "shape": "B=16 T=1024 H=10 KV=5 D=128 L=20",
+          "shape": "B=116 T=2048 H=4 KV=2 D=128 L=8",
           "work_ratio": 0.0
         }
       ],
-      "tokens_per_step": 16384.0,
-      "tokens_per_second": 107462.26875058026,
-      "mfu": 0.27952659940463714,
-      "model_tflops": 276.45180681118615,
-      "step_ms": 152.462815,
-      "flops_per_token": 2572265887.2369447,
+      "tokens_per_step": 237568.0,
+      "tokens_per_second": 721594.6405657539,
+      "mfu": 0.21715907209489485,
+      "model_tflops": 214.77032230185097,
+      "step_ms": 329.226392,
+      "flops_per_token": 297627111.2343138,
       "peak_flops": 989000000000000.0,
       "weighted_peak_flops": 989000000000000.0,
-      "precision_weighted_mfu": 0.27952659940463714,
-      "roofline_step_ms": 64.0922,
-      "attainment": 0.4203792249277308,
+      "precision_weighted_mfu": 0.21715907209489485,
+      "roofline_step_ms": 100.771,
+      "attainment": 0.30608420967660455,
+      "batch": 116,
+      "grad_accum": 1,
+      "model_step_share": 0.8932850462661373,
+      "memory_total_mib": 81559.0,
+      "memory_peak_mib": 72690.0,
+      "memory_headroom_mib": 8869.0,
+      "memory_utilization": 0.8912566363001018,
       "run_spread": {
         "attainment": {
-          "max": 0.42055433681297244,
-          "mean": 0.4203678202367307,
-          "median": 0.4203792249277308,
-          "min": 0.4201698989694889,
-          "relative_spread": 0.0009145272900932898,
+          "max": 0.3060901868821363,
+          "mean": 0.3060042324653037,
+          "median": 0.30608420967660455,
+          "min": 0.3058383008371704,
+          "relative_spread": 0.0008231456242830201,
           "repeats": 3
         },
         "compute_ms": {
-          "max": 151.96426212787628,
-          "mean": 151.92370613416037,
-          "median": 151.9232988357544,
-          "min": 151.8835574388504,
-          "relative_spread": 0.0005312185377745487,
+          "max": 294.16826367378235,
+          "mean": 294.0894862016042,
+          "median": 294.0930128097534,
+          "min": 294.00718212127686,
+          "relative_spread": 0.0005477297219495585,
           "repeats": 3
         },
         "data_ms": {
-          "max": 0.234091,
-          "mean": 0.22959366666666667,
-          "median": 0.228709,
-          "min": 0.225981,
-          "relative_spread": 0.035323274015978984,
+          "max": 35.503156000000004,
+          "mean": 35.10685366666667,
+          "median": 34.994885000000004,
+          "min": 34.822520000000004,
+          "relative_spread": 0.019387553395200763,
           "repeats": 3
         },
         "flops_per_token": {
-          "max": 2572547648.8201666,
-          "mean": 2572262217.638989,
-          "median": 2572265887.2369447,
-          "min": 2571973116.859855,
-          "relative_spread": 0.00022335668438918348,
+          "max": 298180571.4795274,
+          "mean": 297634100.0513907,
+          "median": 297627111.2343138,
+          "min": 297094617.440331,
+          "relative_spread": 0.003648621038412354,
           "repeats": 3
         },
         "mfu": {
-          "max": 0.27961240988795333,
-          "mean": 0.2794880078510547,
-          "median": 0.27952659940463714,
-          "min": 0.2793250142605737,
-          "relative_spread": 0.0010282932337217694,
+          "max": 0.21738386024653225,
+          "mean": 0.2171030818239121,
+          "median": 0.21715907209489485,
+          "min": 0.21676631313030917,
+          "relative_spread": 0.0028444880240067836,
           "repeats": 3
         },
         "model_flops_per_step": {
-          "max": 42148620678269.61,
-          "mean": 42143944173797.195,
-          "median": 42144004296490.1,
-          "min": 42139207546631.87,
-          "relative_spread": 0.00022335668438918348,
+          "max": 70838162005248.38,
+          "mean": 70708337881008.8,
+          "median": 70706677561713.45,
+          "min": 70580174076064.55,
+          "relative_spread": 0.0036486210384124988,
           "repeats": 3
         },
         "model_tflops": {
-          "max": 276.5366733791858,
-          "mean": 276.41363976469313,
-          "median": 276.45180681118615,
-          "min": 276.2524391037074,
-          "relative_spread": 0.0010282932337216636,
+          "max": 214.99263778382038,
+          "mean": 214.71494792384905,
+          "median": 214.77032230185097,
+          "min": 214.3818836858758,
+          "relative_spread": 0.00284448802400655,
           "repeats": 3
         },
         "other_ms": {
-          "max": 0.3894911642456025,
-          "mean": 0.313672865839637,
-          "median": 0.2870655611495841,
-          "min": 0.26446187212372446,
-          "relative_spread": 0.3985977294759004,
+          "max": 0.6614038787231422,
+          "mean": 0.26663268965656545,
+          "median": 0.13849419024655418,
+          "min": 0.0,
+          "relative_spread": 2.4805806053828556,
           "repeats": 3
         },
         "peak_flops": {
@@ -9301,42 +8494,42 @@
           "repeats": 3
         },
         "precision_weighted_mfu": {
-          "max": 0.27961240988795333,
-          "mean": 0.2794880078510547,
-          "median": 0.27952659940463714,
-          "min": 0.2793250142605737,
-          "relative_spread": 0.0010282932337217694,
+          "max": 0.21738386024653225,
+          "mean": 0.2171030818239121,
+          "median": 0.21715907209489485,
+          "min": 0.21676631313030922,
+          "relative_spread": 0.0028444880240065277,
           "repeats": 3
         },
         "roofline_step_ms": {
-          "max": 64.0922,
-          "mean": 64.0922,
-          "median": 64.0922,
-          "min": 64.0922,
+          "max": 100.771,
+          "mean": 100.771,
+          "median": 100.771,
+          "min": 100.771,
           "relative_spread": 0.0,
           "repeats": 3
         },
         "step_ms": {
-          "max": 152.538771,
-          "mean": 152.46697266666666,
-          "median": 152.462815,
-          "min": 152.399332,
-          "relative_spread": 0.0009145521653719774,
+          "max": 329.491106,
+          "mean": 329.312487,
+          "median": 329.226392,
+          "min": 329.219963,
+          "relative_spread": 0.0008233608220267549,
           "repeats": 3
         },
         "tokens_per_second": {
-          "max": 107507.0329048424,
-          "mean": 107459.35334968368,
-          "median": 107462.26875058026,
-          "min": 107408.75839362833,
-          "relative_spread": 0.000914527290093343,
+          "max": 721608.7318495932,
+          "mean": 721406.0939984447,
+          "median": 721594.6405657539,
+          "min": 721014.9095799873,
+          "relative_spread": 0.0008231456242830387,
           "repeats": 3
         },
         "tokens_per_step": {
-          "max": 16384.0,
-          "mean": 16384.0,
-          "median": 16384.0,
-          "min": 16384.0,
+          "max": 237568.0,
+          "mean": 237568.0,
+          "median": 237568.0,
+          "min": 237568.0,
           "relative_spread": 0.0,
           "repeats": 3
         },
@@ -9365,11 +8558,688 @@
           "repeats": 3
         }
       },
-      "origin": "modal run tools/modal/app.py::gpu_job --name base_bench --argv '{\"job\": {\"run_id\": \"big-ref\", \"profile\": \"big\", \"batch\": 16, \"grad_accum\": 1, \"devices\": 1, \"base_steps\": 12, \"seed\": 42, \"corpus\": \"files\", \"corpus_path\": \"/runs/corpus/h100-42ff097e4481\", \"tokenizer_path\": \"/runs/corpus/h100-42ff097e4481/tokenizer.nctoken\"}, \"steps\": 12, \"runs\": 3, \"seconds\": 600}'",
-      "shape": "d20_seq1024_b16_reference",
+      "origin": "modal run tools/modal/app.py::gpu_job --name base_bench --argv '{\"job\": {\"profile\": \"anchor_small\", \"batch\": 116, \"grad_accum\": 1, \"base_steps\": 12}, \"steps\": 12, \"runs\": 3}'",
+      "anchor": "small",
+      "profile": "anchor_small",
       "sandbox_profile": "train",
       "host": "A Modal H100 80GB HBM3 container, built at sm_90 and bf16 by tools/modal/app.py",
-      "fraction_of_bound": 0.4203792249277308,
+      "fraction_of_bound": 0.30608420967660455,
+      "runs_protocol": "three runs of 12 steps; three warm-up steps and nine steady steps each; rows state median and range across runs"
+    },
+    "base_bench_reference_anchor": {
+      "date": "2026-12-16",
+      "nanochat_cpp_revision": "247c81f1f6b643cbe8561b5558f62db8b462416e",
+      "measurement": "modal run tools/modal/app.py::gpu_job --name base_bench --argv '{\"job\": {\"profile\": \"anchor_reference\", \"batch\": 27, \"grad_accum\": 1, \"base_steps\": 12}, \"steps\": 12, \"runs\": 3}'",
+      "device": "NVIDIA H100 80GB HBM3",
+      "validated_on": "NVIDIA H100 80GB HBM3",
+      "precision": "bf16",
+      "protocol": "median of repeated runs; each row states its range, and the document states run_count and run_spread",
+      "runs": 3,
+      "hardware": {
+        "after": {
+          "captured_at": "2026-12-16T22:18:42.965513+00:00",
+          "errors": [],
+          "gpus": [
+            {
+              "clocks.current.memory": 2619.0,
+              "clocks.current.sm": 345.0,
+              "clocks.max.memory": 2619.0,
+              "clocks.max.sm": 1980.0,
+              "compute_cap": 9.0,
+              "driver_version": "620.70.10",
+              "index": 0.0,
+              "memory.free": 81089.0,
+              "memory.total": 81559.0,
+              "memory.used": 4.0,
+              "name": "NVIDIA H100 80GB HBM3",
+              "pci.bus_id": "00000000:05:00.0",
+              "power.draw": 69.57,
+              "power.limit": 700.0,
+              "temperature.gpu": 31.09,
+              "utilization.gpu": 0.0
+            }
+          ],
+          "software": {
+            "cuda_runtime": "620.70.10",
+            "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver"
+          }
+        },
+        "before": {
+          "captured_at": "2026-12-16T22:16:00.295771+00:00",
+          "errors": [],
+          "gpus": [
+            {
+              "clocks.current.memory": 2619.0,
+              "clocks.current.sm": 345.0,
+              "clocks.max.memory": 2619.0,
+              "clocks.max.sm": 1980.0,
+              "compute_cap": 9.0,
+              "driver_version": "620.70.10",
+              "index": 0.0,
+              "memory.free": 81089.0,
+              "memory.total": 81559.0,
+              "memory.used": 4.0,
+              "name": "NVIDIA H100 80GB HBM3",
+              "pci.bus_id": "00000000:05:00.0",
+              "power.draw": 69.35,
+              "power.limit": 700.0,
+              "temperature.gpu": 30.47,
+              "utilization.gpu": 0.0
+            }
+          ],
+          "software": {
+            "cuda_runtime": "620.70.10",
+            "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver"
+          }
+        },
+        "clocks.current.sm_max": 1980.0,
+        "clocks.current.sm_min": 345.0,
+        "gpus": [
+          {
+            "clocks.current.memory": 2619.0,
+            "clocks.current.sm": 345.0,
+            "clocks.max.memory": 2619.0,
+            "clocks.max.sm": 1980.0,
+            "compute_cap": 9.0,
+            "driver_version": "620.70.10",
+            "index": 0.0,
+            "memory.free": 81089.0,
+            "memory.total": 81559.0,
+            "memory.used": 4.0,
+            "name": "NVIDIA H100 80GB HBM3",
+            "pci.bus_id": "00000000:05:00.0",
+            "power.draw": 69.57,
+            "power.limit": 700.0,
+            "temperature.gpu": 31.09,
+            "utilization.gpu": 0.0
+          }
+        ],
+        "memory_headroom_mib": 9952.0,
+        "memory_peak_mib": 71607.0,
+        "memory_total_mib": 81559.0,
+        "memory_utilization": 0.8779779055652963,
+        "peak_memory_used_mib": 71607.0,
+        "power.draw_max": 698.64,
+        "power.draw_min": 69.35,
+        "samples": 212,
+        "software": {
+          "cuda_runtime": "620.70.10",
+          "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver"
+        },
+        "temperature.gpu_max": 54.78,
+        "temperature.gpu_min": 30.47
+      },
+      "note": "The base stage over the real corpus at the reference anchor: 20 layers, hidden 1280, sequence 2048, batch 27, 55,296 tokens per step, three runs of twelve steps with a nine-step steady window on one H100 80GB HBM3 at bf16. The median step is 432.393 ms with a run range of 431.853 to 432.917 ms. The split is compute 430.53 ms, data 0.59 ms, and other 0.97 ms. The rate is 127884 tokens per second, 35.38 percent model MFU, 349.9 model TFLOP/s, and 0.435 roofline attainment against the 187.92 ms bound. Sampled memory peak is 71607 of 81559 MiB (87.8 percent), with 9952 MiB headroom. The data load is 0.59 ms, so the base stage is compute-bound at this shape.",
+      "rows": [
+        {
+          "family": "step_phase",
+          "gflops": 349897.32950958464,
+          "mfu": 0.0,
+          "ms": 432.393335,
+          "ms_max": 432.916758,
+          "ms_mean": 432.38768899999997,
+          "ms_median": 432.393335,
+          "ms_min": 431.852974,
+          "ms_relative_spread": 0.0024602550605921586,
+          "name": "base_bench:step",
+          "phase": "step",
+          "precision": "bf16",
+          "repeats": 3,
+          "shape": "B=27 T=2048 H=10 KV=5 D=128 L=20",
+          "work_ratio": 0.0
+        },
+        {
+          "family": "compute_phase",
+          "gflops": 0.0,
+          "mfu": 0.0,
+          "ms": 430.5305778980255,
+          "ms_max": 430.89887499809265,
+          "ms_mean": 430.62669038772583,
+          "ms_median": 430.5305778980255,
+          "ms_min": 430.4506182670593,
+          "ms_relative_spread": 0.001040940427147527,
+          "name": "base_bench:compute",
+          "phase": "compute",
+          "precision": "bf16",
+          "repeats": 3,
+          "shape": "B=27 T=2048 H=10 KV=5 D=128 L=20",
+          "work_ratio": 0.0
+        },
+        {
+          "family": "data_phase",
+          "gflops": 0.0,
+          "mfu": 0.0,
+          "ms": 0.586986,
+          "ms_max": 0.6098260000000001,
+          "ms_mean": 0.5752276666666667,
+          "ms_median": 0.586986,
+          "ms_min": 0.528871,
+          "ms_relative_spread": 0.14073558121624904,
+          "name": "base_bench:data",
+          "phase": "data",
+          "precision": "bf16",
+          "repeats": 3,
+          "shape": "B=27 T=2048 H=10 KV=5 D=128 L=20",
+          "work_ratio": 0.0
+        },
+        {
+          "family": "other_phase",
+          "gflops": 0.0,
+          "mfu": 0.0,
+          "ms": 0.9655890019073278,
+          "ms_max": 1.8791537329406895,
+          "ms_mean": 1.1857709456075074,
+          "ms_median": 0.9655890019073278,
+          "ms_min": 0.7125701019745047,
+          "ms_relative_spread": 0.9838187006416383,
+          "name": "base_bench:other",
+          "phase": "other",
+          "precision": "bf16",
+          "repeats": 3,
+          "shape": "B=27 T=2048 H=10 KV=5 D=128 L=20",
+          "work_ratio": 0.0
+        }
+      ],
+      "tokens_per_step": 55296.0,
+      "tokens_per_second": 127883.5623125412,
+      "mfu": 0.3537890086042312,
+      "model_tflops": 349.8973295095846,
+      "step_ms": 432.393335,
+      "flops_per_token": 2732774607.3082185,
+      "peak_flops": 989000000000000.0,
+      "weighted_peak_flops": 989000000000000.0,
+      "precision_weighted_mfu": 0.3537890086042312,
+      "roofline_step_ms": 187.919,
+      "attainment": 0.43460198108742826,
+      "batch": 27,
+      "grad_accum": 1,
+      "model_step_share": 0.9956919847019047,
+      "memory_total_mib": 81559.0,
+      "memory_peak_mib": 71607.0,
+      "memory_headroom_mib": 9952.0,
+      "memory_utilization": 0.8779779055652963,
+      "run_spread": {
+        "attainment": {
+          "max": 0.43514578181415975,
+          "mean": 0.4346080944835344,
+          "median": 0.43460198108742826,
+          "min": 0.43407652054901513,
+          "relative_spread": 0.0024602884270143906,
+          "repeats": 3
+        },
+        "compute_ms": {
+          "max": 430.89887499809265,
+          "mean": 430.62669038772583,
+          "median": 430.5305778980255,
+          "min": 430.4506182670593,
+          "relative_spread": 0.001040940427147527,
+          "repeats": 3
+        },
+        "data_ms": {
+          "max": 0.6098260000000001,
+          "mean": 0.5752276666666667,
+          "median": 0.586986,
+          "min": 0.528871,
+          "relative_spread": 0.14073558121624904,
+          "repeats": 3
+        },
+        "flops_per_token": {
+          "max": 2736061798.5793405,
+          "mean": 2733153676.1384826,
+          "median": 2732774607.3082185,
+          "min": 2730624622.527888,
+          "relative_spread": 0.0019893415064514463,
+          "repeats": 3
+        },
+        "mfu": {
+          "max": 0.35380610600071655,
+          "mean": 0.3534180538255472,
+          "median": 0.3537890086042312,
+          "min": 0.3526590468716939,
+          "relative_spread": 0.003245615543989268,
+          "repeats": 3
+        },
+        "model_flops_per_step": {
+          "max": 151293273214243.22,
+          "mean": 151132465675753.53,
+          "median": 151111504685715.25,
+          "min": 150992619127302.1,
+          "relative_spread": 0.0019893415064514463,
+          "repeats": 3
+        },
+        "model_tflops": {
+          "max": 349.91423883470867,
+          "mean": 349.53045523346617,
+          "median": 349.8973295095846,
+          "min": 348.7797973561053,
+          "relative_spread": 0.0032456155439892546,
+          "repeats": 3
+        },
+        "other_ms": {
+          "max": 1.8791537329406895,
+          "mean": 1.1857709456075074,
+          "median": 0.9655890019073278,
+          "min": 0.7125701019745047,
+          "relative_spread": 0.9838187006416383,
+          "repeats": 3
+        },
+        "peak_flops": {
+          "max": 989000000000000.0,
+          "mean": 989000000000000.0,
+          "median": 989000000000000.0,
+          "min": 989000000000000.0,
+          "relative_spread": 0.0,
+          "repeats": 3
+        },
+        "precision_weighted_mfu": {
+          "max": 0.35380610600071655,
+          "mean": 0.3534180538255472,
+          "median": 0.3537890086042312,
+          "min": 0.35265904687169397,
+          "relative_spread": 0.003245615543989111,
+          "repeats": 3
+        },
+        "roofline_step_ms": {
+          "max": 187.919,
+          "mean": 187.919,
+          "median": 187.919,
+          "min": 187.919,
+          "relative_spread": 0.0,
+          "repeats": 3
+        },
+        "step_ms": {
+          "max": 432.916758,
+          "mean": 432.38768899999997,
+          "median": 432.393335,
+          "min": 431.852974,
+          "relative_spread": 0.0024602550605921586,
+          "repeats": 3
+        },
+        "tokens_per_second": {
+          "max": 128043.57809053782,
+          "mean": 127885.36120648531,
+          "median": 127883.5623125412,
+          "min": 127728.94321637694,
+          "relative_spread": 0.002460288427014475,
+          "repeats": 3
+        },
+        "tokens_per_step": {
+          "max": 55296.0,
+          "mean": 55296.0,
+          "median": 55296.0,
+          "min": 55296.0,
+          "relative_spread": 0.0,
+          "repeats": 3
+        },
+        "warmup_steps": {
+          "max": 3.0,
+          "mean": 3.0,
+          "median": 3.0,
+          "min": 3.0,
+          "relative_spread": 0.0,
+          "repeats": 3
+        },
+        "weighted_peak_flops": {
+          "max": 989000000000000.0,
+          "mean": 989000000000000.0,
+          "median": 989000000000000.0,
+          "min": 989000000000000.0,
+          "relative_spread": 0.0,
+          "repeats": 3
+        },
+        "window_steps": {
+          "max": 9.0,
+          "mean": 9.0,
+          "median": 9.0,
+          "min": 9.0,
+          "relative_spread": 0.0,
+          "repeats": 3
+        }
+      },
+      "origin": "modal run tools/modal/app.py::gpu_job --name base_bench --argv '{\"job\": {\"profile\": \"anchor_reference\", \"batch\": 27, \"grad_accum\": 1, \"base_steps\": 12}, \"steps\": 12, \"runs\": 3}'",
+      "anchor": "reference",
+      "profile": "anchor_reference",
+      "sandbox_profile": "train",
+      "host": "A Modal H100 80GB HBM3 container, built at sm_90 and bf16 by tools/modal/app.py",
+      "fraction_of_bound": 0.43460198108742826,
+      "runs_protocol": "three runs of 12 steps; three warm-up steps and nine steady steps each; rows state median and range across runs"
+    },
+    "base_bench_large_anchor": {
+      "date": "2026-12-16",
+      "nanochat_cpp_revision": "247c81f1f6b643cbe8561b5558f62db8b462416e",
+      "measurement": "modal run tools/modal/app.py::gpu_job --name base_bench --argv '{\"job\": {\"profile\": \"anchor_large\", \"batch\": 30, \"grad_accum\": 1, \"base_steps\": 12}, \"steps\": 12, \"runs\": 3}'",
+      "device": "NVIDIA H100 80GB HBM3",
+      "validated_on": "NVIDIA H100 80GB HBM3",
+      "precision": "bf16",
+      "protocol": "median of repeated runs; each row states its range, and the document states run_count and run_spread",
+      "runs": 3,
+      "hardware": {
+        "after": {
+          "captured_at": "2026-12-16T22:23:41.141590+00:00",
+          "errors": [],
+          "gpus": [
+            {
+              "clocks.current.memory": 2619.0,
+              "clocks.current.sm": 345.0,
+              "clocks.max.memory": 2619.0,
+              "clocks.max.sm": 1980.0,
+              "compute_cap": 9.0,
+              "driver_version": "620.70.10",
+              "index": 0.0,
+              "memory.free": 81089.0,
+              "memory.total": 81559.0,
+              "memory.used": 4.0,
+              "name": "NVIDIA H100 80GB HBM3",
+              "pci.bus_id": "00000000:00:10.0",
+              "power.draw": 71.48,
+              "power.limit": 700.0,
+              "temperature.gpu": 22.28,
+              "utilization.gpu": 0.0
+            }
+          ],
+          "software": {
+            "cuda_runtime": "620.70.10",
+            "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver"
+          }
+        },
+        "before": {
+          "captured_at": "2026-12-16T22:19:43.399674+00:00",
+          "errors": [],
+          "gpus": [
+            {
+              "clocks.current.memory": 2619.0,
+              "clocks.current.sm": 345.0,
+              "clocks.max.memory": 2619.0,
+              "clocks.max.sm": 1980.0,
+              "compute_cap": 9.0,
+              "driver_version": "620.70.10",
+              "index": 0.0,
+              "memory.free": 81089.0,
+              "memory.total": 81559.0,
+              "memory.used": 4.0,
+              "name": "NVIDIA H100 80GB HBM3",
+              "pci.bus_id": "00000000:00:10.0",
+              "power.draw": 71.97,
+              "power.limit": 700.0,
+              "temperature.gpu": 22.5,
+              "utilization.gpu": 0.0
+            }
+          ],
+          "software": {
+            "cuda_runtime": "620.70.10",
+            "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver"
+          }
+        },
+        "clocks.current.sm_max": 1980.0,
+        "clocks.current.sm_min": 345.0,
+        "gpus": [
+          {
+            "clocks.current.memory": 2619.0,
+            "clocks.current.sm": 345.0,
+            "clocks.max.memory": 2619.0,
+            "clocks.max.sm": 1980.0,
+            "compute_cap": 9.0,
+            "driver_version": "620.70.10",
+            "index": 0.0,
+            "memory.free": 81089.0,
+            "memory.total": 81559.0,
+            "memory.used": 4.0,
+            "name": "NVIDIA H100 80GB HBM3",
+            "pci.bus_id": "00000000:00:10.0",
+            "power.draw": 71.48,
+            "power.limit": 700.0,
+            "temperature.gpu": 22.28,
+            "utilization.gpu": 0.0
+          }
+        ],
+        "memory_headroom_mib": 6876.0,
+        "memory_peak_mib": 74683.0,
+        "memory_total_mib": 81559.0,
+        "memory_utilization": 0.9156929339496561,
+        "peak_memory_used_mib": 74683.0,
+        "power.draw_max": 688.27,
+        "power.draw_min": 71.48,
+        "samples": 313,
+        "software": {
+          "cuda_runtime": "620.70.10",
+          "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver"
+        },
+        "temperature.gpu_max": 45.03,
+        "temperature.gpu_min": 22.28
+      },
+      "note": "The base stage over the real corpus at the large anchor: 24 layers, hidden 1536, sequence 1024, batch 30, 30,720 tokens per step, three runs of twelve steps with a nine-step steady window on one H100 80GB HBM3 at bf16. The median step is 440.644 ms with a run range of 439.587 to 440.673 ms. The split is compute 439.26 ms, data 0.45 ms, and other 0.90 ms. The rate is 69716 tokens per second, 32.47 percent model MFU, 321.2 model TFLOP/s, and 0.442 roofline attainment against the 194.83 ms bound. Sampled memory peak is 74683 of 81559 MiB (91.6 percent), with 6876 MiB headroom. The data load is 0.45 ms, so the base stage is compute-bound at this shape.",
+      "rows": [
+        {
+          "family": "step_phase",
+          "gflops": 321165.7985066414,
+          "mfu": 0.0,
+          "ms": 440.643672,
+          "ms_max": 440.673013,
+          "ms_mean": 440.30131133333333,
+          "ms_median": 440.643672,
+          "ms_min": 439.587249,
+          "ms_relative_spread": 0.002465956771085005,
+          "name": "base_bench:step",
+          "phase": "step",
+          "precision": "bf16",
+          "repeats": 3,
+          "shape": "B=30 T=1024 H=12 KV=12 D=128 L=24",
+          "work_ratio": 0.0
+        },
+        {
+          "family": "compute_phase",
+          "gflops": 0.0,
+          "mfu": 0.0,
+          "ms": 439.2607808113098,
+          "ms_max": 439.7062361240387,
+          "ms_mean": 439.0610953172048,
+          "ms_median": 439.2607808113098,
+          "ms_min": 438.21626901626587,
+          "ms_relative_spread": 0.0033935302482138237,
+          "name": "base_bench:compute",
+          "phase": "compute",
+          "precision": "bf16",
+          "repeats": 3,
+          "shape": "B=30 T=1024 H=12 KV=12 D=128 L=24",
+          "work_ratio": 0.0
+        },
+        {
+          "family": "data_phase",
+          "gflops": 0.0,
+          "mfu": 0.0,
+          "ms": 0.453659,
+          "ms_max": 0.471505,
+          "ms_mean": 0.45163133333333333,
+          "ms_median": 0.453659,
+          "ms_min": 0.42973,
+          "ms_relative_spread": 0.09249801091450698,
+          "name": "base_bench:data",
+          "phase": "data",
+          "precision": "bf16",
+          "repeats": 3,
+          "shape": "B=30 T=1024 H=12 KV=12 D=128 L=24",
+          "work_ratio": 0.0
+        },
+        {
+          "family": "other_phase",
+          "gflops": 0.0,
+          "mfu": 0.0,
+          "ms": 0.8994749837341165,
+          "ms_max": 0.9585731886902114,
+          "ms_mean": 0.7885846827952042,
+          "ms_median": 0.8994749837341165,
+          "ms_min": 0.5077058759612847,
+          "ms_relative_spread": 0.5717424172262513,
+          "name": "base_bench:other",
+          "phase": "other",
+          "precision": "bf16",
+          "repeats": 3,
+          "shape": "B=30 T=1024 H=12 KV=12 D=128 L=24",
+          "work_ratio": 0.0
+        }
+      ],
+      "tokens_per_step": 30720.0,
+      "tokens_per_second": 69716.19463083995,
+      "mfu": 0.3247379155779994,
+      "model_tflops": 321.16579850664147,
+      "step_ms": 440.643672,
+      "flops_per_token": 4604199847.1166525,
+      "peak_flops": 989000000000000.0,
+      "weighted_peak_flops": 989000000000000.0,
+      "precision_weighted_mfu": 0.3247379155779994,
+      "roofline_step_ms": 194.833,
+      "attainment": 0.44215544754265756,
+      "batch": 30,
+      "grad_accum": 1,
+      "model_step_share": 0.9968616565343751,
+      "memory_total_mib": 81559.0,
+      "memory_peak_mib": 74683.0,
+      "memory_headroom_mib": 6876.0,
+      "memory_utilization": 0.9156929339496561,
+      "run_spread": {
+        "attainment": {
+          "max": 0.4432180424778427,
+          "mean": 0.4424998326197776,
+          "median": 0.44215544754265756,
+          "min": 0.4421260078388326,
+          "relative_spread": 0.0024678758239179456,
+          "repeats": 3
+        },
+        "compute_ms": {
+          "max": 439.7062361240387,
+          "mean": 439.0610953172048,
+          "median": 439.2607808113098,
+          "min": 438.21626901626587,
+          "relative_spread": 0.0033935302482138237,
+          "repeats": 3
+        },
+        "data_ms": {
+          "max": 0.471505,
+          "mean": 0.45163133333333333,
+          "median": 0.453659,
+          "min": 0.42973,
+          "relative_spread": 0.09249801091450698,
+          "repeats": 3
+        },
+        "flops_per_token": {
+          "max": 4607067060.562259,
+          "mean": 4605020529.133503,
+          "median": 4604199847.1166525,
+          "min": 4603794679.721598,
+          "relative_spread": 0.0007106115640437311,
+          "repeats": 3
+        },
+        "mfu": {
+          "max": 0.3253087763053274,
+          "mean": 0.3248680387372694,
+          "median": 0.3247379155779994,
+          "min": 0.32455742432848134,
+          "relative_spread": 0.002312791309869977,
+          "repeats": 3
+        },
+        "model_flops_per_step": {
+          "max": 141529100100472.6,
+          "mean": 141466230654981.22,
+          "median": 141441019303423.56,
+          "min": 141428572561047.47,
+          "relative_spread": 0.0007106115640438553,
+          "repeats": 3
+        },
+        "model_tflops": {
+          "max": 321.73037976596873,
+          "mean": 321.29449031115945,
+          "median": 321.16579850664147,
+          "min": 320.98729266086804,
+          "relative_spread": 0.002312791309869808,
+          "repeats": 3
+        },
+        "other_ms": {
+          "max": 0.9585731886902114,
+          "mean": 0.7885846827952042,
+          "median": 0.8994749837341165,
+          "min": 0.5077058759612847,
+          "relative_spread": 0.5717424172262513,
+          "repeats": 3
+        },
+        "peak_flops": {
+          "max": 989000000000000.0,
+          "mean": 989000000000000.0,
+          "median": 989000000000000.0,
+          "min": 989000000000000.0,
+          "relative_spread": 0.0,
+          "repeats": 3
+        },
+        "precision_weighted_mfu": {
+          "max": 0.3253087763053274,
+          "mean": 0.3248680387372694,
+          "median": 0.3247379155779994,
+          "min": 0.32455742432848134,
+          "relative_spread": 0.002312791309869977,
+          "repeats": 3
+        },
+        "roofline_step_ms": {
+          "max": 194.833,
+          "mean": 194.833,
+          "median": 194.833,
+          "min": 194.833,
+          "relative_spread": 0.0,
+          "repeats": 3
+        },
+        "step_ms": {
+          "max": 440.673013,
+          "mean": 440.30131133333333,
+          "median": 440.643672,
+          "min": 439.587249,
+          "relative_spread": 0.002465956771085005,
+          "repeats": 3
+        },
+        "tokens_per_second": {
+          "max": 69883.73768775992,
+          "mean": 69770.49502948458,
+          "median": 69716.19463083995,
+          "min": 69711.55276985386,
+          "relative_spread": 0.002467875823917941,
+          "repeats": 3
+        },
+        "tokens_per_step": {
+          "max": 30720.0,
+          "mean": 30720.0,
+          "median": 30720.0,
+          "min": 30720.0,
+          "relative_spread": 0.0,
+          "repeats": 3
+        },
+        "warmup_steps": {
+          "max": 3.0,
+          "mean": 3.0,
+          "median": 3.0,
+          "min": 3.0,
+          "relative_spread": 0.0,
+          "repeats": 3
+        },
+        "weighted_peak_flops": {
+          "max": 989000000000000.0,
+          "mean": 989000000000000.0,
+          "median": 989000000000000.0,
+          "min": 989000000000000.0,
+          "relative_spread": 0.0,
+          "repeats": 3
+        },
+        "window_steps": {
+          "max": 9.0,
+          "mean": 9.0,
+          "median": 9.0,
+          "min": 9.0,
+          "relative_spread": 0.0,
+          "repeats": 3
+        }
+      },
+      "origin": "modal run tools/modal/app.py::gpu_job --name base_bench --argv '{\"job\": {\"profile\": \"anchor_large\", \"batch\": 30, \"grad_accum\": 1, \"base_steps\": 12}, \"steps\": 12, \"runs\": 3}'",
+      "anchor": "large",
+      "profile": "anchor_large",
+      "sandbox_profile": "train",
+      "host": "A Modal H100 80GB HBM3 container, built at sm_90 and bf16 by tools/modal/app.py",
+      "fraction_of_bound": 0.44215544754265756,
       "runs_protocol": "three runs of 12 steps; three warm-up steps and nine steady steps each; rows state median and range across runs"
     }
   }

@@ -192,6 +192,25 @@ PROFILES = {
     "big": api.Config(num_layers=20, num_heads=10, num_kv_heads=5,
                       hidden_dim=1280, seq_len=1024, vocab_size=32768,
                       padded_vocab_size=32768, window_pattern="SSL"),
+    # The three benchmark anchors. The small anchor maximizes throughput at
+    # depth 8, the reference anchor replaces the old sequence-1024 throughput
+    # shape, and the large anchor measures depth 24. The sweep of
+    # `tools/modal/app.py` selected the sequence and batch of each shape:
+    # small sequence 2048 batch 116, reference sequence 2048 batch 27, and
+    # large sequence 1024 batch 30. A job states the batch and grad accum;
+    # this table owns the model shape.
+    "anchor_small": api.Config(num_layers=8, num_heads=4, num_kv_heads=2,
+                               hidden_dim=512, seq_len=2048, vocab_size=32768,
+                               padded_vocab_size=32768,
+                               window_pattern="SSL"),
+    "anchor_reference": api.Config(num_layers=20, num_heads=10, num_kv_heads=5,
+                                   hidden_dim=1280, seq_len=2048,
+                                   vocab_size=32768, padded_vocab_size=32768,
+                                   window_pattern="SSL"),
+    "anchor_large": api.Config(num_layers=24, num_heads=12, num_kv_heads=12,
+                               hidden_dim=1536, seq_len=1024, vocab_size=32768,
+                               padded_vocab_size=32768,
+                               window_pattern="SSL"),
 }
 
 #: The profile a job runs unless it names another one. ``standard`` is the

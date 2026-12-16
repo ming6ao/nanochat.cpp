@@ -104,6 +104,62 @@ class BenchReportTest(unittest.TestCase):
         self.assertEqual(failed["status"], "fail")
         self.assertTrue(failed["failures"])
 
+    def test_merge_derives_memory_and_phase_shares(self) -> None:
+        first = _document(10.0)
+        first["hardware"] = {
+            "memory_total_mib": 81559.0, "memory_peak_mib": 73000.0,
+            "memory_headroom_mib": 8559.0, "memory_utilization": 73000 / 81559,
+        }
+        first["rows"].append({
+            "name": "step_bench:optimizer", "shape": "B=16",
+            "family": "optimizer_phase", "phase": "optimizer",
+            "precision": "bf16", "ms": 2.0, "gflops": 0.0, "mfu": 0.0,
+        })
+        first["rows"].append({
+            "name": "step_bench:backward", "shape": "B=16",
+            "family": "backward_phase", "phase": "backward",
+            "precision": "bf16", "ms": 3.0, "gflops": 0.0, "mfu": 0.0,
+        })
+        merged = bench_report.merge_reports([first, first])
+        self.assertEqual(merged["memory_total_mib"], 81559.0)
+        self.assertEqual(merged["memory_peak_mib"], 73000.0)
+        self.assertAlmostEqual(merged["optimizer_share"], 0.2)
+        self.assertAlmostEqual(merged["model_step_share"],
+                               (10.0 / 3.0 + 3.0) / 10.0)
+
+    def test_memory_band_is_enforced_when_present(self) -> None:
+        entry = {"name": "entry",
+                 "rows": [{"name": "step_bench:step", "ms": 10.0}]}
+        document = _document(10.0)
+        document.update({"memory_utilization": 0.90,
+                         "memory_total_mib": 81559.0,
+                         "memory_peak_mib": 73396.0,
+                         "memory_headroom_mib": 8163.0})
+        self.assertEqual(
+            bench_report.compare_to_baseline(document, entry)["status"],
+            "pass")
+        document["memory_utilization"] = 0.95
+        failed = bench_report.compare_to_baseline(document, entry)
+        self.assertEqual(failed["status"], "fail")
+        self.assertTrue(any(f["name"] == "memory"
+                            for f in failed["failures"]))
+        document["memory_utilization"] = 0.90
+        document["memory_headroom_mib"] = 1024.0
+        failed = bench_report.compare_to_baseline(document, entry)
+        self.assertEqual(failed["status"], "fail")
+
+    def test_baseline_entry_copies_memory_from_hardware(self) -> None:
+        document = bench_report.merge_reports([_document()])
+        document["hardware"] = {
+            "gpus": [], "memory_total_mib": 81559.0,
+            "memory_peak_mib": 73000.0, "memory_headroom_mib": 8559.0,
+            "memory_utilization": 73000 / 81559,
+        }
+        entry = bench_report.baseline_entry(
+            document, measurement="test", note="test")
+        self.assertEqual(entry["memory_total_mib"], 81559.0)
+        self.assertAlmostEqual(entry["memory_utilization"], 73000 / 81559)
+
     def test_a_microsecond_row_is_below_the_timing_floor(self) -> None:
         entry = {"name": "entry",
                  "rows": [{"name": "step_bench:data", "ms": 0.0016}]}
