@@ -189,8 +189,8 @@ struct ModelPlan {
 // The default throughput shape: 20 layers of width 1280, ten query
 // heads over five key-value heads, 2048 tokens of context, a 32768 word
 // vocabulary, and the `SSL` window. It is the `anchor_medium` profile of the
-// chain. It currently matches the `anchor_medium` profile, and it can move to another
-// anchor without renaming a benchmark entry.
+// chain. It currently matches the `anchor_medium` profile, and it can move to
+// another anchor without renaming a benchmark entry.
 //
 // The estimator's fields it does not set keep the `Config` default, exactly as
 // a caller that passes the shape as flags leaves them. That is what makes the

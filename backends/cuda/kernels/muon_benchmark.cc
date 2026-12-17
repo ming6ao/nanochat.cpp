@@ -44,7 +44,8 @@
 // One run states one document: the stage rows of every size named, then the
 // sync rows if `--parts` asks for them.
 //
-// The shapes default to the two profiles the plan measures: `h100` and `anchor_medium`.
+// The shapes default to the two profiles the plan measures: `h100` and
+// `anchor_medium`.
 // `--sizes` selects them, and `--layers`, `--hidden`, `--heads`, and
 // `--kv-heads` build another.
 //
@@ -281,7 +282,8 @@ std::vector<std::string> SplitList(const std::string& text) {
 }
 
 constexpr char kUsage[] =
-    "usage: muon_benchmark [--parts stage|sync|lanes|all] [--sizes h100,anchor_medium] "
+    "usage: muon_benchmark [--parts stage|sync|lanes|all] [--sizes "
+    "h100,anchor_medium] "
     "[--layers N --hidden N --heads N --kv-heads N] [--muon] [--peak GFLOP/s]";
 
 // The Polar Express iteration count of the reference recipe.
@@ -316,7 +318,8 @@ struct Profile {
 
 constexpr Profile kProfiles[] = {
     {"h100", 8, 512, 8, 4, ""},
-    {"anchor_medium", 20, 1280, 10, 5, "B=27 T=2048 H=10 KV=5 D=128 wl=mixed L=20"},
+    {"anchor_medium", 20, 1280, 10, 5,
+     "B=27 T=2048 H=10 KV=5 D=128 wl=mixed L=20"},
 };
 
 // The Muon groups of one model shape, in the ascending shape order

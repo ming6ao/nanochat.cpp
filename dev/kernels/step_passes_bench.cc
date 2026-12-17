@@ -1,7 +1,7 @@
-// The anchor_medium training step's pass families that no per-family benchmark covers:
-// classifier, embedding, value gate, smear, and AdamW. Each row states the
-// family, phase, precision, traffic, and the medium shape, so a trace family
-// budget can compare with a measured row.
+// The anchor_medium training step's pass families that no per-family benchmark
+// covers: classifier, embedding, value gate, smear, and AdamW. Each row states
+// the family, phase, precision, traffic, and the medium shape, so a trace
+// family budget can compare with a measured row.
 //
 // The benchmark is a shared prototype under `dev/kernels/`, beside
 // `qk_prep_bench`. The production kernels are the seam entries of
@@ -44,7 +44,8 @@ using nanochat::kernels::SmearParams;
 using nanochat::kernels::ValueGateBackward;
 using nanochat::kernels::ValueGateForward;
 
-constexpr char kUsage[] = "usage: step_passes_bench [--profile anchor_medium] [options]";
+constexpr char kUsage[] =
+    "usage: step_passes_bench [--profile anchor_medium] [options]";
 constexpr char kShape[] = "B=27 T=2048 H=10 KV=5 D=128 wl=mixed L=20";
 
 constexpr int kRows = 55296;  // medium rows = batch 27 * sequence 2048
@@ -208,13 +209,13 @@ void RunSmear(BenchReport* report, Harness* harness) {
   params.lambda = nanochat::ScalarArg(0.5f);
   const double forward_bytes =
       2.0 * static_cast<double>(rows) * kHidden * sizeof(ComputeType);
-  Measure(report, harness, "smear:medium:fwd", "smear", "forward", forward_bytes,
-          20,
+  Measure(report, harness, "smear:medium:fwd", "smear", "forward",
+          forward_bytes, 20,
           [&] { SmearForward(params, emb.ptr, gate_w.ptr, x0.ptr, sig.ptr); });
   const double backward_bytes =
       3.0 * static_cast<double>(rows) * kHidden * sizeof(ComputeType);
-  Measure(report, harness, "smear:medium:bwd", "smear", "backward", backward_bytes,
-          10, [&] {
+  Measure(report, harness, "smear:medium:bwd", "smear", "backward",
+          backward_bytes, 10, [&] {
             SmearBackward(params, emb.ptr, gate_w.ptr, sig.ptr, d_x0.ptr,
                           gate_w_grad.ptr, lambda_grad.ptr, de.ptr);
           });
