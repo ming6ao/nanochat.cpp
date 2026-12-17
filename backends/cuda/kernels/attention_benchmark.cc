@@ -246,10 +246,10 @@ Work MixedWork(const AttentionParams& short_layer,
                const AttentionParams& full_layer) {
   const Work short_work = WorkOf(short_layer);
   const Work full_work = WorkOf(full_layer);
-  return {
-      kMediumShortLayers * short_work.necessary +
-          kMediumFullLayers * full_work.necessary,
-      kMediumShortLayers * short_work.issued + kMediumFullLayers * full_work.issued};
+  return {kMediumShortLayers * short_work.necessary +
+              kMediumFullLayers * full_work.necessary,
+          kMediumShortLayers * short_work.issued +
+              kMediumFullLayers * full_work.issued};
 }
 
 bool IsFullMediumLayer(int layer) {
@@ -258,9 +258,9 @@ bool IsFullMediumLayer(int layer) {
 
 template <typename Fn>
 void ForEachMediumLayer(const AttentionParams& short_layer,
-                     const AttentionParams& full_layer,
-                     const Operands& short_ops, const Operands& full_ops,
-                     Fn&& fn) {
+                        const AttentionParams& full_layer,
+                        const Operands& short_ops, const Operands& full_ops,
+                        Fn&& fn) {
   for (int layer = 0; layer < kMediumLayers; ++layer) {
     const bool full = IsFullMediumLayer(layer);
     fn(full ? full_layer : short_layer, full ? full_ops : short_ops);
@@ -428,9 +428,9 @@ AttentionParams MediumShape() {
   return p;
 }
 
-// One mixed composition over the 13 short and 7 full layers of the medium shape.
-// The row states the step's own shape string, so a reader compares it with a
-// trace or a roofline row without a conversion.
+// One mixed composition over the 13 short and 7 full layers of the medium
+// shape. The row states the step's own shape string, so a reader compares it
+// with a trace or a roofline row without a conversion.
 void MeasureMixedForward(BenchReport* report, Harness* harness,
                          const AttentionParams& short_layer,
                          const AttentionParams& full_layer,
@@ -440,9 +440,10 @@ void MeasureMixedForward(BenchReport* report, Harness* harness,
   SelectAttentionArm(arm);
   if (arm != AttentionArm::kCublas &&
       (!UseHopperAttention(short_layer) || !UseHopperAttention(full_layer))) {
-    std::fprintf(stderr,
-                 "attention_benchmark: the tile does not take the medium shape; "
-                 "run --paths cublas for the baseline\n");
+    std::fprintf(
+        stderr,
+        "attention_benchmark: the tile does not take the medium shape; "
+        "run --paths cublas for the baseline\n");
     std::exit(3);
   }
   const Work mixed = MixedWork(short_layer, full_layer);
@@ -457,10 +458,11 @@ void MeasureMixedForward(BenchReport* report, Harness* harness,
   const double flops = 4.0 * mixed.necessary * short_layer.head_dim;
   MeasureRow(report, harness, row, flops, /*iters=*/0, [&] {
     ForEachMediumLayer(short_layer, full_layer, short_ops, full_ops,
-                    [](const AttentionParams& p, const Operands& o) {
-                      nanochat::kernels::AttentionForward(
-                          p, o.q.ptr, o.k.ptr, o.v.ptr, o.out.ptr, o.stats.ptr);
-                    });
+                       [](const AttentionParams& p, const Operands& o) {
+                         nanochat::kernels::AttentionForward(
+                             p, o.q.ptr, o.k.ptr, o.v.ptr, o.out.ptr,
+                             o.stats.ptr);
+                       });
   });
   SelectAttentionArm(AttentionArm::kAuto);
 }
@@ -486,11 +488,12 @@ void MeasureMixedBackward(BenchReport* report, Harness* harness,
   const double flops = 8.0 * mixed.necessary * short_layer.head_dim;
   MeasureRow(report, harness, row, flops, /*iters=*/0, [&] {
     ForEachMediumLayer(short_layer, full_layer, short_ops, full_ops,
-                    [](const AttentionParams& p, const Operands& o) {
-                      nanochat::kernels::AttentionBackward(
-                          p, o.q.ptr, o.k.ptr, o.v.ptr, o.stats.ptr, o.dout.ptr,
-                          o.out.ptr, o.dq.ptr, o.dk.ptr, o.dv.ptr);
-                    });
+                       [](const AttentionParams& p, const Operands& o) {
+                         nanochat::kernels::AttentionBackward(
+                             p, o.q.ptr, o.k.ptr, o.v.ptr, o.stats.ptr,
+                             o.dout.ptr, o.out.ptr, o.dq.ptr, o.dk.ptr,
+                             o.dv.ptr);
+                       });
   });
 }
 
@@ -564,7 +567,7 @@ void MeasureTranspose(BenchReport* report, Harness* harness, Rng* rng,
 }
 
 void RunMedium(BenchReport* report, Harness* harness, Rng* rng,
-            const Paths& paths) {
+               const Paths& paths) {
   AttentionParams short_layer = MediumShape();
   short_layer.window_left = 256;
   AttentionParams full_layer = MediumShape();

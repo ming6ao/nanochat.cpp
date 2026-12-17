@@ -79,9 +79,9 @@ void BenchShape(BenchReport* report, Harness* harness, Rng* rng, int rows,
   });
 }
 
-// One backward call at the medium shape: the saved input, the incoming gradient,
-// and the reciprocal standard deviation are read; the input gradient is
-// written.
+// One backward call at the medium shape: the saved input, the incoming
+// gradient, and the reciprocal standard deviation are read; the input gradient
+// is written.
 void BenchBackward(BenchReport* report, Harness* harness, Rng* rng, int rows,
                    int dim, int iters) {
   const nanochat::RmsNormParams p = ParamsFor(rows, dim);
