@@ -25,7 +25,7 @@ tools/nanochat bench -- <benchmark>       # T3-style micro-benchmark under the b
 | `qk_prep_bench.cc` | Decomposed vs seam-fused vs combined-fused QkPrep, tiny and medium shapes, one row per arm. |
 | `decode_kernels.h`, `decode_kernels.cu` | Capture-safe (stream-taking) mirrors of the decode-path seam ops. |
 | `decode_fused_bench.cc` | Batch-1 decode baseline: eager seam path vs `cuBLAS + CUDA Graphs`, as two rows. |
-| `big_step_bench.cc` | The reference step's pass families: classifier, embedding, value gate, smear, and AdamW, forward and backward. |
+| `step_passes_bench.cc` | The reference step's pass families: classifier, embedding, value gate, smear, and AdamW, forward and backward. |
 | `build_config_test.cc` | CPU smoke test for the precision config and the sandbox guard. |
 | `muon_fused_gemm.h`, `muon_fused_gemm.cuh`, `muon_fused_gemm.cu` | Muon fusion prototype (Phase 1): the device-side batched fp32 GEMM of one Polar Express iteration, all five operand forms. |
 | `muon_fused_gemm_test.cc` | Five-form correctness of the prototype against the seam GEMM (cuBLAS), including the wide-branch side selector. |
@@ -192,7 +192,7 @@ From the existing `muon_benchmark` rows at the two profiles the plan measures
 tools/nanochat bench -- bazel-bin/backends/cuda/kernels/muon_benchmark \
   --profile h100 --muon --json
 tools/nanochat bench -- bazel-bin/backends/cuda/kernels/muon_benchmark \
-  --profile anchor_reference --muon --json
+  --profile anchor_medium --muon --json
 ```
 
 Three rows give the share without any new kernel. `polar:<shape>:step` is the
@@ -346,12 +346,12 @@ both` states the middle window instead or beside it.
 tools/nanochat build //dev/kernels:wgmma_bench
 ```
 
-On a GPU the host cannot reach, one Modal GPU job builds and runs it, and that
-one job states every row set in one `nanochat.bench.v3` document:
+The Modal job registry no longer carries `wgmma_bench`; the rows are retired
+probe records. Build and run the target directly on a host that has a Hopper
+GPU:
 
 ```bash
-modal run tools/modal/app.py::gpu_job --name wgmma_bench \
-  --argv '["--rows","all","--json"]'
+tools/nanochat build //dev/kernels:wgmma_bench
 ```
 
 `--rows all` is the default, so the same job with no `--argv` states the same

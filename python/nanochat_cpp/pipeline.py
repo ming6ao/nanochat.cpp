@@ -169,17 +169,17 @@ PROFILES = {
                            hidden_dim=512, seq_len=64, vocab_size=487,
                            padded_vocab_size=512, window_pattern="L"),
     # The three benchmark anchors. The small anchor maximizes throughput at
-    # depth 8, the reference anchor replaces the old sequence-1024 throughput
+    # depth 8, the medium anchor replaces the old sequence-1024 throughput
     # shape, and the large anchor measures depth 24. The sweep of
     # `tools/modal/app.py` selected the sequence and batch of each shape:
-    # small sequence 2048 batch 116, reference sequence 2048 batch 27, and
+    # small sequence 2048 batch 116, medium sequence 2048 batch 27, and
     # large sequence 1024 batch 30. A job states the batch and grad accum;
     # this table owns the model shape.
     "anchor_small": api.Config(num_layers=8, num_heads=4, num_kv_heads=2,
                                hidden_dim=512, seq_len=2048, vocab_size=32768,
                                padded_vocab_size=32768,
                                window_pattern="SSL"),
-    "anchor_reference": api.Config(num_layers=20, num_heads=10, num_kv_heads=5,
+    "anchor_medium": api.Config(num_layers=20, num_heads=10, num_kv_heads=5,
                                    hidden_dim=1280, seq_len=2048,
                                    vocab_size=32768, padded_vocab_size=32768,
                                    window_pattern="SSL"),

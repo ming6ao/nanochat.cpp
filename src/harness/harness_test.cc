@@ -124,7 +124,7 @@ TEST(HarnessTest, Mfu) {
              "ComputeMfu clamps a share above 1.0");
 }
 
-// The 20-layer reference anchor shape: the `anchor_reference` profile of the
+// The default throughput shape: the `anchor_medium` profile of the
 // chain, which is the default of `tools/nanochat roofline`. The command is
 //
 //   tools/nanochat roofline --device h100 --precision bf16 --batch 27
@@ -137,56 +137,56 @@ TEST(HarnessTest, Mfu) {
 // estimator, or a counter row that changes, breaks this test rather than a
 // document.
 //
-// The shape is not written here. It comes from `ReferenceThroughputConfig`,
+// The shape is not written here. It comes from `DefaultThroughputConfig`,
 // which is also the default of `tools/nanochat roofline`, so the numbers below
 // pin the default report and not a private copy of it.
-TEST(HarnessTest, BigShapeRoofline) {
-  const Config config = nanochat::ReferenceThroughputConfig();
+TEST(HarnessTest, DefaultThroughputRoofline) {
+  const Config config = nanochat::DefaultThroughputConfig();
   ExpectNear(static_cast<double>(config.num_layers), 20.0, 1e-9,
-             "reference shape layers");
+             "default shape layers");
   ExpectNear(static_cast<double>(config.num_heads), 10.0, 1e-9,
-             "reference shape heads");
+             "default shape heads");
   ExpectNear(static_cast<double>(config.num_kv_heads), 5.0, 1e-9,
-             "reference shape kv-heads");
+             "default shape kv-heads");
   ExpectNear(static_cast<double>(config.hidden_dim), 1280.0, 1e-9,
-             "reference shape hidden");
+             "default shape hidden");
   ExpectNear(static_cast<double>(config.seq_len), 2048.0, 1e-9,
-             "reference shape seq");
+             "default shape seq");
   ExpectNear(static_cast<double>(config.padded_vocab_size), 32768.0, 1e-9,
-             "reference shape padded vocab");
-  EXPECT_TRUE(config.window_pattern == "SSL") << "reference shape window";
+             "default shape padded vocab");
+  EXPECT_TRUE(config.window_pattern == "SSL") << "default shape window";
 
-  nanochat::ModelPlan plan = nanochat::ReferenceThroughputPlan();
+  nanochat::ModelPlan plan = nanochat::DefaultThroughputPlan();
   ExpectNear(static_cast<double>(plan.batch), 27.0, 1e-9,
-             "reference shape batch");
-  EXPECT_TRUE(plan.device_name == "h100") << "reference shape device";
+             "default shape batch");
+  EXPECT_TRUE(plan.device_name == "h100") << "default shape device";
   ExpectNear(static_cast<double>(plan.total_tokens), 5.84e9, 1.0,
-             "reference run length");
+             "default run length");
   plan.build = nanochat::ComputePrecision::kBf16;
 
   // About 2.7368e9 FLOP per token at this sequence, over 55296 tokens per
   // step.
   const double per_token = nanochat::EstimateFlopsPerToken(config);
-  ExpectNear(per_token, 2.7368e9, 1.0e5, "reference shape FLOPs per token");
+  ExpectNear(per_token, 2.7368e9, 1.0e5, "default shape FLOPs per token");
   ExpectNear(per_token * 55296.0, 151.33e12, 0.05e12,
-             "reference shape FLOPs per step");
+             "default shape FLOPs per step");
 
   // The default reports the shipped stage, which runs the orthogonalisation.
   ExpectNear(static_cast<double>(plan.muon_ns_steps), 5.0, 1e-9,
-             "reference shape Muon iterations");
+             "default shape Muon iterations");
   const nanochat::PerformanceEstimate estimate =
       nanochat::EstimatePerformance(config, plan);
   ExpectNear(1000.0 * estimate.step_seconds, 187.92, 0.05,
-             "reference shape roofline with the Muon arithmetic, ms");
+             "default shape roofline with the Muon arithmetic, ms");
   ExpectNear(estimate.optimizer_flops, 10.59e12, 0.01e12,
-             "reference shape Muon FLOPs per step");
+             "default shape Muon FLOPs per step");
   ExpectNear(estimate.model_mfu, 0.8143, 5e-4,
-             "reference shape MFU once the Muon arithmetic is counted");
+             "default shape MFU once the Muon arithmetic is counted");
   ExpectNear(static_cast<double>(estimate.tokens_per_step), 55296.0, 1e-9,
-             "reference shape tokens per step");
+             "default shape tokens per step");
   // 5.84 billion tokens at 55296 per step, rounded up.
   ExpectNear(static_cast<double>(estimate.steps), 105614.0, 1e-9,
-             "reference shape run steps");
+             "default shape run steps");
 
   // The structural row: the same plan with the iterations left out, which is
   // the shape of the model alone and the denominator the optimizer row divides.
@@ -194,9 +194,9 @@ TEST(HarnessTest, BigShapeRoofline) {
   const nanochat::PerformanceEstimate without_muon =
       nanochat::EstimatePerformance(config, plan);
   ExpectNear(1000.0 * without_muon.step_seconds, 177.21, 0.05,
-             "reference shape roofline without the Muon arithmetic, ms");
+             "default shape roofline without the Muon arithmetic, ms");
   ExpectNear(without_muon.model_mfu, 0.8635, 5e-4,
-             "reference shape roofline MFU without the Muon arithmetic");
+             "default shape roofline MFU without the Muon arithmetic");
 }
 
 TEST(HarnessTest, MuonFlops) {

@@ -81,7 +81,7 @@ you cite a number. The commands and the shape are still correct:
 ```bash
 tools/nanochat bench muon_bench -- --parts sync --json
 tools/nanochat bench muon_bench -- --parts stage --sizes h100 --muon --json
-tools/nanochat bench muon_bench -- --parts stage --sizes anchor_reference --muon --json
+tools/nanochat bench muon_bench -- --parts stage --sizes anchor_medium --muon --json
 ```
 
 **Dispatch.** Time an empty launch at one block, at the resident grid, and at
@@ -139,7 +139,7 @@ comprehensive.
 
 `step_bench` (`src/harness/step_bench_command.cc`) now reports:
 
-- `mfu`, the reference MFU over the declared build-precision peak, and `mfu_raw`,
+- `mfu`, the model MFU over the declared build-precision peak, and `mfu_raw`,
   the unclamped value, with `mfu_out_of_range` when any row exceeds 1.0;
 - `precision_weighted_mfu`, the model rate over the harmonic peak of the
   operation precision assignment, beside `weighted_peak_flops`;
@@ -163,7 +163,7 @@ The benchmark keeps three shapes, one per anchor. Each anchor keeps head width
 | Anchor | Layers | Hidden | Heads | KV heads | Sequence | Batch | Tokens per step |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | small | 8 | 512 | 4 | 2 | 2048 | 116 | 237,568 |
-| reference | 20 | 1280 | 10 | 5 | 2048 | 27 | 55,296 |
+| medium | 20 | 1280 | 10 | 5 | 2048 | 27 | 55,296 |
 | large | 24 | 1536 | 12 | 12 | 1024 | 30 | 30,720 |
 
 `model_fit.py --anchors` produces the candidate batches from the memory model.
@@ -184,7 +184,7 @@ runs:
 
 ```bash
 modal run tools/modal/app.py::gpu_job --name base_bench --argv \
-  '{"job": {"profile": "anchor_reference", "batch": 27, "grad_accum": 1,
+  '{"job": {"profile": "anchor_medium", "batch": 27, "grad_accum": 1,
             "corpus": "files",
             "corpus_path": "/runs/corpus/h100-42ff097e4481",
             "tokenizer_path": "/runs/corpus/h100-42ff097e4481/tokenizer.nctoken"},
@@ -192,7 +192,7 @@ modal run tools/modal/app.py::gpu_job --name base_bench --argv \
 ```
 
 The report states the base stage's steady window, its compute/data/other split,
-the reference MFU, the roofline attainment, the spread across runs, and the
+the model MFU, the roofline attainment, the spread across runs, and the
 hardware snapshot before and after the run. The Modal wrapper samples
 `nvidia-smi` while the step loop runs, so peak memory use, clock range, power
 draw, and temperature travel beside the rate.
@@ -201,24 +201,24 @@ The measured anchor results are in `docs/baselines.json`. The small anchor is
 input bound: the loader adds 37.42 ms of its 332.62 ms base step, and its loss
 under the default optimizer rates diverges to a missing value after step 3.
 The timing rows remain valid, and the metrics serializer writes `null` for a
-non-finite value so every step remains in the record. The reference and large
+non-finite value so every step remains in the record. The medium and large
 base stages are compute bound: the loader adds 0.56 ms and 0.63 ms, their
 median steps are 434.97 ms and 442.16 ms, their model MFU is 35.19 percent and
 32.35 percent, and their sampled memory is 87.9 percent and 91.6 percent of the
 device total.
 
-`step_suite` runs the three selected anchor shapes on the H100 leg:
+`step_bench_suite` runs the three selected anchor shapes on the H100 leg:
 
 ```bash
-modal run tools/modal/app.py::gpu_job --name step_suite --argv \
+modal run tools/modal/app.py::gpu_job --name step_bench_suite --argv \
   '{"runs": 3}'
 ```
 
-`step_suite` accepts a `sweep` list instead of `shapes` to run candidates. Each
+`step_bench_suite` accepts a `sweep` list instead of `shapes` to run candidates. Each
 candidate names an anchor, a sequence, and a batch. The job records rejected
 candidates with their sampled memory and MFU.
 
-`multi_bench` runs the same base-stage measurement on the eight-GPU H100 leg
+`base_bench_multi` runs the same base-stage measurement on the eight-GPU H100 leg
 (`H100X8` in `tools/modal/app.py`). The leg stays outside the chain leg table
 and only this job names it. A Modal workspace must grant eight H100 GPUs for
 this job: the check in `_check_gpus` stops a container with one GPU before the
@@ -232,7 +232,7 @@ the hardware and software facts, and compares a report with a stored baseline:
 ```bash
 PYTHONPATH=python python3 -m nanochat_cpp.bench_report \
   --bench report.json --baseline docs/baselines.json \
-  --name step_bench_reference_anchor --tolerance 0.05
+  --name step_bench_anchor_medium --tolerance 0.05
 ```
 
 A row that exceeds the baseline by more than the tolerance fails. A baseline
@@ -507,9 +507,9 @@ The container itself, its metadata block, and its version rules are
 
 ## The step budget: where the time goes, and what to try
 
-The tables below decompose one training step of the reference anchor shape:
+The tables below decompose one training step of the medium anchor shape:
 20 layers, hidden 1280, heads 10 and 5, batch 27, sequence 2048, and the `SSL`
-window. The `step_bench_reference_anchor` entry states the phase split. It
+window. The `step_bench_anchor_medium` entry states the phase split. It
 reads 428.67 ms a step against the 187.92 ms bound, which is 0.438 attainment
 and 35.70 percent model MFU.
 
@@ -539,8 +539,8 @@ same shape bind the phases to measured kernels:
 | Smear, forward and backward | 7.21 | part of 15.28 | — |
 | Value gate, forward and backward | 0.55 | part of 15.28 | — |
 
-The measured entries are `attention_reference_anchor_bf16`,
-`muon_stage_reference_anchor`, `reference_step_pass_bf16`, `rms_norm_bf16`,
+The measured entries are `attention_anchor_medium_bf16`,
+`muon_stage_anchor_medium`, `step_passes_anchor_medium_bf16`, `rms_norm_bf16`,
 `qk_prep_bf16`, and `pointwise_bf16` of `docs/baselines.json`. Attention is
 the family furthest from its bound, at 0.328 of it. The optimizer stage reads
 0.501 of its bound, and the classifier reads 0.288.
@@ -595,7 +595,7 @@ Benchmarks to use, one per family and one file per family: the per-family
 (`rms_norm_benchmark`, `pointwise_benchmark`, `grad_norm_benchmark`,
 `attention_benchmark`, `muon_benchmark`, `gemm_benchmark`), the prototype row
 sets under `dev/kernels/` (`qk_prep_bench`, `decode_fused_bench`,
-`big_step_bench`, `wgmma_bench`), and `nanochat_cli eval_bench`. `tools/nanochat bench` names
+`step_passes_bench`, `wgmma_bench`), and `nanochat_cli eval_bench`. `tools/nanochat bench` names
 each of them.
 
 The checklist orders the parts by hand. For the loop that measures the split
@@ -646,7 +646,7 @@ tools/nanochat bench -- bazel-bin/src/nanochat_cli eval_bench --batch 16 --seq 1
 ### The forward rate, and the batch it takes
 
 The evaluation path is one forward pass under `NoGradGuard`, so its arithmetic
-is one third of a training step. `nanochat_cli eval_bench` at the reference
+is one third of a training step. `nanochat_cli eval_bench` at the default throughput
 shape reports one point at the maximum batch that fits. One H100 80GB HBM3 at
 bf16, five forwards and one warm-up:
 
@@ -694,9 +694,9 @@ optimizer step in one document. `gemm_wgmma_production` and
 `rms_norm_bf16`, `grad_norm_bf16`, `qk_prep_bf16`, and `decode_bf16` state the
 four families below the ridge point, the fusion boundary, and the batch-1
 decode step. `pointwise_bf16`, `rms_norm_bf16`, and `grad_norm_bf16` include
-the reference-anchor rows and backward passes. `attention_reference_anchor_bf16`
-and `reference_step_pass_bf16` state the attention and remaining pass families
-at the reference anchor shape, and `big_step_bench` is the shared `dev/kernels`
+the medium-anchor rows and backward passes. `attention_anchor_medium_bf16`
+and `step_passes_anchor_medium_bf16` state the attention and remaining pass families
+at the medium anchor shape, and `step_passes_bench` is the shared `dev/kernels`
 binary for the classifier, embedding, value gate, smear, and AdamW rows. Each
 names the command that produced it, so a reader runs it again instead of
 trusting a number.
@@ -1216,7 +1216,7 @@ that no other file holds.
 
 ### 2026-12-17 — the maximum-batch evaluation point on the H100
 
-`nanochat_cli eval_bench` ran at the reference throughput shape through the H100
+`nanochat_cli eval_bench` ran at the default throughput shape through the H100
 leg of the Modal image to find the maximum batch that fits and its rate. The
 binary is a command of the stage binary that the image already builds.
 

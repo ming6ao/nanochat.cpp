@@ -246,7 +246,7 @@ The tree has two *purposes*, not two tables:
 
 | Function | Rate it reads | Use |
 |---|---|---|
-| `PeakFlopsForDevice` | `reference_peak_flops` | The reference MFU line |
+| `PeakFlopsForDevice` | `reference_peak_flops` | The model MFU line |
 | `PeakFlopsForCompute` | `PeakFlopsFor(profile, precision)` | The project MFU line, per operation |
 
 Both read the one declaration. A GPU whose reference recipe counts at bf16
@@ -426,16 +426,16 @@ It is the memory-bound family [the roofline](#the-roofline) predicts, and the
 figure is for one device, because the optimizer row is replicated ([the numbers
 a benchmark reports](#the-numbers-a-benchmark-reports)).
 
-### The reference throughput shape
+### The default throughput shape
 
-`tools/nanochat roofline` reports the reference shape when no model flag is
-passed, because that is the shape a throughput number is read at. The shape is
+`tools/nanochat roofline` reports the default throughput shape when no model flag
+is passed, because that is the shape a throughput number is read at. The shape is
 20 layers of width 1280, ten query heads over five key-value heads, 2048 tokens
 of context, 32768 words, and the `SSL` window, at one micro-batch of
 twenty-seven sequences. The shape has one home,
-`nanochat::ReferenceThroughputConfig` in
+`nanochat::DefaultThroughputConfig` in
 [../include/nanochat/mfu.h](../include/nanochat/mfu.h), so the tool, the test,
-and the chain's `anchor_reference` profile cannot drift. The plan beside it
+and the chain's `anchor_medium` profile currently match. The plan beside it
 takes the five Polar Express iterations the shipped optimizer runs, so the
 report describes the stage a run takes and not the model alone.
 
@@ -478,7 +478,7 @@ document.
    arithmetic itself. A faster GEMM therefore pays twice: once in the forward
    and backward, and once here. The bound is optimistic on this row in a way the
    other rows are not. The measured stage is 27.60 ms on one H100 SXM GPU
-   ([baselines.json](baselines.json), `muon_stage_reference_anchor`). The
+   ([baselines.json](baselines.json), `muon_stage_anchor_medium`). The
    fraction is therefore 0.50, and not the 1.0 that a bound of 13.84 ms would
    suggest.
 3. **The precision a report uses follows the build.** `--precision auto` reads
@@ -733,24 +733,24 @@ The three benchmark anchors of
 | Revision | Device | Build | Precision | Configuration | Bound | Measured | Fraction | Validated on | Gap cause |
 |---|---|---|---|---|---|---|---|---|---|
 | `473108e` | 1 x H100 | bf16 | bf16 | small anchor: d8, hidden 512, sequence 2048, batch 116, grad-accum 1 | 100.77 ms | 294.35 ms | 0.342 | NVIDIA H100 80GB HBM3 | Three runs of twelve timed steps after three warm-up steps; run range 294.34 to 294.71 ms; model MFU 23.87 percent, 236.1 model TFLOP/s, 237,568 tokens per step; peak memory 72,689 MiB, 89.1 percent of the device total |
-| `473108e` | 1 x H100 | bf16 | bf16 | reference anchor: d20, hidden 1280, sequence 2048, batch 27, grad-accum 1 | 187.92 ms | 434.97 ms | 0.432 | NVIDIA H100 80GB HBM3 | Three runs; run range 434.74 to 435.32 ms; model MFU 35.19 percent, 348.0 model TFLOP/s, 55,296 tokens per step; peak memory 71,725 MiB, 87.9 percent |
+| `473108e` | 1 x H100 | bf16 | bf16 | medium anchor: d20, hidden 1280, sequence 2048, batch 27, grad-accum 1 | 187.92 ms | 434.97 ms | 0.432 | NVIDIA H100 80GB HBM3 | Three runs; run range 434.74 to 435.32 ms; model MFU 35.19 percent, 348.0 model TFLOP/s, 55,296 tokens per step; peak memory 71,725 MiB, 87.9 percent |
 | `473108e` | 1 x H100 | bf16 | bf16 | large anchor: d24, hidden 1536, sequence 1024, batch 30, grad-accum 1 | 194.83 ms | 442.16 ms | 0.441 | NVIDIA H100 80GB HBM3 | Three runs; run range 441.96 to 442.41 ms; model MFU 32.35 percent, 319.9 model TFLOP/s, 30,720 tokens per step; peak memory 74,683 MiB, 91.6 percent |
 
-The small and large anchor rows come from the `step_bench_small_anchor` and
-`step_bench_large_anchor` entries of `docs/baselines.json`. The reference
-anchor row comes from `base_bench_reference_anchor`, the base stage over the
+The small and large anchor rows come from the `step_bench_anchor_small` and
+`step_bench_anchor_large` entries of `docs/baselines.json`. The medium
+anchor row comes from `base_bench_anchor_medium`, the base stage over the
 real corpus, which is the maintained base-training baseline. Each entry states
-the run count, the spread, the hardware record, the reference MFU, the
+the run count, the spread, the hardware record, the model MFU, the
 precision-weighted MFU, the optimizer share, the memory share, and the roofline
 attainment. The step benchmark measures random tokens and excludes the corpus
 loader, the log, the checkpoint write, and evaluation. The base-stage runs over
 the real corpus for the other anchors are recorded beside them as
-`base_bench_small_anchor` and `base_bench_large_anchor`.
+`base_bench_anchor_small` and `base_bench_anchor_large`.
 
 ### The split at the throughput shape
 
-The reference throughput shape is the reference anchor, batch 27 of sequence
-2048. The `step_bench_reference_anchor` entry states the phase split, and the
+The default throughput shape is the medium anchor, batch 27 of sequence
+2048. The `step_bench_anchor_medium` entry states the phase split, and the
 family entries at the same shape bind the phases to measured kernels.
 
 | Phase | Measured (ms) | Bound (ms) | Fraction |
@@ -760,7 +760,7 @@ family entries at the same shape bind the phases to measured kernels.
 | Optimizer | 31.96 | 13.84 | 0.433 |
 | **Step** | **428.67** | **187.92** | **0.438** |
 
-The family measurements at the reference anchor shape:
+The family measurements at the medium anchor shape:
 
 | Family | Measured (ms) | Bound (ms) | Fraction |
 |---|---:|---:|---:|
@@ -777,7 +777,7 @@ Three results follow.
 
 1. **The GEMM and the optimizer hold most of the gap.** The model GEMM rows
    are 72.5 percent of the bound, and the optimizer stage reads 27.60 ms
-   against 13.84 ms. The reference step reads 35.70 percent model MFU.
+   against 13.84 ms. The medium step reads 35.70 percent model MFU.
 2. **Attention is the furthest family from its bound.** The mixed forward and
    backward pair reads 55.54 ms against 18.21 ms, which is 0.328 of the bound.
    The classifier reads 15.01 ms against 4.33 ms, and the smear backward alone
@@ -858,15 +858,15 @@ in `//tests:device_profile_test`. Check 6 needs the A0 measurement.
 
 A dated record of a real run, newest first.
 
-### 2026-12-17 — the reference anchor replaces the big shape
+### 2026-12-17 — the medium anchor replaces the big shape
 
-`tools/nanochat roofline` now models the reference anchor shape: 20 layers,
+`tools/nanochat roofline` now models the medium anchor shape: 20 layers,
 hidden 1280, 10 query heads, 5 key-value heads, sequence 2048, batch 27. The
 bf16 bound is 187.92 ms at 55296 tokens per step, 294,255 tokens per second,
 and 81.4 percent model MFU. The reference budget of 5.84 billion tokens is
 105,614 steps.
 
-The reference anchor step benchmark is 428.67 ms, 353.0 model TFLOP/s,
+The medium anchor step benchmark is 428.67 ms, 353.0 model TFLOP/s,
 35.70 percent model MFU, and 0.438 of the bound. The base stage over the real
 corpus is 434.97 ms, 348.0 model TFLOP/s, 35.19 percent model MFU, and 0.432
 of the bound. The family benchmarks were refreshed at the same shape and

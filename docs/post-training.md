@@ -733,7 +733,7 @@ stay as recorded.
 |---|---|---|---|---|---|
 | Local CPU | `cpu` | none | `train` scope | Bazel | `//python:pipeline_test`, default loop |
 | Local GPU | `cuda` | GPU | `t1-gpu` queue job | Bazel | none: the chain's device leg is retired by the pointwise floor |
-| Modal | `cuda` | `sm_90` | `none` | container build, cache Volume, bf16 | the same entry point at a batch that clears the pointwise floor: the reference anchor clears it at batch 27. G1 and G3 pass ([modal: one leg, an H100 at bf16](#modal-one-leg-an-h100-at-bf16)) |
+| Modal | `cuda` | `sm_90` | `none` | container build, cache Volume, bf16 | the same entry point at a batch that clears the pointwise floor: the medium anchor clears it at batch 27. G1 and G3 pass ([modal: one leg, an H100 at bf16](#modal-one-leg-an-h100-at-bf16)) |
 | Modal CPU | `cpu` | none | `none` | container build, CPU config | verification only |
 
 The one Modal row is one run of one job: the H100
@@ -925,7 +925,7 @@ Two targets, one source:
   `rows * hidden` must reach 2.51 million, the `demo` shape is 4,096, and the
   committed corpus holds 119 tokens, so no batch reaches it. A device chain run
   states `rows * hidden` of at least 2.51 million, which is `h100` at batch 20
-  and the whole of the `anchor_reference` profile. The device path keeps its coverage from
+  and the whole of the `anchor_medium` profile. The device path keeps its coverage from
   the stage-level gates of `docs/testing.md` and from the two Modal legs.
 
 #### The two gates of the leg

@@ -462,7 +462,7 @@ bool IsComputeBound(double flops, double bytes, const PerformanceLimits& limits,
   return compute_seconds >= memory_seconds;
 }
 
-Config ReferenceThroughputConfig() {
+Config DefaultThroughputConfig() {
   Config config;
   config.num_layers = 20;
   config.num_heads = 10;
@@ -475,7 +475,7 @@ Config ReferenceThroughputConfig() {
   return config;
 }
 
-ModelPlan ReferenceThroughputPlan() {
+ModelPlan DefaultThroughputPlan() {
   ModelPlan plan;
   plan.device_name = "h100";
   plan.batch = 27;

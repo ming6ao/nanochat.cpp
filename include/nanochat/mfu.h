@@ -186,23 +186,24 @@ struct ModelPlan {
   int muon_ns_steps = 0;
 };
 
-// The throughput shape of the reference: 20 layers of width 1280, ten query
+// The default throughput shape: 20 layers of width 1280, ten query
 // heads over five key-value heads, 2048 tokens of context, a 32768 word
-// vocabulary, and the `SSL` window. It is the `anchor_reference` profile of the
-// chain, so a bound and a measurement state one shape.
+// vocabulary, and the `SSL` window. It is the `anchor_medium` profile of the
+// chain. It currently matches the `anchor_medium` profile, and it can move to another
+// anchor without renaming a benchmark entry.
 //
 // The estimator's fields it does not set keep the `Config` default, exactly as
 // a caller that passes the shape as flags leaves them. That is what makes the
 // report match a run: a flag overrides one field, and every other field stays.
-Config ReferenceThroughputConfig();
+Config DefaultThroughputConfig();
 
-// The plan that pairs with `ReferenceThroughputConfig`: one micro-batch of
+// The plan that pairs with `DefaultThroughputConfig`: one micro-batch of
 // twenty-seven sequences, which is 55296 tokens per optimizer step, and the
 // reference token budget of 5.84 billion at ratio 8, with the five Polar
 // Express iterations the shipped optimizer runs, read against the `h100` rate
 // table. A run length is in the plan because a step bound alone says nothing
 // about a run.
-ModelPlan ReferenceThroughputPlan();
+ModelPlan DefaultThroughputPlan();
 
 // The phase of one optimizer step that a counter row belongs. The names match
 // the phase split of the training log, so a bound and a measurement join phase

@@ -387,7 +387,7 @@ The kernels themselves are declared in kernels.md.
 
 ### The Muon step
 
-The twenty-layer shape is `PROFILES["anchor_reference"]` of
+The twenty-layer shape is `PROFILES["anchor_medium"]` of
 `python/nanochat_cpp/pipeline.py`: 20 layers, hidden 1280, 10 heads, 5
 key/value heads, sequence 2048. The Muon groups are the ones `muon_benchmark`
 builds:
@@ -464,8 +464,8 @@ never share one plan.
 
 ### The cost on the H100
 
-`tools/nanochat roofline` bounds one step of the twenty-layer reference anchor
-shape at batch 27:
+`tools/nanochat roofline` bounds one step of the default throughput shape, which
+is the twenty-layer `anchor_medium` shape at batch 27:
 
 ```bash
 tools/nanochat roofline --devices 1 --device h100 --precision bf16 \
@@ -488,15 +488,15 @@ orthogonalisation alone is 5.7 percent. The two optimizer rows do not move
 with the sequence length, because the Muon arithmetic reads the parameter
 stack alone.
 
-One measured run of `--profile anchor_reference --muon` on one H100 SXM GPU at bf16,
+One measured run of `--profile anchor_medium --muon` on one H100 SXM GPU at bf16,
 revision `473108e`:
 
 | Row | Per step |
 |---|---:|
-| `polar:anchor_reference:step`, the five Polar Express products | 16.41 ms |
-| `muon:anchor_reference:step`, ns=5, the shipped stage | 27.60 ms |
-| `muon:anchor_reference:step`, ns=1 | 10.48 ms |
-| `muon:anchor_reference:step`, ns=0, every operation but the iterations | 6.28 ms |
+| `polar:anchor_medium:step`, the five Polar Express products | 16.41 ms |
+| `muon:anchor_medium:step`, ns=5, the shipped stage | 27.60 ms |
+| `muon:anchor_medium:step`, ns=1 | 10.48 ms |
+| `muon:anchor_medium:step`, ns=0, every operation but the iterations | 6.28 ms |
 
 The products run at 65.2 percent of the bf16 peak and the stage at 36.4
 percent. The non-product part of the stage is 11.19 ms. The `ns=0` control
@@ -522,7 +522,7 @@ captures. A later caller that allocates inside a captured region fails the
 capture, and the fallback is the multi-launch path with one log line.
 
 ```bash
-tools/nanochat bench -- ./bazel-bin/src/nanochat_cli train --profile anchor_reference --muon
+tools/nanochat bench -- ./bazel-bin/src/nanochat_cli train --profile anchor_medium --muon
 ```
 
 The `muon:` rows carry `ns=` in the shape column and `polar:` carries the

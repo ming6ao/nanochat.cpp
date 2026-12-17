@@ -77,47 +77,47 @@ struct Row {
 // own: the MLP activation is `rows * 4 * hidden`, and the residual add is `rows
 // * hidden`. The last row is the demo profile's activation, which the class
 // refuses because one call would report a launch and not a rate.
-constexpr long long kBigRows = 55296LL;
-constexpr long long kBigHidden = 1280LL;
-constexpr long long kBigMlp = 5120LL;
+constexpr long long kMediumRows = 55296LL;
+constexpr long long kMediumHidden = 1280LL;
+constexpr long long kMediumMlp = 5120LL;
 constexpr Row kRows[] = {
-    {PointwiseOp::kReluSquare, kBigRows * kBigMlp, "relu^2 rows=55296 mlp=5120",
+    {PointwiseOp::kReluSquare, kMediumRows * kMediumMlp, "relu^2 rows=55296 mlp=5120",
      "forward"},
     {PointwiseOp::kReluSquare, 4096LL * 2048, "relu^2 rows=4096 mlp=2048",
      "forward"},
-    {PointwiseOp::kScaleAdd, kBigRows * kBigHidden,
+    {PointwiseOp::kScaleAdd, kMediumRows * kMediumHidden,
      "scale-add rows=55296 hidden=1280", "forward"},
     {PointwiseOp::kScaleAdd, 4096LL * 512, "scale-add rows=4096 hidden=512",
      "forward"},
-    // The reference step's pointwise codes, forward and backward. The step runs
+    // The medium step's pointwise codes, forward and backward. The step runs
     // kScale, kRsqrt, kAffine, kRowScale, kReluSquare, kScaleAdd, kSigmoid,
     // and kRotatePair over these row counts.
-    {PointwiseOp::kReluSquare, kBigRows * kBigMlp, "relu^2 rows=55296 mlp=5120",
+    {PointwiseOp::kReluSquare, kMediumRows * kMediumMlp, "relu^2 rows=55296 mlp=5120",
      "backward"},
-    {PointwiseOp::kScaleAdd, kBigRows * kBigHidden,
+    {PointwiseOp::kScaleAdd, kMediumRows * kMediumHidden,
      "scale-add rows=55296 hidden=1280", "backward"},
-    {PointwiseOp::kScale, kBigRows * kBigHidden, "scale rows=55296 hidden=1280",
+    {PointwiseOp::kScale, kMediumRows * kMediumHidden, "scale rows=55296 hidden=1280",
      "forward"},
-    {PointwiseOp::kScale, kBigRows * kBigHidden, "scale rows=55296 hidden=1280",
+    {PointwiseOp::kScale, kMediumRows * kMediumHidden, "scale rows=55296 hidden=1280",
      "backward"},
-    {PointwiseOp::kRsqrt, kBigRows * kBigHidden, "rsqrt rows=55296 hidden=1280",
+    {PointwiseOp::kRsqrt, kMediumRows * kMediumHidden, "rsqrt rows=55296 hidden=1280",
      "forward"},
-    {PointwiseOp::kRsqrt, kBigRows * kBigHidden, "rsqrt rows=55296 hidden=1280",
+    {PointwiseOp::kRsqrt, kMediumRows * kMediumHidden, "rsqrt rows=55296 hidden=1280",
      "backward"},
-    {PointwiseOp::kAffine, kBigRows * kBigHidden,
+    {PointwiseOp::kAffine, kMediumRows * kMediumHidden,
      "affine rows=55296 hidden=1280", "forward"},
-    {PointwiseOp::kAffine, kBigRows * kBigHidden,
+    {PointwiseOp::kAffine, kMediumRows * kMediumHidden,
      "affine rows=55296 hidden=1280", "backward"},
-    {PointwiseOp::kRowScale, kBigRows * kBigHidden,
+    {PointwiseOp::kRowScale, kMediumRows * kMediumHidden,
      "row-scale rows=55296 hidden=1280", "forward", 1280},
-    {PointwiseOp::kRowScale, kBigRows * kBigHidden,
+    {PointwiseOp::kRowScale, kMediumRows * kMediumHidden,
      "row-scale rows=55296 hidden=1280", "backward", 1280},
-    {PointwiseOp::kSigmoid, kBigRows * 5, "sigmoid rows=55296 kv=5", "forward"},
-    {PointwiseOp::kSigmoid, kBigRows * 5, "sigmoid rows=55296 kv=5",
+    {PointwiseOp::kSigmoid, kMediumRows * 5, "sigmoid rows=55296 kv=5", "forward"},
+    {PointwiseOp::kSigmoid, kMediumRows * 5, "sigmoid rows=55296 kv=5",
      "backward"},
-    {PointwiseOp::kRotatePair, kBigRows * 10 * 128,
+    {PointwiseOp::kRotatePair, kMediumRows * 10 * 128,
      "rotate-pair rows=55296 heads=10 dim=128", "forward", 128, 10, 2048},
-    {PointwiseOp::kRotatePair, kBigRows * 10 * 128,
+    {PointwiseOp::kRotatePair, kMediumRows * 10 * 128,
      "rotate-pair rows=55296 heads=10 dim=128", "backward", 128, 10, 2048},
 };
 

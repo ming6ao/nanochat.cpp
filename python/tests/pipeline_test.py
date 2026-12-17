@@ -138,7 +138,7 @@ class ProfileShapeTest(unittest.TestCase):
     def test_the_three_anchor_profiles_pin_the_selected_shapes(self) -> None:
         expected = {
             "anchor_small": (8, 512, 4, 2, 2048),
-            "anchor_reference": (20, 1280, 10, 5, 2048),
+            "anchor_medium": (20, 1280, 10, 5, 2048),
             "anchor_large": (24, 1536, 12, 12, 1024),
         }
         for name, values in expected.items():
