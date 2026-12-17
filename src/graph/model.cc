@@ -783,7 +783,7 @@ void TrainModel::BuildTrainWorkspace(int batch, int seq) {
   for (const BSlot& slot : byte_slots) {
     bytes += static_cast<std::size_t>(slot.count);
   }
-  bytes += 256;  // alignment slack
+  bytes += 4096;  // alignment slack
 
   workspace_.Reserve(bytes);
   workspace_.Reset();
@@ -895,7 +895,7 @@ void TrainModel::BuildEvalWorkspace(int batch, int seq) {
   for (const FSlot& slot : float_slots) {
     bytes += static_cast<std::size_t>(slot.count) * sizeof(float);
   }
-  bytes += 256;  // alignment slack
+  bytes += 4096;  // alignment slack
 
   eval_workspace_.Reserve(bytes);
   eval_workspace_.Reset();

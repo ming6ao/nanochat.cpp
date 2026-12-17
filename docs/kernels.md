@@ -871,7 +871,15 @@ the residual add: that pass moves `4 * rows * hidden` bytes at bf16. So a run
 on a GPU needs `rows * hidden` of at least 2.51 million. The
 `anchor_medium` profile clears it at 55,296 rows of hidden 1280. The `demo`
 and `standard` profiles do not. A run at one of those profiles now stops at its
-first elementwise pass. `//backends/cuda/kernels:pointwise_benchmark` states
+first elementwise pass.
+
+**Single-token decode is exempt.** The decode step runs one row through the
+inference graph, so its pointwise passes cannot grow to the floor, and refusing
+them would stop every generated token on a device. `src/graph/generate.cc`
+creates an `ops::PointwiseFloorExemption` for `num_tokens == 1` only. Prefill,
+evaluation, and training keep the rule. The inference workspace aligns every
+slot on sixteen bytes, so the hand GEMM's pointer rule holds at any sequence
+length. `//backends/cuda/kernels:pointwise_benchmark` states
 the rate of the passes that clear the floor, and
 `//backends/cuda/kernels:pointwise_class_test` states the rule.
 

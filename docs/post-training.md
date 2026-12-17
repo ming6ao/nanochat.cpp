@@ -961,6 +961,20 @@ reader from reading either as a pass.
 
 A dated record of a real run, newest first.
 
+### 2026-12-17 — the H100 chain over the long-prompt corpus
+
+One `pipeline_demo` run on the H100 leg at the `anchor_medium` profile,
+batch 27, with one base step, one SFT step, one RL step, one evaluator batch,
+and one sample. The corpus is `/runs/corpus/h100-long3`: its
+`conversations.json` holds 1,712-token prompts, and the job uses four prompts
+with four samples and one generated token. The 1,712-token prompt clears the
+pointwise prefill floor and is a multiple of 16; 16 rollout rows keep the
+weight-gradient contraction aligned. G1 and G3 passed: the base step read
+777.25 ms against the 187.919 ms prediction (ratio 4.136, 19.69 percent MFU),
+the RL checkpoint recorded stage `rl`, step 1, and bf16, and the delivered file
+`deliver/chatrl.ckpt` was written under the run directory. The whole chain took
+84.16 s.
+
 ### 2026-10-31 — the `demo` chain on three hosts
 
 The measured numbers in [the pipeline module](#the-pipeline-module), the

@@ -418,6 +418,22 @@ void BlockBackward(const BlockShape& shape, const BlockWeights& weights,
                    ComputeType* dx_in, ComputeType* x0_acc, float* resid_grad,
                    float* x0_lambda_grad);
 
+// Single-token decode runs one token through the inference graph. Its
+// pointwise passes cannot grow to the traffic floor because the decode shape
+// is one row, and refusing them would stop every generated token on a device.
+// The exemption applies only to that decode step (`num_tokens == 1`); a
+// training or prefill pass above the floor still enforces the rule.
+class PointwiseFloorExemption {
+ public:
+  explicit PointwiseFloorExemption(bool active);
+  ~PointwiseFloorExemption();
+  PointwiseFloorExemption(const PointwiseFloorExemption&) = delete;
+  PointwiseFloorExemption& operator=(const PointwiseFloorExemption&) = delete;
+
+ private:
+  bool active_;
+};
+
 }  // namespace ops
 }  // namespace nanochat
 

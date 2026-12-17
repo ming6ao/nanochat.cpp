@@ -798,10 +798,10 @@ def _files_corpus(job: "Job") -> dict:
     tokenizer is small, so it is copied into the run and published to the path
     the RL bridge reads, because the bridge cannot be told another path.
 
-    The SFT stage still trains on the committed conversations: this corpus
-    supplies pretraining text and the instruction set is the one the tree
-    holds, which is what the chain measured before the corpus grew
-    (``docs/post-training.md`` section 6).
+    The SFT and RL instruction set is the committed conversations unless the
+    corpus directory carries a ``conversations.json`` beside its manifest. A
+    device run uses long prompts that way: the pointwise traffic floor of
+    ``include/nanochat/pointwise_class.h`` refuses a short prompt prefill.
     """
     parquets = _corpus_files(job.corpus_path)
     if not parquets:
@@ -820,9 +820,13 @@ def _files_corpus(job: "Job") -> dict:
         shutil.copyfile(source, tokenizer)
     _check_vocabulary(job, tokenizer)
     conversations = root / CONVERSATIONS_NAME
-    conversations.write_text(
-        _json_text({"conversations": list(DEMO_CONVERSATIONS)}) + "\n",
-        encoding="utf-8")
+    source_conversations = Path(job.corpus_path) / CONVERSATIONS_NAME
+    if source_conversations.is_file():
+        shutil.copyfile(source_conversations, conversations)
+    else:
+        conversations.write_text(
+            _json_text({"conversations": list(DEMO_CONVERSATIONS)}) + "\n",
+            encoding="utf-8")
     published = _published_tokenizer()
     published.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(tokenizer, published)

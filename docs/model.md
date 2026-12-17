@@ -259,6 +259,9 @@ Design points:
   the config and `(batch, seq)`. One `Alloc`, bump-pointer assignment. This is
   the llm.c `ActivationTensors` pattern.
 - Norm statistics (`rstd`), optimizer moments, and master weights stay `float`.
+- Every arena slot starts on a 16-byte boundary, because device vector loads and
+  the hand GEMM require aligned pointers. The arena reserves alignment slack for
+  the padding.
 - `EmbeddingBackward` uses a **persistent** dense gradient buffer and zeroes only
   the touched rows (targets the largest measured hotspot).
 

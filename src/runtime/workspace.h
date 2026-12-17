@@ -35,7 +35,11 @@ class Workspace {
   template <typename T>
   T* Alloc(std::size_t count) {
     if (count == 0) return nullptr;
-    return static_cast<T*>(AllocRaw(count * sizeof(T), alignof(T)));
+    // Device vector loads and the hand GEMM require sixteen-byte pointers.
+    // Every slot takes that alignment, not only the type's natural one, so a
+    // float slot of an odd count cannot leave the next compute buffer off the
+    // boundary.
+    return static_cast<T*>(AllocRaw(count * sizeof(T), 16));
   }
 
   std::size_t bytes_reserved() const { return capacity_; }

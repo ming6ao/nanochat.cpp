@@ -71,6 +71,8 @@ const Caps& DeviceCaps() {
 // The message names the code, both numbers, and the change that clears the
 // rule. Rule 1 of that file is the record, and entry `pointwise_bf16` of
 // `docs/baselines.json` holds the rates of the passes that clear it.
+thread_local int g_pointwise_floor_exempt = 0;
+
 void RefusePointwiseBelowTheFloor(const PointwiseParams& params,
                                   const char* which) {
 #if defined(NANOCHAT_SIMULATOR)
@@ -78,6 +80,7 @@ void RefusePointwiseBelowTheFloor(const PointwiseParams& params,
   (void)which;
   return;
 #endif
+  if (g_pointwise_floor_exempt > 0) return;
   // The budget is built once: a pass reads it on every call, and a device's
   // rates are a constant of the run.
   static const pointwise_class::Budget budget = [] {
@@ -1753,6 +1756,15 @@ void BlockBackward(const BlockShape& shape, const BlockWeights& weights,
     kernels::SpanReduce(params, list_x0.spans(), list_x0.other(),
                         x0_lambda_grad);
   }
+}
+
+PointwiseFloorExemption::PointwiseFloorExemption(bool active)
+    : active_(active) {
+  if (active_) ++g_pointwise_floor_exempt;
+}
+
+PointwiseFloorExemption::~PointwiseFloorExemption() {
+  if (active_) --g_pointwise_floor_exempt;
 }
 
 }  // namespace ops
