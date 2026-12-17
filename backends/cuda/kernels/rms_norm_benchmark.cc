@@ -39,13 +39,33 @@ using nanochat::dev::ToStorage;
 
 constexpr char kUsage[] = "usage: rms_norm_benchmark";
 
-// One measured call, as one row's worth of the report.
-void BenchShape(BenchReport* report, Harness* harness, Rng* rng, int rows,
-                int dim, int iters) {
+nanochat::RmsNormParams ParamsFor(int rows, int dim) {
   nanochat::RmsNormParams p;
   p.rows = rows;
   p.dim = dim;
   p.eps = 1e-6f;
+  return p;
+}
+
+BenchRow RowFor(int rows, int dim, const char* suffix, const char* phase,
+                double bytes) {
+  char fields[64];
+  std::snprintf(fields, sizeof(fields), "r=%d:d=%d", rows, dim);
+  BenchRow row;
+  row.name = std::string("rms_norm:") + fields + suffix;
+  row.family = "rms_norm";
+  row.phase = phase;
+  row.bytes = bytes;
+  char shape[64];
+  std::snprintf(shape, sizeof(shape), "R=%d D=%d", rows, dim);
+  row.shape = shape;
+  return row;
+}
+
+// One measured forward call, as one row's worth of the report.
+void BenchShape(BenchReport* report, Harness* harness, Rng* rng, int rows,
+                int dim, int iters) {
+  const nanochat::RmsNormParams p = ParamsFor(rows, dim);
   DevBuf<ComputeType> x(ToStorage(RandomVec(rows * dim, rng)));
   DevBuf<ComputeType> out(rows * dim);
   DevBuf<float> rstd(rows);
@@ -53,19 +73,7 @@ void BenchShape(BenchReport* report, Harness* harness, Rng* rng, int rows,
   // deviation is written per row.
   const double bytes =
       2.0 * rows * dim * sizeof(ComputeType) + rows * sizeof(float);
-
-  char fields[64];
-  std::snprintf(fields, sizeof(fields), "r=%d:d=%d", rows, dim);
-  BenchRow row;
-  row.name = std::string("rms_norm:") + fields;
-  // The kernel's family: the model prices the norm in its aggregate row.
-  row.family = "rms_norm";
-  row.phase = "forward";
-  row.bytes = bytes;
-  char shape[64];
-  std::snprintf(shape, sizeof(shape), "R=%d D=%d", rows, dim);
-  row.shape = shape;
-
+  const BenchRow row = RowFor(rows, dim, "", "forward", bytes);
   MeasureRow(report, harness, row, /*flops=*/0.0, iters, [&] {
     nanochat::kernels::RmsNormForward(p, x.ptr, out.ptr, rstd.ptr);
   });
@@ -76,10 +84,7 @@ void BenchShape(BenchReport* report, Harness* harness, Rng* rng, int rows,
 // written.
 void BenchBackward(BenchReport* report, Harness* harness, Rng* rng, int rows,
                    int dim, int iters) {
-  nanochat::RmsNormParams p;
-  p.rows = rows;
-  p.dim = dim;
-  p.eps = 1e-6f;
+  const nanochat::RmsNormParams p = ParamsFor(rows, dim);
   DevBuf<ComputeType> x(ToStorage(RandomVec(rows * dim, rng)));
   DevBuf<ComputeType> dy(ToStorage(RandomVec(rows * dim, rng)));
   DevBuf<ComputeType> dx(rows * dim);
@@ -88,16 +93,7 @@ void BenchBackward(BenchReport* report, Harness* harness, Rng* rng, int rows,
   nanochat::kernels::Synchronize();
   const double bytes =
       3.0 * rows * dim * sizeof(ComputeType) + rows * sizeof(float);
-  char fields[64];
-  std::snprintf(fields, sizeof(fields), "r=%d:d=%d", rows, dim);
-  BenchRow row;
-  row.name = std::string("rms_norm:") + fields + ":backward";
-  row.family = "rms_norm";
-  row.phase = "backward";
-  row.bytes = bytes;
-  char shape[64];
-  std::snprintf(shape, sizeof(shape), "R=%d D=%d", rows, dim);
-  row.shape = shape;
+  const BenchRow row = RowFor(rows, dim, ":backward", "backward", bytes);
   MeasureRow(report, harness, row, /*flops=*/0.0, iters, [&] {
     nanochat::kernels::RmsNormBackward(p, x.ptr, dy.ptr, rstd.ptr, dx.ptr);
   });

@@ -27,6 +27,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "backends/cuda/kernels/pointwise_class.h"  // IWYU pragma: keep
@@ -160,15 +161,10 @@ double ShareOfMemoryPeak(double bytes, double ms, const Budget& budget) {
 // The traffic of one backward pass: the saved inputs and the incoming
 // gradient are read, and the input gradients are written.
 double BackwardBytes(PointwiseOp op, long long count, int row_width) {
-  const int tensors = PassBytes(op, count, row_width) > 0.0
-                          ? nanochat::pointwise_class::PassTensors(op)
-                          : 0;
-  const double reads =
-      (1.0 + (tensors == 3 ? 1.0 : 0.0) + 1.0) * static_cast<double>(count);
-  const double writes =
-      (1.0 + (tensors == 3 || op == PointwiseOp::kRowScale ? 1.0 : 0.0)) *
-      static_cast<double>(count);
-  double transfers = reads + writes;
+  const bool two_inputs = nanochat::pointwise_class::PassTensors(op) == 3;
+  const bool writes_db = two_inputs || op == PointwiseOp::kRowScale;
+  double transfers = static_cast<double>(count) *
+                     (3.0 + (two_inputs ? 1.0 : 0.0) + (writes_db ? 1.0 : 0.0));
   if (row_width > 0) transfers += static_cast<double>(row_width);
   return transfers * static_cast<double>(sizeof(ComputeType));
 }
@@ -268,18 +264,12 @@ int main(int argc, char** argv) {
     params.beta = 1.0f;
     if (row.row_width > 0) params.row_width = row.row_width;
     if (row.op == PointwiseOp::kRotatePair) {
-      params.row_width = row.row_width > 0 ? row.row_width : 128;
-      params.heads = row.heads > 0 ? row.heads : 10;
-      params.seq = row.seq > 0 ? row.seq : table_seq;
+      params.heads = row.heads;
+      params.seq = row.seq;
       params.cos_table = static_cast<const float*>(cos_dev);
       params.sin_table = static_cast<const float*>(sin_dev);
     }
-    if (row.op == PointwiseOp::kRsqrt || row.op == PointwiseOp::kLog) {
-      // The kernel is allowed any finite input for a rate; zero would take the
-      // one branch of an unscaled transcendental that is not measured.
-      params.alpha = 1.0f;
-    }
-    const bool backward = std::string(row.phase) == "backward";
+    const bool backward = std::string_view(row.phase) == "backward";
     const double bytes = PassBytes(row.op, row.count, params.row_width);
     const double row_bytes =
         backward ? BackwardBytes(row.op, row.count, params.row_width) : bytes;
