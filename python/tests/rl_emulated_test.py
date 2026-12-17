@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -195,6 +196,27 @@ class RlEmulatedTest(unittest.TestCase):
         self.assertEqual(resumed_metadata["stage"], "rl")
         self.assertEqual(resumed_metadata["step"], 3)
 
+
+
+    def test_worker_stream_accepts_a_forced_id(self) -> None:
+        """The real worker writes a forced id with mask 0 through its cache."""
+        warm = self._warm_checkpoint()
+        argv = rl.worker_argv(self.worker, CONFIG, warm)
+        env = dict(os.environ)
+        env["NANOCHAT_SANDBOX_BACKEND"] = "none"
+        process = subprocess.Popen(
+            argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            text=True, bufsize=1, env=env)
+        client = rl._Worker(process)
+        try:
+            client.stream_begin([10, 20, 30], 3, 1, 1, 2, 0.0, 0, 1,
+                                [-1], -1)
+            reply = client.stream_step([7])
+            self.assertEqual(reply["tokens"], "7")
+            self.assertEqual(reply["masks"], "0")
+            client.stream_end()
+        finally:
+            client.close()
 
 
 if __name__ == "__main__":

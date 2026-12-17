@@ -13,6 +13,7 @@ load("//:nanochat.bzl", "gtest_deps", "nanochat_copts", "precision_defines")
 package(default_visibility = ["//visibility:public"])
 
 exports_files([
+    "data/numerics_emulator.bin",
     "data/rl_emulated_golden.json",
     "data/rl_trace.bin",
 ])
@@ -1247,6 +1248,56 @@ cc_test(
     tags = ["sim"],
 )
 
+# The compact numeric trace for the emulation tier: one small model reaches the
+# training, evaluation, generation, SFT, and RL phases. The committed golden
+# `tests/data/numerics_emulator.bin` is the CPU fp32 reference; the same test
+# compares the selected backend, including `--config=cudasim --config=sim`.
+cc_library(
+    name = "numerics_emulator_common",
+    hdrs = ["numerics_emulator_common.h"],
+    deps = [
+        ":numerics_trace",
+        "//include/nanochat:nanochat",
+    ],
+)
+
+cc_binary(
+    name = "numerics_emulator_emit",
+    srcs = ["numerics_emulator_emit_main.cc"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        ":numerics_emulator_common",
+        ":numerics_trace",
+        "//include/nanochat:nanochat",
+        "//src:model",
+    ],
+)
+
+cc_test(
+    name = "numerics_emulator_test",
+    srcs = ["numerics_emulator_test.cc"],
+    copts = _BACKEND_COPTS + nanochat_copts(),
+    defines = precision_defines(),
+    data = [
+        "data/loader_tokenizer.nctoken",
+        "data/numerics_emulator.bin",
+    ],
+    args = [
+        "$(rootpath data/numerics_emulator.bin)",
+        "$(rootpath data/loader_tokenizer.nctoken)",
+    ],
+    deps = [
+        ":numerics_emulator_common",
+        ":numerics_trace",
+        ":oracle_fixture",
+        "//include/nanochat:nanochat",
+        "//src:model",
+    ] + gtest_deps(),
+    size = "large",
+    tags = ["sim"],
+)
+
 # The golden-trace emitter, driven by `tools/dump_fixtures.py numerics`. It
 # writes one precision section of
 # `tests/data/models/nanochat-default/numerics_golden_10l.bin` from the CPU
@@ -1433,17 +1484,20 @@ test_suite(
 #
 # `numerics_trace_test` is deliberately absent: it is a ten-layer, five-step
 # trace that already takes 211 s on the reference loops, and the emulator runs
-# roughly two orders of magnitude slower than they do. The compact RL trace
-# (`rl_trace_test`, about 108 s) and the emulated worker bridge
-# (`//python:rl_emulated_test`, about 158 s) join this suite; the full suite is
-# about 370 s with the existing oracle and numeric legs.
+# roughly two orders of magnitude slower than they do. The compact traces
+# (`rl_trace_test` and `numerics_emulator_test`) and the emulated worker
+# bridges (`//python:rl_emulated_test` and `//python:sft_emulated_test`) join
+# this suite; the full suite is about 600 s with the existing oracle and
+# numeric legs.
 test_suite(
     name = "sim_graph",
     tests = [
         ":oracle_test",
         ":sim_numerics_test",
         ":rl_trace_test",
+        ":numerics_emulator_test",
         "//python:rl_emulated_test",
+        "//python:sft_emulated_test",
     ],
     tags = ["manual"],
 )
@@ -1589,6 +1643,7 @@ test_suite(name = "all", tests = [
     ":cuda_device_prop_abi_test",
     ":sim_numerics_test",
     ":rl_trace_test",
+    ":numerics_emulator_test",
     ":kernel_emu_test",
     ":replay_test",
     ":cuda_sim_test",

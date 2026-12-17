@@ -239,6 +239,9 @@ breaking change a caller of `nc.rl.run` must act on:
 | `nc.rl.run(..., checkpoint="sft.ckpt")` loaded `sft.ckpt` and then saved over it | it loads nothing and saves to `sft.ckpt` |
 | a warm start was implicit, from the save path | `nc.rl.run(..., warm_start="sft.ckpt", checkpoint="rl.ckpt")` names both paths |
 
+`rl.run` also takes `tool_forcing=True` by default: it uses the streaming
+worker protocol and the calculator hook. `tool_forcing=False` selects the
+batched `rollout` message.
 `checkpoint` remains optional for a run that only reports, and `config`
 remains optional for a caller that owns no shape. A stage that warm starts and
 saves must pass both arguments, which is what `nanochat_cpp.pipeline` does at

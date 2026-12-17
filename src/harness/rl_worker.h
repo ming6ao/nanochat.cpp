@@ -31,6 +31,23 @@
 //     rollout does not cross the ABI once per prompt
 //  (Part 1phase 5).
 //
+//   `stream_begin prompt_len=<int> num_prompts=<int> num_samples=<int>
+//                 max_tokens=<int> prompts=<ids> [temperature=<float>]
+//                 [top_k=<int>] [seed=<uint64>] [stop_id=<int>]
+//                 [bos_id=<int>] [stop_ids=<ids>]`
+//     Starts a streaming rollout for the Python tool-forcing driver. The worker
+//     keeps one KV cache per row and emits one column per `stream_step`.
+//
+//   `stream_step [forced=<ids>]`
+//     Advances one column. `forced[r] >= 0` overrides the sampled candidate for
+//     row `r` with a forced id and is written with mask 0; a missing or
+//     negative entry samples normally with mask 1. The worker discards the
+//     sampled candidate for a forced row, feeds the forced id on the next step,
+//     and drops a terminal token without emitting it (the terminal id is not
+//     appended, as in `GenerateBatch`).
+//
+//   `stream_end` -- drops the active streaming session.
+//
 //   `advantage batch=<int> seq=<int> num_passes=<int>
 //              examples_per_rank=<int> tokens=<ids> targets=<ids>
 //              advantages=<floats>`
@@ -53,6 +70,9 @@
 //     `masks` is aligned with `tokens` and holds 1 for a sampled id and 0 for a
 //  prompt (or prepended) id.
 //
+//   `stream_begin ok=1 rows=<int>`
+//   `stream_step ok=1 active=<int> tokens=<ids> masks=<ids>`
+//   `stream_end ok=1`
 //   `advantage ok=1 step=<> loss=<> grad_norm=<> valid_targets=<>`
 //   `pong ok=1`
 //   `save ok=1`
@@ -115,6 +135,21 @@ class RlWorker {
                 int prompt_len, const GenerateParams& params,
                 std::vector<GeneratedSequence>* out);
 
+  // --- Streaming rollout for the Python tool-forcing driver --------------
+  // The bridge decodes the emitted column, evaluates the calculator, and sends
+  // the next forced id per row. The worker keeps one KV cache per row and
+  // advances one column per `StreamStep`, so a forced token is fed through the
+  // cache exactly like a sampled token (the P1 protocol of post-training.md).
+  absl::Status StreamBegin(const std::vector<int>& prompts, int num_prompts,
+                           int prompt_len, int num_samples, int max_tokens,
+                           float temperature, int top_k, std::uint64_t seed,
+                           int stop_id, int bos_id,
+                           const std::vector<int>& stop_ids);
+  absl::Status StreamStep(const std::vector<int>& forced,
+                          std::vector<int>* tokens, std::vector<int>* masks,
+                          int* active);
+  void StreamEnd();
+
   // Writes the live model, the optimizer moments, and the step counter as a
   // checkpoint container. The status names the reason a write was refused.
   [[nodiscard]] absl::Status SaveCheckpoint(const std::string& path);
@@ -124,12 +159,33 @@ class RlWorker {
   int Serve(std::istream& in, std::ostream& out);
 
  private:
+  struct StreamRow {
+    std::unique_ptr<KvCache> cache;
+    int next = 0;
+    int emitted = 0;
+    bool active = false;
+    int stop = -1;
+  };
+
+  struct StreamState {
+    bool active = false;
+    int num_prompts = 0;
+    int num_samples = 0;
+    int max_tokens = 0;
+    float temperature = 1.0f;
+    int top_k = 0;
+    std::uint64_t seed = 42;
+    int step = 0;
+    std::vector<StreamRow> rows;
+  };
+
   // The model configuration the worker was built with; kept so the model can
   // be recreated and so a checkpoint can be described by its architecture.
   Config config_;
   std::unique_ptr<Model> model_;
   std::unique_ptr<Optimizer> optimizer_;
   int step_ = 0;
+  StreamState stream_;
 };
 
 }  // namespace nanochat

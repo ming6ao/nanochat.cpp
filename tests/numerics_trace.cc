@@ -247,10 +247,16 @@ void Report(const std::string& label, const std::string& message) {
 // as the trace this build computed. A missing section, a lost record, or a
 // changed shape fails here.
 bool SameSchema(const std::vector<Record>& got, const oracle::Fixture& golden,
-                const std::string& label) {
+                const std::string& label, bool require_all_sections) {
   const std::vector<std::string>& names = golden.names();
-  const std::size_t sections = TraceSections().size();
-  if (names.size() != got.size() * sections) {
+  if (got.empty() || names.empty() || names.size() % got.size() != 0) {
+    Report(label, "the fixture carries " + std::to_string(names.size()) +
+                      " records and this build computed " +
+                      std::to_string(got.size()) + " records");
+    return false;
+  }
+  const std::size_t sections = names.size() / got.size();
+  if (require_all_sections && sections != TraceSections().size()) {
     Report(label, "the fixture carries " + std::to_string(names.size()) +
                       " records and this build computed " +
                       std::to_string(got.size()) + " in " +
@@ -258,9 +264,24 @@ bool SameSchema(const std::vector<Record>& got, const oracle::Fixture& golden,
     return false;
   }
   for (std::size_t section = 0; section < sections; ++section) {
-    const std::string prefix = TraceSections()[section] + "/";
+    const std::size_t first = section * got.size();
+    const std::size_t slash = names[first].find('/');
+    if (slash == std::string::npos) {
+      Report(label, "record '" + names[first] + "' has no section prefix");
+      return false;
+    }
+    const std::string section_name = names[first].substr(0, slash);
+    bool known = false;
+    for (const std::string& candidate : TraceSections()) {
+      if (candidate == section_name) known = true;
+    }
+    if (!known) {
+      Report(label, "record '" + names[first] + "' names an unknown section");
+      return false;
+    }
+    const std::string prefix = section_name + "/";
     for (std::size_t i = 0; i < got.size(); ++i) {
-      const std::string& name = names[section * got.size() + i];
+      const std::string& name = names[first + i];
       const oracle::Tensor& want = golden.Get(name);
       if (name != prefix + got[i].name || want.dtype != got[i].dtype ||
           want.shape != got[i].shape) {
@@ -916,9 +937,10 @@ std::string FormatFloat(float value) {
 
 TraceComparison CompareTraces(const std::vector<Record>& got,
                               const oracle::Fixture& golden,
-                              const std::string& label) {
+                              const std::string& label,
+                              bool require_all_sections) {
   TraceComparison comparison;
-  if (!SameSchema(got, golden, label)) {
+  if (!SameSchema(got, golden, label, require_all_sections)) {
     comparison.failures = 1;
     return comparison;
   }

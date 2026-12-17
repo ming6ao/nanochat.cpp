@@ -441,6 +441,22 @@ py_test(
     tags = ["sim"],
 )
 
+# T0: the SFT driver under the selected backend. The test packs one small shard,
+# warm starts from a temporary parameter checkpoint, runs one iteration, and
+# checks the saved stage and step metadata. `--config=cudasim --config=sim`
+# runs the emulation leg.
+py_test(
+    name = "sft_emulated_test",
+    srcs = ["tests/sft_emulated_test.py"],
+    data = [
+        "//bindings:nanochat_shared",
+        "//src:nanochat_cli",
+    ],
+    deps = [":nanochat_cpp"],
+    size = "large",
+    tags = ["sim"],
+)
+
 # T1: the CUDA flavor of the fixture-parity test. The same source and data as
 # `api_test`, but linked against the CUDA library under `--config=cuda`.
 py_test(
@@ -648,6 +664,7 @@ test_suite(
         ":distributed_test",
         ":rl_test",
         ":rl_emulated_test",
+        ":sft_emulated_test",
         ":mesh_test",
         ":runtime_test",
         ":run_test",

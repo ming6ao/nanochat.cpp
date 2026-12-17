@@ -469,11 +469,10 @@ floor out, and the emulated answer is a host whose traffic is zero, so a product
 built with `--config=cudasim` alone stops at its first model step.
 `tools/nanochat build --backend=cudasim` now states both configs.
 
-The post-training RL path now has its own compact trace and bridge gate; the
-full ten-layer numeric trace still stays on the CPU loop because it costs 211 s
-on the reference loops. The remaining graph work is the SFT chain and the full
-numeric trace, which need a shape of their own before they can ride the
-emulator.
+The post-training RL and SFT paths now have their own compact gates, and a
+compact numeric trace covers all phases on the emulator; the full ten-layer
+numeric trace still stays on the CPU loop because it costs 211 s on the
+reference loops.
 
 ### RL and post-training
 
@@ -500,11 +499,20 @@ both layers with separate gates:
   RL classifier call with the CPU reference and a fault injection names the
   call.
 
-The emulator does not prove the Python bridge's own target construction or the
-reward formula; `//python:rl_test`, `//tests:rl_parity_test`, and
-`//tests:post_training_core_test` pin those rules on the host. It also does not
-yet cover calculator tool forcing (parity entry P1) or the SFT chain under
-`cudasim`.
+`//tests:numerics_emulator_test` runs a compact numeric trace at two layers,
+sequence 8, with one training step, one evaluation batch, a small generation
+phase, SFT, and RL. The committed CPU fp32 golden is
+`tests/data/numerics_emulator.bin`; the same test compares the selected
+backend, including `--config=cudasim --config=sim`.
+
+`//python:sft_emulated_test` packs one small shard, warm starts the real
+`nanochat_cli sft` driver, runs one iteration, and checks the saved SFT
+checkpoint metadata on the selected backend.
+
+`//python:rl_test` covers the streaming rollout protocol and calculator tool
+forcing with a fake worker. The emulator does not prove the Python bridge's
+own target construction, the reward formula, or the Python calculator parser;
+the host-side tests pin those rules.
 
 ## How to verify
 
@@ -526,13 +534,15 @@ tools/nanochat test --profile h100 --suite kernel
 # bf16 kernel comparison.
 tools/nanochat test --profile h100 --suite device
 
-# The compact RL trace: the CPU reference and the emulated device sources
-# compare against one committed shifted-target fixture.
+# The compact RL trace and compact numeric trace: CPU and emulated device
+# sources compare against committed fixtures.
 tools/nanochat test //tests:rl_trace_test
 tools/nanochat test --config=cudasim --config=sim //tests:rl_trace_test
+tools/nanochat test --config=cudasim --config=sim //tests:numerics_emulator_test
 
-# The real RL worker bridge, checkpoint resume, and CPU golden on the selected
-# backend.
+# The real SFT and RL worker bridges, checkpoint resume, and CPU golden on the
+# selected backend.
+tools/nanochat test --config=cudasim --config=sim //python:sft_emulated_test
 tools/nanochat test --config=cudasim --config=sim //python:rl_emulated_test
 
 # One step, recorded against the reference and replayed on the device sources
@@ -568,8 +578,10 @@ tools/nanochat test //tools/cuda_sim/emu:mutation_test //tests:cuda_sim_test
 | `mutation_test` | that the comparison, its bound, and the launcher reject a one-token defect in a production kernel |
 | `cuda_sim_test` | the interposer's rules, as positive and as negative cases: a bad leading dimension and an fp8 call on a device that declares no fp8 path are refused, not recorded as accepted |
 | `replay_test` | the step's own shapes and order, one seam entry per verdict, the weighted RL classifier path, and the two arithmetic paths of one composition compared on one input ([testing.md](testing.md#the-per-composition-replay)) |
-| `rl_trace_test` | the compact RL trace, its shifted target layout, and the bounded-mean comparison on the CPU and emulated backends |
-| `//python:rl_emulated_test` | the real RL worker bridge, checkpoint save and resume, and the CPU golden on the selected backend |
+| `rl_trace_test` | the compact RL/SFT trace, its shifted target layout, and the bounded-mean comparison on the CPU and emulated backends |
+| `numerics_emulator_test` | the compact numeric trace over training, evaluation, generation, SFT, and RL on the CPU and emulated backends |
+| `//python:rl_emulated_test` | the real RL worker streaming bridge, checkpoint save and resume, and the CPU golden on the selected backend |
+| `//python:sft_emulated_test` | the real SFT driver packing, warm start, and saved checkpoint on the selected backend |
 
 `--profile` names the declaration row, and it sets `NANOCHAT_PROFILE`. Every suite
 answers as that device: the reference backend reads the row, and the emulated unit
