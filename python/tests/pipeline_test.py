@@ -1057,10 +1057,11 @@ class CorpusFilesTest(unittest.TestCase):
         self.assertTrue(Path(corpus["published"]).is_file())
 
     def test_a_tokenizer_of_the_wrong_size_is_rejected(self) -> None:
-        # The h100 profile declares vocab_size 32768 and the fixture tokenizer
-        # holds 487 identifiers, so the first embedding lookup would be wrong.
+        # The anchor_small profile declares vocab_size 32768 and the fixture
+        # tokenizer holds 487 identifiers, so the first embedding lookup would
+        # be wrong.
         with self.assertRaises(pipeline.PipelineError) as caught:
-            pipeline.build_corpus(self.job(profile="h100"))
+            pipeline.build_corpus(self.job(profile="anchor_small"))
         self.assertIn("487", str(caught.exception))
         self.assertIn("32768", str(caught.exception))
 

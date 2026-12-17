@@ -1050,7 +1050,7 @@
       ]
     },
     "wgmma_probe": {
-      "note": "Phase 0 of docs/kernels.md, the hand warpgroup mainloop, from the `wgmma:` rows of dev/kernels/wgmma_bench.cu. One warpgroup issues wgmma.mma_async.sync.aligned.m64n128k16.f32.bf16.bf16 from a resident shared-memory tile, through a hand-built descriptor in the interleaved K-major form, with no global memory traffic in the timed loop. The 1block row is one warpgroup on one SM; the grid row is two warpgroups on every SM of the GPU. fraction_of_peak is the rate over the GPU's declared bf16 peak of 989 TFLOP/s (backends/cuda/caps.json), and fraction_of_sm_share is the 1block rate over the per-SM share of that peak, 989 over 132. Passes are four atoms each, so one pass is 1048576 flop. fraction_of_sm_share is the rate over one per-SM share of the declared peak, so the 1block row states the fraction the phase 0 gate reads, 0.9884 against a gate of 0.85, and the grid row states 132.3 shares, which is the whole GPU at two warpgroups an SM. The statistic is the protocol of backends/cuda/kernels/testing/bench_protocol.h: three calls to a window, three windows, a flushed cache before every call, the flush cost of 0.0351 ms removed, and the minimum of the three windows beside a :median companion. This run belongs to the session that added the shape space and the narrow key tile, and it rode the one GPU job that states every row set. The grid row reads 991.4 TFLOP/s, which is 100.2 percent of the declared peak: the declaration is a documented figure and the GPU's clock during a run can sit above the clock it assumes, so fraction_of_peak above 1 is the clock and not a defect, and the document clamps its own mfu to 1. An earlier run of the same source in the same session read 970.2 TFLOP/s on the same row, which is the spread between two runs of one binary.",
+      "note": "**Retired.** The decision this record measured is settled, and no run updates it; the rows stay as the record. Phase 0 of docs/kernels.md, the hand warpgroup mainloop, from the `wgmma:` rows of dev/kernels/wgmma_bench.cu. One warpgroup issues wgmma.mma_async.sync.aligned.m64n128k16.f32.bf16.bf16 from a resident shared-memory tile, through a hand-built descriptor in the interleaved K-major form, with no global memory traffic in the timed loop. The 1block row is one warpgroup on one SM; the grid row is two warpgroups on every SM of the GPU. fraction_of_peak is the rate over the GPU's declared bf16 peak of 989 TFLOP/s (backends/cuda/caps.json), and fraction_of_sm_share is the 1block rate over the per-SM share of that peak, 989 over 132. Passes are four atoms each, so one pass is 1048576 flop. fraction_of_sm_share is the rate over one per-SM share of the declared peak, so the 1block row states the fraction the phase 0 gate reads, 0.9884 against a gate of 0.85, and the grid row states 132.3 shares, which is the whole GPU at two warpgroups an SM. The statistic is the protocol of backends/cuda/kernels/testing/bench_protocol.h: three calls to a window, three windows, a flushed cache before every call, the flush cost of 0.0351 ms removed, and the minimum of the three windows beside a :median companion. This run belongs to the session that added the shape space and the narrow key tile, and it rode the one GPU job that states every row set. The grid row reads 991.4 TFLOP/s, which is 100.2 percent of the declared peak: the declaration is a documented figure and the GPU's clock during a run can sit above the clock it assumes, so fraction_of_peak above 1 is the clock and not a defect, and the document clamps its own mfu to 1. An earlier run of the same source in the same session read 970.2 TFLOP/s on the same row, which is the spread between two runs of one binary.",
       "device": "NVIDIA H100 80GB HBM3 (sm_90a)",
       "validated_on": "NVIDIA H100 80GB HBM3 (sm_90a)",
       "precision": "bf16",
@@ -1169,7 +1169,7 @@
       ]
     },
     "attention_wgmma_probe": {
-      "note": "Phase H1 of the Hopper path of docs/attention.md, from the `attention-wgmma:` rows of dev/kernels/wgmma_bench.cu, over the shape space of dev/kernels/README.md: the warpgroups of a block, the query tiles of each, the key width, and the ring depth. The accumulator, operand, and register maps are checked one element at a time, at both key widths, and every staged geometry agrees with the resident product of its own query tile before it is timed. fraction_of_peak divides by the 989 TFLOP/s of backends/cuda/caps.json. The statistic is the protocol of backends/cuda/kernels/testing/bench_protocol.h, as in wgmma_probe: three calls to a window, three windows, a flushed cache before every call, the flush cost removed, and a minimum row beside a :median companion. **The narrow key tile does not raise the ceiling.** The 512 query rows of score64:2x4 buy an intensity of 512 FLOP a staged byte and a cap of 1208 TFLOP/s, and the row reads 628.5 against the 642.6 of the 384 intensity geometry. The narrow instruction is not the cause: its resident ceiling is 969.1 against 978.9, which is 99.0 percent of the wide one. What the ladder states is that intensity stops paying at about 256 FLOP a staged byte: the 128 and 256 rows reach 102 and 88 percent of their cap, and the 384 and 512 rows fall to 71 and 52 percent. Past 256 the copies stop binding and the shared issue path of the copies and the products becomes the limit, which is decision H3 and not another shape. The copy rows state the cap of each path, and the narrow ring stages at the same 2.34 to 2.40 TB/s the wide ring does. Every staged row also states `copy_rate_used_tbps`, which is its rate over its intensity, and `share_of_copy_rate`, which is that figure over the 2.36 TB/s the copy path measures. The two are one number twice, because `cap_tflops` is the intensity times that rate: a row at 1.0 has the copy path saturated and no rate above it is reachable while the same bytes are staged. The two runs of this session differ by 0.9 percent at most on any ladder row.",
+      "note": "**Retired.** The decision this record measured is settled, and no run updates it; the rows stay as the record. Phase H1 of the Hopper path of docs/attention.md, from the `attention-wgmma:` rows of dev/kernels/wgmma_bench.cu, over the shape space of dev/kernels/README.md: the warpgroups of a block, the query tiles of each, the key width, and the ring depth. The accumulator, operand, and register maps are checked one element at a time, at both key widths, and every staged geometry agrees with the resident product of its own query tile before it is timed. fraction_of_peak divides by the 989 TFLOP/s of backends/cuda/caps.json. The statistic is the protocol of backends/cuda/kernels/testing/bench_protocol.h, as in wgmma_probe: three calls to a window, three windows, a flushed cache before every call, the flush cost removed, and a minimum row beside a :median companion. **The narrow key tile does not raise the ceiling.** The 512 query rows of score64:2x4 buy an intensity of 512 FLOP a staged byte and a cap of 1208 TFLOP/s, and the row reads 628.5 against the 642.6 of the 384 intensity geometry. The narrow instruction is not the cause: its resident ceiling is 969.1 against 978.9, which is 99.0 percent of the wide one. What the ladder states is that intensity stops paying at about 256 FLOP a staged byte: the 128 and 256 rows reach 102 and 88 percent of their cap, and the 384 and 512 rows fall to 71 and 52 percent. Past 256 the copies stop binding and the shared issue path of the copies and the products becomes the limit, which is decision H3 and not another shape. The copy rows state the cap of each path, and the narrow ring stages at the same 2.34 to 2.40 TB/s the wide ring does. Every staged row also states `copy_rate_used_tbps`, which is its rate over its intensity, and `share_of_copy_rate`, which is that figure over the 2.36 TB/s the copy path measures. The two are one number twice, because `cap_tflops` is the intensity times that rate: a row at 1.0 has the copy path saturated and no rate above it is reachable while the same bytes are staged. The two runs of this session differ by 0.9 percent at most on any ladder row.",
       "device": "NVIDIA H100 80GB HBM3 (sm_90a)",
       "validated_on": "NVIDIA H100 80GB HBM3 (sm_90a)",
       "precision": "bf16",
@@ -1428,7 +1428,7 @@
       ]
     },
     "attention_flash_probe": {
-      "note": "The `attention-flash:` rows of dev/kernels/wgmma_bench.cu, which price the whole step of the H2 prototype: the score product, the base-two softmax in registers, the value product from the probability operand the score lane already holds, and the running maximum, sum, and rescale. One `FlashStep` is the only written form of the step. The set prices the tile with no copy path, behind a ring of key tiles and a ring of value tiles, and with the softmax off, and it states the cap of each ring separately. **The interleave is worth more than a shape.** Two warpgroups on one multiprocessor lift the chain from 456.9 to 616.9 TFLOP/s, which is 35 percent, so the softmax chain costs 343 of the 798 TFLOP/s ceiling at one warpgroup and only 373 of 991 at two while running 1.35 times faster. The two-warpgroup rows did not exist before this session, so no earlier record could separate the chain from the copies. The softmax-off row at two warpgroups reads 990.6 TFLOP/s, which is 100.2 percent of the declared peak, and the document therefore clamps its own mfu to 1: the same boost-clock caveat wgmma_probe states. The copy rows state the two paths apart, and the value ring stays the slow one at 0.43 to 1.17 TB/s against the key ring's 2.23 to 2.50, which is why decision H2b keeps its place for the fused tile. Every check passes: the reference check against seqref::AttentionForward for both masks, and every staged geometry against the resident step of the same operands.",
+      "note": "**Retired.** The decision this record measured is settled, and no run updates it; the rows stay as the record. The `attention-flash:` rows of dev/kernels/wgmma_bench.cu, which price the whole step of the H2 prototype: the score product, the base-two softmax in registers, the value product from the probability operand the score lane already holds, and the running maximum, sum, and rescale. One `FlashStep` is the only written form of the step. The set prices the tile with no copy path, behind a ring of key tiles and a ring of value tiles, and with the softmax off, and it states the cap of each ring separately. **The interleave is worth more than a shape.** Two warpgroups on one multiprocessor lift the chain from 456.9 to 616.9 TFLOP/s, which is 35 percent, so the softmax chain costs 343 of the 798 TFLOP/s ceiling at one warpgroup and only 373 of 991 at two while running 1.35 times faster. The two-warpgroup rows did not exist before this session, so no earlier record could separate the chain from the copies. The softmax-off row at two warpgroups reads 990.6 TFLOP/s, which is 100.2 percent of the declared peak, and the document therefore clamps its own mfu to 1: the same boost-clock caveat wgmma_probe states. The copy rows state the two paths apart, and the value ring stays the slow one at 0.43 to 1.17 TB/s against the key ring's 2.23 to 2.50, which is why decision H2b keeps its place for the fused tile. Every check passes: the reference check against seqref::AttentionForward for both masks, and every staged geometry against the resident step of the same operands.",
       "device": "NVIDIA H100 80GB HBM3 (sm_90a)",
       "validated_on": "NVIDIA H100 80GB HBM3 (sm_90a)",
       "precision": "bf16",
@@ -1941,7 +1941,7 @@
       ]
     },
     "attention_h3_probe": {
-      "note": "The `attention-special:` rows of dev/kernels/wgmma_bench.cu, which price the warp-specialized block of decision H3: one producer issues every copy and no product, the consumer warpgroups issue every product and wait on no global load, and two `mbarrier` objects a stage pass the stages between the roles. Thirty-two checks pass before a row is timed, over two producer widths, one or two consumer warpgroups, a ring of two or three stages, both masks, and two tile counts, one step and enough for the ring to wrap twice, and every one reads 0.000e+00 against the resident step of the same operands. **The ring is the limit and the roles are not.** A step row reaches 89 to 97 percent of the ring rate its own block sustains times the arithmetic one staged byte buys, two consumer warpgroups double the rate and leave the time where it was, and the ring costs 9.5 GB/s a thread at one warp and 7.8 at one warpgroup, so the ring reads 0.31 TB/s where the staged flash tile reaches 1.6 over two warpgroups. The fastest row therefore reads 115.8 TFLOP/s, against 222.9 for the staged flash tile of the same geometry and 350 for the gate, so phase H3 is reported and not promoted. No trace was run: the image holds Nsight Systems and not Nsight Compute. The rows are the report of this tree at the parent revision, because a commit cannot name itself.",
+      "note": "**Retired.** The decision this record measured is settled, and no run updates it; the rows stay as the record. The `attention-special:` rows of dev/kernels/wgmma_bench.cu, which price the warp-specialized block of decision H3: one producer issues every copy and no product, the consumer warpgroups issue every product and wait on no global load, and two `mbarrier` objects a stage pass the stages between the roles. Thirty-two checks pass before a row is timed, over two producer widths, one or two consumer warpgroups, a ring of two or three stages, both masks, and two tile counts, one step and enough for the ring to wrap twice, and every one reads 0.000e+00 against the resident step of the same operands. **The ring is the limit and the roles are not.** A step row reaches 89 to 97 percent of the ring rate its own block sustains times the arithmetic one staged byte buys, two consumer warpgroups double the rate and leave the time where it was, and the ring costs 9.5 GB/s a thread at one warp and 7.8 at one warpgroup, so the ring reads 0.31 TB/s where the staged flash tile reaches 1.6 over two warpgroups. The fastest row therefore reads 115.8 TFLOP/s, against 222.9 for the staged flash tile of the same geometry and 350 for the gate, so phase H3 is reported and not promoted. No trace was run: the image holds Nsight Systems and not Nsight Compute. The rows are the report of this tree at the parent revision, because a commit cannot name itself.",
       "device": "NVIDIA H100 80GB HBM3 (sm_90a)",
       "validated_on": "NVIDIA H100 80GB HBM3 (sm_90a)",
       "precision": "bf16",
@@ -2664,7 +2664,7 @@
       ]
     },
     "attention_value_operand_probe": {
-      "note": "The value operand's reading, which is the one decision H2b depends on: the `attention-wgmma:value-operand` sweep of dev/kernels/wgmma_bench.cu sends six one-hot triples through the value product and asks which staging, transpose bit, atom step, and descriptor offsets land every one of them at its expected (row, dim). The sweep now states 1,594 configurations and one reads: the transposed staging with both transpose bits clear. The space is the interleaved staging whose rows are the key index, which is the tile a copy engine can fill, over 64 atom steps and the two offsets in both orders and both transpose bits (512); two 128-byte swizzles over nine atom steps from sixteen bytes to four kilobytes and five offsets each (1,080); and the transposed staging over both transpose bits (2). The best of the others lands four of the six, and it is the transposed staging with the transpose bit set. So a copy of the value tile is not a value operand in any form this GPU reads, and the transpose cannot leave the copy: decision H2b can carry the key ring and not the value ring, and the value ring stays a transposing pass.",
+      "note": "**Retired.** The decision this record measured is settled, and no run updates it; the rows stay as the record. The value operand's reading, which is the one decision H2b depends on: the `attention-wgmma:value-operand` sweep of dev/kernels/wgmma_bench.cu sends six one-hot triples through the value product and asks which staging, transpose bit, atom step, and descriptor offsets land every one of them at its expected (row, dim). The sweep now states 1,594 configurations and one reads: the transposed staging with both transpose bits clear. The space is the interleaved staging whose rows are the key index, which is the tile a copy engine can fill, over 64 atom steps and the two offsets in both orders and both transpose bits (512); two 128-byte swizzles over nine atom steps from sixteen bytes to four kilobytes and five offsets each (1,080); and the transposed staging over both transpose bits (2). The best of the others lands four of the six, and it is the transposed staging with the transpose bit set. So a copy of the value tile is not a value operand in any form this GPU reads, and the transpose cannot leave the copy: decision H2b can carry the key ring and not the value ring, and the value ring stays a transposing pass.",
       "device": "NVIDIA H100 80GB HBM3 (sm_90a)",
       "validated_on": "NVIDIA H100 80GB HBM3 (sm_90a)",
       "precision": "bf16",
@@ -2697,7 +2697,7 @@
       ]
     },
     "attention_shared_value_probe": {
-      "note": "The value ring carried by the copy engine, with one shared-memory pass that transposes it into the tile the value product reads: the `attention-flash:` rows whose shape states `value_staging=shared`. The pass takes one core matrix of the staged tile -- eight keys by eight head-width elements, a contiguous hundred and twenty-eight bytes -- and writes its transpose, so no global read is strided. **The pass is right and the ring is faster, and the tile is slower.** Both checks read 0.000e+00 against the resident step, with no bad element of 16,384, on both masks. The copies of both rings by the copy engine read 2.448 TB/s, against 1.511 for the strided value pass and 1.326 for the vector one, and the same copies with the transposition read 1.710, so the pass costs 1.53 microseconds a tile: 5.06 against 3.53 for the copies alone. The step then reads 155.9 TFLOP/s against the 215.1 of the plain value path at the same depth, so the transposition costs more serialized than the faster ring gains. The reason is that this path is thread work on both sides: a producer warpgroup carries 1.0 to 1.2 TB/s of copies, which is the whole ring, so the pass has to overlap the products and there is no thread to spare until the copies stop costing a thread a sixteen-byte group.",
+      "note": "**Retired.** The decision this record measured is settled, and no run updates it; the rows stay as the record. The value ring carried by the copy engine, with one shared-memory pass that transposes it into the tile the value product reads: the `attention-flash:` rows whose shape states `value_staging=shared`. The pass takes one core matrix of the staged tile -- eight keys by eight head-width elements, a contiguous hundred and twenty-eight bytes -- and writes its transpose, so no global read is strided. **The pass is right and the ring is faster, and the tile is slower.** Both checks read 0.000e+00 against the resident step, with no bad element of 16,384, on both masks. The copies of both rings by the copy engine read 2.448 TB/s, against 1.511 for the strided value pass and 1.326 for the vector one, and the same copies with the transposition read 1.710, so the pass costs 1.53 microseconds a tile: 5.06 against 3.53 for the copies alone. The step then reads 155.9 TFLOP/s against the 215.1 of the plain value path at the same depth, so the transposition costs more serialized than the faster ring gains. The reason is that this path is thread work on both sides: a producer warpgroup carries 1.0 to 1.2 TB/s of copies, which is the whole ring, so the pass has to overlap the products and there is no thread to spare until the copies stop costing a thread a sixteen-byte group.",
       "device": "NVIDIA H100 80GB HBM3 (sm_90a)",
       "validated_on": "NVIDIA H100 80GB HBM3 (sm_90a)",
       "precision": "bf16",
@@ -2771,7 +2771,7 @@
       ]
     },
     "attention_tma_probe": {
-      "note": "Decision H2b of the Hopper path of docs/attention.md: the copy engine, and what its map can state. **The swizzled box is the fast one and it reads.** A ring of key tiles filled as two swizzled panels of sixty-four columns reads 6.578 TB/s, 49.8 GB/s a block, above the 6.03 TB/s the plan recorded from a binary that is not in the tree. A rank-five map over the interleaved form's own axes lands the tile `StageCopy` lands, 0 bad of 8,192 words, and reads 1.018 TB/s, because that form's innermost run is sixteen bytes and the engine's advantage needs a long one. The key operand's sweep states 1,981 configurations, and nine read six of six: the interleaved one and eight swizzled ones, four written by threads and four filled by the engine, all with an atom step of thirty-two bytes, a stride offset of 1,024 bytes, four atoms a panel, a panel step of 16 KiB, and descriptor layout type 1. The panel fields are what the earlier sweeps could not state: a hundred and twenty-eight columns are two panels of sixty-four, so the fourth-to-fifth atom step is a panel jump.",
+      "note": "**Retired.** The decision this record measured is settled, and no run updates it; the rows stay as the record. Decision H2b of the Hopper path of docs/attention.md: the copy engine, and what its map can state. **The swizzled box is the fast one and it reads.** A ring of key tiles filled as two swizzled panels of sixty-four columns reads 6.578 TB/s, 49.8 GB/s a block, above the 6.03 TB/s the plan recorded from a binary that is not in the tree. A rank-five map over the interleaved form's own axes lands the tile `StageCopy` lands, 0 bad of 8,192 words, and reads 1.018 TB/s, because that form's innermost run is sixteen bytes and the engine's advantage needs a long one. The key operand's sweep states 1,981 configurations, and nine read six of six: the interleaved one and eight swizzled ones, four written by threads and four filled by the engine, all with an atom step of thirty-two bytes, a stride offset of 1,024 bytes, four atoms a panel, a panel step of 16 KiB, and descriptor layout type 1. The panel fields are what the earlier sweeps could not state: a hundred and twenty-eight columns are two panels of sixty-four, so the fourth-to-fifth atom step is a panel jump.",
       "device": "NVIDIA H100 80GB HBM3 (sm_90a)",
       "validated_on": "NVIDIA H100 80GB HBM3 (sm_90a)",
       "precision": "bf16",
@@ -2816,7 +2816,7 @@
       ]
     },
     "attention_engine_probe": {
-      "note": "The engine-fed tile of the Hopper path of docs/attention.md: both rings moved by the copy engine in the swizzled panel form, the value ring transposed in shared memory, and one producer warpgroup that issues four copies a tile and runs the transposition while two consumer warpgroups issue the products. **The gate is met.** The dense tile reads 378.1 TFLOP/s, 38.2 percent of the declared peak, against the 350 the H3 gate states; the causal row reads 386.7 and the softmax-off row 397.8, and the staged flash tile of the same geometry reads 215.1 while the store-path warp-specialized tile reads 115.8. All six checks are exact: 0.000e+00 against the resident step, no bad element of 16,384, on both masks and for each of the three arrangements of the transposition. **The producer's thread pass is the fastest of the three.** A `ldmatrix.trans` and four stores a lane read 326.1 and 319.2, because every lane recomputes the panel, the chunk, its swizzle, and four destination offsets; the consumers, half a stage each, read 312.6 and 290.2, because the step then waits behind the pass and a barrier of the block. The remaining term is the producer's path at 2.9 microseconds a tile in a block against the copy-free chain's 1.8, and the two levers left are outside it: the pair halves a global read that is 1.7 TB/s of the 6.578, and the ring depth is closed by the shared window at 224 of 227 KiB.",
+      "note": "**Retired.** The decision this record measured is settled, and no run updates it; the rows stay as the record. The engine-fed tile of the Hopper path of docs/attention.md: both rings moved by the copy engine in the swizzled panel form, the value ring transposed in shared memory, and one producer warpgroup that issues four copies a tile and runs the transposition while two consumer warpgroups issue the products. **The gate is met.** The dense tile reads 378.1 TFLOP/s, 38.2 percent of the declared peak, against the 350 the H3 gate states; the causal row reads 386.7 and the softmax-off row 397.8, and the staged flash tile of the same geometry reads 215.1 while the store-path warp-specialized tile reads 115.8. All six checks are exact: 0.000e+00 against the resident step, no bad element of 16,384, on both masks and for each of the three arrangements of the transposition. **The producer's thread pass is the fastest of the three.** A `ldmatrix.trans` and four stores a lane read 326.1 and 319.2, because every lane recomputes the panel, the chunk, its swizzle, and four destination offsets; the consumers, half a stage each, read 312.6 and 290.2, because the step then waits behind the pass and a barrier of the block. The remaining term is the producer's path at 2.9 microseconds a tile in a block against the copy-free chain's 1.8, and the two levers left are outside it: the pair halves a global read that is 1.7 TB/s of the 6.578, and the ring depth is closed by the shared window at 224 of 227 KiB.",
       "device": "NVIDIA H100 80GB HBM3 (sm_90a)",
       "validated_on": "NVIDIA H100 80GB HBM3 (sm_90a)",
       "precision": "bf16",
@@ -2969,7 +2969,7 @@
       ]
     },
     "attention_trim_probe": {
-      "note": "The flash rows of dev/kernels/wgmma_bench.cu with the two softmax levers of decision H4's price, measured against their own untrimmed control in one run of one binary. the Hopper path of docs/attention.md, its decisions states the finding. **The exponential is four instructions and three are waste.** `exp2f` at these compiler flags is a range test against minus one hundred and twenty-six, a halving, the instruction, and a squaring; the halving and the squaring exist to return a denormal result, and the step rounds every probability to the compute type one step later, where such a value is not representable. `ex2.approx.ftz.f32` states it in one instruction. The second lever folds the score scale into the exponential's argument with one fused multiply-add on the raw row maximum, because a maximum is monotone under a positive scale. Together they take the fp32 pipe from 463 instructions a step to 203. **The pair is worth 13 to 14 percent of the copy-free chain**: the two-warpgroup dense row moves from 616.6 to 698.9 TFLOP/s from the trim alone, which is 62.3 to 70.7 percent of the declared peak, and to 703.7 with the guard beside it, against 989.0 for the same chain with the softmax off. The causal boundary tile gains more, 486.3 to 601.5, or 23.7 percent, because its mask adds a compare and a select a slot to the same fp32 pipe. One warpgroup gains less, 448.3 to 483.2, because the 66 exponentials hold the special function unit eight cycles each and that pipe is exposed there. The engine-fed tile gains 4.0 percent dense, 380.5 to 395.6, and is then within 1.3 percent of its own softmax-off row at 400.8, so the softmax is no longer what holds that tile. **The rescale guard earns nothing**: the row that skips the output rescale when a row maximum did not move reads 703.7 against 698.9 trimmed without it, which is inside the spread, and the timed row repeats one key tile so the guard is measured in the most favourable case it can have. The lever is rejected. Every rate is the median of three runs of one build, and the spread is 1 to 2 percent except the one-warpgroup untrimmed row at 4.7. The checks pass before any row is timed: the trimmed step reproduces the error of the untrimmed step against the host reference to every digit the check prints, 2.09e-03 dense and 1.00e-03 causal, with no bad element of 8,192, and the trimmed engine-fed step is exact against the trimmed resident step on both masks. The rows are the report of this tree at the parent revision, because a commit cannot name itself: the change they measure is the trim and guard switches of `FlashStep`.",
+      "note": "**Retired.** The decision this record measured is settled, and no run updates it; the rows stay as the record. The flash rows of dev/kernels/wgmma_bench.cu with the two softmax levers of decision H4's price, measured against their own untrimmed control in one run of one binary. the Hopper path of docs/attention.md, its decisions states the finding. **The exponential is four instructions and three are waste.** `exp2f` at these compiler flags is a range test against minus one hundred and twenty-six, a halving, the instruction, and a squaring; the halving and the squaring exist to return a denormal result, and the step rounds every probability to the compute type one step later, where such a value is not representable. `ex2.approx.ftz.f32` states it in one instruction. The second lever folds the score scale into the exponential's argument with one fused multiply-add on the raw row maximum, because a maximum is monotone under a positive scale. Together they take the fp32 pipe from 463 instructions a step to 203. **The pair is worth 13 to 14 percent of the copy-free chain**: the two-warpgroup dense row moves from 616.6 to 698.9 TFLOP/s from the trim alone, which is 62.3 to 70.7 percent of the declared peak, and to 703.7 with the guard beside it, against 989.0 for the same chain with the softmax off. The causal boundary tile gains more, 486.3 to 601.5, or 23.7 percent, because its mask adds a compare and a select a slot to the same fp32 pipe. One warpgroup gains less, 448.3 to 483.2, because the 66 exponentials hold the special function unit eight cycles each and that pipe is exposed there. The engine-fed tile gains 4.0 percent dense, 380.5 to 395.6, and is then within 1.3 percent of its own softmax-off row at 400.8, so the softmax is no longer what holds that tile. **The rescale guard earns nothing**: the row that skips the output rescale when a row maximum did not move reads 703.7 against 698.9 trimmed without it, which is inside the spread, and the timed row repeats one key tile so the guard is measured in the most favourable case it can have. The lever is rejected. Every rate is the median of three runs of one build, and the spread is 1 to 2 percent except the one-warpgroup untrimmed row at 4.7. The checks pass before any row is timed: the trimmed step reproduces the error of the untrimmed step against the host reference to every digit the check prints, 2.09e-03 dense and 1.00e-03 causal, with no bad element of 8,192, and the trimmed engine-fed step is exact against the trimmed resident step on both masks. The rows are the report of this tree at the parent revision, because a commit cannot name itself: the change they measure is the trim and guard switches of `FlashStep`.",
       "device": "NVIDIA H100 80GB HBM3 (sm_90a)",
       "validated_on": "NVIDIA H100 80GB HBM3 (sm_90a)",
       "precision": "bf16",
@@ -3385,7 +3385,7 @@
       ]
     },
     "attention_store_probe": {
-      "note": "The store order of the transposition pass of the Hopper path of docs/attention.md, priced against its own control in one run of one binary, on an NVIDIA H100 80GB HBM3 (sm_90a). **The lever is rejected, and the reason is the register file.** Every lane of the pass holds the 8 keys of one core matrix in 32 registers and writes them as 128 contiguous bytes, so every lane's run starts on a 128-byte boundary, which is one full bank sweep; a model of the 32 banks then reads 32 lanes on 4 banks, or 32 cycles for the warp's 512 bytes, against 4 cycles for the same 512 spread over all 32. Moving the piece each lane writes by the lane's own index does spread them, and it reads **253.7 TFLOP/s against 380.6 dense, and 263.6 against 395.3 trimmed, which is a third of the rate**. The cause is in the build: the piece index becomes a runtime value, so the 8 rows can no longer be held as registers indexed by compile-time constants, and the rotated instantiations spill 208 bytes of stack against 136. The pass keeps its registers only while every index of it is a constant, so the store order cannot be had without the spill, and the experiment does not separate the bank effect from it. The rows are the `store=rotated` rows of dev/kernels/wgmma_bench.cu and the controls beside them; the copy-free rows of the same run read 615.5, 485.9, and 989.0 untrimmed and 707.1, 601.4, and 989.0 trimmed, so the run agrees with `attention_trim_probe` within 2 percent and the comparison is between two branches of one build. The check passes first: `attention-flash:engine_check` with `store=rotated` reads 0.000e+00 against the trimmed resident step, no bad element of 16,384, on both masks, so the rotated pass states the same tile. The rows are the report of this tree at the parent revision, because a commit cannot name itself.",
+      "note": "**Retired.** The decision this record measured is settled, and no run updates it; the rows stay as the record. The store order of the transposition pass of the Hopper path of docs/attention.md, priced against its own control in one run of one binary, on an NVIDIA H100 80GB HBM3 (sm_90a). **The lever is rejected, and the reason is the register file.** Every lane of the pass holds the 8 keys of one core matrix in 32 registers and writes them as 128 contiguous bytes, so every lane's run starts on a 128-byte boundary, which is one full bank sweep; a model of the 32 banks then reads 32 lanes on 4 banks, or 32 cycles for the warp's 512 bytes, against 4 cycles for the same 512 spread over all 32. Moving the piece each lane writes by the lane's own index does spread them, and it reads **253.7 TFLOP/s against 380.6 dense, and 263.6 against 395.3 trimmed, which is a third of the rate**. The cause is in the build: the piece index becomes a runtime value, so the 8 rows can no longer be held as registers indexed by compile-time constants, and the rotated instantiations spill 208 bytes of stack against 136. The pass keeps its registers only while every index of it is a constant, so the store order cannot be had without the spill, and the experiment does not separate the bank effect from it. The rows are the `store=rotated` rows of dev/kernels/wgmma_bench.cu and the controls beside them; the copy-free rows of the same run read 615.5, 485.9, and 989.0 untrimmed and 707.1, 601.4, and 989.0 trimmed, so the run agrees with `attention_trim_probe` within 2 percent and the comparison is between two branches of one build. The check passes first: `attention-flash:engine_check` with `store=rotated` reads 0.000e+00 against the trimmed resident step, no bad element of 16,384, on both masks, so the rotated pass states the same tile. The rows are the report of this tree at the parent revision, because a commit cannot name itself.",
       "device": "NVIDIA H100 80GB HBM3 (sm_90a)",
       "validated_on": "NVIDIA H100 80GB HBM3 (sm_90a)",
       "precision": "bf16",
@@ -3719,7 +3719,7 @@
       ]
     },
     "attention_hopper": {
-      "note": "The Hopper attention forward tile of the Hopper path of docs/attention.md, from the attention:...:tile rows of //backends/cuda/kernels:attention_benchmark on an NVIDIA H100 80GB HBM3 at bf16. The rows were measured before the two attention benchmarks became one, from the command `--name attention_hopper_bench`, which the tree no longer builds; the same rows are now `attention_bench --paths tile`, and the identity of every row is unchanged. The Hopper attention forward tile of the Hopper path of docs/attention.md, from the attention_hopper_fwd: rows of backends/cuda/kernels:attention_hopper_benchmark on an NVIDIA H100 80GB HBM3 at bf16. The rows are the forward half of attention_bench at the same shapes, so a row here and a row there are one number twice. The family rows of the same session, at the same protocol and the same revision, read d8_s512 0.042611 ms and 50496.4 GFLOP/s, d8_s512_win128 0.029734 and 31844.7, d8_s512_win128_cublas 0.029153 and 32478.8, gqa_b2_t512_h8_kv2 0.041560 and 25886.2, and b4_s2048_h8_win512 0.200276 and 75204.8, from the command `--name attention_bench` with the same argv. So the tile is ahead of the family on every production row, by 1.98 times on d8_s512, 1.56 on d8_s512_win128, 1.56 on its head-major twin, 1.98 on the grouped-query shape, and 1.76 at b4_s2048_h8_win512, and `kPromoted` is what that sets. The tile answers for compute capability 9.0 only, because its target compiles sm_90a and no other architecture. The floor_ ladder holds one wave and states the floor of a block: one key tile 0.0127 ms, two 0.0151, two masked 0.0183, four 0.0210, so a block cannot finish faster than about thirteen microseconds and a windowed layer gives a block two tiles to pay it with. The ladder_ rows hold one wave and raise the sequence, and above four tiles they are a rate of 2.7 microseconds a tile. The grid_ rows hold the shape and raise the block count, and their rate is flat at 99 to 108 TFLOP/s, so the cost is a block and not a launch. gflops is the necessary work over the time and mfu is that rate over the 989 TFLOP/s of backends/cuda/caps.json. work_ratio is the dense issued work over the necessary work, which is the label of the shape and not a count of what the tile issues, because the tile walks only the key range its window names. The device gate of the same build, //backends/cuda/kernels:attention_hopper_test, passed at the bf16 tolerance of docs/testing.md on all ten cases, read 0 errors under `compute-sanitizer --tool memcheck`, and its last case runs the seam and the tile on one set of operands and requires them to agree bit for bit.",
+      "note": "**Retired.** The decision this record measured is settled, and no run updates it; the rows stay as the record. The Hopper attention forward tile of the Hopper path of docs/attention.md, from the attention:...:tile rows of //backends/cuda/kernels:attention_benchmark on an NVIDIA H100 80GB HBM3 at bf16. The rows were measured before the two attention benchmarks became one, from the command `--name attention_hopper_bench`, which the tree no longer builds; the same rows are now `attention_bench --paths tile`, and the identity of every row is unchanged. The Hopper attention forward tile of the Hopper path of docs/attention.md, from the attention_hopper_fwd: rows of backends/cuda/kernels:attention_hopper_benchmark on an NVIDIA H100 80GB HBM3 at bf16. The rows are the forward half of attention_bench at the same shapes, so a row here and a row there are one number twice. The family rows of the same session, at the same protocol and the same revision, read d8_s512 0.042611 ms and 50496.4 GFLOP/s, d8_s512_win128 0.029734 and 31844.7, d8_s512_win128_cublas 0.029153 and 32478.8, gqa_b2_t512_h8_kv2 0.041560 and 25886.2, and b4_s2048_h8_win512 0.200276 and 75204.8, from the command `--name attention_bench` with the same argv. So the tile is ahead of the family on every production row, by 1.98 times on d8_s512, 1.56 on d8_s512_win128, 1.56 on its head-major twin, 1.98 on the grouped-query shape, and 1.76 at b4_s2048_h8_win512, and `kPromoted` is what that sets. The tile answers for compute capability 9.0 only, because its target compiles sm_90a and no other architecture. The floor_ ladder holds one wave and states the floor of a block: one key tile 0.0127 ms, two 0.0151, two masked 0.0183, four 0.0210, so a block cannot finish faster than about thirteen microseconds and a windowed layer gives a block two tiles to pay it with. The ladder_ rows hold one wave and raise the sequence, and above four tiles they are a rate of 2.7 microseconds a tile. The grid_ rows hold the shape and raise the block count, and their rate is flat at 99 to 108 TFLOP/s, so the cost is a block and not a launch. gflops is the necessary work over the time and mfu is that rate over the 989 TFLOP/s of backends/cuda/caps.json. work_ratio is the dense issued work over the necessary work, which is the label of the shape and not a count of what the tile issues, because the tile walks only the key range its window names. The device gate of the same build, //backends/cuda/kernels:attention_hopper_test, passed at the bf16 tolerance of docs/testing.md on all ten cases, read 0 errors under `compute-sanitizer --tool memcheck`, and its last case runs the seam and the tile on one set of operands and requires them to agree bit for bit.",
       "device": "NVIDIA H100 80GB HBM3 (sm_90a)",
       "validated_on": "NVIDIA H100 80GB HBM3 (sm_90a)",
       "precision": "bf16",
@@ -3850,7 +3850,7 @@
       ]
     },
     "attention_rowdot_arm": {
-      "note": "The row-dot arm of the attention backward of the flash kernel of docs/attention.md, the query kernel, from the attention_bwd and attention_bwd_rowdot rows of backends/cuda/kernels:attention_benchmark on an NVIDIA H100 80GB HBM3 at bf16, with `--twin` so that one run times both forms on one clock over one set of operands. `attention_bwd:` is the shipped two-pass form, which recomputes the score in a first pass over the key tiles to state the per-row dot product, and `attention_bwd_rowdot:` is the form that reads `dO . O` from the forward output in one element-wise pass; `NANOCHAT_ATTENTION_BWD=rowdot` selects it. A shape with no rowdot row is a shape the family does not cover, so the variable governs nothing there: the dimension sweep at 32 is the cuBLAS path and the two forms are one number. Over the four production shapes the backward falls 14.5 percent and attention time falls 12.9, and the backward's cost over the forward falls from 8.52 to 7.29. gflops is the necessary work over the time and mfu is that rate over the 989 TFLOP/s of backends/cuda/caps.json; work_ratio is the dense issued work over the necessary work. The arm is reported and not promoted: kRowDotPromoted is false, so a shipped step runs both passes, because the rate gate of the flash kernel's three changes reads 250 TFLOP/s and this row reads 43.3, and because the identity sums the same quantity in another order from a two-byte forward output, which owes //backends/cuda/kernels:sequence_oracle_gpu_test at 1e-4 and //tests:oracle_test at 1e-3 a run before it can be promoted. The device gate of the same build, //backends/cuda/kernels:attention_gpu_test, passed on every case of the flash kernel's numeric gate with both forms, and the row-dot errors sit beside the two-pass ones: 0.0020 against 0.0015 on the query gradient of window-d128-fwd-bwd.",
+      "note": "**Retired.** The decision this record measured is settled, and no run updates it; the rows stay as the record. The row-dot arm of the attention backward of the flash kernel of docs/attention.md, the query kernel, from the attention_bwd and attention_bwd_rowdot rows of backends/cuda/kernels:attention_benchmark on an NVIDIA H100 80GB HBM3 at bf16, with `--twin` so that one run times both forms on one clock over one set of operands. `attention_bwd:` is the shipped two-pass form, which recomputes the score in a first pass over the key tiles to state the per-row dot product, and `attention_bwd_rowdot:` is the form that reads `dO . O` from the forward output in one element-wise pass; `NANOCHAT_ATTENTION_BWD=rowdot` selects it. A shape with no rowdot row is a shape the family does not cover, so the variable governs nothing there: the dimension sweep at 32 is the cuBLAS path and the two forms are one number. Over the four production shapes the backward falls 14.5 percent and attention time falls 12.9, and the backward's cost over the forward falls from 8.52 to 7.29. gflops is the necessary work over the time and mfu is that rate over the 989 TFLOP/s of backends/cuda/caps.json; work_ratio is the dense issued work over the necessary work. The arm is reported and not promoted: kRowDotPromoted is false, so a shipped step runs both passes, because the rate gate of the flash kernel's three changes reads 250 TFLOP/s and this row reads 43.3, and because the identity sums the same quantity in another order from a two-byte forward output, which owes //backends/cuda/kernels:sequence_oracle_gpu_test at 1e-4 and //tests:oracle_test at 1e-3 a run before it can be promoted. The device gate of the same build, //backends/cuda/kernels:attention_gpu_test, passed on every case of the flash kernel's numeric gate with both forms, and the row-dot errors sit beside the two-pass ones: 0.0020 against 0.0015 on the query gradient of window-d128-fwd-bwd.",
       "device": "NVIDIA H100 80GB HBM3",
       "validated_on": "NVIDIA H100 80GB HBM3",
       "precision": "bf16",
@@ -4211,7 +4211,7 @@
       ]
     },
     "gemm_wgmma_fp32_walk": {
-      "note": "**Two schedules for the walk that writes fp32 C, measured and refused.** The five rows that write fp32 lost 5 to 11 percent when the walk gave up its fourth stage (docs/kernels.md, the hand warpgroup mainloop), so two builds tried to buy the stage back. The first halved the fp32 store pair from 65,536 B to 32,768 B, which took the epilogue from two passes to four and freed the bytes for a fourth stage: `linear:wgrad:fc` reads 0.582, `linear:wgrad:cproj` 0.634, and `linear:wgrad:cls` 0.592 against 0.760, 0.775, and 0.799 for the shipped schedule. The second went the other way: the whole pair, one store pass, and two stages. It loses more on the depth than it gains on the pass, at 0.554, 0.566, and 0.599. Both runs carry the same control: the twelve rows they did not touch move by at most 4.7 and 3.0 percent, so the sessions carry no offset and the losses belong to the builds. The shipped schedule is therefore the best of the three: three stages, the wide pair, and two fp32 passes. Each alternative spends one knob that the GPU charges more for than the stage it buys. The `rows` below are the first build; `also_measured` holds the three rows of the second, because its twelve other rows answer nothing the first run does not. One run of one binary on an H100 80GB HBM3 at bf16, one window a row, against the same rows of the `gemm_wgmma` entry, at the protocol of backends/cuda/kernels/testing/bench_protocol.h: three calls to a window, nine windows, and a flushed 100 MiB second-level cache before every call. **This note quotes the seventh reading.** The eighth, which is the entry now recorded, reads the same control rows at the figures its own `rows` state, and the comparison here was not measured again: a reader compares this schedule with that session's controls and not with today's.",
+      "note": "**Retired.** The decision this record measured is settled, and no run updates it; the rows stay as the record. **Two schedules for the walk that writes fp32 C, measured and refused.** The five rows that write fp32 lost 5 to 11 percent when the walk gave up its fourth stage (docs/kernels.md, the hand warpgroup mainloop), so two builds tried to buy the stage back. The first halved the fp32 store pair from 65,536 B to 32,768 B, which took the epilogue from two passes to four and freed the bytes for a fourth stage: `linear:wgrad:fc` reads 0.582, `linear:wgrad:cproj` 0.634, and `linear:wgrad:cls` 0.592 against 0.760, 0.775, and 0.799 for the shipped schedule. The second went the other way: the whole pair, one store pass, and two stages. It loses more on the depth than it gains on the pass, at 0.554, 0.566, and 0.599. Both runs carry the same control: the twelve rows they did not touch move by at most 4.7 and 3.0 percent, so the sessions carry no offset and the losses belong to the builds. The shipped schedule is therefore the best of the three: three stages, the wide pair, and two fp32 passes. Each alternative spends one knob that the GPU charges more for than the stage it buys. The `rows` below are the first build; `also_measured` holds the three rows of the second, because its twelve other rows answer nothing the first run does not. One run of one binary on an H100 80GB HBM3 at bf16, one window a row, against the same rows of the `gemm_wgmma` entry, at the protocol of backends/cuda/kernels/testing/bench_protocol.h: three calls to a window, nine windows, and a flushed 100 MiB second-level cache before every call. **This note quotes the seventh reading.** The eighth, which is the entry now recorded, reads the same control rows at the figures its own `rows` state, and the comparison here was not measured again: a reader compares this schedule with that session's controls and not with today's.",
       "device": "NVIDIA H100 80GB HBM3 (sm_90)",
       "validated_on": "NVIDIA H100 80GB HBM3 (sm_90)",
       "precision": "bf16",
@@ -4370,7 +4370,7 @@
       }
     },
     "gemm_wgmma_stream": {
-      "note": "**The stream-K partition, measured and refused.** `linear:wgrad:fc` and `linear:wgrad:cproj` hold 200 tiles on a GPU of 132 blocks, so the whole-tile walk rounds them to two waves and serves 200 tiles in 264 slots, which is a wave 0.758 full. A build therefore partitioned the flattened (tile, slice) space: each block took a contiguous range of units, so the 200 tiles were spread over 132 blocks at 1.52 tiles each, and a tile the range boundary fell inside was written by two blocks into two partial planes. The arithmetic works: the emulation returns the reference answer on five partition cases, including a boundary inside a tile, both stores, and a ragged column panel. The GPU does not. linear:wgrad:fc reads 0.538 against 0.760 and linear:wgrad:cproj 0.700 against 0.775, and the other thirteen rows, which the mode never reaches, move by at most 4.3 percent. **The loss tracks the raster group, and that is the mechanism.** `RasterTile` hands a wave of blocks one compact group of tiles, so the group's B panels stay in the second-level cache while the wave reads them. For linear:wgrad:fc that group is 26 rows by 5 columns, which is 130 slots, one wave; for linear:wgrad:cproj it is 6 by 10, which is 60 slots, half a wave. A contiguous range puts the 132 blocks at 132 positions spread across the whole tile space instead, so the wave reads every panel and the cache stops serving the traffic. The row with the wave-sized group loses 46 percent and the row with the half-wave group loses 11, which is the order the mechanism predicts. The fix is not a wider rule: it is a two-level partition that keeps one whole wave per group and streams only the last group, and that is a change to the raster and not to the split. The patch is not in the tree. One run of one binary on an H100 80GB HBM3 at bf16, one window a row, against the same rows of the `gemm_wgmma` entry, at the protocol of backends/cuda/kernels/testing/bench_protocol.h: three calls to a window, nine windows, and a flushed 100 MiB second-level cache before every call. **This note quotes the seventh reading.** The eighth, which is the entry now recorded, reads the same control rows at the figures its own `rows` state, and the comparison here was not measured again: a reader compares this schedule with that session's controls and not with today's.",
+      "note": "**Retired.** The decision this record measured is settled, and no run updates it; the rows stay as the record. **The stream-K partition, measured and refused.** `linear:wgrad:fc` and `linear:wgrad:cproj` hold 200 tiles on a GPU of 132 blocks, so the whole-tile walk rounds them to two waves and serves 200 tiles in 264 slots, which is a wave 0.758 full. A build therefore partitioned the flattened (tile, slice) space: each block took a contiguous range of units, so the 200 tiles were spread over 132 blocks at 1.52 tiles each, and a tile the range boundary fell inside was written by two blocks into two partial planes. The arithmetic works: the emulation returns the reference answer on five partition cases, including a boundary inside a tile, both stores, and a ragged column panel. The GPU does not. linear:wgrad:fc reads 0.538 against 0.760 and linear:wgrad:cproj 0.700 against 0.775, and the other thirteen rows, which the mode never reaches, move by at most 4.3 percent. **The loss tracks the raster group, and that is the mechanism.** `RasterTile` hands a wave of blocks one compact group of tiles, so the group's B panels stay in the second-level cache while the wave reads them. For linear:wgrad:fc that group is 26 rows by 5 columns, which is 130 slots, one wave; for linear:wgrad:cproj it is 6 by 10, which is 60 slots, half a wave. A contiguous range puts the 132 blocks at 132 positions spread across the whole tile space instead, so the wave reads every panel and the cache stops serving the traffic. The row with the wave-sized group loses 46 percent and the row with the half-wave group loses 11, which is the order the mechanism predicts. The fix is not a wider rule: it is a two-level partition that keeps one whole wave per group and streams only the last group, and that is a change to the raster and not to the split. The patch is not in the tree. One run of one binary on an H100 80GB HBM3 at bf16, one window a row, against the same rows of the `gemm_wgmma` entry, at the protocol of backends/cuda/kernels/testing/bench_protocol.h: three calls to a window, nine windows, and a flushed 100 MiB second-level cache before every call. **This note quotes the seventh reading.** The eighth, which is the entry now recorded, reads the same control rows at the figures its own `rows` state, and the comparison here was not measured again: a reader compares this schedule with that session's controls and not with today's.",
       "device": "NVIDIA H100 80GB HBM3 (sm_90)",
       "validated_on": "NVIDIA H100 80GB HBM3 (sm_90)",
       "precision": "bf16",
@@ -4500,7 +4500,7 @@
       ]
     },
     "gemm_wgmma_cluster": {
-      "note": "The cluster multicast of the same warpgroup body, measured and refused (docs/kernels.md, the hand warpgroup mainloop). Two blocks of one cluster stage one B panel for both of them, which raises the tile's arithmetic intensity from 85.3 to 128 FLOP for each staged byte. The mechanism works: a pair hands each stage over with mapa and a remote mbarrier arrival, so the second block arms its barrier before the first block's multicast credits it, and the GPU returns the reference answer on both rows below. The first attempt deadlocked, and the device gate did not catch it because every cluster case it held ran one slice a block, which never refills the pipeline. Two runs of one binary on an H100 80GB HBM3 at bf16, one window a row, against the same rows of the gemm_wgmma entry: linear:fwd:q+proj reads 0.1097 ms against 0.1108 without the cluster, which is 1.01 times and inside the drift, and linear:wgrad:kv reads 0.1225 ms against 0.0837, which is 0.68 times and 47 percent slower; that row now reads 0.0568 ms, so the cluster is 2.2 times slower than the body it would replace. Two reasons. The lever removes bytes, and no row of the class is bound by bytes: every row moves its staged bytes faster than the memory peak. And a cluster needs an even group row count, so linear:wgrad:kv fell from a group of five tile rows to two and its grid grew from 25 blocks to 30, which returns the row to two waves. The patch is not in the tree. **This note quotes the session before the eighth reading.** The rows it names read 0.06061 ms and 0.05632 ms in the `gemm_wgmma` entry now recorded, and the cluster build was not measured again.",
+      "note": "**Retired.** The decision this record measured is settled, and no run updates it; the rows stay as the record. The cluster multicast of the same warpgroup body, measured and refused (docs/kernels.md, the hand warpgroup mainloop). Two blocks of one cluster stage one B panel for both of them, which raises the tile's arithmetic intensity from 85.3 to 128 FLOP for each staged byte. The mechanism works: a pair hands each stage over with mapa and a remote mbarrier arrival, so the second block arms its barrier before the first block's multicast credits it, and the GPU returns the reference answer on both rows below. The first attempt deadlocked, and the device gate did not catch it because every cluster case it held ran one slice a block, which never refills the pipeline. Two runs of one binary on an H100 80GB HBM3 at bf16, one window a row, against the same rows of the gemm_wgmma entry: linear:fwd:q+proj reads 0.1097 ms against 0.1108 without the cluster, which is 1.01 times and inside the drift, and linear:wgrad:kv reads 0.1225 ms against 0.0837, which is 0.68 times and 47 percent slower; that row now reads 0.0568 ms, so the cluster is 2.2 times slower than the body it would replace. Two reasons. The lever removes bytes, and no row of the class is bound by bytes: every row moves its staged bytes faster than the memory peak. And a cluster needs an even group row count, so linear:wgrad:kv fell from a group of five tile rows to two and its grid grew from 25 blocks to 30, which returns the row to two waves. The patch is not in the tree. **This note quotes the session before the eighth reading.** The rows it names read 0.06061 ms and 0.05632 ms in the `gemm_wgmma` entry now recorded, and the cluster build was not measured again.",
       "device": "NVIDIA H100 80GB HBM3 (sm_90)",
       "validated_on": "NVIDIA H100 80GB HBM3 (sm_90)",
       "precision": "bf16",
@@ -5239,22 +5239,22 @@
       "resident_blocks": 528
     },
     "step_bench_big_profile": {
-      "note": "**One training step at the throughput shape, phase by phase, against its roofline bound.** One run of the stage binary's `step_bench` subcommand on an NVIDIA H100 80GB HBM3 at bf16, at the `big` profile: 20 layers, 10 query heads, 5 key-value heads, hidden 1280, sequence 1024, vocabulary 32768, window SSL, batch 16, grad-accum 1, twelve timed steps after two warm-up steps, and the median of the twelve. The step reads 152.783 ms against the 64.092 ms bound, which is 0.4195 attainment and 27.93 percent model MFU. The phase rows read forward 38.603 ms against 17.731, backward 81.205 ms against 32.523, and optimizer 31.683 ms against 13.838. The fresh 50-step kernel trace at the same revision reads 154.82 ms per step. The three benchmark anchors and the base-stage anchors are recorded beside this entry.",
+      "note": "**One training step at the throughput shape, phase by phase, against its roofline bound.** One run of the stage binary's `step_bench` subcommand on an NVIDIA H100 80GB HBM3 at bf16, at the `big` profile: 20 layers, 10 query heads, 5 key-value heads, hidden 1280, sequence 1024, vocabulary 32768, window SSL, batch 16, grad-accum 1, twelve timed steps after two warm-up steps, and the median of the twelve. The step reads 153.765 ms against the 64.092 ms bound, which is 0.4168 attainment and 27.75 percent model MFU. The phase rows read forward 38.890 ms against 17.731, backward 81.780 ms against 32.523, and optimizer 31.703 ms against 13.838. The 50-step kernel trace at a4e5fae reads 154.82 ms per step. The three benchmark anchors and the base-stage anchors are recorded beside this entry.",
       "date": "2026-12-16",
-      "revision": "a4e5fae+dirty",
-      "device": "NVIDIA H100 80GB HBM3 (sm_90)",
+      "revision": "473108e",
+      "device": "NVIDIA H100 80GB HBM3",
       "validated_on": "NVIDIA H100 80GB HBM3 (sm_90)",
       "precision": "bf16",
       "sandbox_profile": "t3-bench",
       "host": "A Modal H100 80GB HBM3 container, built at sm_90 and bf16 by tools/modal/app.py",
-      "origin": "fresh Phase 0 baseline at a4e5fae with the big-step benchmark changes",
+      "origin": "refreshed big-step baseline at 473108e with the benchmark helper cleanup",
       "measurement": "modal run tools/modal/app.py::gpu_job --name step_bench --argv '[\"--layers\",\"20\",\"--heads\",\"10\",\"--kv-heads\",\"5\",\"--hidden\",\"1280\",\"--seq\",\"1024\",\"--vocab\",\"32768\",\"--padded-vocab\",\"32768\",\"--window-pattern\",\"SSL\",\"--batch\",\"16\",\"--iters\",\"12\",\"--warmup\",\"2\",\"--json\"]'",
       "roofline": "tools/nanochat roofline --precision bf16 --layers 20 --heads 10 --kv-heads 5 --hidden 1280 --seq 1024 --vocab 32768 --padded-vocab 32768 --batch 16 --json",
       "fraction_of_bound": {
-        "step": 0.4195,
-        "forward": 0.4593,
-        "backward": 0.4005,
-        "optimizer": 0.4368
+        "forward": 0.4559,
+        "backward": 0.3977,
+        "optimizer": 0.4365,
+        "step": 0.4168
       },
       "bound_ms": {
         "forward": 17.7306,
@@ -5262,7 +5262,7 @@
         "optimizer": 13.8382,
         "step": 64.0922
       },
-      "tokens_per_second": 107237,
+      "tokens_per_second": 106552,
       "runs": [
         {
           "steps": 12,
@@ -5276,11 +5276,11 @@
           "gflops": 0,
           "iterations": 12,
           "mfu": 0,
-          "ms": 0.002255,
-          "ms_max": 0.00244,
-          "ms_mean": 0.00225833,
-          "ms_median": 0.002255,
-          "ms_min": 0.0021,
+          "ms": 0.001575,
+          "ms_max": 0.001725,
+          "ms_mean": 0.00157917,
+          "ms_median": 0.001575,
+          "ms_min": 0.001498,
           "name": "step_bench:data",
           "phase": "data",
           "precision": "bf16",
@@ -5290,14 +5290,14 @@
         },
         {
           "family": "forward_phase",
-          "gflops": 364379,
+          "gflops": 361687,
           "iterations": 12,
-          "mfu": 0.368432,
-          "ms": 38.6028,
-          "ms_max": 39.7805,
-          "ms_mean": 38.8117,
-          "ms_median": 38.6028,
-          "ms_min": 38.3965,
+          "mfu": 0.36571,
+          "ms": 38.8901,
+          "ms_max": 39.8431,
+          "ms_mean": 38.9986,
+          "ms_median": 38.8901,
+          "ms_min": 38.4576,
           "name": "step_bench:forward",
           "phase": "forward",
           "precision": "bf16",
@@ -5307,14 +5307,14 @@
         },
         {
           "family": "backward_phase",
-          "gflops": 346433,
+          "gflops": 343997,
           "iterations": 12,
-          "mfu": 0.350286,
-          "ms": 81.205,
-          "ms_max": 81.4227,
-          "ms_mean": 81.2204,
-          "ms_median": 81.205,
-          "ms_min": 80.9386,
+          "mfu": 0.347823,
+          "ms": 81.7799,
+          "ms_max": 82.6172,
+          "ms_mean": 81.7533,
+          "ms_median": 81.7799,
+          "ms_min": 80.8918,
           "name": "step_bench:backward",
           "phase": "backward",
           "precision": "bf16",
@@ -5324,14 +5324,14 @@
         },
         {
           "family": "optimizer_phase",
-          "gflops": 334268,
+          "gflops": 334056,
           "iterations": 12,
-          "mfu": 0.337985,
-          "ms": 31.6831,
-          "ms_max": 31.9528,
-          "ms_mean": 31.7375,
-          "ms_median": 31.6831,
-          "ms_min": 31.6083,
+          "mfu": 0.337772,
+          "ms": 31.7031,
+          "ms_max": 31.9508,
+          "ms_mean": 31.7589,
+          "ms_median": 31.7031,
+          "ms_min": 31.5653,
           "name": "step_bench:optimizer",
           "phase": "optimizer",
           "precision": "bf16",
@@ -5341,14 +5341,14 @@
         },
         {
           "family": "step_phase",
-          "gflops": 276196,
+          "gflops": 274432,
           "iterations": 12,
-          "mfu": 0.279268,
-          "ms": 152.783,
-          "ms_max": 153.992,
-          "ms_mean": 152.96,
-          "ms_median": 152.783,
-          "ms_min": 152.539,
+          "mfu": 0.277484,
+          "ms": 153.765,
+          "ms_max": 155.543,
+          "ms_mean": 153.668,
+          "ms_median": 153.765,
+          "ms_min": 152.173,
           "name": "step_bench:step",
           "phase": "step",
           "precision": "bf16",
@@ -5357,18 +5357,18 @@
           "work_ratio": 0
         }
       ],
-      "step_ms": 152.783,
-      "model_tflops": 276.196,
-      "mfu": 0.279268,
-      "attainment": 0.419498,
+      "step_ms": 153.765,
+      "model_tflops": 274.432,
+      "mfu": 0.277484,
+      "attainment": 0.416818,
       "flops_per_token": 2575570000.0,
       "parameters": 654049946,
-      "optim_tflops": 69.3179,
+      "optim_tflops": 68.8751,
       "model_flops_per_step": 42198100000000.0,
       "optim_flops_per_step": 10590600000000.0,
       "peak_flops": 989000000000000.0,
       "weighted_peak_flops": 989000000000000.0,
-      "precision_weighted_mfu": 0.279268,
+      "precision_weighted_mfu": 0.277484,
       "roofline_step_ms": 64.0922,
       "roofline_forward_ms": 17.7306,
       "roofline_backward_ms": 32.5234,
@@ -5381,10 +5381,106 @@
       "warmup_steps": 2,
       "seed": 42,
       "device_total_memory_bytes": 85031190528,
-      "mfu_raw": 0.279268,
+      "mfu_raw": 0.277484,
       "mfu_out_of_range": false,
       "shape_label": "B=16 T=1024 H=10 KV=5 D=128 wl=mixed L=20",
-      "phases": "each phase row ends with a device drain, and the loop's own work sits outside the four phases, so the phase rows do not sum to the step row"
+      "phases": "each phase row ends with a device drain, and the loop's own work sits outside the four phases, so the phase rows do not sum to the step row",
+      "hardware": {
+        "after": {
+          "captured_at": "2026-12-17T00:54:42.576667+00:00",
+          "errors": [],
+          "gpus": [
+            {
+              "clocks.current.memory": 2619.0,
+              "clocks.current.sm": 1980.0,
+              "clocks.max.memory": 2619.0,
+              "clocks.max.sm": 1980.0,
+              "compute_cap": 9.0,
+              "driver_version": "620.70.10",
+              "index": 0.0,
+              "memory.free": 81089.0,
+              "memory.total": 81559.0,
+              "memory.used": 4.0,
+              "name": "NVIDIA H100 80GB HBM3",
+              "pci.bus_id": "00000000:0A:00.0",
+              "power.draw": 470.33,
+              "power.limit": 700.0,
+              "temperature.gpu": 44.41,
+              "utilization.gpu": 0.0
+            }
+          ],
+          "software": {
+            "cuda_runtime": "620.70.10",
+            "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver"
+          }
+        },
+        "before": {
+          "captured_at": "2026-12-17T00:54:34.360520+00:00",
+          "errors": [],
+          "gpus": [
+            {
+              "clocks.current.memory": 2619.0,
+              "clocks.current.sm": 345.0,
+              "clocks.max.memory": 2619.0,
+              "clocks.max.sm": 1980.0,
+              "compute_cap": 9.0,
+              "driver_version": "620.70.10",
+              "index": 0.0,
+              "memory.free": 81089.0,
+              "memory.total": 81559.0,
+              "memory.used": 4.0,
+              "name": "NVIDIA H100 80GB HBM3",
+              "pci.bus_id": "00000000:0A:00.0",
+              "power.draw": 71.52,
+              "power.limit": 700.0,
+              "temperature.gpu": 34.75,
+              "utilization.gpu": 0.0
+            }
+          ],
+          "software": {
+            "cuda_runtime": "620.70.10",
+            "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver"
+          }
+        },
+        "clocks.current.sm_max": 1980.0,
+        "clocks.current.sm_min": 345.0,
+        "gpus": [
+          {
+            "clocks.current.memory": 2619.0,
+            "clocks.current.sm": 1980.0,
+            "clocks.max.memory": 2619.0,
+            "clocks.max.sm": 1980.0,
+            "compute_cap": 9.0,
+            "driver_version": "620.70.10",
+            "index": 0.0,
+            "memory.free": 81089.0,
+            "memory.total": 81559.0,
+            "memory.used": 4.0,
+            "name": "NVIDIA H100 80GB HBM3",
+            "pci.bus_id": "00000000:0A:00.0",
+            "power.draw": 470.33,
+            "power.limit": 700.0,
+            "temperature.gpu": 44.41,
+            "utilization.gpu": 0.0
+          }
+        ],
+        "memory_headroom_mib": 52090.0,
+        "memory_peak_mib": 29469.0,
+        "memory_total_mib": 81559.0,
+        "memory_utilization": 0.36132125209970695,
+        "peak_memory_used_mib": 29469.0,
+        "power.draw_max": 687.62,
+        "power.draw_min": 71.5,
+        "samples": 15,
+        "software": {
+          "cuda_runtime": "620.70.10",
+          "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver"
+        },
+        "temperature.gpu_max": 56.53,
+        "temperature.gpu_min": 34.75
+      },
+      "peak_bandwidth": 3350000000000.0,
+      "schema": "nanochat.bench.v3"
     },
     "muon_stage_big_profile": {
       "note": "**The Muon optimizer stage at the throughput shape, against its roofline bound.** One run of `//backends/cuda/kernels:muon_benchmark` on an H100 80GB HBM3 at bf16, `--profile big --muon --iters 3 --rounds 9`, with the model shape `big` of `python/nanochat_cpp/pipeline.py`: 20 layers, 10 query heads, 5 key-value heads, hidden 1280, sequence 1024, vocabulary 32768, window SSL, batch 16. The `polar:` rows are the five Polar Express iterations of one stacked group, and the `muon:` rows are one `MuonUpdate` per group over the same buffers at zero, one, and five iterations, so the zero row is the arithmetic around the loop. **The stage is 29.50 ms against a 13.84 ms bound, which is 0.469 of the bound.** The bound has two rows (`tools/nanochat roofline --precision bf16 --layers 20 --heads 10 --kv-heads 5 --hidden 1280 --seq 1024 --vocab 32768 --padded-vocab 32768 --batch 16`): `muon_orthogonalisation` at 10.71 ms on the compute limit, and `optimizer` at 3.13 ms on the memory limit. The bound is the sum of its two rows, and the stage is the one number this entry claims: the split is 16.42 ms of products and 13.02 ms of elementwise passes, and a reader who wants the parts reads the `polar` row and the `attain` table, which joins the products alone. The device note of that table is a naming artifact, because the bound names the `h100` profile and the measurement names the card. The value-gate group is a Muon parameter of the reference's grouping and it is 12 columns wide, which is below the body's 16-element contraction atom, so its products come from the vendor library (`docs/kernels.md`, the library stand-in). That group costs 0.10 ms a step, and 0.06 ms of it is the three products. The earlier row of `muon_stage_and_sync` at `--sizes h100` measures a probe shape and not this profile, so the two are not comparable and this entry does not supersede it.",
@@ -6960,7 +7056,7 @@
     },
     "step_bench_small_anchor": {
       "date": "2026-12-16",
-      "nanochat_cpp_revision": "247c81f1f6b643cbe8561b5558f62db8b462416e",
+      "nanochat_cpp_revision": "473108e",
       "measurement": "modal run tools/modal/app.py::gpu_job --name step_suite --argv '{\"runs\":3}'",
       "device": "NVIDIA H100 80GB HBM3",
       "validated_on": "NVIDIA H100 80GB HBM3",
@@ -6969,7 +7065,7 @@
       "runs": 3,
       "hardware": {
         "after": {
-          "captured_at": "2026-12-16T22:11:04.188902+00:00",
+          "captured_at": "2026-12-17T00:56:03.706838+00:00",
           "errors": [],
           "gpus": [
             {
@@ -6984,10 +7080,10 @@
               "memory.total": 81559.0,
               "memory.used": 4.0,
               "name": "NVIDIA H100 80GB HBM3",
-              "pci.bus_id": "00000000:B9:00.0",
-              "power.draw": 345.12,
+              "pci.bus_id": "00000000:A8:00.0",
+              "power.draw": 296.4,
               "power.limit": 700.0,
-              "temperature.gpu": 43.62,
+              "temperature.gpu": 36.16,
               "utilization.gpu": 0.0
             }
           ],
@@ -6997,7 +7093,7 @@
           }
         },
         "before": {
-          "captured_at": "2026-12-16T22:10:56.476936+00:00",
+          "captured_at": "2026-12-17T00:55:55.912888+00:00",
           "errors": [],
           "gpus": [
             {
@@ -7012,10 +7108,10 @@
               "memory.total": 81559.0,
               "memory.used": 4.0,
               "name": "NVIDIA H100 80GB HBM3",
-              "pci.bus_id": "00000000:B9:00.0",
-              "power.draw": 70.98,
+              "pci.bus_id": "00000000:A8:00.0",
+              "power.draw": 69.78,
               "power.limit": 700.0,
-              "temperature.gpu": 38.84,
+              "temperature.gpu": 30.38,
               "utilization.gpu": 0.0
             }
           ],
@@ -7039,10 +7135,10 @@
             "memory.total": 81559.0,
             "memory.used": 4.0,
             "name": "NVIDIA H100 80GB HBM3",
-            "pci.bus_id": "00000000:B9:00.0",
-            "power.draw": 345.12,
+            "pci.bus_id": "00000000:A8:00.0",
+            "power.draw": 296.4,
             "power.limit": 700.0,
-            "temperature.gpu": 43.62,
+            "temperature.gpu": 36.16,
             "utilization.gpu": 0.0
           }
         ],
@@ -7051,29 +7147,29 @@
         "memory_total_mib": 81559.0,
         "memory_utilization": 0.8912443752375581,
         "peak_memory_used_mib": 72689.0,
-        "power.draw_max": 537.51,
-        "power.draw_min": 70.98,
+        "power.draw_max": 493.69,
+        "power.draw_min": 69.78,
         "samples": 13,
         "software": {
           "cuda_runtime": "620.70.10",
           "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver"
         },
-        "temperature.gpu_max": 52.62,
-        "temperature.gpu_min": 38.75
+        "temperature.gpu_max": 43.25,
+        "temperature.gpu_min": 30.34
       },
-      "note": "The small anchor: 8 layers, hidden 512, 4 query heads, 2 key-value heads, sequence 2048, batch 116, 237,568 tokens per step, three runs of twelve timed steps after three warm-up steps on one H100 80GB HBM3 at bf16. Every row states the median across runs and its range: 294.404 ms with a range of 294.088 to 294.879 ms. It reads 806946 tokens per second, 23.87 percent reference MFU, 236.1 model TFLOP/s, 0.9 optimizer TFLOP/s, and 0.342 roofline attainment against the 100.771 ms bound. Sampled memory peak is 72689 of 81559 MiB (89.1 percent), with 8870 MiB headroom. The optimizer holds 1.0 percent of the step. The small anchor took the highest model MFU of the three small sequences at the memory target: 23.87 percent at sequence 2048, against 22.0 percent at sequence 512 and 22.7 percent at sequence 1024. The measurement uses random tokens and excludes the corpus loader, the log, checkpoint writes, and evaluation.",
+      "note": "The small anchor: 8 layers, hidden 512, 4 query heads, 2 key-value heads, sequence 2048, batch 116, 237,568 tokens per step, three runs of twelve timed steps after three warm-up steps on one H100 80GB HBM3 at bf16. Every row states the median across runs and its range: 294.351 ms with a range of 294.338 to 294.705 ms. It reads 807092 tokens per second, 23.87 percent reference MFU, 236.1 model TFLOP/s, 0.9 optimizer TFLOP/s, and 0.342 roofline attainment against the 100.771 ms bound. Sampled memory peak is 72689 of 81559 MiB (89.1 percent), with 8870 MiB headroom. The optimizer holds 1.0 percent of the step. The small anchor took the highest model MFU of the three small sequences at the memory target: 23.87 percent at sequence 2048, against 22.0 percent at sequence 512 and 22.7 percent at sequence 1024. The measurement uses random tokens and excludes the corpus loader, the log, checkpoint writes, and evaluation.",
       "rows": [
         {
           "family": "data_phase",
           "gflops": 0.0,
           "iterations": 12,
           "mfu": 0,
-          "ms": 0.00208,
-          "ms_max": 0.0022555,
-          "ms_mean": 0.0021051666666666666,
-          "ms_median": 0.00208,
-          "ms_min": 0.00198,
-          "ms_relative_spread": 0.13086849813949814,
+          "ms": 0.00207,
+          "ms_max": 0.0022005,
+          "ms_mean": 0.0021135,
+          "ms_median": 0.00207,
+          "ms_min": 0.00207,
+          "ms_relative_spread": 0.06174591909155449,
           "name": "step_bench:data",
           "phase": "data",
           "precision": "bf16",
@@ -7083,15 +7179,15 @@
         },
         {
           "family": "forward_phase",
-          "gflops": 203901.0,
+          "gflops": 203948.0,
           "iterations": 12,
-          "mfu": 0.206169,
-          "ms": 113.619,
-          "ms_max": 113.729,
-          "ms_mean": 113.58433333333333,
-          "ms_median": 113.619,
-          "ms_min": 113.405,
-          "ms_relative_spread": 0.0028525060674447302,
+          "mfu": 0.205997,
+          "ms": 113.593,
+          "ms_max": 113.714,
+          "ms_mean": 113.61233333333332,
+          "ms_median": 113.593,
+          "ms_min": 113.53,
+          "ms_relative_spread": 0.0016195424792495902,
           "name": "step_bench:forward",
           "phase": "forward",
           "precision": "bf16",
@@ -7101,15 +7197,15 @@
         },
         {
           "family": "backward_phase",
-          "gflops": 260875.0,
+          "gflops": 260908.0,
           "iterations": 12,
-          "mfu": 0.263776,
-          "ms": 177.611,
-          "ms_max": 177.896,
-          "ms_mean": 177.6353333333333,
-          "ms_median": 177.611,
-          "ms_min": 177.399,
-          "ms_relative_spread": 0.0027978667907660212,
+          "mfu": 0.263831,
+          "ms": 177.588,
+          "ms_max": 177.808,
+          "ms_mean": 177.65666666666667,
+          "ms_median": 177.588,
+          "ms_min": 177.574,
+          "ms_relative_spread": 0.001317147306602513,
           "name": "step_bench:backward",
           "phase": "backward",
           "precision": "bf16",
@@ -7119,15 +7215,15 @@
         },
         {
           "family": "optimizer_phase",
-          "gflops": 92665.2,
+          "gflops": 92279.2,
           "iterations": 12,
-          "mfu": 0.0936697,
-          "ms": 2.9258,
-          "ms_max": 2.92662,
-          "ms_mean": 2.9236299999999997,
-          "ms_median": 2.9258,
-          "ms_min": 2.91847,
-          "ms_relative_spread": 0.00278763044571307,
+          "mfu": 0.0933056,
+          "ms": 2.93804,
+          "ms_max": 2.94043,
+          "ms_mean": 2.938366666666667,
+          "ms_median": 2.93804,
+          "ms_min": 2.93663,
+          "ms_relative_spread": 0.0012932354709532592,
           "name": "step_bench:optimizer",
           "phase": "optimizer",
           "precision": "bf16",
@@ -7137,15 +7233,15 @@
         },
         {
           "family": "step_phase",
-          "gflops": 236075.0,
+          "gflops": 236118.0,
           "iterations": 12,
-          "mfu": 0.2387,
-          "ms": 294.404,
-          "ms_max": 294.879,
-          "ms_mean": 294.457,
-          "ms_median": 294.404,
-          "ms_min": 294.088,
-          "ms_relative_spread": 0.002686300546429519,
+          "mfu": 0.238744,
+          "ms": 294.351,
+          "ms_max": 294.705,
+          "ms_mean": 294.4646666666667,
+          "ms_median": 294.351,
+          "ms_min": 294.338,
+          "ms_relative_spread": 0.0012463294973702394,
           "name": "step_bench:step",
           "phase": "step",
           "precision": "bf16",
@@ -7155,34 +7251,34 @@
         }
       ],
       "tokens_per_step": 237568.0,
-      "tokens_per_second": 806946.0,
-      "mfu": 0.2387,
-      "mfu_raw": 0.2387,
-      "model_tflops": 236.075,
-      "optim_tflops": 0.920911,
-      "step_ms": 294.404,
+      "tokens_per_second": 807092.0,
+      "mfu": 0.238744,
+      "mfu_raw": 0.238744,
+      "model_tflops": 236.118,
+      "optim_tflops": 0.921078,
+      "step_ms": 294.351,
       "parameters": 90177674.0,
       "flops_per_token": 292553000.0,
       "peak_flops": 989000000000000.0,
       "weighted_peak_flops": 989000000000000.0,
-      "precision_weighted_mfu": 0.2387,
+      "precision_weighted_mfu": 0.238744,
       "roofline_step_ms": 100.771,
-      "attainment": 0.342288,
+      "attainment": 0.34235,
       "batch": 116.0,
       "grad_accum": 1.0,
-      "optimizer_share": 0.00993804432005,
-      "model_step_share": 0.9892188964823848,
+      "optimizer_share": 0.009981416743955345,
+      "model_step_share": 0.9892305444860048,
       "memory_total_mib": 81559.0,
       "memory_peak_mib": 72689.0,
       "memory_headroom_mib": 8870.0,
       "memory_utilization": 0.8912443752375581,
       "run_spread": {
         "attainment": {
-          "max": 0.342655,
-          "mean": 0.3422263333333333,
-          "median": 0.342288,
-          "min": 0.341736,
-          "relative_spread": 0.0026853573512266343,
+          "max": 0.342365,
+          "mean": 0.3422173333333333,
+          "median": 0.34235,
+          "min": 0.341937,
+          "relative_spread": 0.001250667217323837,
           "repeats": 3
         },
         "batch": {
@@ -7218,19 +7314,19 @@
           "repeats": 3
         },
         "mfu": {
-          "max": 0.238956,
-          "mean": 0.23865733333333336,
-          "median": 0.2387,
-          "min": 0.238316,
-          "relative_spread": 0.0026816691155520118,
+          "max": 0.238754,
+          "mean": 0.23865133333333333,
+          "median": 0.238744,
+          "min": 0.238456,
+          "relative_spread": 0.0012486835746430332,
           "repeats": 3
         },
         "mfu_raw": {
-          "max": 0.238956,
-          "mean": 0.23865733333333336,
-          "median": 0.2387,
-          "min": 0.238316,
-          "relative_spread": 0.0026816691155520118,
+          "max": 0.238754,
+          "mean": 0.23865133333333333,
+          "median": 0.238744,
+          "min": 0.238456,
+          "relative_spread": 0.0012486835746430332,
           "repeats": 3
         },
         "model_flops_per_step": {
@@ -7242,11 +7338,11 @@
           "repeats": 3
         },
         "model_tflops": {
-          "max": 236.328,
-          "mean": 236.03233333333333,
-          "median": 236.075,
-          "min": 235.694,
-          "relative_spread": 0.002686072670834707,
+          "max": 236.128,
+          "mean": 236.02633333333333,
+          "median": 236.118,
+          "min": 235.833,
+          "relative_spread": 0.001249860538160237,
           "repeats": 3
         },
         "muon_ns_steps": {
@@ -7266,11 +7362,11 @@
           "repeats": 3
         },
         "optim_tflops": {
-          "max": 0.921899,
-          "mean": 0.920746,
-          "median": 0.920911,
-          "min": 0.919428,
-          "relative_spread": 0.0026836934398846166,
+          "max": 0.921119,
+          "mean": 0.920722,
+          "median": 0.921078,
+          "min": 0.919969,
+          "relative_spread": 0.0012490197909900973,
           "repeats": 3
         },
         "parameters": {
@@ -7298,11 +7394,11 @@
           "repeats": 3
         },
         "precision_weighted_mfu": {
-          "max": 0.238956,
-          "mean": 0.23865733333333336,
-          "median": 0.2387,
-          "min": 0.238316,
-          "relative_spread": 0.0026816691155520118,
+          "max": 0.238754,
+          "mean": 0.23865133333333333,
+          "median": 0.238744,
+          "min": 0.238456,
+          "relative_spread": 0.0012486835746430332,
           "repeats": 3
         },
         "roofline_backward_ms": {
@@ -7346,11 +7442,11 @@
           "repeats": 3
         },
         "step_ms": {
-          "max": 294.879,
-          "mean": 294.457,
-          "median": 294.404,
-          "min": 294.088,
-          "relative_spread": 0.002686300546429519,
+          "max": 294.705,
+          "mean": 294.4646666666667,
+          "median": 294.351,
+          "min": 294.338,
+          "relative_spread": 0.0012463294973702394,
           "repeats": 3
         },
         "steps_timed": {
@@ -7362,11 +7458,11 @@
           "repeats": 3
         },
         "tokens_per_second": {
-          "max": 807811.0,
-          "mean": 806801.0,
-          "median": 806946.0,
-          "min": 805646.0,
-          "relative_spread": 0.00268343742756888,
+          "max": 807128.0,
+          "mean": 806780.0,
+          "median": 807092.0,
+          "min": 806120.0,
+          "relative_spread": 0.0012494112397431767,
           "repeats": 3
         },
         "tokens_per_step": {
@@ -7401,11 +7497,311 @@
       "sandbox_profile": "t3-bench",
       "host": "A Modal H100 80GB HBM3 container, built at sm_90 and bf16 by tools/modal/app.py",
       "fraction_of_bound": 0.342288,
-      "runs_protocol": "three runs; rows state median across runs and range"
+      "runs_protocol": "three runs; rows state median across runs and range",
+      "device_total_memory_bytes": 85031190528.0,
+      "hardware_runs": [
+        {
+          "after": {
+            "captured_at": "2026-12-17T00:56:03.706838+00:00",
+            "errors": [],
+            "gpus": [
+              {
+                "clocks.current.memory": 2619.0,
+                "clocks.current.sm": 1980.0,
+                "clocks.max.memory": 2619.0,
+                "clocks.max.sm": 1980.0,
+                "compute_cap": 9.0,
+                "driver_version": "620.70.10",
+                "index": 0.0,
+                "memory.free": 81089.0,
+                "memory.total": 81559.0,
+                "memory.used": 4.0,
+                "name": "NVIDIA H100 80GB HBM3",
+                "pci.bus_id": "00000000:A8:00.0",
+                "power.draw": 296.4,
+                "power.limit": 700.0,
+                "temperature.gpu": 36.16,
+                "utilization.gpu": 0.0
+              }
+            ],
+            "software": {
+              "cuda_runtime": "620.70.10",
+              "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver"
+            }
+          },
+          "before": {
+            "captured_at": "2026-12-17T00:55:55.912888+00:00",
+            "errors": [],
+            "gpus": [
+              {
+                "clocks.current.memory": 2619.0,
+                "clocks.current.sm": 345.0,
+                "clocks.max.memory": 2619.0,
+                "clocks.max.sm": 1980.0,
+                "compute_cap": 9.0,
+                "driver_version": "620.70.10",
+                "index": 0.0,
+                "memory.free": 81089.0,
+                "memory.total": 81559.0,
+                "memory.used": 4.0,
+                "name": "NVIDIA H100 80GB HBM3",
+                "pci.bus_id": "00000000:A8:00.0",
+                "power.draw": 69.78,
+                "power.limit": 700.0,
+                "temperature.gpu": 30.38,
+                "utilization.gpu": 0.0
+              }
+            ],
+            "software": {
+              "cuda_runtime": "620.70.10",
+              "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver"
+            }
+          },
+          "clocks.current.sm_max": 1980.0,
+          "clocks.current.sm_min": 345.0,
+          "gpus": [
+            {
+              "clocks.current.memory": 2619.0,
+              "clocks.current.sm": 1980.0,
+              "clocks.max.memory": 2619.0,
+              "clocks.max.sm": 1980.0,
+              "compute_cap": 9.0,
+              "driver_version": "620.70.10",
+              "index": 0.0,
+              "memory.free": 81089.0,
+              "memory.total": 81559.0,
+              "memory.used": 4.0,
+              "name": "NVIDIA H100 80GB HBM3",
+              "pci.bus_id": "00000000:A8:00.0",
+              "power.draw": 296.4,
+              "power.limit": 700.0,
+              "temperature.gpu": 36.16,
+              "utilization.gpu": 0.0
+            }
+          ],
+          "memory_headroom_mib": 8870.0,
+          "memory_peak_mib": 72689.0,
+          "memory_total_mib": 81559.0,
+          "memory_utilization": 0.8912443752375581,
+          "peak_memory_used_mib": 72689.0,
+          "power.draw_max": 493.69,
+          "power.draw_min": 69.78,
+          "samples": 13,
+          "software": {
+            "cuda_runtime": "620.70.10",
+            "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver"
+          },
+          "temperature.gpu_max": 43.25,
+          "temperature.gpu_min": 30.34
+        },
+        {
+          "after": {
+            "captured_at": "2026-12-17T00:56:11.340643+00:00",
+            "errors": [],
+            "gpus": [
+              {
+                "clocks.current.memory": 2619.0,
+                "clocks.current.sm": 1980.0,
+                "clocks.max.memory": 2619.0,
+                "clocks.max.sm": 1980.0,
+                "compute_cap": 9.0,
+                "driver_version": "620.70.10",
+                "index": 0.0,
+                "memory.free": 81089.0,
+                "memory.total": 81559.0,
+                "memory.used": 4.0,
+                "name": "NVIDIA H100 80GB HBM3",
+                "pci.bus_id": "00000000:A8:00.0",
+                "power.draw": 366.0,
+                "power.limit": 700.0,
+                "temperature.gpu": 38.78,
+                "utilization.gpu": 75.0
+              }
+            ],
+            "software": {
+              "cuda_runtime": "620.70.10",
+              "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver"
+            }
+          },
+          "before": {
+            "captured_at": "2026-12-17T00:56:03.851577+00:00",
+            "errors": [],
+            "gpus": [
+              {
+                "clocks.current.memory": 2619.0,
+                "clocks.current.sm": 1980.0,
+                "clocks.max.memory": 2619.0,
+                "clocks.max.sm": 1980.0,
+                "compute_cap": 9.0,
+                "driver_version": "620.70.10",
+                "index": 0.0,
+                "memory.free": 81089.0,
+                "memory.total": 81559.0,
+                "memory.used": 4.0,
+                "name": "NVIDIA H100 80GB HBM3",
+                "pci.bus_id": "00000000:A8:00.0",
+                "power.draw": 261.36,
+                "power.limit": 700.0,
+                "temperature.gpu": 35.84,
+                "utilization.gpu": 0.0
+              }
+            ],
+            "software": {
+              "cuda_runtime": "620.70.10",
+              "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver"
+            }
+          },
+          "clocks.current.sm_max": 1980.0,
+          "clocks.current.sm_min": 1965.0,
+          "gpus": [
+            {
+              "clocks.current.memory": 2619.0,
+              "clocks.current.sm": 1980.0,
+              "clocks.max.memory": 2619.0,
+              "clocks.max.sm": 1980.0,
+              "compute_cap": 9.0,
+              "driver_version": "620.70.10",
+              "index": 0.0,
+              "memory.free": 81089.0,
+              "memory.total": 81559.0,
+              "memory.used": 4.0,
+              "name": "NVIDIA H100 80GB HBM3",
+              "pci.bus_id": "00000000:A8:00.0",
+              "power.draw": 366.0,
+              "power.limit": 700.0,
+              "temperature.gpu": 38.78,
+              "utilization.gpu": 75.0
+            }
+          ],
+          "memory_headroom_mib": 8870.0,
+          "memory_peak_mib": 72689.0,
+          "memory_total_mib": 81559.0,
+          "memory_utilization": 0.8912443752375581,
+          "peak_memory_used_mib": 72689.0,
+          "power.draw_max": 549.29,
+          "power.draw_min": 118.21,
+          "samples": 13,
+          "software": {
+            "cuda_runtime": "620.70.10",
+            "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver"
+          },
+          "temperature.gpu_max": 45.41,
+          "temperature.gpu_min": 33.81
+        },
+        {
+          "after": {
+            "captured_at": "2026-12-17T00:56:19.036259+00:00",
+            "errors": [],
+            "gpus": [
+              {
+                "clocks.current.memory": 2619.0,
+                "clocks.current.sm": 1980.0,
+                "clocks.max.memory": 2619.0,
+                "clocks.max.sm": 1980.0,
+                "compute_cap": 9.0,
+                "driver_version": "620.70.10",
+                "index": 0.0,
+                "memory.free": 81089.0,
+                "memory.total": 81559.0,
+                "memory.used": 4.0,
+                "name": "NVIDIA H100 80GB HBM3",
+                "pci.bus_id": "00000000:A8:00.0",
+                "power.draw": 349.61,
+                "power.limit": 700.0,
+                "temperature.gpu": 39.31,
+                "utilization.gpu": 0.0
+              }
+            ],
+            "software": {
+              "cuda_runtime": "620.70.10",
+              "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver"
+            }
+          },
+          "before": {
+            "captured_at": "2026-12-17T00:56:11.553417+00:00",
+            "errors": [],
+            "gpus": [
+              {
+                "clocks.current.memory": 2619.0,
+                "clocks.current.sm": 1980.0,
+                "clocks.max.memory": 2619.0,
+                "clocks.max.sm": 1980.0,
+                "compute_cap": 9.0,
+                "driver_version": "620.70.10",
+                "index": 0.0,
+                "memory.free": 81089.0,
+                "memory.total": 81559.0,
+                "memory.used": 4.0,
+                "name": "NVIDIA H100 80GB HBM3",
+                "pci.bus_id": "00000000:A8:00.0",
+                "power.draw": 293.82,
+                "power.limit": 700.0,
+                "temperature.gpu": 37.78,
+                "utilization.gpu": 0.0
+              }
+            ],
+            "software": {
+              "cuda_runtime": "620.70.10",
+              "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver"
+            }
+          },
+          "clocks.current.sm_max": 1980.0,
+          "clocks.current.sm_min": 1950.0,
+          "gpus": [
+            {
+              "clocks.current.memory": 2619.0,
+              "clocks.current.sm": 1980.0,
+              "clocks.max.memory": 2619.0,
+              "clocks.max.sm": 1980.0,
+              "compute_cap": 9.0,
+              "driver_version": "620.70.10",
+              "index": 0.0,
+              "memory.free": 81089.0,
+              "memory.total": 81559.0,
+              "memory.used": 4.0,
+              "name": "NVIDIA H100 80GB HBM3",
+              "pci.bus_id": "00000000:A8:00.0",
+              "power.draw": 349.61,
+              "power.limit": 700.0,
+              "temperature.gpu": 39.31,
+              "utilization.gpu": 0.0
+            }
+          ],
+          "memory_headroom_mib": 8870.0,
+          "memory_peak_mib": 72689.0,
+          "memory_total_mib": 81559.0,
+          "memory_utilization": 0.8912443752375581,
+          "peak_memory_used_mib": 72689.0,
+          "power.draw_max": 512.93,
+          "power.draw_min": 119.49,
+          "samples": 13,
+          "software": {
+            "cuda_runtime": "620.70.10",
+            "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver"
+          },
+          "temperature.gpu_max": 48.47,
+          "temperature.gpu_min": 35.41
+        }
+      ],
+      "mfu_out_of_range": false,
+      "model_flops_per_step": 69501300000000.0,
+      "muon_ns_steps": 5.0,
+      "optim_flops_per_step": 271120000000.0,
+      "peak_bandwidth": 3350000000000.0,
+      "phases": "each phase row ends with a device drain, and the loop's own work sits outside the four phases, so the phase rows do not sum to the step row",
+      "roofline_backward_ms": 61.8369,
+      "roofline_forward_ms": 38.2231,
+      "roofline_optimizer_ms": 0.710835,
+      "run_count": 3,
+      "schema": "nanochat.bench.v3",
+      "seed": 42.0,
+      "shape_label": "B=116 T=2048 H=4 KV=2 D=128 wl=mixed L=8",
+      "steps_timed": 12.0,
+      "warmup_steps": 3.0
     },
     "step_bench_reference_anchor": {
       "date": "2026-12-16",
-      "nanochat_cpp_revision": "247c81f1f6b643cbe8561b5558f62db8b462416e",
+      "nanochat_cpp_revision": "473108e",
       "measurement": "modal run tools/modal/app.py::gpu_job --name step_suite --argv '{\"runs\":3}'",
       "device": "NVIDIA H100 80GB HBM3",
       "validated_on": "NVIDIA H100 80GB HBM3",
@@ -7414,12 +7810,12 @@
       "runs": 3,
       "hardware": {
         "after": {
-          "captured_at": "2026-12-16T22:11:34.647331+00:00",
+          "captured_at": "2026-12-17T00:56:32.069316+00:00",
           "errors": [],
           "gpus": [
             {
               "clocks.current.memory": 2619.0,
-              "clocks.current.sm": 1980.0,
+              "clocks.current.sm": 1965.0,
               "clocks.max.memory": 2619.0,
               "clocks.max.sm": 1980.0,
               "compute_cap": 9.0,
@@ -7429,11 +7825,11 @@
               "memory.total": 81559.0,
               "memory.used": 4.0,
               "name": "NVIDIA H100 80GB HBM3",
-              "pci.bus_id": "00000000:B9:00.0",
-              "power.draw": 422.97,
+              "pci.bus_id": "00000000:A8:00.0",
+              "power.draw": 517.45,
               "power.limit": 700.0,
-              "temperature.gpu": 48.72,
-              "utilization.gpu": 80.0
+              "temperature.gpu": 43.47,
+              "utilization.gpu": 14.0
             }
           ],
           "software": {
@@ -7442,7 +7838,7 @@
           }
         },
         "before": {
-          "captured_at": "2026-12-16T22:11:19.491488+00:00",
+          "captured_at": "2026-12-17T00:56:19.131678+00:00",
           "errors": [],
           "gpus": [
             {
@@ -7457,10 +7853,10 @@
               "memory.total": 81559.0,
               "memory.used": 4.0,
               "name": "NVIDIA H100 80GB HBM3",
-              "pci.bus_id": "00000000:B9:00.0",
-              "power.draw": 293.49,
+              "pci.bus_id": "00000000:A8:00.0",
+              "power.draw": 321.06,
               "power.limit": 700.0,
-              "temperature.gpu": 46.03,
+              "temperature.gpu": 38.91,
               "utilization.gpu": 0.0
             }
           ],
@@ -7470,11 +7866,11 @@
           }
         },
         "clocks.current.sm_max": 1980.0,
-        "clocks.current.sm_min": 1710.0,
+        "clocks.current.sm_min": 1770.0,
         "gpus": [
           {
             "clocks.current.memory": 2619.0,
-            "clocks.current.sm": 1980.0,
+            "clocks.current.sm": 1965.0,
             "clocks.max.memory": 2619.0,
             "clocks.max.sm": 1980.0,
             "compute_cap": 9.0,
@@ -7484,11 +7880,11 @@
             "memory.total": 81559.0,
             "memory.used": 4.0,
             "name": "NVIDIA H100 80GB HBM3",
-            "pci.bus_id": "00000000:B9:00.0",
-            "power.draw": 422.97,
+            "pci.bus_id": "00000000:A8:00.0",
+            "power.draw": 517.45,
             "power.limit": 700.0,
-            "temperature.gpu": 48.72,
-            "utilization.gpu": 80.0
+            "temperature.gpu": 43.47,
+            "utilization.gpu": 14.0
           }
         ],
         "memory_headroom_mib": 9952.0,
@@ -7496,29 +7892,29 @@
         "memory_total_mib": 81559.0,
         "memory_utilization": 0.8779779055652963,
         "peak_memory_used_mib": 71607.0,
-        "power.draw_max": 695.9,
-        "power.draw_min": 127.76,
-        "samples": 25,
+        "power.draw_max": 698.26,
+        "power.draw_min": 119.86,
+        "samples": 22,
         "software": {
           "cuda_runtime": "620.70.10",
           "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver"
         },
-        "temperature.gpu_max": 60.5,
-        "temperature.gpu_min": 43.72
+        "temperature.gpu_max": 56.41,
+        "temperature.gpu_min": 35.91
       },
-      "note": "The reference anchor: 20 layers, hidden 1280, 10 query heads, 5 key-value heads, sequence 2048, batch 27, 55,296 tokens per step, three runs of twelve timed steps after three warm-up steps on one H100 80GB HBM3 at bf16. Every row states the median across runs and its range: 435.022 ms with a range of 433.987 to 435.819 ms. It reads 127111 tokens per second, 35.17 percent reference MFU, 347.9 model TFLOP/s, 24.3 optimizer TFLOP/s, and 0.432 roofline attainment against the 187.919 ms bound. Sampled memory peak is 71607 of 81559 MiB (87.8 percent), with 9952 MiB headroom. The optimizer holds 7.4 percent of the step. The reference anchor selects sequence 2048 batch 27 from the sweep. Sequence 512 read 34.85 percent MFU at 90.5 percent memory, sequence 1024 read 35.12 percent at 87.8 percent, and sequence 2048 reads 35.17 percent at 87.8 percent. The measurement uses random tokens and excludes the corpus loader, the log, checkpoint writes, and evaluation.",
+      "note": "The reference anchor: 20 layers, hidden 1280, 10 query heads, 5 key-value heads, sequence 2048, batch 27, 55,296 tokens per step, three runs of twelve timed steps after three warm-up steps on one H100 80GB HBM3 at bf16. Every row states the median across runs and its range: 428.668 ms with a range of 428.048 to 429.158 ms. It reads 128995 tokens per second, 35.70 percent reference MFU, 353.0 model TFLOP/s, 24.7 optimizer TFLOP/s, and 0.438 roofline attainment against the 187.919 ms bound. Sampled memory peak is 71607 of 81559 MiB (87.8 percent), with 9952 MiB headroom. The optimizer holds 7.5 percent of the step. The reference anchor selects sequence 2048 batch 27 from the sweep. Sequence 512 read 34.85 percent MFU at 90.5 percent memory, sequence 1024 read 35.12 percent at 87.8 percent, and sequence 2048 reads 35.70 percent at 87.8 percent. The measurement uses random tokens and excludes the corpus loader, the log, checkpoint writes, and evaluation.",
       "rows": [
         {
           "family": "data_phase",
           "gflops": 0.0,
           "iterations": 12,
           "mfu": 0,
-          "ms": 0.002315,
-          "ms_max": 0.0025655,
-          "ms_mean": 0.0023418333333333334,
-          "ms_median": 0.002315,
-          "ms_min": 0.002145,
-          "ms_relative_spread": 0.1795601736531207,
+          "ms": 0.002285,
+          "ms_max": 0.00231,
+          "ms_mean": 0.0022751666666666667,
+          "ms_median": 0.002285,
+          "ms_min": 0.0022305,
+          "ms_relative_spread": 0.03494249505530737,
           "name": "step_bench:data",
           "phase": "data",
           "precision": "bf16",
@@ -7528,15 +7924,15 @@
         },
         {
           "family": "forward_phase",
-          "gflops": 371299.0,
+          "gflops": 376993.0,
           "iterations": 12,
-          "mfu": 0.375429,
-          "ms": 135.859,
-          "ms_max": 136.743,
-          "ms_mean": 136.125,
-          "ms_median": 135.859,
-          "ms_min": 135.773,
-          "ms_relative_spread": 0.0071258034894398446,
+          "mfu": 0.382422,
+          "ms": 133.807,
+          "ms_max": 133.908,
+          "ms_mean": 133.6966666666667,
+          "ms_median": 133.807,
+          "ms_min": 133.375,
+          "ms_relative_spread": 0.003986636415766937,
           "name": "step_bench:forward",
           "phase": "forward",
           "precision": "bf16",
@@ -7546,15 +7942,15 @@
         },
         {
           "family": "backward_phase",
-          "gflops": 379951.0,
+          "gflops": 385732.0,
           "iterations": 12,
-          "mfu": 0.384821,
-          "ms": 265.531,
-          "ms_max": 265.834,
-          "ms_mean": 265.484,
-          "ms_median": 265.531,
-          "ms_min": 265.087,
-          "ms_relative_spread": 0.0028137288876166327,
+          "mfu": 0.390574,
+          "ms": 261.552,
+          "ms_max": 261.851,
+          "ms_mean": 261.52833333333336,
+          "ms_median": 261.552,
+          "ms_min": 261.182,
+          "ms_relative_spread": 0.0025580402378326734,
           "name": "step_bench:backward",
           "phase": "backward",
           "precision": "bf16",
@@ -7564,15 +7960,15 @@
         },
         {
           "family": "optimizer_phase",
-          "gflops": 330371.0,
+          "gflops": 331393.0,
           "iterations": 12,
-          "mfu": 0.334046,
-          "ms": 32.0567,
-          "ms_max": 32.1673,
-          "ms_mean": 32.07516666666667,
-          "ms_median": 32.0567,
-          "ms_min": 32.0015,
-          "ms_relative_spread": 0.005169107980732673,
+          "mfu": 0.335079,
+          "ms": 31.9579,
+          "ms_max": 31.9652,
+          "ms_mean": 31.92573333333333,
+          "ms_median": 31.9579,
+          "ms_min": 31.8541,
+          "ms_relative_spread": 0.0034799513871777554,
           "name": "step_bench:optimizer",
           "phase": "optimizer",
           "precision": "bf16",
@@ -7582,15 +7978,15 @@
         },
         {
           "family": "step_phase",
-          "gflops": 347876.0,
+          "gflops": 353032.0,
           "iterations": 12,
-          "mfu": 0.352583,
-          "ms": 435.022,
-          "ms_max": 435.819,
-          "ms_mean": 434.94266666666664,
-          "ms_median": 435.022,
-          "ms_min": 433.987,
-          "ms_relative_spread": 0.004212049404212648,
+          "mfu": 0.357475,
+          "ms": 428.668,
+          "ms_max": 429.158,
+          "ms_mean": 428.62466666666666,
+          "ms_median": 428.668,
+          "ms_min": 428.048,
+          "ms_relative_spread": 0.002589678304406218,
           "name": "step_bench:step",
           "phase": "step",
           "precision": "bf16",
@@ -7600,34 +7996,34 @@
         }
       ],
       "tokens_per_step": 55296.0,
-      "tokens_per_second": 127111.0,
-      "mfu": 0.351745,
-      "mfu_raw": 0.351745,
-      "model_tflops": 347.876,
-      "optim_tflops": 24.345,
-      "step_ms": 435.022,
+      "tokens_per_second": 128995.0,
+      "mfu": 0.356958,
+      "mfu_raw": 0.356958,
+      "model_tflops": 353.032,
+      "optim_tflops": 24.7059,
+      "step_ms": 428.668,
       "parameters": 654049946.0,
       "flops_per_token": 2736790000.0,
       "peak_flops": 989000000000000.0,
       "weighted_peak_flops": 989000000000000.0,
-      "precision_weighted_mfu": 0.351745,
+      "precision_weighted_mfu": 0.356958,
       "roofline_step_ms": 187.919,
-      "attainment": 0.431976,
+      "attainment": 0.438379,
       "batch": 27.0,
       "grad_accum": 1.0,
-      "optimizer_share": 0.07368983637609132,
-      "model_step_share": 0.9226889674545196,
+      "optimizer_share": 0.07455163436505641,
+      "model_step_share": 0.9222965091865967,
       "memory_total_mib": 81559.0,
       "memory_peak_mib": 71607.0,
       "memory_headroom_mib": 9952.0,
       "memory_utilization": 0.8779779055652963,
       "run_spread": {
         "attainment": {
-          "max": 0.433005,
-          "mean": 0.4320553333333333,
-          "median": 0.431976,
-          "min": 0.431185,
-          "relative_spread": 0.004212423408730028,
+          "max": 0.439014,
+          "mean": 0.4384236666666667,
+          "median": 0.438379,
+          "min": 0.437878,
+          "relative_spread": 0.002591100997437089,
           "repeats": 3
         },
         "batch": {
@@ -7663,19 +8059,19 @@
           "repeats": 3
         },
         "mfu": {
-          "max": 0.352583,
-          "mean": 0.35180966666666663,
-          "median": 0.351745,
-          "min": 0.351101,
-          "relative_spread": 0.004212505057185231,
+          "max": 0.357475,
+          "mean": 0.3569946666666666,
+          "median": 0.356958,
+          "min": 0.356551,
+          "relative_spread": 0.002588273961142222,
           "repeats": 3
         },
         "mfu_raw": {
-          "max": 0.352583,
-          "mean": 0.35180966666666663,
-          "median": 0.351745,
-          "min": 0.351101,
-          "relative_spread": 0.004212505057185231,
+          "max": 0.357475,
+          "mean": 0.3569946666666666,
+          "median": 0.356958,
+          "min": 0.356551,
+          "relative_spread": 0.002588273961142222,
           "repeats": 3
         },
         "model_flops_per_step": {
@@ -7687,11 +8083,11 @@
           "repeats": 3
         },
         "model_tflops": {
-          "max": 348.705,
-          "mean": 347.94,
-          "median": 347.876,
-          "min": 347.239,
-          "relative_spread": 0.004213370121285302,
+          "max": 353.543,
+          "mean": 353.06800000000004,
+          "median": 353.032,
+          "min": 352.629,
+          "relative_spread": 0.0025887364473698754,
           "repeats": 3
         },
         "muon_ns_steps": {
@@ -7711,11 +8107,11 @@
           "repeats": 3
         },
         "optim_tflops": {
-          "max": 24.4031,
-          "mean": 24.34953333333333,
-          "median": 24.345,
-          "min": 24.3005,
-          "relative_spread": 0.004213633115487453,
+          "max": 24.7417,
+          "mean": 24.708433333333335,
+          "median": 24.7059,
+          "min": 24.6777,
+          "relative_spread": 0.0025902087411450634,
           "repeats": 3
         },
         "parameters": {
@@ -7743,11 +8139,11 @@
           "repeats": 3
         },
         "precision_weighted_mfu": {
-          "max": 0.352583,
-          "mean": 0.35180966666666663,
-          "median": 0.351745,
-          "min": 0.351101,
-          "relative_spread": 0.004212505057185231,
+          "max": 0.357475,
+          "mean": 0.3569946666666666,
+          "median": 0.356958,
+          "min": 0.356551,
+          "relative_spread": 0.002588273961142222,
           "repeats": 3
         },
         "roofline_backward_ms": {
@@ -7791,11 +8187,11 @@
           "repeats": 3
         },
         "step_ms": {
-          "max": 435.819,
-          "mean": 434.94266666666664,
-          "median": 435.022,
-          "min": 433.987,
-          "relative_spread": 0.004212049404212648,
+          "max": 429.158,
+          "mean": 428.62466666666666,
+          "median": 428.668,
+          "min": 428.048,
+          "relative_spread": 0.002589678304406218,
           "repeats": 3
         },
         "steps_timed": {
@@ -7807,11 +8203,11 @@
           "repeats": 3
         },
         "tokens_per_second": {
-          "max": 127414.0,
-          "mean": 127134.33333333333,
-          "median": 127111.0,
-          "min": 126878.0,
-          "relative_spread": 0.004216012983641975,
+          "max": 129182.0,
+          "mean": 129008.33333333333,
+          "median": 128995.0,
+          "min": 128848.0,
+          "relative_spread": 0.0025889800400490924,
           "repeats": 3
         },
         "tokens_per_step": {
@@ -7846,11 +8242,311 @@
       "sandbox_profile": "t3-bench",
       "host": "A Modal H100 80GB HBM3 container, built at sm_90 and bf16 by tools/modal/app.py",
       "fraction_of_bound": 0.431976,
-      "runs_protocol": "three runs; rows state median across runs and range"
+      "runs_protocol": "three runs; rows state median across runs and range",
+      "device_total_memory_bytes": 85031190528.0,
+      "hardware_runs": [
+        {
+          "after": {
+            "captured_at": "2026-12-17T00:56:32.069316+00:00",
+            "errors": [],
+            "gpus": [
+              {
+                "clocks.current.memory": 2619.0,
+                "clocks.current.sm": 1965.0,
+                "clocks.max.memory": 2619.0,
+                "clocks.max.sm": 1980.0,
+                "compute_cap": 9.0,
+                "driver_version": "620.70.10",
+                "index": 0.0,
+                "memory.free": 81089.0,
+                "memory.total": 81559.0,
+                "memory.used": 4.0,
+                "name": "NVIDIA H100 80GB HBM3",
+                "pci.bus_id": "00000000:A8:00.0",
+                "power.draw": 517.45,
+                "power.limit": 700.0,
+                "temperature.gpu": 43.47,
+                "utilization.gpu": 14.0
+              }
+            ],
+            "software": {
+              "cuda_runtime": "620.70.10",
+              "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver"
+            }
+          },
+          "before": {
+            "captured_at": "2026-12-17T00:56:19.131678+00:00",
+            "errors": [],
+            "gpus": [
+              {
+                "clocks.current.memory": 2619.0,
+                "clocks.current.sm": 1980.0,
+                "clocks.max.memory": 2619.0,
+                "clocks.max.sm": 1980.0,
+                "compute_cap": 9.0,
+                "driver_version": "620.70.10",
+                "index": 0.0,
+                "memory.free": 81089.0,
+                "memory.total": 81559.0,
+                "memory.used": 4.0,
+                "name": "NVIDIA H100 80GB HBM3",
+                "pci.bus_id": "00000000:A8:00.0",
+                "power.draw": 321.06,
+                "power.limit": 700.0,
+                "temperature.gpu": 38.91,
+                "utilization.gpu": 0.0
+              }
+            ],
+            "software": {
+              "cuda_runtime": "620.70.10",
+              "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver"
+            }
+          },
+          "clocks.current.sm_max": 1980.0,
+          "clocks.current.sm_min": 1770.0,
+          "gpus": [
+            {
+              "clocks.current.memory": 2619.0,
+              "clocks.current.sm": 1965.0,
+              "clocks.max.memory": 2619.0,
+              "clocks.max.sm": 1980.0,
+              "compute_cap": 9.0,
+              "driver_version": "620.70.10",
+              "index": 0.0,
+              "memory.free": 81089.0,
+              "memory.total": 81559.0,
+              "memory.used": 4.0,
+              "name": "NVIDIA H100 80GB HBM3",
+              "pci.bus_id": "00000000:A8:00.0",
+              "power.draw": 517.45,
+              "power.limit": 700.0,
+              "temperature.gpu": 43.47,
+              "utilization.gpu": 14.0
+            }
+          ],
+          "memory_headroom_mib": 9952.0,
+          "memory_peak_mib": 71607.0,
+          "memory_total_mib": 81559.0,
+          "memory_utilization": 0.8779779055652963,
+          "peak_memory_used_mib": 71607.0,
+          "power.draw_max": 698.26,
+          "power.draw_min": 119.86,
+          "samples": 22,
+          "software": {
+            "cuda_runtime": "620.70.10",
+            "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver"
+          },
+          "temperature.gpu_max": 56.41,
+          "temperature.gpu_min": 35.91
+        },
+        {
+          "after": {
+            "captured_at": "2026-12-17T00:56:46.866265+00:00",
+            "errors": [],
+            "gpus": [
+              {
+                "clocks.current.memory": 2619.0,
+                "clocks.current.sm": 1980.0,
+                "clocks.max.memory": 2619.0,
+                "clocks.max.sm": 1980.0,
+                "compute_cap": 9.0,
+                "driver_version": "620.70.10",
+                "index": 0.0,
+                "memory.free": 81089.0,
+                "memory.total": 81559.0,
+                "memory.used": 4.0,
+                "name": "NVIDIA H100 80GB HBM3",
+                "pci.bus_id": "00000000:A8:00.0",
+                "power.draw": 404.63,
+                "power.limit": 700.0,
+                "temperature.gpu": 43.81,
+                "utilization.gpu": 0.0
+              }
+            ],
+            "software": {
+              "cuda_runtime": "620.70.10",
+              "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver"
+            }
+          },
+          "before": {
+            "captured_at": "2026-12-17T00:56:32.168803+00:00",
+            "errors": [],
+            "gpus": [
+              {
+                "clocks.current.memory": 2619.0,
+                "clocks.current.sm": 1980.0,
+                "clocks.max.memory": 2619.0,
+                "clocks.max.sm": 1980.0,
+                "compute_cap": 9.0,
+                "driver_version": "620.70.10",
+                "index": 0.0,
+                "memory.free": 81089.0,
+                "memory.total": 81559.0,
+                "memory.used": 4.0,
+                "name": "NVIDIA H100 80GB HBM3",
+                "pci.bus_id": "00000000:A8:00.0",
+                "power.draw": 467.81,
+                "power.limit": 700.0,
+                "temperature.gpu": 42.78,
+                "utilization.gpu": 14.0
+              }
+            ],
+            "software": {
+              "cuda_runtime": "620.70.10",
+              "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver"
+            }
+          },
+          "clocks.current.sm_max": 1980.0,
+          "clocks.current.sm_min": 1815.0,
+          "gpus": [
+            {
+              "clocks.current.memory": 2619.0,
+              "clocks.current.sm": 1980.0,
+              "clocks.max.memory": 2619.0,
+              "clocks.max.sm": 1980.0,
+              "compute_cap": 9.0,
+              "driver_version": "620.70.10",
+              "index": 0.0,
+              "memory.free": 81089.0,
+              "memory.total": 81559.0,
+              "memory.used": 4.0,
+              "name": "NVIDIA H100 80GB HBM3",
+              "pci.bus_id": "00000000:A8:00.0",
+              "power.draw": 404.63,
+              "power.limit": 700.0,
+              "temperature.gpu": 43.81,
+              "utilization.gpu": 0.0
+            }
+          ],
+          "memory_headroom_mib": 9952.0,
+          "memory_peak_mib": 71607.0,
+          "memory_total_mib": 81559.0,
+          "memory_utilization": 0.8779779055652963,
+          "peak_memory_used_mib": 71607.0,
+          "power.draw_max": 693.61,
+          "power.draw_min": 120.34,
+          "samples": 24,
+          "software": {
+            "cuda_runtime": "620.70.10",
+            "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver"
+          },
+          "temperature.gpu_max": 57.88,
+          "temperature.gpu_min": 37.62
+        },
+        {
+          "after": {
+            "captured_at": "2026-12-17T00:57:02.052322+00:00",
+            "errors": [],
+            "gpus": [
+              {
+                "clocks.current.memory": 2619.0,
+                "clocks.current.sm": 1980.0,
+                "clocks.max.memory": 2619.0,
+                "clocks.max.sm": 1980.0,
+                "compute_cap": 9.0,
+                "driver_version": "620.70.10",
+                "index": 0.0,
+                "memory.free": 81089.0,
+                "memory.total": 81559.0,
+                "memory.used": 4.0,
+                "name": "NVIDIA H100 80GB HBM3",
+                "pci.bus_id": "00000000:A8:00.0",
+                "power.draw": 400.21,
+                "power.limit": 700.0,
+                "temperature.gpu": 44.75,
+                "utilization.gpu": 0.0
+              }
+            ],
+            "software": {
+              "cuda_runtime": "620.70.10",
+              "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver"
+            }
+          },
+          "before": {
+            "captured_at": "2026-12-17T00:56:46.957605+00:00",
+            "errors": [],
+            "gpus": [
+              {
+                "clocks.current.memory": 2619.0,
+                "clocks.current.sm": 1980.0,
+                "clocks.max.memory": 2619.0,
+                "clocks.max.sm": 1980.0,
+                "compute_cap": 9.0,
+                "driver_version": "620.70.10",
+                "index": 0.0,
+                "memory.free": 81089.0,
+                "memory.total": 81559.0,
+                "memory.used": 4.0,
+                "name": "NVIDIA H100 80GB HBM3",
+                "pci.bus_id": "00000000:A8:00.0",
+                "power.draw": 353.09,
+                "power.limit": 700.0,
+                "temperature.gpu": 43.41,
+                "utilization.gpu": 0.0
+              }
+            ],
+            "software": {
+              "cuda_runtime": "620.70.10",
+              "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver"
+            }
+          },
+          "clocks.current.sm_max": 1980.0,
+          "clocks.current.sm_min": 1740.0,
+          "gpus": [
+            {
+              "clocks.current.memory": 2619.0,
+              "clocks.current.sm": 1980.0,
+              "clocks.max.memory": 2619.0,
+              "clocks.max.sm": 1980.0,
+              "compute_cap": 9.0,
+              "driver_version": "620.70.10",
+              "index": 0.0,
+              "memory.free": 81089.0,
+              "memory.total": 81559.0,
+              "memory.used": 4.0,
+              "name": "NVIDIA H100 80GB HBM3",
+              "pci.bus_id": "00000000:A8:00.0",
+              "power.draw": 400.21,
+              "power.limit": 700.0,
+              "temperature.gpu": 44.75,
+              "utilization.gpu": 0.0
+            }
+          ],
+          "memory_headroom_mib": 9952.0,
+          "memory_peak_mib": 71607.0,
+          "memory_total_mib": 81559.0,
+          "memory_utilization": 0.8779779055652963,
+          "peak_memory_used_mib": 71607.0,
+          "power.draw_max": 695.15,
+          "power.draw_min": 120.94,
+          "samples": 25,
+          "software": {
+            "cuda_runtime": "620.70.10",
+            "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver"
+          },
+          "temperature.gpu_max": 59.22,
+          "temperature.gpu_min": 38.75
+        }
+      ],
+      "mfu_out_of_range": false,
+      "model_flops_per_step": 151333000000000.0,
+      "muon_ns_steps": 5.0,
+      "optim_flops_per_step": 10590600000000.0,
+      "peak_bandwidth": 3350000000000.0,
+      "phases": "each phase row ends with a device drain, and the loop's own work sits outside the four phases, so the phase rows do not sum to the step row",
+      "roofline_backward_ms": 112.773,
+      "roofline_forward_ms": 61.308,
+      "roofline_optimizer_ms": 13.8382,
+      "run_count": 3,
+      "schema": "nanochat.bench.v3",
+      "seed": 42.0,
+      "shape_label": "B=27 T=2048 H=10 KV=5 D=128 wl=mixed L=20",
+      "steps_timed": 12.0,
+      "warmup_steps": 3.0
     },
     "step_bench_large_anchor": {
       "date": "2026-12-16",
-      "nanochat_cpp_revision": "247c81f1f6b643cbe8561b5558f62db8b462416e",
+      "nanochat_cpp_revision": "473108e",
       "measurement": "modal run tools/modal/app.py::gpu_job --name step_suite --argv '{\"runs\":3}'",
       "device": "NVIDIA H100 80GB HBM3",
       "validated_on": "NVIDIA H100 80GB HBM3",
@@ -7859,7 +8555,7 @@
       "runs": 3,
       "hardware": {
         "after": {
-          "captured_at": "2026-12-16T22:12:25.154772+00:00",
+          "captured_at": "2026-12-17T00:57:24.480196+00:00",
           "errors": [],
           "gpus": [
             {
@@ -7874,10 +8570,10 @@
               "memory.total": 81559.0,
               "memory.used": 4.0,
               "name": "NVIDIA H100 80GB HBM3",
-              "pci.bus_id": "00000000:B9:00.0",
-              "power.draw": 390.51,
+              "pci.bus_id": "00000000:A8:00.0",
+              "power.draw": 434.8,
               "power.limit": 700.0,
-              "temperature.gpu": 50.03,
+              "temperature.gpu": 45.06,
               "utilization.gpu": 0.0
             }
           ],
@@ -7887,7 +8583,7 @@
           }
         },
         "before": {
-          "captured_at": "2026-12-16T22:12:01.590914+00:00",
+          "captured_at": "2026-12-17T00:57:02.156074+00:00",
           "errors": [],
           "gpus": [
             {
@@ -7902,10 +8598,10 @@
               "memory.total": 81559.0,
               "memory.used": 4.0,
               "name": "NVIDIA H100 80GB HBM3",
-              "pci.bus_id": "00000000:B9:00.0",
-              "power.draw": 207.29,
+              "pci.bus_id": "00000000:A8:00.0",
+              "power.draw": 348.6,
               "power.limit": 700.0,
-              "temperature.gpu": 50.19,
+              "temperature.gpu": 44.34,
               "utilization.gpu": 0.0
             }
           ],
@@ -7915,7 +8611,7 @@
           }
         },
         "clocks.current.sm_max": 1980.0,
-        "clocks.current.sm_min": 1710.0,
+        "clocks.current.sm_min": 1830.0,
         "gpus": [
           {
             "clocks.current.memory": 2619.0,
@@ -7929,10 +8625,10 @@
             "memory.total": 81559.0,
             "memory.used": 4.0,
             "name": "NVIDIA H100 80GB HBM3",
-            "pci.bus_id": "00000000:B9:00.0",
-            "power.draw": 390.51,
+            "pci.bus_id": "00000000:A8:00.0",
+            "power.draw": 434.8,
             "power.limit": 700.0,
-            "temperature.gpu": 50.03,
+            "temperature.gpu": 45.06,
             "utilization.gpu": 0.0
           }
         ],
@@ -7941,29 +8637,29 @@
         "memory_total_mib": 81559.0,
         "memory_utilization": 0.9156929339496561,
         "peak_memory_used_mib": 74683.0,
-        "power.draw_max": 693.72,
-        "power.draw_min": 127.02,
-        "samples": 38,
+        "power.draw_max": 691.63,
+        "power.draw_min": 120.45,
+        "samples": 37,
         "software": {
           "cuda_runtime": "620.70.10",
           "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver"
         },
-        "temperature.gpu_max": 62.69,
-        "temperature.gpu_min": 45.06
+        "temperature.gpu_max": 57.97,
+        "temperature.gpu_min": 38.19
       },
-      "note": "The large anchor: 24 layers, hidden 1536, 12 query heads, 12 key-value heads, sequence 1024, batch 30, 30,720 tokens per step, three runs of twelve timed steps after three warm-up steps on one H100 80GB HBM3 at bf16. Every row states the median across runs and its range: 450.451 ms with a range of 449.595 to 452.458 ms. It reads 68198 tokens per second, 31.76 percent reference MFU, 314.1 model TFLOP/s, 57.9 optimizer TFLOP/s, and 0.433 roofline attainment against the 194.833 ms bound. Sampled memory peak is 74683 of 81559 MiB (91.6 percent), with 6876 MiB headroom. The optimizer holds 15.8 percent of the step. The large anchor selects sequence 1024 batch 30 at 91.6 percent memory, the highest model MFU of the large sweep. Sequence 2048 batch 14 read 31.81 percent at 87.5 percent memory. The measurement uses random tokens and excludes the corpus loader, the log, checkpoint writes, and evaluation.",
+      "note": "The large anchor: 24 layers, hidden 1536, 12 query heads, 12 key-value heads, sequence 1024, batch 30, 30,720 tokens per step, three runs of twelve timed steps after three warm-up steps on one H100 80GB HBM3 at bf16. Every row states the median across runs and its range: 445.097 ms with a range of 444.907 to 445.567 ms. It reads 69019 tokens per second, 32.14 percent reference MFU, 317.9 model TFLOP/s, 58.6 optimizer TFLOP/s, and 0.438 roofline attainment against the 194.833 ms bound. Sampled memory peak is 74683 of 81559 MiB (91.6 percent), with 6876 MiB headroom. The optimizer holds 15.9 percent of the step. The large anchor selects sequence 1024 batch 30 at 91.6 percent memory, the highest model MFU of the large sweep. Sequence 2048 batch 14 read 31.81 percent at 87.5 percent memory. The measurement uses random tokens and excludes the corpus loader, the log, checkpoint writes, and evaluation.",
       "rows": [
         {
           "family": "data_phase",
           "gflops": 0.0,
           "iterations": 12,
           "mfu": 0,
-          "ms": 0.002685,
-          "ms_max": 0.0027,
-          "ms_mean": 0.0026318333333333332,
-          "ms_median": 0.002685,
-          "ms_min": 0.0025105,
-          "ms_relative_spread": 0.07200303970616174,
+          "ms": 0.0023405,
+          "ms_max": 0.002425,
+          "ms_mean": 0.002365166666666667,
+          "ms_median": 0.0023405,
+          "ms_min": 0.00233,
+          "ms_relative_spread": 0.04016630258614616,
           "name": "step_bench:data",
           "phase": "data",
           "precision": "bf16",
@@ -7973,15 +8669,15 @@
         },
         {
           "family": "forward_phase",
-          "gflops": 396653.0,
+          "gflops": 403619.0,
           "iterations": 12,
-          "mfu": 0.400254,
-          "ms": 118.892,
-          "ms_max": 119.133,
-          "ms_mean": 118.91266666666667,
-          "ms_median": 118.892,
-          "ms_min": 118.713,
-          "ms_relative_spread": 0.0035320038795979268,
+          "mfu": 0.408363,
+          "ms": 116.84,
+          "ms_max": 116.927,
+          "ms_mean": 116.84466666666667,
+          "ms_median": 116.84,
+          "ms_min": 116.767,
+          "ms_relative_spread": 0.0013693393508191285,
           "name": "step_bench:forward",
           "phase": "forward",
           "precision": "bf16",
@@ -7991,15 +8687,15 @@
         },
         {
           "family": "backward_phase",
-          "gflops": 366289.0,
+          "gflops": 369820.0,
           "iterations": 12,
-          "mfu": 0.368225,
-          "ms": 257.495,
-          "ms_max": 258.99,
-          "ms_mean": 257.9556666666667,
-          "ms_median": 257.495,
-          "ms_min": 257.382,
-          "ms_relative_spread": 0.006233629292888845,
+          "mfu": 0.373934,
+          "ms": 255.036,
+          "ms_max": 255.484,
+          "ms_mean": 255.15200000000002,
+          "ms_median": 255.036,
+          "ms_min": 254.936,
+          "ms_relative_spread": 0.002147739386718512,
           "name": "step_bench:backward",
           "phase": "backward",
           "precision": "bf16",
@@ -8009,15 +8705,15 @@
         },
         {
           "family": "optimizer_phase",
-          "gflops": 365960.0,
+          "gflops": 368356.0,
           "iterations": 12,
-          "mfu": 0.369037,
-          "ms": 71.2973,
-          "ms_max": 71.489,
-          "ms_mean": 71.278,
-          "ms_median": 71.2973,
-          "ms_min": 71.0477,
-          "ms_relative_spread": 0.006191251157439858,
+          "mfu": 0.372453,
+          "ms": 70.8335,
+          "ms_max": 70.8615,
+          "ms_mean": 70.82476666666666,
+          "ms_median": 70.8335,
+          "ms_min": 70.7793,
+          "ms_relative_spread": 0.0011606109538894861,
           "name": "step_bench:optimizer",
           "phase": "optimizer",
           "precision": "bf16",
@@ -8027,15 +8723,15 @@
         },
         {
           "family": "step_phase",
-          "gflops": 314078.0,
+          "gflops": 317855.0,
           "iterations": 12,
-          "mfu": 0.316162,
-          "ms": 450.451,
-          "ms_max": 452.458,
-          "ms_mean": 450.8346666666667,
-          "ms_median": 450.451,
-          "ms_min": 449.595,
-          "ms_relative_spread": 0.006350443325860772,
+          "mfu": 0.321528,
+          "ms": 445.097,
+          "ms_max": 445.567,
+          "ms_mean": 445.1903333333333,
+          "ms_median": 445.097,
+          "ms_min": 444.907,
+          "ms_relative_spread": 0.0014825119742792223,
           "name": "step_bench:step",
           "phase": "step",
           "precision": "bf16",
@@ -8045,34 +8741,34 @@
         }
       ],
       "tokens_per_step": 30720.0,
-      "tokens_per_second": 68198.4,
-      "mfu": 0.317571,
-      "mfu_raw": 0.317571,
-      "model_tflops": 314.078,
-      "optim_tflops": 57.9241,
-      "step_ms": 450.451,
+      "tokens_per_second": 69018.6,
+      "mfu": 0.321391,
+      "mfu_raw": 0.321391,
+      "model_tflops": 317.855,
+      "optim_tflops": 58.6207,
+      "step_ms": 445.097,
       "parameters": 1384122122.0,
       "flops_per_token": 4605360000.0,
       "peak_flops": 989000000000000.0,
       "weighted_peak_flops": 989000000000000.0,
-      "precision_weighted_mfu": 0.317571,
+      "precision_weighted_mfu": 0.321391,
       "roofline_step_ms": 194.833,
-      "attainment": 0.43253,
+      "attainment": 0.437732,
       "batch": 30.0,
       "grad_accum": 1.0,
-      "optimizer_share": 0.15827981289862827,
-      "model_step_share": 0.8355781205946928,
+      "optimizer_share": 0.15914171517669184,
+      "model_step_share": 0.8354942855152921,
       "memory_total_mib": 81559.0,
       "memory_peak_mib": 74683.0,
       "memory_headroom_mib": 6876.0,
       "memory_utilization": 0.9156929339496561,
       "run_spread": {
         "attainment": {
-          "max": 0.433353,
-          "mean": 0.4321646666666667,
-          "median": 0.43253,
-          "min": 0.430611,
-          "relative_spread": 0.006344803755358605,
+          "max": 0.43792,
+          "mean": 0.4376406666666666,
+          "median": 0.437732,
+          "min": 0.43727,
+          "relative_spread": 0.0014852367467373933,
           "repeats": 3
         },
         "batch": {
@@ -8108,19 +8804,19 @@
           "repeats": 3
         },
         "mfu": {
-          "max": 0.318176,
-          "mean": 0.317303,
-          "median": 0.317571,
-          "min": 0.316162,
-          "relative_spread": 0.006347245377446843,
+          "max": 0.321528,
+          "mean": 0.32132333333333335,
+          "median": 0.321391,
+          "min": 0.321051,
+          "relative_spread": 0.001484486031722995,
           "repeats": 3
         },
         "mfu_raw": {
-          "max": 0.318176,
-          "mean": 0.317303,
-          "median": 0.317571,
-          "min": 0.316162,
-          "relative_spread": 0.006347245377446843,
+          "max": 0.321528,
+          "mean": 0.32132333333333335,
+          "median": 0.321391,
+          "min": 0.321051,
+          "relative_spread": 0.001484486031722995,
           "repeats": 3
         },
         "model_flops_per_step": {
@@ -8132,11 +8828,11 @@
           "repeats": 3
         },
         "model_tflops": {
-          "max": 314.676,
-          "mean": 313.81266666666664,
-          "median": 314.078,
-          "min": 312.684,
-          "relative_spread": 0.006347736122824749,
+          "max": 317.991,
+          "mean": 317.78866666666664,
+          "median": 317.855,
+          "min": 317.52,
+          "relative_spread": 0.0014821170463389832,
           "repeats": 3
         },
         "muon_ns_steps": {
@@ -8156,11 +8852,11 @@
           "repeats": 3
         },
         "optim_tflops": {
-          "max": 58.0343,
-          "mean": 57.875166666666665,
-          "median": 57.9241,
-          "min": 57.6671,
-          "relative_spread": 0.006344690152080264,
+          "max": 58.6458,
+          "mean": 58.608466666666665,
+          "median": 58.6207,
+          "min": 58.5589,
+          "relative_spread": 0.0014827209265555485,
           "repeats": 3
         },
         "parameters": {
@@ -8188,11 +8884,11 @@
           "repeats": 3
         },
         "precision_weighted_mfu": {
-          "max": 0.318176,
-          "mean": 0.317303,
-          "median": 0.317571,
-          "min": 0.316162,
-          "relative_spread": 0.006347245377446843,
+          "max": 0.321528,
+          "mean": 0.32132333333333335,
+          "median": 0.321391,
+          "min": 0.321051,
+          "relative_spread": 0.001484486031722995,
           "repeats": 3
         },
         "roofline_backward_ms": {
@@ -8236,11 +8932,11 @@
           "repeats": 3
         },
         "step_ms": {
-          "max": 452.458,
-          "mean": 450.8346666666667,
-          "median": 450.451,
-          "min": 449.595,
-          "relative_spread": 0.006350443325860772,
+          "max": 445.567,
+          "mean": 445.1903333333333,
+          "median": 445.097,
+          "min": 444.907,
+          "relative_spread": 0.0014825119742792223,
           "repeats": 3
         },
         "steps_timed": {
@@ -8252,11 +8948,11 @@
           "repeats": 3
         },
         "tokens_per_second": {
-          "max": 68328.2,
-          "mean": 68140.8,
-          "median": 68198.4,
-          "min": 67895.8,
-          "relative_spread": 0.006345684230299529,
+          "max": 69048.2,
+          "mean": 69004.20000000001,
+          "median": 69018.6,
+          "min": 68945.8,
+          "relative_spread": 0.0014839676425492095,
           "repeats": 3
         },
         "tokens_per_step": {
@@ -8291,12 +8987,312 @@
       "sandbox_profile": "t3-bench",
       "host": "A Modal H100 80GB HBM3 container, built at sm_90 and bf16 by tools/modal/app.py",
       "fraction_of_bound": 0.43253,
-      "runs_protocol": "three runs; rows state median across runs and range"
+      "runs_protocol": "three runs; rows state median across runs and range",
+      "device_total_memory_bytes": 85031190528.0,
+      "hardware_runs": [
+        {
+          "after": {
+            "captured_at": "2026-12-17T00:57:24.480196+00:00",
+            "errors": [],
+            "gpus": [
+              {
+                "clocks.current.memory": 2619.0,
+                "clocks.current.sm": 1980.0,
+                "clocks.max.memory": 2619.0,
+                "clocks.max.sm": 1980.0,
+                "compute_cap": 9.0,
+                "driver_version": "620.70.10",
+                "index": 0.0,
+                "memory.free": 81089.0,
+                "memory.total": 81559.0,
+                "memory.used": 4.0,
+                "name": "NVIDIA H100 80GB HBM3",
+                "pci.bus_id": "00000000:A8:00.0",
+                "power.draw": 434.8,
+                "power.limit": 700.0,
+                "temperature.gpu": 45.06,
+                "utilization.gpu": 0.0
+              }
+            ],
+            "software": {
+              "cuda_runtime": "620.70.10",
+              "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver"
+            }
+          },
+          "before": {
+            "captured_at": "2026-12-17T00:57:02.156074+00:00",
+            "errors": [],
+            "gpus": [
+              {
+                "clocks.current.memory": 2619.0,
+                "clocks.current.sm": 1980.0,
+                "clocks.max.memory": 2619.0,
+                "clocks.max.sm": 1980.0,
+                "compute_cap": 9.0,
+                "driver_version": "620.70.10",
+                "index": 0.0,
+                "memory.free": 81089.0,
+                "memory.total": 81559.0,
+                "memory.used": 4.0,
+                "name": "NVIDIA H100 80GB HBM3",
+                "pci.bus_id": "00000000:A8:00.0",
+                "power.draw": 348.6,
+                "power.limit": 700.0,
+                "temperature.gpu": 44.34,
+                "utilization.gpu": 0.0
+              }
+            ],
+            "software": {
+              "cuda_runtime": "620.70.10",
+              "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver"
+            }
+          },
+          "clocks.current.sm_max": 1980.0,
+          "clocks.current.sm_min": 1830.0,
+          "gpus": [
+            {
+              "clocks.current.memory": 2619.0,
+              "clocks.current.sm": 1980.0,
+              "clocks.max.memory": 2619.0,
+              "clocks.max.sm": 1980.0,
+              "compute_cap": 9.0,
+              "driver_version": "620.70.10",
+              "index": 0.0,
+              "memory.free": 81089.0,
+              "memory.total": 81559.0,
+              "memory.used": 4.0,
+              "name": "NVIDIA H100 80GB HBM3",
+              "pci.bus_id": "00000000:A8:00.0",
+              "power.draw": 434.8,
+              "power.limit": 700.0,
+              "temperature.gpu": 45.06,
+              "utilization.gpu": 0.0
+            }
+          ],
+          "memory_headroom_mib": 6876.0,
+          "memory_peak_mib": 74683.0,
+          "memory_total_mib": 81559.0,
+          "memory_utilization": 0.9156929339496561,
+          "peak_memory_used_mib": 74683.0,
+          "power.draw_max": 691.63,
+          "power.draw_min": 120.45,
+          "samples": 37,
+          "software": {
+            "cuda_runtime": "620.70.10",
+            "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver"
+          },
+          "temperature.gpu_max": 57.97,
+          "temperature.gpu_min": 38.19
+        },
+        {
+          "after": {
+            "captured_at": "2026-12-17T00:57:46.815188+00:00",
+            "errors": [],
+            "gpus": [
+              {
+                "clocks.current.memory": 2619.0,
+                "clocks.current.sm": 1980.0,
+                "clocks.max.memory": 2619.0,
+                "clocks.max.sm": 1980.0,
+                "compute_cap": 9.0,
+                "driver_version": "620.70.10",
+                "index": 0.0,
+                "memory.free": 81089.0,
+                "memory.total": 81559.0,
+                "memory.used": 4.0,
+                "name": "NVIDIA H100 80GB HBM3",
+                "pci.bus_id": "00000000:A8:00.0",
+                "power.draw": 475.71,
+                "power.limit": 700.0,
+                "temperature.gpu": 45.62,
+                "utilization.gpu": 9.0
+              }
+            ],
+            "software": {
+              "cuda_runtime": "620.70.10",
+              "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver"
+            }
+          },
+          "before": {
+            "captured_at": "2026-12-17T00:57:24.688885+00:00",
+            "errors": [],
+            "gpus": [
+              {
+                "clocks.current.memory": 2619.0,
+                "clocks.current.sm": 1980.0,
+                "clocks.max.memory": 2619.0,
+                "clocks.max.sm": 1980.0,
+                "compute_cap": 9.0,
+                "driver_version": "620.70.10",
+                "index": 0.0,
+                "memory.free": 81089.0,
+                "memory.total": 81559.0,
+                "memory.used": 4.0,
+                "name": "NVIDIA H100 80GB HBM3",
+                "pci.bus_id": "00000000:A8:00.0",
+                "power.draw": 327.98,
+                "power.limit": 700.0,
+                "temperature.gpu": 44.09,
+                "utilization.gpu": 0.0
+              }
+            ],
+            "software": {
+              "cuda_runtime": "620.70.10",
+              "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver"
+            }
+          },
+          "clocks.current.sm_max": 1980.0,
+          "clocks.current.sm_min": 1815.0,
+          "gpus": [
+            {
+              "clocks.current.memory": 2619.0,
+              "clocks.current.sm": 1980.0,
+              "clocks.max.memory": 2619.0,
+              "clocks.max.sm": 1980.0,
+              "compute_cap": 9.0,
+              "driver_version": "620.70.10",
+              "index": 0.0,
+              "memory.free": 81089.0,
+              "memory.total": 81559.0,
+              "memory.used": 4.0,
+              "name": "NVIDIA H100 80GB HBM3",
+              "pci.bus_id": "00000000:A8:00.0",
+              "power.draw": 475.71,
+              "power.limit": 700.0,
+              "temperature.gpu": 45.62,
+              "utilization.gpu": 9.0
+            }
+          ],
+          "memory_headroom_mib": 6876.0,
+          "memory_peak_mib": 74683.0,
+          "memory_total_mib": 81559.0,
+          "memory_utilization": 0.9156929339496561,
+          "peak_memory_used_mib": 74683.0,
+          "power.draw_max": 690.05,
+          "power.draw_min": 120.4,
+          "samples": 37,
+          "software": {
+            "cuda_runtime": "620.70.10",
+            "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver"
+          },
+          "temperature.gpu_max": 57.47,
+          "temperature.gpu_min": 38.16
+        },
+        {
+          "after": {
+            "captured_at": "2026-12-17T00:58:08.838372+00:00",
+            "errors": [],
+            "gpus": [
+              {
+                "clocks.current.memory": 2619.0,
+                "clocks.current.sm": 1980.0,
+                "clocks.max.memory": 2619.0,
+                "clocks.max.sm": 1980.0,
+                "compute_cap": 9.0,
+                "driver_version": "620.70.10",
+                "index": 0.0,
+                "memory.free": 81089.0,
+                "memory.total": 81559.0,
+                "memory.used": 4.0,
+                "name": "NVIDIA H100 80GB HBM3",
+                "pci.bus_id": "00000000:A8:00.0",
+                "power.draw": 470.7,
+                "power.limit": 700.0,
+                "temperature.gpu": 45.09,
+                "utilization.gpu": 9.0
+              }
+            ],
+            "software": {
+              "cuda_runtime": "620.70.10",
+              "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver"
+            }
+          },
+          "before": {
+            "captured_at": "2026-12-17T00:57:46.917015+00:00",
+            "errors": [],
+            "gpus": [
+              {
+                "clocks.current.memory": 2619.0,
+                "clocks.current.sm": 1980.0,
+                "clocks.max.memory": 2619.0,
+                "clocks.max.sm": 1980.0,
+                "compute_cap": 9.0,
+                "driver_version": "620.70.10",
+                "index": 0.0,
+                "memory.free": 81089.0,
+                "memory.total": 81559.0,
+                "memory.used": 4.0,
+                "name": "NVIDIA H100 80GB HBM3",
+                "pci.bus_id": "00000000:A8:00.0",
+                "power.draw": 419.67,
+                "power.limit": 700.0,
+                "temperature.gpu": 44.97,
+                "utilization.gpu": 0.0
+              }
+            ],
+            "software": {
+              "cuda_runtime": "620.70.10",
+              "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver"
+            }
+          },
+          "clocks.current.sm_max": 1980.0,
+          "clocks.current.sm_min": 1845.0,
+          "gpus": [
+            {
+              "clocks.current.memory": 2619.0,
+              "clocks.current.sm": 1980.0,
+              "clocks.max.memory": 2619.0,
+              "clocks.max.sm": 1980.0,
+              "compute_cap": 9.0,
+              "driver_version": "620.70.10",
+              "index": 0.0,
+              "memory.free": 81089.0,
+              "memory.total": 81559.0,
+              "memory.used": 4.0,
+              "name": "NVIDIA H100 80GB HBM3",
+              "pci.bus_id": "00000000:A8:00.0",
+              "power.draw": 470.7,
+              "power.limit": 700.0,
+              "temperature.gpu": 45.09,
+              "utilization.gpu": 9.0
+            }
+          ],
+          "memory_headroom_mib": 6876.0,
+          "memory_peak_mib": 74683.0,
+          "memory_total_mib": 81559.0,
+          "memory_utilization": 0.9156929339496561,
+          "peak_memory_used_mib": 74683.0,
+          "power.draw_max": 692.93,
+          "power.draw_min": 120.42,
+          "samples": 35,
+          "software": {
+            "cuda_runtime": "620.70.10",
+            "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver"
+          },
+          "temperature.gpu_max": 58.78,
+          "temperature.gpu_min": 38.22
+        }
+      ],
+      "mfu_out_of_range": false,
+      "model_flops_per_step": 141477000000000.0,
+      "muon_ns_steps": 5.0,
+      "optim_flops_per_step": 26091900000000.0,
+      "peak_bandwidth": 3350000000000.0,
+      "phases": "each phase row ends with a device drain, and the loop's own work sits outside the four phases, so the phase rows do not sum to the step row",
+      "roofline_backward_ms": 105.213,
+      "roofline_forward_ms": 56.6214,
+      "roofline_optimizer_ms": 32.9989,
+      "run_count": 3,
+      "schema": "nanochat.bench.v3",
+      "seed": 42.0,
+      "shape_label": "B=30 T=1024 H=12 KV=12 D=128 wl=mixed L=24",
+      "steps_timed": 12.0,
+      "warmup_steps": 3.0
     },
     "base_bench_small_anchor": {
       "date": "2026-12-16",
-      "nanochat_cpp_revision": "247c81f1f6b643cbe8561b5558f62db8b462416e",
-      "measurement": "modal run tools/modal/app.py::gpu_job --name base_bench --argv '{\"job\": {\"profile\": \"anchor_small\", \"batch\": 116, \"grad_accum\": 1, \"base_steps\": 12}, \"steps\": 12, \"runs\": 3}'",
+      "nanochat_cpp_revision": "473108e",
+      "measurement": "modal run tools/modal/app.py::gpu_job --name base_bench --argv '{\"job\": {\"profile\": \"anchor_small\", \"batch\": 116, \"grad_accum\": 1, \"base_steps\": 12, \"corpus\": \"files\", \"corpus_path\": \"/runs/corpus/h100-42ff097e4481\", \"tokenizer_path\": \"/runs/corpus/h100-42ff097e4481/tokenizer.nctoken\"}, \"steps\": 12, \"runs\": 3, \"run_id\": \"bench-anchor-small-refresh\"}'",
       "device": "NVIDIA H100 80GB HBM3",
       "validated_on": "NVIDIA H100 80GB HBM3",
       "precision": "bf16",
@@ -8304,7 +9300,7 @@
       "runs": 3,
       "hardware": {
         "after": {
-          "captured_at": "2026-12-16T22:35:59.904605+00:00",
+          "captured_at": "2026-12-17T00:59:16.401317+00:00",
           "errors": [],
           "gpus": [
             {
@@ -8319,10 +9315,10 @@
               "memory.total": 81559.0,
               "memory.used": 4.0,
               "name": "NVIDIA H100 80GB HBM3",
-              "pci.bus_id": "00000000:44:00.0",
-              "power.draw": 71.0,
+              "pci.bus_id": "00000000:00:11.0",
+              "power.draw": 70.42,
               "power.limit": 700.0,
-              "temperature.gpu": 33.12,
+              "temperature.gpu": 24.31,
               "utilization.gpu": 0.0
             }
           ],
@@ -8332,7 +9328,7 @@
           }
         },
         "before": {
-          "captured_at": "2026-12-16T22:35:17.778712+00:00",
+          "captured_at": "2026-12-17T00:58:41.942198+00:00",
           "errors": [],
           "gpus": [
             {
@@ -8347,10 +9343,10 @@
               "memory.total": 81559.0,
               "memory.used": 4.0,
               "name": "NVIDIA H100 80GB HBM3",
-              "pci.bus_id": "00000000:44:00.0",
-              "power.draw": 70.29,
+              "pci.bus_id": "00000000:00:11.0",
+              "power.draw": 70.76,
               "power.limit": 700.0,
-              "temperature.gpu": 31.41,
+              "temperature.gpu": 25.59,
               "utilization.gpu": 0.0
             }
           ],
@@ -8374,40 +9370,40 @@
             "memory.total": 81559.0,
             "memory.used": 4.0,
             "name": "NVIDIA H100 80GB HBM3",
-            "pci.bus_id": "00000000:44:00.0",
-            "power.draw": 71.0,
+            "pci.bus_id": "00000000:00:11.0",
+            "power.draw": 70.42,
             "power.limit": 700.0,
-            "temperature.gpu": 33.12,
+            "temperature.gpu": 24.31,
             "utilization.gpu": 0.0
           }
         ],
-        "memory_headroom_mib": 8869.0,
-        "memory_peak_mib": 72690.0,
+        "memory_headroom_mib": 8870.0,
+        "memory_peak_mib": 72689.0,
         "memory_total_mib": 81559.0,
-        "memory_utilization": 0.8912566363001018,
-        "peak_memory_used_mib": 72690.0,
-        "power.draw_max": 485.07,
-        "power.draw_min": 70.29,
-        "samples": 58,
+        "memory_utilization": 0.8912443752375581,
+        "peak_memory_used_mib": 72689.0,
+        "power.draw_max": 491.53,
+        "power.draw_min": 70.42,
+        "samples": 53,
         "software": {
           "cuda_runtime": "620.70.10",
           "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver"
         },
-        "temperature.gpu_max": 47.09,
-        "temperature.gpu_min": 31.34
+        "temperature.gpu_max": 41.94,
+        "temperature.gpu_min": 24.31
       },
-      "note": "The base stage over the real corpus at the small anchor: 8 layers, hidden 512, sequence 2048, batch 116, 237,568 tokens per step, three runs of twelve steps with a nine-step steady window on one H100 80GB HBM3 at bf16. The median step is 329.226 ms with a run range of 329.220 to 329.491 ms. The split is compute 294.09 ms, data 34.99 ms, and other 0.14 ms. The rate is 721595 tokens per second, 21.72 percent model MFU, 214.8 model TFLOP/s, and 0.306 roofline attainment against the 100.77 ms bound. Sampled memory peak is 72690 of 81559 MiB (89.1 percent), with 8869 MiB headroom. The data load adds 35.00 ms of the step, so this anchor is input-bound. The base loss under the default optimizer rates diverged to a missing value after step 3; the timing rows remain valid, and the metrics serializer now writes a null field for a non-finite value so every step stays in the record.",
+      "note": "The base stage over the real corpus at the small anchor: 8 layers, hidden 512, sequence 2048, batch 116, 237,568 tokens per step, three runs of twelve steps with a nine-step steady window on one H100 80GB HBM3 at bf16. The median step is 332.617 ms with a run range of 330.766 to 333.404 ms. The split is compute 294.88 ms, data 37.42 ms, and other 0.51 ms. The rate is 714238 tokens per second, 21.56 percent model MFU, 213.2 model TFLOP/s, and 0.303 roofline attainment against the 100.77 ms bound. Sampled memory peak is 72689 of 81559 MiB (89.1 percent), with 8870 MiB headroom. The data load adds 37.42 ms of the step, so this anchor is input-bound. The base loss under the default optimizer rates diverged to a missing value after step 3; the timing rows remain valid, and the metrics serializer now writes a null field for a non-finite value so every step stays in the record.",
       "rows": [
         {
           "family": "step_phase",
-          "gflops": 214770.32230185097,
+          "gflops": 213184.57631976824,
           "mfu": 0.0,
-          "ms": 329.226392,
-          "ms_max": 329.491106,
-          "ms_mean": 329.312487,
-          "ms_median": 329.226392,
-          "ms_min": 329.219963,
-          "ms_relative_spread": 0.0008233608220267549,
+          "ms": 332.617214,
+          "ms_max": 333.404258,
+          "ms_mean": 332.26263133333333,
+          "ms_median": 332.617214,
+          "ms_min": 330.766422,
+          "ms_relative_spread": 0.00793900893824474,
           "name": "base_bench:step",
           "phase": "step",
           "precision": "bf16",
@@ -8419,12 +9415,12 @@
           "family": "compute_phase",
           "gflops": 0.0,
           "mfu": 0.0,
-          "ms": 294.0930128097534,
-          "ms_max": 294.16826367378235,
-          "ms_mean": 294.0894862016042,
-          "ms_median": 294.0930128097534,
-          "ms_min": 294.00718212127686,
-          "ms_relative_spread": 0.0005477297219495585,
+          "ms": 294.87523436546326,
+          "ms_max": 295.3365445137024,
+          "ms_mean": 294.96683677037555,
+          "ms_median": 294.87523436546326,
+          "ms_min": 294.68873143196106,
+          "ms_relative_spread": 0.0021962234427243075,
           "name": "base_bench:compute",
           "phase": "compute",
           "precision": "bf16",
@@ -8436,12 +9432,12 @@
           "family": "data_phase",
           "gflops": 0.0,
           "mfu": 0.0,
-          "ms": 34.994885000000004,
-          "ms_max": 35.503156000000004,
-          "ms_mean": 35.10685366666667,
-          "ms_median": 34.994885000000004,
-          "ms_min": 34.822520000000004,
-          "ms_relative_spread": 0.019387553395200763,
+          "ms": 37.416736,
+          "ms_max": 37.452991,
+          "ms_mean": 37.09385833333334,
+          "ms_median": 37.416736,
+          "ms_min": 36.411848,
+          "ms_relative_spread": 0.028067800082807907,
           "name": "base_bench:data",
           "phase": "data",
           "precision": "bf16",
@@ -8453,12 +9449,12 @@
           "family": "other_phase",
           "gflops": 0.0,
           "mfu": 0.0,
-          "ms": 0.13849419024655418,
-          "ms_max": 0.6614038787231422,
-          "ms_mean": 0.26663268965656545,
-          "ms_median": 0.13849419024655418,
+          "ms": 0.5117465680389301,
+          "ms_max": 1.076032634536773,
+          "ms_mean": 0.5292597341919011,
+          "ms_median": 0.5117465680389301,
           "ms_min": 0.0,
-          "ms_relative_spread": 2.4805806053828556,
+          "ms_relative_spread": 2.0330899273486405,
           "name": "base_bench:other",
           "phase": "other",
           "precision": "bf16",
@@ -8468,86 +9464,86 @@
         }
       ],
       "tokens_per_step": 237568.0,
-      "tokens_per_second": 721594.6405657539,
-      "mfu": 0.21715907209489485,
-      "model_tflops": 214.77032230185097,
-      "step_ms": 329.226392,
-      "flops_per_token": 297627111.2343138,
+      "tokens_per_second": 714238.439866194,
+      "mfu": 0.21555568889764232,
+      "model_tflops": 213.18457631976824,
+      "step_ms": 332.617214,
+      "flops_per_token": 298172483.0007525,
       "peak_flops": 989000000000000.0,
       "weighted_peak_flops": 989000000000000.0,
-      "precision_weighted_mfu": 0.21715907209489485,
+      "precision_weighted_mfu": 0.21555568889764232,
       "roofline_step_ms": 100.771,
-      "attainment": 0.30608420967660455,
+      "attainment": 0.3029638748642757,
       "batch": 116,
       "grad_accum": 1,
-      "model_step_share": 0.8932850462661373,
+      "model_step_share": 0.8865302875318511,
       "memory_total_mib": 81559.0,
-      "memory_peak_mib": 72690.0,
-      "memory_headroom_mib": 8869.0,
-      "memory_utilization": 0.8912566363001018,
+      "memory_peak_mib": 72689.0,
+      "memory_headroom_mib": 8870.0,
+      "memory_utilization": 0.8912443752375581,
       "run_spread": {
         "attainment": {
-          "max": 0.3060901868821363,
-          "mean": 0.3060042324653037,
-          "median": 0.30608420967660455,
-          "min": 0.3058383008371704,
-          "relative_spread": 0.0008231456242830201,
+          "max": 0.30465909867961144,
+          "mean": 0.303290554293754,
+          "median": 0.3029638748642757,
+          "min": 0.3022486893373749,
+          "relative_spread": 0.007947525262860319,
           "repeats": 3
         },
         "compute_ms": {
-          "max": 294.16826367378235,
-          "mean": 294.0894862016042,
-          "median": 294.0930128097534,
-          "min": 294.00718212127686,
-          "relative_spread": 0.0005477297219495585,
+          "max": 295.3365445137024,
+          "mean": 294.96683677037555,
+          "median": 294.87523436546326,
+          "min": 294.68873143196106,
+          "relative_spread": 0.0021962234427243075,
           "repeats": 3
         },
         "data_ms": {
-          "max": 35.503156000000004,
-          "mean": 35.10685366666667,
-          "median": 34.994885000000004,
-          "min": 34.822520000000004,
-          "relative_spread": 0.019387553395200763,
+          "max": 37.452991,
+          "mean": 37.09385833333334,
+          "median": 37.416736,
+          "min": 36.411848,
+          "relative_spread": 0.028067800082807907,
           "repeats": 3
         },
         "flops_per_token": {
-          "max": 298180571.4795274,
-          "mean": 297634100.0513907,
-          "median": 297627111.2343138,
-          "min": 297094617.440331,
-          "relative_spread": 0.003648621038412354,
+          "max": 299184425.0275151,
+          "mean": 298398228.8331488,
+          "median": 298172483.0007525,
+          "min": 297837778.47117877,
+          "relative_spread": 0.004512917390971945,
           "repeats": 3
         },
         "mfu": {
-          "max": 0.21738386024653225,
-          "mean": 0.2171030818239121,
-          "median": 0.21715907209489485,
-          "min": 0.21676631313030917,
-          "relative_spread": 0.0028444880240067836,
+          "max": 0.21629676220035468,
+          "mean": 0.21572912814472725,
+          "median": 0.21555568889764232,
+          "min": 0.21533493333618475,
+          "relative_spread": 0.004458502532512259,
           "repeats": 3
         },
         "model_flops_per_step": {
-          "max": 70838162005248.38,
-          "mean": 70708337881008.8,
-          "median": 70706677561713.45,
-          "min": 70580174076064.55,
-          "relative_spread": 0.0036486210384124988,
+          "max": 71076645484936.7,
+          "mean": 70889870427433.48,
+          "median": 70836240441522.77,
+          "min": 70756725355841.0,
+          "relative_spread": 0.004512917390971815,
           "repeats": 3
         },
         "model_tflops": {
-          "max": 214.99263778382038,
-          "mean": 214.71494792384905,
-          "median": 214.77032230185097,
-          "min": 214.3818836858758,
-          "relative_spread": 0.00284448802400655,
+          "max": 213.91749781615076,
+          "mean": 213.35610773513523,
+          "median": 213.18457631976824,
+          "min": 212.9662490694867,
+          "relative_spread": 0.0044585025325122145,
           "repeats": 3
         },
         "other_ms": {
-          "max": 0.6614038787231422,
-          "mean": 0.26663268965656545,
-          "median": 0.13849419024655418,
+          "max": 1.076032634536773,
+          "mean": 0.5292597341919011,
+          "median": 0.5117465680389301,
           "min": 0.0,
-          "relative_spread": 2.4805806053828556,
+          "relative_spread": 2.0330899273486405,
           "repeats": 3
         },
         "peak_flops": {
@@ -8559,11 +9555,11 @@
           "repeats": 3
         },
         "precision_weighted_mfu": {
-          "max": 0.21738386024653225,
-          "mean": 0.2171030818239121,
-          "median": 0.21715907209489485,
-          "min": 0.21676631313030922,
-          "relative_spread": 0.0028444880240065277,
+          "max": 0.21629676220035468,
+          "mean": 0.21572912814472725,
+          "median": 0.21555568889764232,
+          "min": 0.21533493333618475,
+          "relative_spread": 0.004458502532512259,
           "repeats": 3
         },
         "roofline_step_ms": {
@@ -8575,19 +9571,19 @@
           "repeats": 3
         },
         "step_ms": {
-          "max": 329.491106,
-          "mean": 329.312487,
-          "median": 329.226392,
-          "min": 329.219963,
-          "relative_spread": 0.0008233608220267549,
+          "max": 333.404258,
+          "mean": 332.26263133333333,
+          "median": 332.617214,
+          "min": 330.766422,
+          "relative_spread": 0.00793900893824474,
           "repeats": 3
         },
         "tokens_per_second": {
-          "max": 721608.7318495932,
-          "mean": 721406.0939984447,
-          "median": 721594.6405657539,
-          "min": 721014.9095799873,
-          "relative_spread": 0.0008231456242830387,
+          "max": 718234.9361931303,
+          "mean": 715008.5878125508,
+          "median": 714238.439866194,
+          "min": 712552.3873783279,
+          "relative_spread": 0.007947525262860461,
           "repeats": 3
         },
         "tokens_per_step": {
@@ -8623,18 +9619,26 @@
           "repeats": 3
         }
       },
-      "origin": "modal run tools/modal/app.py::gpu_job --name base_bench --argv '{\"job\": {\"profile\": \"anchor_small\", \"batch\": 116, \"grad_accum\": 1, \"base_steps\": 12}, \"steps\": 12, \"runs\": 3}'",
+      "origin": "modal run tools/modal/app.py::gpu_job --name base_bench --argv '{\"job\": {\"profile\": \"anchor_small\", \"batch\": 116, \"grad_accum\": 1, \"base_steps\": 12, \"corpus\": \"files\", \"corpus_path\": \"/runs/corpus/h100-42ff097e4481\", \"tokenizer_path\": \"/runs/corpus/h100-42ff097e4481/tokenizer.nctoken\"}, \"steps\": 12, \"runs\": 3, \"run_id\": \"bench-anchor-small-refresh\"}'",
       "anchor": "small",
       "profile": "anchor_small",
       "sandbox_profile": "train",
       "host": "A Modal H100 80GB HBM3 container, built at sm_90 and bf16 by tools/modal/app.py",
       "fraction_of_bound": 0.30608420967660455,
-      "runs_protocol": "three runs of 12 steps; three warm-up steps and nine steady steps each; rows state median and range across runs"
+      "runs_protocol": "three runs of 12 steps; three warm-up steps and nine steady steps each; rows state median and range across runs",
+      "compute_ms": 294.87523436546326,
+      "data_ms": 37.416736,
+      "model_flops_per_step": 70836240441522.77,
+      "other_ms": 0.5117465680389301,
+      "run_count": 3,
+      "schema": "nanochat.bench.v3",
+      "warmup_steps": 3.0,
+      "window_steps": 9.0
     },
     "base_bench_reference_anchor": {
       "date": "2026-12-16",
-      "nanochat_cpp_revision": "247c81f1f6b643cbe8561b5558f62db8b462416e",
-      "measurement": "modal run tools/modal/app.py::gpu_job --name base_bench --argv '{\"job\": {\"profile\": \"anchor_reference\", \"batch\": 27, \"grad_accum\": 1, \"base_steps\": 12}, \"steps\": 12, \"runs\": 3}'",
+      "nanochat_cpp_revision": "473108e",
+      "measurement": "modal run tools/modal/app.py::gpu_job --name base_bench --argv '{\"job\": {\"profile\": \"anchor_reference\", \"batch\": 27, \"grad_accum\": 1, \"base_steps\": 12, \"corpus\": \"files\", \"corpus_path\": \"/runs/corpus/h100-42ff097e4481\", \"tokenizer_path\": \"/runs/corpus/h100-42ff097e4481/tokenizer.nctoken\"}, \"steps\": 12, \"runs\": 3, \"run_id\": \"bench-anchor-reference-refresh2\"}'",
       "device": "NVIDIA H100 80GB HBM3",
       "validated_on": "NVIDIA H100 80GB HBM3",
       "precision": "bf16",
@@ -8642,7 +9646,7 @@
       "runs": 3,
       "hardware": {
         "after": {
-          "captured_at": "2026-12-16T22:18:42.965513+00:00",
+          "captured_at": "2026-12-17T01:17:11.565851+00:00",
           "errors": [],
           "gpus": [
             {
@@ -8653,14 +9657,14 @@
               "compute_cap": 9.0,
               "driver_version": "620.70.10",
               "index": 0.0,
-              "memory.free": 81089.0,
+              "memory.free": 80971.0,
               "memory.total": 81559.0,
-              "memory.used": 4.0,
+              "memory.used": 122.0,
               "name": "NVIDIA H100 80GB HBM3",
-              "pci.bus_id": "00000000:05:00.0",
-              "power.draw": 69.57,
+              "pci.bus_id": "00000000:44:00.0",
+              "power.draw": 75.25,
               "power.limit": 700.0,
-              "temperature.gpu": 31.09,
+              "temperature.gpu": 34.0,
               "utilization.gpu": 0.0
             }
           ],
@@ -8670,7 +9674,7 @@
           }
         },
         "before": {
-          "captured_at": "2026-12-16T22:16:00.295771+00:00",
+          "captured_at": "2026-12-17T01:14:30.101354+00:00",
           "errors": [],
           "gpus": [
             {
@@ -8681,14 +9685,14 @@
               "compute_cap": 9.0,
               "driver_version": "620.70.10",
               "index": 0.0,
-              "memory.free": 81089.0,
+              "memory.free": 80971.0,
               "memory.total": 81559.0,
-              "memory.used": 4.0,
+              "memory.used": 122.0,
               "name": "NVIDIA H100 80GB HBM3",
-              "pci.bus_id": "00000000:05:00.0",
-              "power.draw": 69.35,
+              "pci.bus_id": "00000000:44:00.0",
+              "power.draw": 80.54,
               "power.limit": 700.0,
-              "temperature.gpu": 30.47,
+              "temperature.gpu": 47.5,
               "utilization.gpu": 0.0
             }
           ],
@@ -8708,44 +9712,44 @@
             "compute_cap": 9.0,
             "driver_version": "620.70.10",
             "index": 0.0,
-            "memory.free": 81089.0,
+            "memory.free": 80971.0,
             "memory.total": 81559.0,
-            "memory.used": 4.0,
+            "memory.used": 122.0,
             "name": "NVIDIA H100 80GB HBM3",
-            "pci.bus_id": "00000000:05:00.0",
-            "power.draw": 69.57,
+            "pci.bus_id": "00000000:44:00.0",
+            "power.draw": 75.25,
             "power.limit": 700.0,
-            "temperature.gpu": 31.09,
+            "temperature.gpu": 34.0,
             "utilization.gpu": 0.0
           }
         ],
-        "memory_headroom_mib": 9952.0,
-        "memory_peak_mib": 71607.0,
+        "memory_headroom_mib": 9834.0,
+        "memory_peak_mib": 71725.0,
         "memory_total_mib": 81559.0,
-        "memory_utilization": 0.8779779055652963,
-        "peak_memory_used_mib": 71607.0,
-        "power.draw_max": 698.64,
-        "power.draw_min": 69.35,
-        "samples": 212,
+        "memory_utilization": 0.8794247109454505,
+        "peak_memory_used_mib": 71725.0,
+        "power.draw_max": 694.04,
+        "power.draw_min": 75.25,
+        "samples": 233,
         "software": {
           "cuda_runtime": "620.70.10",
           "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver"
         },
-        "temperature.gpu_max": 54.78,
-        "temperature.gpu_min": 30.47
+        "temperature.gpu_max": 66.25,
+        "temperature.gpu_min": 34.0
       },
-      "note": "The base stage over the real corpus at the reference anchor: 20 layers, hidden 1280, sequence 2048, batch 27, 55,296 tokens per step, three runs of twelve steps with a nine-step steady window on one H100 80GB HBM3 at bf16. The median step is 432.393 ms with a run range of 431.853 to 432.917 ms. The split is compute 430.53 ms, data 0.59 ms, and other 0.97 ms. The rate is 127884 tokens per second, 35.38 percent model MFU, 349.9 model TFLOP/s, and 0.435 roofline attainment against the 187.92 ms bound. Sampled memory peak is 71607 of 81559 MiB (87.8 percent), with 9952 MiB headroom. The data load is 0.59 ms, so the base stage is compute-bound at this shape.",
+      "note": "The base stage over the real corpus at the reference anchor: 20 layers, hidden 1280, sequence 2048, batch 27, 55,296 tokens per step, three runs of twelve steps with a nine-step steady window on one H100 80GB HBM3 at bf16. The median step is 434.967 ms with a run range of 434.738 to 435.317 ms. The split is compute 433.88 ms, data 0.56 ms, and other 0.85 ms. The rate is 127127 tokens per second, 35.19 percent model MFU, 348.0 model TFLOP/s, and 0.432 roofline attainment against the 187.92 ms bound. Sampled memory peak is 71725 of 81559 MiB (87.9 percent), with 9834 MiB headroom. The data load is 0.56 ms, so the base stage is compute-bound at this shape.",
       "rows": [
         {
           "family": "step_phase",
-          "gflops": 349897.32950958464,
+          "gflops": 348018.1090878804,
           "mfu": 0.0,
-          "ms": 432.393335,
-          "ms_max": 432.916758,
-          "ms_mean": 432.38768899999997,
-          "ms_median": 432.393335,
-          "ms_min": 431.852974,
-          "ms_relative_spread": 0.0024602550605921586,
+          "ms": 434.96742700000004,
+          "ms_max": 435.316951,
+          "ms_mean": 435.00734766666665,
+          "ms_median": 434.96742700000004,
+          "ms_min": 434.737665,
+          "ms_relative_spread": 0.0013316694605441802,
           "name": "base_bench:step",
           "phase": "step",
           "precision": "bf16",
@@ -8757,12 +9761,12 @@
           "family": "compute_phase",
           "gflops": 0.0,
           "mfu": 0.0,
-          "ms": 430.5305778980255,
-          "ms_max": 430.89887499809265,
-          "ms_mean": 430.62669038772583,
-          "ms_median": 430.5305778980255,
-          "ms_min": 430.4506182670593,
-          "ms_relative_spread": 0.001040940427147527,
+          "ms": 433.8766038417816,
+          "ms_max": 433.99834632873535,
+          "ms_mean": 433.6053431034088,
+          "ms_median": 433.8766038417816,
+          "ms_min": 432.9410791397095,
+          "ms_relative_spread": 0.0024383167916215815,
           "name": "base_bench:compute",
           "phase": "compute",
           "precision": "bf16",
@@ -8774,12 +9778,12 @@
           "family": "data_phase",
           "gflops": 0.0,
           "mfu": 0.0,
-          "ms": 0.586986,
-          "ms_max": 0.6098260000000001,
-          "ms_mean": 0.5752276666666667,
-          "ms_median": 0.586986,
-          "ms_min": 0.528871,
-          "ms_relative_spread": 0.14073558121624904,
+          "ms": 0.5614049999999999,
+          "ms_max": 0.5883849999999999,
+          "ms_mean": 0.5630116666666666,
+          "ms_median": 0.5614049999999999,
+          "ms_min": 0.5392450000000001,
+          "ms_relative_spread": 0.08728060697380431,
           "name": "base_bench:data",
           "phase": "data",
           "precision": "bf16",
@@ -8791,12 +9795,12 @@
           "family": "other_phase",
           "gflops": 0.0,
           "mfu": 0.0,
-          "ms": 0.9655890019073278,
-          "ms_max": 1.8791537329406895,
-          "ms_mean": 1.1857709456075074,
-          "ms_median": 0.9655890019073278,
-          "ms_min": 0.7125701019745047,
-          "ms_relative_spread": 0.9838187006416383,
+          "ms": 0.8519621582184012,
+          "ms_max": 1.4871028602905705,
+          "ms_mean": 0.8389928965912042,
+          "ms_median": 0.8519621582184012,
+          "ms_min": 0.1779136712646412,
+          "ms_relative_spread": 1.5604294080976304,
           "name": "base_bench:other",
           "phase": "other",
           "precision": "bf16",
@@ -8806,86 +9810,86 @@
         }
       ],
       "tokens_per_step": 55296.0,
-      "tokens_per_second": 127883.5623125412,
-      "mfu": 0.3537890086042312,
-      "model_tflops": 349.8973295095846,
-      "step_ms": 432.393335,
-      "flops_per_token": 2732774607.3082185,
+      "tokens_per_second": 127126.76068959986,
+      "mfu": 0.3518888868431551,
+      "model_tflops": 348.0181090878804,
+      "step_ms": 434.96742700000004,
+      "flops_per_token": 2739767472.166549,
       "peak_flops": 989000000000000.0,
       "weighted_peak_flops": 989000000000000.0,
-      "precision_weighted_mfu": 0.3537890086042312,
+      "precision_weighted_mfu": 0.35188888684315517,
       "roofline_step_ms": 187.919,
-      "attainment": 0.43460198108742826,
+      "attainment": 0.4320300517583354,
       "batch": 27,
       "grad_accum": 1,
-      "model_step_share": 0.9956919847019047,
+      "model_step_share": 0.9974921727685636,
       "memory_total_mib": 81559.0,
-      "memory_peak_mib": 71607.0,
-      "memory_headroom_mib": 9952.0,
-      "memory_utilization": 0.8779779055652963,
+      "memory_peak_mib": 71725.0,
+      "memory_headroom_mib": 9834.0,
+      "memory_utilization": 0.8794247109454505,
       "run_spread": {
         "attainment": {
-          "max": 0.43514578181415975,
-          "mean": 0.4346080944835344,
-          "median": 0.43460198108742826,
-          "min": 0.43407652054901513,
-          "relative_spread": 0.0024602884270143906,
+          "max": 0.43225838276515566,
+          "mean": 0.4319905337979279,
+          "median": 0.4320300517583354,
+          "min": 0.4316831668702926,
+          "relative_spread": 0.0013315474526858577,
           "repeats": 3
         },
         "compute_ms": {
-          "max": 430.89887499809265,
-          "mean": 430.62669038772583,
-          "median": 430.5305778980255,
-          "min": 430.4506182670593,
-          "relative_spread": 0.001040940427147527,
+          "max": 433.99834632873535,
+          "mean": 433.6053431034088,
+          "median": 433.8766038417816,
+          "min": 432.9410791397095,
+          "relative_spread": 0.0024383167916215815,
           "repeats": 3
         },
         "data_ms": {
-          "max": 0.6098260000000001,
-          "mean": 0.5752276666666667,
-          "median": 0.586986,
-          "min": 0.528871,
-          "relative_spread": 0.14073558121624904,
+          "max": 0.5883849999999999,
+          "mean": 0.5630116666666666,
+          "median": 0.5614049999999999,
+          "min": 0.5392450000000001,
+          "relative_spread": 0.08728060697380431,
           "repeats": 3
         },
         "flops_per_token": {
-          "max": 2736061798.5793405,
-          "mean": 2733153676.1384826,
-          "median": 2732774607.3082185,
-          "min": 2730624622.527888,
-          "relative_spread": 0.0019893415064514463,
+          "max": 2740369222.785464,
+          "mean": 2699138661.059626,
+          "median": 2739767472.166549,
+          "min": 2617279288.2268662,
+          "relative_spread": 0.04560341279772377,
           "repeats": 3
         },
         "mfu": {
-          "max": 0.35380610600071655,
-          "mean": 0.3534180538255472,
-          "median": 0.3537890086042312,
-          "min": 0.3526590468716939,
-          "relative_spread": 0.003245615543989268,
+          "max": 0.3524351675463357,
+          "mean": 0.34691699613194116,
+          "median": 0.3518888868431551,
+          "min": 0.3364269340063327,
+          "relative_spread": 0.0461442757734321,
           "repeats": 3
         },
         "model_flops_per_step": {
-          "max": 151293273214243.22,
-          "mean": 151132465675753.53,
-          "median": 151111504685715.25,
-          "min": 150992619127302.1,
-          "relative_spread": 0.0019893415064514463,
+          "max": 151531456543145.0,
+          "mean": 149251571401953.1,
+          "median": 151498182140921.5,
+          "min": 144725075521792.78,
+          "relative_spread": 0.04560341279772382,
           "repeats": 3
         },
         "model_tflops": {
-          "max": 349.91423883470867,
-          "mean": 349.53045523346617,
-          "median": 349.8973295095846,
-          "min": 348.7797973561053,
-          "relative_spread": 0.0032456155439892546,
+          "max": 348.558380703326,
+          "mean": 343.1009091744898,
+          "median": 348.0181090878804,
+          "min": 332.726237732263,
+          "relative_spread": 0.046144275773432386,
           "repeats": 3
         },
         "other_ms": {
-          "max": 1.8791537329406895,
-          "mean": 1.1857709456075074,
-          "median": 0.9655890019073278,
-          "min": 0.7125701019745047,
-          "relative_spread": 0.9838187006416383,
+          "max": 1.4871028602905705,
+          "mean": 0.8389928965912042,
+          "median": 0.8519621582184012,
+          "min": 0.1779136712646412,
+          "relative_spread": 1.5604294080976304,
           "repeats": 3
         },
         "peak_flops": {
@@ -8897,11 +9901,11 @@
           "repeats": 3
         },
         "precision_weighted_mfu": {
-          "max": 0.35380610600071655,
-          "mean": 0.3534180538255472,
-          "median": 0.3537890086042312,
-          "min": 0.35265904687169397,
-          "relative_spread": 0.003245615543989111,
+          "max": 0.3524351675463357,
+          "mean": 0.3469169961319412,
+          "median": 0.35188888684315517,
+          "min": 0.3364269340063327,
+          "relative_spread": 0.046144275773432095,
           "repeats": 3
         },
         "roofline_step_ms": {
@@ -8913,19 +9917,19 @@
           "repeats": 3
         },
         "step_ms": {
-          "max": 432.916758,
-          "mean": 432.38768899999997,
-          "median": 432.393335,
-          "min": 431.852974,
-          "relative_spread": 0.0024602550605921586,
+          "max": 435.316951,
+          "mean": 435.00734766666665,
+          "median": 434.96742700000004,
+          "min": 434.737665,
+          "relative_spread": 0.0013316694605441802,
           "repeats": 3
         },
         "tokens_per_second": {
-          "max": 128043.57809053782,
-          "mean": 127885.36120648531,
-          "median": 127883.5623125412,
-          "min": 127728.94321637694,
-          "relative_spread": 0.002460288427014475,
+          "max": 127193.94810201228,
+          "mean": 127115.1323543134,
+          "median": 127126.76068959986,
+          "min": 127024.68827132808,
+          "relative_spread": 0.0013315474526857452,
           "repeats": 3
         },
         "tokens_per_step": {
@@ -8961,18 +9965,26 @@
           "repeats": 3
         }
       },
-      "origin": "modal run tools/modal/app.py::gpu_job --name base_bench --argv '{\"job\": {\"profile\": \"anchor_reference\", \"batch\": 27, \"grad_accum\": 1, \"base_steps\": 12}, \"steps\": 12, \"runs\": 3}'",
+      "origin": "modal run tools/modal/app.py::gpu_job --name base_bench --argv '{\"job\": {\"profile\": \"anchor_reference\", \"batch\": 27, \"grad_accum\": 1, \"base_steps\": 12, \"corpus\": \"files\", \"corpus_path\": \"/runs/corpus/h100-42ff097e4481\", \"tokenizer_path\": \"/runs/corpus/h100-42ff097e4481/tokenizer.nctoken\"}, \"steps\": 12, \"runs\": 3, \"run_id\": \"bench-anchor-reference-refresh2\"}'",
       "anchor": "reference",
       "profile": "anchor_reference",
       "sandbox_profile": "train",
       "host": "A Modal H100 80GB HBM3 container, built at sm_90 and bf16 by tools/modal/app.py",
       "fraction_of_bound": 0.43460198108742826,
-      "runs_protocol": "three runs of 12 steps; three warm-up steps and nine steady steps each; rows state median and range across runs"
+      "runs_protocol": "three runs of 12 steps; three warm-up steps and nine steady steps each; rows state median and range across runs",
+      "compute_ms": 433.8766038417816,
+      "data_ms": 0.5614049999999999,
+      "model_flops_per_step": 151498182140921.5,
+      "other_ms": 0.8519621582184012,
+      "run_count": 3,
+      "schema": "nanochat.bench.v3",
+      "warmup_steps": 3.0,
+      "window_steps": 9.0
     },
     "base_bench_large_anchor": {
       "date": "2026-12-16",
-      "nanochat_cpp_revision": "247c81f1f6b643cbe8561b5558f62db8b462416e",
-      "measurement": "modal run tools/modal/app.py::gpu_job --name base_bench --argv '{\"job\": {\"profile\": \"anchor_large\", \"batch\": 30, \"grad_accum\": 1, \"base_steps\": 12}, \"steps\": 12, \"runs\": 3}'",
+      "nanochat_cpp_revision": "473108e",
+      "measurement": "modal run tools/modal/app.py::gpu_job --name base_bench --argv '{\"job\": {\"profile\": \"anchor_large\", \"batch\": 30, \"grad_accum\": 1, \"base_steps\": 12, \"corpus\": \"files\", \"corpus_path\": \"/runs/corpus/h100-42ff097e4481\", \"tokenizer_path\": \"/runs/corpus/h100-42ff097e4481/tokenizer.nctoken\"}, \"steps\": 12, \"runs\": 3, \"run_id\": \"bench-anchor-large-refresh\"}'",
       "device": "NVIDIA H100 80GB HBM3",
       "validated_on": "NVIDIA H100 80GB HBM3",
       "precision": "bf16",
@@ -8980,7 +9992,7 @@
       "runs": 3,
       "hardware": {
         "after": {
-          "captured_at": "2026-12-16T22:23:41.141590+00:00",
+          "captured_at": "2026-12-17T01:09:12.563488+00:00",
           "errors": [],
           "gpus": [
             {
@@ -8995,10 +10007,10 @@
               "memory.total": 81559.0,
               "memory.used": 4.0,
               "name": "NVIDIA H100 80GB HBM3",
-              "pci.bus_id": "00000000:00:10.0",
-              "power.draw": 71.48,
+              "pci.bus_id": "00000000:A8:00.0",
+              "power.draw": 69.11,
               "power.limit": 700.0,
-              "temperature.gpu": 22.28,
+              "temperature.gpu": 26.06,
               "utilization.gpu": 0.0
             }
           ],
@@ -9008,7 +10020,7 @@
           }
         },
         "before": {
-          "captured_at": "2026-12-16T22:19:43.399674+00:00",
+          "captured_at": "2026-12-17T01:03:36.258500+00:00",
           "errors": [],
           "gpus": [
             {
@@ -9023,10 +10035,10 @@
               "memory.total": 81559.0,
               "memory.used": 4.0,
               "name": "NVIDIA H100 80GB HBM3",
-              "pci.bus_id": "00000000:00:10.0",
-              "power.draw": 71.97,
+              "pci.bus_id": "00000000:A8:00.0",
+              "power.draw": 70.47,
               "power.limit": 700.0,
-              "temperature.gpu": 22.5,
+              "temperature.gpu": 30.09,
               "utilization.gpu": 0.0
             }
           ],
@@ -9050,10 +10062,10 @@
             "memory.total": 81559.0,
             "memory.used": 4.0,
             "name": "NVIDIA H100 80GB HBM3",
-            "pci.bus_id": "00000000:00:10.0",
-            "power.draw": 71.48,
+            "pci.bus_id": "00000000:A8:00.0",
+            "power.draw": 69.11,
             "power.limit": 700.0,
-            "temperature.gpu": 22.28,
+            "temperature.gpu": 26.06,
             "utilization.gpu": 0.0
           }
         ],
@@ -9062,28 +10074,28 @@
         "memory_total_mib": 81559.0,
         "memory_utilization": 0.9156929339496561,
         "peak_memory_used_mib": 74683.0,
-        "power.draw_max": 688.27,
-        "power.draw_min": 71.48,
-        "samples": 313,
+        "power.draw_max": 689.15,
+        "power.draw_min": 69.11,
+        "samples": 394,
         "software": {
           "cuda_runtime": "620.70.10",
           "nvcc": "nvcc: NVIDIA (R) Cuda compiler driver"
         },
-        "temperature.gpu_max": 45.03,
-        "temperature.gpu_min": 22.28
+        "temperature.gpu_max": 47.94,
+        "temperature.gpu_min": 26.06
       },
-      "note": "The base stage over the real corpus at the large anchor: 24 layers, hidden 1536, sequence 1024, batch 30, 30,720 tokens per step, three runs of twelve steps with a nine-step steady window on one H100 80GB HBM3 at bf16. The median step is 440.644 ms with a run range of 439.587 to 440.673 ms. The split is compute 439.26 ms, data 0.45 ms, and other 0.90 ms. The rate is 69716 tokens per second, 32.47 percent model MFU, 321.2 model TFLOP/s, and 0.442 roofline attainment against the 194.83 ms bound. Sampled memory peak is 74683 of 81559 MiB (91.6 percent), with 6876 MiB headroom. The data load is 0.45 ms, so the base stage is compute-bound at this shape.",
+      "note": "The base stage over the real corpus at the large anchor: 24 layers, hidden 1536, sequence 1024, batch 30, 30,720 tokens per step, three runs of twelve steps with a nine-step steady window on one H100 80GB HBM3 at bf16. The median step is 442.165 ms with a run range of 441.961 to 442.414 ms. The split is compute 440.24 ms, data 0.63 ms, and other 1.15 ms. The rate is 69476 tokens per second, 32.35 percent model MFU, 319.9 model TFLOP/s, and 0.441 roofline attainment against the 194.83 ms bound. Sampled memory peak is 74683 of 81559 MiB (91.6 percent), with 6876 MiB headroom. The data load is 0.63 ms, so the base stage is compute-bound at this shape.",
       "rows": [
         {
           "family": "step_phase",
-          "gflops": 321165.7985066414,
+          "gflops": 319948.53937191924,
           "mfu": 0.0,
-          "ms": 440.643672,
-          "ms_max": 440.673013,
-          "ms_mean": 440.30131133333333,
-          "ms_median": 440.643672,
-          "ms_min": 439.587249,
-          "ms_relative_spread": 0.002465956771085005,
+          "ms": 442.16457599999995,
+          "ms_max": 442.413509,
+          "ms_mean": 442.1796343333333,
+          "ms_median": 442.16457599999995,
+          "ms_min": 441.96081799999996,
+          "ms_relative_spread": 0.001023771709166412,
           "name": "base_bench:step",
           "phase": "step",
           "precision": "bf16",
@@ -9095,12 +10107,12 @@
           "family": "compute_phase",
           "gflops": 0.0,
           "mfu": 0.0,
-          "ms": 439.2607808113098,
-          "ms_max": 439.7062361240387,
-          "ms_mean": 439.0610953172048,
-          "ms_median": 439.2607808113098,
-          "ms_min": 438.21626901626587,
-          "ms_relative_spread": 0.0033935302482138237,
+          "ms": 440.23555517196655,
+          "ms_max": 440.6728446483612,
+          "ms_mean": 440.32516082127887,
+          "ms_median": 440.23555517196655,
+          "ms_min": 440.0670826435089,
+          "ms_relative_spread": 0.0013757151731289875,
           "name": "base_bench:compute",
           "phase": "compute",
           "precision": "bf16",
@@ -9112,12 +10124,12 @@
           "family": "data_phase",
           "gflops": 0.0,
           "mfu": 0.0,
-          "ms": 0.453659,
-          "ms_max": 0.471505,
-          "ms_mean": 0.45163133333333333,
-          "ms_median": 0.453659,
-          "ms_min": 0.42973,
-          "ms_relative_spread": 0.09249801091450698,
+          "ms": 0.6250300000000001,
+          "ms_max": 0.816052,
+          "ms_mean": 0.6785103333333334,
+          "ms_median": 0.6250300000000001,
+          "ms_min": 0.594449,
+          "ms_relative_spread": 0.32660224776729013,
           "name": "base_bench:data",
           "phase": "data",
           "precision": "bf16",
@@ -9129,12 +10141,12 @@
           "family": "other_phase",
           "gflops": 0.0,
           "mfu": 0.0,
-          "ms": 0.8994749837341165,
-          "ms_max": 0.9585731886902114,
-          "ms_mean": 0.7885846827952042,
-          "ms_median": 0.8994749837341165,
-          "ms_min": 0.5077058759612847,
-          "ms_relative_spread": 0.5717424172262513,
+          "ms": 1.1462153516387703,
+          "ms_max": 1.3039908280334012,
+          "ms_mean": 1.1759631787210736,
+          "ms_median": 1.1462153516387703,
+          "ms_min": 1.0776833564910495,
+          "ms_relative_spread": 0.19244435169175433,
           "name": "base_bench:other",
           "phase": "other",
           "precision": "bf16",
@@ -9144,86 +10156,86 @@
         }
       ],
       "tokens_per_step": 30720.0,
-      "tokens_per_second": 69716.19463083995,
-      "mfu": 0.3247379155779994,
-      "model_tflops": 321.16579850664147,
-      "step_ms": 440.643672,
-      "flops_per_token": 4604199847.1166525,
+      "tokens_per_second": 69476.39333278476,
+      "mfu": 0.32350711766624796,
+      "model_tflops": 319.94853937191925,
+      "step_ms": 442.16457599999995,
+      "flops_per_token": 4605140307.721483,
       "peak_flops": 989000000000000.0,
       "weighted_peak_flops": 989000000000000.0,
-      "precision_weighted_mfu": 0.3247379155779994,
+      "precision_weighted_mfu": 0.32350711766624796,
       "roofline_step_ms": 194.833,
-      "attainment": 0.44215544754265756,
+      "attainment": 0.44063457494161634,
       "batch": 30,
       "grad_accum": 1,
-      "model_step_share": 0.9968616565343751,
+      "model_step_share": 0.9956373238998834,
       "memory_total_mib": 81559.0,
       "memory_peak_mib": 74683.0,
       "memory_headroom_mib": 6876.0,
       "memory_utilization": 0.9156929339496561,
       "run_spread": {
         "attainment": {
-          "max": 0.4432180424778427,
-          "mean": 0.4424998326197776,
-          "median": 0.44215544754265756,
-          "min": 0.4421260078388326,
-          "relative_spread": 0.0024678758239179456,
+          "max": 0.44083772150136624,
+          "mean": 0.4406196464460644,
+          "median": 0.44063457494161634,
+          "min": 0.4403866428952105,
+          "relative_spread": 0.0010237369345512065,
           "repeats": 3
         },
         "compute_ms": {
-          "max": 439.7062361240387,
-          "mean": 439.0610953172048,
-          "median": 439.2607808113098,
-          "min": 438.21626901626587,
-          "relative_spread": 0.0033935302482138237,
+          "max": 440.6728446483612,
+          "mean": 440.32516082127887,
+          "median": 440.23555517196655,
+          "min": 440.0670826435089,
+          "relative_spread": 0.0013757151731289875,
           "repeats": 3
         },
         "data_ms": {
-          "max": 0.471505,
-          "mean": 0.45163133333333333,
-          "median": 0.453659,
-          "min": 0.42973,
-          "relative_spread": 0.09249801091450698,
+          "max": 0.816052,
+          "mean": 0.6785103333333334,
+          "median": 0.6250300000000001,
+          "min": 0.594449,
+          "relative_spread": 0.32660224776729013,
           "repeats": 3
         },
         "flops_per_token": {
-          "max": 4607067060.562259,
-          "mean": 4605020529.133503,
-          "median": 4604199847.1166525,
-          "min": 4603794679.721598,
-          "relative_spread": 0.0007106115640437311,
+          "max": 4608807659.45203,
+          "mean": 4605626789.866267,
+          "median": 4605140307.721483,
+          "min": 4602932402.425286,
+          "relative_spread": 0.0012756693702735925,
           "repeats": 3
         },
         "mfu": {
-          "max": 0.3253087763053274,
-          "mean": 0.3248680387372694,
-          "median": 0.3247379155779994,
-          "min": 0.32455742432848134,
-          "relative_spread": 0.002312791309869977,
+          "max": 0.323582573099376,
+          "mean": 0.32353026018823344,
+          "median": 0.32350711766624796,
+          "min": 0.32350108979907627,
+          "relative_spread": 0.00025185681318438334,
           "repeats": 3
         },
         "model_flops_per_step": {
-          "max": 141529100100472.6,
-          "mean": 141466230654981.22,
-          "median": 141441019303423.56,
-          "min": 141428572561047.47,
-          "relative_spread": 0.0007106115640438553,
+          "max": 141582571298366.38,
+          "mean": 141484854984691.72,
+          "median": 141469910253203.97,
+          "min": 141402083402504.78,
+          "relative_spread": 0.0012756693702737445,
           "repeats": 3
         },
         "model_tflops": {
-          "max": 321.73037976596873,
-          "mean": 321.29449031115945,
-          "median": 321.16579850664147,
-          "min": 320.98729266086804,
-          "relative_spread": 0.002312791309869808,
+          "max": 320.0231647952829,
+          "mean": 319.9714273261628,
+          "median": 319.94853937191925,
+          "min": 319.94257781128636,
+          "relative_spread": 0.00025185681318482764,
           "repeats": 3
         },
         "other_ms": {
-          "max": 0.9585731886902114,
-          "mean": 0.7885846827952042,
-          "median": 0.8994749837341165,
-          "min": 0.5077058759612847,
-          "relative_spread": 0.5717424172262513,
+          "max": 1.3039908280334012,
+          "mean": 1.1759631787210736,
+          "median": 1.1462153516387703,
+          "min": 1.0776833564910495,
+          "relative_spread": 0.19244435169175433,
           "repeats": 3
         },
         "peak_flops": {
@@ -9235,11 +10247,11 @@
           "repeats": 3
         },
         "precision_weighted_mfu": {
-          "max": 0.3253087763053274,
-          "mean": 0.3248680387372694,
-          "median": 0.3247379155779994,
-          "min": 0.32455742432848134,
-          "relative_spread": 0.002312791309869977,
+          "max": 0.323582573099376,
+          "mean": 0.32353026018823344,
+          "median": 0.32350711766624796,
+          "min": 0.32350108979907627,
+          "relative_spread": 0.00025185681318438334,
           "repeats": 3
         },
         "roofline_step_ms": {
@@ -9251,19 +10263,19 @@
           "repeats": 3
         },
         "step_ms": {
-          "max": 440.673013,
-          "mean": 440.30131133333333,
-          "median": 440.643672,
-          "min": 439.587249,
-          "relative_spread": 0.002465956771085005,
+          "max": 442.413509,
+          "mean": 442.1796343333333,
+          "median": 442.16457599999995,
+          "min": 441.96081799999996,
+          "relative_spread": 0.001023771709166412,
           "repeats": 3
         },
         "tokens_per_second": {
-          "max": 69883.73768775992,
-          "mean": 69770.49502948458,
-          "median": 69716.19463083995,
-          "min": 69711.55276985386,
-          "relative_spread": 0.002467875823917941,
+          "max": 69508.42416080424,
+          "mean": 69474.03950471994,
+          "median": 69476.39333278476,
+          "min": 69437.30102057078,
+          "relative_spread": 0.001023736934551221,
           "repeats": 3
         },
         "tokens_per_step": {
@@ -9299,13 +10311,21 @@
           "repeats": 3
         }
       },
-      "origin": "modal run tools/modal/app.py::gpu_job --name base_bench --argv '{\"job\": {\"profile\": \"anchor_large\", \"batch\": 30, \"grad_accum\": 1, \"base_steps\": 12}, \"steps\": 12, \"runs\": 3}'",
+      "origin": "modal run tools/modal/app.py::gpu_job --name base_bench --argv '{\"job\": {\"profile\": \"anchor_large\", \"batch\": 30, \"grad_accum\": 1, \"base_steps\": 12, \"corpus\": \"files\", \"corpus_path\": \"/runs/corpus/h100-42ff097e4481\", \"tokenizer_path\": \"/runs/corpus/h100-42ff097e4481/tokenizer.nctoken\"}, \"steps\": 12, \"runs\": 3, \"run_id\": \"bench-anchor-large-refresh\"}'",
       "anchor": "large",
       "profile": "anchor_large",
       "sandbox_profile": "train",
       "host": "A Modal H100 80GB HBM3 container, built at sm_90 and bf16 by tools/modal/app.py",
       "fraction_of_bound": 0.44215544754265756,
-      "runs_protocol": "three runs of 12 steps; three warm-up steps and nine steady steps each; rows state median and range across runs"
+      "runs_protocol": "three runs of 12 steps; three warm-up steps and nine steady steps each; rows state median and range across runs",
+      "compute_ms": 440.23555517196655,
+      "data_ms": 0.6250300000000001,
+      "model_flops_per_step": 141469910253203.97,
+      "other_ms": 1.1462153516387703,
+      "run_count": 3,
+      "schema": "nanochat.bench.v3",
+      "warmup_steps": 3.0,
+      "window_steps": 9.0
     },
     "big_step_pass_bf16": {
       "note": "The big-step pass families that no per-family benchmark covered: classifier, embedding, value gate, smear, and AdamW, each forward and backward at the big profile shape B=16 T=1024 H=10 KV=5 D=128 wl=mixed L=20. One run on an NVIDIA H100 80GB HBM3 at bf16. classifier fwd/bwd 2.829/1.725 ms; embedding 0.0323/0.223 ms; value_gate 0.0406/0.1296 ms; smear 0.0694/2.055 ms; AdamW 3.528 ms for 293.6M elements. The value gate and smear rows are per layer and per step respectively; the trace applies ten value-gate layers and one smear pair.",
