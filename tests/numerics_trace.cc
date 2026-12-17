@@ -788,12 +788,14 @@ std::vector<Record> RunTrace(const Config& config, const TraceShape& shape,
         const std::size_t index =
             static_cast<std::size_t>(r) * rl_len + static_cast<std::size_t>(p);
         tokens_flat[index] = row[static_cast<std::size_t>(p)];
-        if (p + 1 < rl_len) {
+        // A position p predicts tokens[p + 1]. Only a sampled token is a
+        // valid target: the prompt positions and forced tool outputs stay -1
+        // with weight 0. The first sampled token is the target at
+        // prompt_len - 1, and the final position has no target.
+        if (p + 1 < rl_len && p + 1 >= shape.rl_prompt) {
           targets_flat[index] = row[static_cast<std::size_t>(p) + 1];
           ++valid;
-          if (p >= shape.rl_prompt) {
-            weights[index] = advantages[static_cast<std::size_t>(r)];
-          }
+          weights[index] = advantages[static_cast<std::size_t>(r)];
         }
       }
     }

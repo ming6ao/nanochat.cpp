@@ -95,10 +95,15 @@ tools/nanochat test //tests:replay_test
 # identities and finite-difference checks.
 tools/nanochat test --config=cudasim --config=sim //backends/cudasim:seam_test
 
-# The model, from the device sources: the forward, the backward, and the first
-# optimizer step against the committed fixture, plus the capability-answer
-# invariant. About 150 s, so it rides a wave boundary and not the per-commit
-# gate.
+# The compact RL trace, its shifted target layout, and the emulated worker
+# bridge (about 108 s and 158 s at the measured shape).
+tools/nanochat test --config=cudasim --config=sim //tests:rl_trace_test
+tools/nanochat test --config=cudasim --config=sim //python:rl_emulated_test
+
+# The model, from the device sources: the forward, the backward, the first
+# optimizer step, the compact RL trace, and the emulated RL worker against the
+# committed fixtures. About 370 s, so it rides a wave boundary and not the
+# per-commit gate.
 tools/nanochat test --config=cudasim --suite graph
 
 # Compile the CUDA backend for the target architecture, and stop.
@@ -1010,7 +1015,7 @@ trajectory. A mean averages the independent rounding errors of its terms, so it
 survives the rounding that a maximum does not, and it grows slowly along a
 trajectory. The measured worst deltas are `1.1e-4` on a training loss of `6.29`,
 `9.7e-4` on a bits per byte of `6.95`, `1.4e-3` on an SFT loss of `3.22`, and
-`3e-6` on an RL loss of `3.1e-5`. Each bound keeps a factor of at least two on
+`5.1e-6` on an RL loss of `3.1e-5`. Each bound keeps a factor of at least two on
 its measurement, and the SFT loss is the tightest at `2.3`. A broken kernel
 moves a loss by `O(1)`, so the gate keeps two orders of magnitude on the other
 side.
@@ -1453,9 +1458,10 @@ causal masking.
 
 The calls are one `ops::BlockForward` and one `ops::BlockBackward`, then one
 call each of the entries a block does not reach: `ops::SmearForward` and
-`ops::SmearBackward`, `ops::ClassifierForward` and `ops::ClassifierBackward`,
-`ops::LossSumForward`, `ops::GradNormForward`, and one update each of
-`kernels::AdamWUpdate` and `kernels::MuonUpdate`. `kernels::QuantizeFp8` runs
+`ops::SmearBackward`, `ops::ClassifierForward` and `ops::ClassifierBackward`
+with a shifted sampled target set and a non-uniform `row_scale` array for the
+RL weighted path, `ops::LossSumForward`, `ops::GradNormForward`, and one update
+each of `kernels::AdamWUpdate` and `kernels::MuonUpdate`. `kernels::QuantizeFp8` runs
 once so the fp8 quantizer keeps a leg. Every buffer comes from
 `kernels::Alloc`, which is the recorder, so every buffer carries an identifier.
 

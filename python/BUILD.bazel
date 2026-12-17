@@ -424,6 +424,23 @@ py_test(
     size = "small",
 )
 
+# T0: the RL worker bridge under the selected backend. The test drives the real
+# `nanochat_cli rl_worker` (with the backend the test configuration selects),
+# compares against the committed CPU golden, and checks the RL checkpoint
+# save and resume path. `--config=cudasim --config=sim` runs the emulation leg.
+py_test(
+    name = "rl_emulated_test",
+    srcs = ["tests/rl_emulated_test.py"],
+    data = [
+        "//bindings:nanochat_shared",
+        "//src:nanochat_cli",
+        "//tests:data/rl_emulated_golden.json",
+    ],
+    deps = [":nanochat_cpp"],
+    size = "large",
+    tags = ["sim"],
+)
+
 # T1: the CUDA flavor of the fixture-parity test. The same source and data as
 # `api_test`, but linked against the CUDA library under `--config=cuda`.
 py_test(
@@ -630,6 +647,7 @@ test_suite(
         ":gpu_queue_test",
         ":distributed_test",
         ":rl_test",
+        ":rl_emulated_test",
         ":mesh_test",
         ":runtime_test",
         ":run_test",

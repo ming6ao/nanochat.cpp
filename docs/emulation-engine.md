@@ -469,9 +469,42 @@ floor out, and the emulated answer is a host whose traffic is zero, so a product
 built with `--config=cudasim` alone stops at its first model step.
 `tools/nanochat build --backend=cudasim` now states both configs.
 
-The remaining graph work is the post-training chain and the numeric trace. The
-trace is a ten-layer, five-step run that already costs 211 s on the reference
-loops, so it needs a shape of its own before it can ride the emulator.
+The post-training RL path now has its own compact trace and bridge gate; the
+full ten-layer numeric trace still stays on the CPU loop because it costs 211 s
+on the reference loops. The remaining graph work is the SFT chain and the full
+numeric trace, which need a shape of their own before they can ride the
+emulator.
+
+### RL and post-training
+
+The RL objective has two layers to check. The Python bridge builds the shifted
+target rows and the advantages; the C++ step and the device sources compute the
+weighted classifier backward and the optimizer update. The emulation tier checks
+both layers with separate gates:
+
+- `//tests:rl_trace_test` runs a compact trace at two layers, hidden 128,
+  sequence 32, four greedy rollouts, four sampled targets per row, and two
+  optimizer steps. The committed fixture `tests/data/rl_trace.bin` records the
+  exact prompts, sampled ids, shifted targets, weights, valid-target count, and
+  divisor, beside bounded means for the loss, gradient norm, parameter L2, and
+  advantages. The same test runs on the CPU reference and on
+  `--config=cudasim --config=sim`.
+- `//python:rl_emulated_test` drives the real `nanochat_cli rl_worker` through
+  `nanochat_cpp.rl.run`, with the backend selected by the build. It compares the
+  loss, gradient norm, and mean rewards against the committed CPU golden
+  `tests/data/rl_emulated_golden.json`, then resumes from the saved RL
+  checkpoint and checks the next step number and stage metadata.
+- `//tests:replay_test` records a second `ClassifierForward` and
+  `ClassifierBackward` call with a shifted sampled target set, ignored prompt
+  rows, and a non-uniform `row_scale` array. The replay compares that weighted
+  RL classifier call with the CPU reference and a fault injection names the
+  call.
+
+The emulator does not prove the Python bridge's own target construction or the
+reward formula; `//python:rl_test`, `//tests:rl_parity_test`, and
+`//tests:post_training_core_test` pin those rules on the host. It also does not
+yet cover calculator tool forcing (parity entry P1) or the SFT chain under
+`cudasim`.
 
 ## How to verify
 
@@ -493,7 +526,17 @@ tools/nanochat test --profile h100 --suite kernel
 # bf16 kernel comparison.
 tools/nanochat test --profile h100 --suite device
 
-# One step, recorded against the reference and replayed on the device sources.
+# The compact RL trace: the CPU reference and the emulated device sources
+# compare against one committed shifted-target fixture.
+tools/nanochat test //tests:rl_trace_test
+tools/nanochat test --config=cudasim --config=sim //tests:rl_trace_test
+
+# The real RL worker bridge, checkpoint resume, and CPU golden on the selected
+# backend.
+tools/nanochat test --config=cudasim --config=sim //python:rl_emulated_test
+
+# One step, recorded against the reference and replayed on the device sources
+# (including the weighted RL classifier path).
 tools/nanochat test //tests:replay_test
 
 # The API conformance and the symbol gate.
@@ -524,7 +567,9 @@ tools/nanochat test //tools/cuda_sim/emu:mutation_test //tests:cuda_sim_test
 | `mma_emu_test` | the reduction scratch inside the poison fill, and the four `wmma` layouts |
 | `mutation_test` | that the comparison, its bound, and the launcher reject a one-token defect in a production kernel |
 | `cuda_sim_test` | the interposer's rules, as positive and as negative cases: a bad leading dimension and an fp8 call on a device that declares no fp8 path are refused, not recorded as accepted |
-| `replay_test` | the step's own shapes and order, one seam entry per verdict, and the two arithmetic paths of one composition compared on one input ([testing.md](testing.md#the-per-composition-replay)) |
+| `replay_test` | the step's own shapes and order, one seam entry per verdict, the weighted RL classifier path, and the two arithmetic paths of one composition compared on one input ([testing.md](testing.md#the-per-composition-replay)) |
+| `rl_trace_test` | the compact RL trace, its shifted target layout, and the bounded-mean comparison on the CPU and emulated backends |
+| `//python:rl_emulated_test` | the real RL worker bridge, checkpoint save and resume, and the CPU golden on the selected backend |
 
 `--profile` names the declaration row, and it sets `NANOCHAT_PROFILE`. Every suite
 answers as that device: the reference backend reads the row, and the emulated unit

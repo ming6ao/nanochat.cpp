@@ -195,8 +195,8 @@ second copy anywhere fails `//tests:model_isolation_test`, step 2.
 | `core_eval.bin` | 43 | 107247 | `28f6f8f174a471fd6772c0ab947bde02a282ce307acf7687d27a6f9bbf7d4e6e` | `0xf06b593b962f2f2a` |
 | `train_parity.bin` | 993 | 161760 | `006d6aaa62393cb95e641765d954e45950653f45082a644a62c5b75cf8caca23` | `0xbaee7504867988fb` |
 | `generate_parity.bin` | 39 | 106368 | `65af290d95eeaeefcc60fbb7ec8c75b3fa274a22cd8808d1c5199354bf092db3` | `0x6089b933917d2abb` |
-| `rl_parity.bin` | 69 | 108062 | `42735fc17fcea63ac6335ef78b952ba8ed83ee30fabf59335f39406debed12f2` | `0xfbc260e97c743092` |
-| `numerics_golden_10l.bin` | 234 | 86284 | `188d1766959c10e67354eb94ead68216edb6bd3a0d0b5ee743a6ffbc2f2017d8` | `0x602ec3a5fbd4848d` |
+| `rl_parity.bin` | 69 | 108062 | `b5bbb3710841f5b633a1249da67ebfa42d0f2a94bd5d49356afd0c35a5badbf7` | `0x9d8513ac28839ad2` |
+| `numerics_golden_10l.bin` | 234 | 86284 | `e2b753613135e4865c0a2818bf7636862de944fbd81f14a8c2faa36f48f87bc5` | `0x6bef4de3d681b7e8` |
 
 These are the model-dependent reference fixtures the tree already uses: the
 PyTorch oracle in fp32 (`debug_state.bin`) and in bf16

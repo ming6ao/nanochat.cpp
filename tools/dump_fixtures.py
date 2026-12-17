@@ -801,9 +801,12 @@ if _command == 'rl':
 
         * the model configuration and the optimizer/schedule configuration,
         * the initial parameter tensors (one ``param/<name>`` record per parameter),
-        * per step, the recorded rollout (``rollout/<step>/tokens``), the targets with
-          ``-1`` at every ignored position (``rollout/<step>/targets``), and the
-          per-position advantage weights (``rollout/<step>/advantages``), and
+        * per step, the recorded rollout (``rollout/<step>/tokens``), the shifted
+          next-token targets with ``-1`` at every ignored position
+          (``rollout/<step>/targets``: the target of a sampled token sits one
+          position before it, and the first sampled token is the target at
+          ``prompt_len - 1``), and the per-position advantage weights
+          (``rollout/<step>/advantages``), and
         * the model-independent normalization the RL step must use, computed by the
           pure-Python reference below: ``ref/<step>/valid_targets`` and
           ``ref/<step>/divisor`` = ``valid * num_passes * examples_per_rank``
@@ -1004,6 +1007,7 @@ if _command == 'rl':
 
         # --- configuration -----------------------------------------------------
         writer.add("config/version", "i4", (1,), _i32_scalar(1))
+        writer.add("config/seed", "i8", (1,), _i64([args.seed]))
         writer.add("config/layers", "i4", (1,), _i32_scalar(layers))
         writer.add("config/heads", "i4", (1,), _i32_scalar(heads))
         writer.add("config/kv_heads", "i4", (1,), _i32_scalar(kv_heads))
@@ -1016,6 +1020,7 @@ if _command == 'rl':
         writer.add("config/num_passes", "i4", (1,), _i32_scalar(args.num_passes))
         writer.add("config/examples_per_rank", "i4", (1,),
                    _i32_scalar(args.examples_per_rank))
+        writer.add("config/prompt_len", "i4", (1,), _i32_scalar(prompt_len))
         writer.add("config/window_pattern", "u1", (len(args.window),),
                    args.window.encode("ascii"))
         writer.add("config/opt/unembedding_lr", "f4", (1,),
@@ -1069,12 +1074,13 @@ if _command == 'rl':
             rewards = [rng.uniform(0.0, 1.0) for _ in range(batch)]
             row_advantage = _advantages(rewards)
             for row in range(batch):
-                for position in range(seq):
+                # The target of a sampled token sits one position before it:
+                # position p predicts tokens[p + 1]. The first sampled token is
+                # the target at prompt_len - 1 and the final position has no
+                # target. Prompt positions stay -1 with weight 0.
+                for position in range(prompt_len - 1, seq - 1):
                     index = row * seq + position
-                    if position < prompt_len:
-                        continue
-                    # A sampled position: a valid target and the row's advantage.
-                    targets[index] = tokens[index]
+                    targets[index] = tokens[row * seq + position + 1]
                     advantages[index] = row_advantage[row]
             valid = sum(1 for target in targets if target != -1)
             divisor = valid * args.num_passes * args.examples_per_rank

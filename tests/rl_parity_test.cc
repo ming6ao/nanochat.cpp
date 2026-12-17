@@ -430,6 +430,55 @@ void RunParity(const std::string& fixture_path, const std::string& step_path) {
 
 }  // namespace
 
+// The fixture pins the shifted-target rule: the first sampled token is the
+// target at prompt_len - 1, prompt positions stay ignored, and the last
+// position has no target. Both the in-process step and `rl_step` read this
+// layout, so an unshifted generator cannot enter the tree silently.
+TEST(RlParityTest, FixtureUsesShiftedSampledTargets) {
+  const Fixture fixture = Fixture::Load(LocateFixture());
+  const int batch = static_cast<int>(fixture.Get("config/batch").scalar_int());
+  const int seq = static_cast<int>(fixture.Get("config/seq").scalar_int());
+  const int steps = static_cast<int>(fixture.Get("config/steps").scalar_int());
+  const int prompt_len =
+      static_cast<int>(fixture.Get("config/prompt_len").scalar_int());
+  ASSERT_GT(prompt_len, 0);
+  ASSERT_LT(prompt_len, seq);
+  const int expected_valid = batch * (seq - prompt_len);
+  for (int step = 0; step < steps; ++step) {
+    const std::string prefix = "rollout/" + std::to_string(step) + "/";
+    const Tensor& tokens = fixture.Get(prefix + "tokens");
+    const Tensor& targets = fixture.Get(prefix + "targets");
+    const Tensor& advantages = fixture.Get(prefix + "advantages");
+    const int* token_data = reinterpret_cast<const int*>(tokens.i32());
+    const int* target_data = reinterpret_cast<const int*>(targets.i32());
+    const float* advantage_data = advantages.f32();
+    int valid = 0;
+    for (int row = 0; row < batch; ++row) {
+      const float row_advantage = advantage_data[row * seq + prompt_len - 1];
+      for (int p = 0; p < seq; ++p) {
+        const int index = row * seq + p;
+        if (p + 1 < seq && p + 1 >= prompt_len) {
+          EXPECT_EQ(target_data[index], token_data[index + 1])
+              << prefix << "target at " << row << "x" << p;
+          EXPECT_FLOAT_EQ(advantage_data[index], row_advantage)
+              << prefix << "weight at " << row << "x" << p;
+          ++valid;
+        } else {
+          EXPECT_EQ(target_data[index], -1)
+              << prefix << "ignored target at " << row << "x" << p;
+          EXPECT_FLOAT_EQ(advantage_data[index], 0.0f)
+              << prefix << "zero weight at " << row << "x" << p;
+        }
+      }
+    }
+    EXPECT_EQ(valid, expected_valid) << prefix << "fixture valid-target count";
+    const int recorded = static_cast<int>(
+        fixture.Get("ref/" + std::to_string(step) + "/valid_targets")
+            .scalar_int());
+    EXPECT_EQ(recorded, expected_valid) << prefix << "normalization reference";
+  }
+}
+
 TEST(RlParityTest, Harness) {
   const absl::Status gate1 = nanochat::RunCatching(
       [&] { RunParity(LocateFixture(), LocateRlStep()); });
