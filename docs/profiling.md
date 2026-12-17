@@ -198,13 +198,13 @@ hardware snapshot before and after the run. The Modal wrapper samples
 draw, and temperature travel beside the rate.
 
 The measured anchor results are in `docs/baselines.json`. The small anchor is
-input bound: the loader adds 35.00 ms of its 329.23 ms base step, and its loss
+input bound: the loader adds 37.42 ms of its 332.62 ms base step, and its loss
 under the default optimizer rates diverges to a missing value after step 3.
 The timing rows remain valid, and the metrics serializer writes `null` for a
 non-finite value so every step remains in the record. The reference and large
-base stages are compute bound: the loader adds 0.59 ms and 0.45 ms, their
-median steps are 432.39 ms and 440.64 ms, their model MFU is 35.38 percent and
-32.47 percent, and their sampled memory is 87.8 percent and 91.6 percent of the
+base stages are compute bound: the loader adds 0.56 ms and 0.63 ms, their
+median steps are 434.97 ms and 442.16 ms, their model MFU is 35.19 percent and
+32.35 percent, and their sampled memory is 87.9 percent and 91.6 percent of the
 device total.
 
 `step_suite` runs the three selected anchor shapes on the H100 leg:
@@ -528,8 +528,8 @@ time, divided to one step.
 | The embedding and the rest | 1.11 | 0.7% | 117 | 9 us |
 | **Step** | **154.82** | **100%** | **1202** | |
 
-**The step is device bound.** The untraced `step_bench` reads 152.78 ms at the
-same revision, while the trace holds 154.82 ms of kernels a step. The host path
+**The step is device bound.** The untraced `step_bench` baseline reads
+153.77 ms, while the trace holds 154.82 ms of kernels a step. The host path
 therefore is not the limit, and the rest of the work is kernels.
 
 **The reached fraction of the bound ranks the work.** The
@@ -545,7 +545,7 @@ measured against their own rows of that bound. The optimizer row uses
 | Pointwise and norm | 17.98 | 4.57 | 13.41 | 0.25 | 15% |
 | Attention | 15.14 | 3.19 | 11.95 | 0.21 | 13% |
 
-The four families account for the 88.7 ms gap between the 152.78 ms step and
+The four families account for the 89.7 ms gap between the 153.77 ms step and
 the 64.09 ms bound. Attention is the family furthest from its bound, at one
 fifth of it. The GEMM holds the largest gap, and the optimizer holds the next
 largest per-family gap on its own bound.
@@ -652,24 +652,19 @@ tools/nanochat bench -- bazel-bin/src/nanochat_cli eval_bench --batch 16 --seq 1
 ### The forward rate, and the batch it takes
 
 The evaluation path is one forward pass under `NoGradGuard`, so its arithmetic
-is one third of a training step and its cost is whatever batch a caller states.
-`nanochat_cli eval_bench` at the reference shape states that cost. One H100 80GB
-HBM3 at bf16, five forwards and one warm-up a point:
+is one third of a training step. `nanochat_cli eval_bench` at the reference
+shape reports one point at the maximum batch that fits. One H100 80GB HBM3 at
+bf16, five forwards and one warm-up:
 
-| Batch | Rows | ms a forward | Tokens a second | Against the 55000 baseline |
-|---:|---:|---:|---:|---:|
-| 1 | 1024 | refused: the pointwise floor | | |
-| 2 | 2048 | 7.395 | 276958 | 5.04 |
-| 4 | 4096 | 11.978 | 341953 | 6.22 |
-| 8 | 8192 | 20.478 | 400049 | 7.27 |
-| 16 | 16384 | 37.555 | 436266 | 7.93 |
-| 32 | 32768 | 74.019 | 442696 | 8.05 |
+| Batch | Rows | ms a forward | Tokens a second | Arena | Against the 55000 baseline |
+|---:|---:|---:|---:|---:|---:|
+| 1152 | 1,179,648 | 2515.33 | 468984 | 69.53 GiB | 8.53 |
 
-**The rate is linear plus a fixed cost.** The last two points fit 2.225 us a
-row and 1.1 ms a call, which is an asymptote of about 449000 tokens a second.
-The training batch of 16 already reads 98.6 percent of that asymptote, and a
-batch of 8 reads 90 percent. So the batch is worth 1.5 percent above the size a
-step uses, and it is not the lever that evaluation throughput turns on.
+**The maximum batch is 1152.** Batch 1280 fails in `cudaMalloc` with an
+82,894,651,648-byte allocation out of memory on the same device. The arena is
+69.53 GiB at batch 1152 and the model and workspace need the rest. The
+evaluation rate is therefore reported at the maximum batch only. Low batches
+are not performance points.
 
 **The batch of one is refused, and the reason is the pointwise floor.** The
 process stops with `unsupported pointwise pass: scale-add over 1310720
@@ -678,17 +673,15 @@ so it fails the fusion rule of `include/nanochat/pointwise_class.h`. Evaluation
 therefore has a floor of its own: 1675000 elements a call at hidden 1280, which
 is two sequences of 1024 tokens.
 
-**The arena is the logits plane.** At batches 2 to 8 the evaluation arena reads
-0.122 MiB a row, and one fp32 logits row of 32768 columns is 0.125 MiB. The
-arena is 250 MiB at batch 2, 1.5 GiB at batch 16, and 2.5 GiB at batch 32. That
-buffer is what a fused classifier epilogue would remove, and it is why the batch
-cannot rise much further than the training size.
+**The arena is the logits plane.** The evaluation arena reads about 0.061 MiB
+a row at this shape. It is 2.48 GiB at batch 32 and 69.53 GiB at batch 1152,
+so the batch limit is the device memory that holds the logits plane.
 
-**The forward reaches 0.47 of its own bound.** The forward row of the
-[roofline](roofline.md) bound is 17.73 ms a step at the same shape, and the
-forward here is 37.56 ms at the training batch. The training step reaches 0.40
-of its whole bound. So evaluation runs nearer its bound than training does, and
-the families it saves are the backward and the optimizer.
+**The forward reaches 0.51 of its own bound.** The forward row of the
+[roofline](roofline.md) bound is 17.73 ms a step at batch 16, which is 1276.6 ms
+at batch 1152. The measured forward is 2515.33 ms. The training step reaches
+0.42 of its whole bound. Evaluation runs nearer its bound than training does,
+and the families it saves are the backward and the optimizer.
 
 
 ## Baselines
@@ -1227,38 +1220,29 @@ A dated record of a real run, newest first. An entry states the command and
 what happened. This is a record and not a reference: it holds the measurements
 that no other file holds.
 
-### 2026-12-01 — the evaluation forward at six batches on the H100
+### 2026-12-17 — the maximum-batch evaluation point on the H100
 
-`nanochat_cli eval_bench` ran at the reference throughput shape, one batch a
-call, through the H100 leg of the Modal image. This is the sweep that states
-where evaluation throughput turns, and it needed no code change: the binary is
-a command of the stage binary that the image already builds.
+`nanochat_cli eval_bench` ran at the reference throughput shape through the H100
+leg of the Modal image to find the maximum batch that fits and its rate. The
+binary is a command of the stage binary that the image already builds.
 
 ```bash
-for B in 1 2 4 8 16 32; do
-  modal run tools/modal/app.py::gpu_job --name eval_bench \
-    --argv "[\"--batch\",\"$B\",\"--seq\",\"1024\",\"--layers\",\"20\",\"--heads\",\"10\",
-      \"--kv-heads\",\"5\",\"--hidden\",\"1280\",\"--vocab\",\"32768\",
-      \"--padded-vocab\",\"32768\",\"--window-pattern\",\"SSL\",
-      \"--iters\",\"5\",\"--warmup\",\"1\",\"--json\"]"
-done
+modal run tools/modal/app.py::gpu_job --name eval_bench \
+  --argv '[\"--batch\",\"1152\",\"--seq\",\"1024\",\"--layers\",\"20\",
+    \"--heads\",\"10\",\"--kv-heads\",\"5\",\"--hidden\",\"1280\",
+    \"--vocab\",\"32768\",\"--padded-vocab\",\"32768\",
+    \"--window-pattern\",\"SSL\",\"--iters\",\"5\",\"--warmup\",\"1\",
+    \"--json\"]'
 ```
 
 | Batch | ms a forward | Tokens a second | Arena |
 |---:|---:|---:|---:|
-| 1 | the pointwise floor stops the process | | |
-| 2 | 7.395 | 276958 | 250 MiB |
-| 4 | 11.978 | 341953 | 501 MiB |
-| 8 | 20.478 | 400049 | 1003 MiB |
-| 16 | 37.555 | 436266 | 1494 MiB |
-| 32 | 74.019 | 442696 | 2476 MiB |
+| 1152 | 2515.33 | 468984 | 69.53 GiB |
 
-Two facts came out of it. The rate fits 2.225 microseconds a row and 1.1
-milliseconds a call, so the asymptote is 449000 tokens a second. The training
-batch of 16 already reads 98.6 percent of that asymptote. The batch of one
-stops at the pointwise floor, and its message names 1310720 elements against the
-1675000 that one launch needs at hidden 1280. Both are stated as reference facts
-in [the forward rate and the batch it
+Batch 1280 fails in `cudaMalloc` with an 82,894,651,648-byte allocation out of
+memory. Batch 1 stops at the pointwise floor, and its message names 1310720
+elements against the 1675000 that one launch needs at hidden 1280. The reference
+facts are in [the forward rate and the batch it
 takes](#the-forward-rate-and-the-batch-it-takes).
 
 ### 2026-12-01 — the GEMM imbalance, and why a unit range did not take it

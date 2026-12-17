@@ -775,7 +775,7 @@ produce the same bytes, in both backends that compile it.
 
 **What the schedule is worth.** The shipped schedule is `OptimizerStage`. The
 current big-step baseline (`docs/baselines.json`, `step_bench_big_profile`)
-reads the optimizer phase at 31.683 ms against 13.838 ms. The fresh trace books
+reads the optimizer phase at 31.703 ms against 13.838 ms. The fresh trace books
 17.82 ms of optimizer elementwise work beside the products in the GEMM family.
 
 **Why the ceiling is here.** The benchmark's five groups sum to 29.39 ms, and a
@@ -809,7 +809,7 @@ pre-clip norm readback that follow are ordered.
 (`docs/baselines.json`) reads 28.479 ms for one call of the stage against
 29.406 ms for one call per record, which is 3.2 percent of the stage. The
 current big-step baseline (`step_bench_big_profile`) reads the optimizer phase
-at 31.683 ms against 13.838 ms. The elementwise passes are work the device must
+at 31.703 ms against 13.838 ms. The elementwise passes are work the device must
 still do, and they are not capacity the products leave free.
 
 **What the stage does not fix.** The overhead the fold removes is a pass over the

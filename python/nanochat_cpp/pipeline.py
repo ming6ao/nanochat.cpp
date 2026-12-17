@@ -168,21 +168,6 @@ PROFILES = {
     "standard": api.Config(num_layers=8, num_heads=4, num_kv_heads=2,
                            hidden_dim=512, seq_len=64, vocab_size=487,
                            padded_vocab_size=512, window_pattern="L"),
-    # The throughput shape of the H100 leg (docs/post-training.md
-    # section 5). It keeps the 8-layer body of `standard` and grows the two
-    # numbers that decide utilization at a small depth: the sequence and the
-    # vocabulary. A 512-token vocabulary makes the classifier GEMM 64 times
-    # smaller than a real tokenizer's, so the shape could not show a rate a
-    # reader would believe. **A run on a GPU states batch 20 or more**: the
-    # pointwise floor of `include/nanochat/pointwise_class.h` needs `rows *
-    # hidden` of 2.51 million, so a run on a GPU states batch 20 and more at
-    # this width. The rate the shape reaches is a measurement of the shape:
-    # `tools/nanochat roofline --device h100 --precision bf16 --layers 8 --heads
-    # 4 --kv-heads 2 --hidden 512 --seq 256 --vocab 32768 --padded-vocab 32768
-    # --batch 20 --tokens 0` models it for the head count this profile states.
-    "h100": api.Config(num_layers=8, num_heads=4, num_kv_heads=2,
-                       hidden_dim=512, seq_len=256, vocab_size=32768,
-                       padded_vocab_size=32768, window_pattern="L"),
     # The throughput shape a bigger model needs (section 4.2). The eight-layer
     # shape models 38.9 percent of the GPU's bf16 peak at batch 16, which
     # leaves no room between the ceiling and a 30 percent target. Twenty layers
