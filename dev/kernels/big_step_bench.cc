@@ -32,9 +32,6 @@ using nanochat::dev::BenchDeviceName;
 using nanochat::dev::DevBuf;
 using nanochat::dev::Harness;
 using nanochat::dev::MeasureRow;
-using nanochat::dev::RandomVec;
-using nanochat::dev::Rng;
-using nanochat::dev::ToStorage;
 using nanochat::kernels::AdamWUpdate;
 using nanochat::kernels::ClassifierBackward;
 using nanochat::kernels::ClassifierForward;
@@ -57,7 +54,10 @@ constexpr int kHeadDim = 128;
 constexpr int kVocab = 32768;
 constexpr int kSmearChannels = 24;
 
-void Zero(void* ptr, std::size_t bytes) { Memset(ptr, 0, bytes); }
+template <typename T>
+void Zero(DevBuf<T>& buffer) {
+  Memset(buffer.ptr, 0, static_cast<std::size_t>(buffer.count) * sizeof(T));
+}
 
 // One row with the common big-shape identity.
 template <typename Fn>
@@ -73,7 +73,7 @@ void Measure(BenchReport* report, Harness* harness, const char* name,
   MeasureRow(report, harness, row, /*flops=*/0.0, iters, call);
 }
 
-void RunClassifier(BenchReport* report, Harness* harness, Rng* rng) {
+void RunClassifier(BenchReport* report, Harness* harness) {
   const std::size_t logits =
       static_cast<std::size_t>(kRows) * static_cast<std::size_t>(kVocab);
   DevBuf<ComputeType> values(logits);
@@ -81,8 +81,8 @@ void RunClassifier(BenchReport* report, Harness* harness, Rng* rng) {
   std::vector<int> targets(static_cast<std::size_t>(kRows), 0);
   DevBuf<float> losses(kRows);
   DevBuf<float> stats(2 * kRows);
-  Zero(values.ptr, logits * sizeof(ComputeType));
-  Zero(dlogits.ptr, logits * sizeof(ComputeType));
+  Zero(values);
+  Zero(dlogits);
   ClassifierParams params;
   params.rows = kRows;
   params.vocab_size = kVocab;
@@ -106,7 +106,6 @@ void RunClassifier(BenchReport* report, Harness* harness, Rng* rng) {
             ClassifierBackward(params, values.ptr, targets.data(), dlogits.ptr,
                                stats.ptr, 1.0f);
           });
-  (void)rng;
 }
 
 void RunEmbedding(BenchReport* report, Harness* harness) {
@@ -119,10 +118,10 @@ void RunEmbedding(BenchReport* report, Harness* harness) {
   DevBuf<ComputeType> out(static_cast<int>(table));
   DevBuf<ComputeType> dout(static_cast<int>(table));
   DevBuf<float> dtable(static_cast<int>(table));
-  Zero(weights.ptr, table * sizeof(ComputeType));
-  Zero(out.ptr, table * sizeof(ComputeType));
-  Zero(dout.ptr, table * sizeof(ComputeType));
-  Zero(dtable.ptr, table * sizeof(float));
+  Zero(weights);
+  Zero(out);
+  Zero(dout);
+  Zero(dtable);
   const double forward_bytes =
       static_cast<double>(kRows) * kHidden * 2.0 * sizeof(ComputeType);
   Measure(report, harness, "embedding:big:fwd", "embedding", "forward",
@@ -150,20 +149,15 @@ void RunValueGate(BenchReport* report, Harness* harness) {
   DevBuf<ComputeType> dh(tokens * kHidden);
   DevBuf<ComputeType> dve(tokens * kv_dim);
   DevBuf<float> gate_w_grad(kKvHeads * 12);
-  Zero(h.ptr, static_cast<std::size_t>(tokens) * kHidden * sizeof(ComputeType));
-  Zero(ve.ptr, static_cast<std::size_t>(tokens) * kv_dim * sizeof(ComputeType));
-  Zero(v.ptr, static_cast<std::size_t>(tokens) * kv_dim * sizeof(ComputeType));
-  Zero(gate.ptr,
-       static_cast<std::size_t>(tokens) * kKvHeads * sizeof(ComputeType));
-  Zero(gate_w.ptr,
-       static_cast<std::size_t>(kKvHeads) * 12 * sizeof(ComputeType));
-  Zero(dv.ptr, static_cast<std::size_t>(tokens) * kv_dim * sizeof(ComputeType));
-  Zero(dh.ptr,
-       static_cast<std::size_t>(tokens) * kHidden * sizeof(ComputeType));
-  Zero(dve.ptr,
-       static_cast<std::size_t>(tokens) * kv_dim * sizeof(ComputeType));
-  Zero(gate_w_grad.ptr,
-       static_cast<std::size_t>(kKvHeads) * 12 * sizeof(float));
+  Zero(h);
+  Zero(ve);
+  Zero(v);
+  Zero(gate);
+  Zero(gate_w);
+  Zero(dv);
+  Zero(dh);
+  Zero(dve);
+  Zero(gate_w_grad);
   const double forward_bytes = (static_cast<double>(tokens) * 12.0 +
                                 3.0 * static_cast<double>(tokens) * kv_dim) *
                                sizeof(ComputeType);
@@ -197,16 +191,13 @@ void RunSmear(BenchReport* report, Harness* harness) {
   DevBuf<float> sig(rows);
   DevBuf<float> gate_w_grad(kSmearChannels);
   DevBuf<float> lambda_grad(1);
-  Zero(emb.ptr, static_cast<std::size_t>(rows) * kHidden * sizeof(ComputeType));
-  Zero(x0.ptr, static_cast<std::size_t>(rows) * kHidden * sizeof(ComputeType));
-  Zero(d_x0.ptr,
-       static_cast<std::size_t>(rows) * kHidden * sizeof(ComputeType));
-  Zero(de.ptr, static_cast<std::size_t>(rows) * kHidden * sizeof(ComputeType));
-  Zero(gate_w.ptr,
-       static_cast<std::size_t>(kSmearChannels) * sizeof(ComputeType));
-  Zero(gate_w_grad.ptr,
-       static_cast<std::size_t>(kSmearChannels) * sizeof(float));
-  Zero(lambda_grad.ptr, sizeof(float));
+  Zero(emb);
+  Zero(x0);
+  Zero(d_x0);
+  Zero(de);
+  Zero(gate_w);
+  Zero(gate_w_grad);
+  Zero(lambda_grad);
   SmearParams params;
   params.batch = batch;
   params.seq = seq;
@@ -230,17 +221,16 @@ void RunSmear(BenchReport* report, Harness* harness) {
 void RunAdamW(BenchReport* report, Harness* harness) {
   // The big profile's AdamW parameter count: 293.6M elements.
   const int n = 293600000;
-  const std::size_t bytes = static_cast<std::size_t>(n) * sizeof(float);
   DevBuf<float> master(n);
   DevBuf<ComputeType> value(n);
   DevBuf<float> grad(n);
   DevBuf<float> m(n);
   DevBuf<float> v(n);
-  Zero(master.ptr, bytes);
-  Zero(value.ptr, static_cast<std::size_t>(n) * sizeof(ComputeType));
-  Zero(grad.ptr, bytes);
-  Zero(m.ptr, bytes);
-  Zero(v.ptr, bytes);
+  Zero(master);
+  Zero(value);
+  Zero(grad);
+  Zero(m);
+  Zero(v);
   AdamWParams params;
   params.lr = 0.01f;
   params.beta1 = 0.8f;
@@ -290,9 +280,8 @@ int main(int argc, char** argv) {
   report.SetStatistic(options.statistic);
   Harness harness(options);
   harness.Init();
-  Rng rng;
 
-  RunClassifier(&report, &harness, &rng);
+  RunClassifier(&report, &harness);
   RunEmbedding(&report, &harness);
   RunValueGate(&report, &harness);
   RunSmear(&report, &harness);

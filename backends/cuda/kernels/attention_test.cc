@@ -375,26 +375,23 @@ int main() {
   gqa_pair.num_kv_heads = 2;
   RunCase(gqa_pair, "gqa-two-kv-heads");
 
-  AttentionParams window = base;
-  window.seq = 32;
-  window.kv_len = 0;
-  window.window_left = 16;
+  const auto windowed = [](AttentionParams p) {
+    p.seq = 32;
+    p.kv_len = 0;
+    p.window_left = 16;
+    return p;
+  };
+  AttentionParams window = windowed(base);
   RunCase(window, "sliding-window");
 
   // Grouped-query attention with a sliding window exercises the banded
   // backward, where the fold must still land in the model's key/value order.
-  AttentionParams gqa_window = gqa;
-  gqa_window.seq = 32;
-  gqa_window.kv_len = 0;
-  gqa_window.window_left = 16;
+  AttentionParams gqa_window = windowed(gqa);
   RunCase(gqa_window, "gqa-sliding-window");
 
   // The same banded shape with two key/value heads, so the fold's two leading
   // indices cannot collapse into one another.
-  AttentionParams gqa_pair_window = gqa_pair;
-  gqa_pair_window.seq = 32;
-  gqa_pair_window.kv_len = 0;
-  gqa_pair_window.window_left = 16;
+  AttentionParams gqa_pair_window = windowed(gqa_pair);
   RunCase(gqa_pair_window, "gqa-two-kv-heads-sliding-window");
   RunHeadMajorCase(gqa_pair_window, "gqa-two-kv-heads-sliding-window");
 
@@ -505,10 +502,8 @@ int main() {
   RunCase(wide_left, "left-window-d128-fwd-bwd", /*differentiate=*/false);
 
   // Head width 64, which no fused arm covers now: it takes the batched path.
-  AttentionParams narrow = wide;
-  narrow.seq = 32;
+  AttentionParams narrow = windowed(wide);
   narrow.head_dim = 64;
-  narrow.window_left = 16;
   RunCase(narrow, "window-d64-fwd-bwd", /*differentiate=*/false);
   AttentionParams narrow_causal = narrow;
   narrow_causal.window_left = -1;
