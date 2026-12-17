@@ -173,6 +173,8 @@ struct Record {
 };
 
 Record Fp32Record(const std::string& name, float value);
+Record Fp32VectorRecord(const std::string& name, const float* values,
+                        std::int64_t count);
 Record Int32Record(const std::string& name, std::int32_t value);
 Record Int32VectorRecord(const std::string& name, const int* values,
                          std::int64_t count);
@@ -271,11 +273,11 @@ std::string SectionPrefix();
 //   train/loss/<k>   1.1e-4 (value 6.29)    rtol 1e-3
 //   eval/bpb         9.7e-4 (value 6.95)    rtol 1e-3
 //   sft/loss         1.4e-3 (value 3.22)    rtol 1e-3
-//   rl/loss          3e-6   (value 3.1e-5)  rtol 5e-2, atol 1e-5
+//   rl/loss          5.1e-6 (value 3.1e-5)  rtol 5e-2, atol 1e-5
 //
 // Each bound keeps a factor of at least two on its measured value: 56 times on
 // the training loss, 7 times on the bits per byte, 2.3 times on the SFT loss,
-// and 3.8 times on the RL loss. The SFT loss is therefore the tightest record,
+// and 2.2 times on the RL loss. The SFT loss is therefore the tightest record,
 // and a broken kernel moves a loss by `O(1)`, so the gate keeps two orders of
 // magnitude on the other side.
 //

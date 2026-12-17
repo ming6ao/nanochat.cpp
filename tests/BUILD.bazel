@@ -12,6 +12,11 @@ load("//:nanochat.bzl", "gtest_deps", "nanochat_copts", "precision_defines")
 
 package(default_visibility = ["//visibility:public"])
 
+exports_files([
+    "data/rl_emulated_golden.json",
+    "data/rl_trace.bin",
+])
+
 # The entry point every test binary links (`test_main.h`). The sandbox guard and
 # the GoogleTest initialization live here, so a test file holds no `main`.
 cc_library(
@@ -709,6 +714,7 @@ cc_test(
         "@abseil-cpp//absl/status:statusor",
         "//include/nanochat:nanochat",
         "//src:model",
+        "//src/harness:rl",
     ] + gtest_deps(),
     size = "small",
 )
@@ -1188,6 +1194,59 @@ cc_library(
     ],
 )
 
+# The compact RL numeric trace: four greedy rollouts, the shifted sampled
+# targets, one advantage row, and two optimizer steps at a small shape. The
+# committed golden `tests/data/rl_trace.bin` comes from the CPU reference; the
+# same test compares the CPU reference and the emulated device sources.
+cc_library(
+    name = "rl_trace",
+    srcs = ["rl_trace.cc"],
+    hdrs = ["rl_trace.h"],
+    copts = _BACKEND_COPTS + nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        ":numerics_trace",
+        "//include/nanochat:nanochat",
+        "//src:model",
+        "//src/harness:rl",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+    ],
+)
+
+cc_binary(
+    name = "rl_trace_emit",
+    srcs = ["rl_trace_emit_main.cc"],
+    copts = nanochat_copts(),
+    defines = precision_defines(),
+    deps = [
+        ":numerics_trace",
+        ":rl_trace",
+        "//include/nanochat:nanochat",
+        "//src:model",
+    ],
+)
+
+cc_test(
+    name = "rl_trace_test",
+    srcs = ["rl_trace_test.cc"],
+    copts = _BACKEND_COPTS + nanochat_copts(),
+    defines = precision_defines(),
+    data = ["data/rl_trace.bin"],
+    args = ["$(rootpath data/rl_trace.bin)"],
+    deps = [
+        ":numerics_trace",
+        ":oracle_fixture",
+        ":rl_trace",
+        "//include/nanochat:nanochat",
+        "//src:model",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+    ] + gtest_deps(),
+    size = "medium",
+    tags = ["sim"],
+)
+
 # The golden-trace emitter, driven by `tools/dump_fixtures.py numerics`. It
 # writes one precision section of
 # `tests/data/models/nanochat-default/numerics_golden_10l.bin` from the CPU
@@ -1374,13 +1433,17 @@ test_suite(
 #
 # `numerics_trace_test` is deliberately absent: it is a ten-layer, five-step
 # trace that already takes 211 s on the reference loops, and the emulator runs
-# roughly two orders of magnitude slower than they do. The measured cost of
-# this suite is about 110 s (`oracle_test` 90 s plus `sim_numerics_test` 21 s).
+# roughly two orders of magnitude slower than they do. The compact RL trace
+# (`rl_trace_test`, about 108 s) and the emulated worker bridge
+# (`//python:rl_emulated_test`, about 158 s) join this suite; the full suite is
+# about 370 s with the existing oracle and numeric legs.
 test_suite(
     name = "sim_graph",
     tests = [
         ":oracle_test",
         ":sim_numerics_test",
+        ":rl_trace_test",
+        "//python:rl_emulated_test",
     ],
     tags = ["manual"],
 )
@@ -1525,6 +1588,7 @@ test_suite(name = "all", tests = [
     ":performance_model_test",
     ":cuda_device_prop_abi_test",
     ":sim_numerics_test",
+    ":rl_trace_test",
     ":kernel_emu_test",
     ":replay_test",
     ":cuda_sim_test",

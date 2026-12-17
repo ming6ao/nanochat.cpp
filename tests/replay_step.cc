@@ -257,6 +257,28 @@ void RunStep() {
   ops::ClassifierForward(classifier, logits, targets, losses);
   ops::ClassifierBackward(classifier, logits, targets, dlogits);
 
+  // --- The RL weighted classifier path ------------------------------------
+  // The RL step differs from a pretraining classifier call in two arguments:
+  // a shifted sampled target set with -1 at every ignored position, and a
+  // non-uniform per-row `row_scale` carrying the advantages. Record one such
+  // call through the same seam so the replay exercises the ignored rows and
+  // the weighted backward, not only the uniform classifier path.
+  std::vector<int> rl_targets(static_cast<std::size_t>(kRows), -1);
+  for (int r = 0; r < kRows; ++r) {
+    const int position = r % kSeq;
+    if (position < kSeq - 1) {
+      rl_targets[static_cast<std::size_t>(r)] =
+          (r / kSeq * 3 + (r % kSeq) * 5 + 7) % kVocab;
+    }
+  }
+  for (int r = 0; r < kRows; ++r) {
+    row_scale_dev[r] = (r % 3 == 0) ? 0.75f : ((r % 3 == 1) ? -0.25f : 0.5f);
+    classifier_stats[r] = 0.0f;
+    classifier_stats[kRows + r] = 0.0f;
+  }
+  ops::ClassifierForward(classifier, logits, rl_targets.data(), losses);
+  ops::ClassifierBackward(classifier, logits, rl_targets.data(), dlogits);
+
   // The device-side sum of the per-row losses.
   float* loss_sum = AllocOf<float>(1);
   *loss_sum = 0.0f;

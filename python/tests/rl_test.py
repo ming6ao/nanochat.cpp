@@ -210,6 +210,37 @@ class RlTest(unittest.TestCase):
         self.assertEqual(rl.advantages([]), [])
         self.assertAlmostEqual(sum(rl.advantages([0.2, 0.4, 1.0])), 0.0)
 
+    def test_advantage_batch_shifts_targets_to_sampled_tokens(self) -> None:
+        """A target at p is the sampled token at p + 1 (the next-token rule).
+
+        The first sampled token is the target at ``prompt_len - 1``. Prompt
+        positions, forced tool outputs, padding, and the final position stay
+        ``-1`` with weight zero.
+        """
+        rows = [[10, 20, 30, 40, 50], [10, 20, 30, 60]]
+        masks = [[0, 0, 0, 1, 1], [0, 0, 0, 1]]
+        tokens, targets, weights, seq = rl._advantage_batch(
+            rows, masks, [0.75, -0.75])
+        self.assertEqual(seq, 5)
+        self.assertEqual(tokens, [10, 20, 30, 40, 50, 10, 20, 30, 60, 0])
+        self.assertEqual(targets, [-1, -1, 40, 50, -1, -1, -1, 60, -1, -1])
+        self.assertEqual(weights, [0.0, 0.0, 0.75, 0.75, 0.0,
+                                   0.0, 0.0, -0.75, 0.0, 0.0])
+
+    def test_advantage_batch_ignores_forced_tool_outputs(self) -> None:
+        """A mask zero in the middle is an ignored target, not a skipped step.
+
+        The sampled token after a forced output is still the target one
+        position before it, and the forced token itself carries no target.
+        """
+        rows = [[10, 20, 30, 40, 50, 60]]
+        masks = [[0, 0, 0, 1, 0, 1]]
+        tokens, targets, weights, _ = rl._advantage_batch(
+            rows, masks, [0.5])
+        self.assertEqual(tokens, rows[0])
+        self.assertEqual(targets, [-1, -1, 40, -1, 60, -1])
+        self.assertEqual(weights, [0.0, 0.0, 0.5, 0.0, 0.5, 0.0])
+
     def test_render_prompts_drops_the_reference_answer(self) -> None:
         prompts = rl.render_prompts([CONVERSATION], _FakeTokenizer())
         self.assertEqual(len(prompts), 1)

@@ -380,9 +380,13 @@ def _advantage_batch(rows_tokens: list[list[int]], rows_masks: list[list[int]],
                      ) -> tuple[list[int], list[int], list[float], int]:
     """Flatten the rows into the ``advantage`` message's batch.
 
-    A sampled position carries the token as its target and the row's advantage
-    as its weight. A prompt position (or padding) carries ``-1`` (the one mask
-    channel) and a zero weight, per ``docs/post-training.md`` section 5.2.
+    The model predicts ``targets[p]`` from the prefix through ``tokens[p]``,
+    so the target of a sampled token sits one position earlier than the token
+    itself.  For a target at ``p + 1`` the bridge sets ``targets[p]`` to the
+    sampled token and ``weights[p]`` to the row's advantage; prompt positions,
+    forced tool outputs, padding, and the final position stay ``-1`` with
+    weight ``0`` (docs/post-training.md section 5.2).  The first sampled token
+    is therefore the target at ``prompt_len - 1``.
     """
     seq = max(len(row) for row in rows_tokens)
     tokens: list[int] = []
@@ -390,16 +394,12 @@ def _advantage_batch(rows_tokens: list[list[int]], rows_masks: list[list[int]],
     weights: list[float] = []
     for row, mask, advantage in zip(rows_tokens, rows_masks, row_advantages):
         for position in range(seq):
-            if position < len(row):
-                tokens.append(int(row[position]))
-                if mask[position]:
-                    targets.append(int(row[position]))
-                    weights.append(float(advantage))
-                else:
-                    targets.append(-1)
-                    weights.append(0.0)
+            tokens.append(int(row[position]) if position < len(row) else 0)
+            following = position + 1
+            if following < len(row) and mask[following]:
+                targets.append(int(row[following]))
+                weights.append(float(advantage))
             else:
-                tokens.append(0)
                 targets.append(-1)
                 weights.append(0.0)
     return tokens, targets, weights, seq

@@ -323,7 +323,7 @@
     {
       "file": "rl_parity.bin",
       "source": "tests/data/models/nanochat-default/rl_parity.bin",
-      "sha256": "42735fc17fcea63ac6335ef78b952ba8ed83ee30fabf59335f39406debed12f2",
+      "sha256": "b5bbb3710841f5b633a1249da67ebfa42d0f2a94bd5d49356afd0c35a5badbf7",
       "precision": "fp32",
       "record_count": 69,
       "coverage": "every record name in manifest.json resolves to exactly one bound; the first matching entry wins",
@@ -340,7 +340,7 @@
     {
       "file": "numerics_golden_10l.bin",
       "source": "tests/data/models/nanochat-default/numerics_golden_10l.bin",
-      "sha256": "188d1766959c10e67354eb94ead68216edb6bd3a0d0b5ee743a6ffbc2f2017d8",
+      "sha256": "e2b753613135e4865c0a2818bf7636862de944fbd81f14a8c2faa36f48f87bc5",
       "precision": "fp32, bf16, fp8 (one section each)",
       "record_count": 234,
       "coverage": "every record name in manifest.json resolves to exactly one bound; the first matching entry wins",

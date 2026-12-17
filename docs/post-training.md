@@ -220,7 +220,12 @@ For each training example, per step:
    `advantage = reward - mean(reward)` across the samples of that example.
    Phase 6 replaces this baseline with the group-relative form.
 4. The bridge masks the prompt positions and the forced tool-output positions.
-   The sampled positions stay. This is the same `mask = 0` rule as SFT.
+   The sampled positions stay. This is the same `mask = 0` rule as SFT. The
+   bridge shifts the targets one position earlier than the sampled tokens:
+   `tokens[p]` predicts `targets[p] = row[p + 1]` when `row[p + 1]` is sampled.
+   The first sampled token is therefore the target at `prompt_len - 1`, and
+   the final position has no target. Prompt and forced-output targets stay
+   `-1` with weight 0.
 
 The calculator tool is the one structural difference from SFT. The reference
 engine detects a python block, evaluates the expression, and forces the output
@@ -248,7 +253,9 @@ The objective has no KL term, because there is no reference model. It has no
 PPO ratio or clip, because the data is on-policy. It uses DAPO-style
 token-level normalization. The code counts `num_valid` per pass. The passes
 accumulate with `BackwardWeighted`. The optimizer steps once per example
-group.
+group. The target of a sampled token is the next-token target one position
+earlier; a prompt target is `-1`, so it enters neither the loss nor the
+divisor.
 
 ### Optimizer and schedule
 
@@ -895,8 +902,9 @@ gate](#the-integration-gate)), so the inherited AdamW moments move the weights
 with an advantage vector of exactly zero. A6 is therefore a two-run
 comparison, and it is the one assertion that isolates the advantage term.
 
-A5 and A6 fail today. A4 passes today for the wrong reason. A3 and the argv
-that `nc.sft.run` builds are what prove the chain.
+A5 and A6 pass on the corrected target rule. A3 and the argv that `nc.sft.run`
+builds prove the chain; `//tests:rl_parity_test` and the RL objective test pin
+the shifted target layout.
 
 A10 to A13 are the eval stage's gate, and they land with the stage
 (post-training.md [parity](#parity)). A10 reads the two bits-per-byte numbers and the sampled

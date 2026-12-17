@@ -33,6 +33,7 @@
 #include "nanochat/kernels.h"
 #include "nanochat/model.h"
 #include "src/graph/model_impl.h"
+#include "src/harness/rl.h"
 #include "tests/test_main.h"
 
 namespace {
@@ -383,6 +384,99 @@ TEST(PostTrainingCoreTest, AccumulateMatchesConcatenated) {
     std::printf("  shared token id %d: embedding row norm %.6g\n", shared,
                 std::sqrt(norm2));
   }
+}
+
+// Property 4: the RL step uses shifted targets. The first sampled token is the
+// target at prompt_len - 1, prompt positions stay ignored, and the objective is
+// the weighted mean over sampled targets. This is the CPU-side oracle for the
+// bridge's `_advantage_batch` rule.
+TEST(PostTrainingCoreTest, RlObjectiveUsesShiftedSampledTargets) {
+  const Config config = TinyConfig();
+  const int batch = 1;
+  const int seq = 8;
+  const int prompt_len = 3;
+  const int rows = batch * seq;
+  const int vocab = config.vocab_size;
+  const int padded = config.padded_vocab_size;
+
+  std::vector<int> tokens(static_cast<std::size_t>(rows));
+  for (int i = 0; i < rows; ++i) tokens[i] = (i * 7 + 1) % vocab;
+
+  std::vector<int> targets(static_cast<std::size_t>(rows), -1);
+  std::vector<float> weights(static_cast<std::size_t>(rows), 0.0f);
+  int valid = 0;
+  for (int p = prompt_len - 1; p < seq - 1; ++p) {
+    targets[p] = tokens[p + 1];
+    weights[p] = 0.25f;
+    ++valid;
+  }
+  EXPECT_EQ(valid, seq - prompt_len);
+
+  absl::StatusOr<std::unique_ptr<Model>> stepped_created =
+      Model::Create(config);
+  ASSERT_THAT(stepped_created, IsOk());
+  std::unique_ptr<Model> stepped =
+      stepped_created.ok() ? std::move(*stepped_created) : nullptr;
+  stepped->InitWeights(kSeed);
+  const float loss =
+      nanochat::RlStep(stepped.get(), nullptr, tokens.data(), targets.data(),
+                       weights.data(), batch, seq,
+                       /*num_passes=*/1, /*examples_per_rank=*/1,
+                       /*step=*/1);
+
+  auto* impl = static_cast<TrainModel*>(stepped.get());
+  const std::vector<double> row_losses =
+      ReferenceRowLosses(impl, targets, rows, vocab, padded);
+  // `RlStep` returns the forward mean over the valid sampled targets; the
+  // advantages are the row weights of the backward pass.
+  double sum_valid = 0.0;
+  for (int i = 0; i < rows; ++i) {
+    if (targets[static_cast<std::size_t>(i)] != -1) {
+      sum_valid += row_losses[static_cast<std::size_t>(i)];
+    }
+  }
+  const double expected = sum_valid / static_cast<double>(valid);
+  ExpectNear(loss, expected, 2e-5, "RL loss is the sampled-target mean");
+
+  // The first sampled token is the target at prompt_len - 1. Removing it must
+  // change the objective and the gradient; an unshifted target set must also
+  // differ, so a copy objective cannot pass this gate.
+  std::vector<int> dropped = targets;
+  dropped[prompt_len - 1] = -1;
+  std::vector<float> dropped_weights = weights;
+  dropped_weights[prompt_len - 1] = 0.0f;
+  absl::StatusOr<std::unique_ptr<Model>> dropped_model_created =
+      Model::Create(config);
+  ASSERT_THAT(dropped_model_created, IsOk());
+  std::unique_ptr<Model> dropped_model =
+      dropped_model_created.ok() ? std::move(*dropped_model_created) : nullptr;
+  dropped_model->InitWeights(kSeed);
+  const float dropped_loss = nanochat::RlStep(
+      dropped_model.get(), nullptr, tokens.data(), dropped.data(),
+      dropped_weights.data(), batch, seq, 1, 1, 1);
+  EXPECT_TRUE(std::fabs(loss - dropped_loss) > 1e-6)
+      << "the first sampled target did not move the RL loss";
+
+  std::vector<int> copy_targets(static_cast<std::size_t>(rows), -1);
+  std::vector<float> copy_weights(static_cast<std::size_t>(rows), 0.0f);
+  for (int p = prompt_len; p < seq; ++p) {
+    copy_targets[p] = tokens[p];
+    copy_weights[p] = 0.25f;
+  }
+  absl::StatusOr<std::unique_ptr<Model>> copy_model_created =
+      Model::Create(config);
+  ASSERT_THAT(copy_model_created, IsOk());
+  std::unique_ptr<Model> copy_model =
+      copy_model_created.ok() ? std::move(*copy_model_created) : nullptr;
+  copy_model->InitWeights(kSeed);
+  const float copy_loss = nanochat::RlStep(
+      copy_model.get(), nullptr, tokens.data(), copy_targets.data(),
+      copy_weights.data(), batch, seq, 1, 1, 1);
+  EXPECT_TRUE(std::fabs(loss - copy_loss) > 1e-4)
+      << "an unshifted copy target set agreed with the next-token objective";
+  std::printf(
+      "  rl objective: loss=%.6g expected=%.6g dropped=%.6g copy=%.6g\n", loss,
+      expected, dropped_loss, copy_loss);
 }
 
 }  // namespace
