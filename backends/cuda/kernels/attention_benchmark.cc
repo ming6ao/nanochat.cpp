@@ -57,12 +57,12 @@ using nanochat::kernels::UseHopperAttentionBackward;
 
 constexpr char kUsage[] =
     "usage: attention_benchmark "
-    "[--shapes production|ladder|big|all] "
+    "[--shapes production|ladder|medium|all] "
     "[--paths tile|cublas|bwd|softmax|transpose|all]";
-constexpr char kBigShape[] = "B=27 T=2048 H=10 KV=5 D=128 wl=mixed L=20";
-constexpr int kBigLayers = 20;
-constexpr int kBigShortLayers = 13;
-constexpr int kBigFullLayers = 7;
+constexpr char kMediumShape[] = "B=27 T=2048 H=10 KV=5 D=128 wl=mixed L=20";
+constexpr int kMediumLayers = 20;
+constexpr int kMediumShortLayers = 13;
+constexpr int kMediumFullLayers = 7;
 
 // The tile's source is selected on the build's precision, so a build that names
 // none of the two can reach neither the tile nor this report of it.
@@ -247,22 +247,22 @@ Work MixedWork(const AttentionParams& short_layer,
   const Work short_work = WorkOf(short_layer);
   const Work full_work = WorkOf(full_layer);
   return {
-      kBigShortLayers * short_work.necessary +
-          kBigFullLayers * full_work.necessary,
-      kBigShortLayers * short_work.issued + kBigFullLayers * full_work.issued};
+      kMediumShortLayers * short_work.necessary +
+          kMediumFullLayers * full_work.necessary,
+      kMediumShortLayers * short_work.issued + kMediumFullLayers * full_work.issued};
 }
 
-bool IsFullBigLayer(int layer) {
-  return layer % 3 == 2 || layer == kBigLayers - 1;
+bool IsFullMediumLayer(int layer) {
+  return layer % 3 == 2 || layer == kMediumLayers - 1;
 }
 
 template <typename Fn>
-void ForEachBigLayer(const AttentionParams& short_layer,
+void ForEachMediumLayer(const AttentionParams& short_layer,
                      const AttentionParams& full_layer,
                      const Operands& short_ops, const Operands& full_ops,
                      Fn&& fn) {
-  for (int layer = 0; layer < kBigLayers; ++layer) {
-    const bool full = IsFullBigLayer(layer);
+  for (int layer = 0; layer < kMediumLayers; ++layer) {
+    const bool full = IsFullMediumLayer(layer);
     fn(full ? full_layer : short_layer, full ? full_ops : short_ops);
   }
 }
@@ -409,11 +409,11 @@ void RunProduction(BenchReport* report, Harness* harness, Rng* rng,
              /*backward=*/true);
 }
 
-// The reference anchor shape: twenty layers, hidden 1280, ten
+// The medium anchor shape: twenty layers, hidden 1280, ten
 // query heads over five key/value heads, sequence 2048, SSL window. The short
 // layers have a window of 256 and the full layers have no left bound. The
 // window pattern tiled across twenty layers gives 13 short and 7 full layers.
-AttentionParams BigShape() {
+AttentionParams MediumShape() {
   AttentionParams p;
   p.batch = 27;
   p.seq = 2048;
@@ -428,7 +428,7 @@ AttentionParams BigShape() {
   return p;
 }
 
-// One mixed composition over the 13 short and 7 full layers of the reference shape.
+// One mixed composition over the 13 short and 7 full layers of the medium shape.
 // The row states the step's own shape string, so a reader compares it with a
 // trace or a roofline row without a conversion.
 void MeasureMixedForward(BenchReport* report, Harness* harness,
@@ -441,22 +441,22 @@ void MeasureMixedForward(BenchReport* report, Harness* harness,
   if (arm != AttentionArm::kCublas &&
       (!UseHopperAttention(short_layer) || !UseHopperAttention(full_layer))) {
     std::fprintf(stderr,
-                 "attention_benchmark: the tile does not take the reference shape; "
+                 "attention_benchmark: the tile does not take the medium shape; "
                  "run --paths cublas for the baseline\n");
     std::exit(3);
   }
   const Work mixed = MixedWork(short_layer, full_layer);
   BenchRow row;
-  row.name = std::string("attention:reference_ssl_mixed:") + path;
-  row.shape = kBigShape;
+  row.name = std::string("attention:medium_ssl_mixed:") + path;
+  row.shape = kMediumShape;
   row.family = "attention";
   row.phase = "forward";
-  row.bytes = kBigShortLayers * short_ops.forward_bytes +
-              kBigFullLayers * full_ops.forward_bytes;
+  row.bytes = kMediumShortLayers * short_ops.forward_bytes +
+              kMediumFullLayers * full_ops.forward_bytes;
   row.work_ratio = mixed.necessary > 0.0 ? mixed.issued / mixed.necessary : 0.0;
   const double flops = 4.0 * mixed.necessary * short_layer.head_dim;
   MeasureRow(report, harness, row, flops, /*iters=*/0, [&] {
-    ForEachBigLayer(short_layer, full_layer, short_ops, full_ops,
+    ForEachMediumLayer(short_layer, full_layer, short_ops, full_ops,
                     [](const AttentionParams& p, const Operands& o) {
                       nanochat::kernels::AttentionForward(
                           p, o.q.ptr, o.k.ptr, o.v.ptr, o.out.ptr, o.stats.ptr);
@@ -476,16 +476,16 @@ void MeasureMixedBackward(BenchReport* report, Harness* harness,
            o.stats.count * sizeof(float);
   };
   BenchRow row;
-  row.name = "attention:reference_ssl_mixed:bwd";
-  row.shape = kBigShape;
+  row.name = "attention:medium_ssl_mixed:bwd";
+  row.shape = kMediumShape;
   row.family = "attention";
   row.phase = "backward";
-  row.bytes = kBigShortLayers * grad_bytes(short_ops) +
-              kBigFullLayers * grad_bytes(full_ops);
+  row.bytes = kMediumShortLayers * grad_bytes(short_ops) +
+              kMediumFullLayers * grad_bytes(full_ops);
   row.work_ratio = mixed.necessary > 0.0 ? mixed.issued / mixed.necessary : 0.0;
   const double flops = 8.0 * mixed.necessary * short_layer.head_dim;
   MeasureRow(report, harness, row, flops, /*iters=*/0, [&] {
-    ForEachBigLayer(short_layer, full_layer, short_ops, full_ops,
+    ForEachMediumLayer(short_layer, full_layer, short_ops, full_ops,
                     [](const AttentionParams& p, const Operands& o) {
                       nanochat::kernels::AttentionBackward(
                           p, o.q.ptr, o.k.ptr, o.v.ptr, o.stats.ptr, o.dout.ptr,
@@ -495,7 +495,7 @@ void MeasureMixedBackward(BenchReport* report, Harness* harness,
 }
 
 // The softmax kernels are internal to the attention family. These rows measure
-// them directly at the reference shape, so a trace that names the softmax pass can
+// them directly at the medium shape, so a trace that names the softmax pass can
 // compare with a kernel row.
 void MeasureSoftmax(BenchReport* report, Harness* harness, Rng* rng,
                     const AttentionParams& p, const char* label) {
@@ -530,7 +530,7 @@ void MeasureSoftmax(BenchReport* report, Harness* harness, Rng* rng,
   });
 }
 
-// The head-layout copies at the reference shape. `to_heads` widens the five
+// The head-layout copies at the medium shape. `to_heads` widens the five
 // key/value heads to the ten query heads; `from_heads` folds the query-head
 // gradient back to the key/value heads.
 void MeasureTranspose(BenchReport* report, Harness* harness, Rng* rng,
@@ -547,31 +547,31 @@ void MeasureTranspose(BenchReport* report, Harness* harness, Rng* rng,
   const auto measure = [&](const char* name, auto&& call) {
     BenchRow row;
     row.name = name;
-    row.shape = kBigShape;
+    row.shape = kMediumShape;
     row.family = "attention_transpose";
     row.phase = "forward";
     row.bytes = bytes;
     MeasureRow(report, harness, row, /*flops=*/0.0, /*iters=*/0, call);
   };
-  measure("attention_transpose:to_heads:reference", [&] {
+  measure("attention_transpose:to_heads:medium", [&] {
     nanochat::kernels::AttentionBenchTransposeToHeads(
         p.batch, rows, heads, kv_heads, dim, input.ptr, output.ptr);
   });
-  measure("attention_transpose:from_heads:reference", [&] {
+  measure("attention_transpose:from_heads:medium", [&] {
     nanochat::kernels::AttentionBenchTransposeFromHeads(
         p.batch, rows, heads, kv_heads, dim, input.ptr, output.ptr);
   });
 }
 
-void RunBig(BenchReport* report, Harness* harness, Rng* rng,
+void RunMedium(BenchReport* report, Harness* harness, Rng* rng,
             const Paths& paths) {
-  AttentionParams short_layer = BigShape();
+  AttentionParams short_layer = MediumShape();
   short_layer.window_left = 256;
-  AttentionParams full_layer = BigShape();
+  AttentionParams full_layer = MediumShape();
   full_layer.window_left = -1;
-  BenchShape(report, harness, rng, short_layer, "reference_ssl_s_window", paths,
+  BenchShape(report, harness, rng, short_layer, "medium_ssl_s_window", paths,
              /*backward=*/true);
-  BenchShape(report, harness, rng, full_layer, "reference_ssl_l_full", paths,
+  BenchShape(report, harness, rng, full_layer, "medium_ssl_l_full", paths,
              /*backward=*/true);
   if (paths.tile || paths.cublas || paths.bwd) {
     Operands short_ops(short_layer, rng);
@@ -598,11 +598,11 @@ void RunBig(BenchReport* report, Harness* harness, Rng* rng,
     }
   }
   if (paths.softmax) {
-    MeasureSoftmax(report, harness, rng, short_layer, "reference_ssl_s_window");
-    MeasureSoftmax(report, harness, rng, full_layer, "reference_ssl_l_full");
+    MeasureSoftmax(report, harness, rng, short_layer, "medium_ssl_s_window");
+    MeasureSoftmax(report, harness, rng, full_layer, "medium_ssl_l_full");
   }
   if (paths.transpose) {
-    MeasureTranspose(report, harness, rng, BigShape());
+    MeasureTranspose(report, harness, rng, MediumShape());
   }
 }
 
@@ -670,7 +670,7 @@ int main(int argc, char** argv) {
   Paths paths;
   bool production = true;
   bool ladder = false;
-  bool big = false;
+  bool medium = false;
 
   for (int i = 1; i < argc; ++i) {
     const nanochat::BenchParse parsed =
@@ -691,19 +691,19 @@ int main(int argc, char** argv) {
       if (value == "production") {
         production = true;
         ladder = false;
-        big = false;
+        medium = false;
       } else if (value == "ladder") {
         production = false;
         ladder = true;
-        big = false;
-      } else if (value == "big") {
+        medium = false;
+      } else if (value == "medium") {
         production = false;
         ladder = false;
-        big = true;
+        medium = true;
       } else if (value == "all") {
         production = true;
         ladder = true;
-        big = true;
+        medium = true;
       } else {
         return nanochat::BenchUsage(kUsage, nanochat::BenchParse::kBadValue);
       }
@@ -739,7 +739,7 @@ int main(int argc, char** argv) {
 
   if (production) RunProduction(&report, &harness, &rng, paths);
   if (ladder) RunLadder(&report, &harness, &rng, paths);
-  if (big) RunBig(&report, &harness, &rng, paths);
+  if (medium) RunMedium(&report, &harness, &rng, paths);
 
   SelectAttentionArm(AttentionArm::kAuto);
   report.SetExtraInt("flush_bytes",

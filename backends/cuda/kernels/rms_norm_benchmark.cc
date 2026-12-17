@@ -79,7 +79,7 @@ void BenchShape(BenchReport* report, Harness* harness, Rng* rng, int rows,
   });
 }
 
-// One backward call at the reference shape: the saved input, the incoming gradient,
+// One backward call at the medium shape: the saved input, the incoming gradient,
 // and the reciprocal standard deviation are read; the input gradient is
 // written.
 void BenchBackward(BenchReport* report, Harness* harness, Rng* rng, int rows,
@@ -120,7 +120,7 @@ int main(int argc, char** argv) {
   // The residual stream of the two profiles the tree measures. A shape under
   // one launch of traffic reports the dispatch and not a rate, so the rows are
   // the two widths a step actually feeds: `h100`'s 4096 rows of 768, and
-  // the reference shape's 55296 rows of 1280.
+  // the medium shape's 55296 rows of 1280.
   BenchShape(&report, &harness, &rng, 4096, 768, 50);
   BenchShape(&report, &harness, &rng, 55296, 1280, 20);
   BenchBackward(&report, &harness, &rng, 55296, 1280, 20);

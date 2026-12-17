@@ -257,8 +257,8 @@ GRAD_NORM_BENCH_TARGET = "//backends/cuda/kernels:grad_norm_benchmark"
 GRAD_NORM_BENCH_BIN = _bazel_bin(GRAD_NORM_BENCH_TARGET)
 QK_PREP_BENCH_TARGET = "//dev/kernels:qk_prep_bench"
 QK_PREP_BENCH_BIN = _bazel_bin(QK_PREP_BENCH_TARGET)
-BIG_STEP_BENCH_TARGET = "//dev/kernels:big_step_bench"
-BIG_STEP_BENCH_BIN = _bazel_bin(BIG_STEP_BENCH_TARGET)
+STEP_PASSES_BENCH_TARGET = "//dev/kernels:step_passes_bench"
+STEP_PASSES_BENCH_BIN = _bazel_bin(STEP_PASSES_BENCH_TARGET)
 DECODE_BENCH_TARGET = "//dev/kernels:decode_fused_bench"
 DECODE_BENCH_BIN = _bazel_bin(DECODE_BENCH_TARGET)
 
@@ -293,7 +293,7 @@ BUILD_TARGETS = ("//bindings:nanochat_shared", *STAGE_TARGETS,
                  ATTENTION_TEST_TARGET, GEMM_BENCH_TARGET, GEMM_TEST_TARGET,
                  POINTWISE_BENCH_TARGET, RMS_NORM_BENCH_TARGET,
                  GRAD_NORM_BENCH_TARGET, QK_PREP_BENCH_TARGET,
-                 BIG_STEP_BENCH_TARGET, DECODE_BENCH_TARGET,
+                 STEP_PASSES_BENCH_TARGET, DECODE_BENCH_TARGET,
                  AGREEMENT_TARGET)
 
 #: The files the module graph reads before it needs a package of the tree. The
@@ -1400,7 +1400,7 @@ def bench_h100(argv_json: str = "[]") -> str:
     The benchmark runs in the H100 image, so the rate belongs to the library
     that image built: sm_90 at bf16, the same build the chain runs. ``argv_json``
     is a JSON list of the benchmark's own arguments, such as
-    ``["--profile", "anchor_reference", "--muon"]``, so a caller selects the shape without
+    ``["--profile", "anchor_medium", "--muon"]``, so a caller selects the shape without
     a new deployment.
 
     It answers one JSON document with the command, the exit status, the
@@ -1731,7 +1731,7 @@ def bench_base_h100(argv_json: str = "{}") -> str:
 
 
 @_job(H100, TIMEOUT_SECONDS, volumes=RUN_VOLUMES, secrets=True)
-def bench_multi_h100(argv_json: str = "{}") -> str:
+def bench_base_multi_h100(argv_json: str = "{}") -> str:
     """Measure the base stage on the eight-GPU H100 leg and return its report.
 
     The shape of the work is the same as :func:`bench_base_h100`. The leg has
@@ -1741,19 +1741,19 @@ def bench_multi_h100(argv_json: str = "{}") -> str:
     return _base_bench(H100X8, argv_json)
 
 
-#: The three benchmark anchors: small, reference, and large. Each row keeps
+#: The three benchmark anchors: small, medium, and large. Each row keeps
 #: head width 128, vocabulary 32768, the SSL window, and value embeddings on,
 #: matching the tree defaults. The sweep chooses one sequence and batch pair
 #: per anchor; :data:`STEP_BENCH_SHAPES` stores the selected pair.
 STEP_BENCH_ANCHORS = {
     "small": {"layers": 8, "heads": 4, "kv_heads": 2, "hidden": 512},
-    "reference": {"layers": 20, "heads": 10, "kv_heads": 5, "hidden": 1280},
+    "medium": {"layers": 20, "heads": 10, "kv_heads": 5, "hidden": 1280},
     "large": {"layers": 24, "heads": 12, "kv_heads": 12, "hidden": 1536},
 }
 
 #: The selected finalist of each anchor. Updated from the sweep of the three
 #: anchors; the names carry the anchor, sequence, and batch. Small and
-#: reference use sequence 2048; large uses sequence 1024 at batch 30, the
+#: medium use sequence 2048; large uses sequence 1024 at batch 30, the
 #: largest batch inside the 92 percent memory target.
 STEP_BENCH_SHAPES = (
     {"name": "small_seq2048_b116",
@@ -1761,7 +1761,7 @@ STEP_BENCH_SHAPES = (
               "--hidden", "512", "--seq", "2048", "--vocab", "32768",
               "--window-pattern", "SSL", "--batch", "116", "--grad-accum", "1",
               "--iters", "12", "--warmup", "3"]},
-    {"name": "reference_seq2048_b27",
+    {"name": "medium_seq2048_b27",
      "argv": ["--layers", "20", "--heads", "10", "--kv-heads", "5",
               "--hidden", "1280", "--seq", "2048", "--vocab", "32768",
               "--window-pattern", "SSL", "--batch", "27", "--grad-accum", "1",
@@ -1792,7 +1792,7 @@ def anchor_shape_argv(anchor: str, seq: int, batch: int, *,
 
 
 @_job(H100, TIMEOUT_SECONDS, volumes=RUN_VOLUMES, secrets=True)
-def bench_suite_h100(argv_json: str = "{}") -> str:
+def bench_step_suite_h100(argv_json: str = "{}") -> str:
     """Run the shape ladder of the step benchmark on the H100 leg.
 
     ``argv_json`` is a JSON object with ``runs`` and ``shapes``. Each shape is
@@ -1952,10 +1952,10 @@ def bench_qk_prep_h100(argv_json: str = "[]") -> str:
 
 
 @_job(H100, 1800)
-def bench_big_step_h100(argv_json: str = "[]") -> str:
-    """Time the big step's pass families: classifier, embedding, value gate,
+def bench_step_passes_h100(argv_json: str = "[]") -> str:
+    """Time the pass families at the selected profile: classifier, embedding, value gate,
     smear, and AdamW."""
-    return _run_in_image(["tools/nanochat", "bench", "--", BIG_STEP_BENCH_BIN],
+    return _run_in_image(["tools/nanochat", "bench", "--", STEP_PASSES_BENCH_BIN],
                          argv_json, ("classifier:", "embedding:", "value_gate:",
                                      "smear:", "optimizer:"))
 
@@ -2723,7 +2723,7 @@ def profile_muon_h100(argv_json: str = "[]") -> str:
     a kernel in this trace.
 
         modal run tools/modal/app.py::gpu_job --name muon_profile \\
-            --argv '["--profile","anchor_reference","--muon","--parts","stage"]'
+            --argv '["--profile","anchor_medium","--muon","--parts","stage"]'
     """
     return _profile_in_image(["tools/nanochat", "bench", "--", BENCH_BIN],
                              argv_json, "muon_profile")
@@ -3501,10 +3501,10 @@ GPU_JOBS = {
                           "the base training stage over the real corpus, "
                           "with rates, spread, and hardware facts",
                           takes_argv=True),
-    "step_suite": GpuJob(bench_suite_h100,
+    "step_bench_suite": GpuJob(bench_step_suite_h100,
                           "the shape ladder of the step benchmark",
                           takes_argv=True),
-    "multi_bench": GpuJob(bench_multi_h100,
+    "base_bench_multi": GpuJob(bench_base_multi_h100,
                            "the base training stage on eight H100 GPUs",
                            takes_argv=True),
     "pointwise_bench": GpuJob(bench_pointwise_h100,
@@ -3517,18 +3517,13 @@ GPU_JOBS = {
                                takes_argv=True),
     "qk_prep_bench": GpuJob(bench_qk_prep_h100,
                              "the three QkPrep arms", takes_argv=True),
-    "big_step_bench": GpuJob(bench_big_step_h100,
-                              "the reference-step pass families", takes_argv=True),
+    "step_passes_bench": GpuJob(bench_step_passes_h100,
+                              "the pass families at the selected profile", takes_argv=True),
     "decode_bench": GpuJob(bench_decode_h100,
                             "the two batch-1 decode paths", takes_argv=True),
     "decode_sanitize": GpuJob(sanitize_decode_h100,
                                "the decode prototype under the memory checker",
                                takes_argv=True),
-    "wgmma_bench": GpuJob(
-        bench_wgmma_h100,
-        "the WGMMA probe: the Part 3 ceiling rows, the Part 8 H1 rows, and the "
-        "H2 flash rows, from one binary and one job",
-        takes_argv=True),
     "agreement_h100": GpuJob(
         agreement_h100, "the side-by-side device agreement report on H100"),
     "agreement_h200": GpuJob(
@@ -3743,16 +3738,16 @@ def pipeline_demo(job: str = "", run_id: str = DEMO_RUN_ID,
 
         modal run tools/modal/app.py::pipeline_demo
         modal run tools/modal/app.py::pipeline_demo --job my-job.json
-        modal run tools/modal/app.py::pipeline_demo --profile anchor_reference --batch 27 \\
+        modal run tools/modal/app.py::pipeline_demo --profile anchor_medium --batch 27 \\
             --legs h100 --corpus-urls "https://.../shard_00000.parquet"
 
     A run on a GPU states a batch that clears the pointwise floor of
     ``include/nanochat/pointwise_class.h``: ``rows * hidden`` of 2.51 million. The
     ``h100`` profile therefore needs batch 20 at its 256-token sequence, and the
-    ``anchor_reference`` profile clears it at batch 27.
+    ``anchor_medium`` profile clears it at batch 27.
         modal run tools/modal/app.py::pipeline_demo --split-job '{"profile":...}' \\
             --split-corpus '{"files":[...],"tokenizer":"..."}'
-        modal run tools/modal/app.py::pipeline_demo --bench '["--profile","anchor_reference"]'
+        modal run tools/modal/app.py::pipeline_demo --bench '["--profile","anchor_medium"]'
 
     ``job`` names a job file on this host; without one, the demo job runs.
     ``profile`` and ``batch`` override that job's shape and its base batch, so
@@ -3766,7 +3761,7 @@ def pipeline_demo(job: str = "", run_id: str = DEMO_RUN_ID,
 
     ``bench`` switches to the Muon benchmark and returns it: the argument is a
     JSON list of the benchmark's own flags, such as
-    ``["--profile", "anchor_reference", "--muon"]``, and :func:`bench_h100` times it on the
+    ``["--profile", "anchor_medium", "--muon"]``, and :func:`bench_h100` times it on the
     H100 leg. The rows it prints are the optimizer's own rates, so a step that
     is slow in the optimizer is attributed on the GPU that ran it.
 

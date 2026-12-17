@@ -227,8 +227,7 @@ tools/nanochat test //backends/cuda/gemm:all
 
 # The GPU, through the Modal H100 leg (tools/modal/app.py). `all` states both
 # row sets, and the staged ladder of section 10 rides the h1 set.
-modal run tools/modal/app.py::gpu_job --name wgmma_bench \
-  --argv '["--rows","all","--json"]'
+tools/nanochat build //dev/kernels:wgmma_bench
 modal run tools/modal/app.py::gpu_job --name gemm_check
 modal run tools/modal/app.py::gpu_job --name gemm_bench \
   --argv '["--rows","production","--json"]'

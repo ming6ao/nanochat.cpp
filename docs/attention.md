@@ -345,7 +345,7 @@ One traced base step of the earlier throughput shape, now retired, from
 `profiles/pgo-big/base-h100/iter-02/before/trace/`: 20 layers, hidden 1280, ten
 query heads over five key-value heads, head width 128, sequence 1024, the `SSL`
 window, batch 16, and 16,384 tokens per step. The numbers in this section
-describe that historical shape and not the reference anchor.
+describe that historical shape and not the medium anchor.
 
 | Work | Launches per step | Milliseconds per step |
 |---|---:|---:|
@@ -613,7 +613,7 @@ loss trace inside the measured noise floor of 9.1e-4 over 200 steps. A change
 that misses its rate gate is reported and not promoted. The rate a change must
 reach and the rate it read are both rows of
 [baselines.json](baselines.json). The measurement is one base stage of the
-reference anchor profile through `tools/modal/app.py::measure_stage`, at the protocol of
+medium anchor profile through `tools/modal/app.py::measure_stage`, at the protocol of
 [profiling.md](profiling.md) [Baselines](profiling.md#baselines).
 
 The two revisions after those readings moved the rate and changed no gate. The
@@ -638,7 +638,7 @@ width 64. The largest error of the two-block case is 0.0031 on the output,
 0.0013 on the query gradient, and 0.0060 on the value gradient.
 
 **The step gate of the backward kernels was not measured.** It needs one base stage of the
-reference anchor profile through `measure_stage`, and only the flash kernel was timed.
+medium anchor profile through `measure_stage`, and only the flash kernel was timed.
 
 **Both rate gates missed.** The production row is `b4_s2048_h8_win512`.
 

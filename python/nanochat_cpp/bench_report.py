@@ -13,7 +13,7 @@ calls it inside the container; a local caller can run it as::
 
     python -m nanochat_cpp.bench_report --bench report.json
     python -m nanochat_cpp.bench_report --bench report.json --baseline \\
-        docs/baselines.json --name step_bench_reference_anchor
+        docs/baselines.json --name step_bench_anchor_medium
 """
 
 from __future__ import annotations

@@ -4528,7 +4528,7 @@
       ]
     },
     "pointwise_bf16": {
-      "note": "The pointwise family at the reference anchor row counts, with forward and backward rows for every code the reference step issues: relu^2, scale-add, scale, rsqrt, affine, row-scale, sigmoid, and rotate-pair. One run on an NVIDIA H100 80GB HBM3 at bf16. The relu^2 forward reads 0.741 of the memory peak and its backward 0.847; the rotate-pair row reads 0.436 forward and 0.653 backward. The small sigmoid rows sit under the launch floor and are launch bound.",
+      "note": "The pointwise family at the medium anchor row counts, with forward and backward rows for every code the medium step issues: relu^2, scale-add, scale, rsqrt, affine, row-scale, sigmoid, and rotate-pair. One run on an NVIDIA H100 80GB HBM3 at bf16. The relu^2 forward reads 0.741 of the memory peak and its backward 0.847; the rotate-pair row reads 0.436 forward and 0.653 backward. The small sigmoid rows sit under the launch floor and are launch bound.",
       "date": "2026-12-16",
       "revision": "473108e",
       "device": "NVIDIA H100 80GB HBM3 (sm_90)",
@@ -5246,7 +5246,7 @@
       "resident_blocks": 528
     },
     "step_bench_big_profile": {
-      "note": "**Retired.** The `big` profile is retired; the reference anchor is the maintained shape. The rows stay as the record of the throughput-shape measurement. **One training step at the throughput shape, phase by phase, against its roofline bound.** One run of the stage binary's `step_bench` subcommand on an NVIDIA H100 80GB HBM3 at bf16, at the `big` profile: 20 layers, 10 query heads, 5 key-value heads, hidden 1280, sequence 1024, vocabulary 32768, window SSL, batch 16, grad-accum 1, twelve timed steps after two warm-up steps, and the median of the twelve. The step reads 153.765 ms against the 64.092 ms bound, which is 0.4168 attainment and 27.75 percent model MFU. The phase rows read forward 38.890 ms against 17.731, backward 81.780 ms against 32.523, and optimizer 31.703 ms against 13.838. The 50-step kernel trace at a4e5fae reads 154.82 ms per step. The three benchmark anchors and the base-stage anchors are recorded beside this entry.",
+      "note": "**Retired.** The `big` profile is retired; the medium anchor is the maintained shape. The rows stay as the record of the throughput-shape measurement. **One training step at the throughput shape, phase by phase, against its roofline bound.** One run of the stage binary's `step_bench` subcommand on an NVIDIA H100 80GB HBM3 at bf16, at the `big` profile: 20 layers, 10 query heads, 5 key-value heads, hidden 1280, sequence 1024, vocabulary 32768, window SSL, batch 16, grad-accum 1, twelve timed steps after two warm-up steps, and the median of the twelve. The step reads 153.765 ms against the 64.092 ms bound, which is 0.4168 attainment and 27.75 percent model MFU. The phase rows read forward 38.890 ms against 17.731, backward 81.780 ms against 32.523, and optimizer 31.703 ms against 13.838. The 50-step kernel trace at a4e5fae reads 154.82 ms per step. The three benchmark anchors and the base-stage anchors are recorded beside this entry.",
       "date": "2026-12-16",
       "revision": "473108e",
       "device": "NVIDIA H100 80GB HBM3",
@@ -5489,16 +5489,16 @@
       "peak_bandwidth": 3350000000000.0,
       "schema": "nanochat.bench.v3"
     },
-    "muon_stage_reference_anchor": {
-      "note": "**The Muon optimizer stage at the reference anchor shape, against its roofline bound.** One run of `//backends/cuda/kernels:muon_benchmark` on an H100 80GB HBM3 at bf16, `--profile anchor_reference --muon --iters 3 --rounds 9`, with the reference anchor shape: 20 layers, 10 query heads, 5 key-value heads, hidden 1280, sequence 2048, vocabulary 32768, window SSL, batch 27. The `polar:` rows are the five Polar Express iterations of one stacked group, and the `muon:` rows are one `MuonUpdate` per group over the same buffers at zero, one, and five iterations, so the zero row is the arithmetic around the loop. **The stage is 27.60 ms against a 13.84 ms bound, which is 0.501 of the bound.** The bound has two rows at batch 27 (`tools/nanochat roofline --precision bf16`): `muon_orthogonalisation` at 10.71 ms on the compute limit, and `optimizer` at 3.13 ms on the memory limit. The stage split is 16.41 ms of products and 11.19 ms of elementwise passes. The value-gate group is a Muon parameter of the reference's grouping and it is 12 columns wide, which is below the body's 16-element contraction atom, so its products come from the vendor library (`docs/kernels.md`, the library stand-in). That group costs 0.10 ms a step, and 0.06 ms of it is the three products. The earlier row of `muon_stage_and_sync` at `--sizes h100` measures a probe shape and not this profile, so the two are not comparable and this entry does not supersede it.",
+    "muon_stage_anchor_medium": {
+      "note": "**The Muon optimizer stage at the medium anchor shape, against its roofline bound.** One run of `//backends/cuda/kernels:muon_benchmark` on an H100 80GB HBM3 at bf16, `--profile anchor_medium --muon --iters 3 --rounds 9`, with the medium anchor shape: 20 layers, 10 query heads, 5 key-value heads, hidden 1280, sequence 2048, vocabulary 32768, window SSL, batch 27. The `polar:` rows are the five Polar Express iterations of one stacked group, and the `muon:` rows are one `MuonUpdate` per group over the same buffers at zero, one, and five iterations, so the zero row is the arithmetic around the loop. **The stage is 27.60 ms against a 13.84 ms bound, which is 0.501 of the bound.** The bound has two rows at batch 27 (`tools/nanochat roofline --precision bf16`): `muon_orthogonalisation` at 10.71 ms on the compute limit, and `optimizer` at 3.13 ms on the memory limit. The stage split is 16.41 ms of products and 11.19 ms of elementwise passes. The value-gate group is a Muon parameter of the reference's grouping and it is 12 columns wide, which is below the body's 16-element contraction atom, so its products come from the vendor library (`docs/kernels.md`, the library stand-in). That group costs 0.10 ms a step, and 0.06 ms of it is the three products. The earlier row of `muon_stage_and_sync` at `--sizes h100` measures a probe shape and not this profile, so the two are not comparable and this entry does not supersede it.",
       "date": "2026-12-16",
       "device": "NVIDIA H100 80GB HBM3 (sm_90)",
       "validated_on": "NVIDIA H100 80GB HBM3 (sm_90)",
       "precision": "bf16",
       "sandbox_profile": "t3-bench",
       "host": "A Modal H100 80GB HBM3 container, built at sm_90 and bf16 by tools/modal/app.py",
-      "origin": "modal run tools/modal/app.py::gpu_job --name muon_bench --argv '[\"--profile\",\"anchor_reference\",\"--muon\",\"--iters\",\"3\",\"--rounds\",\"9\",\"--json\"]'",
-      "measurement": "modal run tools/modal/app.py::gpu_job --name muon_bench --argv '[\"--profile\",\"anchor_reference\",\"--muon\",\"--iters\",\"3\",\"--rounds\",\"9\",\"--json\"]'",
+      "origin": "modal run tools/modal/app.py::gpu_job --name muon_bench --argv '[\"--profile\",\"anchor_medium\",\"--muon\",\"--iters\",\"3\",\"--rounds\",\"9\",\"--json\"]'",
+      "measurement": "modal run tools/modal/app.py::gpu_job --name muon_bench --argv '[\"--profile\",\"anchor_medium\",\"--muon\",\"--iters\",\"3\",\"--rounds\",\"9\",\"--json\"]'",
       "roofline": "tools/nanochat roofline --precision bf16 --layers 20 --heads 10 --kv-heads 5 --hidden 1280 --seq 1024 --vocab 32768 --padded-vocab 32768 --batch 16 --json",
       "fraction_of_bound": {
         "stage": 0.4691,
@@ -5507,7 +5507,7 @@
       },
       "rows": [
         {
-          "name": "polar:anchor_reference:5x12",
+          "name": "polar:anchor_medium:5x12",
           "family": "muon_orthogonalisation",
           "phase": "optimizer",
           "precision": "bf16",
@@ -5519,7 +5519,7 @@
           "iterations": 3
         },
         {
-          "name": "polar:anchor_reference:640x1280",
+          "name": "polar:anchor_medium:640x1280",
           "family": "muon_orthogonalisation",
           "phase": "optimizer",
           "precision": "bf16",
@@ -5531,7 +5531,7 @@
           "iterations": 3
         },
         {
-          "name": "polar:anchor_reference:1280x1280",
+          "name": "polar:anchor_medium:1280x1280",
           "family": "muon_orthogonalisation",
           "phase": "optimizer",
           "precision": "bf16",
@@ -5543,7 +5543,7 @@
           "iterations": 3
         },
         {
-          "name": "polar:anchor_reference:1280x5120",
+          "name": "polar:anchor_medium:1280x5120",
           "family": "muon_orthogonalisation",
           "phase": "optimizer",
           "precision": "bf16",
@@ -5555,7 +5555,7 @@
           "iterations": 3
         },
         {
-          "name": "polar:anchor_reference:5120x1280",
+          "name": "polar:anchor_medium:5120x1280",
           "family": "muon_orthogonalisation",
           "phase": "optimizer",
           "precision": "bf16",
@@ -5567,7 +5567,7 @@
           "iterations": 3
         },
         {
-          "name": "polar:anchor_reference:step",
+          "name": "polar:anchor_medium:step",
           "family": "muon_orthogonalisation",
           "phase": "optimizer",
           "precision": "bf16",
@@ -5579,7 +5579,7 @@
           "iterations": 3
         },
         {
-          "name": "muon:anchor_reference:5x12",
+          "name": "muon:anchor_medium:5x12",
           "family": "muon_orthogonalisation",
           "phase": "optimizer",
           "precision": "bf16",
@@ -5591,7 +5591,7 @@
           "iterations": 3
         },
         {
-          "name": "muon:anchor_reference:640x1280",
+          "name": "muon:anchor_medium:640x1280",
           "family": "muon_orthogonalisation",
           "phase": "optimizer",
           "precision": "bf16",
@@ -5603,7 +5603,7 @@
           "iterations": 3
         },
         {
-          "name": "muon:anchor_reference:1280x1280",
+          "name": "muon:anchor_medium:1280x1280",
           "family": "muon_orthogonalisation",
           "phase": "optimizer",
           "precision": "bf16",
@@ -5615,7 +5615,7 @@
           "iterations": 3
         },
         {
-          "name": "muon:anchor_reference:1280x5120",
+          "name": "muon:anchor_medium:1280x5120",
           "family": "muon_orthogonalisation",
           "phase": "optimizer",
           "precision": "bf16",
@@ -5627,7 +5627,7 @@
           "iterations": 3
         },
         {
-          "name": "muon:anchor_reference:5120x1280",
+          "name": "muon:anchor_medium:5120x1280",
           "family": "muon_orthogonalisation",
           "phase": "optimizer",
           "precision": "bf16",
@@ -5639,7 +5639,7 @@
           "iterations": 3
         },
         {
-          "name": "muon:anchor_reference:step",
+          "name": "muon:anchor_medium:step",
           "family": "muon_orthogonalisation",
           "phase": "optimizer",
           "precision": "bf16",
@@ -5651,7 +5651,7 @@
           "iterations": 3
         },
         {
-          "name": "muon:anchor_reference:step",
+          "name": "muon:anchor_medium:step",
           "family": "muon_orthogonalisation",
           "phase": "optimizer",
           "precision": "bf16",
@@ -5663,7 +5663,7 @@
           "iterations": 3
         },
         {
-          "name": "muon:anchor_reference:step",
+          "name": "muon:anchor_medium:step",
           "family": "muon_orthogonalisation",
           "phase": "optimizer",
           "precision": "bf16",
@@ -5675,7 +5675,7 @@
           "iterations": 3
         },
         {
-          "name": "muon_set:anchor_reference:step",
+          "name": "muon_set:anchor_medium:step",
           "family": "muon_orthogonalisation",
           "phase": "optimizer",
           "precision": "bf16",
@@ -5687,7 +5687,7 @@
           "iterations": 3
         },
         {
-          "name": "muon_set:anchor_reference:step",
+          "name": "muon_set:anchor_medium:step",
           "family": "muon_orthogonalisation",
           "phase": "optimizer",
           "precision": "bf16",
@@ -5699,7 +5699,7 @@
           "iterations": 3
         },
         {
-          "name": "muon_set:anchor_reference:step",
+          "name": "muon_set:anchor_medium:step",
           "family": "muon_orthogonalisation",
           "phase": "optimizer",
           "precision": "bf16",
@@ -6473,7 +6473,7 @@
       "origin": "docs/baselines.json"
     },
     "rms_norm_bf16": {
-      "note": "The row normalisation family at the reference anchor shape, including the backward row. One run on an NVIDIA H100 80GB HBM3 at bf16. Reference forward 0.1973 ms at 0.429 of the memory peak; reference backward 0.2329 ms at 0.544. The backward reads the saved input, the incoming gradient, and the reciprocal standard deviation, and writes the input gradient.",
+      "note": "The row normalisation family at the medium anchor shape, including the backward row. One run on an NVIDIA H100 80GB HBM3 at bf16. Medium forward 0.1973 ms at 0.429 of the memory peak; medium backward 0.2329 ms at 0.544. The backward reads the saved input, the incoming gradient, and the reciprocal standard deviation, and writes the input gradient.",
       "date": "2026-12-16",
       "revision": "473108e",
       "device": "NVIDIA H100 80GB HBM3 (sm_90)",
@@ -6534,7 +6534,7 @@
       "peak_bandwidth": 3350000000000.0
     },
     "grad_norm_bf16": {
-      "note": "The global gradient-norm clip at the reference anchor profile's parameter count of 654,049,946 elements, beside the two generic spans. One run on an NVIDIA H100 80GB HBM3 at bf16. The reference row reads 0.9754 ms at 0.801 of the memory peak.",
+      "note": "The global gradient-norm clip at the medium anchor profile's parameter count of 654,049,946 elements, beside the two generic spans. One run on an NVIDIA H100 80GB HBM3 at bf16. The medium row reads 0.9754 ms at 0.801 of the memory peak.",
       "date": "2026-12-16",
       "revision": "473108e",
       "device": "NVIDIA H100 80GB HBM3 (sm_90)",
@@ -7104,7 +7104,7 @@
       "flush_ms": 0.035096
     },
         "muon_set_and_loop": {
-      "note": "**The Muon half of the optimizer stage, as one call, against the per-group loop.** One run of `//backends/cuda/kernels:muon_benchmark` on an H100 80GB HBM3 at bf16, `--profile anchor_reference --muon --iters 3 --rounds 9`. The `muon:` rows are one `MuonUpdate` per group, which is the schedule the optimizer issued before seam 5. The `muon_set:` rows are the same groups through `OptimizerStage` with no AdamW records, which is the set form of the Muon stage. The buffers and the arithmetic are the same, so the pair is the schedule's own effect. **The stage reads 26.272 ms against 27.597 ms at five iterations, which is 1.325 ms or 4.8 percent.** The win grows where the chain is many short passes and shrinks where the products dominate: 6.9 percent at zero iterations, 5.9 percent at one, and 4.8 percent at five. The groups sum to 16.41 ms of products, and a perfect two-lane packing would finish faster, so the packing is not the limit and the device is. Both kinds of kernel size their grid to the whole device, so two of them time-share one set of multiprocessors and the schedule recovers the launch tails alone.",
+      "note": "**The Muon half of the optimizer stage, as one call, against the per-group loop.** One run of `//backends/cuda/kernels:muon_benchmark` on an H100 80GB HBM3 at bf16, `--profile anchor_medium --muon --iters 3 --rounds 9`. The `muon:` rows are one `MuonUpdate` per group, which is the schedule the optimizer issued before seam 5. The `muon_set:` rows are the same groups through `OptimizerStage` with no AdamW records, which is the set form of the Muon stage. The buffers and the arithmetic are the same, so the pair is the schedule's own effect. **The stage reads 26.272 ms against 27.597 ms at five iterations, which is 1.325 ms or 4.8 percent.** The win grows where the chain is many short passes and shrinks where the products dominate: 6.9 percent at zero iterations, 5.9 percent at one, and 4.8 percent at five. The groups sum to 16.41 ms of products, and a perfect two-lane packing would finish faster, so the packing is not the limit and the device is. Both kinds of kernel size their grid to the whole device, so two of them time-share one set of multiprocessors and the schedule recovers the launch tails alone.",
       "date": "2026-12-16",
       "revision": "473108e",
       "device": "NVIDIA H100 80GB HBM3 (sm_90)",
@@ -7112,11 +7112,11 @@
       "precision": "bf16",
       "sandbox_profile": "t3-bench",
       "host": "A Modal H100 80GB HBM3 container, built at sm_90 and bf16 by tools/modal/app.py",
-      "origin": "modal run tools/modal/app.py::gpu_job --name muon_bench --argv '[\"--profile\",\"anchor_reference\",\"--muon\",\"--iters\",\"3\",\"--rounds\",\"9\",\"--json\"]'",
-      "measurement": "modal run tools/modal/app.py::gpu_job --name muon_bench --argv '[\"--profile\",\"anchor_reference\",\"--muon\",\"--iters\",\"3\",\"--rounds\",\"9\",\"--json\"]'",
+      "origin": "modal run tools/modal/app.py::gpu_job --name muon_bench --argv '[\"--profile\",\"anchor_medium\",\"--muon\",\"--iters\",\"3\",\"--rounds\",\"9\",\"--json\"]'",
+      "measurement": "modal run tools/modal/app.py::gpu_job --name muon_bench --argv '[\"--profile\",\"anchor_medium\",\"--muon\",\"--iters\",\"3\",\"--rounds\",\"9\",\"--json\"]'",
       "rows": [
         {
-          "name": "polar:anchor_reference:5x12",
+          "name": "polar:anchor_medium:5x12",
           "family": "muon_orthogonalisation",
           "phase": "optimizer",
           "precision": "bf16",
@@ -7128,7 +7128,7 @@
           "iterations": 3
         },
         {
-          "name": "polar:anchor_reference:640x1280",
+          "name": "polar:anchor_medium:640x1280",
           "family": "muon_orthogonalisation",
           "phase": "optimizer",
           "precision": "bf16",
@@ -7140,7 +7140,7 @@
           "iterations": 3
         },
         {
-          "name": "polar:anchor_reference:1280x1280",
+          "name": "polar:anchor_medium:1280x1280",
           "family": "muon_orthogonalisation",
           "phase": "optimizer",
           "precision": "bf16",
@@ -7152,7 +7152,7 @@
           "iterations": 3
         },
         {
-          "name": "polar:anchor_reference:1280x5120",
+          "name": "polar:anchor_medium:1280x5120",
           "family": "muon_orthogonalisation",
           "phase": "optimizer",
           "precision": "bf16",
@@ -7164,7 +7164,7 @@
           "iterations": 3
         },
         {
-          "name": "polar:anchor_reference:5120x1280",
+          "name": "polar:anchor_medium:5120x1280",
           "family": "muon_orthogonalisation",
           "phase": "optimizer",
           "precision": "bf16",
@@ -7176,7 +7176,7 @@
           "iterations": 3
         },
         {
-          "name": "polar:anchor_reference:step",
+          "name": "polar:anchor_medium:step",
           "family": "muon_orthogonalisation",
           "phase": "optimizer",
           "precision": "bf16",
@@ -7188,7 +7188,7 @@
           "iterations": 3
         },
         {
-          "name": "muon:anchor_reference:5x12",
+          "name": "muon:anchor_medium:5x12",
           "family": "muon_orthogonalisation",
           "phase": "optimizer",
           "precision": "bf16",
@@ -7200,7 +7200,7 @@
           "iterations": 3
         },
         {
-          "name": "muon:anchor_reference:640x1280",
+          "name": "muon:anchor_medium:640x1280",
           "family": "muon_orthogonalisation",
           "phase": "optimizer",
           "precision": "bf16",
@@ -7212,7 +7212,7 @@
           "iterations": 3
         },
         {
-          "name": "muon:anchor_reference:1280x1280",
+          "name": "muon:anchor_medium:1280x1280",
           "family": "muon_orthogonalisation",
           "phase": "optimizer",
           "precision": "bf16",
@@ -7224,7 +7224,7 @@
           "iterations": 3
         },
         {
-          "name": "muon:anchor_reference:1280x5120",
+          "name": "muon:anchor_medium:1280x5120",
           "family": "muon_orthogonalisation",
           "phase": "optimizer",
           "precision": "bf16",
@@ -7236,7 +7236,7 @@
           "iterations": 3
         },
         {
-          "name": "muon:anchor_reference:5120x1280",
+          "name": "muon:anchor_medium:5120x1280",
           "family": "muon_orthogonalisation",
           "phase": "optimizer",
           "precision": "bf16",
@@ -7248,7 +7248,7 @@
           "iterations": 3
         },
         {
-          "name": "muon:anchor_reference:step",
+          "name": "muon:anchor_medium:step",
           "family": "muon_orthogonalisation",
           "phase": "optimizer",
           "precision": "bf16",
@@ -7260,7 +7260,7 @@
           "iterations": 3
         },
         {
-          "name": "muon:anchor_reference:step",
+          "name": "muon:anchor_medium:step",
           "family": "muon_orthogonalisation",
           "phase": "optimizer",
           "precision": "bf16",
@@ -7272,7 +7272,7 @@
           "iterations": 3
         },
         {
-          "name": "muon:anchor_reference:step",
+          "name": "muon:anchor_medium:step",
           "family": "muon_orthogonalisation",
           "phase": "optimizer",
           "precision": "bf16",
@@ -7284,7 +7284,7 @@
           "iterations": 3
         },
         {
-          "name": "muon_set:anchor_reference:step",
+          "name": "muon_set:anchor_medium:step",
           "family": "muon_orthogonalisation",
           "phase": "optimizer",
           "precision": "bf16",
@@ -7296,7 +7296,7 @@
           "iterations": 3
         },
         {
-          "name": "muon_set:anchor_reference:step",
+          "name": "muon_set:anchor_medium:step",
           "family": "muon_orthogonalisation",
           "phase": "optimizer",
           "precision": "bf16",
@@ -7308,7 +7308,7 @@
           "iterations": 3
         },
         {
-          "name": "muon_set:anchor_reference:step",
+          "name": "muon_set:anchor_medium:step",
           "family": "muon_orthogonalisation",
           "phase": "optimizer",
           "precision": "bf16",
@@ -7324,10 +7324,10 @@
       "peak_flops": 989000000000000.0,
       "peak_bandwidth": 3350000000000.0
     },
-    "step_bench_small_anchor": {
+    "step_bench_anchor_small": {
       "date": "2026-12-16",
       "nanochat_cpp_revision": "473108e",
-      "measurement": "modal run tools/modal/app.py::gpu_job --name step_suite --argv '{\"runs\":3}'",
+      "measurement": "modal run tools/modal/app.py::gpu_job --name step_bench_suite --argv '{\"runs\":3}'",
       "device": "NVIDIA H100 80GB HBM3",
       "validated_on": "NVIDIA H100 80GB HBM3",
       "precision": "bf16",
@@ -7427,7 +7427,7 @@
         "temperature.gpu_max": 43.25,
         "temperature.gpu_min": 30.34
       },
-      "note": "The small anchor: 8 layers, hidden 512, 4 query heads, 2 key-value heads, sequence 2048, batch 116, 237,568 tokens per step, three runs of twelve timed steps after three warm-up steps on one H100 80GB HBM3 at bf16. Every row states the median across runs and its range: 294.351 ms with a range of 294.338 to 294.705 ms. It reads 807092 tokens per second, 23.87 percent reference MFU, 236.1 model TFLOP/s, 0.9 optimizer TFLOP/s, and 0.342 roofline attainment against the 100.771 ms bound. Sampled memory peak is 72689 of 81559 MiB (89.1 percent), with 8870 MiB headroom. The optimizer holds 1.0 percent of the step. The small anchor took the highest model MFU of the three small sequences at the memory target: 23.87 percent at sequence 2048, against 22.0 percent at sequence 512 and 22.7 percent at sequence 1024. The measurement uses random tokens and excludes the corpus loader, the log, checkpoint writes, and evaluation.",
+      "note": "The small anchor: 8 layers, hidden 512, 4 query heads, 2 key-value heads, sequence 2048, batch 116, 237,568 tokens per step, three runs of twelve timed steps after three warm-up steps on one H100 80GB HBM3 at bf16. Every row states the median across runs and its range: 294.351 ms with a range of 294.338 to 294.705 ms. It reads 807092 tokens per second, 23.87 percent model MFU, 236.1 model TFLOP/s, 0.9 optimizer TFLOP/s, and 0.342 roofline attainment against the 100.771 ms bound. Sampled memory peak is 72689 of 81559 MiB (89.1 percent), with 8870 MiB headroom. The optimizer holds 1.0 percent of the step. The small anchor took the highest model MFU of the three small sequences at the memory target: 23.87 percent at sequence 2048, against 22.0 percent at sequence 512 and 22.7 percent at sequence 1024. The measurement uses random tokens and excludes the corpus loader, the log, checkpoint writes, and evaluation.",
       "rows": [
         {
           "family": "data_phase",
@@ -7760,7 +7760,7 @@
           "repeats": 3
         }
       },
-      "origin": "modal run tools/modal/app.py::gpu_job --name step_suite --argv '{\"runs\":3}'",
+      "origin": "modal run tools/modal/app.py::gpu_job --name step_bench_suite --argv '{\"runs\":3}'",
       "anchor": "small",
       "profile": "anchor_small",
       "shape": "small_seq2048_b116",
@@ -8069,10 +8069,10 @@
       "steps_timed": 12.0,
       "warmup_steps": 3.0
     },
-    "step_bench_reference_anchor": {
+    "step_bench_anchor_medium": {
       "date": "2026-12-16",
       "nanochat_cpp_revision": "473108e",
-      "measurement": "modal run tools/modal/app.py::gpu_job --name step_suite --argv '{\"runs\":3}'",
+      "measurement": "modal run tools/modal/app.py::gpu_job --name step_bench_suite --argv '{\"runs\":3}'",
       "device": "NVIDIA H100 80GB HBM3",
       "validated_on": "NVIDIA H100 80GB HBM3",
       "precision": "bf16",
@@ -8172,7 +8172,7 @@
         "temperature.gpu_max": 56.41,
         "temperature.gpu_min": 35.91
       },
-      "note": "The reference anchor: 20 layers, hidden 1280, 10 query heads, 5 key-value heads, sequence 2048, batch 27, 55,296 tokens per step, three runs of twelve timed steps after three warm-up steps on one H100 80GB HBM3 at bf16. Every row states the median across runs and its range: 428.668 ms with a range of 428.048 to 429.158 ms. It reads 128995 tokens per second, 35.70 percent reference MFU, 353.0 model TFLOP/s, 24.7 optimizer TFLOP/s, and 0.438 roofline attainment against the 187.919 ms bound. Sampled memory peak is 71607 of 81559 MiB (87.8 percent), with 9952 MiB headroom. The optimizer holds 7.5 percent of the step. The reference anchor selects sequence 2048 batch 27 from the sweep. Sequence 512 read 34.85 percent MFU at 90.5 percent memory, sequence 1024 read 35.12 percent at 87.8 percent, and sequence 2048 reads 35.70 percent at 87.8 percent. The measurement uses random tokens and excludes the corpus loader, the log, checkpoint writes, and evaluation.",
+      "note": "The medium anchor: 20 layers, hidden 1280, 10 query heads, 5 key-value heads, sequence 2048, batch 27, 55,296 tokens per step, three runs of twelve timed steps after three warm-up steps on one H100 80GB HBM3 at bf16. Every row states the median across runs and its range: 428.668 ms with a range of 428.048 to 429.158 ms. It reads 128995 tokens per second, 35.70 percent model MFU, 353.0 model TFLOP/s, 24.7 optimizer TFLOP/s, and 0.438 roofline attainment against the 187.919 ms bound. Sampled memory peak is 71607 of 81559 MiB (87.8 percent), with 9952 MiB headroom. The optimizer holds 7.5 percent of the step. The medium anchor selects sequence 2048 batch 27 from the sweep. Sequence 512 read 34.85 percent MFU at 90.5 percent memory, sequence 1024 read 35.12 percent at 87.8 percent, and sequence 2048 reads 35.70 percent at 87.8 percent. The measurement uses random tokens and excludes the corpus loader, the log, checkpoint writes, and evaluation.",
       "rows": [
         {
           "family": "data_phase",
@@ -8505,9 +8505,9 @@
           "repeats": 3
         }
       },
-      "origin": "modal run tools/modal/app.py::gpu_job --name step_suite --argv '{\"runs\":3}'",
-      "anchor": "reference",
-      "profile": "anchor_reference",
+      "origin": "modal run tools/modal/app.py::gpu_job --name step_bench_suite --argv '{\"runs\":3}'",
+      "anchor": "medium",
+      "profile": "anchor_medium",
       "shape": "reference_seq2048_b27",
       "sandbox_profile": "t3-bench",
       "host": "A Modal H100 80GB HBM3 container, built at sm_90 and bf16 by tools/modal/app.py",
@@ -8814,10 +8814,10 @@
       "steps_timed": 12.0,
       "warmup_steps": 3.0
     },
-    "step_bench_large_anchor": {
+    "step_bench_anchor_large": {
       "date": "2026-12-16",
       "nanochat_cpp_revision": "473108e",
-      "measurement": "modal run tools/modal/app.py::gpu_job --name step_suite --argv '{\"runs\":3}'",
+      "measurement": "modal run tools/modal/app.py::gpu_job --name step_bench_suite --argv '{\"runs\":3}'",
       "device": "NVIDIA H100 80GB HBM3",
       "validated_on": "NVIDIA H100 80GB HBM3",
       "precision": "bf16",
@@ -8917,7 +8917,7 @@
         "temperature.gpu_max": 57.97,
         "temperature.gpu_min": 38.19
       },
-      "note": "The large anchor: 24 layers, hidden 1536, 12 query heads, 12 key-value heads, sequence 1024, batch 30, 30,720 tokens per step, three runs of twelve timed steps after three warm-up steps on one H100 80GB HBM3 at bf16. Every row states the median across runs and its range: 445.097 ms with a range of 444.907 to 445.567 ms. It reads 69019 tokens per second, 32.14 percent reference MFU, 317.9 model TFLOP/s, 58.6 optimizer TFLOP/s, and 0.438 roofline attainment against the 194.833 ms bound. Sampled memory peak is 74683 of 81559 MiB (91.6 percent), with 6876 MiB headroom. The optimizer holds 15.9 percent of the step. The large anchor selects sequence 1024 batch 30 at 91.6 percent memory, the highest model MFU of the large sweep. Sequence 2048 batch 14 read 31.81 percent at 87.5 percent memory. The measurement uses random tokens and excludes the corpus loader, the log, checkpoint writes, and evaluation.",
+      "note": "The large anchor: 24 layers, hidden 1536, 12 query heads, 12 key-value heads, sequence 1024, batch 30, 30,720 tokens per step, three runs of twelve timed steps after three warm-up steps on one H100 80GB HBM3 at bf16. Every row states the median across runs and its range: 445.097 ms with a range of 444.907 to 445.567 ms. It reads 69019 tokens per second, 32.14 percent model MFU, 317.9 model TFLOP/s, 58.6 optimizer TFLOP/s, and 0.438 roofline attainment against the 194.833 ms bound. Sampled memory peak is 74683 of 81559 MiB (91.6 percent), with 6876 MiB headroom. The optimizer holds 15.9 percent of the step. The large anchor selects sequence 1024 batch 30 at 91.6 percent memory, the highest model MFU of the large sweep. Sequence 2048 batch 14 read 31.81 percent at 87.5 percent memory. The measurement uses random tokens and excludes the corpus loader, the log, checkpoint writes, and evaluation.",
       "rows": [
         {
           "family": "data_phase",
@@ -9250,7 +9250,7 @@
           "repeats": 3
         }
       },
-      "origin": "modal run tools/modal/app.py::gpu_job --name step_suite --argv '{\"runs\":3}'",
+      "origin": "modal run tools/modal/app.py::gpu_job --name step_bench_suite --argv '{\"runs\":3}'",
       "anchor": "large",
       "profile": "anchor_large",
       "shape": "large_seq1024_b30",
@@ -9559,7 +9559,7 @@
       "steps_timed": 12.0,
       "warmup_steps": 3.0
     },
-    "base_bench_small_anchor": {
+    "base_bench_anchor_small": {
       "date": "2026-12-16",
       "nanochat_cpp_revision": "473108e",
       "measurement": "modal run tools/modal/app.py::gpu_job --name base_bench --argv '{\"job\": {\"profile\": \"anchor_small\", \"batch\": 116, \"grad_accum\": 1, \"base_steps\": 12, \"corpus\": \"files\", \"corpus_path\": \"/runs/corpus/h100-42ff097e4481\", \"tokenizer_path\": \"/runs/corpus/h100-42ff097e4481/tokenizer.nctoken\"}, \"steps\": 12, \"runs\": 3, \"run_id\": \"bench-anchor-small-refresh\"}'",
@@ -9905,10 +9905,10 @@
       "warmup_steps": 3.0,
       "window_steps": 9.0
     },
-    "base_bench_reference_anchor": {
+    "base_bench_anchor_medium": {
       "date": "2026-12-16",
       "nanochat_cpp_revision": "473108e",
-      "measurement": "modal run tools/modal/app.py::gpu_job --name base_bench --argv '{\"job\": {\"profile\": \"anchor_reference\", \"batch\": 27, \"grad_accum\": 1, \"base_steps\": 12, \"corpus\": \"files\", \"corpus_path\": \"/runs/corpus/h100-42ff097e4481\", \"tokenizer_path\": \"/runs/corpus/h100-42ff097e4481/tokenizer.nctoken\"}, \"steps\": 12, \"runs\": 3, \"run_id\": \"bench-anchor-reference-refresh2\"}'",
+      "measurement": "modal run tools/modal/app.py::gpu_job --name base_bench --argv '{\"job\": {\"profile\": \"anchor_medium\", \"batch\": 27, \"grad_accum\": 1, \"base_steps\": 12, \"corpus\": \"files\", \"corpus_path\": \"/runs/corpus/h100-42ff097e4481\", \"tokenizer_path\": \"/runs/corpus/h100-42ff097e4481/tokenizer.nctoken\"}, \"steps\": 12, \"runs\": 3, \"run_id\": \"bench-anchor-reference-refresh2\"}'",
       "device": "NVIDIA H100 80GB HBM3",
       "validated_on": "NVIDIA H100 80GB HBM3",
       "precision": "bf16",
@@ -10008,7 +10008,7 @@
         "temperature.gpu_max": 66.25,
         "temperature.gpu_min": 34.0
       },
-      "note": "The base stage over the real corpus at the reference anchor: 20 layers, hidden 1280, sequence 2048, batch 27, 55,296 tokens per step, three runs of twelve steps with a nine-step steady window on one H100 80GB HBM3 at bf16. The median step is 434.967 ms with a run range of 434.738 to 435.317 ms. The split is compute 433.88 ms, data 0.56 ms, and other 0.85 ms. The rate is 127127 tokens per second, 35.19 percent model MFU, 348.0 model TFLOP/s, and 0.432 roofline attainment against the 187.92 ms bound. Sampled memory peak is 71725 of 81559 MiB (87.9 percent), with 9834 MiB headroom. The data load is 0.56 ms, so the base stage is compute-bound at this shape.",
+      "note": "The base stage over the real corpus at the medium anchor: 20 layers, hidden 1280, sequence 2048, batch 27, 55,296 tokens per step, three runs of twelve steps with a nine-step steady window on one H100 80GB HBM3 at bf16. The median step is 434.967 ms with a run range of 434.738 to 435.317 ms. The split is compute 433.88 ms, data 0.56 ms, and other 0.85 ms. The rate is 127127 tokens per second, 35.19 percent model MFU, 348.0 model TFLOP/s, and 0.432 roofline attainment against the 187.92 ms bound. Sampled memory peak is 71725 of 81559 MiB (87.9 percent), with 9834 MiB headroom. The data load is 0.56 ms, so the base stage is compute-bound at this shape.",
       "rows": [
         {
           "family": "step_phase",
@@ -10235,9 +10235,9 @@
           "repeats": 3
         }
       },
-      "origin": "modal run tools/modal/app.py::gpu_job --name base_bench --argv '{\"job\": {\"profile\": \"anchor_reference\", \"batch\": 27, \"grad_accum\": 1, \"base_steps\": 12, \"corpus\": \"files\", \"corpus_path\": \"/runs/corpus/h100-42ff097e4481\", \"tokenizer_path\": \"/runs/corpus/h100-42ff097e4481/tokenizer.nctoken\"}, \"steps\": 12, \"runs\": 3, \"run_id\": \"bench-anchor-reference-refresh2\"}'",
-      "anchor": "reference",
-      "profile": "anchor_reference",
+      "origin": "modal run tools/modal/app.py::gpu_job --name base_bench --argv '{\"job\": {\"profile\": \"anchor_medium\", \"batch\": 27, \"grad_accum\": 1, \"base_steps\": 12, \"corpus\": \"files\", \"corpus_path\": \"/runs/corpus/h100-42ff097e4481\", \"tokenizer_path\": \"/runs/corpus/h100-42ff097e4481/tokenizer.nctoken\"}, \"steps\": 12, \"runs\": 3, \"run_id\": \"bench-anchor-reference-refresh2\"}'",
+      "anchor": "medium",
+      "profile": "anchor_medium",
       "sandbox_profile": "train",
       "host": "A Modal H100 80GB HBM3 container, built at sm_90 and bf16 by tools/modal/app.py",
       "fraction_of_bound": 0.43460198108742826,
@@ -10251,7 +10251,7 @@
       "warmup_steps": 3.0,
       "window_steps": 9.0
     },
-    "base_bench_large_anchor": {
+    "base_bench_anchor_large": {
       "date": "2026-12-16",
       "nanochat_cpp_revision": "473108e",
       "measurement": "modal run tools/modal/app.py::gpu_job --name base_bench --argv '{\"job\": {\"profile\": \"anchor_large\", \"batch\": 30, \"grad_accum\": 1, \"base_steps\": 12, \"corpus\": \"files\", \"corpus_path\": \"/runs/corpus/h100-42ff097e4481\", \"tokenizer_path\": \"/runs/corpus/h100-42ff097e4481/tokenizer.nctoken\"}, \"steps\": 12, \"runs\": 3, \"run_id\": \"bench-anchor-large-refresh\"}'",
@@ -10597,8 +10597,8 @@
       "warmup_steps": 3.0,
       "window_steps": 9.0
     },
-    "reference_step_pass_bf16": {
-      "note": "The reference-step pass families that no per-family benchmark covered: classifier, embedding, value gate, smear, and AdamW, each forward and backward at the reference anchor shape B=27 T=2048 H=10 KV=5 D=128 wl=mixed L=20. One run on an NVIDIA H100 80GB HBM3 at bf16. classifier fwd/bwd 9.344/5.666 ms; embedding 0.0931/0.7106 ms; value_gate 0.1230/0.4278 ms; smear 0.2209/6.987 ms; AdamW 3.556 ms for 293.6M elements. The value gate and smear rows are per layer and per step respectively; the trace applies ten value-gate layers and one smear pair.",
+    "step_passes_anchor_medium_bf16": {
+      "note": "The medium-step pass families that no per-family benchmark covered: classifier, embedding, value gate, smear, and AdamW, each forward and backward at the medium anchor shape B=27 T=2048 H=10 KV=5 D=128 wl=mixed L=20. One run on an NVIDIA H100 80GB HBM3 at bf16. classifier fwd/bwd 9.344/5.666 ms; embedding 0.0931/0.7106 ms; value_gate 0.1230/0.4278 ms; smear 0.2209/6.987 ms; AdamW 3.556 ms for 293.6M elements. The value gate and smear rows are per layer and per step respectively; the trace applies ten value-gate layers and one smear pair.",
       "date": "2026-12-16",
       "revision": "473108e",
       "device": "NVIDIA H100 80GB HBM3 (sm_90)",
@@ -10606,10 +10606,10 @@
       "precision": "bf16",
       "sandbox_profile": "t3-bench",
       "host": "A Modal H100 80GB HBM3 container, built at sm_90 and bf16 by tools/modal/app.py",
-      "measurement": "modal run tools/modal/app.py::gpu_job --name big_step_bench --argv '[\"--profile\",\"big\",\"--json\"]'",
+      "measurement": "modal run tools/modal/app.py::gpu_job --name step_passes_bench --argv '[\"--profile\",\"anchor_medium\",\"--json\"]'",
       "rows": [
         {
-          "name": "classifier:reference:fwd",
+          "name": "classifier:medium:fwd",
           "family": "classifier",
           "phase": "forward",
           "precision": "bf16",
@@ -10623,7 +10623,7 @@
           "iterations": 5
         },
         {
-          "name": "classifier:reference:bwd",
+          "name": "classifier:medium:bwd",
           "family": "classifier",
           "phase": "backward",
           "precision": "bf16",
@@ -10637,7 +10637,7 @@
           "iterations": 5
         },
         {
-          "name": "embedding:reference:fwd",
+          "name": "embedding:medium:fwd",
           "family": "embedding",
           "phase": "forward",
           "precision": "bf16",
@@ -10651,7 +10651,7 @@
           "iterations": 20
         },
         {
-          "name": "embedding:reference:bwd",
+          "name": "embedding:medium:bwd",
           "family": "embedding",
           "phase": "backward",
           "precision": "bf16",
@@ -10665,7 +10665,7 @@
           "iterations": 20
         },
         {
-          "name": "value_gate:reference:fwd",
+          "name": "value_gate:medium:fwd",
           "family": "value_gate",
           "phase": "forward",
           "precision": "bf16",
@@ -10679,7 +10679,7 @@
           "iterations": 20
         },
         {
-          "name": "value_gate:reference:bwd",
+          "name": "value_gate:medium:bwd",
           "family": "value_gate",
           "phase": "backward",
           "precision": "bf16",
@@ -10693,7 +10693,7 @@
           "iterations": 20
         },
         {
-          "name": "smear:reference:fwd",
+          "name": "smear:medium:fwd",
           "family": "smear",
           "phase": "forward",
           "precision": "bf16",
@@ -10707,7 +10707,7 @@
           "iterations": 20
         },
         {
-          "name": "smear:reference:bwd",
+          "name": "smear:medium:bwd",
           "family": "smear",
           "phase": "backward",
           "precision": "bf16",
@@ -10721,7 +10721,7 @@
           "iterations": 10
         },
         {
-          "name": "optimizer:adamw:reference",
+          "name": "optimizer:adamw:medium",
           "family": "optimizer",
           "phase": "optimizer",
           "precision": "bf16",
@@ -10735,15 +10735,15 @@
           "iterations": 5
         }
       ],
-      "origin": "docs/profiling.md, the reference-step pass families",
+      "origin": "docs/profiling.md, the medium-step pass families",
       "flush_bytes": 104857600,
       "flush_ms": 0.034884,
       "schema": "nanochat.bench.v3",
       "peak_flops": 989000000000000.0,
       "peak_bandwidth": 3350000000000.0
     },
-    "attention_reference_anchor_bf16": {
-      "note": "The attention family at the reference anchor shape B=27 T=2048 H=10 KV=5 D=128 wl=mixed L=20, plus the separate softmax and head-layout copy rows. One run on an NVIDIA H100 80GB HBM3 at bf16 and sm_90a. The mixed composition over 13 short-window layers and 7 full layers reads 16.380 ms forward on the Hopper tile and 39.157 ms backward; the cuBLAS baseline reads 156.711 ms forward. The separate softmax rows read 4.469/4.298 ms forward and 4.955/5.390 ms backward; the head-layout copies read 0.0798 ms and 0.1484 ms. The mixed forward and backward sum to 55.54 ms.",
+    "attention_anchor_medium_bf16": {
+      "note": "The attention family at the medium anchor shape B=27 T=2048 H=10 KV=5 D=128 wl=mixed L=20, plus the separate softmax and head-layout copy rows. One run on an NVIDIA H100 80GB HBM3 at bf16 and sm_90a. The mixed composition over 13 short-window layers and 7 full layers reads 16.380 ms forward on the Hopper tile and 39.157 ms backward; the cuBLAS baseline reads 156.711 ms forward. The separate softmax rows read 4.469/4.298 ms forward and 4.955/5.390 ms backward; the head-layout copies read 0.0798 ms and 0.1484 ms. The mixed forward and backward sum to 55.54 ms.",
       "date": "2026-12-16",
       "revision": "473108e",
       "device": "NVIDIA H100 80GB HBM3 (sm_90)",
@@ -10754,7 +10754,7 @@
       "measurement": "modal run tools/modal/app.py::gpu_job --name attention_bench --argv '[\"--shapes\",\"big\",\"--paths\",\"tile,cublas,bwd,softmax,transpose\",\"--json\"]'",
       "rows": [
         {
-          "name": "attention:reference_ssl_s_window:tile",
+          "name": "attention:medium_ssl_s_window:tile",
           "family": "attention",
           "phase": "forward",
           "precision": "bf16",
@@ -10768,7 +10768,7 @@
           "iterations": 3
         },
         {
-          "name": "attention:reference_ssl_s_window:cublas",
+          "name": "attention:medium_ssl_s_window:cublas",
           "family": "attention",
           "phase": "forward",
           "precision": "bf16",
@@ -10782,7 +10782,7 @@
           "iterations": 3
         },
         {
-          "name": "attention:reference_ssl_s_window:bwd",
+          "name": "attention:medium_ssl_s_window:bwd",
           "family": "attention",
           "phase": "backward",
           "precision": "bf16",
@@ -10796,7 +10796,7 @@
           "iterations": 3
         },
         {
-          "name": "attention:reference_ssl_l_full:tile",
+          "name": "attention:medium_ssl_l_full:tile",
           "family": "attention",
           "phase": "forward",
           "precision": "bf16",
@@ -10810,7 +10810,7 @@
           "iterations": 3
         },
         {
-          "name": "attention:reference_ssl_l_full:cublas",
+          "name": "attention:medium_ssl_l_full:cublas",
           "family": "attention",
           "phase": "forward",
           "precision": "bf16",
@@ -10824,7 +10824,7 @@
           "iterations": 3
         },
         {
-          "name": "attention:reference_ssl_l_full:bwd",
+          "name": "attention:medium_ssl_l_full:bwd",
           "family": "attention",
           "phase": "backward",
           "precision": "bf16",
@@ -10838,7 +10838,7 @@
           "iterations": 3
         },
         {
-          "name": "attention:reference_ssl_mixed:tile",
+          "name": "attention:medium_ssl_mixed:tile",
           "family": "attention",
           "phase": "forward",
           "precision": "bf16",
@@ -10852,7 +10852,7 @@
           "iterations": 3
         },
         {
-          "name": "attention:reference_ssl_mixed:cublas",
+          "name": "attention:medium_ssl_mixed:cublas",
           "family": "attention",
           "phase": "forward",
           "precision": "bf16",
@@ -10866,7 +10866,7 @@
           "iterations": 3
         },
         {
-          "name": "attention:reference_ssl_mixed:bwd",
+          "name": "attention:medium_ssl_mixed:bwd",
           "family": "attention",
           "phase": "backward",
           "precision": "bf16",
@@ -10880,7 +10880,7 @@
           "iterations": 3
         },
         {
-          "name": "attention_softmax:reference_ssl_s_window:fwd",
+          "name": "attention_softmax:medium_ssl_s_window:fwd",
           "family": "attention_softmax",
           "phase": "forward",
           "precision": "bf16",
@@ -10894,7 +10894,7 @@
           "iterations": 3
         },
         {
-          "name": "attention_softmax:reference_ssl_s_window:bwd",
+          "name": "attention_softmax:medium_ssl_s_window:bwd",
           "family": "attention_softmax",
           "phase": "backward",
           "precision": "bf16",
@@ -10908,7 +10908,7 @@
           "iterations": 3
         },
         {
-          "name": "attention_softmax:reference_ssl_l_full:fwd",
+          "name": "attention_softmax:medium_ssl_l_full:fwd",
           "family": "attention_softmax",
           "phase": "forward",
           "precision": "bf16",
@@ -10922,7 +10922,7 @@
           "iterations": 3
         },
         {
-          "name": "attention_softmax:reference_ssl_l_full:bwd",
+          "name": "attention_softmax:medium_ssl_l_full:bwd",
           "family": "attention_softmax",
           "phase": "backward",
           "precision": "bf16",
@@ -10936,7 +10936,7 @@
           "iterations": 3
         },
         {
-          "name": "attention_transpose:to_heads:reference",
+          "name": "attention_transpose:to_heads:medium",
           "family": "attention_transpose",
           "phase": "forward",
           "precision": "bf16",
@@ -10950,7 +10950,7 @@
           "iterations": 3
         },
         {
-          "name": "attention_transpose:from_heads:reference",
+          "name": "attention_transpose:from_heads:medium",
           "family": "attention_transpose",
           "phase": "forward",
           "precision": "bf16",
@@ -10964,7 +10964,7 @@
           "iterations": 3
         }
       ],
-      "origin": "docs/profiling.md, the attention family at the reference anchor shape",
+      "origin": "docs/profiling.md, the attention family at the medium anchor shape",
       "flush_bytes": 104857600,
       "flush_ms": 0.034852,
       "schema": "nanochat.bench.v3",

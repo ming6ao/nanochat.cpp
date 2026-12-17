@@ -196,9 +196,9 @@ class AppTest(unittest.TestCase):
 
     def test_the_three_anchor_benchmarks_are_pinned(self) -> None:
         self.assertEqual(sorted(self.app.STEP_BENCH_ANCHORS),
-                         ["large", "reference", "small"])
+                         ["large", "medium", "small"])
         self.assertEqual([entry["name"] for entry in self.app.STEP_BENCH_SHAPES],
-                         ["small_seq2048_b116", "reference_seq2048_b27",
+                         ["small_seq2048_b116", "medium_seq2048_b27",
                           "large_seq1024_b30"])
         argv = self.app.anchor_shape_argv("small", 2048, 116, iters=8,
                                           warmup=2)
@@ -220,15 +220,13 @@ class AppTest(unittest.TestCase):
         self.assertEqual(sorted(module.GPU_JOBS),
                          ["agreement_h100", "agreement_h200",
                           "attention_bench", "attention_check", "base_bench",
-                          "big_step_bench", "decode_bench",
+                          "base_bench_multi", "decode_bench",
                           "decode_sanitize", "eval_bench", "gemm_bench",
                           "gemm_check", "gemm_profile", "grad_norm_bench",
-                          "multi_bench",
                           "muon_bench", "muon_check", "muon_profile",
-                          "pointwise_bench",
-                          "qk_prep_bench",
-                          "rms_norm_bench", "step_bench", "step_suite",
-                          "wgmma_bench"])
+                          "pointwise_bench", "qk_prep_bench",
+                          "rms_norm_bench", "step_bench", "step_bench_suite",
+                          "step_passes_bench"])
         self.assertEqual(module.GPU_JOBS["pointwise_bench"].job.__name__,
                          "bench_pointwise_h100")
         # The evaluation benchmark is a command of the stage binary, so its job
@@ -247,16 +245,14 @@ class AppTest(unittest.TestCase):
                          "check_attention_tile_h100")
         self.assertEqual(module.GPU_JOBS["attention_bench"].job.__name__,
                          "bench_attention_h100")
-        self.assertEqual(module.GPU_JOBS["wgmma_bench"].job.__name__,
-                         "bench_wgmma_h100")
         # The two row sets of the one binary are one job, and the job takes the
         # probe's own `--rows`, so a gate reads its own rows from one run.
         self.assertNotIn("wgmma_probe", module.GPU_JOBS)
         self.assertNotIn("attention_wgmma", module.GPU_JOBS)
         for name in ("gemm_bench", "attention_bench", "pointwise_bench",
-                     "wgmma_bench", "gemm_profile", "muon_bench",
+                     "gemm_profile", "muon_bench",
                      "rms_norm_bench", "grad_norm_bench", "qk_prep_bench",
-                     "big_step_bench", "decode_bench", "attention_check"):
+                     "step_passes_bench", "decode_bench", "attention_check"):
             self.assertTrue(module.GPU_JOBS[name].takes_argv)
         self.assertFalse(module.GPU_JOBS["gemm_check"].takes_argv)
 
@@ -967,18 +963,18 @@ class PipelineTest(_RemoteFixture):
                                          "agreement_h200",
                                          "bench_attention_h100",
                                          "bench_base_h100",
-                                         "bench_big_step_h100",
+                                         "bench_base_multi_h100",
                                          "bench_decode_h100",
                                          "bench_eval_h100",
                                          "bench_gemm_h100",
                                          "bench_grad_norm_h100",
                                          "bench_h100",
-                                         "bench_multi_h100",
                                          "bench_pointwise_h100",
                                          "bench_qk_prep_h100",
                                          "bench_rms_norm_h100",
                                          "bench_step_h100",
-                                         "bench_suite_h100",
+                                         "bench_step_passes_h100",
+                                         "bench_step_suite_h100",
                                          "bench_wgmma_h100",
                                          "check_attention_tile_h100",
                                          "check_gemm_h100",
@@ -1580,8 +1576,8 @@ class WeightsTest(unittest.TestCase):
             self.assertIn(self.app.CACHE_ROOT, volumes, name)
         with_runs = sorted(name for name, volumes in mounted.items()
                            if self.app.REMOTE_ROOT in volumes)
-        self.assertEqual(with_runs, ["bench_base_h100", "bench_multi_h100",
-                                     "bench_suite_h100", "corpus",
+        self.assertEqual(with_runs, ["bench_base_h100", "bench_base_multi_h100",
+                                     "bench_step_suite_h100", "corpus",
                                      "measure_stage_h100",
                                      "pipeline", "profile_h100",
                                      "profile_stage_h100", "step_split",
@@ -1597,7 +1593,7 @@ class WeightsTest(unittest.TestCase):
         # outlives one run, and no stage cache holds it (section 9 row 3). The
         # profile writes its trace beside the run it traced, so it takes the
         # run root as well and never the stage cache.
-        for name in ("bench_base_h100", "bench_multi_h100", "bench_suite_h100",
+        for name in ("bench_base_h100", "bench_base_multi_h100", "bench_step_suite_h100",
                      "corpus", "measure_stage_h100", "pipeline",
                      "profile_h100", "profile_stage_h100", "step_split"):
             self.assertEqual(sorted(mounted[name]),

@@ -81,8 +81,8 @@ cc_test(
 # The big step's pass families that no per-family benchmark covers:
 # classifier, embedding, value gate, smear, and AdamW. One binary, one report.
 cuda_binary(
-    name = "big_step_bench",
-    srcs = ["big_step_bench.cc"],
+    name = "step_passes_bench",
+    srcs = ["step_passes_bench.cc"],
     copts = nanochat_cuda_copts(),
     host_copts = nanochat_copts(),
     defines = precision_defines(),

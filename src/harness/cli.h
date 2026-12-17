@@ -334,7 +334,7 @@ inline constexpr FlagSpec kFlagSpecs[] = {
                   "eval_bench step_bench", {}),
     NANOCHAT_FLAG("--warmup", kInt, "N", "3", true, "warm-up forwards",
                   "eval_bench step_bench", {}),
-    // These overrides preserve roofline's measured throughput shape.
+    // These overrides preserve the default throughput shape.
     NANOCHAT_FLAG("--layers", kModel, "N", "12", true, "model layer count",
                   "train eval generate score sft rl_worker roofline eval_bench "
                   "step_bench",

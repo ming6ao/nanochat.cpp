@@ -66,8 +66,8 @@ int RunRoofline(int argc, char** argv) {
   // tree can hold: a report at 8 layers of 768 wide describes a step no run
   // takes. One helper serves the command and the test, so the shape a report
   // states and the shape a test pins cannot drift.
-  nanochat::Config config = nanochat::ReferenceThroughputConfig();
-  nanochat::ModelPlan plan = nanochat::ReferenceThroughputPlan();
+  nanochat::Config config = nanochat::DefaultThroughputConfig();
+  nanochat::ModelPlan plan = nanochat::DefaultThroughputPlan();
   std::string device;
   std::string precision_name;
   double overlap = 0.0;

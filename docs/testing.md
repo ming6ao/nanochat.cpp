@@ -1485,7 +1485,7 @@ Acceptance has five clauses, the last three as restated above.
 
 1. Both schedule orders of `RunBothOrders` run the whole record list, so a
    missing barrier still fails.
-2. On the reference shape and the fp32 tier, both verdicts report no
+2. On the default throughput shape and the fp32 tier, both verdicts report no
    divergence.
 3. One corrupted record makes exactly one divergence. The line names that
    record's step, ordinal, and entry, and the process exits non-zero. The fault
