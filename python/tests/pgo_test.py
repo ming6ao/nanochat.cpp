@@ -93,7 +93,7 @@ def _write_trace(folder: Path, steps: int = 6,
 def _optimizer_layout() -> list[tuple[float, int, str]]:
     """One step that copies no per-row loss: kernels, then the optimizer burst.
 
-    The base stage of the big shape keeps its loss on the device and reads one
+    The base stage of the reference anchor keeps its loss on the device and reads one
     scalar per step, so no copy marks the step. The optimizer runs once per
     step, and the cut below finds it by its kernels.
     """
@@ -272,7 +272,7 @@ class AnalyzeTest(unittest.TestCase):
             pgo.analyze_trace(empty, stage="base", device="h100")
 
     def test_a_stage_without_loss_marks_is_cut_at_the_optimizer(self) -> None:
-        # The big shape keeps its loss on the device, so the optimizer burst is
+        # The reference anchor keeps its loss on the device, so the optimizer burst is
         # the only mark a step has. One step is the gap between two bursts.
         folder = Path(tempfile.mkdtemp(prefix="pgo-optimizer-"))
         _write_optimizer_trace(folder)
@@ -651,7 +651,7 @@ class ReportTest(unittest.TestCase):
         # The page must never be stale, so the measurement writes it itself.
         self.folder.mkdir(parents=True, exist_ok=True)
         (self.folder / "job.json").write_text(
-            json.dumps({"profile": "big", "batch": 16}), encoding="utf-8")
+            json.dumps({"profile": "anchor_reference", "batch": 27}), encoding="utf-8")
         self.loop["job"] = str(self.folder / "job.json")
         pgo.save_loop(self.loop, self.folder / "loop.json")
         document = {"steps": 200, "runs": [{
@@ -680,7 +680,7 @@ class ReportTest(unittest.TestCase):
         page = (self.folder / pgo.REPORT_NAME).read_text(encoding="utf-8")
         self.assertIn("| Step time | 190.00 ms |", page)
         self.assertIn("iter-01 before", page)
-        self.assertIn("profile `big`, batch 16", page)
+        self.assertIn("profile `anchor_reference`, batch 27", page)
 
     def test_a_name_the_state_does_not_carry_is_a_fault(self) -> None:
         pgo.save_loop(self.loop, self.folder / "loop.json")

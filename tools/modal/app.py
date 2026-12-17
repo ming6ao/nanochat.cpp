@@ -1400,7 +1400,7 @@ def bench_h100(argv_json: str = "[]") -> str:
     The benchmark runs in the H100 image, so the rate belongs to the library
     that image built: sm_90 at bf16, the same build the chain runs. ``argv_json``
     is a JSON list of the benchmark's own arguments, such as
-    ``["--profile", "big", "--muon"]``, so a caller selects the shape without
+    ``["--profile", "anchor_reference", "--muon"]``, so a caller selects the shape without
     a new deployment.
 
     It answers one JSON document with the command, the exit status, the
@@ -2723,7 +2723,7 @@ def profile_muon_h100(argv_json: str = "[]") -> str:
     a kernel in this trace.
 
         modal run tools/modal/app.py::gpu_job --name muon_profile \\
-            --argv '["--profile","big","--muon","--parts","stage"]'
+            --argv '["--profile","anchor_reference","--muon","--parts","stage"]'
     """
     return _profile_in_image(["tools/nanochat", "bench", "--", BENCH_BIN],
                              argv_json, "muon_profile")
@@ -3518,7 +3518,7 @@ GPU_JOBS = {
     "qk_prep_bench": GpuJob(bench_qk_prep_h100,
                              "the three QkPrep arms", takes_argv=True),
     "big_step_bench": GpuJob(bench_big_step_h100,
-                              "the big-step pass families", takes_argv=True),
+                              "the reference-step pass families", takes_argv=True),
     "decode_bench": GpuJob(bench_decode_h100,
                             "the two batch-1 decode paths", takes_argv=True),
     "decode_sanitize": GpuJob(sanitize_decode_h100,
@@ -3743,16 +3743,16 @@ def pipeline_demo(job: str = "", run_id: str = DEMO_RUN_ID,
 
         modal run tools/modal/app.py::pipeline_demo
         modal run tools/modal/app.py::pipeline_demo --job my-job.json
-        modal run tools/modal/app.py::pipeline_demo --profile big --batch 16 \\
+        modal run tools/modal/app.py::pipeline_demo --profile anchor_reference --batch 27 \\
             --legs h100 --corpus-urls "https://.../shard_00000.parquet"
 
     A run on a GPU states a batch that clears the pointwise floor of
     ``include/nanochat/pointwise_class.h``: ``rows * hidden`` of 2.51 million. The
     ``h100`` profile therefore needs batch 20 at its 256-token sequence, and the
-    ``big`` profile clears it at batch 16.
+    ``anchor_reference`` profile clears it at batch 27.
         modal run tools/modal/app.py::pipeline_demo --split-job '{"profile":...}' \\
             --split-corpus '{"files":[...],"tokenizer":"..."}'
-        modal run tools/modal/app.py::pipeline_demo --bench '["--profile","big"]'
+        modal run tools/modal/app.py::pipeline_demo --bench '["--profile","anchor_reference"]'
 
     ``job`` names a job file on this host; without one, the demo job runs.
     ``profile`` and ``batch`` override that job's shape and its base batch, so
@@ -3766,7 +3766,7 @@ def pipeline_demo(job: str = "", run_id: str = DEMO_RUN_ID,
 
     ``bench`` switches to the Muon benchmark and returns it: the argument is a
     JSON list of the benchmark's own flags, such as
-    ``["--profile", "big", "--muon"]``, and :func:`bench_h100` times it on the
+    ``["--profile", "anchor_reference", "--muon"]``, and :func:`bench_h100` times it on the
     H100 leg. The rows it prints are the optimizer's own rates, so a step that
     is slow in the optimizer is attributed on the GPU that ran it.
 

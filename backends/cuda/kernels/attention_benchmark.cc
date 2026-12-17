@@ -59,7 +59,7 @@ constexpr char kUsage[] =
     "usage: attention_benchmark "
     "[--shapes production|ladder|big|all] "
     "[--paths tile|cublas|bwd|softmax|transpose|all]";
-constexpr char kBigShape[] = "B=16 T=1024 H=10 KV=5 D=128 wl=mixed L=20";
+constexpr char kBigShape[] = "B=27 T=2048 H=10 KV=5 D=128 wl=mixed L=20";
 constexpr int kBigLayers = 20;
 constexpr int kBigShortLayers = 13;
 constexpr int kBigFullLayers = 7;
@@ -409,14 +409,14 @@ void RunProduction(BenchReport* report, Harness* harness, Rng* rng,
              /*backward=*/true);
 }
 
-// The throughput shape of the big profile: twenty layers, hidden 1280, ten
-// query heads over five key/value heads, sequence 1024, SSL window. The short
+// The reference anchor shape: twenty layers, hidden 1280, ten
+// query heads over five key/value heads, sequence 2048, SSL window. The short
 // layers have a window of 256 and the full layers have no left bound. The
 // window pattern tiled across twenty layers gives 13 short and 7 full layers.
 AttentionParams BigShape() {
   AttentionParams p;
-  p.batch = 16;
-  p.seq = 1024;
+  p.batch = 27;
+  p.seq = 2048;
   p.num_heads = 10;
   p.num_kv_heads = 5;
   p.head_dim = 128;
@@ -428,7 +428,7 @@ AttentionParams BigShape() {
   return p;
 }
 
-// One mixed composition over the 13 short and 7 full layers of the big shape.
+// One mixed composition over the 13 short and 7 full layers of the reference shape.
 // The row states the step's own shape string, so a reader compares it with a
 // trace or a roofline row without a conversion.
 void MeasureMixedForward(BenchReport* report, Harness* harness,
@@ -441,13 +441,13 @@ void MeasureMixedForward(BenchReport* report, Harness* harness,
   if (arm != AttentionArm::kCublas &&
       (!UseHopperAttention(short_layer) || !UseHopperAttention(full_layer))) {
     std::fprintf(stderr,
-                 "attention_benchmark: the tile does not take the big shape; "
+                 "attention_benchmark: the tile does not take the reference shape; "
                  "run --paths cublas for the baseline\n");
     std::exit(3);
   }
   const Work mixed = MixedWork(short_layer, full_layer);
   BenchRow row;
-  row.name = std::string("attention:big_ssl_mixed:") + path;
+  row.name = std::string("attention:reference_ssl_mixed:") + path;
   row.shape = kBigShape;
   row.family = "attention";
   row.phase = "forward";
@@ -476,7 +476,7 @@ void MeasureMixedBackward(BenchReport* report, Harness* harness,
            o.stats.count * sizeof(float);
   };
   BenchRow row;
-  row.name = "attention:big_ssl_mixed:bwd";
+  row.name = "attention:reference_ssl_mixed:bwd";
   row.shape = kBigShape;
   row.family = "attention";
   row.phase = "backward";
@@ -495,7 +495,7 @@ void MeasureMixedBackward(BenchReport* report, Harness* harness,
 }
 
 // The softmax kernels are internal to the attention family. These rows measure
-// them directly at the big shape, so a trace that names the softmax pass can
+// them directly at the reference shape, so a trace that names the softmax pass can
 // compare with a kernel row.
 void MeasureSoftmax(BenchReport* report, Harness* harness, Rng* rng,
                     const AttentionParams& p, const char* label) {
@@ -530,7 +530,7 @@ void MeasureSoftmax(BenchReport* report, Harness* harness, Rng* rng,
   });
 }
 
-// The head-layout copies at the big shape. `to_heads` widens the five
+// The head-layout copies at the reference shape. `to_heads` widens the five
 // key/value heads to the ten query heads; `from_heads` folds the query-head
 // gradient back to the key/value heads.
 void MeasureTranspose(BenchReport* report, Harness* harness, Rng* rng,
@@ -553,11 +553,11 @@ void MeasureTranspose(BenchReport* report, Harness* harness, Rng* rng,
     row.bytes = bytes;
     MeasureRow(report, harness, row, /*flops=*/0.0, /*iters=*/0, call);
   };
-  measure("attention_transpose:to_heads:big", [&] {
+  measure("attention_transpose:to_heads:reference", [&] {
     nanochat::kernels::AttentionBenchTransposeToHeads(
         p.batch, rows, heads, kv_heads, dim, input.ptr, output.ptr);
   });
-  measure("attention_transpose:from_heads:big", [&] {
+  measure("attention_transpose:from_heads:reference", [&] {
     nanochat::kernels::AttentionBenchTransposeFromHeads(
         p.batch, rows, heads, kv_heads, dim, input.ptr, output.ptr);
   });
@@ -569,9 +569,9 @@ void RunBig(BenchReport* report, Harness* harness, Rng* rng,
   short_layer.window_left = 256;
   AttentionParams full_layer = BigShape();
   full_layer.window_left = -1;
-  BenchShape(report, harness, rng, short_layer, "big_ssl_s_window", paths,
+  BenchShape(report, harness, rng, short_layer, "reference_ssl_s_window", paths,
              /*backward=*/true);
-  BenchShape(report, harness, rng, full_layer, "big_ssl_l_full", paths,
+  BenchShape(report, harness, rng, full_layer, "reference_ssl_l_full", paths,
              /*backward=*/true);
   if (paths.tile || paths.cublas || paths.bwd) {
     Operands short_ops(short_layer, rng);
@@ -598,8 +598,8 @@ void RunBig(BenchReport* report, Harness* harness, Rng* rng,
     }
   }
   if (paths.softmax) {
-    MeasureSoftmax(report, harness, rng, short_layer, "big_ssl_s_window");
-    MeasureSoftmax(report, harness, rng, full_layer, "big_ssl_l_full");
+    MeasureSoftmax(report, harness, rng, short_layer, "reference_ssl_s_window");
+    MeasureSoftmax(report, harness, rng, full_layer, "reference_ssl_l_full");
   }
   if (paths.transpose) {
     MeasureTranspose(report, harness, rng, BigShape());

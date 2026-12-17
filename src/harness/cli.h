@@ -185,7 +185,7 @@ inline constexpr FlagSpec kFlagSpecs[] = {
     // `--batch` describes different existing workloads in these commands.
     NANOCHAT_FLAG("--batch", kInt, "N", "8", true, "batch size",
                   "train eval sft eval_bench step_bench roofline",
-                  "eval_bench=32,roofline=16"),
+                  "eval_bench=32,roofline=27"),
     NANOCHAT_FLAG("--grad-accum", kInt, "N", "1", true,
                   "micro-batches per optimizer step",
                   "train sft roofline step_bench", "sft=-1"),
@@ -354,7 +354,7 @@ inline constexpr FlagSpec kFlagSpecs[] = {
     NANOCHAT_FLAG("--seq", kModel, "N", "2048", true, "sequence length",
                   "train eval generate score sft rl_worker roofline eval_bench "
                   "step_bench",
-                  "roofline=1024"),
+                  "roofline=2048"),
     NANOCHAT_FLAG("--vocab", kModel, "N", "32768", true, "vocabulary size",
                   "train eval generate score sft rl_worker roofline eval_bench "
                   "step_bench",

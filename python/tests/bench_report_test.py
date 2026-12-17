@@ -94,7 +94,7 @@ class BenchReportTest(unittest.TestCase):
 
     def test_compare_to_baseline_passes_and_fails(self) -> None:
         entry = {
-            "name": "step_bench_big_profile",
+            "name": "step_bench_reference_anchor",
             "rows": [{"name": "step_bench:step", "ms": 10.0},
                      {"name": "step_bench:forward", "ms": 3.4}],
         }

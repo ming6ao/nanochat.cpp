@@ -187,10 +187,9 @@ struct ModelPlan {
 };
 
 // The throughput shape of the reference: 20 layers of width 1280, ten query
-// heads over five key-value heads, 1024 tokens of context, a 32768 word
-// vocabulary, and the `SSL` window. It is the `big` profile of the chain and
-// the shape `profiles/pgo/big` measures, so a bound and a measurement state one
-// shape.
+// heads over five key-value heads, 2048 tokens of context, a 32768 word
+// vocabulary, and the `SSL` window. It is the `anchor_reference` profile of the
+// chain, so a bound and a measurement state one shape.
 //
 // The estimator's fields it does not set keep the `Config` default, exactly as
 // a caller that passes the shape as flags leaves them. That is what makes the
@@ -198,7 +197,7 @@ struct ModelPlan {
 Config ReferenceThroughputConfig();
 
 // The plan that pairs with `ReferenceThroughputConfig`: one micro-batch of
-// sixteen sequences, which is 16384 tokens per optimizer step, and the
+// twenty-seven sequences, which is 55296 tokens per optimizer step, and the
 // reference token budget of 5.84 billion at ratio 8, with the five Polar
 // Express iterations the shipped optimizer runs, read against the `h100` rate
 // table. A run length is in the plan because a step bound alone says nothing
