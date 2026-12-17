@@ -50,6 +50,7 @@ def record(line):
 
 
 step = 0
+stream = None
 for raw in sys.stdin:
     line = raw.rstrip("\\n")
     record(line)
@@ -79,6 +80,64 @@ for raw in sys.stdin:
                  ",".join(str(value) for value in lengths),
                  ",".join(str(value) for value in masks),
                  ",".join(str(value) for value in tokens)))
+    elif kind == "stream_begin":
+        num_prompts = int(fields["num_prompts"])
+        prompt_len = int(fields["prompt_len"])
+        num_samples = int(fields["num_samples"])
+        max_tokens = int(fields["max_tokens"])
+        prompts = [int(value) for value in fields["prompts"].split(",")]
+        rows = []
+        for row in range(num_prompts * num_samples):
+            start = (row // num_samples) * prompt_len
+            prompt = prompts[start:start + prompt_len]
+            forced_tokens = os.environ.get("FAKE_WORKER_GENERATED")
+            if forced_tokens:
+                generated = [int(value) for value in forced_tokens.split(",")]
+            else:
+                generated = [7, 8] if row % 2 == 0 else [9]
+            rows.append({{"prompt": prompt, "generated": generated, "pos": 0,
+                          "emitted": 0, "active": True}})
+        stream = {{"rows": rows, "max_tokens": max_tokens}}
+        emit("stream_begin ok=1 rows=%d" % len(rows))
+    elif kind == "stream_step":
+        if stream is None:
+            emit("stream_step ok=0 error=no_stream")
+            continue
+        forced = [-1] * len(stream["rows"])
+        if "forced" in fields and fields["forced"]:
+            forced = [int(value) for value in fields["forced"].split(",")]
+        tokens, masks, active = [], [], 0
+        for row, value in zip(stream["rows"], forced):
+            if not row["active"]:
+                tokens.append(-1)
+                masks.append(0)
+                continue
+            if value >= 0:
+                token = value
+                mask = 0
+            elif row["pos"] < len(row["generated"]):
+                token = row["generated"][row["pos"]]
+                row["pos"] += 1
+                mask = 1
+            else:
+                row["active"] = False
+                tokens.append(-1)
+                masks.append(0)
+                continue
+            row["emitted"] += 1
+            if row["emitted"] >= stream["max_tokens"]:
+                row["active"] = False
+            tokens.append(token)
+            masks.append(mask)
+            if row["active"]:
+                active += 1
+        emit("stream_step ok=1 active=%d tokens=%s masks=%s" % (
+            active,
+            ",".join(str(value) for value in tokens),
+            ",".join(str(value) for value in masks)))
+    elif kind == "stream_end":
+        stream = None
+        emit("stream_end ok=1")
     elif kind == "advantage":
         step += 1
         targets = [int(value) for value in fields["targets"].split(",")]
@@ -135,11 +194,12 @@ class _FakeTokenizer:
     }
 
     def encode(self, text):
-        return [10 + (ord(char) % 20) for char in text]
+        return [ord(char) for char in text]
 
     def decode(self, ids):
         table = {7: "a", 8: "b", 9: "c"}
-        return "".join(table.get(int(value), "?") for value in ids)
+        return "".join(table.get(int(value), chr(int(value)))
+                       for value in ids)
 
     def encode_special(self, name):
         return self.special_tokens.get(name, -1)
@@ -350,7 +410,7 @@ class RlTest(unittest.TestCase):
     def test_pipe_protocol_requests(self) -> None:
         rl.run(_Reply(), [CONVERSATION, CONVERSATION], num_samples=2, steps=1,
                config=_config(), tokenizer=_FakeTokenizer(), worker=self.worker,
-               env=self.env, seed=0)
+               env=self.env, seed=0, tool_forcing=False)
         lines = self.log.read_text(encoding="utf-8").strip().splitlines()
         kinds = [line.split(" ")[0] for line in lines]
         self.assertEqual(kinds[:2], ["rollout", "advantage"])
@@ -375,6 +435,29 @@ class RlTest(unittest.TestCase):
         self.assertEqual(weights.count(0.5), 4)
         self.assertEqual(weights.count(-0.5), 2)
         self.assertEqual(weights.count(0.0), len(weights) - 6)
+
+    def test_stream_protocol_and_tool_forcing(self) -> None:
+        env = dict(self.env)
+        env["FAKE_WORKER_GENERATED"] = "6,49,43,49,7"
+        report = rl.run(
+            _Reply(), [CONVERSATION], num_samples=1, steps=1,
+            config=_config(), tokenizer=_FakeTokenizer(), worker=self.worker,
+            env=env, seed=0)
+        self.assertEqual(report.steps, 1)
+        lines = self.log.read_text(encoding="utf-8").strip().splitlines()
+        kinds = [line.split(" ")[0] for line in lines]
+        self.assertEqual(kinds[0], "stream_begin")
+        self.assertIn("stream_step", kinds)
+        self.assertIn("stream_end", kinds)
+        forced_requests = [line for line in lines
+                           if line.startswith("stream_step ")]
+        forced_values = [line.split("forced=")[1].split()[0]
+                         for line in forced_requests]
+        self.assertIn("8", forced_values)
+        self.assertIn("50", forced_values)
+        self.assertIn("9", forced_values)
+        self.assertLess(forced_values.index("8"), forced_values.index("50"))
+        self.assertLess(forced_values.index("50"), forced_values.index("9"))
 
     def test_run_rejects_empty_prompts(self) -> None:
         with self.assertRaises(rl.RlError):

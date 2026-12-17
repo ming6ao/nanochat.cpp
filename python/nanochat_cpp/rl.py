@@ -35,6 +35,7 @@ This module imports only the Python standard library and the sibling
 
 from __future__ import annotations
 
+import collections
 import dataclasses
 import os
 import subprocess
@@ -281,6 +282,32 @@ class _Worker:
             fields["stop_ids"] = _format_ints(stop_ids)
         return self._send("rollout", fields)
 
+    def stream_begin(self, prompts: Sequence[int], prompt_len: int,
+                     num_prompts: int, num_samples: int, max_tokens: int,
+                     temperature: float, top_k: int, seed: int,
+                     stop_ids: Sequence[int], bos_id: int) -> dict[str, str]:
+        fields: dict[str, object] = {
+            "prompt_len": prompt_len,
+            "num_prompts": num_prompts,
+            "prompts": _format_ints(prompts),
+            "num_samples": num_samples,
+            "max_tokens": max_tokens,
+            "temperature": _format_float(temperature),
+            "top_k": top_k,
+            "seed": seed,
+            "stop_ids": _format_ints(stop_ids),
+            "bos_id": bos_id,
+        }
+        return self._send("stream_begin", fields)
+
+    def stream_step(self, forced: Sequence[int]) -> dict[str, str]:
+        return self._send("stream_step", {
+            "forced": _format_ints(forced),
+        })
+
+    def stream_end(self) -> dict[str, str]:
+        return self._send("stream_end", {})
+
     def advantage(self, tokens: Sequence[int], targets: Sequence[int],
                   weights: Sequence[float], batch: int, seq: int,
                   num_passes: int, examples_per_rank: int) -> dict[str, str]:
@@ -405,6 +432,80 @@ def _advantage_batch(rows_tokens: list[list[int]], rows_masks: list[list[int]],
     return tokens, targets, weights, seq
 
 
+def _stream_rollout(client: _Worker, tokenizer, prompt_rows: Sequence[Sequence[int]],
+                    num_samples: int, max_tokens: int, temperature: float,
+                    top_k: int, seed: int, stop_ids: Sequence[int]) -> tuple[list[list[int]], list[list[int]]]:
+    """Stream one RL rollout and apply the calculator hook on the bridge.
+
+    The worker emits one token column per request; the bridge decodes a python
+    block, evaluates the calculator, and sends the next forced id for each row.
+    A forced id is written with mask 0 and the worker feeds it through its KV
+    cache exactly like a sampled token (docs/parity.md item P1).
+    """
+    num_prompts = len(prompt_rows)
+    prompt_len = len(prompt_rows[0]) if prompt_rows else 0
+    flat_prompts = [token for row in prompt_rows for token in row]
+    num_rows = num_prompts * num_samples
+    row_prompts = [[int(token) for token in prompt_rows[p]]
+                   for p in range(num_prompts)
+                   for _ in range(num_samples)]
+    tokens_rows = [list(row) for row in row_prompts]
+    masks_rows = [[0] * len(row) for row in row_prompts]
+    forced: list[collections.deque] = [collections.deque()
+                                       for _ in range(num_rows)]
+    in_python = [False] * num_rows
+    expression: list[list[int]] = [[] for _ in range(num_rows)]
+    py_start = _special_id(tokenizer, "<|python_start|>")
+    py_end = _special_id(tokenizer, "<|python_end|>")
+    out_start = _special_id(tokenizer, "<|output_start|>")
+    out_end = _special_id(tokenizer, "<|output_end|>")
+    terminator = _special_id(tokenizer, "<|assistant_end|>")
+    can_force = min(py_start, py_end, out_start, out_end) >= 0
+    client.stream_begin(flat_prompts, prompt_len, num_prompts, num_samples,
+                        max_tokens, temperature, top_k, seed, stop_ids, -1)
+    try:
+        for _ in range(max_tokens):
+            column = [queue.popleft() if queue else -1 for queue in forced]
+            reply = client.stream_step(column)
+            tokens = _parse_ints(reply.get("tokens", ""))
+            masks = _parse_ints(reply.get("masks", ""))
+            if len(tokens) != num_rows or len(masks) != num_rows:
+                raise RlError(
+                    f"the RL worker returned {len(tokens)} tokens and "
+                    f"{len(masks)} masks for {num_rows} rows")
+            active = int(reply.get("active", "0"))
+            for row, token in enumerate(tokens):
+                if token < 0:
+                    continue
+                tokens_rows[row].append(int(token))
+                masks_rows[row].append(int(masks[row]))
+                if can_force:
+                    if token == py_start:
+                        in_python[row] = True
+                        expression[row] = []
+                    elif token == py_end and in_python[row]:
+                        in_python[row] = False
+                        if expression[row]:
+                            text = tokenizer.decode(expression[row])
+                            result = chat.use_calculator(text)
+                            if result is not None:
+                                forced[row].append(out_start)
+                                forced[row].extend(
+                                    int(value) for value in tokenizer.encode(result))
+                                forced[row].append(out_end)
+                        expression[row] = []
+                    elif in_python[row]:
+                        expression[row].append(int(token))
+            if active <= 0:
+                break
+    finally:
+        try:
+            client.stream_end()
+        except RlError:
+            pass
+    return tokens_rows, masks_rows
+
+
 def _spawn(argv: Sequence[str], tool: _toolchain.Toolchain,
            env: dict[str, str], direct: bool) -> subprocess.Popen:
     """Start the worker, directly or through ``tools/nanochat train``."""
@@ -439,6 +540,7 @@ def run(task, prompts: Sequence[dict], num_samples: int = DEFAULT_NUM_SAMPLES,
         max_tokens: int = DEFAULT_MAX_TOKENS, temperature: float = 1.0,
         top_k: int = 0, seed: int = DEFAULT_SEED,
         stop_ids: Sequence[int] | None = None, stop_id: int | None = None,
+        tool_forcing: bool = True,
         num_passes: int = 1, examples_per_rank: int | None = None,
         save_final: bool = True,
         on_step: Callable[[int, float, float, list[float]], None] | None = None,
@@ -469,6 +571,9 @@ def run(task, prompts: Sequence[dict], num_samples: int = DEFAULT_NUM_SAMPLES,
     The worker is started directly when ``NANOCHAT_SANDBOX_BACKEND`` is
     ``none``, and through ``tools/nanochat train -- <worker>`` otherwise. The
     remaining keyword arguments tune the rollout and the normalization.
+    ``tool_forcing`` streams one column per step and lets the bridge apply the
+    calculator hook (docs/parity.md item P1); ``False`` uses the batched
+    ``rollout`` message.
     """
     prompt_list = list(prompts)
     if not prompt_list:
@@ -536,11 +641,17 @@ def run(task, prompts: Sequence[dict], num_samples: int = DEFAULT_NUM_SAMPLES,
         examples_per_rank = int(examples_per_rank)
 
         for step in range(1, steps + 1):
-            reply = client.rollout(
-                flat_prompts, prompt_len, num_prompts, num_samples, max_tokens,
-                temperature, top_k, seed + step - 1, terminals, -1,
-                terminal_id)
-            rows_tokens, rows_masks = _split_rows(reply, num_prompts * num_samples)
+            if tool_forcing:
+                rows_tokens, rows_masks = _stream_rollout(
+                    client, tokenizer, padded, num_samples, max_tokens,
+                    temperature, top_k, seed + step - 1, terminals)
+            else:
+                reply = client.rollout(
+                    flat_prompts, prompt_len, num_prompts, num_samples,
+                    max_tokens, temperature, top_k, seed + step - 1, terminals,
+                    -1, terminal_id)
+                rows_tokens, rows_masks = _split_rows(
+                    reply, num_prompts * num_samples)
             rewards: list[float] = []
             for index in range(num_prompts):
                 for sample in range(num_samples):

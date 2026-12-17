@@ -189,6 +189,68 @@ std::vector<Record> RunRlTrace(const Config& config, Stats* stats) {
 
   Stats local;
   Stats* out = stats != nullptr ? stats : &local;
+
+  // --- SFT arithmetic phase ----------------------------------------------
+  // A fresh model at the same seed runs one masked weighted SFT step. The
+  // supervised span is the second half of each row; the first half targets
+  // stay -1 and carry weight 0. Targets use the same next-token shift as RL.
+  {
+    absl::StatusOr<std::unique_ptr<Model>> sft_created = Model::Create(config);
+    if (!sft_created.ok()) {
+      throw std::runtime_error("cannot create the SFT-trace model: " +
+                               std::string(sft_created.status().message()));
+    }
+    std::unique_ptr<Model> sft_model = std::move(*sft_created);
+    sft_model->InitWeights(kTraceSeed);
+    std::unique_ptr<Optimizer> sft_optimizer =
+        CreateOptimizer(sft_model.get(), opt, scheduler);
+    if (sft_optimizer == nullptr) {
+      throw std::runtime_error("cannot create the SFT-trace optimizer");
+    }
+    std::vector<int> sft_tokens(static_cast<std::size_t>(batch) * seq);
+    for (int i = 0; i < batch * seq; ++i) {
+      sft_tokens[static_cast<std::size_t>(i)] = (i * 7 + 3) % vocab;
+    }
+    std::vector<int> sft_targets(static_cast<std::size_t>(batch) * seq, -1);
+    std::vector<float> sft_weights(static_cast<std::size_t>(batch) * seq, 0.0f);
+    int sft_valid = 0;
+    for (int row = 0; row < batch; ++row) {
+      for (int p = 0; p < seq - 1; ++p) {
+        // The supervised token span is positions [seq/2, seq): target token
+        // sits at p + 1, so valid targets are at p in [seq/2 - 1, seq - 2].
+        if (p + 1 >= seq / 2) {
+          const int index = row * seq + p;
+          sft_targets[static_cast<std::size_t>(index)] =
+              sft_tokens[static_cast<std::size_t>(row * seq + p + 1)];
+          sft_weights[static_cast<std::size_t>(index)] = 1.0f;
+          ++sft_valid;
+        }
+      }
+    }
+    records.push_back(
+        Int32VectorRecord("sft/tokens", sft_tokens.data(),
+                          static_cast<std::int64_t>(sft_tokens.size())));
+    records.push_back(
+        Int32VectorRecord("sft/targets", sft_targets.data(),
+                          static_cast<std::int64_t>(sft_targets.size())));
+    records.push_back(numerics::Fp32VectorRecord(
+        "sft/weights", sft_weights.data(),
+        static_cast<std::int64_t>(sft_weights.size())));
+    records.push_back(Int32Record("sft/valid_targets", sft_valid));
+    sft_model->ZeroGrad();
+    const float sft_loss = sft_model->ForwardLoss(
+        sft_tokens.data(), sft_targets.data(), batch, seq);
+    sft_model->BackwardWeighted(sft_weights.data(), 1.0f);
+    sft_optimizer->Step(1);
+    records.push_back(Fp32Record("sft/loss", sft_loss));
+    records.push_back(Fp32Record("sft/grad_norm", sft_optimizer->GradNorm()));
+    for (const ParamView& view : sft_model->params()) {
+      const double norm = L2Norm(view.value, view.count);
+      records.push_back(Fp32Record(std::string("sft/param_l2/") + view.name,
+                                   static_cast<float>(norm)));
+    }
+  }
+
   for (int step = 1; step <= kSteps; ++step) {
     GenerateParams params;
     params.num_samples = 1;

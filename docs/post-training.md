@@ -213,9 +213,10 @@ step schedule and `Scheduler::LrMultiplier`.
 For each training example, per step:
 
 1. `render_for_completion` gives the prompt tokens.
-2. `GenerateBatch` samples `num_samples` completions. It uses the temperature,
-   the top-k value, `max_new_tokens`, and a per-sampling-step seed. It returns
-   token ids and masks.
+2. The streaming rollout samples `num_samples` completions one token column at
+   a time. It uses the temperature, the top-k value, `max_new_tokens`, and a
+   per-sampling-step seed. The bridge applies the calculator tool and returns
+   forced ids; the worker emits token ids and masks.
 3. The bridge decodes the samples, computes the reward, and forms
    `advantage = reward - mean(reward)` across the samples of that example.
    Phase 6 replaces this baseline with the group-relative form.
@@ -227,17 +228,13 @@ For each training example, per step:
    the final position has no target. Prompt and forced-output targets stay
    `-1` with weight 0.
 
-The calculator tool is the one structural difference from SFT. The reference
-engine detects a python block, evaluates the expression, and forces the output
-tokens. That step needs decoding inside the generation loop. A
-tokenizer-agnostic C++ engine cannot do it. Two options exist:
-
-- **MVP:** `GenerateBatch` does not force tool outputs. The model samples its own
-  `<|python_start|>` blocks. The bridge reads the reward from the final `####`
-  answer.
-- **Parity:** a streaming `chat_engine` protocol. The bridge receives one token
-  column at a time, decodes python blocks, and sends forced tokens back. An
-  interactive `chat_cli` needs the same protocol.
+The calculator tool uses the streaming worker protocol. The worker emits one
+token column per request; the Python bridge decodes a python block between
+`<|python_start|>` and `<|python_end|>`, evaluates the expression with the
+shared `use_calculator` rule, and sends the next forced id per row. The worker
+feeds each forced id through its KV cache with mask 0, so cache position and
+token count stay exact. The reward reads the final `####` answer. This closes
+parity item P1; `//python:rl_test` covers the stream protocol and forced ids.
 
 ### Objective
 
@@ -291,10 +288,10 @@ Modal container the run holds one container, and `fetch_stage` in
 `tools/modal/app.py` reads the warm start from the `nanochat-weights` Volume.
 So a warm start is one download, and it never needs an image build.
 
-The smoke shape holds 32 rollouts per step. At 256 completion tokens each, the
-rollout reply is one line of about 15000 integers, which is about 75 KiB. The
-pipe carries that. A larger batch needs the reply split across messages, which
-is part of Phase 8.
+The smoke shape holds 32 rollouts per step. The streaming rollout sends one
+token column per step, so the reply stays one short line. The batched
+`rollout` fallback used for runs without tool forcing returns whole rows; at
+256 completion tokens each, its reply is about 75 KiB for the smoke shape.
 
 The container commits the `nanochat-runs` Volume every ten seconds, and a
 client sees a record only after a commit. A crash between two commits loses
@@ -427,7 +424,7 @@ and the notebook concerns — is in [the notebooks](hosts.md#the-notebooks).
 | Hand-rolled | The full loop | Yes, today |
 | Facade | `nc.rl.run(...)`, no loop | Delivered |
 | Batched and fast | The same call, many prompts | Delivered in C++; the C ABI shim is not |
-| Tool-forced parity | The same call | The mechanism exists; not yet wired |
+| Tool-forced parity | The same call | Delivered through the streaming worker protocol |
 
 ### The chain: one job file, three stages
 

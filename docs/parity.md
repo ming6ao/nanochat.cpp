@@ -34,7 +34,7 @@ Status values:
 | E3 | `equivalent` | evaluation | reference checkpoints converted torch -> the checkpoint container |
 | E4 | `equivalent` | evaluation | CORE and chat scoring use the C++ forward with reference task logic |
 | E5 | `out-of-scope` | evaluation | no distributed evaluation |
-| P1 | `open` | post-training | calculator tool absent in the MVP; the model samples its own python blocks |
+| P1 | `closed` | post-training | the RL streaming rollout decodes python blocks, evaluates the calculator, and forces the output tokens through the KV cache |
 | P2 | `open` | post-training | the file-driven `rl_step` subcommand makes the rollouts lag one optimizer step |
 | P3 | `equivalent` | post-training | SFT starts from a converted reference base checkpoint |
 | P4 | `closed` | post-training | SFT data: the render ids, the mask, the mixture order, and the packed rows match the reference |
@@ -224,24 +224,23 @@ as nanochat.cpp's own seeded distribution.
 
 ### P1 — Calculator tool
 
-**Status:** `open`. The reference `scripts/chat_rl.py` runs a calculator tool
-inside the generation loop. The engine detects a python block between
-`<|python_start|>` and `<|python_end|>`, evaluates the expression, and forces
-the result tokens. The `GenerateBatch` primitive never decodes text, because
-it is tokenizer-agnostic. The MVP cannot force the tool output, so the model
-samples its own python blocks. The bridge reads the reward from the final
-`####` answer.
+**Status:** `closed`. The reference `scripts/chat_rl.py` runs a calculator tool
+inside the generation loop. The nanochat.cpp RL bridge now uses the streaming
+worker protocol: the worker emits one token column at a time, the Python
+bridge decodes a python block between `<|python_start|>` and `<|python_end|>`,
+evaluates the expression with `nanochat_cpp.chat.use_calculator`, and sends
+the next forced id per row. The worker feeds each forced id through its KV
+cache with mask 0, the same way `GenerateBatchWithHook` does. The reward still
+reads the final `####` answer.
 
-**Impact:** the RL reward and the GSM8K pass rate can differ from the
-reference. The reference supplies exact arithmetic results. The MVP relies on
-the arithmetic of the model.
+**Impact:** the RL rollout matches the reference calculator behavior. The
+model no longer samples its own python output.
 
-**Evidence:** none yet. The RL parity fixture (`post-training.md`
-[rollout](post-training.md#rollout)) is the gate.
+**Evidence:** `//python:rl_test` covers the stream protocol and a forced
+calculator result; `//python:rl_emulated_test` drives the real worker through
+the streaming path on the selected backend.
 
-**Fix direction:** the streaming `chat_engine` protocol in `post-training.md`
-[data and shape](#data-and-shape). The bridge receives one token column at a
-time, decodes python blocks, and sends the forced tokens back.
+**Fix direction:** complete. The remaining post-training parity item is P2.
 
 ### P2 — File-driven RL step
 

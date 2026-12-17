@@ -286,10 +286,11 @@ vocabulary size. The namespace is derived from `HfApi.whoami()`, and
 
 ### Reinforcement learning in a notebook
 
-The hand-rolled loop, the one-call facade, the persistent worker, and the
-three-stage chain of [the chain: one job file, three
+The hand-rolled loop, the one-call facade, the persistent worker, the
+streaming calculator tool forcing, and the three-stage chain of [the chain:
+one job file, three
 stages](post-training.md#the-chain-one-job-file-three-stages) exist. The
-multi-prompt C ABI binding and the tool-forcing driver are not implemented.
+multi-prompt C ABI binding remains separate from the Python worker protocol.
 
 This section shows how to run reinforcement learning (RL) in a notebook.
 [Implementations](distributed.md#implementations) of this page and `docs/distributed.md` [The training seam between
@@ -352,8 +353,10 @@ A long-lived process holds the model and the optimizer. It speaks a pipe
 protocol with the Python bridge. One step has seven parts.
 
 1. Python renders a batch of prompts.
-2. Python sends a `rollout` message.
-3. The worker generates rows and returns them.
+2. Python sends `stream_begin`, then one `stream_step` per column. The bridge
+   decodes python blocks, evaluates the calculator, and sends forced ids back.
+3. The worker advances one token column and returns it, or the batched
+   `rollout` message returns whole rows when tool forcing is off.
 4. Python scores the rows and computes the advantage.
 5. Python sends an `advantage` message with weights.
 6. The worker runs one RL step. The step is `ForwardLoss`, then

@@ -130,6 +130,28 @@ TEST(RlTraceTest, MatchesGolden) {
   }
   EXPECT_EQ(checked, static_cast<int>(got.size()));
 
+  // The SFT phase uses the same next-token shift over its supervised second
+  // half: targets outside that span stay -1 and weights are one only there.
+  {
+    const int32_t sft_valid = golden.Get("sft/valid_targets").scalar_int();
+    EXPECT_EQ(sft_valid, nanochat::rltrace::kNumPrompts *
+                             (nanochat::rltrace::kRowLen / 2));
+    const Tensor& tokens = golden.Get("sft/tokens");
+    const Tensor& targets = golden.Get("sft/targets");
+    const int* token_data = reinterpret_cast<const int*>(tokens.i32());
+    const int* target_data = reinterpret_cast<const int*>(targets.i32());
+    const int seq = nanochat::rltrace::kRowLen;
+    for (int row = 0; row < nanochat::rltrace::kNumPrompts; ++row) {
+      for (int p = 0; p < seq; ++p) {
+        const int index = row * seq + p;
+        const bool supervised = p + 1 < seq && p + 1 >= seq / 2;
+        const int want = supervised ? token_data[index + 1] : -1;
+        EXPECT_EQ(target_data[index], want)
+            << "SFT trace target at row " << row << " position " << p;
+      }
+    }
+  }
+
   // The recorded layout pins the shifted rule. The first sampled target sits
   // at prompt_len - 1, the prompt targets stay -1, and there is one target per
   // sampled token.

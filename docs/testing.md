@@ -95,15 +95,17 @@ tools/nanochat test //tests:replay_test
 # identities and finite-difference checks.
 tools/nanochat test --config=cudasim --config=sim //backends/cudasim:seam_test
 
-# The compact RL trace, its shifted target layout, and the emulated worker
-# bridge (about 108 s and 158 s at the measured shape).
+# The compact traces and the emulated worker bridges (about 147 s, 81 s,
+# 147 s, and 50 s at the measured shapes).
 tools/nanochat test --config=cudasim --config=sim //tests:rl_trace_test
+tools/nanochat test --config=cudasim --config=sim //tests:numerics_emulator_test
 tools/nanochat test --config=cudasim --config=sim //python:rl_emulated_test
+tools/nanochat test --config=cudasim --config=sim //python:sft_emulated_test
 
 # The model, from the device sources: the forward, the backward, the first
-# optimizer step, the compact RL trace, and the emulated RL worker against the
-# committed fixtures. About 370 s, so it rides a wave boundary and not the
-# per-commit gate.
+# optimizer step, the compact traces, and the emulated SFT and RL workers
+# against the committed fixtures. About 600 s, so it rides a wave boundary and
+# not the per-commit gate.
 tools/nanochat test --config=cudasim --suite graph
 
 # Compile the CUDA backend for the target architecture, and stop.

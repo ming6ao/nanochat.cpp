@@ -16,6 +16,7 @@
 #include <utility>
 #include <vector>
 
+#include "nanochat/sampler.h"
 #include "nanochat/scheduler.h"
 #include "src/harness/cli.h"
 #include "src/harness/rl.h"
@@ -169,6 +170,21 @@ void Emit(std::ostream& out, const std::string& line) {
   out.flush();
 }
 
+// The per-row, per-step seed mix of `src/graph/generate.cc`. Keeping the same
+// formula lets a streaming rollout agree with a batched rollout at one seed.
+std::uint64_t StreamMixSeed(std::uint64_t seed, std::uint64_t index,
+                            std::uint64_t step) {
+  const std::uint64_t lanes[2] = {index, step};
+  std::uint64_t mixed = seed;
+  for (const std::uint64_t lane : lanes) {
+    mixed += lane * 0x9e3779b97f4a7c15ULL;
+    mixed = (mixed ^ (mixed >> 30)) * 0xbf58476d1ce4e5b9ULL;
+    mixed = (mixed ^ (mixed >> 27)) * 0x94d049bb133111ebULL;
+    mixed ^= mixed >> 31;
+  }
+  return mixed;
+}
+
 // --- Request handlers ------------------------------------------------------
 
 std::string HandleRollout(RlWorker* worker, const Message& message) {
@@ -260,6 +276,98 @@ std::string HandleRollout(RlWorker* worker, const Message& message) {
   response += " masks=" + JoinBytes(masks);
   response += " tokens=" + JoinInts(tokens);
   return response;
+}
+
+std::string HandleStreamBegin(RlWorker* worker, const Message& message) {
+  const std::string type = "stream_begin";
+  int prompt_len = 0;
+  int num_prompts = 0;
+  int num_samples = 0;
+  int max_tokens = 0;
+  int top_k = 0;
+  int stop_id = -1;
+  int bos_id = -1;
+  if (!GetInt(message, "prompt_len", &prompt_len) || prompt_len <= 0) {
+    return Error(type, "prompt_len_must_be_positive");
+  }
+  if (!GetInt(message, "num_prompts", &num_prompts) || num_prompts <= 0) {
+    return Error(type, "num_prompts_must_be_positive");
+  }
+  if (!GetInt(message, "num_samples", &num_samples) || num_samples <= 0) {
+    return Error(type, "num_samples_must_be_positive");
+  }
+  if (!GetInt(message, "max_tokens", &max_tokens) || max_tokens <= 0) {
+    return Error(type, "max_tokens_must_be_positive");
+  }
+  if (!GetIntDefault(message, "top_k", 0, &top_k) || top_k < 0) {
+    return Error(type, "top_k_must_be_nonnegative");
+  }
+  if (!GetIntDefault(message, "stop_id", -1, &stop_id)) {
+    return Error(type, "bad_stop_id");
+  }
+  if (!GetIntDefault(message, "bos_id", -1, &bos_id)) {
+    return Error(type, "bad_bos_id");
+  }
+  float temperature = 1.0f;
+  std::uint64_t seed = 42;
+  if (!GetFloatDefault(message, "temperature", 1.0f, &temperature)) {
+    return Error(type, "bad_temperature");
+  }
+  if (!GetU64Default(message, "seed", 42, &seed)) {
+    return Error(type, "bad_seed");
+  }
+  std::vector<int> prompts;
+  if (!GetIntList(message, "prompts", &prompts)) {
+    return Error(type, "missing_prompts");
+  }
+  if (static_cast<std::int64_t>(prompts.size()) !=
+      static_cast<std::int64_t>(num_prompts) * prompt_len) {
+    return Error(type, "prompts_size_mismatch");
+  }
+  std::vector<int> stop_ids;
+  if (Field(message, "stop_ids") != nullptr) {
+    if (!GetIntList(message, "stop_ids", &stop_ids) ||
+        static_cast<int>(stop_ids.size()) != num_samples) {
+      return Error(type, "stop_ids_size_mismatch");
+    }
+  }
+  const absl::Status status = worker->StreamBegin(
+      prompts, num_prompts, prompt_len, num_samples, max_tokens, temperature,
+      top_k, seed, stop_id, bos_id, stop_ids);
+  if (!status.ok()) {
+    return Error(type, std::string(status.message()));
+  }
+  std::string response = type;
+  response += " ok=1 rows=" + std::to_string(num_prompts * num_samples);
+  return response;
+}
+
+std::string HandleStreamStep(RlWorker* worker, const Message& message) {
+  const std::string type = "stream_step";
+  std::vector<int> forced;
+  if (Field(message, "forced") != nullptr &&
+      !GetIntList(message, "forced", &forced)) {
+    return Error(type, "bad_forced");
+  }
+  std::vector<int> tokens;
+  std::vector<int> masks;
+  int active = 0;
+  const absl::Status status =
+      worker->StreamStep(forced, &tokens, &masks, &active);
+  if (!status.ok()) {
+    return Error(type, std::string(status.message()));
+  }
+  std::string response = type;
+  response += " ok=1 active=" + std::to_string(active);
+  response += " tokens=" + JoinInts(tokens);
+  response += " masks=" + JoinInts(masks);
+  return response;
+}
+
+std::string HandleStreamEnd(RlWorker* worker, const Message& message) {
+  (void)message;
+  worker->StreamEnd();
+  return "stream_end ok=1";
 }
 
 std::string HandleAdvantage(RlWorker* worker, const Message& message) {
@@ -379,6 +487,116 @@ void RlWorker::Generate(const std::vector<int>& prompts, int num_prompts,
                       params, nullptr, out);
 }
 
+absl::Status RlWorker::StreamBegin(const std::vector<int>& prompts,
+                                   int num_prompts, int prompt_len,
+                                   int num_samples, int max_tokens,
+                                   float temperature, int top_k,
+                                   std::uint64_t seed, int stop_id, int bos_id,
+                                   const std::vector<int>& stop_ids) {
+  StreamEnd();
+  if (model_ == nullptr) return absl::FailedPreconditionError("no_model");
+  stream_ = StreamState{};
+  stream_.active = true;
+  stream_.num_prompts = num_prompts;
+  stream_.num_samples = num_samples;
+  stream_.max_tokens = max_tokens;
+  stream_.temperature = temperature;
+  stream_.top_k = top_k;
+  stream_.seed = seed;
+  stream_.rows.resize(static_cast<std::size_t>(num_prompts) * num_samples);
+  for (int p = 0; p < num_prompts; ++p) {
+    std::vector<int> effective;
+    if (bos_id >= 0) effective.push_back(bos_id);
+    effective.insert(
+        effective.end(),
+        prompts.begin() + static_cast<std::ptrdiff_t>(p * prompt_len),
+        prompts.begin() + static_cast<std::ptrdiff_t>((p + 1) * prompt_len));
+    if (effective.empty()) {
+      return absl::InvalidArgumentError("empty_prompt");
+    }
+    const int capacity = static_cast<int>(effective.size()) + max_tokens + 1;
+    for (int s = 0; s < num_samples; ++s) {
+      const int r = p * num_samples + s;
+      StreamRow& row = stream_.rows[static_cast<std::size_t>(r)];
+      row.cache = CreateKvCache(config_, capacity);
+      if (row.cache == nullptr) {
+        return absl::InternalError("cannot_create_cache");
+      }
+      const int prefill_len = static_cast<int>(effective.size()) - 1;
+      if (prefill_len > 0) {
+        Prefill(model_.get(), effective.data(), prefill_len, row.cache.get());
+      }
+      row.next = effective.back();
+      row.active = true;
+      if (!stop_ids.empty()) {
+        row.stop =
+            s < static_cast<int>(stop_ids.size()) ? stop_ids[s] : stop_id;
+      } else {
+        row.stop = stop_id;
+      }
+    }
+  }
+  return absl::OkStatus();
+}
+
+absl::Status RlWorker::StreamStep(const std::vector<int>& forced,
+                                  std::vector<int>* tokens,
+                                  std::vector<int>* masks, int* active) {
+  if (!stream_.active) return absl::FailedPreconditionError("no_stream");
+  const int rows = static_cast<int>(stream_.rows.size());
+  if (!forced.empty() && static_cast<int>(forced.size()) != rows) {
+    return absl::InvalidArgumentError("forced_size_mismatch");
+  }
+  tokens->assign(static_cast<std::size_t>(rows), -1);
+  masks->assign(static_cast<std::size_t>(rows), 0);
+  int alive = 0;
+  for (int r = 0; r < rows; ++r) {
+    StreamRow& row = stream_.rows[static_cast<std::size_t>(r)];
+    if (!row.active) continue;
+    SampleParams sample;
+    sample.temperature = stream_.temperature;
+    sample.top_k = stream_.top_k;
+    const int prompt = r / stream_.num_samples;
+    const int sample_index = r % stream_.num_samples;
+    sample.seed = StreamMixSeed(StreamMixSeed(stream_.seed, prompt, 0),
+                                sample_index, stream_.step);
+    const int candidate =
+        Decode(model_.get(), row.next, row.cache.get(), sample);
+    if (candidate < 0) {
+      row.active = false;
+      continue;
+    }
+    int token = candidate;
+    int mask = 1;
+    if (!forced.empty() && forced[static_cast<std::size_t>(r)] >= 0) {
+      token = forced[static_cast<std::size_t>(r)];
+      mask = 0;
+    }
+    if (row.stop >= 0 && token == row.stop) {
+      row.active = false;
+      continue;
+    }
+    (*tokens)[static_cast<std::size_t>(r)] = token;
+    (*masks)[static_cast<std::size_t>(r)] = mask;
+    row.next = token;
+    ++row.emitted;
+    if (row.emitted >= stream_.max_tokens) {
+      row.active = false;
+    } else {
+      ++alive;
+    }
+  }
+  ++stream_.step;
+  if (active != nullptr) *active = alive;
+  return absl::OkStatus();
+}
+
+void RlWorker::StreamEnd() {
+  stream_.active = false;
+  stream_.rows.clear();
+  stream_.step = 0;
+}
+
 absl::Status RlWorker::SaveCheckpoint(const std::string& path) {
   // The worker records the stage and the step it knows, so an RL checkpoint
   // says what produced it and a resumed run continues the schedule
@@ -411,6 +629,12 @@ int RlWorker::Serve(std::istream& in, std::ostream& out) {
     try {
       if (message.type == "rollout") {
         response = HandleRollout(this, message);
+      } else if (message.type == "stream_begin") {
+        response = HandleStreamBegin(this, message);
+      } else if (message.type == "stream_step") {
+        response = HandleStreamStep(this, message);
+      } else if (message.type == "stream_end") {
+        response = HandleStreamEnd(this, message);
       } else if (message.type == "advantage") {
         response = HandleAdvantage(this, message);
       } else if (message.type == "save") {

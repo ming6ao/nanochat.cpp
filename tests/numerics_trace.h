@@ -351,7 +351,8 @@ inline bool BoundedMeanHolds(float got, float want, const MeanBound& bound) {
 // lose a record.
 TraceComparison CompareTraces(const std::vector<Record>& got,
                               const oracle::Fixture& golden,
-                              const std::string& label);
+                              const std::string& label,
+                              bool require_all_sections = true);
 
 // Pins the host thread count to one before the first kernel call, so the CPU
 // trace does not depend on the sandbox thread budget. Call it first in main().
