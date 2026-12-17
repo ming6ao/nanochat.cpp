@@ -665,7 +665,8 @@ process stops with `unsupported pointwise pass: scale-add over 1310720
 elements`. The pass moves 7.86 MB where one launch of this GPU moves 10.05 MB,
 so it fails the fusion rule of `include/nanochat/pointwise_class.h`. Evaluation
 therefore has a floor of its own: 1675000 elements a call at hidden 1280, which
-is two sequences of 1024 tokens.
+is two sequences of 1024 tokens. A single-token decode is exempt because its
+shape cannot grow; a real-device generation run does not stop there.
 
 **The arena is the logits plane.** The evaluation arena reads about 0.061 MiB
 a row at this shape. It is 2.48 GiB at batch 32 and 69.53 GiB at batch 1152,

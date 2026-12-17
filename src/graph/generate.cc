@@ -230,7 +230,7 @@ class KvCacheImpl final : public KvCache {
     for (const FSlot& slot : float_slots) {
       bytes += static_cast<std::size_t>(slot.count) * sizeof(float);
     }
-    bytes += 256;  // alignment slack
+    bytes += 4096;  // alignment slack
 
     ws.arena.Reserve(bytes);
     ws.arena.Reset();
@@ -280,6 +280,9 @@ void RunInference(const InferenceView& view, const int* tokens, int num_tokens,
   const int t0 = kv->pos();
   const int t = num_tokens;
   if (t <= 0) return;
+  // A single-token decode cannot grow its pointwise passes to the traffic
+  // floor. Exempt only that step; prefill and training shapes keep the rule.
+  ops::PointwiseFloorExemption floor_exemption(t == 1);
   if (t0 + t > kv->capacity()) {
     std::fprintf(stderr,
                  "nanochat: KV cache overflow: need %d positions, capacity "
