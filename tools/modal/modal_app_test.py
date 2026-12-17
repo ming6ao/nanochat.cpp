@@ -220,7 +220,7 @@ class AppTest(unittest.TestCase):
         self.assertEqual(sorted(module.GPU_JOBS),
                          ["agreement_h100", "agreement_h200",
                           "attention_bench", "attention_check", "base_bench",
-                          "decode_bench",
+                          "big_step_bench", "decode_bench",
                           "decode_sanitize", "eval_bench", "gemm_bench",
                           "gemm_check", "gemm_profile", "grad_norm_bench",
                           "multi_bench",
@@ -256,7 +256,7 @@ class AppTest(unittest.TestCase):
         for name in ("gemm_bench", "attention_bench", "pointwise_bench",
                      "wgmma_bench", "gemm_profile", "muon_bench",
                      "rms_norm_bench", "grad_norm_bench", "qk_prep_bench",
-                     "decode_bench", "attention_check"):
+                     "big_step_bench", "decode_bench", "attention_check"):
             self.assertTrue(module.GPU_JOBS[name].takes_argv)
         self.assertFalse(module.GPU_JOBS["gemm_check"].takes_argv)
 
@@ -561,7 +561,7 @@ class ImageTest(unittest.TestCase):
         # Muon device gates are one Function, because one job runs both binaries.
         # The Muon stage's profile is one Function of its own, because a kernel
         # time question asks for sums and not for a rate report.
-        self.assertEqual(len(sdk.function_calls), 31)
+        self.assertEqual(len(sdk.function_calls), 32)
         for keywords in sdk.function_calls:
             volumes = keywords.get("volumes") or {}
             self.assertIn(self.app.CACHE_ROOT, volumes, keywords["name"])
@@ -967,6 +967,7 @@ class PipelineTest(_RemoteFixture):
                                          "agreement_h200",
                                          "bench_attention_h100",
                                          "bench_base_h100",
+                                         "bench_big_step_h100",
                                          "bench_decode_h100",
                                          "bench_eval_h100",
                                          "bench_gemm_h100",
@@ -1574,7 +1575,7 @@ class WeightsTest(unittest.TestCase):
                    for call in self.sdk.function_calls if "volumes" in call}
         # 26, the count of Functions: the two WGMMA row sets share one job, and
         # the two Muon device gates share one.
-        self.assertEqual(len(mounted), 31)
+        self.assertEqual(len(mounted), 32)
         for name, volumes in mounted.items():
             self.assertIn(self.app.CACHE_ROOT, volumes, name)
         with_runs = sorted(name for name, volumes in mounted.items()

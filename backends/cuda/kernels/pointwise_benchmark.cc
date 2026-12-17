@@ -27,6 +27,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <vector>
 
 #include "backends/cuda/kernels/pointwise_class.h"  // IWYU pragma: keep
 #include "backends/cuda/kernels/testing/bench_protocol.h"
@@ -53,6 +54,7 @@ using nanochat::dev::WindowTimer;
 using nanochat::kernels::Alloc;
 using nanochat::kernels::Free;
 using nanochat::kernels::Memset;
+using nanochat::kernels::PointwiseBackward;
 using nanochat::kernels::PointwiseForward;
 using nanochat::kernels::Synchronize;
 using nanochat::kernels::pointwise_class::Budget;
@@ -65,21 +67,57 @@ struct Row {
   long long count;
   const char* shape;
   const char* phase;
+  int row_width = 0;
+  int heads = 0;
+  int seq = 0;
 };
 
 // The rows, in the order the report states them. The counts are the model's
 // own: the MLP activation is `rows * 4 * hidden`, and the residual add is `rows
 // * hidden`. The last row is the demo profile's activation, which the class
 // refuses because one call would report a launch and not a rate.
+constexpr long long kBigRows = 16384LL;
+constexpr long long kBigHidden = 1280LL;
+constexpr long long kBigMlp = 5120LL;
 constexpr Row kRows[] = {
-    {PointwiseOp::kReluSquare, 16384LL * 5120, "relu^2 rows=16384 mlp=5120",
+    {PointwiseOp::kReluSquare, kBigRows * kBigMlp, "relu^2 rows=16384 mlp=5120",
      "forward"},
     {PointwiseOp::kReluSquare, 4096LL * 2048, "relu^2 rows=4096 mlp=2048",
      "forward"},
-    {PointwiseOp::kScaleAdd, 16384LL * 1280, "scale-add rows=16384 hidden=1280",
-     "forward"},
+    {PointwiseOp::kScaleAdd, kBigRows * kBigHidden,
+     "scale-add rows=16384 hidden=1280", "forward"},
     {PointwiseOp::kScaleAdd, 4096LL * 512, "scale-add rows=4096 hidden=512",
      "forward"},
+    // The big step's pointwise codes, forward and backward. The step runs
+    // kScale, kRsqrt, kAffine, kRowScale, kReluSquare, kScaleAdd, kSigmoid,
+    // and kRotatePair over these row counts.
+    {PointwiseOp::kReluSquare, kBigRows * kBigMlp, "relu^2 rows=16384 mlp=5120",
+     "backward"},
+    {PointwiseOp::kScaleAdd, kBigRows * kBigHidden,
+     "scale-add rows=16384 hidden=1280", "backward"},
+    {PointwiseOp::kScale, kBigRows * kBigHidden, "scale rows=16384 hidden=1280",
+     "forward"},
+    {PointwiseOp::kScale, kBigRows * kBigHidden, "scale rows=16384 hidden=1280",
+     "backward"},
+    {PointwiseOp::kRsqrt, kBigRows * kBigHidden, "rsqrt rows=16384 hidden=1280",
+     "forward"},
+    {PointwiseOp::kRsqrt, kBigRows * kBigHidden, "rsqrt rows=16384 hidden=1280",
+     "backward"},
+    {PointwiseOp::kAffine, kBigRows * kBigHidden,
+     "affine rows=16384 hidden=1280", "forward"},
+    {PointwiseOp::kAffine, kBigRows * kBigHidden,
+     "affine rows=16384 hidden=1280", "backward"},
+    {PointwiseOp::kRowScale, kBigRows * kBigHidden,
+     "row-scale rows=16384 hidden=1280", "forward", 1280},
+    {PointwiseOp::kRowScale, kBigRows * kBigHidden,
+     "row-scale rows=16384 hidden=1280", "backward", 1280},
+    {PointwiseOp::kSigmoid, kBigRows * 5, "sigmoid rows=16384 kv=5", "forward"},
+    {PointwiseOp::kSigmoid, kBigRows * 5, "sigmoid rows=16384 kv=5",
+     "backward"},
+    {PointwiseOp::kRotatePair, kBigRows * 10 * 128,
+     "rotate-pair rows=16384 heads=10 dim=128", "forward", 128, 10, 1024},
+    {PointwiseOp::kRotatePair, kBigRows * 10 * 128,
+     "rotate-pair rows=16384 heads=10 dim=128", "backward", 128, 10, 1024},
 };
 
 constexpr int kRowCount = static_cast<int>(sizeof(kRows) / sizeof(kRows[0]));
@@ -119,6 +157,22 @@ double ShareOfMemoryPeak(double bytes, double ms, const Budget& budget) {
   return bytes / (ms * 1e6) / budget.bandwidth_bytes_per_second;
 }
 
+// The traffic of one backward pass: the saved inputs and the incoming
+// gradient are read, and the input gradients are written.
+double BackwardBytes(PointwiseOp op, long long count, int row_width) {
+  const int tensors = PassBytes(op, count, row_width) > 0.0
+                          ? nanochat::pointwise_class::PassTensors(op)
+                          : 0;
+  const double reads =
+      (1.0 + (tensors == 3 ? 1.0 : 0.0) + 1.0) * static_cast<double>(count);
+  const double writes =
+      (1.0 + (tensors == 3 || op == PointwiseOp::kRowScale ? 1.0 : 0.0)) *
+      static_cast<double>(count);
+  double transfers = reads + writes;
+  if (row_width > 0) transfers += static_cast<double>(row_width);
+  return transfers * static_cast<double>(sizeof(ComputeType));
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -154,9 +208,13 @@ int main(int argc, char** argv) {
   ComputeType* a = static_cast<ComputeType*>(Alloc(one));
   ComputeType* b = static_cast<ComputeType*>(Alloc(one));
   ComputeType* out = static_cast<ComputeType*>(Alloc(one));
-  if (a == nullptr || b == nullptr || out == nullptr) {
+  ComputeType* dy = static_cast<ComputeType*>(Alloc(one));
+  ComputeType* da = static_cast<ComputeType*>(Alloc(one));
+  ComputeType* db = static_cast<ComputeType*>(Alloc(one));
+  if (a == nullptr || b == nullptr || out == nullptr || dy == nullptr ||
+      da == nullptr || db == nullptr) {
     std::fprintf(stderr, "pointwise benchmark: cannot allocate %zu B\n",
-                 3 * one);
+                 6 * one);
     return 2;
   }
   // Zero is a valid input for every code this report states, and the values do
@@ -164,6 +222,27 @@ int main(int argc, char** argv) {
   Memset(a, 0, one);
   Memset(b, 0, one);
   Memset(out, 0, one);
+  Memset(dy, 0, one);
+  Memset(da, 0, one);
+  Memset(db, 0, one);
+  // The rotary tables of one sequence at head width 128.
+  const int table_seq = 1024;
+  const int table_width = 64;
+  std::vector<float> cos_host(static_cast<std::size_t>(table_seq) * table_width,
+                              0.5f);
+  std::vector<float> sin_host(cos_host.size(), 0.5f);
+  void* cos_dev = Alloc(cos_host.size() * sizeof(float));
+  void* sin_dev = Alloc(sin_host.size() * sizeof(float));
+  if (cos_dev == nullptr || sin_dev == nullptr) {
+    std::fprintf(stderr, "pointwise benchmark: cannot allocate the tables\n");
+    return 2;
+  }
+  nanochat::kernels::Memcpy(cos_dev, cos_host.data(),
+                            cos_host.size() * sizeof(float),
+                            nanochat::CopyDir::kHostToDevice);
+  nanochat::kernels::Memcpy(sin_dev, sin_host.data(),
+                            sin_host.size() * sizeof(float),
+                            nanochat::CopyDir::kHostToDevice);
   Synchronize();
 
   BenchReport report;
@@ -187,49 +266,66 @@ int main(int argc, char** argv) {
     params.count = static_cast<int>(row.count);
     params.alpha = 1.0f;
     params.beta = 1.0f;
+    if (row.row_width > 0) params.row_width = row.row_width;
+    if (row.op == PointwiseOp::kRotatePair) {
+      params.row_width = row.row_width > 0 ? row.row_width : 128;
+      params.heads = row.heads > 0 ? row.heads : 10;
+      params.seq = row.seq > 0 ? row.seq : table_seq;
+      params.cos_table = static_cast<const float*>(cos_dev);
+      params.sin_table = static_cast<const float*>(sin_dev);
+    }
+    if (row.op == PointwiseOp::kRsqrt || row.op == PointwiseOp::kLog) {
+      // The kernel is allowed any finite input for a rate; zero would take the
+      // one branch of an unscaled transcendental that is not measured.
+      params.alpha = 1.0f;
+    }
+    const bool backward = std::string(row.phase) == "backward";
     const double bytes = PassBytes(row.op, row.count, params.row_width);
+    const double row_bytes =
+        backward ? BackwardBytes(row.op, row.count, params.row_width) : bytes;
     const int iters =
-        explicit_iters > 0 ? explicit_iters : IterationsFor(bytes, budget);
-
-    // The flush policy of this row: a pass cheaper than one flush is measured
-    // with the flush once before the window, which is the row's own state. The
-    // rule is the shared one, so this row and a row of another benchmark that
-    // sits as far below the memory peak are measured the same way.
-    const double ideal_ms = bytes / budget.bandwidth_bytes_per_second * 1e3;
+        explicit_iters > 0 ? explicit_iters : IterationsFor(row_bytes, budget);
+    const double ideal_ms = row_bytes / budget.bandwidth_bytes_per_second * 1e3;
     const FlushPolicy policy =
         nanochat::dev::RowFlushPolicy(ideal_ms, flush_ms, flushing);
-
     std::fprintf(stderr, "pointwise benchmark: %-34s flush %-8s iters %4d\n",
                  row.shape, FlushPolicyName(policy), iters);
-
-    const auto call = [&] { PointwiseForward(params, a, b, out); };
+    const auto call = [&] {
+      if (backward) {
+        PointwiseBackward(params, a, b, dy, da, db);
+      } else {
+        PointwiseForward(params, a, b, out);
+      }
+    };
     const auto timing = nanochat::dev::TimeWithFlush(
         &timer, call, iters, std::max(1, options.rounds),
         std::max(0, options.warmup), flushing ? &flusher : nullptr, flush_ms,
         policy);
 
     BenchRow base;
-    base.name =
-        std::string("pointwise:") + PointwiseOpName(row.op) + ":" + row.shape;
+    base.name = std::string("pointwise:") + PointwiseOpName(row.op) + ":" +
+                row.shape + (backward ? ":backward" : "");
     base.shape = row.shape;
-    // The kernel's family: the model prices this pass in its aggregate row.
     base.family = "pointwise";
     base.phase = row.phase;
-    // The traffic travels with the row, so the report states the byte rate and
-    // the share of the memory peak that this family is bound by.
-    base.bytes = bytes;
+    base.bytes = row_bytes;
     AddTiming(&report, base, timing, CodeFlops(row.op, row.count));
     std::fprintf(stderr,
                  "pointwise benchmark: %-34s %9.4f ms  %8.1f GB/s  %5.1f %% of "
                  "the memory peak\n",
-                 row.shape, timing.min_ms, bytes / (timing.min_ms * 1e6),
-                 ShareOfMemoryPeak(bytes, timing.min_ms, budget) * 100.0);
+                 row.shape, timing.min_ms, row_bytes / (timing.min_ms * 1e6),
+                 ShareOfMemoryPeak(row_bytes, timing.min_ms, budget) * 100.0);
     ++measured;
   }
 
   Free(a);
   Free(b);
   Free(out);
+  Free(dy);
+  Free(da);
+  Free(db);
+  Free(cos_dev);
+  Free(sin_dev);
   report.SetExtraInt("measured_rows", measured);
   report.Print(options);
   return 0;

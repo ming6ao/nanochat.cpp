@@ -257,6 +257,8 @@ GRAD_NORM_BENCH_TARGET = "//backends/cuda/kernels:grad_norm_benchmark"
 GRAD_NORM_BENCH_BIN = _bazel_bin(GRAD_NORM_BENCH_TARGET)
 QK_PREP_BENCH_TARGET = "//dev/kernels:qk_prep_bench"
 QK_PREP_BENCH_BIN = _bazel_bin(QK_PREP_BENCH_TARGET)
+BIG_STEP_BENCH_TARGET = "//dev/kernels:big_step_bench"
+BIG_STEP_BENCH_BIN = _bazel_bin(BIG_STEP_BENCH_TARGET)
 DECODE_BENCH_TARGET = "//dev/kernels:decode_fused_bench"
 DECODE_BENCH_BIN = _bazel_bin(DECODE_BENCH_TARGET)
 
@@ -291,7 +293,8 @@ BUILD_TARGETS = ("//bindings:nanochat_shared", *STAGE_TARGETS,
                  ATTENTION_TEST_TARGET, GEMM_BENCH_TARGET, GEMM_TEST_TARGET,
                  POINTWISE_BENCH_TARGET, RMS_NORM_BENCH_TARGET,
                  GRAD_NORM_BENCH_TARGET, QK_PREP_BENCH_TARGET,
-                 DECODE_BENCH_TARGET, AGREEMENT_TARGET)
+                 BIG_STEP_BENCH_TARGET, DECODE_BENCH_TARGET,
+                 AGREEMENT_TARGET)
 
 #: The files the module graph reads before it needs a package of the tree. The
 #: fetch layer holds these and the tooling, and nothing else, so a source change
@@ -1948,6 +1951,15 @@ def bench_qk_prep_h100(argv_json: str = "[]") -> str:
                          argv_json, ("qk_prep:",))
 
 
+@_job(H100, 1800)
+def bench_big_step_h100(argv_json: str = "[]") -> str:
+    """Time the big step's pass families: classifier, embedding, value gate,
+    smear, and AdamW."""
+    return _run_in_image(["tools/nanochat", "bench", "--", BIG_STEP_BENCH_BIN],
+                         argv_json, ("classifier:", "embedding:", "value_gate:",
+                                     "smear:", "optimizer:"))
+
+
 def prototype_probe(target: str, binary: str, argv_json: str = "[]") -> str:
     """Build one prototype in the container, then run it with the caller's argv.
 
@@ -3505,6 +3517,8 @@ GPU_JOBS = {
                                takes_argv=True),
     "qk_prep_bench": GpuJob(bench_qk_prep_h100,
                              "the three QkPrep arms", takes_argv=True),
+    "big_step_bench": GpuJob(bench_big_step_h100,
+                              "the big-step pass families", takes_argv=True),
     "decode_bench": GpuJob(bench_decode_h100,
                             "the two batch-1 decode paths", takes_argv=True),
     "decode_sanitize": GpuJob(sanitize_decode_h100,

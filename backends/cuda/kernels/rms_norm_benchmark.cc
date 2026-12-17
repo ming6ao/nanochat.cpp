@@ -71,6 +71,38 @@ void BenchShape(BenchReport* report, Harness* harness, Rng* rng, int rows,
   });
 }
 
+// One backward call at the big shape: the saved input, the incoming gradient,
+// and the reciprocal standard deviation are read; the input gradient is
+// written.
+void BenchBackward(BenchReport* report, Harness* harness, Rng* rng, int rows,
+                   int dim, int iters) {
+  nanochat::RmsNormParams p;
+  p.rows = rows;
+  p.dim = dim;
+  p.eps = 1e-6f;
+  DevBuf<ComputeType> x(ToStorage(RandomVec(rows * dim, rng)));
+  DevBuf<ComputeType> dy(ToStorage(RandomVec(rows * dim, rng)));
+  DevBuf<ComputeType> dx(rows * dim);
+  DevBuf<float> rstd(rows);
+  nanochat::kernels::RmsNormForward(p, x.ptr, dx.ptr, rstd.ptr);
+  nanochat::kernels::Synchronize();
+  const double bytes =
+      3.0 * rows * dim * sizeof(ComputeType) + rows * sizeof(float);
+  char fields[64];
+  std::snprintf(fields, sizeof(fields), "r=%d:d=%d", rows, dim);
+  BenchRow row;
+  row.name = std::string("rms_norm:") + fields + ":backward";
+  row.family = "rms_norm";
+  row.phase = "backward";
+  row.bytes = bytes;
+  char shape[64];
+  std::snprintf(shape, sizeof(shape), "R=%d D=%d", rows, dim);
+  row.shape = shape;
+  MeasureRow(report, harness, row, /*flops=*/0.0, iters, [&] {
+    nanochat::kernels::RmsNormBackward(p, x.ptr, dy.ptr, rstd.ptr, dx.ptr);
+  });
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -95,6 +127,7 @@ int main(int argc, char** argv) {
   // `big`'s 16384 rows of 1280.
   BenchShape(&report, &harness, &rng, 4096, 768, 50);
   BenchShape(&report, &harness, &rng, 16384, 1280, 20);
+  BenchBackward(&report, &harness, &rng, 16384, 1280, 20);
 
   report.SetExtraInt("flush_bytes",
                      static_cast<long long>(harness.flush_bytes()));

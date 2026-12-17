@@ -727,28 +727,16 @@ The record for the depth-24 shape:
 | — | this tree | 8 x H100 | fp8 | fp8 | d24, batch 16, grad-accum 4, 5.84e9 tokens | 56 min | pending | — | pending | The bound includes the row kernels and the two optimizer rows, from `tools/nanochat roofline --muon-ns-steps 5` |
 
 The record at the reference throughput shape of [the reference throughput
-shape](#the-reference-throughput-shape), which is the first measured row this
-tree has at a throughput shape. One base stage, one `H100` 80GB HBM3, bf16,
-from the `train_h100_big` and `train_h100_big_fused` entries of
-[baselines.json](baselines.json):
+shape](#the-reference-throughput-shape), from the `step_bench_big_profile`
+entry of [baselines.json](baselines.json). One `step_bench` run, one `H100`
+80GB HBM3, bf16:
 
 | Revision | Device | Build | Precision | Configuration | Bound | Measured | Fraction | Validated on | Gap cause |
 |---|---|---|---|---|---|---|---|---|---|
-| `d6f0365` | 1 x H100 | bf16 | bf16 | d20, hidden 1280, batch 16, grad-accum 1, 5.84e9 tokens | 64.09 ms | 180.37 ms | 0.355 | NVIDIA H100 80GB HBM3 | Split at this shape by a trace ([the split at the throughput shape](#the-split-at-the-throughput-shape)): half the step carries the counted multiplies, and half carries none |
-| `ac5ea66` | 1 x H100 | bf16 | bf16 | d20, hidden 1280, batch 16, grad-accum 1, 5.84e9 tokens | 64.09 ms | 158.73 ms | 0.404 | NVIDIA H100 80GB HBM3 | Two host-path changes, not a rate change: the pointwise floor read the device caps once per pass and now reads them once per process, and the value gate's composition is one kernel. The split at this revision is not measured, because its trace predates the caps change |
+| `a4e5fae` | 1 x H100 | bf16 | bf16 | d20, hidden 1280, batch 16, grad-accum 1 | 64.09 ms | 152.78 ms | 0.4195 | NVIDIA H100 80GB HBM3 | Fresh 50-step trace reads 154.82 ms of kernels a step: GEMM 89.11 ms (57.6%), optimizer elementwise 17.82 ms, attention 15.14 ms, pointwise 12.23 ms; model MFU 27.93 percent |
 | `247c81f` worktree | 1 x H100 | bf16 | bf16 | small anchor: d8, hidden 512, sequence 2048, batch 116, grad-accum 1 | 100.77 ms | 294.40 ms | 0.342 | NVIDIA H100 80GB HBM3 | Three runs of twelve timed steps after three warm-up steps; run range 294.09 to 294.88 ms; model MFU 23.87 percent, 236.1 model TFLOP/s, 237,568 tokens per step; peak memory 72,689 MiB, 89.1 percent of the device total |
 | `247c81f` worktree | 1 x H100 | bf16 | bf16 | reference anchor: d20, hidden 1280, sequence 2048, batch 27, grad-accum 1 | 187.92 ms | 435.02 ms | 0.432 | NVIDIA H100 80GB HBM3 | Three runs; run range 433.99 to 435.82 ms; model MFU 35.17 percent, 347.9 model TFLOP/s, 55,296 tokens per step; peak memory 71,607 MiB, 87.8 percent |
 | `247c81f` worktree | 1 x H100 | bf16 | bf16 | large anchor: d24, hidden 1536, sequence 1024, batch 30, grad-accum 1 | 194.83 ms | 450.45 ms | 0.433 | NVIDIA H100 80GB HBM3 | Three runs; run range 449.60 to 452.46 ms; model MFU 31.76 percent, 314.1 model TFLOP/s, 30,720 tokens per step; peak memory 74,683 MiB, 91.6 percent |
-
-The revision names the run, and the date is in the log at the end of this
-document. This row is transcribed from that entry and not generated, because a step
-measurement is not a `nanochat.bench.v3` document. `attain` joins a bound with
-a row of the counter table, and a trace is a profile artifact and not a
-report, so it does not join either.
-
-The measured row is the median of eleven steady steps of the better of two
-runs. The eleven read 179.6 to 181.1 ms, so the spread of the shape itself is
-under one percent and the gap is not noise.
 
 The three anchor rows come from the `step_bench_small_anchor`,
 `step_bench_reference_anchor`, and `step_bench_large_anchor` entries of
@@ -760,86 +748,57 @@ write, and evaluation. The base-stage runs over the real corpus are recorded
 beside them as `base_bench_small_anchor`,
 `base_bench_reference_anchor`, and `base_bench_large_anchor`.
 
-The `ac5ea66` row is the median of 198 steady steps of the better of two runs of
-200, the loop's protocol, and the two runs read 158.73 and 158.90 ms. The same
-tree before the caps change read 401.73 ms and 0.160, so the two rows describe
-one tree and one change. Four candidates can account for
-it. A trace at this shape separates them:
-
-1. The achieved GEMM rate. The bound charges every matrix multiply at the
-   declared 989 TFLOP/s, and the vendor mainloop reads 0.87 to 0.97 of cuBLAS,
-   which itself holds 70 to 80 percent of the peak
-   (kernels.md [The GEMM: the warpgroup body](kernels.md#the-gemm-the-warpgroup-body)). That is a factor of 1.3 to 1.5.
-2. The orthogonalisation. [the reference throughput shape](#the-reference-throughput-shape) prices that row at 0.48 of its own
-   bound, and it is 16.7 percent of the step.
-3. The launch and host path. A trace at this shape answers this candidate:
-   the device is busy 91 percent of the wall time, so the host is not the
-   limit. [the split at the throughput shape](#the-split-at-the-throughput-shape) states the split.
-4. The passes that carry no counted multiply. The attention softmax, the
-   rotary pack, the head transposes, the pointwise steps, the norms, and the
-   Muon elementwise steps hold 102 ms of the 206 ms traced step. The counter
-   table prices the softmax inside its 3.18 ms attention row, and the Muon row
-   at 10.71 ms. It does not price the transposes or the rotary pack at all.
-
-The first two do not reach the gap. At 0.72 of the peak on every matrix
-multiply, which is the optimistic end of the first cause, the model rate would
-be 48 percent. The measured rate is 23.66 percent, so about half of the step
-is still outside every row of the counter table. The trace places that half:
-it is the passes of the fourth cause, and not the host path of the third.
-[The split at the throughput shape](#the-split-at-the-throughput-shape) states
-the split.
+The `a4e5fae` row is the median of twelve timed steps after two warm-up steps
+of `step_bench` at the `big` profile. The fresh trace places the gap. The GEMM
+family is 89.11 ms and 57.6 percent of the kernel time. The optimizer
+elementwise family is 17.82 ms, attention 15.14 ms, pointwise 12.23 ms, and RMS
+norm 5.75 ms. The bound prices GEMM at 41.18 ms, Muon orthogonalisation at
+10.71 ms, norms and pointwise at 4.57 ms, and attention at 3.19 ms. The four
+families hold most of the 88.7 ms gap: GEMM 47.9 ms, optimizer 15.7 ms,
+pointwise and norm 13.4 ms, and attention 12.0 ms. The host path is not the
+limit: the untraced step reads 152.78 ms and the kernel trace reads 154.82 ms a
+step.
 
 ### The split at the throughput shape
 
-One traced base step of the same shape, from the campaign that tuned it:
-`profiles/pgo-big/base-h100/iter-02/before/trace/`. The trace covers 20 steps,
-with 206.0 ms of kernels and 7.6 ms of copies per step, so the device is busy
-91 percent of the profiled step. Its own step reads 208.98 ms, and the
-attainment row above reads 180.37 ms at `d6f0365`, so the split describes the
-shape and not that row exactly.
+One fresh trace of the current tree at the reference shape covers 50 steps and
+reads 154.82 ms of kernels per step. The untraced `step_bench` at the same
+revision reads 152.78 ms. The `step_bench_big_profile` entry states the phase
+split.
 
 | Family | Milliseconds per step | Share |
 |---|---:|---:|
-| The matrix multiplies, with the attention and Muon products | 104.4 | 50.7% |
-| The attention softmax, both passes | 23.1 | 11.2% |
-| The Muon elementwise steps | 21.6 | 10.5% |
-| The pointwise steps | 13.2 | 6.4% |
-| The rotary pack, `qk_prep` | 11.7 | 5.7% |
-| The head transposes | 9.9 | 4.8% |
-| The RMS norms | 6.4 | 3.1% |
-| The classifier | 5.4 | 2.6% |
-| AdamW | 3.6 | 1.7% |
-| The smear, the embedding, and the rest | 6.8 | 3.3% |
-| **The step** | **206.0** | 100% |
+| The hand body, the model's own GEMMs | 89.11 | 57.6% |
+| The optimizer's elementwise steps | 17.82 | 11.5% |
+| Attention | 15.14 | 9.8% |
+| The pointwise steps | 12.23 | 7.9% |
+| The RMS norms | 5.75 | 3.7% |
+| The rotary pack, `qk_prep` | 3.91 | 2.5% |
+| The classifier | 3.05 | 2.0% |
+| The reductions | 2.88 | 1.9% |
+| The smear | 2.16 | 1.4% |
+| The value gate | 1.65 | 1.1% |
+| The embedding and the rest | 1.11 | 0.7% |
+| **The step** | **154.82** | **100%** |
 
 Three results follow.
 
-1. **The multiply path holds 51 percent of the peak.** Its three sources are
-   5.28e13 FLOP per step: the linear GEMM, the attention products, and the Muon
-   products. The 104.4 ms that carries them reads 506 TFLOP/s against the
-   989 TFLOP/s declaration. The cuBLAS rows of [baselines.json](baselines.json)
-   on the same linear shapes reach 520 to 910 TFLOP/s. A bucket that mixes
-   three families cannot be split further without a per-matmul trace, so that
-   comparison bounds the defect and does not locate it.
-2. **102 ms of the 206 ms carries no counted multiply.** The counter table
-   prices the attention family at 3.18 ms, and the Muon row at 10.71 ms. The
-   softmax, the rotary pack, the transposes, the pointwise steps and the norms
-   are passes that a fused kernel would not issue. The counter table does not
-   count two of those six at all.
-3. **The host path is not the limit at this shape.** The 206.0 ms of kernels
-   inside a 233.8 ms profiled step is the measure of that. The data loader
-   reports no measurable time on a steady step at this shape either. The step is
-   short of the bound because of the work on the device, not the work beside
-   it.
+1. **The GEMM is the largest family.** It is 89.11 ms, or 57.6 percent of the
+   kernel time, against a 41.18 ms bound. The step reads 27.93 percent model
+   MFU, and the GEMM family is 2.16 times its own bound.
+2. **Non-GEMM work is 42.4 percent of the device time.** Attention is 15.14 ms
+   against a 3.19 ms bound and has the worst reached fraction, at 0.21. The
+   optimizer elementwise work is 17.82 ms. Pointwise and norm together are
+   17.98 ms against a 4.57 ms bound.
+3. **The host path is not the limit at this shape.** The 154.82 ms of kernels
+   in the fresh trace sits beside a 152.78 ms untraced step. The loader reports
+   no measurable time on a steady step at this shape either. The step is short
+   of the bound because of the work on the device.
 
-At the rate the multiply path reaches today, a step with no passes would read
-104 ms and 41 percent, which is the reference's range. The gap is therefore the
-102 ms of passes first, and the multiply rate second. Two measurements follow:
-a trace at the 180 ms step, which separates the families at the attainment
-row's own revision, and the fp8 arm of precision.md, which
-attacks the multiply rate. [the reference throughput
-shape](#the-reference-throughput-shape) prices the same families, so a
-measured row and the bound join family by family.
+At the current rates, the step reaches 0.4195 of the bound. The measured
+families state where the gap is: GEMM first, the optimizer stage next, and the
+non-GEMM pointwise and attention passes beside them. A trace and the family
+benchmarks join family by family.
 
 The record is the audit trail. A bound without a measurement is a limit, and
 the row says so.
@@ -909,21 +868,15 @@ in `//tests:device_profile_test`. Check 6 needs the A0 measurement.
 
 A dated record of a real run, newest first.
 
-### 2026-12-01 — the row after the caps change
+### 2026-12-16 — the fresh big-step baseline
 
-One base stage on one `H100` 80GB HBM3 at bf16, revision `ac5ea66`, at
-[depth 20, hidden 1280](#the-reference-throughput-shape). The bound was
-64.09 ms and the measurement 158.73 ms, which is 0.404 of the bound. The
-measurement is the median of 198 steady steps of the better of two runs of 200.
+One `step_bench` run on one `H100` 80GB HBM3 at bf16, revision `a4e5fae`, at
+[depth 20, hidden 1280](#the-reference-throughput-shape). The bound is
+64.09 ms and the measurement is 152.78 ms, which is 0.4195 of the bound. The
+phase rows read forward 38.60 ms, backward 81.21 ms, and optimizer 31.68 ms.
+The model rate is 276.2 TFLOP/s and 27.93 percent model MFU.
 
-The gain is two host-path changes and no change to the arithmetic. The pointwise
-floor read `kernels::GetCaps()` on every pass, and the CUDA answer is uncached,
-so one traced step carried 54,524 device-property queries. The value gate's
-composition is now the seam's one kernel, which is what lets a device run this
-model at all. The two changes are `c6511a3` and `ac5ea66`.
-
-### 2026-11-10 — the first row at a throughput shape
-
-One base stage on one `H100` 80GB HBM3 at bf16, revision `d6f0365`, at
-[depth 20, hidden 1280](#the-reference-throughput-shape). The bound was
-64.09 ms and the measurement 180.37 ms, which is 0.355 of the bound.
+A fresh 50-step trace at the same revision reads 154.82 ms of kernels a step.
+Its largest families are GEMM 89.11 ms, optimizer elementwise 17.82 ms,
+attention 15.14 ms, and pointwise 12.23 ms. The family benchmarks for the big
+shape are recorded in `docs/baselines.json`.
