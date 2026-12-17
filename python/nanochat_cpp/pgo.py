@@ -142,7 +142,7 @@ CONTAINS = {
                              "launches_under_3us"),
 }
 
-#: The artifacts ``profile_stage`` writes beside the report, by suffix. The
+#: The artifacts ``trace_stage`` writes beside the report, by suffix. The
 #: trace the loop reads is ``timeline_cuda_gpu_trace.csv``; the sums name the
 #: temperature of the run without a second query.
 TRACE_FILES = (
@@ -1334,7 +1334,7 @@ def trace_command(*, stage: str, device: str, run_id: str, job_path,
                   steps: int, seconds: int, domains: str = "cuda,osrt",
                   sample: str = "none") -> list[str]:
     """The ``modal run`` line that collects one trace."""
-    return _modal_command("profile_stage", stage=stage, device=device,
+    return _modal_command("trace_stage", stage=stage, device=device,
                           run_id=run_id, job_path=job_path, steps=steps,
                           seconds=seconds,
                           extra=("--domains", str(domains),

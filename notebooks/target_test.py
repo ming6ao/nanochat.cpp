@@ -58,7 +58,7 @@ def _pipeline_job(stage="/stage") -> dict:
     is set here, so the plan has a path to map.
     """
     return {
-        "run_id": "demo",
+        "run_id": "default",
         "profile": "standard",
         "out_root": f"{stage}/runs",
     }
@@ -406,8 +406,8 @@ class LegTest(unittest.TestCase):
 
     def test_an_explicit_function_wins(self) -> None:
         host = target.ModalTarget(leg=target.LEG_H100, job_kind="pipeline",
-                                  function="pipeline_demo")
-        self.assertEqual(host.function, "pipeline_demo")
+                                  function="run_training_pipeline")
+        self.assertEqual(host.function, "run_training_pipeline")
 
     def test_the_leg_reaches_submit(self) -> None:
         sdk = FakeSDK()

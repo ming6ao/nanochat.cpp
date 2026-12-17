@@ -57,11 +57,11 @@ Deploy and check it once, from a workstation or a notebook:
     pip install modal && modal setup
     modal deploy tools/modal/app.py
     modal run tools/modal/app.py::doctor
-    modal run tools/modal/app.py::pipeline_demo
+    modal run tools/modal/app.py::run_training_pipeline --job my-job.json
     modal run tools/modal/app.py::gpu_job --name gemm_check
 
 ``gpu_job`` is the one entrypoint of the four gates and benchmarks: a name
-selects the job, and the answer prints. ``pipeline_demo`` runs both legs of one
+selects the job, and the answer prints. ``run_training_pipeline`` runs both legs of one
 job and prints one document with two keys: ``legs`` (each
 leg's report summary), ``comparison`` (the cross-leg step-time ratio and the
 recorded MFU), and ``gates`` (G1 to G3 with pass or fail and the numbers each
@@ -1674,12 +1674,18 @@ def _median(values: Sequence[float]) -> float:
 def _base_bench(leg: Leg, argv_json: str) -> str:
     """Measure the base stage over the real corpus and return a report."""
     payload = json.loads(argv_json or "{}")
-    job = dict(payload.get("job") or demo_job())
+    job_value = payload.get("job")
+    if not isinstance(job_value, Mapping) or not job_value:
+        return json.dumps({
+            "leg": leg.name, "status": 1, "report": {}, "runs": [],
+            "error": "base_bench requires a job mapping in --argv",
+        }, sort_keys=True)
+    job = dict(job_value)
     steps = int(payload.get("steps", job.get("base_steps", 12)))
     runs = int(payload.get("runs", 2))
     seconds = int(payload.get("seconds", 900))
     tag = str(payload.get("run_id") or
-              f"base-bench-{job.get('run_id') or 'demo'}")
+              f"base-bench-{job.get('run_id') or 'default'}")
     before = _hardware_snapshot()
     measured = json.loads(_measure_on(
         leg, "base", json.dumps(job, sort_keys=True), tag, steps, seconds,
@@ -2398,7 +2404,7 @@ def corpus(job_json: str, urls_json: str, name: str = "h100",
     lives on the ``nanochat-runs`` Volume and a second job reuses it: a file the
     function downloaded before is not fetched again, and a tokenizer whose
     identifier count already matches ``vocab_size`` is not trained again. The
-    returned document is what :func:`pipeline_demo` merges into the job as
+    returned document is what :func:`run_training_pipeline` merges into the job as
     ``corpus_path`` and ``tokenizer_path``.
 
     ``vocab_size`` 0 reads the job's own profile here, in the container, which
@@ -2519,27 +2525,11 @@ def step_split(job_json: str, corpus_json: str, steps: int = 6) -> str:
 
 
 # ---------------------------------------------------------------------------
-# The H100 profile: one Nsight Systems trace of the base stage
+# The H100 profile image and Nsight Systems trace helpers
 # ---------------------------------------------------------------------------
 
 #: The directory of the trace inside one run directory.
 PROFILE_DIRNAME = "profile"
-
-#: The base stage alone, as one driver module. ``stage_base`` is the chain's
-#: own base stage, so the trace belongs to the run being explained and not to a
-#: copy of it. ``sys.argv`` carries the job file and the step count. It is a
-#: file and not ``-c`` source, so the traced command line is the same shape a
-#: person reads.
-BASE_STAGE_DRIVER = (
-    '"""Trace the base stage of one job file."""\n'
-    "import dataclasses, json, sys\n"
-    "from nanochat_cpp import pipeline as pl\n"
-    "job = pl.Job.read(sys.argv[1])\n"
-    "job = dataclasses.replace(job, base_steps=int(sys.argv[2]))\n"
-    "stage = pl.stage_base(job)\n"
-    "print(json.dumps(stage.extra, indent=1, sort_keys=True))\n"
-    "print('profile: checkpoint', stage.checkpoint)\n"
-)
 
 #: The report names the trace is cut into. The two sums are small and the two
 #: traces are the timeline: the GPU kernels and the CPU driver API calls. The
@@ -2745,86 +2735,6 @@ def profile_gemm_h100(argv_json: str = "[]") -> str:
     """
     return _profile_in_image(["tools/nanochat", "bench", "--", GEMM_BENCH_BIN],
                              argv_json, "gemm_profile")
-
-
-@_job(H100, TIMEOUT_SECONDS, image=profile_image_for(H100),
-      volumes=RUN_VOLUMES, secrets=True)
-def profile_h100(job_json: str, run_id: str, steps: int = 20,
-                 domains: str = NSYS_TRACE_DOMAINS,
-                 sample: str = NSYS_SAMPLE) -> str:
-    """Trace the base stage of one job file on the H100 leg and return it.
-
-    The base stage is the chain's own :func:`nanochat_cpp.pipeline.stage_base`,
-    so the trace is of the run the report describes: the same shape, the same
-    batch, and the same driver. The trace is cut into the device timeline and
-    the driver's own API calls, which is the one attribution the chain's
-    ``step_ms`` and ``compute_ms`` cannot give.
-
-    The artifacts land in ``/runs/<run_id>/profile``: the ``.nsys-rep`` report,
-    its SQLite copy, the sum CSVs, and the two timeline CSVs. The answer names
-    them with their sizes and carries the first rows of each sum, so a reader
-    with the Volume has the numbers without a second container.
-
-    ``steps`` keeps the trace short: the driver's start-up is one checkpoint
-    write and its steady state is one shape, so twenty steps carry both.
-    """
-    source = package_source()
-    job = json.loads(job_json)
-    job["out_root"] = str(Path(REMOTE_ROOT) / str(run_id))
-    job["base_steps"] = int(steps)
-    _check_gpus(H100, json.dumps(job, sort_keys=True))
-    run_dir, job_path = _freeze_job(job, run_id)
-    trace_dir = run_dir / PROFILE_DIRNAME
-    trace_dir.mkdir(parents=True, exist_ok=True)
-    report = trace_dir / "base.nsys-rep"
-    env = worker_env(source)
-    log_path = run_dir / "profile.log"
-    driver_path = run_dir / "profile_driver.py"
-    driver_path.write_text(BASE_STAGE_DRIVER, encoding="utf-8")
-    driver = [sys.executable, str(driver_path), str(job_path),
-              str(int(steps))]
-    status = {}
-    sums = list(NSYS_SUM_REPORTS)
-    if "cublas" in str(domains):
-        sums.append("cublas_api_sum")
-    with _committed(runs):
-        with log_path.open("w", encoding="utf-8") as log:
-            status["profile"] = _run_step(
-                nsys_argv(trace_dir / "base", driver, domains, sample),
-                env, log)
-            if report.is_file():
-                status["sqlite"] = _run_step(
-                    nsys_export_argv(report, trace_dir / "base"), env, log)
-                status["sums"] = _run_step(
-                    nsys_stats_argv(report, trace_dir / "base", sums),
-                    env, log)
-                status["traces"] = _run_step(
-                    nsys_stats_argv(report, trace_dir / "timeline",
-                                    NSYS_TRACE_REPORTS), env, log)
-
-    files = []
-    for path in sorted(trace_dir.iterdir()):
-        files.append({"name": path.name, "bytes": path.stat().st_size})
-    answer = {
-        "leg": H100.name,
-        "run_dir": str(run_dir),
-        "trace_dir": str(trace_dir),
-        "report": str(report),
-        "steps": int(steps),
-        "domains": str(domains),
-        "sample": str(sample),
-        "source": source,
-        "status": status,
-        "files": files,
-        "kernel_sum": _csv_rows(trace_dir / "base_cuda_gpu_kern_sum.csv"),
-        "api_sum": _csv_rows(trace_dir / "base_cuda_api_sum.csv"),
-        "cublas_sum": _csv_rows(trace_dir / "base_cublas_api_sum.csv"),
-        "osrt_sum": _csv_rows(trace_dir / "base_osrt_sum.csv"),
-        "mem_sum": _csv_rows(trace_dir / "base_cuda_gpu_mem_time_sum.csv"),
-        "log_tail": "\n".join(
-            log_path.read_text(encoding="utf-8").splitlines()[-25:]),
-    }
-    return json.dumps(answer, sort_keys=True)
 
 
 # ---------------------------------------------------------------------------
@@ -3124,9 +3034,9 @@ def _last_json_block(text: str):
 
 @_job(H100, TIMEOUT_SECONDS, image=profile_image_for(H100),
       volumes=RUN_VOLUMES, secrets=True)
-def profile_stage_h100(stage: str, job_json: str, run_id: str, steps: int = 50,
-                       seconds: int = 180, domains: str = NSYS_TRACE_DOMAINS,
-                       sample: str = NSYS_SAMPLE) -> str:
+def trace_stage_h100(stage: str, job_json: str, run_id: str, steps: int = 50,
+                     seconds: int = 180, domains: str = NSYS_TRACE_DOMAINS,
+                     sample: str = NSYS_SAMPLE) -> str:
     """Trace one stage of one job file on the H100 leg."""
     return _trace_on(H100, stage, job_json, run_id, steps, seconds, domains,
                      sample)
@@ -3321,7 +3231,7 @@ def gate_failures(document: Mapping) -> list:
             if str(gate.get("status")) != "pass"]
 
 
-def demo_document(answers: Mapping, legs=LEG_ORDER) -> dict:
+def pipeline_document(answers: Mapping, legs=LEG_ORDER) -> dict:
     """The one document the entry point prints: the leg, and the gates.
 
     A leg whose answer carries ``error`` still contributes its summary. The gates
@@ -3369,50 +3279,43 @@ def run_legs(job_json: str, run_id: str, runner=None, legs=LEG_ORDER) -> dict:
     return answers
 
 
-#: The run id, and the job, of :func:`pipeline_demo`. The copy is the fallback
-#: of :func:`demo_job` on a workstation that installed the Modal SDK and not
-#: the package, so the entry point runs from anywhere. It mirrors the defaults
-#: of ``nanochat_cpp.pipeline.Job``: the ``standard`` profile, the longer
-#: schedule, and the eval stage (P1 and section 5).
-DEMO_RUN_ID = "pipeline-demo"
-DEMO_JOB = {
-    "run_id": "demo",
-    "profile": "standard",
-    "batch": 1,
-    "grad_accum": 1,
-    "devices": 1,
-    "base_steps": 200,
-    "sft_steps": 200,
-    "rl_steps": 8,
-    "num_prompts": 4,
-    "num_samples": 4,
-    "max_tokens": 32,
-    "eval_batches": 1,
-    "eval_samples": 2,
-    "seed": 42,
-    "out_root": "",
-    "corpus": "fixture",
-    "corpus_path": "",
-    "tokenizer_path": "",
-    "deliver": True,
-    "temperature": 1.5,
-    "top_k": 0,
-}
+#: The default Modal run prefix of :func:`run_training_pipeline`. The leg
+#: suffix makes the Volume directory ``training-pipeline-h100``.
+DEFAULT_PIPELINE_RUN_ID = "training-pipeline"
+
+#: The default job run id when a job file omits the field. It matches the
+#: default of ``nanochat_cpp.pipeline.Job``.
+DEFAULT_JOB_RUN_ID = "default"
+
+#: The message of a local command called without a job file.
+JOB_FILE_REQUIRED = ("modal: a job file is required; pass --job <path>, for "
+                     "example notebooks/pipeline_job.json")
 
 
-def demo_job(run_id: str = "demo") -> dict:
-    """The demo job: ``nanochat_cpp.pipeline.Job``'s defaults when they answer.
+def _load_job(job_path: str) -> dict:
+    """Read the job file of one local command, or stop when it is absent."""
+    if not str(job_path or "").strip():
+        raise SystemExit(JOB_FILE_REQUIRED)
+    payload = json.loads(Path(job_path).read_text(encoding="utf-8"))
+    if not payload.get("run_id"):
+        payload["run_id"] = DEFAULT_JOB_RUN_ID
+    return payload
 
-    The package owns the job shape (design decision D5), so a host that holds
-    it reads the defaults from there; :data:`DEMO_JOB` is the fallback of a
-    workstation that installed only the Modal SDK. Either way ``out_root``
-    stays empty, because the function rewrites it onto the Volume.
-    """
-    try:
-        from nanochat_cpp.pipeline import Job  # noqa: PLC0415 - optional
-    except Exception:  # noqa: BLE001 - a host without the package falls back
-        return dict(DEMO_JOB, run_id=str(run_id))
-    return dict(Job(run_id=str(run_id)).to_dict())
+
+def _load_corpus(payload: dict, corpus_urls: str) -> dict:
+    """Download a URL corpus and rewrite the job to use it, when one is named."""
+    urls = [url.strip() for url in str(corpus_urls).split(",") if url.strip()]
+    if not urls:
+        return payload
+    plan = json.loads(corpus.remote(
+        json.dumps(payload, sort_keys=True), json.dumps(urls),
+        str(payload.get("profile") or "h100")))
+    payload["corpus"] = "files"
+    payload["corpus_path"] = plan["dir"]
+    payload["tokenizer_path"] = plan["tokenizer"]
+    print(f"modal: the corpus is {plan['dir']} and the tokenizer is "
+          f"{plan['tokenizer']}", file=sys.stderr)
+    return payload
 
 
 def _print_answer(answer_json: str, what: str) -> None:
@@ -3633,24 +3536,24 @@ def warm_cache(legs: str = "both") -> None:
 
 
 @app.local_entrypoint()
-def profile_stage(stage: str = "base", device: str = "h100",
-                  run_id: str = "", job: str = "", steps: int = 50,
-                  seconds: int = 180, domains: str = NSYS_TRACE_DOMAINS,
-                  sample: str = NSYS_SAMPLE) -> None:
+def trace_stage(stage: str = "base", device: str = "h100",
+                run_id: str = "", job: str = "", steps: int = 50,
+                seconds: int = 180, domains: str = NSYS_TRACE_DOMAINS,
+                sample: str = NSYS_SAMPLE, corpus_urls: str = "") -> None:
     """Trace one stage of one job file on one device and print the answer.
 
-        modal run tools/modal/app.py::profile_stage --stage base \\
+        modal run tools/modal/app.py::trace_stage --stage base \\
             --device h100 --job job.json --steps 50 --seconds 180
 
     One Nsight Systems container writes the report, its SQLite copy, the sum
     CSVs, and the two timeline CSVs to ``/runs/<run_id>/profile``. Copy them
     with ``modal volume get nanochat-runs <run_id>/profile ./trace``, or let
-    ``python -m nanochat_cpp.pgo trace`` do it.
+    ``python -m nanochat_cpp.pgo trace`` do it. A named ``corpus_urls`` calls
+    :func:`corpus` first and rewrites the job to that corpus.
     """
-    payload = (json.loads(Path(job).read_text(encoding="utf-8"))
-               if job else demo_job())
+    payload = _load_corpus(_load_job(job), corpus_urls)
     tag = str(run_id or f"pgo-{stage}-{device}")
-    function = {"h100": profile_stage_h100}
+    function = {"h100": trace_stage_h100}
     if device not in function:
         raise SystemExit(f"unknown device {device!r}; use h100")
     answer = json.loads(function[device].remote(
@@ -3674,8 +3577,7 @@ def measure_stage(stage: str = "base", device: str = "h100",
     The answer holds one entry per run. ``nanochat_cpp.pgo measure`` scores the
     better of them, because interference only ever slows a run.
     """
-    payload = (json.loads(Path(job).read_text(encoding="utf-8"))
-               if job else demo_job())
+    payload = _load_job(job)
     tag = str(run_id or f"pgo-{stage}-{device}-measure")
     function = {"h100": measure_stage_h100}
     if device not in function:
@@ -3687,72 +3589,31 @@ def measure_stage(stage: str = "base", device: str = "h100",
 
 
 @app.local_entrypoint()
-def profile_demo(job: str = "", run_id: str = "profile", steps: int = 20,
-                 profile: str = "", batch: int = 0,
-                 corpus_urls: str = "", domains: str = NSYS_TRACE_DOMAINS,
-                 sample: str = NSYS_SAMPLE) -> None:
-    """Trace the base stage on the H100 leg and print where its time went.
-
-        modal run tools/modal/app.py::profile_demo
-        modal run tools/modal/app.py::profile_demo --job my-job.json
-        modal run tools/modal/app.py::profile_demo --steps 30 \\
-            --profile h100 --batch 16 --corpus-urls "https://..."
-
-    One Nsight Systems container traces the chain's own base stage and writes
-    the artifacts to ``/runs/<run_id>/profile``. The document holds the file
-    list with sizes, the exit status of each profile step, and the first rows
-    of the kernel, API, and memory sums. Copy the artifacts with:
-
-        modal volume get nanochat-runs <run_id>/profile ./profile
-    """
-    payload = (json.loads(Path(job).read_text(encoding="utf-8")) if job
-               else demo_job())
-    if profile:
-        payload["profile"] = str(profile)
-    if int(batch) > 0:
-        payload["batch"] = int(batch)
-    urls = [url.strip() for url in str(corpus_urls).split(",") if url.strip()]
-    if urls:
-        plan = json.loads(corpus.remote(
-            json.dumps(payload, sort_keys=True), json.dumps(urls),
-            str(payload.get("profile") or "h100")))
-        payload["corpus"] = "files"
-        payload["corpus_path"] = plan["dir"]
-        payload["tokenizer_path"] = plan["tokenizer"]
-    answer = json.loads(profile_h100.remote(
-        json.dumps(payload, sort_keys=True), str(run_id), int(steps),
-        str(domains), str(sample)))
-    print(json.dumps(answer, indent=1, sort_keys=True))
-    if any(code != 0 for code in (answer.get("status") or {}).values()):
-        print("modal: one profile step did not finish", file=sys.stderr)
-        raise SystemExit(1)
-
-
-@app.local_entrypoint()
-def pipeline_demo(job: str = "", run_id: str = DEMO_RUN_ID,
-                  corpus_urls: str = "", profile: str = "",
-                  batch: int = 0, legs: str = "both", split_job: str = "",
-                  split_corpus: str = "", split_steps: int = 6,
-                  bench: str = "") -> None:
+def run_training_pipeline(job: str = "", run_id: str = DEFAULT_PIPELINE_RUN_ID,
+                          corpus_urls: str = "", profile: str = "",
+                          batch: int = 0, legs: str = "both", split_job: str = "",
+                          split_corpus: str = "", split_steps: int = 6,
+                          bench: str = "") -> None:
     """Run the selected legs, or one phase split, and print the answer.
 
-        modal run tools/modal/app.py::pipeline_demo
-        modal run tools/modal/app.py::pipeline_demo --job my-job.json
-        modal run tools/modal/app.py::pipeline_demo --profile anchor_medium --batch 27 \\
-            --legs h100 --corpus-urls "https://.../shard_00000.parquet"
+        modal run tools/modal/app.py::run_training_pipeline \\
+            --job notebooks/pipeline_job.json
+        modal run tools/modal/app.py::run_training_pipeline --job my-job.json
+        modal run tools/modal/app.py::run_training_pipeline --job my-job.json \\
+            --profile anchor_medium --batch 27 --legs h100 \\
+            --corpus-urls "https://.../shard_00000.parquet"
 
     A run on a GPU states a batch that clears the pointwise floor of
     ``include/nanochat/pointwise_class.h``: ``rows * hidden`` of 2.51 million. The
     ``h100`` profile therefore needs batch 20 at its 256-token sequence, and the
     ``anchor_medium`` profile clears it at batch 27.
-        modal run tools/modal/app.py::pipeline_demo --split-job '{"profile":...}' \\
+        modal run tools/modal/app.py::run_training_pipeline --split-job '{"profile":...}' \\
             --split-corpus '{"files":[...],"tokenizer":"..."}'
-        modal run tools/modal/app.py::pipeline_demo --bench '["--profile","anchor_medium"]'
+        modal run tools/modal/app.py::run_training_pipeline --bench '["--profile","anchor_medium"]'
 
-    ``job`` names a job file on this host; without one, the demo job runs.
-    ``profile`` and ``batch`` override that job's shape and its base batch, so
-    the throughput shape of the H100 leg runs without writing a file.
-    ``legs`` names the leg: ``h100``, and ``both`` for the same leg.
+    ``job`` names a required job file on this host. ``profile`` and ``batch``
+    override that job's shape and its base batch. ``legs`` names the leg:
+    ``h100``, and ``both`` for the same leg.
     ``corpus_urls`` is a comma-separated list of parquet URLs: it calls
     :func:`corpus` first, which downloads and tokenizes on the Volume, and the
     paths it returns become the job's ``corpus_path`` and ``tokenizer_path``.
@@ -3781,31 +3642,16 @@ def pipeline_demo(job: str = "", run_id: str = DEMO_RUN_ID,
         _print_answer(step_split.remote(split_job, split_corpus,
                                         int(split_steps)), "the trainer")
         return
-    payload = (json.loads(Path(job).read_text(encoding="utf-8")) if job
-               else demo_job())
-    if not payload.get("run_id"):
-        payload["run_id"] = dict(DEMO_JOB)["run_id"]
+    payload = _load_job(job)
     if profile:
         payload["profile"] = str(profile)
     if int(batch) > 0:
         payload["batch"] = int(batch)
+    payload = _load_corpus(payload, corpus_urls)
     selected = selected_legs(legs)
-    urls = [url.strip() for url in str(corpus_urls).split(",") if url.strip()]
-    if urls:
-        # The vocabulary comes from the job's profile, and the profile is read
-        # in the container: this host may hold the Modal SDK and not the
-        # package, which is the one thing the entry point must not require.
-        plan = json.loads(corpus.remote(
-            json.dumps(payload, sort_keys=True), json.dumps(urls),
-            str(payload.get("profile") or "h100")))
-        payload["corpus"] = "files"
-        payload["corpus_path"] = plan["dir"]
-        payload["tokenizer_path"] = plan["tokenizer"]
-        print(f"modal: the corpus is {plan['dir']} and the tokenizer is "
-              f"{plan['tokenizer']}", file=sys.stderr)
     answers = run_legs(json.dumps(payload, sort_keys=True), str(run_id),
                        legs=selected)
-    document = demo_document(answers, legs=selected)
+    document = pipeline_document(answers, legs=selected)
     print(json.dumps(document, indent=1, sort_keys=True))
     failed = gate_failures(document)
     if failed:

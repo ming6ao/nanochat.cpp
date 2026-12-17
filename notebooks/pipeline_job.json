@@ -1,5 +1,5 @@
 {
-  "run_id": "demo",
+  "run_id": "default",
   "profile": "standard",
   "batch": 1,
   "grad_accum": 1,

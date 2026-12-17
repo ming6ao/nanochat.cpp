@@ -149,10 +149,10 @@ class AppTest(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.app = _load_app()
 
-    def test_the_four_functions_and_the_entry_points_exist(self) -> None:
-        for name in ("doctor", "train", "pipeline", "pipeline_demo", "profile_h100",
-                     "profile_demo", "profile_stage", "measure_stage",
-                     "profile_stage_h100", "measure_stage_h100"):
+    def test_the_functions_and_the_entry_points_exist(self) -> None:
+        for name in ("doctor", "train", "pipeline", "run_training_pipeline",
+                     "trace_stage", "measure_stage", "trace_stage_h100",
+                     "measure_stage_h100"):
             self.assertTrue(callable(getattr(self.app, name)), name)
 
     def test_the_pgo_driver_reads_the_keys_the_chain_writes(self) -> None:
@@ -179,12 +179,12 @@ class AppTest(unittest.TestCase):
             self.assertEqual(target, "tools/modal/app.py")
             self.assertIn(entry, sdk.local_entrypoints)
 
-    def test_the_demo_is_a_local_entry_point(self) -> None:
+    def test_the_training_pipeline_is_a_local_entry_point(self) -> None:
         _module, sdk = _load_app(with_sdk=True)
         self.assertEqual(sdk.local_entrypoints,
                          ["gpu_job", "agreement_demo", "warm_cache",
-                          "profile_stage", "measure_stage", "profile_demo",
-                          "pipeline_demo"])
+                          "trace_stage", "measure_stage",
+                          "run_training_pipeline"])
 
     def test_the_warm_entry_point_covers_every_leg(self) -> None:
         # A leg with no warm function pays its cold build inside a GPU job,
@@ -551,13 +551,13 @@ class ImageTest(unittest.TestCase):
         # One wrapper, so no function can forget the Volume: a container that
         # skipped the mount would compile into its own disk and keep nothing.
         _module, sdk = _load_app(with_sdk=True)
-        # 26: the WGMMA probe is one Function, because one binary carries both
+        # 31: the WGMMA probe is one Function, because one binary carries both
         # its row sets and `--rows` selects between them; the step benchmark is
         # one Function, because one subcommand times the whole step; and the
         # Muon device gates are one Function, because one job runs both binaries.
         # The Muon stage's profile is one Function of its own, because a kernel
         # time question asks for sums and not for a rate report.
-        self.assertEqual(len(sdk.function_calls), 32)
+        self.assertEqual(len(sdk.function_calls), 31)
         for keywords in sdk.function_calls:
             volumes = keywords.get("volumes") or {}
             self.assertIn(self.app.CACHE_ROOT, volumes, keywords["name"])
@@ -984,11 +984,10 @@ class PipelineTest(_RemoteFixture):
                                          "measure_stage_h100",
                                          "pipeline",
                                          "profile_gemm_h100",
-                                         "profile_h100",
                                          "profile_muon_h100",
-                                         "profile_stage_h100",
                                          "sanitize_decode_h100",
                                          "step_split",
+                                         "trace_stage_h100",
                                          "train",
                                          "warm_h100"])
 
@@ -1140,25 +1139,17 @@ class PipelineTest(_RemoteFixture):
                          Path("/runs/x/demo"))
         self.assertEqual(self.app.chain_dir("/runs/x", {}), Path("/runs/x"))
 
-    def test_the_demo_job_is_the_package_default(self) -> None:
-        job = self.app.demo_job()
-        self.assertEqual(job["run_id"], "demo")
-        self.assertEqual(job["profile"], "standard")
-        self.assertEqual(job["out_root"], "")
-        self.assertTrue(job["deliver"])
+    def test_the_job_loader_requires_a_path(self) -> None:
+        with self.assertRaises(SystemExit) as caught:
+            self.app._load_job("")
+        self.assertIn("job file is required", str(caught.exception))
 
-    def test_the_demo_job_falls_back_to_the_copy_in_this_file(self) -> None:
-        # A workstation that installed the Modal SDK and not the package.
-        with mock.patch.dict(sys.modules, {"nanochat_cpp.pipeline": None}):
-            job = self.app.demo_job("other")
-        self.assertEqual(job, dict(self.app.DEMO_JOB, run_id="other"))
-
-    def test_the_demo_job_matches_the_package_defaults(self) -> None:
-        try:
-            from nanochat_cpp import pipeline as chain  # noqa: PLC0415
-        except Exception:  # noqa: BLE001 - the test host may not hold it
-            self.skipTest("nanochat_cpp is not importable here")
-        self.assertEqual(self.app.DEMO_JOB, chain.Job().to_dict())
+    def test_the_job_loader_fills_the_default_run_id(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "job.json"
+            path.write_text("{}", encoding="utf-8")
+            job = self.app._load_job(str(path))
+        self.assertEqual(job["run_id"], "default")
 
 
 class RooflineTest(unittest.TestCase):
@@ -1463,7 +1454,7 @@ class DocumentTest(unittest.TestCase):
                 "h100": self.answer(**kwargs)}
 
     def test_the_document_has_the_two_keys(self) -> None:
-        document = self.app.demo_document(self.answers())
+        document = self.app.pipeline_document(self.answers())
         self.assertEqual(sorted(document), ["gates", "legs"])
         self.assertEqual(sorted(document["legs"]), ["h100"])
         self.assertEqual([gate["gate"] for gate in document["gates"]],
@@ -1471,7 +1462,7 @@ class DocumentTest(unittest.TestCase):
         self.assertEqual(self.app.gate_failures(document), [])
 
     def test_a_single_leg_request_still_fails_g1_when_bf16_did_not_run(self) -> None:
-        document = self.app.demo_document(
+        document = self.app.pipeline_document(
             {"h100": self.answer(precision="fp32")}, legs=(self.app.H100,))
         self.assertEqual(self.app.gate_failures(document), ["G1"])
 
@@ -1496,7 +1487,7 @@ class DocumentTest(unittest.TestCase):
         self.assertEqual(started, ["h100"])
 
     def test_the_leg_summary_names_the_leg_and_its_report(self) -> None:
-        summary = self.app.demo_document(self.answers())["legs"]["h100"]
+        summary = self.app.pipeline_document(self.answers())["legs"]["h100"]
         self.assertEqual((summary["leg"], summary["gpu"],
                           summary["precision"]), ("h100", "H100", "bf16"))
         self.assertEqual(summary["arch"], "sm_90")
@@ -1506,7 +1497,7 @@ class DocumentTest(unittest.TestCase):
         self.assertEqual(summary["run_dir"], "/runs/x-h100/demo")
 
     def test_one_doctored_report_fails_one_gate(self) -> None:
-        document = self.app.demo_document(self.answers(precision="fp32"))
+        document = self.app.pipeline_document(self.answers(precision="fp32"))
         failed = [gate["gate"] for gate in document["gates"]
                   if gate["status"] == "fail"]
         self.assertEqual(failed, ["G1"])
@@ -1525,27 +1516,45 @@ class DocumentTest(unittest.TestCase):
     def test_the_entry_point_exits_non_zero_when_a_gate_fails(self) -> None:
         stdout = io.StringIO()
         stderr = io.StringIO()
-        with mock.patch.object(self.app, "run_legs",
-                               lambda job_json, run_id, legs=None:
-                               self.answers(predicted=0.001)), \
+        with mock.patch.object(self.app, "_load_job",
+                               lambda job: {"run_id": "default"}), \
+                mock.patch.object(self.app, "run_legs",
+                                  lambda job_json, run_id, legs=None:
+                                  self.answers(predicted=0.001)), \
                 contextlib.redirect_stdout(stdout), \
                 contextlib.redirect_stderr(stderr):
             with self.assertRaises(SystemExit) as caught:
-                self.app.pipeline_demo(job="", run_id="run-1")
+                self.app.run_training_pipeline(job="", run_id="run-1")
         self.assertIn("G3", stderr.getvalue())
         self.assertEqual(caught.exception.code, 1)
 
     def test_the_entry_point_passes_when_every_gate_passes(self) -> None:
         stdout = io.StringIO()
-        with mock.patch.object(self.app, "run_legs",
-                               lambda job_json, run_id, legs=None:
-                               self.answers()):
-            with mock.patch.object(self.app, "demo_job",
-                                   lambda run_id="demo": {"run_id": "demo"}):
-                with contextlib.redirect_stdout(stdout):
-                    self.app.pipeline_demo()
+        with mock.patch.object(self.app, "_load_job",
+                               lambda job: {"run_id": "default"}), \
+                mock.patch.object(self.app, "run_legs",
+                                  lambda job_json, run_id, legs=None:
+                                  self.answers()):
+            with contextlib.redirect_stdout(stdout):
+                self.app.run_training_pipeline()
         document = json.loads(stdout.getvalue())
         self.assertEqual(self.app.gate_failures(document), [])
+
+    def test_the_entry_point_requires_a_job_file(self) -> None:
+        with self.assertRaises(SystemExit) as caught:
+            self.app.run_training_pipeline(job="", run_id="run-1")
+        self.assertIn("job file is required", str(caught.exception))
+
+    def test_trace_and_measure_require_a_job_file(self) -> None:
+        for name in ("trace_stage", "measure_stage"):
+            with self.assertRaises(SystemExit) as caught:
+                getattr(self.app, name)(job="")
+            self.assertIn("job file is required", str(caught.exception), name)
+
+    def test_base_bench_requires_a_job_mapping(self) -> None:
+        answer = json.loads(self.app._base_bench(self.app.H100, "{}"))
+        self.assertEqual(answer["status"], 1)
+        self.assertIn("job", answer["error"])
 
 
 class WeightsTest(unittest.TestCase):
@@ -1569,9 +1578,9 @@ class WeightsTest(unittest.TestCase):
         # and `train` adds the stage cache.
         mounted = {call["name"]: call["volumes"]
                    for call in self.sdk.function_calls if "volumes" in call}
-        # 26, the count of Functions: the two WGMMA row sets share one job, and
+        # 31, the count of Functions: the two WGMMA row sets share one job, and
         # the two Muon device gates share one.
-        self.assertEqual(len(mounted), 32)
+        self.assertEqual(len(mounted), 31)
         for name, volumes in mounted.items():
             self.assertIn(self.app.CACHE_ROOT, volumes, name)
         with_runs = sorted(name for name, volumes in mounted.items()
@@ -1579,9 +1588,8 @@ class WeightsTest(unittest.TestCase):
         self.assertEqual(with_runs, ["bench_base_h100", "bench_base_multi_h100",
                                      "bench_step_suite_h100", "corpus",
                                      "measure_stage_h100",
-                                     "pipeline", "profile_h100",
-                                     "profile_stage_h100", "step_split",
-                                     "train"])
+                                     "pipeline", "step_split",
+                                     "trace_stage_h100", "train"])
         for name in ("train",):
             self.assertIn(self.app.WEIGHTS_ROOT, mounted[name], name)
             self.assertIs(mounted[name][self.app.WEIGHTS_ROOT],
@@ -1595,7 +1603,7 @@ class WeightsTest(unittest.TestCase):
         # run root as well and never the stage cache.
         for name in ("bench_base_h100", "bench_base_multi_h100", "bench_step_suite_h100",
                      "corpus", "measure_stage_h100", "pipeline",
-                     "profile_h100", "profile_stage_h100", "step_split"):
+                     "trace_stage_h100", "step_split"):
             self.assertEqual(sorted(mounted[name]),
                              sorted([self.app.CACHE_ROOT, "/runs"]))
             self.assertIs(mounted[name]["/runs"], self.app.runs)
