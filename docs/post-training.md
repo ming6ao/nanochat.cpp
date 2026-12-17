@@ -623,7 +623,7 @@ DEFAULT_PROFILE = "standard"
 
 @dataclass(frozen=True)
 class Job:                 # JSON round trip; one file for all three hosts
-    run_id: str = "demo"
+    run_id: str = "default"
     profile: str = DEFAULT_PROFILE
     batch: int = 1               # rows per device; the corpus decides it
     grad_accum: int = 1
@@ -819,7 +819,7 @@ Each leg mirrors what the single leg did:
   answers the capabilities from the declaration. The `hopper` config of
   [build.md](build.md) is the same build as the flag triple of the table above,
   and the build helper still emits the triple, never a named config.
-- `pipeline_demo` runs the leg under the run id `<run_id>-h100`, then
+- `run_training_pipeline` runs the leg under the run id `<run_id>-h100`, then
   the H100 leg under `<run_id>-h100`, so both reports stay on the
   `nanochat-runs` Volume and the cheap artifact survives a failure of the
   expensive leg. It prints one document with three keys -- `legs`,
@@ -848,10 +848,10 @@ The job carries no host path either way, because the app rewrites `out_root`
 to `/runs/<run_id>`. `target.map_job` and `target.job_paths` need no new field
 table, because a fixture job holds no input path.
 
-Acceptance: `modal run tools/modal/app.py::pipeline_demo` prints one document
-whose report names `host.arch` `sm_90` at bf16 and
-`sm_90` at bf16, all three gates pass, and the `nanochat-runs` Volume holds
-`deliver/` under `<run_id>-h100`.
+Acceptance: `modal run tools/modal/app.py::run_training_pipeline --job <job.json>` at a
+batch that clears the pointwise floor prints one document. The report names
+`host.arch` `sm_90` at bf16, gates G1 and G3 pass, and the `nanochat-runs`
+Volume holds `deliver/` under `<run_id>-h100`.
 
 #### The Modal CPU leg is a second image
 
@@ -963,7 +963,7 @@ A dated record of a real run, newest first.
 
 ### 2026-12-17 — the H100 chain over the long-prompt corpus
 
-One `pipeline_demo` run on the H100 leg at the `anchor_medium` profile,
+One `run_training_pipeline` run on the H100 leg at the `anchor_medium` profile,
 batch 27, with one base step, one SFT step, one RL step, one evaluator batch,
 and one sample. The corpus is `/runs/corpus/h100-long3`: its
 `conversations.json` holds 1,712-token prompts, and the job uses four prompts

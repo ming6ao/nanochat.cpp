@@ -756,7 +756,7 @@ analyze` writes `before/analysis.json` and `before/chrome.json`. `pgo compare`
 writes `verdict.json` and `loop.json`, and `pgo measure --point after` writes
 `after/measurement.json`. The `pgo` rows forward to
 `python -m nanochat_cpp.pgo`, and the skill's four wrappers forward there too.
-`pgo trace` runs `modal run tools/modal/app.py::profile_stage`, and `pgo
+`pgo trace` runs `modal run tools/modal/app.py::trace_stage`, and `pgo
 measure` runs `::measure_stage`; each one then copies the artifacts home with
 `modal volume get`.
 
@@ -883,7 +883,7 @@ The `--name` option sets it, and `<stage>-<device>` is the default.
 | Produced by | Path | Consumed by |
 |---|---|---|
 | `pgo measure` | `measurement.json` | `pgo compare`, the analyst |
-| `profile_stage` | `trace/` | `pgo analyze` |
+| `trace_stage` | `trace/` | `pgo analyze` |
 | `pgo analyze` | `analysis.json` | the analyst, `pgo compare` |
 | the analyst | `ideas.json` | both implementers, the verifier |
 | an implementer | `patch.diff`, `evidence.json` | the verifier, the orchestrator |

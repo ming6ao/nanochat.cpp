@@ -266,7 +266,7 @@ class Job:
     that names nothing runs the shape a throughput number can be read at.
     """
 
-    run_id: str = "demo"
+    run_id: str = "default"
     profile: str = DEFAULT_PROFILE
     # The base stage's batch: `batch` rows per device per micro-batch,
     # `grad_accum` micro-batches per step, and `devices` replicas. The product

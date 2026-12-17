@@ -477,7 +477,7 @@ class CommandTest(unittest.TestCase):
                                  job_path="job.json", steps=50, seconds=180)
         # The name must be a local entrypoint of tools/modal/app.py.
         # tools/modal/modal_app_test.py checks that it is.
-        self.assertTrue(argv[2].endswith("::profile_stage"))
+        self.assertTrue(argv[2].endswith("::trace_stage"))
         self.assertIn("--steps", argv)
         self.assertEqual(argv[argv.index("--seconds") + 1], "180")
 
