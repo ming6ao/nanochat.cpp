@@ -77,48 +77,48 @@ struct Row {
 // own: the MLP activation is `rows * 4 * hidden`, and the residual add is `rows
 // * hidden`. The last row is the demo profile's activation, which the class
 // refuses because one call would report a launch and not a rate.
-constexpr long long kBigRows = 16384LL;
+constexpr long long kBigRows = 55296LL;
 constexpr long long kBigHidden = 1280LL;
 constexpr long long kBigMlp = 5120LL;
 constexpr Row kRows[] = {
-    {PointwiseOp::kReluSquare, kBigRows * kBigMlp, "relu^2 rows=16384 mlp=5120",
+    {PointwiseOp::kReluSquare, kBigRows * kBigMlp, "relu^2 rows=55296 mlp=5120",
      "forward"},
     {PointwiseOp::kReluSquare, 4096LL * 2048, "relu^2 rows=4096 mlp=2048",
      "forward"},
     {PointwiseOp::kScaleAdd, kBigRows * kBigHidden,
-     "scale-add rows=16384 hidden=1280", "forward"},
+     "scale-add rows=55296 hidden=1280", "forward"},
     {PointwiseOp::kScaleAdd, 4096LL * 512, "scale-add rows=4096 hidden=512",
      "forward"},
-    // The big step's pointwise codes, forward and backward. The step runs
+    // The reference step's pointwise codes, forward and backward. The step runs
     // kScale, kRsqrt, kAffine, kRowScale, kReluSquare, kScaleAdd, kSigmoid,
     // and kRotatePair over these row counts.
-    {PointwiseOp::kReluSquare, kBigRows * kBigMlp, "relu^2 rows=16384 mlp=5120",
+    {PointwiseOp::kReluSquare, kBigRows * kBigMlp, "relu^2 rows=55296 mlp=5120",
      "backward"},
     {PointwiseOp::kScaleAdd, kBigRows * kBigHidden,
-     "scale-add rows=16384 hidden=1280", "backward"},
-    {PointwiseOp::kScale, kBigRows * kBigHidden, "scale rows=16384 hidden=1280",
+     "scale-add rows=55296 hidden=1280", "backward"},
+    {PointwiseOp::kScale, kBigRows * kBigHidden, "scale rows=55296 hidden=1280",
      "forward"},
-    {PointwiseOp::kScale, kBigRows * kBigHidden, "scale rows=16384 hidden=1280",
+    {PointwiseOp::kScale, kBigRows * kBigHidden, "scale rows=55296 hidden=1280",
      "backward"},
-    {PointwiseOp::kRsqrt, kBigRows * kBigHidden, "rsqrt rows=16384 hidden=1280",
+    {PointwiseOp::kRsqrt, kBigRows * kBigHidden, "rsqrt rows=55296 hidden=1280",
      "forward"},
-    {PointwiseOp::kRsqrt, kBigRows * kBigHidden, "rsqrt rows=16384 hidden=1280",
+    {PointwiseOp::kRsqrt, kBigRows * kBigHidden, "rsqrt rows=55296 hidden=1280",
      "backward"},
     {PointwiseOp::kAffine, kBigRows * kBigHidden,
-     "affine rows=16384 hidden=1280", "forward"},
+     "affine rows=55296 hidden=1280", "forward"},
     {PointwiseOp::kAffine, kBigRows * kBigHidden,
-     "affine rows=16384 hidden=1280", "backward"},
+     "affine rows=55296 hidden=1280", "backward"},
     {PointwiseOp::kRowScale, kBigRows * kBigHidden,
-     "row-scale rows=16384 hidden=1280", "forward", 1280},
+     "row-scale rows=55296 hidden=1280", "forward", 1280},
     {PointwiseOp::kRowScale, kBigRows * kBigHidden,
-     "row-scale rows=16384 hidden=1280", "backward", 1280},
-    {PointwiseOp::kSigmoid, kBigRows * 5, "sigmoid rows=16384 kv=5", "forward"},
-    {PointwiseOp::kSigmoid, kBigRows * 5, "sigmoid rows=16384 kv=5",
+     "row-scale rows=55296 hidden=1280", "backward", 1280},
+    {PointwiseOp::kSigmoid, kBigRows * 5, "sigmoid rows=55296 kv=5", "forward"},
+    {PointwiseOp::kSigmoid, kBigRows * 5, "sigmoid rows=55296 kv=5",
      "backward"},
     {PointwiseOp::kRotatePair, kBigRows * 10 * 128,
-     "rotate-pair rows=16384 heads=10 dim=128", "forward", 128, 10, 1024},
+     "rotate-pair rows=55296 heads=10 dim=128", "forward", 128, 10, 2048},
     {PointwiseOp::kRotatePair, kBigRows * 10 * 128,
-     "rotate-pair rows=16384 heads=10 dim=128", "backward", 128, 10, 1024},
+     "rotate-pair rows=55296 heads=10 dim=128", "backward", 128, 10, 2048},
 };
 
 constexpr int kRowCount = static_cast<int>(sizeof(kRows) / sizeof(kRows[0]));
@@ -222,7 +222,7 @@ int main(int argc, char** argv) {
   Memset(da, 0, one);
   Memset(db, 0, one);
   // The rotary tables of one sequence at head width 128.
-  const int table_seq = 1024;
+  const int table_seq = 2048;
   const int table_width = 64;
   std::vector<float> cos_host(static_cast<std::size_t>(table_seq) * table_width,
                               0.5f);

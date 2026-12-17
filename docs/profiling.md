@@ -81,7 +81,7 @@ you cite a number. The commands and the shape are still correct:
 ```bash
 tools/nanochat bench muon_bench -- --parts sync --json
 tools/nanochat bench muon_bench -- --parts stage --sizes h100 --muon --json
-tools/nanochat bench muon_bench -- --parts stage --sizes big --muon --json
+tools/nanochat bench muon_bench -- --parts stage --sizes anchor_reference --muon --json
 ```
 
 **Dispatch.** Time an empty launch at one block, at the resident grid, and at
@@ -507,61 +507,55 @@ The container itself, its metadata block, and its version rules are
 
 ## The step budget: where the time goes, and what to try
 
-The tables below decompose one training step of the reference throughput
-shape: 20 layers, hidden 1280, heads 10 and 5, batch 16, sequence 1024, and the
-`SSL` window. The source is a recorded trace of one run of the tree at 154.82
-milliseconds of kernels a step. It covers 50 steps and states device kernel
-time, divided to one step.
+The tables below decompose one training step of the reference anchor shape:
+20 layers, hidden 1280, heads 10 and 5, batch 27, sequence 2048, and the `SSL`
+window. The `step_bench_reference_anchor` entry states the phase split. It
+reads 428.67 ms a step against the 187.92 ms bound, which is 0.438 attainment
+and 35.70 percent model MFU.
 
-| Family | ms a step | Share | Launches | Mean |
-|---|---:|---:|---:|---:|
-| The hand body, the model's own GEMMs | 89.11 | 57.6% | 423 | 211 us |
-| The optimizer's elementwise Muon and AdamW | 17.82 | 11.5% | 124 | 144 us |
-| Attention | 15.14 | 9.8% | 80 | 189 us |
-| The pointwise chain | 12.23 | 7.9% | 184 | 66 us |
-| Norm and its reductions | 5.75 | 3.7% | 84 | 69 us |
-| The rotary pack, `qk_prep` | 3.91 | 2.5% | 80 | 49 us |
-| The classifier | 3.05 | 2.0% | 2 | 1.5 ms |
-| The reductions | 2.88 | 1.9% | 86 | 34 us |
-| The smear | 2.16 | 1.4% | 2 | 1.1 ms |
-| The value gate | 1.65 | 1.1% | 20 | 83 us |
-| The embedding and the rest | 1.11 | 0.7% | 117 | 9 us |
-| **Step** | **154.82** | **100%** | **1202** | |
+| Phase | Measured (ms) | Bound (ms) | Fraction |
+|---|---:|---:|---:|
+| Forward | 133.81 | 61.31 | 0.458 |
+| Backward | 261.55 | 112.77 | 0.431 |
+| Optimizer | 31.96 | 13.84 | 0.433 |
+| **Step** | **428.67** | **187.92** | **0.438** |
 
-**The step is device bound.** The untraced `step_bench` baseline reads
-153.77 ms, while the trace holds 154.82 ms of kernels a step. The host path
-therefore is not the limit, and the rest of the work is kernels.
+**The step is device bound.** The data phase is 0.002 ms of the step. The
+host path is not the limit, and the rest of the work is kernels.
 
 **The reached fraction of the bound ranks the work.** The
-[roofline](roofline.md) bound of the same shape is 64.09 ms a step, split as
-17.73 forward, 32.52 backward, and 13.84 optimizer. The four families below are
-measured against their own rows of that bound. The optimizer row uses
-`muon_stage_big_profile`; the trace books its products inside the GEMM bucket.
+[roofline](roofline.md) bound of the same shape is 187.92 ms a step, split as
+61.31 forward, 112.77 backward, and 13.84 optimizer. The family entries at the
+same shape bind the phases to measured kernels:
 
-| Family | Measured | Bound | Gap | Reached | Share of the gap |
-|---|---:|---:|---:|---:|---:|
-| The model's GEMMs | 89.11 | 41.18 | 47.93 | 0.46 | 54% |
-| The optimizer, with its products | 29.50 | 13.84 | 15.66 | 0.47 | 18% |
-| Pointwise and norm | 17.98 | 4.57 | 13.41 | 0.25 | 15% |
-| Attention | 15.14 | 3.19 | 11.95 | 0.21 | 13% |
+| Family | Measured (ms) | Bound (ms) | Fraction |
+|---|---:|---:|---:|
+| Attention, mixed forward and backward | 55.54 | 18.21 | 0.328 |
+| Optimizer stage, Muon | 27.60 | 13.84 | 0.501 |
+| Classifier, forward and backward | 15.01 | 4.33 | 0.288 |
+| Embedding, forward and backward | 0.80 | 0.09 | 0.113 |
+| RMS norm, forward and backward | 0.43 | part of 15.28 | — |
+| QkPrep seam, forward and backward | 0.53 | part of 15.28 | — |
+| Smear, forward and backward | 7.21 | part of 15.28 | — |
+| Value gate, forward and backward | 0.55 | part of 15.28 | — |
 
-The four families account for the 89.7 ms gap between the 153.77 ms step and
-the 64.09 ms bound. Attention is the family furthest from its bound, at one
-fifth of it. The GEMM holds the largest gap, and the optimizer holds the next
-largest per-family gap on its own bound.
+The measured entries are `attention_reference_anchor_bf16`,
+`muon_stage_reference_anchor`, `reference_step_pass_bf16`, `rms_norm_bf16`,
+`qk_prep_bf16`, and `pointwise_bf16` of `docs/baselines.json`. Attention is
+the family furthest from its bound, at 0.328 of it. The optimizer stage reads
+0.501 of its bound, and the classifier reads 0.288.
 
 **A few kernels run under their own byte rate.** `SmearBackward` reads 0.018
-of the memory peak at 2.055 ms. The big `GradNorm` span reads 0.804 of the
-peak at 0.972 ms. `ClassifierForward` reads 1.07 GB at 2.03 ms in the trace
-and 2.829 ms for the same cold row in `big_step_bench`. A pass at those rates
-is a candidate for a kernel change before anything else changes.
+of the memory peak at 6.987 ms. The `GradNorm` span reads 0.801 of the peak
+at 0.975 ms. `ClassifierForward` moves 3.62 GB at 9.344 ms, which is 0.116 of
+the memory peak. A pass at those rates is a candidate for a kernel change
+before anything else changes.
 
-**The optimizer is the block that the plan mis-priced.** The current trace
-shows 17.82 ms of optimizer elementwise work over 124 launches. The Muon stage
-benchmark reads 29.50 ms against its 13.84 ms bound: products 16.42 ms at
-65.2 percent of the peak and elementwise passes 13.02 ms. The products sit in
-the GEMM family of the trace. A change that removes only launches touches a
-small slice of the phase.
+**The optimizer is the block that the plan mis-priced.** The Muon stage
+benchmark reads 27.60 ms against its 13.84 ms bound: products 16.41 ms at
+65.2 percent of the peak and elementwise passes 11.19 ms. The AdamW update
+reads 3.56 ms against its 3.13 ms bound. A change that removes only launches
+touches a small slice of the phase.
 
 ### The ideas, their ceilings, and their gates
 
@@ -570,16 +564,16 @@ own bound. It is an upper bound and not a promise.
 
 | Idea | Why it is there | Ceiling | Gate |
 |---|---|---:|---|
-| A fused Muon elementwise chain | 17.82 ms over 124 launches | 8 to 12 ms | The optimizer family reaches half its 3.13 ms elementwise bound |
-| A fused classifier epilogue | 3.05 ms of classifier work; the logits plane is 2.1 GB at 16384 rows | 3.0 ms | `linear:fwd:cls` keeps its tolerance, and the eval arena falls |
-| Norm fused with the residual and the smear | 5.75 ms of norm, 2.16 ms of smear, and `SmearBackward` at 0.018 of the peak | 4 to 6 ms | The family reaches 1 TB/s |
-| The pointwise chain | 12.23 ms over 184 launches at 66 us, against a 4.57 ms bound for both passes | 4 to 5 ms | The same fraction of the bound |
-| Attention | 15.14 ms at 0.21 of its bound, the worst reached fraction in the step | 5 to 7 ms | The family's own gates of 200 forward and 150 backward TFLOP/s |
-| The hand body | 89.11 ms over 423 launches, against a 41.18 ms bound | 5 to 7 ms on the weakest shapes | `gemm_profile` on the production rows |
+| A fused Muon elementwise chain | 11.19 ms of elementwise passes against a 3.13 ms bound | up to 8 ms | The optimizer family reaches half its 3.13 ms elementwise bound |
+| A fused classifier epilogue | 9.344 ms of classifier forward; the logits plane is 3.62 GB at 55296 rows | up to 10.7 ms | `linear:fwd:cls` keeps its tolerance, and the eval arena falls |
+| Norm fused with the residual and the smear | 0.43 ms of norm, 7.21 ms of smear, and `SmearBackward` at 0.018 of the peak | up to 5 ms | The family reaches 1 TB/s |
+| The pointwise chain | 3.15 ms across the forward and backward rows | up to 2 ms | The family reaches its memory bound |
+| Attention | 55.54 ms at 0.328 of its bound | up to 37 ms | The family's own gates of 200 forward and 150 backward TFLOP/s |
 
-**What the order is.** GEMM holds 54 percent of the gap and attention has the
-worst reached fraction. The optimizer holds the next measured block. The
-classifier epilogue pays twice because evaluation pays the same cost.
+**What the order is.** Attention has the largest gap at 37.33 ms, the
+classifier next at 10.68 ms, and the optimizer elementwise passes next at
+8.06 ms. The classifier epilogue pays twice because evaluation pays the same
+cost.
 
 ## Root-cause checklist
 
@@ -699,13 +693,13 @@ optimizer step in one document. `gemm_wgmma_production` and
 `gemm_wgmma_measurement` state the hand body against cuBLAS. `pointwise_bf16`,
 `rms_norm_bf16`, `grad_norm_bf16`, `qk_prep_bf16`, and `decode_bf16` state the
 four families below the ridge point, the fusion boundary, and the batch-1
-decode step. `pointwise_bf16`, `rms_norm_bf16`, and `grad_norm_bf16` now
-include the big-shape rows and backward passes. `attention_big_bf16` and
-`big_step_pass_bf16` state the attention and remaining pass families at the big
-shape, and `big_step_bench` is the shared `dev/kernels` binary for the
-classifier, embedding, value gate, smear, and AdamW rows. Each names the
-command that produced it, so a reader runs it again instead of trusting a
-number.
+decode step. `pointwise_bf16`, `rms_norm_bf16`, and `grad_norm_bf16` include
+the reference-anchor rows and backward passes. `attention_reference_anchor_bf16`
+and `reference_step_pass_bf16` state the attention and remaining pass families
+at the reference anchor shape, and `big_step_bench` is the shared `dev/kernels`
+binary for the classifier, embedding, value gate, smear, and AdamW rows. Each
+names the command that produced it, so a reader runs it again instead of
+trusting a number.
 
 ---
 

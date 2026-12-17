@@ -128,7 +128,7 @@ tools/nanochat build //backends/cuda/kernels:muon_benchmark
 tools/nanochat bench -- bazel-bin/backends/cuda/kernels/muon_benchmark \
   --profile h100 --muon --json
 tools/nanochat bench -- bazel-bin/backends/cuda/kernels/muon_benchmark \
-  --profile big --muon --json
+  --profile anchor_reference --muon --json
 ```
 
 The `muon:` rows are the shipped multi-launch path and the `muon_fused:` rows are

@@ -187,8 +187,8 @@ int main(int argc, char** argv) {
   BenchShape(&report, &harness, model, 200);
 
   QkPrepParams step;
-  step.batch = 16;
-  step.seq = 1024;
+  step.batch = 27;
+  step.seq = 2048;
   step.num_heads = 10;
   step.num_kv_heads = 5;
   step.head_dim = 128;

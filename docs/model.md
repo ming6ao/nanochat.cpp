@@ -387,9 +387,9 @@ The kernels themselves are declared in kernels.md.
 
 ### The Muon step
 
-The twenty-layer shape is `PROFILES["big"]` of
+The twenty-layer shape is `PROFILES["anchor_reference"]` of
 `python/nanochat_cpp/pipeline.py`: 20 layers, hidden 1280, 10 heads, 5
-key/value heads, sequence 1024. The Muon groups are the ones `muon_benchmark`
+key/value heads, sequence 2048. The Muon groups are the ones `muon_benchmark`
 builds:
 
 | Group | Batch | Elements |
@@ -464,45 +464,45 @@ never share one plan.
 
 ### The cost on the H100
 
-`tools/nanochat roofline` bounds one step of the twenty-layer shape at batch
-16:
+`tools/nanochat roofline` bounds one step of the twenty-layer reference anchor
+shape at batch 27:
 
 ```bash
 tools/nanochat roofline --devices 1 --device h100 --precision bf16 \
-  --layers 20 --heads 10 --kv-heads 5 --hidden 1280 --seq 1024 \
-  --vocab 32768 --window-pattern SSL --batch 16 --grad-accum 1 \
+  --layers 20 --heads 10 --kv-heads 5 --hidden 1280 --seq 2048 \
+  --vocab 32768 --window-pattern SSL --batch 27 --grad-accum 1 \
   --muon-ns-steps 5
 ```
 
 | Row | bf16 | fp32 |
 |---|---:|---:|
-| Forward | 17.7 ms | 215.9 ms |
-| Backward | 32.5 ms | 426.6 ms |
+| Forward | 61.3 ms | 772.0 ms |
+| Backward | 112.8 ms | 1526.5 ms |
 | Optimizer phase | 13.8 ms | 161.4 ms |
 | — the optimizer state pass | 3.1 ms | 3.1 ms |
 | — the Muon orthogonalisation | 10.7 ms | 158.3 ms |
-| Step bound | 64.1 ms | 804.0 ms |
+| Step bound | 187.9 ms | 2459.9 ms |
 
-The optimizer phase is 21.6 percent of the bf16 step bound, and the
-orthogonalisation alone is 16.7 percent. The two optimizer rows do not move
+The optimizer phase is 7.4 percent of the bf16 step bound, and the
+orthogonalisation alone is 5.7 percent. The two optimizer rows do not move
 with the sequence length, because the Muon arithmetic reads the parameter
 stack alone.
 
-One measured run of `--profile big --muon` on one H100 SXM GPU at bf16,
-revision `e47f71c`:
+One measured run of `--profile anchor_reference --muon` on one H100 SXM GPU at bf16,
+revision `473108e`:
 
 | Row | Per step |
 |---|---:|
-| `polar:big:step`, the five Polar Express products | 15.18 ms |
-| `muon:big:step`, ns=5, the shipped stage | 29.09 ms |
-| `muon:big:step`, ns=1 | 12.34 ms |
-| `muon:big:step`, ns=0, every operation but the iterations | 8.12 ms |
+| `polar:anchor_reference:step`, the five Polar Express products | 16.41 ms |
+| `muon:anchor_reference:step`, ns=5, the shipped stage | 27.60 ms |
+| `muon:anchor_reference:step`, ns=1 | 10.48 ms |
+| `muon:anchor_reference:step`, ns=0, every operation but the iterations | 6.28 ms |
 
-The products run at 70.6 percent of the bf16 peak and the stage at 36.8
-percent. The non-product part of the stage is 13.91 ms. The `ns=0` control
-says where it comes from: 8.12 ms is the fixed part of the update, and each
-Polar Express iteration adds 4.19 ms, of which 3.04 ms is its products and
-1.16 ms is the elementwise traffic and the launches beside them.
+The products run at 65.2 percent of the bf16 peak and the stage at 36.4
+percent. The non-product part of the stage is 11.19 ms. The `ns=0` control
+says where it comes from: 6.28 ms is the fixed part of the update, and each
+Polar Express iteration adds 4.26 ms, of which 3.28 ms is its products and
+0.98 ms is the elementwise traffic and the launches beside them.
 
 ### The decisions that fix the step
 
@@ -522,7 +522,7 @@ captures. A later caller that allocates inside a captured region fails the
 capture, and the fallback is the multi-launch path with one log line.
 
 ```bash
-tools/nanochat bench -- ./bazel-bin/src/nanochat_cli train --profile big --muon
+tools/nanochat bench -- ./bazel-bin/src/nanochat_cli train --profile anchor_reference --muon
 ```
 
 The `muon:` rows carry `ns=` in the shape column and `polar:` carries the

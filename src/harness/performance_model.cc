@@ -468,7 +468,7 @@ Config ReferenceThroughputConfig() {
   config.num_heads = 10;
   config.num_kv_heads = 5;
   config.hidden_dim = 1280;
-  config.seq_len = 1024;
+  config.seq_len = 2048;
   config.vocab_size = 32768;
   config.padded_vocab_size = 32768;
   config.window_pattern = "SSL";
@@ -478,7 +478,7 @@ Config ReferenceThroughputConfig() {
 ModelPlan ReferenceThroughputPlan() {
   ModelPlan plan;
   plan.device_name = "h100";
-  plan.batch = 16;
+  plan.batch = 27;
   // The reference token budget at ratio 8, which is the run the report should
   // describe. Zero would model one step and leave the run fields empty.
   plan.total_tokens = 5840000000;

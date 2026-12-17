@@ -1,6 +1,6 @@
-// The big training step's pass families that no per-family benchmark covers:
+// The reference-anchor training step's pass families that no per-family benchmark covers:
 // classifier, embedding, value gate, smear, and AdamW. Each row states the
-// family, phase, precision, traffic, and the big shape, so a trace family
+// family, phase, precision, traffic, and the reference shape, so a trace family
 // budget can compare with a measured row.
 //
 // The benchmark is a shared prototype under `dev/kernels/`, beside
@@ -8,7 +8,7 @@
 // `backends/cuda/kernels/`. The timing is the shared protocol of
 // `backends/cuda/kernels/testing/bench_protocol.h`.
 //
-//   tools/nanochat bench big_step_bench -- --profile big --json
+//   tools/nanochat bench big_step_bench -- --profile anchor_reference --json
 
 #include <cstdio>
 #include <string>
@@ -44,10 +44,10 @@ using nanochat::kernels::SmearParams;
 using nanochat::kernels::ValueGateBackward;
 using nanochat::kernels::ValueGateForward;
 
-constexpr char kUsage[] = "usage: big_step_bench [--profile big] [options]";
-constexpr char kShape[] = "B=16 T=1024 H=10 KV=5 D=128 wl=mixed L=20";
+constexpr char kUsage[] = "usage: big_step_bench [--profile anchor_reference] [options]";
+constexpr char kShape[] = "B=27 T=2048 H=10 KV=5 D=128 wl=mixed L=20";
 
-constexpr int kRows = 16384;  // big rows = batch 16 * sequence 1024
+constexpr int kRows = 55296;  // reference rows = batch 27 * sequence 2048
 constexpr int kHidden = 1280;
 constexpr int kKvHeads = 5;
 constexpr int kHeadDim = 128;
@@ -59,7 +59,7 @@ void Zero(DevBuf<T>& buffer) {
   Memset(buffer.ptr, 0, static_cast<std::size_t>(buffer.count) * sizeof(T));
 }
 
-// One row with the common big-shape identity.
+// One row with the common reference-shape identity.
 template <typename Fn>
 void Measure(BenchReport* report, Harness* harness, const char* name,
              const char* family, const char* phase, double bytes, int iters,
@@ -93,7 +93,7 @@ void RunClassifier(BenchReport* report, Harness* harness) {
   // the losses and the row statistics are written.
   const double forward_bytes =
       static_cast<double>(logits) * sizeof(ComputeType) + 2.0 * kRows * 4.0;
-  Measure(report, harness, "classifier:big:fwd", "classifier", "forward",
+  Measure(report, harness, "classifier:reference:fwd", "classifier", "forward",
           forward_bytes, 5, [&] {
             ClassifierForward(params, values.ptr, targets.data(), losses.ptr,
                               stats.ptr);
@@ -101,7 +101,7 @@ void RunClassifier(BenchReport* report, Harness* harness) {
   const double backward_bytes =
       2.0 * static_cast<double>(logits) * sizeof(ComputeType) +
       2.0 * kRows * 4.0;
-  Measure(report, harness, "classifier:big:bwd", "classifier", "backward",
+  Measure(report, harness, "classifier:reference:bwd", "classifier", "backward",
           backward_bytes, 5, [&] {
             ClassifierBackward(params, values.ptr, targets.data(), dlogits.ptr,
                                stats.ptr, 1.0f);
@@ -114,9 +114,11 @@ void RunEmbedding(BenchReport* report, Harness* harness) {
   std::vector<int> ids(static_cast<std::size_t>(tokens), 0);
   const std::size_t table =
       static_cast<std::size_t>(kVocab) * static_cast<std::size_t>(dim);
+  const std::size_t activations =
+      static_cast<std::size_t>(tokens) * static_cast<std::size_t>(dim);
   DevBuf<ComputeType> weights(table);
-  DevBuf<ComputeType> out(static_cast<int>(table));
-  DevBuf<ComputeType> dout(static_cast<int>(table));
+  DevBuf<ComputeType> out(activations);
+  DevBuf<ComputeType> dout(activations);
   DevBuf<float> dtable(static_cast<int>(table));
   Zero(weights);
   Zero(out);
@@ -124,14 +126,14 @@ void RunEmbedding(BenchReport* report, Harness* harness) {
   Zero(dtable);
   const double forward_bytes =
       static_cast<double>(kRows) * kHidden * 2.0 * sizeof(ComputeType);
-  Measure(report, harness, "embedding:big:fwd", "embedding", "forward",
+  Measure(report, harness, "embedding:reference:fwd", "embedding", "forward",
           forward_bytes, 20, [&] {
             EmbeddingForward(tokens, dim, ids.data(), weights.ptr, out.ptr);
           });
   const double backward_bytes =
       static_cast<double>(kRows) * kHidden *
       (static_cast<double>(sizeof(ComputeType)) + 2.0 * sizeof(float));
-  Measure(report, harness, "embedding:big:bwd", "embedding", "backward",
+  Measure(report, harness, "embedding:reference:bwd", "embedding", "backward",
           backward_bytes, 20, [&] {
             EmbeddingBackward(tokens, dim, ids.data(), dout.ptr, dtable.ptr);
           });
@@ -161,7 +163,7 @@ void RunValueGate(BenchReport* report, Harness* harness) {
   const double forward_bytes = (static_cast<double>(tokens) * 12.0 +
                                 3.0 * static_cast<double>(tokens) * kv_dim) *
                                sizeof(ComputeType);
-  Measure(report, harness, "value_gate:big:fwd", "value_gate", "forward",
+  Measure(report, harness, "value_gate:reference:fwd", "value_gate", "forward",
           forward_bytes, 20, [&] {
             ValueGateForward(tokens, kHidden, kKvHeads, kHeadDim, h.ptr, ve.ptr,
                              gate_w.ptr, v.ptr, gate.ptr);
@@ -171,7 +173,7 @@ void RunValueGate(BenchReport* report, Harness* harness) {
        2.0 * static_cast<double>(tokens) * 12.0) *
           sizeof(ComputeType) +
       static_cast<double>(tokens) * kKvHeads * sizeof(ComputeType);
-  Measure(report, harness, "value_gate:big:bwd", "value_gate", "backward",
+  Measure(report, harness, "value_gate:reference:bwd", "value_gate", "backward",
           backward_bytes, 20, [&] {
             ValueGateBackward(tokens, kHidden, kKvHeads, kHeadDim, h.ptr,
                               ve.ptr, gate_w.ptr, gate.ptr, dv.ptr,
@@ -180,8 +182,8 @@ void RunValueGate(BenchReport* report, Harness* harness) {
 }
 
 void RunSmear(BenchReport* report, Harness* harness) {
-  const int batch = 16;
-  const int seq = 1024;
+  const int batch = 27;
+  const int seq = 2048;
   const int rows = batch * seq;
   DevBuf<ComputeType> emb(rows * kHidden);
   DevBuf<ComputeType> x0(rows * kHidden);
@@ -206,12 +208,12 @@ void RunSmear(BenchReport* report, Harness* harness) {
   params.lambda = nanochat::ScalarArg(0.5f);
   const double forward_bytes =
       2.0 * static_cast<double>(rows) * kHidden * sizeof(ComputeType);
-  Measure(report, harness, "smear:big:fwd", "smear", "forward", forward_bytes,
+  Measure(report, harness, "smear:reference:fwd", "smear", "forward", forward_bytes,
           20,
           [&] { SmearForward(params, emb.ptr, gate_w.ptr, x0.ptr, sig.ptr); });
   const double backward_bytes =
       3.0 * static_cast<double>(rows) * kHidden * sizeof(ComputeType);
-  Measure(report, harness, "smear:big:bwd", "smear", "backward", backward_bytes,
+  Measure(report, harness, "smear:reference:bwd", "smear", "backward", backward_bytes,
           10, [&] {
             SmearBackward(params, emb.ptr, gate_w.ptr, sig.ptr, d_x0.ptr,
                           gate_w_grad.ptr, lambda_grad.ptr, de.ptr);
@@ -219,7 +221,7 @@ void RunSmear(BenchReport* report, Harness* harness) {
 }
 
 void RunAdamW(BenchReport* report, Harness* harness) {
-  // The big profile's AdamW parameter count: 293.6M elements.
+  // The reference profile's AdamW parameter count: 293.6M elements.
   const int n = 293600000;
   DevBuf<float> master(n);
   DevBuf<ComputeType> value(n);
@@ -244,7 +246,7 @@ void RunAdamW(BenchReport* report, Harness* harness) {
   const double traffic =
       static_cast<double>(n) *
       (3.0 * sizeof(float) + sizeof(float) + sizeof(ComputeType));
-  Measure(report, harness, "optimizer:adamw:big", "optimizer", "optimizer",
+  Measure(report, harness, "optimizer:adamw:reference", "optimizer", "optimizer",
           traffic, 5, [&] {
             AdamWUpdate(n, params, master.ptr, value.ptr, grad.ptr, m.ptr,
                         v.ptr);
@@ -267,7 +269,7 @@ int main(int argc, char** argv) {
     const std::string arg(argv[i]);
     if (arg == "--profile" && i + 1 < argc) {
       const std::string value(argv[++i]);
-      if (value != "big") {
+      if (value != "anchor_reference") {
         return nanochat::BenchUsage(kUsage, nanochat::BenchParse::kBadValue);
       }
     } else {

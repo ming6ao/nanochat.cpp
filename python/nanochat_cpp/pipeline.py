@@ -168,15 +168,6 @@ PROFILES = {
     "standard": api.Config(num_layers=8, num_heads=4, num_kv_heads=2,
                            hidden_dim=512, seq_len=64, vocab_size=487,
                            padded_vocab_size=512, window_pattern="L"),
-    # The throughput shape a bigger model needs (section 4.2). The eight-layer
-    # shape models 38.9 percent of the GPU's bf16 peak at batch 16, which
-    # leaves no room between the ceiling and a 30 percent target. Twenty layers
-    # of hidden 1280 at sequence 1024 models 53.38 ms and 79.9 percent for 42.2
-    # TFLOPs of arithmetic per step, so a step can pay tens of milliseconds of
-    # host work and still land above 30 percent.
-    "big": api.Config(num_layers=20, num_heads=10, num_kv_heads=5,
-                      hidden_dim=1280, seq_len=1024, vocab_size=32768,
-                      padded_vocab_size=32768, window_pattern="SSL"),
     # The three benchmark anchors. The small anchor maximizes throughput at
     # depth 8, the reference anchor replaces the old sequence-1024 throughput
     # shape, and the large anchor measures depth 24. The sweep of

@@ -225,7 +225,7 @@ extent.
 
 One Muon group is below the atom. The value gate is
 `transformer.h.N.attn.ve_gate.weight` of shape `[kv_heads, kVeGateChannels]`, and
-`kVeGateChannels` is 12 (`src/graph/ops.h`), so a `big` profile group states
+`kVeGateChannels` is 12 (`src/graph/ops.h`), so an `anchor_reference` profile group states
 `m=5 n=5 k=12 batch=10 lda=12 ldb=12 ldc=5` with a plane stride of sixty
 elements. Three of the six conditions fail: `tile` on `k`, and `stride` on the
 two leading dimensions and on the plane stride. The gate is a Muon parameter
@@ -758,7 +758,7 @@ starts, and one on lane 1 before it returns, so the seam's one-stream ordering
 holds for every later entry.
 
 The working set is per lane, because one lane writes its stack while the other
-lane works. It costs 1.31 GB at the widest group of the `big` profile at bf16,
+lane works. It costs 1.31 GB at the widest group of the `anchor_reference` profile at bf16,
 and 2.6 GB at fp32.
 
 Two hazards remain. `cudaMalloc` synchronizes the device, so the working set
@@ -774,24 +774,26 @@ wait for, and the set entry takes the ordered loop.
 produce the same bytes, in both backends that compile it.
 
 **What the schedule is worth.** The shipped schedule is `OptimizerStage`. The
-current big-step baseline (`docs/baselines.json`, `step_bench_big_profile`)
-reads the optimizer phase at 31.703 ms against 13.838 ms. The fresh trace books
-17.82 ms of optimizer elementwise work beside the products in the GEMM family.
+reference-anchor step baseline (`docs/baselines.json`,
+`step_bench_reference_anchor`) reads the optimizer phase at 31.958 ms against
+13.838 ms. `muon_stage_reference_anchor` reads part of it: the Muon stage is
+27.597 ms, with 16.41 ms of products and 11.19 ms of elementwise passes.
 
-**Why the ceiling is here.** The benchmark's five groups sum to 29.39 ms, and a
-perfect two-lane packing of them would finish in 16.8 ms (`docs/baselines.json`,
-`muon_set_and_loop`). The device delivers 28.52 ms. Both kinds of kernel size
-their grid to the whole device, so two of them time-share one set of
-multiprocessors. The schedule recovers the launch tails and nothing more.
+**Why the ceiling is here.** The benchmark's five groups sum to 16.41 ms of
+products, and a perfect two-lane packing of them would finish faster than the
+26.27 ms one call of the stage takes (`docs/baselines.json`,
+`muon_set_and_loop`). Both kinds of kernel size their grid to the whole device,
+so two of them time-share one set of multiprocessors. The schedule recovers the
+launch tails and nothing more.
 
 The passing conclusion is the one to keep. The elementwise passes are work the
 device must still do. They are not capacity that the products leave free. So no
-schedule hides them. The gain also falls as the products grow. It reads 6.7
-percent at zero Polar Express iterations, 4.9 percent at one, and 3.1 percent at
+schedule hides them. The gain also falls as the products grow. It reads 6.9
+percent at zero Polar Express iterations, 5.9 percent at one, and 4.8 percent at
 five.
 
 **The second half: AdamW beside Muon.** The two halves of an optimizer step share
-no buffer. AdamW states 293.6M elements at the `big` profile. That is about 5.3
+no buffer. AdamW states 293.6M elements at the `anchor_reference` profile. That is about 5.3
 GB of traffic, and the Muon products reach 0.65 of their compute bound. So the
 streaming half can in principle fill the bandwidth that the products leave. It
 also has no phase of its own. It can start at the first launch and run through
@@ -806,11 +808,11 @@ start at once. The call joins before it returns, so the scatters and the
 pre-clip norm readback that follow are ordered.
 
 **What the whole stage is worth.** The `muon_set_and_loop` benchmark
-(`docs/baselines.json`) reads 28.479 ms for one call of the stage against
-29.406 ms for one call per record, which is 3.2 percent of the stage. The
-current big-step baseline (`step_bench_big_profile`) reads the optimizer phase
-at 31.703 ms against 13.838 ms. The elementwise passes are work the device must
-still do, and they are not capacity the products leave free.
+(`docs/baselines.json`) reads 26.272 ms for one call of the stage against
+27.597 ms for one call per record, which is 4.8 percent of the stage. The
+reference-anchor step baseline (`step_bench_reference_anchor`) reads the
+optimizer phase at 31.958 ms against 13.838 ms. The elementwise passes are work
+the device must still do, and they are not capacity the products leave free.
 
 **What the stage does not fix.** The overhead the fold removes is a pass over the
 stack, and the stage adds none of it back. It only recovers the launch tails of a
@@ -826,7 +828,7 @@ Both changes keep the frozen seam's meaning, and neither adds an entry point.
 
 **The pointwise entries have their own class.** A row or elementwise pass
 reuses no operand, so its arithmetic intensity is one or two FLOP for each byte
-by construction: `relu^2` over the `big` MLP reads 0.5 against a GEMM's 961.
+by construction: `relu^2` over the `anchor_reference` MLP reads 0.5 against a GEMM's 961.
 Judged by the GEMM's bound, every pass in the tree would be refused, and a
 rule that fails a well-formed memory-bound pass measures the wrong resource.
 So the pointwise entries state their own rule,
@@ -866,13 +868,11 @@ against.
 **The consequence is a shape floor on a run, and it is large.** The binding
 pass of a step is the narrowest one, which is `rows * hidden` for the norm and
 the residual add: that pass moves `4 * rows * hidden` bytes at bf16. So a run
-on a GPU needs `rows * hidden` of at least 2.51 million. The `big` profile
-clears it at 16,384 rows of hidden 1280. The `demo`, `standard`, and `h100`
-profiles do not: `h100` at batch 16 is 2.10 million, which is 16 percent
-short, and batch 20 at a 256-token sequence is the smallest count that clears
-it. A run at one of those three profiles now stops at its first elementwise
-pass. `//backends/cuda/kernels:pointwise_benchmark` states the rate of the
-passes that clear the floor, and
+on a GPU needs `rows * hidden` of at least 2.51 million. The
+`anchor_reference` profile clears it at 55,296 rows of hidden 1280. The `demo`
+and `standard` profiles do not. A run at one of those profiles now stops at its
+first elementwise pass. `//backends/cuda/kernels:pointwise_benchmark` states
+the rate of the passes that clear the floor, and
 `//backends/cuda/kernels:pointwise_class_test` states the rule.
 
 
