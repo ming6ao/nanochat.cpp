@@ -94,6 +94,10 @@ int main(int argc, char** argv) {
   // the counts below are the smallest that state a rate at all.
   BenchSpan(&report, &harness, &rng, 1 << 22, 100);
   BenchSpan(&report, &harness, &rng, 1 << 24, 50);
+  // The big profile's parameter count: 654,049,946 elements. The row states
+  // the same span as the model's gradient reduction, so the optimizer phase
+  // budget names one measured clip rather than a generic size.
+  BenchSpan(&report, &harness, &rng, 654049946, 10);
 
   report.SetExtraInt("flush_bytes",
                      static_cast<long long>(harness.flush_bytes()));

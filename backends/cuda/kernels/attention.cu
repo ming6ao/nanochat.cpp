@@ -962,6 +962,35 @@ void LaunchFusedAttention(const AttentionParams& params, const ComputeType* q,
 
 }  // namespace
 
+void AttentionBenchSoftmaxForward(const AttentionParams& params,
+                                  const ComputeType* scores, ComputeType* probs,
+                                  float* stats) {
+  const int rows = params.batch * params.num_heads * params.seq;
+  if (rows <= 0) return;
+  LaunchSoftmaxForward(params, scores, probs, stats, rows);
+}
+
+void AttentionBenchSoftmaxBackward(const AttentionParams& params,
+                                   const ComputeType* scores,
+                                   const float* stats, ComputeType* probs,
+                                   ComputeType* dprobs) {
+  const int rows = params.batch * params.num_heads * params.seq;
+  if (rows <= 0) return;
+  LaunchSoftmaxBackward(params, scores, stats, probs, dprobs, rows);
+}
+
+void AttentionBenchTransposeToHeads(int batch, int rows, int heads,
+                                    int kv_heads, int dim,
+                                    const ComputeType* in, ComputeType* out) {
+  TransposeToHeads(batch, rows, heads, kv_heads, dim, in, out);
+}
+
+void AttentionBenchTransposeFromHeads(int batch, int rows, int heads,
+                                      int kv_heads, int dim,
+                                      const ComputeType* in, ComputeType* out) {
+  TransposeFromHeads(batch, rows, heads, kv_heads, dim, in, out);
+}
+
 void AttentionForward(const AttentionParams& params, const ComputeType* q,
                       const ComputeType* k, const ComputeType* v,
                       ComputeType* out, float* stats) {

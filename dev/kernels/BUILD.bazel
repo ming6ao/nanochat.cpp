@@ -78,6 +78,23 @@ cc_test(
     tags = ["gpu"],
 )
 
+# The big step's pass families that no per-family benchmark covers:
+# classifier, embedding, value gate, smear, and AdamW. One binary, one report.
+cuda_binary(
+    name = "big_step_bench",
+    srcs = ["big_step_bench.cc"],
+    copts = nanochat_cuda_copts(),
+    host_copts = nanochat_copts(),
+    defines = precision_defines(),
+    host_defines = precision_defines(),
+    deps = [
+        "//backends/cuda:all_kernels",
+        "//backends/cuda/kernels/testing:bench_utils",
+        "//backends/cuda/kernels/testing:row_test_utils",
+        "//include/nanochat:nanochat",
+    ],
+)
+
 # QkPrep decomposition vs fusion micro-benchmark: one row per arm, timed
 # through the shared protocol, at the prototype shapes and at the model shapes,
 # so a row here joins a row of a per-family benchmark.

@@ -1,8 +1,9 @@
 // T1 GPU correctness + finite-difference test for the Attention family: causal
 // / sliding-window / grouped-query attention, forward and backward, with the
-// saved softmax statistics. Tiny attention shapes only (B=2, T=8, head_dim=4,
-// num_heads=2, and four query heads over two key/value heads for the group
-// fold).
+// saved softmax statistics. Tiny attention shapes only (B=2, T=16,
+// head_dim=16, num_heads=2, and four query heads over two key/value heads for
+// the group fold). The extents are multiples of 16 so the one-path warpgroup
+// GEMM serves the batched decomposition in a bf16 build.
 
 #include <cmath>
 #include <cstdio>
@@ -11,6 +12,7 @@
 #include <vector>
 
 #include "backends/cuda/kernels/attention_dispatch.h"
+#include "backends/cuda/kernels/attention_hopper.h"
 #include "backends/cuda/kernels/testing/gpu_test_utils.h"
 #include "backends/cuda/kernels/testing/sequence_ref.h"
 #include "nanochat/kernels.h"
@@ -347,10 +349,10 @@ int main() {
 
   AttentionParams base;
   base.batch = 2;
-  base.seq = 8;
+  base.seq = 16;
   base.num_heads = 2;
   base.num_kv_heads = 2;
-  base.head_dim = 4;
+  base.head_dim = 16;
   base.causal = true;
   base.window_left = -1;
   base.window_right = 0;
@@ -374,19 +376,25 @@ int main() {
   RunCase(gqa_pair, "gqa-two-kv-heads");
 
   AttentionParams window = base;
-  window.window_left = 3;
+  window.seq = 32;
+  window.kv_len = 0;
+  window.window_left = 16;
   RunCase(window, "sliding-window");
 
   // Grouped-query attention with a sliding window exercises the banded
   // backward, where the fold must still land in the model's key/value order.
   AttentionParams gqa_window = gqa;
-  gqa_window.window_left = 3;
+  gqa_window.seq = 32;
+  gqa_window.kv_len = 0;
+  gqa_window.window_left = 16;
   RunCase(gqa_window, "gqa-sliding-window");
 
   // The same banded shape with two key/value heads, so the fold's two leading
   // indices cannot collapse into one another.
   AttentionParams gqa_pair_window = gqa_pair;
-  gqa_pair_window.window_left = 3;
+  gqa_pair_window.seq = 32;
+  gqa_pair_window.kv_len = 0;
+  gqa_pair_window.window_left = 16;
   RunCase(gqa_pair_window, "gqa-two-kv-heads-sliding-window");
   RunHeadMajorCase(gqa_pair_window, "gqa-two-kv-heads-sliding-window");
 
@@ -396,7 +404,7 @@ int main() {
   RunCase(noncausal, "noncausal");
 
   AttentionParams decode = base;
-  decode.kv_len = 10;
+  decode.kv_len = 32;
   RunCase(decode, "kv-cache-offset");
   RunHeadMajorCase(decode, "kv-cache-offset");
 
@@ -406,22 +414,21 @@ int main() {
   // on the bound, where an off-by-one in the unrolled loop would drop the last
   // element of the row and leave the sum of the weights below one.
   //
-  // The head width is 8 and not the base case's 4. The dense backward states
-  // `dK = dS^T Q` as a product of `m = seq` by `n = head width` by `k =
-  // kv_len`, and at 1024 by 4 by 1024 that call is inside the warpgroup GEMM
-  // tile's class with a leading dimension of four elements. That is eight
-  // bytes, off the sixteen-byte boundary of the copy engine, so the seam stops
-  // it. A head width of 8 states sixteen. No model in the tree has a head
-  // width below 64, and the case is about the length of a row and not about
-  // the width, so it moves rather than a padding rule landing here.
+  // The head width is 128 and the forced batched arm keeps the dense softmax
+  // on the batched decomposition in a bf16 build. The contraction axis then
+  // clears the warpgroup GEMM tile's pipeline-depth rule, and the dense path
+  // still exercises the register form of the softmax pair at a row of 1024.
   AttentionParams bound = base;
   bound.batch = 1;
   bound.seq = 1024;
   bound.num_heads = 1;
   bound.num_kv_heads = 1;
-  bound.head_dim = 8;
+  bound.head_dim = 128;
+  nanochat::kernels::SelectAttentionArm(
+      nanochat::kernels::AttentionArm::kCublas);
   RunCase(bound, "softmax-register-bound",
           /*differentiate=*/false);
+  nanochat::kernels::SelectAttentionArm(nanochat::kernels::AttentionArm::kAuto);
 
   RunDispatchCase();
 
@@ -450,8 +457,8 @@ int main() {
   // A decode-shaped call: fewer query rows than keys, so the mask runs in model
   // positions rather than in local ones.
   AttentionParams wide_decode = wide;
-  wide_decode.seq = 8;
-  wide_decode.kv_len = 24;
+  wide_decode.seq = 16;
+  wide_decode.kv_len = 32;
   wide_decode.window_left = 5;
   RunForwardCase(wide_decode, "kv-cache-window-d128", fused_tol);
 
@@ -499,7 +506,9 @@ int main() {
 
   // Head width 64, which no fused arm covers now: it takes the batched path.
   AttentionParams narrow = wide;
+  narrow.seq = 32;
   narrow.head_dim = 64;
+  narrow.window_left = 16;
   RunCase(narrow, "window-d64-fwd-bwd", /*differentiate=*/false);
   AttentionParams narrow_causal = narrow;
   narrow_causal.window_left = -1;

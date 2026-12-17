@@ -188,6 +188,7 @@ cuda_library(
     name = "attention",
     srcs = ["attention.cu"],
     hdrs = [
+        "attention_bench.h",
         "attention_dispatch.h",
         "attention_hopper.h",
         "attention_hopper_tile.cuh",
@@ -706,6 +707,7 @@ cc_test(
     copts = nanochat_copts(),
     defines = precision_defines(),
     deps = [
+        ":attention",
         ":sequence_kernels",
         "//backends/cuda/kernels/testing:sequence_test_utils",
         "//include/nanochat:nanochat",

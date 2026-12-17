@@ -773,13 +773,10 @@ wait for, and the set entry takes the ordered loop.
 `//backends/cpu:kernels_test` asserts that the set form and the single-group form
 produce the same bytes, in both backends that compile it.
 
-**What the schedule is worth.** Two runs of one tree, one statement apart in
-`src/optim/optim.cc` (`docs/baselines.json`, `step_bench_big_lanes_pair`). The
-optimizer phase reads 33.924 ms against 34.917 ms. That is 0.99 ms, or 2.84
-percent of the phase. The step reads 94.874 ms against 95.758 ms. That is 0.88
-ms, or 0.92 percent of the step. The forward and backward rows moved by 0.07 and
-0.05 ms between the two points, which is the noise the optimizer row clears by a
-factor of thirteen.
+**What the schedule is worth.** The shipped schedule is `OptimizerStage`. The
+current big-step baseline (`docs/baselines.json`, `step_bench_big_profile`)
+reads the optimizer phase at 31.683 ms against 13.838 ms. The fresh trace books
+17.82 ms of optimizer elementwise work beside the products in the GEMM family.
 
 **Why the ceiling is here.** The benchmark's five groups sum to 29.39 ms, and a
 perfect two-lane packing of them would finish in 16.8 ms (`docs/baselines.json`,
@@ -808,19 +805,12 @@ event is needed to keep their order. The groups that land on the default stream
 start at once. The call joins before it returns, so the scatters and the
 pre-clip norm readback that follow are ordered.
 
-**What the whole stage is worth.** One call per record against one call for the
-stage, in one tree (`docs/baselines.json`, `step_bench_big_lanes_pair`). The
-optimizer phase reads 34.852 ms against 33.556 ms, which is 1.295 ms or 3.72
-percent of the phase. The step reads 95.929 ms against 95.335 ms, which is 0.594
-ms or 0.62 percent. A second campaign measured the same two schedules at 1.643
-and 1.314 ms, so the Muon half alone is worth about 3.15 percent of the Muon stage
-(`muon_set_and_loop`).
-
-The step row is the noisier of the two. The phases this change does not touch
-moved by as much as 0.409 ms between the two runs, so a step figure between 0.6
-and 1.3 ms is what two campaigns support. AdamW therefore hid part of its own
-2.6 ms and no more. The Muon groups that share its lane wait behind it, and the
-products still read memory.
+**What the whole stage is worth.** The `muon_set_and_loop` benchmark
+(`docs/baselines.json`) reads 28.479 ms for one call of the stage against
+29.406 ms for one call per record, which is 3.2 percent of the stage. The
+current big-step baseline (`step_bench_big_profile`) reads the optimizer phase
+at 31.683 ms against 13.838 ms. The elementwise passes are work the device must
+still do, and they are not capacity the products leave free.
 
 **What the stage does not fix.** The overhead the fold removes is a pass over the
 stack, and the stage adds none of it back. It only recovers the launch tails of a
@@ -848,9 +838,9 @@ unit to a layout; it can only be too small. The rule is therefore one
 condition: a pass must move at least one launch of traffic, which is 10.05 MB
 on the H100. The second number, `kMemoryShare = 0.8`, is the share of the
 memory peak a pass that clears the floor should reach. It is a target and not
-a gate: the recorded entry `pointwise_bf16` reads 0.57 to 0.80 over the four
-production passes, so three of them are under it and a kernel change closes
-that gap, not a threshold change.
+a gate: the recorded entry `pointwise_bf16` reads 0.65 to 0.84 on the large
+arithmetic passes and lower on the transcendental and small rows, so a kernel
+change closes that gap, not a threshold change.
 
 **This rule stops a step, and it does not stop a kernel.** The rule lives
 above the seam (`include/nanochat/pointwise_class.h`), and `src/graph/ops.cc`
