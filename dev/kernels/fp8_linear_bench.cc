@@ -2,7 +2,7 @@
 //
 // It measures the production Linear layers of the `big` model shape at the
 // micro-batch token count of the GEMM sweep: q+proj, kv, fc, cproj, and the
-// classifier. For each shape it reports the quantization and cast time, the
+// classifier. For each shape it reports the flat and transposed casts, the
 // three direct fp8 GEMM forms, and the three graph operations with an
 // `Fp8Scratch`:
 //
@@ -83,12 +83,12 @@ std::string GemmShapeText(int m, int n, int k, bool fp32_c) {
   return text;
 }
 
-std::string CastShapeText(int rows, int cols) {
-  return std::to_string(rows) + "x" + std::to_string(cols);
+std::string RowName(const Shape& shape, const char* suffix) {
+  return std::string("fp8:") + suffix + ":" + shape.name;
 }
 
 template <typename Fn>
-void Measure(BenchReport* report, Harness* harness, const char* name,
+void Measure(BenchReport* report, Harness* harness, const std::string& name,
              const char* family, const char* phase, const std::string& shape,
              double flops, double bytes, int iters, Fn&& call) {
   BenchRow row;
@@ -100,9 +100,34 @@ void Measure(BenchReport* report, Harness* harness, const char* name,
   MeasureRow(report, harness, row, flops, iters, call);
 }
 
-void Quantize(QuantizeFp8Params* params, const ComputeType* src,
-              std::uint8_t* dst, float* scale) {
-  QuantizeFp8(*params, src, dst, scale);
+void MeasureCast(BenchReport* report, Harness* harness, const Shape& shape,
+                 const char* suffix, const char* phase, int rows, int cols,
+                 const ComputeType* src, std::uint8_t* dst, float* scale,
+                 QuantizeFp8Params params, int iters) {
+  const double bytes = 3.0 * static_cast<double>(params.count) + 4.0;
+  Measure(report, harness, RowName(shape, suffix), "fp8_cast", phase,
+          std::to_string(rows) + "x" + std::to_string(cols), 0.0, bytes, iters,
+          [=] { QuantizeFp8(params, src, dst, scale); });
+}
+
+void MeasureGemm(BenchReport* report, Harness* harness, const Shape& shape,
+                 const char* suffix, const char* phase, GemmMode mode, int m,
+                 int n, int k, bool fp32_c, Fp8Format format_a,
+                 Fp8Format format_b, const std::uint8_t* a,
+                 const std::uint8_t* b, void* c, const float* scale_a,
+                 const float* scale_b, double flops, double bytes, int iters) {
+  ScaledGemmParams gemm;
+  gemm.m = m;
+  gemm.n = n;
+  gemm.k = k;
+  gemm.transpose_b = true;
+  gemm.format_a = format_a;
+  gemm.format_b = format_b;
+  gemm.scale_a = scale_a;
+  gemm.scale_b = scale_b;
+  Measure(report, harness, RowName(shape, suffix), "gemm", phase,
+          GemmShapeText(m, n, k, fp32_c), flops, bytes, iters,
+          [=] { GemmScaledFp8(mode, gemm, a, b, c); });
 }
 
 void RunShape(BenchReport* report, Harness* harness, const Shape& shape) {
@@ -125,13 +150,6 @@ void RunShape(BenchReport* report, Harness* harness, const Shape& shape) {
   DevBuf<ComputeType> y(static_cast<int>(dy_count));
   DevBuf<ComputeType> dx(static_cast<int>(a_count));
   DevBuf<float> dw(static_cast<int>(b_count));
-  Zero(x);
-  Zero(w);
-  Zero(dy);
-  Zero(y);
-  Zero(dx);
-  Zero(dw);
-
   DevBuf<std::uint8_t> qx(static_cast<int>(a_count));
   DevBuf<std::uint8_t> qxt(static_cast<int>(a_count));
   DevBuf<std::uint8_t> qw(static_cast<int>(b_count));
@@ -141,47 +159,40 @@ void RunShape(BenchReport* report, Harness* harness, const Shape& shape) {
   DevBuf<float> sx(1);
   DevBuf<float> sw(1);
   DevBuf<float> sdy(1);
+  Zero(x);
+  Zero(w);
+  Zero(dy);
+  Zero(y);
+  Zero(dx);
+  Zero(dw);
+  Zero(qx);
+  Zero(qxt);
+  Zero(qw);
+  Zero(qwt);
+  Zero(qdy);
+  Zero(qdyt);
+
   QuantizeFp8Params cast;
   cast.rows = rows;
   cast.cols = in;
   cast.count = static_cast<int>(a_count);
   cast.format = Fp8Format::kE4M3;
   cast.layout = Fp8Layout::kRowMajor;
-  const auto shape_name = shape.name;
-  const std::string prefix = std::string("fp8:");
-  const std::string layer = std::string(":") + shape_name;
-
-  // The casts. A row-major cast writes one byte per source value; a
-  // transposed cast writes the k-major operand the backward GEMM reads.
-  const double cast_bytes = 3.0 * static_cast<double>(a_count) + 4.0;
-  Quantize(&cast, x.ptr, qx.ptr, sx.ptr);
-  const std::string cast_row = prefix + "cast:row" + layer;
-  Measure(report, harness, cast_row.c_str(), "fp8_cast", "forward",
-          CastShapeText(rows, in), 0.0, cast_bytes, 10,
-          [&] { Quantize(&cast, x.ptr, qx.ptr, sx.ptr); });
+  MeasureCast(report, harness, shape, "cast:row", "forward", rows, in, x.ptr,
+              qx.ptr, sx.ptr, cast, 10);
   cast.layout = Fp8Layout::kTransposed;
-  Quantize(&cast, x.ptr, qxt.ptr, sx.ptr);
-  const std::string cast_transpose = prefix + "cast:transpose" + layer;
-  Measure(report, harness, cast_transpose.c_str(), "fp8_cast", "backward",
-          CastShapeText(rows, in), 0.0, cast_bytes, 10,
-          [&] { Quantize(&cast, x.ptr, qxt.ptr, sx.ptr); });
+  MeasureCast(report, harness, shape, "cast:transpose", "backward", rows, in,
+              x.ptr, qxt.ptr, sx.ptr, cast, 10);
 
   cast.rows = out;
   cast.cols = in;
   cast.count = static_cast<int>(b_count);
   cast.layout = Fp8Layout::kRowMajor;
-  const double w_cast_bytes = 3.0 * static_cast<double>(b_count) + 4.0;
-  Quantize(&cast, w.ptr, qw.ptr, sw.ptr);
-  const std::string w_row = prefix + "cast:w_row" + layer;
-  Measure(report, harness, w_row.c_str(), "fp8_cast", "forward",
-          CastShapeText(out, in), 0.0, w_cast_bytes, 10,
-          [&] { Quantize(&cast, w.ptr, qw.ptr, sw.ptr); });
+  MeasureCast(report, harness, shape, "cast:w_row", "forward", out, in, w.ptr,
+              qw.ptr, sw.ptr, cast, 10);
   cast.layout = Fp8Layout::kTransposed;
-  Quantize(&cast, w.ptr, qwt.ptr, sw.ptr);
-  const std::string w_transpose = prefix + "cast:w_transpose" + layer;
-  Measure(report, harness, w_transpose.c_str(), "fp8_cast", "backward",
-          CastShapeText(out, in), 0.0, w_cast_bytes, 10,
-          [&] { Quantize(&cast, w.ptr, qwt.ptr, sw.ptr); });
+  MeasureCast(report, harness, shape, "cast:w_transpose", "backward", out, in,
+              w.ptr, qwt.ptr, sw.ptr, cast, 10);
 
   // The output gradient cast, needed by the direct dgrad and wgrad rows.
   cast.rows = rows;
@@ -189,67 +200,31 @@ void RunShape(BenchReport* report, Harness* harness, const Shape& shape) {
   cast.count = static_cast<int>(dy_count);
   cast.format = Fp8Format::kE5M2;
   cast.layout = Fp8Layout::kRowMajor;
-  Quantize(&cast, dy.ptr, qdy.ptr, sdy.ptr);
+  QuantizeFp8(cast, dy.ptr, qdy.ptr, sdy.ptr);
   cast.layout = Fp8Layout::kTransposed;
-  Quantize(&cast, dy.ptr, qdyt.ptr, sdy.ptr);
+  QuantizeFp8(cast, dy.ptr, qdyt.ptr, sdy.ptr);
 
-  ScaledGemmParams gemm;
-  gemm.alpha = 1.0f;
-  gemm.beta = 0.0f;
-  gemm.fast_accum = false;
-
-  gemm.m = rows;
-  gemm.n = out;
-  gemm.k = in;
-  gemm.transpose_a = false;
-  gemm.transpose_b = true;
-  gemm.format_a = Fp8Format::kE4M3;
-  gemm.format_b = Fp8Format::kE4M3;
-  gemm.scale_a = sx.ptr;
-  gemm.scale_b = sw.ptr;
   const double fwd_bytes = static_cast<double>(a_count) +
                            static_cast<double>(b_count) + output_bytes;
-  const std::string gemm_fwd = prefix + "gemm:fwd" + layer;
-  Measure(report, harness, gemm_fwd.c_str(), "gemm", "forward",
-          GemmShapeText(rows, out, in, false), flops, fwd_bytes, 10, [&] {
-            GemmScaledFp8(GemmMode::kForward, gemm, qx.ptr, qw.ptr, y.ptr);
-          });
+  MeasureGemm(report, harness, shape, "gemm:fwd", "forward", GemmMode::kForward,
+              rows, out, in, false, Fp8Format::kE4M3, Fp8Format::kE4M3, qx.ptr,
+              qw.ptr, y.ptr, sx.ptr, sw.ptr, flops, fwd_bytes, 10);
 
-  gemm.m = rows;
-  gemm.n = in;
-  gemm.k = out;
-  gemm.transpose_a = false;
-  gemm.transpose_b = true;
-  gemm.format_a = Fp8Format::kE5M2;
-  gemm.format_b = Fp8Format::kE4M3;
-  gemm.scale_a = sdy.ptr;
-  gemm.scale_b = sw.ptr;
   const double dgrad_bytes = static_cast<double>(dy_count) +
                              static_cast<double>(b_count) +
                              static_cast<double>(a_count) * sizeof(ComputeType);
-  const std::string gemm_dgrad = prefix + "gemm:dgrad" + layer;
-  Measure(report, harness, gemm_dgrad.c_str(), "gemm", "backward",
-          GemmShapeText(rows, in, out, false), flops, dgrad_bytes, 10, [&] {
-            GemmScaledFp8(GemmMode::kDgrad, gemm, qdy.ptr, qwt.ptr, dx.ptr);
-          });
+  MeasureGemm(report, harness, shape, "gemm:dgrad", "backward",
+              GemmMode::kDgrad, rows, in, out, false, Fp8Format::kE5M2,
+              Fp8Format::kE4M3, qdy.ptr, qwt.ptr, dx.ptr, sdy.ptr, sw.ptr,
+              flops, dgrad_bytes, 10);
 
-  gemm.m = out;
-  gemm.n = in;
-  gemm.k = rows;
-  gemm.transpose_a = false;
-  gemm.transpose_b = true;
-  gemm.format_a = Fp8Format::kE5M2;
-  gemm.format_b = Fp8Format::kE4M3;
-  gemm.scale_a = sdy.ptr;
-  gemm.scale_b = sx.ptr;
   const double wgrad_bytes = static_cast<double>(dy_count) +
                              static_cast<double>(a_count) +
                              static_cast<double>(b_count) * sizeof(float);
-  const std::string gemm_wgrad = prefix + "gemm:wgrad" + layer;
-  Measure(report, harness, gemm_wgrad.c_str(), "gemm", "backward",
-          GemmShapeText(out, in, rows, true), flops, wgrad_bytes, 5, [&] {
-            GemmScaledFp8(GemmMode::kWgrad, gemm, qdyt.ptr, qxt.ptr, dw.ptr);
-          });
+  MeasureGemm(report, harness, shape, "gemm:wgrad", "backward",
+              GemmMode::kWgrad, out, in, rows, true, Fp8Format::kE5M2,
+              Fp8Format::kE4M3, qdyt.ptr, qxt.ptr, dw.ptr, sdy.ptr, sx.ptr,
+              flops, wgrad_bytes, 5);
 
   // The graph operations, with a fresh cache each call so every row includes
   // the cast it pays in a step.
@@ -260,8 +235,7 @@ void RunShape(BenchReport* report, Harness* harness, const Shape& shape) {
   fp8.b_scale = sw.ptr;
   const double linear_fwd_bytes =
       3.0 * static_cast<double>(a_count + b_count) + output_bytes + 8.0;
-  const std::string linear_fwd = prefix + "linear:fwd" + layer;
-  Measure(report, harness, linear_fwd.c_str(), "gemm", "forward",
+  Measure(report, harness, RowName(shape, "linear:fwd"), "gemm", "forward",
           GemmShapeText(rows, out, in, false), flops, linear_fwd_bytes, 5, [&] {
             fp8.ResetCache();
             nanochat::ops::LinearForward(x.ptr, w.ptr, y.ptr, rows, in, out,
@@ -275,8 +249,7 @@ void RunShape(BenchReport* report, Harness* harness, const Shape& shape) {
   const double linear_dgrad_bytes =
       3.0 * static_cast<double>(dy_count + b_count) +
       static_cast<double>(a_count) * sizeof(ComputeType) + 8.0;
-  const std::string linear_dgrad = prefix + "linear:dgrad" + layer;
-  Measure(report, harness, linear_dgrad.c_str(), "gemm", "backward",
+  Measure(report, harness, RowName(shape, "linear:dgrad"), "gemm", "backward",
           GemmShapeText(rows, in, out, false), flops, linear_dgrad_bytes, 5,
           [&] {
             fp8.ResetCache();
@@ -293,8 +266,7 @@ void RunShape(BenchReport* report, Harness* harness, const Shape& shape) {
   const double linear_wgrad_bytes =
       static_cast<double>(dy_count + a_count) * sizeof(ComputeType) +
       static_cast<double>(b_count) * sizeof(float);
-  const std::string linear_wgrad = prefix + "linear:wgrad" + layer;
-  Measure(report, harness, linear_wgrad.c_str(), "gemm", "backward",
+  Measure(report, harness, RowName(shape, "linear:wgrad"), "gemm", "backward",
           GemmShapeText(out, in, rows, true), 0.0, linear_wgrad_bytes, 5, [&] {
             fp8.ResetCache();
             nanochat::ops::LinearWgrad(x.ptr, dy.ptr, dw.ptr, rows, in, out,
@@ -310,31 +282,30 @@ int main(int argc, char** argv) {
     std::fprintf(stderr,
                  "fp8_linear_bench: requires an fp8 build (--config=fp8).\n");
     return 2;
-  } else {
-    BenchOptions options;
-    for (int i = 1; i < argc; ++i) {
-      const nanochat::BenchParse parsed =
-          nanochat::ConsumeBenchOption(argc, argv, &i, &options);
-      if (parsed == nanochat::BenchParse::kConsumed) continue;
-      if (parsed != nanochat::BenchParse::kNotMine) {
-        return nanochat::BenchUsage(kUsage, parsed);
-      }
-      return nanochat::BenchUsage(kUsage, nanochat::BenchParse::kBadValue);
-    }
-
-    BenchReport report;
-    report.UseDevicePeak(BenchDeviceName());
-    report.SetStatistic(options.statistic);
-    report.SetExtraText("wgrad_policy", "dense fallback on a device");
-    Harness harness(options);
-    harness.Init();
-
-    for (const Shape& shape : kShapes) RunShape(&report, &harness, shape);
-
-    report.SetExtraInt("flush_bytes",
-                       static_cast<long long>(harness.flush_bytes()));
-    report.SetExtra("flush_ms", harness.flush_ms());
-    report.Print(options);
-    return 0;
   }
+  BenchOptions options;
+  for (int i = 1; i < argc; ++i) {
+    const nanochat::BenchParse parsed =
+        nanochat::ConsumeBenchOption(argc, argv, &i, &options);
+    if (parsed == nanochat::BenchParse::kConsumed) continue;
+    if (parsed != nanochat::BenchParse::kNotMine) {
+      return nanochat::BenchUsage(kUsage, parsed);
+    }
+    return nanochat::BenchUsage(kUsage, nanochat::BenchParse::kBadValue);
+  }
+
+  BenchReport report;
+  report.UseDevicePeak(BenchDeviceName());
+  report.SetStatistic(options.statistic);
+  report.SetExtraText("wgrad_policy", "dense fallback on a device");
+  Harness harness(options);
+  harness.Init();
+
+  for (const Shape& shape : kShapes) RunShape(&report, &harness, shape);
+
+  report.SetExtraInt("flush_bytes",
+                     static_cast<long long>(harness.flush_bytes()));
+  report.SetExtra("flush_ms", harness.flush_ms());
+  report.Print(options);
+  return 0;
 }
