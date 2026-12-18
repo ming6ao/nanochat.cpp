@@ -574,9 +574,26 @@ void QuantizeFp8(const QuantizeFp8Params& params, const ComputeType* src,
   const float magnitude = amax > params.amax_floor ? amax : params.amax_floor;
   const float fp8_max = Fp8Max(params.format);
   const float scale = fp8_max / magnitude;
-  for (int i = 0; i < count; ++i) {
-    // The encoder saturates, so a separate clamp is not necessary.
-    dst[i] = EncodeFp8(ComputeToFloat(src[i]) * scale, params.format);
+  const bool transposed =
+      params.layout == Fp8Layout::kTransposed && params.rows > 0 &&
+      params.cols > 0 &&
+      static_cast<std::int64_t>(params.rows) * params.cols ==
+          static_cast<std::int64_t>(count);
+  if (transposed) {
+    for (int r = 0; r < params.rows; ++r) {
+      for (int c = 0; c < params.cols; ++c) {
+        const std::int64_t from =
+            static_cast<std::int64_t>(r) * params.cols + c;
+        const std::int64_t to = static_cast<std::int64_t>(c) * params.rows + r;
+        // The encoder saturates, so a separate clamp is not necessary.
+        dst[to] = EncodeFp8(ComputeToFloat(src[from]) * scale, params.format);
+      }
+    }
+  } else {
+    for (int i = 0; i < count; ++i) {
+      // The encoder saturates, so a separate clamp is not necessary.
+      dst[i] = EncodeFp8(ComputeToFloat(src[i]) * scale, params.format);
+    }
   }
   if (dequant != nullptr) *dequant = magnitude / fp8_max;
 }

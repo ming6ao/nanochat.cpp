@@ -1359,7 +1359,12 @@ ResolvedGemm ResolveScaledGemm(const ScaledGemmParams& params, bool fp32_c) {
 bool JudgeFp8(const ResolvedGemm& gemm, const void* a, const void* b,
               const void* c, bool fp32_c, bool device_ok) {
   if (!IsCallableGemm(gemm)) return false;
-  if (!WgmmaFormHolds(gemm)) return false;
+  // The three fp8 forms follow LaunchTyped's table: an fp32 store is served
+  // by the nt and tn bodies, while the nn body stores the compute type.
+  const bool nt = !gemm.transpose_a && gemm.transpose_b;
+  const bool nn = !gemm.transpose_a && !gemm.transpose_b;
+  const bool tn = gemm.transpose_a && !gemm.transpose_b;
+  if (!(nt || tn || (nn && !fp32_c))) return false;
   if (gemm.k % 32 != 0) return false;
   if (!AlignedStride(gemm.lda, 1) || !AlignedStride(gemm.ldb, 1) ||
       !AlignedC(gemm.ldc, fp32_c)) {

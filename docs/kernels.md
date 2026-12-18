@@ -497,9 +497,11 @@ matters: three rows of the sample are 1.96 ms, all launch cost.
 **The fp8 tier is served by the hand warpgroup body.** `GemmScaledFp8` runs
 `wgmma.mma_async.m64n256k32` over eight-bit operands with an fp32 accumulator,
 and applies the two tensorwise scales in the epilogue. The quantizer runs two
-parallel passes without host traffic. The input-gradient operand that is not
-k-major moves through a tiled byte transpose. The weight-gradient pair stays on
-the dense body, where its saved bf16 operands already have the needed form.
+parallel passes without host traffic. A shaped `QuantizeFp8` call writes the
+transposed k-major operand directly, so the linear input-gradient and
+weight-gradient casts need no separate transpose pass over the quantized bytes.
+The weight-gradient pair stays on the dense body on the device, where its saved
+bf16 operands already have the needed form.
 
 **The device floor is `sm_90a`.** The body compiles for that architecture and
 the host check refuses every other device. The T4 leaves the supported list,

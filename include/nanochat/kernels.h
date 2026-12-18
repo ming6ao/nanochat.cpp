@@ -11,7 +11,7 @@
 // never includes a CUDA/HIP header, pointers are always `ComputeType*`, and
 // device streams are opaque.
 //
-// Seam version: 7. The version lives in this header comment rather than in one
+// Seam version: 8. The version lives in this header comment rather than in one
 // symbol, because a backend
 // implements the header as one contract: it is bumped once per change set,
 // under the evolution rules in section 18 of the same document, and a bring-up
@@ -55,6 +55,11 @@
 //      the following RMSNorm. It reads the saved embedding input, the
 //      normalized embedding, the saved gate sigmoid, and the RMSNorm statistic,
 //      and writes the embedding gradient directly. The two old entries stay.
+//   8  adds the optional layout fields of `QuantizeFp8Params`: `rows`, `cols`,
+//      and `layout`. A transposed cast writes the k-major operand the fp8
+//      weight gradient and input gradient need, so no staging transpose pass
+//      follows the cast. A call that leaves the fields at zero keeps the flat
+//      row-major behavior of seam 7.
 // One bump covers one change set, however many symbols that set adds. A worker
 // who later wants a second header edit reports it instead of making it.
 //
@@ -73,7 +78,7 @@ namespace nanochat {
 // The seam version this header declares. One number covers the whole header;
 // backends do not pin versions per family. See the preamble for what each
 // version covers.
-inline constexpr int kKernelSeamVersion = 7;
+inline constexpr int kKernelSeamVersion = 8;
 
 enum class CopyDir {
   kHostToDevice = 0,
@@ -158,12 +163,26 @@ enum class Fp8Format {
   kE5M2 = 1,  // backward operands
 };
 
+// The source layout of a shaped fp8 cast and the layout it writes. A flat call
+// leaves `rows` and `cols` at zero and uses `kRowMajor`.
+enum class Fp8Layout {
+  kRowMajor = 0,    // dst[r * cols + c] = quantize(src[r * cols + c])
+  kTransposed = 1,  // dst[c * rows + r] = quantize(src[r * cols + c])
+};
+
 struct QuantizeFp8Params {
   int count = 0;  // elements in `src`
   Fp8Format format = Fp8Format::kE4M3;
   // The amax floor. An all-zero tensor has an amax of zero, so the scale would
   // be infinite without it.
   float amax_floor = 1e-12f;
+  // The shaped layout of `src` and `dst`. When both are zero, `src` and `dst`
+  // are flat row-major arrays of `count` elements. Otherwise `count` equals
+  // `rows * cols`, and `layout` states whether `dst` is row-major or
+  // transposed.
+  int rows = 0;
+  int cols = 0;
+  Fp8Layout layout = Fp8Layout::kRowMajor;
 };
 
 // A scaled fp8 matrix multiply: `C = alpha * op(A) * op(B) + beta * C`, with
@@ -544,7 +563,9 @@ void GemmWgrad(const GemmParams& params, const ComputeType* a,
 // Quantizes `src` to one byte per element with one tensorwise scale, and writes
 // the dequantization value (`1 / scale`) to `*dequant`. The rounding is shared
 // with the simulator through `nanochat/fp8.h`, so the device and the CPU
-// reference agree.
+// reference agree. The optional shaped fields of `QuantizeFp8Params` write the
+// transposed k-major layout directly, so the caller does not run a separate
+// transpose pass over the quantized bytes.
 void QuantizeFp8(const QuantizeFp8Params& params, const ComputeType* src,
                  std::uint8_t* dst, float* dequant);
 

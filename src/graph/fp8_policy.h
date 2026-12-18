@@ -25,52 +25,58 @@ struct Fp8Scratch {
   float* a_scale = nullptr;
   float* b_scale = nullptr;
 
-  // The cache of the last operand each slot quantized. The linear pair
-  // wgrad/dgrad states the same gradient pointer in its a slot, and the q/k/v
-  // projections state the same hidden state in their a slot, so one quantize
-  // serves both calls. The model clears the cache at each layer boundary, where
-  // the activation contents can change behind a reused address.
+  // The cache of the last operand each slot quantized, keyed by source,
+  // element count, format, and destination layout. The q/k/v projections state
+  // the same hidden state in their a slot, so one quantize serves both calls.
+  // The model clears the cache at each layer boundary, where the activation
+  // contents can change behind a reused address.
   mutable const void* a_source = nullptr;
   mutable int a_count = 0;
   mutable int a_format = -1;
+  mutable int a_layout = -1;
   mutable const void* b_source = nullptr;
   mutable int b_count = 0;
   mutable int b_format = -1;
+  mutable int b_layout = -1;
 
   bool ready() const {
     return a_bytes != nullptr && b_bytes != nullptr && a_scale != nullptr &&
            b_scale != nullptr;
   }
 
-  bool CachedA(const void* source, int count, int format) const {
+  bool CachedA(const void* source, int count, int format, int layout) const {
     return source != nullptr && a_source == source && a_count == count &&
-           a_format == format;
+           a_format == format && a_layout == layout;
   }
 
-  void RememberA(const void* source, int count, int format) const {
+  void RememberA(const void* source, int count, int format, int layout) const {
     a_source = source;
     a_count = count;
     a_format = format;
+    a_layout = layout;
   }
 
-  bool CachedB(const void* source, int count, int format) const {
+  bool CachedB(const void* source, int count, int format, int layout) const {
     return source != nullptr && b_source == source && b_count == count &&
-           b_format == format;
+           b_format == format && b_layout == layout;
   }
 
-  void RememberB(const void* source, int count, int format) const {
+  void RememberB(const void* source, int count, int format, int layout) const {
     b_source = source;
     b_count = count;
     b_format = format;
+    b_layout = layout;
   }
 
   void ResetCache() const {
     a_source = nullptr;
     a_count = 0;
     a_format = -1;
+    a_layout = -1;
     b_source = nullptr;
     b_count = 0;
     b_format = -1;
+    b_layout = -1;
   }
 };
 

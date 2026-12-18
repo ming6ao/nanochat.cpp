@@ -50,6 +50,7 @@ the path, or the run has no such record at all.
 | `NANOCHAT_BASE_DIR` | `paths` | `setting` | `~/.cache/nanochat_cpp` | the checkpoint root |
 | `NANOCHAT_BAZEL_OUTPUT_ROOT` | `cache` | `harness` | — | the output base the prune tool walks |
 | `NANOCHAT_BUILD_LOCK` | `cache` | `harness` | — | the one build lock of the entry point |
+| `NANOCHAT_BUILD_PRECISION` | `build` | `harness` | — | the build precision a container image declares beside its device row |
 | `NANOCHAT_CACHE` | `cache` | `setting` | `~/.cache/nanochat_cpp` | the cache root: `<root>/lib` for the library, `<root>/bazel` for Bazel |
 | `NANOCHAT_CLONE_URL` | `provenance` | `setting` | `https://github.com/<repo>` | the clone URL a free host fetches |
 | `NANOCHAT_CPP_BACKEND` | `device` | `setting` | `cpu` | the backend the session runs |

@@ -217,7 +217,15 @@ def profile() -> str:
 
 
 def precision() -> str:
-    """The precision of the row ``NANOCHAT_PROFILE`` names: fp32, bf16, or fp8."""
+    """The build precision: fp32, bf16, or fp8.
+
+    ``NANOCHAT_BUILD_PRECISION`` is the explicit override a container image
+    sets when its build precision differs from the declared row's reference
+    precision. Without it, the precision is that row's ``reference_precision``.
+    """
+    override = os.environ.get("NANOCHAT_BUILD_PRECISION", "").strip().lower()
+    if override:
+        return override
     row = declared_row(profile())
     if row:
         return str(row.get("reference_precision") or "fp32").strip().lower()

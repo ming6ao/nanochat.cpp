@@ -1,7 +1,8 @@
 // The anchor_medium training step's pass families that no per-family benchmark
 // covers: classifier, embedding, value gate, smear, and AdamW. Each row states
 // the family, phase, precision, traffic, and the medium shape, so a trace
-// family budget can compare with a measured row.
+// family budget can compare with a measured row. The smear family states both
+// the separate backward and the fused smear plus RMSNorm backward.
 //
 // The benchmark is a shared prototype under `dev/kernels/`, beside
 // `qk_prep_bench`. The production kernels are the seam entries of
@@ -40,6 +41,8 @@ using nanochat::kernels::EmbeddingForward;
 using nanochat::kernels::Memset;
 using nanochat::kernels::SmearBackward;
 using nanochat::kernels::SmearForward;
+using nanochat::kernels::SmearNormBackward;
+using nanochat::kernels::SmearNormBackwardParams;
 using nanochat::kernels::SmearParams;
 using nanochat::kernels::ValueGateBackward;
 using nanochat::kernels::ValueGateForward;
@@ -187,18 +190,25 @@ void RunSmear(BenchReport* report, Harness* harness) {
   const int seq = 2048;
   const int rows = batch * seq;
   DevBuf<ComputeType> emb(rows * kHidden);
+  DevBuf<ComputeType> emb_raw(rows * kHidden);
   DevBuf<ComputeType> x0(rows * kHidden);
   DevBuf<ComputeType> d_x0(rows * kHidden);
   DevBuf<ComputeType> de(rows * kHidden);
+  DevBuf<ComputeType> demb(rows * kHidden);
   DevBuf<ComputeType> gate_w(kSmearChannels);
   DevBuf<float> sig(rows);
+  DevBuf<float> rstd(rows);
   DevBuf<float> gate_w_grad(kSmearChannels);
   DevBuf<float> lambda_grad(1);
   Zero(emb);
+  Zero(emb_raw);
   Zero(x0);
   Zero(d_x0);
   Zero(de);
+  Zero(demb);
   Zero(gate_w);
+  Zero(sig);
+  Zero(rstd);
   Zero(gate_w_grad);
   Zero(lambda_grad);
   SmearParams params;
@@ -218,6 +228,21 @@ void RunSmear(BenchReport* report, Harness* harness) {
           backward_bytes, 10, [&] {
             SmearBackward(params, emb.ptr, gate_w.ptr, sig.ptr, d_x0.ptr,
                           gate_w_grad.ptr, lambda_grad.ptr, de.ptr);
+          });
+  SmearNormBackwardParams fused;
+  fused.smear = params;
+  fused.norm.rows = rows;
+  fused.norm.dim = kHidden;
+  // The fused backward reads emb_raw, emb_norm, and d_x0, writes demb, and
+  // reads sig and rstd. It does not write or read the intermediate de buffer.
+  const double fused_backward_bytes =
+      4.0 * static_cast<double>(rows) * kHidden * sizeof(ComputeType) +
+      2.0 * static_cast<double>(rows) * sizeof(float);
+  Measure(report, harness, "smear:medium:fused_bwd", "smear", "backward",
+          fused_backward_bytes, 10, [&] {
+            SmearNormBackward(fused, emb_raw.ptr, emb.ptr, gate_w.ptr, sig.ptr,
+                              rstd.ptr, d_x0.ptr, gate_w_grad.ptr,
+                              lambda_grad.ptr, demb.ptr);
           });
 }
 

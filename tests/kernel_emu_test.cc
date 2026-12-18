@@ -436,6 +436,25 @@ void CheckQuantizeFp8() {
           << Format("fp8 byte %d differs: emulated 0x%02X vs reference 0x%02X",
                     i, emulated[index], reference[index]);
     }
+    // The shaped transposed cast lands the same bytes in the transposed
+    // layout. This is the path the fp8 linear backward uses.
+    std::fill(reference.begin(), reference.end(), 0);
+    std::fill(emulated.begin(), emulated.end(), 0);
+    nanochat::QuantizeFp8Params transposed = params;
+    transposed.rows = 4;
+    transposed.cols = 16;
+    transposed.layout = nanochat::Fp8Layout::kTransposed;
+    nanochat::kernels::QuantizeFp8(transposed, input.data(), reference.data(),
+                                   &reference_dequant);
+    nanochat::kernels::EmuQuantizeFp8(transposed, input.data(), emulated.data(),
+                                      &emulated_dequant);
+    ExpectClose({reference_dequant}, {emulated_dequant},
+                "fp8 transposed dequantization");
+    for (int i = 0; i < kCount; ++i) {
+      const std::size_t index = static_cast<std::size_t>(i);
+      ASSERT_EQ(emulated[index], reference[index])
+          << Format("fp8 transposed byte %d differs", i);
+    }
   }
 }
 

@@ -516,9 +516,9 @@ Four hazards follow:
 
    A weight stored `[N, K]` row-major gives its `[K, N]` column-major transpose
    as operand B with no copy, so one buffer serves the forward and the input
-   gradient. The fused cast writes the activation in both layouts, and the
-   backward reads the output gradient with a column-major stride, which removes
-   both rearrangements the reference needs.
+   gradient. A shaped fp8 cast writes the transposed k-major layout directly,
+   so the input-gradient and weight-gradient operands need no staging transpose
+   pass over the quantized bytes.
 2. **The scale direction.** The wgrad operand is an activation that the forward
    pass already quantized. Reuse its scale, and do not compute a second scale
    for the same tensor in one step.
