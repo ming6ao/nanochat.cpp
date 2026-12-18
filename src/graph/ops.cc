@@ -629,9 +629,15 @@ void LinearForward(const ComputeType* x, const ComputeType* w, ComputeType* y,
       QuantizeFp8Params quantize;
       quantize.format = Fp8Format::kE4M3;
       quantize.count = static_cast<int>(rows * in);
-      kernels::QuantizeFp8(quantize, x, fp8->a_bytes, fp8->a_scale);
+      if (!fp8->CachedA(x, quantize.count, static_cast<int>(quantize.format))) {
+        kernels::QuantizeFp8(quantize, x, fp8->a_bytes, fp8->a_scale);
+        fp8->RememberA(x, quantize.count, static_cast<int>(quantize.format));
+      }
       quantize.count = static_cast<int>(out * in);
-      kernels::QuantizeFp8(quantize, w, fp8->b_bytes, fp8->b_scale);
+      if (!fp8->CachedB(w, quantize.count, static_cast<int>(quantize.format))) {
+        kernels::QuantizeFp8(quantize, w, fp8->b_bytes, fp8->b_scale);
+        fp8->RememberB(w, quantize.count, static_cast<int>(quantize.format));
+      }
       ScaledGemmParams scaled;
       scaled.m = static_cast<int>(rows);
       scaled.n = static_cast<int>(out);
@@ -678,17 +684,29 @@ void LinearWgrad(const ComputeType* x, const ComputeType* dy, float* dw,
   NANOCHAT_CHECK_KERNEL_PARAMS("gemm",
                                x != nullptr && dy != nullptr && dw != nullptr);
   (void)fp8;  // unused in a dense build
+  // The wgrad pair keeps the dense body on a device: its fp8 path would
+  // quantize and transpose two large saved activations for one product, and
+  // the saved bf16 operands already sit in the form the dense body reads. The
+  // CPU reference keeps the full fp8 policy for the committed numeric trace.
   if constexpr (kFp8Build) {
     // A = the output gradient (E5M2), B = the saved activation (E4M3). The
     // output is the fp32 parameter gradient.
-    if (fp8 != nullptr && fp8->ready() && Fp8Eligible(out, in)) {
+    if (!DeviceCaps().is_device && fp8 != nullptr && fp8->ready() &&
+        Fp8Eligible(out, in)) {
       QuantizeFp8Params quantize;
       quantize.format = Fp8Format::kE5M2;
       quantize.count = static_cast<int>(rows * out);
-      kernels::QuantizeFp8(quantize, dy, fp8->a_bytes, fp8->a_scale);
+      if (!fp8->CachedA(dy, quantize.count,
+                        static_cast<int>(quantize.format))) {
+        kernels::QuantizeFp8(quantize, dy, fp8->a_bytes, fp8->a_scale);
+        fp8->RememberA(dy, quantize.count, static_cast<int>(quantize.format));
+      }
       quantize.format = Fp8Format::kE4M3;
       quantize.count = static_cast<int>(rows * in);
-      kernels::QuantizeFp8(quantize, x, fp8->b_bytes, fp8->b_scale);
+      if (!fp8->CachedB(x, quantize.count, static_cast<int>(quantize.format))) {
+        kernels::QuantizeFp8(quantize, x, fp8->b_bytes, fp8->b_scale);
+        fp8->RememberB(x, quantize.count, static_cast<int>(quantize.format));
+      }
       ScaledGemmParams scaled;
       scaled.m = static_cast<int>(out);
       scaled.n = static_cast<int>(in);
@@ -732,10 +750,17 @@ void LinearDgrad(const ComputeType* dy, const ComputeType* w, ComputeType* dx,
       QuantizeFp8Params quantize;
       quantize.format = Fp8Format::kE5M2;
       quantize.count = static_cast<int>(rows * out);
-      kernels::QuantizeFp8(quantize, dy, fp8->a_bytes, fp8->a_scale);
+      if (!fp8->CachedA(dy, quantize.count,
+                        static_cast<int>(quantize.format))) {
+        kernels::QuantizeFp8(quantize, dy, fp8->a_bytes, fp8->a_scale);
+        fp8->RememberA(dy, quantize.count, static_cast<int>(quantize.format));
+      }
       quantize.format = Fp8Format::kE4M3;
       quantize.count = static_cast<int>(out * in);
-      kernels::QuantizeFp8(quantize, w, fp8->b_bytes, fp8->b_scale);
+      if (!fp8->CachedB(w, quantize.count, static_cast<int>(quantize.format))) {
+        kernels::QuantizeFp8(quantize, w, fp8->b_bytes, fp8->b_scale);
+        fp8->RememberB(w, quantize.count, static_cast<int>(quantize.format));
+      }
       ScaledGemmParams scaled;
       scaled.m = static_cast<int>(rows);
       scaled.n = static_cast<int>(in);
@@ -1249,6 +1274,25 @@ void SmearBackward(std::int64_t batch, std::int64_t seq, std::int64_t hidden,
   NANOCHAT_CHECK_KERNEL_PARAMS("smear", hidden >= kSmearChannels);
   kernels::SmearBackward(SmearParamsOf(batch, seq, hidden, lambda), emb_norm,
                          gate_w, sig, d_x0, gate_w_grad, lambda_grad, de);
+}
+
+void SmearNormBackward(std::int64_t batch, std::int64_t seq,
+                       std::int64_t hidden, float eps,
+                       const ComputeType* emb_raw, const ComputeType* emb_norm,
+                       const ComputeType* gate_w, const float* sig,
+                       const float* rstd, ScalarArg lambda,
+                       const ComputeType* d_x0, float* gate_w_grad,
+                       float* lambda_grad, ComputeType* demb) {
+  if (batch <= 0 || seq <= 0 || hidden <= 0) return;
+  NANOCHAT_CHECK_KERNEL_PARAMS("smear", hidden >= kSmearChannels);
+  NANOCHAT_CHECK_KERNEL_PARAMS("rms_norm", std::isfinite(eps));
+  kernels::SmearNormBackwardParams params;
+  params.smear = SmearParamsOf(batch, seq, hidden, lambda);
+  params.norm.rows = static_cast<int>(batch * seq);
+  params.norm.dim = static_cast<int>(hidden);
+  params.norm.eps = eps;
+  kernels::SmearNormBackward(params, emb_raw, emb_norm, gate_w, sig, rstd, d_x0,
+                             gate_w_grad, lambda_grad, demb);
 }
 
 // ---------------------------------------------------------------------------

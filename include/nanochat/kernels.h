@@ -11,7 +11,7 @@
 // never includes a CUDA/HIP header, pointers are always `ComputeType*`, and
 // device streams are opaque.
 //
-// Seam version: 6. The version lives in this header comment rather than in one
+// Seam version: 7. The version lives in this header comment rather than in one
 // symbol, because a backend
 // implements the header as one contract: it is bumped once per change set,
 // under the evolution rules in section 18 of the same document, and a bring-up
@@ -51,6 +51,10 @@
 //      without a repack, and `score_stride` aligns the score scratch row for
 //      the warpgroup GEMM at every context length. No existing entry moves and
 //      no pointer changes type.
+//   7  adds `SmearNormBackward`, the fused backward of the embedding smear and
+//      the following RMSNorm. It reads the saved embedding input, the
+//      normalized embedding, the saved gate sigmoid, and the RMSNorm statistic,
+//      and writes the embedding gradient directly. The two old entries stay.
 // One bump covers one change set, however many symbols that set adds. A worker
 // who later wants a second header edit reports it instead of making it.
 //
@@ -69,7 +73,7 @@ namespace nanochat {
 // The seam version this header declares. One number covers the whole header;
 // backends do not pin versions per family. See the preamble for what each
 // version covers.
-inline constexpr int kKernelSeamVersion = 6;
+inline constexpr int kKernelSeamVersion = 7;
 
 enum class CopyDir {
   kHostToDevice = 0,
@@ -752,6 +756,27 @@ void SmearBackward(const SmearParams& params, const ComputeType* emb_norm,
                    const ComputeType* gate_w, const float* sig,
                    const ComputeType* d_x0, float* gate_w_grad,
                    float* lambda_grad, ComputeType* de);
+
+// The two parameter blocks of the fused backward, in one block so the replay
+// recorder and the seam keep one parameter record per entry.
+struct SmearNormBackwardParams {
+  SmearParams smear;
+  RmsNormParams norm;
+};
+
+// Fused backward of the embedding smear and the following RMSNorm. It computes
+// the same gradient as `SmearBackward` followed by `RmsNormBackward`, and it
+// writes the embedding gradient `demb` directly, so no intermediate `de` buffer
+// is materialized. `params.norm.rows` equals `params.smear.rows()`,
+// `params.norm.dim` equals `params.smear.hidden`, and `rstd` and `emb_raw` are
+// the saved forward statistic and input of the RMSNorm. `gate_w_grad` and
+// `lambda_grad` accumulate.
+void SmearNormBackward(const SmearNormBackwardParams& params,
+                       const ComputeType* emb_raw, const ComputeType* emb_norm,
+                       const ComputeType* gate_w, const float* sig,
+                       const float* rstd, const ComputeType* d_x0,
+                       float* gate_w_grad, float* lambda_grad,
+                       ComputeType* demb);
 
 }  // namespace kernels
 }  // namespace nanochat

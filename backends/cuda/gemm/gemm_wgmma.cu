@@ -85,6 +85,14 @@ constexpr int kConsumers = wt::Warpgroups(kDefault);
 constexpr int kAccumulators = wt::kAccumulatorSlots;
 constexpr int kStoreRegionBytes = wt::kStoreRegionBytes;
 constexpr int kSlicesAtoms = kDefault.k_slice / kAtomK;
+
+//: The element count one staged row holds for an operand element width. A bf16
+//: row is 64 elements and an fp8 row is 128 elements; both fill one 128-byte
+//: swizzle span, so every byte count below stays the same.
+template <typename Element>
+constexpr int SliceElements() {
+  return kSwizzleBytes / static_cast<int>(sizeof(Element));
+}
 //: The schedule of one instantiation. A split call owns one tile a block, so it
 //: spends its shared memory on a fourth stage and not on a larger store.
 template <bool kSplit>
@@ -122,7 +130,7 @@ constexpr int kStageBytes = wt::StageBytes(kDefault);
 
 //: The kernels one build states: the forward, the input gradient, and the
 //: weight gradient, each in its walk form and its split form.
-constexpr int kInstantiations = 8;
+constexpr int kInstantiations = 64;
 
 //: The boundary the copy engine writes on, and the boundary every staged atom
 //: is read from.
@@ -414,14 +422,17 @@ __device__ __forceinline__ WalkTile WalkAt(int index, int grid_m, int grid_n,
 //: tile's first product waits for no copy. The pipeline fill is then paid once
 //: a call and not once a tile, which is what a row of ten or twenty slices
 //: needed.
-template <OperandForm kForm, typename COut, bool kPartial>
+template <typename Element, OperandForm kForm, typename COut, bool kPartial,
+          Fp8Format kFormatA = Fp8Format::kE4M3,
+          Fp8Format kFormatB = Fp8Format::kE4M3>
 __global__ void __launch_bounds__(kThreads, 1)
     GemmWgmmaKernel(const __grid_constant__ CUtensorMap map_a,
                     const __grid_constant__ CUtensorMap map_b,
                     const __grid_constant__ CUtensorMap map_c,
                     COut* __restrict__ c, int m, int n, int k, int grid_n,
                     int group_m, int group_n, int slices_per_split, float alpha,
-                    float beta, int ldc, long long stride_c) {
+                    float beta, int ldc, long long stride_c,
+                    const float* scale_a, const float* scale_b) {
   //: This instantiation's schedule: a split call walks one tile a block, so it
   //: takes the fourth stage and lays its store over the window.
   constexpr int kStages = StagesFor<kPartial>();
@@ -467,7 +478,8 @@ __global__ void __launch_bounds__(kThreads, 1)
   const int padded_m = (grid_m + group_m - 1) / group_m * group_m;
   const int walk_end = padded_m * grid_n;
   const int walk_step = static_cast<int>(gridDim.x);
-  const int slices = (k + kDefault.k_slice - 1) / kDefault.k_slice;
+  constexpr int kSliceElements = SliceElements<Element>();
+  const int slices = (k + kSliceElements - 1) / kSliceElements;
 
   // The block's range of the contraction axis. A split of one holds all of it,
   // and a greater split holds one range of `slices_per_split` slices.
@@ -509,7 +521,7 @@ __global__ void __launch_bounds__(kThreads, 1)
           if (slice >= kStages) {
             hop::BarrierWait(&free[stage], phase ^ 1);
           }
-          const int k0 = (first_slice + local) * kDefault.k_slice;
+          const int k0 = (first_slice + local) * kSliceElements;
           char* a = stage_a + stage * kABytes;
           char* b = stage_b + stage * kBBytes;
           hop::BarrierExpectTx(&ready[stage], kStageBytes);
@@ -588,9 +600,15 @@ __global__ void __launch_bounds__(kThreads, 1)
       for (int atom = 0; atom < kSlicesAtoms; ++atom) {
         const char* a = a_panel + atom * (kAMn ? kAtomStepMn : kAtomStepK);
         const char* b = b_panel + atom * (kBMn ? kAtomStepMn : kAtomStepK);
-        hop::ScoreAtom<kAtomN, kAMajor, kBMajor>(PanelDescriptor(a, kAMn),
-                                                 PanelDescriptor(b, kBMn), acc,
-                                                 local > 0 || atom > 0);
+        if constexpr (sizeof(Element) == 1) {
+          hop::ScoreAtomFp8<kFormatA, kFormatB>(PanelDescriptor(a, kAMn),
+                                                PanelDescriptor(b, kBMn), acc,
+                                                local > 0 || atom > 0);
+        } else {
+          hop::ScoreAtom<kAtomN, kAMajor, kBMajor>(PanelDescriptor(a, kAMn),
+                                                   PanelDescriptor(b, kBMn),
+                                                   acc, local > 0 || atom > 0);
+        }
       }
       hop::Commit();
       // One product group stays in flight, so the instruction of one slice
@@ -645,6 +663,9 @@ __global__ void __launch_bounds__(kThreads, 1)
 
     //: The lane map is read with a compile-time slot index, because a register
     //: array indexed by a loop variable leaves the register file.
+    float effective_alpha = alpha;
+    if (scale_a != nullptr) effective_alpha *= *scale_a;
+    if (scale_b != nullptr) effective_alpha *= *scale_b;
 #pragma unroll
     for (int pass = 0; pass < kPasses; ++pass) {
       const int pass_row = pass * kRows;
@@ -654,7 +675,7 @@ __global__ void __launch_bounds__(kThreads, 1)
         const int within = row - pass_row;
         if (within < 0 || within >= kRows) continue;
         const int column = hop::SlotColumn(lane, slot);
-        const float scale = kPartial ? 1.0f : alpha;
+        const float scale = kPartial ? 1.0f : effective_alpha;
         float low = scale * acc[slot];
         float high = scale * acc[slot + 1];
         // The read of the output is a plain pointer and not a map, so it takes
@@ -806,7 +827,8 @@ template <typename COut>
 __global__ void WgmmaReduceKernel(const float* __restrict__ partials,
                                   COut* __restrict__ c, int grid_m, int split,
                                   int m, int n, float alpha, float beta,
-                                  int ldc, long long stride_c) {
+                                  int ldc, long long stride_c,
+                                  const float* scale_a, const float* scale_b) {
   const int tile = static_cast<int>(blockIdx.x);
   const int m_tile = tile % grid_m;
   const int n_tile = tile / grid_m;
@@ -823,6 +845,9 @@ __global__ void WgmmaReduceKernel(const float* __restrict__ partials,
       partials + (slab + static_cast<std::size_t>(tile) *
                              static_cast<std::size_t>(split)) *
                      kTileElements;
+  float effective_alpha = alpha;
+  if (scale_a != nullptr) effective_alpha *= *scale_a;
+  if (scale_b != nullptr) effective_alpha *= *scale_b;
   constexpr int kRowsPerBlock = kDefault.tile_m / kReduceBlocks;
   constexpr int kElementsPerBlock = kRowsPerBlock * kDefault.tile_n;
   const int first = static_cast<int>(blockIdx.y) * kElementsPerBlock;
@@ -847,7 +872,7 @@ __global__ void WgmmaReduceKernel(const float* __restrict__ partials,
         static_cast<std::size_t>(out_column);
     ReduceVector value;
     for (int one = 0; one < kReduceVector; ++one) {
-      value.element[one] = alpha * sum.element[one];
+      value.element[one] = effective_alpha * sum.element[one];
       if (beta != 0.0f && out_column + one < n) {
         value.element[one] += beta * static_cast<float>(c[slot + one]);
       }
@@ -926,6 +951,7 @@ CUresult Encode(CUtensorMap* map, CUtensorMapDataType type, void* base,
 //: spans the whole swizzle width, and the second box extent is the panel's
 //: rows. The third axis is the batch, and `plane_stride` is the distance
 //: between two planes of it in elements.
+template <typename Element>
 bool MakeKMap(CUtensorMap* map, const void* base, int k, int rows,
               int stride_elements, int box_rows, int batch_count,
               std::int64_t plane_stride) {
@@ -933,18 +959,22 @@ bool MakeKMap(CUtensorMap* map, const void* base, int k, int rows,
                               static_cast<cuuint64_t>(rows),
                               static_cast<cuuint64_t>(batch_count)};
   const cuuint64_t strides[2] = {
-      static_cast<cuuint64_t>(stride_elements) * wt::kElementBytes,
-      static_cast<cuuint64_t>(plane_stride) * wt::kElementBytes};
-  const cuuint32_t box[3] = {static_cast<cuuint32_t>(kSwizzleColumns),
+      static_cast<cuuint64_t>(stride_elements) * sizeof(Element),
+      static_cast<cuuint64_t>(plane_stride) * sizeof(Element)};
+  const cuuint32_t box[3] = {static_cast<cuuint32_t>(SliceElements<Element>()),
                              static_cast<cuuint32_t>(box_rows), 1};
-  return Encode(map, CU_TENSOR_MAP_DATA_TYPE_BFLOAT16, const_cast<void*>(base),
-                dims, strides, box) == CUDA_SUCCESS;
+  const CUtensorMapDataType type = sizeof(Element) == 1
+                                       ? CU_TENSOR_MAP_DATA_TYPE_UINT8
+                                       : CU_TENSOR_MAP_DATA_TYPE_BFLOAT16;
+  return Encode(map, type, const_cast<void*>(base), dims, strides, box) ==
+         CUDA_SUCCESS;
 }
 
 //: One mn-major operand's map: the output axis is the inner one, so the inner
 //: box extent is one swizzle span of output values and the second is the
 //: contraction axis of one slice. The third axis is the batch, as `MakeKMap`
 //: states it.
+template <typename Element>
 bool MakeMnMap(CUtensorMap* map, const void* base, int rows, int k,
                int stride_elements, int batch_count,
                std::int64_t plane_stride) {
@@ -952,11 +982,16 @@ bool MakeMnMap(CUtensorMap* map, const void* base, int rows, int k,
                               static_cast<cuuint64_t>(k),
                               static_cast<cuuint64_t>(batch_count)};
   const cuuint64_t strides[2] = {
-      static_cast<cuuint64_t>(stride_elements) * wt::kElementBytes,
-      static_cast<cuuint64_t>(plane_stride) * wt::kElementBytes};
-  const cuuint32_t box[3] = {64, static_cast<cuuint32_t>(kDefault.k_slice), 1};
-  return Encode(map, CU_TENSOR_MAP_DATA_TYPE_BFLOAT16, const_cast<void*>(base),
-                dims, strides, box) == CUDA_SUCCESS;
+      static_cast<cuuint64_t>(stride_elements) * sizeof(Element),
+      static_cast<cuuint64_t>(plane_stride) * sizeof(Element)};
+  const cuuint32_t box[3] = {static_cast<cuuint32_t>(SliceElements<Element>()),
+                             static_cast<cuuint32_t>(SliceElements<Element>()),
+                             1};
+  const CUtensorMapDataType type = sizeof(Element) == 1
+                                       ? CU_TENSOR_MAP_DATA_TYPE_UINT8
+                                       : CU_TENSOR_MAP_DATA_TYPE_BFLOAT16;
+  return Encode(map, type, const_cast<void*>(base), dims, strides, box) ==
+         CUDA_SUCCESS;
 }
 
 //: The partials' map: the same swizzled form as the output's, one plane a tile,
@@ -1088,25 +1123,28 @@ int GroupColumns(int grid_n) {
   return 1;
 }
 
-bool LaunchTyped(OperandForm form, const ResolvedGemm& gemm,
-                 const ComputeType* a, const ComputeType* b, void* c,
-                 bool fp32_c) {
+template <typename Element, Fp8Format kFormatA = Fp8Format::kE4M3,
+          Fp8Format kFormatB = Fp8Format::kE4M3>
+bool LaunchTyped(OperandForm form, const ResolvedGemm& gemm, const void* a,
+                 const void* b, void* c, bool fp32_c,
+                 const float* scale_a = nullptr,
+                 const float* scale_b = nullptr) {
   CUtensorMap map_a{};
   CUtensorMap map_b{};
   CUtensorMap map_c{};
   const bool made_a =
       AMnMajor(form)
-          ? MakeMnMap(&map_a, a, gemm.m, gemm.k, gemm.lda, gemm.batch_count,
-                      gemm.stride_a)
-          : MakeKMap(&map_a, a, gemm.k, gemm.m, gemm.lda, kDefault.tile_m,
-                     gemm.batch_count, gemm.stride_a);
+          ? MakeMnMap<Element>(&map_a, a, gemm.m, gemm.k, gemm.lda,
+                               gemm.batch_count, gemm.stride_a)
+          : MakeKMap<Element>(&map_a, a, gemm.k, gemm.m, gemm.lda,
+                              kDefault.tile_m, gemm.batch_count, gemm.stride_a);
   if (!made_a) StopOnMapRefusal(gemm, "first operand");
   const bool made_b =
       BMnMajor(form)
-          ? MakeMnMap(&map_b, b, gemm.n, gemm.k, gemm.ldb, gemm.batch_count,
-                      gemm.stride_b)
-          : MakeKMap(&map_b, b, gemm.k, gemm.n, gemm.ldb, kDefault.tile_n,
-                     gemm.batch_count, gemm.stride_b);
+          ? MakeMnMap<Element>(&map_b, b, gemm.n, gemm.k, gemm.ldb,
+                               gemm.batch_count, gemm.stride_b)
+          : MakeKMap<Element>(&map_b, b, gemm.k, gemm.n, gemm.ldb,
+                              kDefault.tile_n, gemm.batch_count, gemm.stride_b);
   if (!made_b) StopOnMapRefusal(gemm, "second operand");
   const bool made_c =
       fp32_c ? MakeCMap(&map_c, static_cast<float*>(c), gemm.n, gemm.m,
@@ -1133,7 +1171,8 @@ bool LaunchTyped(OperandForm form, const ResolvedGemm& gemm,
   // one block a tile and writes C. A call that leaves the GPU partly idle
   // takes several blocks a tile, each over a range of the contraction axis, and
   // writes a partial plane that the reduction pass sums.
-  const int slices = (gemm.k + kDefault.k_slice - 1) / kDefault.k_slice;
+  constexpr int kSliceElements = SliceElements<Element>();
+  const int slices = (gemm.k + kSliceElements - 1) / kSliceElements;
   const int tiles = grid_m * grid_n;
   // The split answers one question: does this call fill the GPU? A batch fills
   // it with the tiles of every plane, so the count it weighs is the batch's and
@@ -1179,14 +1218,14 @@ bool LaunchTyped(OperandForm form, const ResolvedGemm& gemm,
         kernel, dim3(blocks, split, gemm.batch_count), dim3(kThreads),
         partial ? kSplitRequestBytes : kWalkRequestBytes, map_a, map_b, map_c,
         out, gemm.m, gemm.n, gemm.k, grid_n, group_m, group_n, slices_per_split,
-        gemm.alpha, gemm.beta, gemm.ldc, gemm.stride_c);
+        gemm.alpha, gemm.beta, gemm.ldc, gemm.stride_c, scale_a, scale_b);
     if (partial) {
       // The reduction pass: sixteen blocks a tile, over the planes the split
       // wrote, one plane of the batch at a time.
       cuda_backend::Launch(
           reduce_kernel, dim3(tiles, kReduceBlocks, gemm.batch_count),
           dim3(256), 0, partials, out, grid_m, split, gemm.m, gemm.n,
-          gemm.alpha, gemm.beta, gemm.ldc, gemm.stride_c);
+          gemm.alpha, gemm.beta, gemm.ldc, gemm.stride_c, scale_a, scale_b);
     }
     return true;
   };
@@ -1197,22 +1236,43 @@ bool LaunchTyped(OperandForm form, const ResolvedGemm& gemm,
     // `(batch, head)` in the dense path, so one rounding is the whole of their
     // error and the bf16 store halves the epilogue.
     if (fp32_c) {
-      return run(GemmWgmmaKernel<OperandForm::kTn, float, false>,
-                 GemmWgmmaKernel<OperandForm::kTn, float, true>,
+      return run(GemmWgmmaKernel<Element, OperandForm::kTn, float, false,
+                                 kFormatA, kFormatB>,
+                 GemmWgmmaKernel<Element, OperandForm::kTn, float, true,
+                                 kFormatA, kFormatB>,
                  WgmmaReduceKernel<float>, static_cast<float*>(c));
     }
-    return run(GemmWgmmaKernel<OperandForm::kTn, ComputeType, false>,
-               GemmWgmmaKernel<OperandForm::kTn, ComputeType, true>,
+    return run(GemmWgmmaKernel<Element, OperandForm::kTn, ComputeType, false,
+                               kFormatA, kFormatB>,
+               GemmWgmmaKernel<Element, OperandForm::kTn, ComputeType, true,
+                               kFormatA, kFormatB>,
                WgmmaReduceKernel<ComputeType>, static_cast<ComputeType*>(c));
   }
-  if (fp32_c) return false;
+  if (fp32_c) {
+    if constexpr (sizeof(Element) == 1) {
+      // The transposed fp8 weight gradient reaches the same nt body with an
+      // fp32 store. The bf16 body refuses that pair because it has no case.
+      if (form == OperandForm::kNt) {
+        return run(GemmWgmmaKernel<Element, OperandForm::kNt, float, false,
+                                   kFormatA, kFormatB>,
+                   GemmWgmmaKernel<Element, OperandForm::kNt, float, true,
+                                   kFormatA, kFormatB>,
+                   WgmmaReduceKernel<float>, static_cast<float*>(c));
+      }
+    }
+    return false;
+  }
   if (form == OperandForm::kNt) {
-    return run(GemmWgmmaKernel<OperandForm::kNt, ComputeType, false>,
-               GemmWgmmaKernel<OperandForm::kNt, ComputeType, true>,
+    return run(GemmWgmmaKernel<Element, OperandForm::kNt, ComputeType, false,
+                               kFormatA, kFormatB>,
+               GemmWgmmaKernel<Element, OperandForm::kNt, ComputeType, true,
+                               kFormatA, kFormatB>,
                WgmmaReduceKernel<ComputeType>, static_cast<ComputeType*>(c));
   }
-  return run(GemmWgmmaKernel<OperandForm::kNn, ComputeType, false>,
-             GemmWgmmaKernel<OperandForm::kNn, ComputeType, true>,
+  return run(GemmWgmmaKernel<Element, OperandForm::kNn, ComputeType, false,
+                             kFormatA, kFormatB>,
+             GemmWgmmaKernel<Element, OperandForm::kNn, ComputeType, true,
+                             kFormatA, kFormatB>,
              WgmmaReduceKernel<ComputeType>, static_cast<ComputeType*>(c));
 }
 
@@ -1250,7 +1310,7 @@ bool LaunchGemmWgmma(const GemmParams& params, const ComputeType* a,
   RequireWgmma(gemm, a, b, c, /*fp32_c=*/false, DeviceCanRun());
   OperandForm form = OperandForm::kNt;
   if (!FormOf(gemm, &form)) return false;
-  return LaunchTyped(form, gemm, a, b, c, /*fp32_c=*/false);
+  return LaunchTyped<ComputeType>(form, gemm, a, b, c, /*fp32_c=*/false);
 }
 
 bool LaunchGemmWgmmaToFp32(const GemmParams& params, const ComputeType* a,
@@ -1260,8 +1320,220 @@ bool LaunchGemmWgmmaToFp32(const GemmParams& params, const ComputeType* a,
   RequireWgmma(gemm, a, b, c, /*fp32_c=*/true, DeviceCanRun());
   OperandForm form = OperandForm::kNt;
   if (!FormOf(gemm, &form)) return false;
-  return LaunchTyped(form, gemm, a, b, c, /*fp32_c=*/true);
+  return LaunchTyped<ComputeType>(form, gemm, a, b, c, /*fp32_c=*/true);
 }
+
+#if defined(NANOCHAT_HOPPER_EMU_ARM)
+
+bool LaunchGemmWgmmaFp8(const ScaledGemmParams& params, const std::uint8_t* a,
+                        const std::uint8_t* b, void* c, bool fp32_c) {
+  (void)params;
+  (void)a;
+  (void)b;
+  (void)c;
+  (void)fp32_c;
+  return false;
+}
+
+#else
+
+//: The scaled fp8 call, resolved to the same shapes the bf16 body uses. The
+//: seam's scaled block states dense leading dimensions, so the shared resolver
+//: derives them from the transpose flags exactly as `GemmParams` does.
+ResolvedGemm ResolveScaledGemm(const ScaledGemmParams& params, bool fp32_c) {
+  GemmParams plain;
+  plain.m = params.m;
+  plain.n = params.n;
+  plain.k = params.k;
+  plain.batch_count = params.batch_count;
+  plain.alpha = params.alpha;
+  plain.beta = params.beta;
+  plain.transpose_a = params.transpose_a;
+  plain.transpose_b = params.transpose_b;
+  return ResolveGemm(plain, fp32_c);
+}
+
+//: The fp8 aligned-stride rule: an operand element is one byte and the output
+//: element is two or four bytes. Every leading dimension and plane stride must
+//: still sit on the sixteen-byte boundary the TMA map states.
+bool JudgeFp8(const ResolvedGemm& gemm, const void* a, const void* b,
+              const void* c, bool fp32_c, bool device_ok) {
+  if (!IsCallableGemm(gemm)) return false;
+  if (!WgmmaFormHolds(gemm)) return false;
+  if (gemm.k % 32 != 0) return false;
+  if (!AlignedStride(gemm.lda, 1) || !AlignedStride(gemm.ldb, 1) ||
+      !AlignedC(gemm.ldc, fp32_c)) {
+    return false;
+  }
+  if (gemm.batch_count > 1 &&
+      (!AlignedStride(gemm.stride_a, 1) || !AlignedStride(gemm.stride_b, 1) ||
+       !AlignedStride(gemm.stride_c, fp32_c ? 4 : 2))) {
+    return false;
+  }
+  if (!AlignedPointer(a) || !AlignedPointer(b) || !AlignedPointer(c)) {
+    return false;
+  }
+  return device_ok;
+}
+
+//: One 32-by-32 byte transpose tile, shared by the dgrad and wgrad operands.
+//: The fp8 warpgroup instruction has no transpose immediate, so an operand
+//: whose contraction axis is not the contiguous one is moved into the k-major
+//: form before the body runs.
+constexpr int kFp8TransposeTile = 64;
+__global__ void TransposeFp8Kernel(const std::uint8_t* __restrict__ src,
+                                   std::uint8_t* __restrict__ dst, int rows,
+                                   int cols, int planes, long long src_stride,
+                                   long long dst_stride) {
+  __shared__ std::uint8_t tile[kFp8TransposeTile][kFp8TransposeTile + 1];
+  const int plane = static_cast<int>(blockIdx.z);
+  const int r0 = static_cast<int>(blockIdx.y) * kFp8TransposeTile;
+  const int c0 = static_cast<int>(blockIdx.x) * kFp8TransposeTile;
+  const std::uint8_t* from = src + static_cast<long long>(plane) * src_stride;
+  std::uint8_t* to = dst + static_cast<long long>(plane) * dst_stride;
+  const int x = static_cast<int>(threadIdx.x);  // 0..31
+  const int y = static_cast<int>(threadIdx.y);  // 0..7
+  for (int ly = y; ly < kFp8TransposeTile; ly += 8) {
+    if (r0 + ly >= rows) continue;
+    const std::uint8_t* row =
+        from + static_cast<long long>(r0 + ly) * cols + c0;
+    for (int lx = x; lx < kFp8TransposeTile; lx += 32) {
+      if (c0 + lx < cols) tile[ly][lx] = row[lx];
+    }
+  }
+  __syncthreads();
+  for (int ly = y; ly < kFp8TransposeTile; ly += 8) {
+    if (c0 + ly >= cols) continue;
+    std::uint8_t* row = to + static_cast<long long>(c0 + ly) * rows + r0;
+    for (int lx = x; lx < kFp8TransposeTile; lx += 32) {
+      if (r0 + lx < rows) row[lx] = tile[lx][ly];
+    }
+  }
+}
+
+std::uint8_t* Fp8TransposeBuffer(std::size_t bytes) {
+  static std::uint8_t* buffer = nullptr;
+  static std::size_t holding = 0;
+  if (bytes <= holding) return buffer;
+  if (buffer != nullptr) Free(buffer);
+  buffer = static_cast<std::uint8_t*>(Alloc(bytes));
+  holding = buffer != nullptr ? bytes : 0;
+  return buffer;
+}
+
+void LaunchTranspose(const std::uint8_t* src, std::uint8_t* dst, int rows,
+                     int cols, int planes, long long src_stride,
+                     long long dst_stride) {
+  const int blocks_x = (cols + kFp8TransposeTile - 1) / kFp8TransposeTile;
+  const int blocks_y = (rows + kFp8TransposeTile - 1) / kFp8TransposeTile;
+  cuda_backend::Launch(TransposeFp8Kernel, dim3(blocks_x, blocks_y, planes),
+                       dim3(32, 8), 0, src, dst, rows, cols, planes, src_stride,
+                       dst_stride);
+}
+
+template <Fp8Format kFormatA, Fp8Format kFormatB>
+bool LaunchFp8WithFormats(const ScaledGemmParams& params,
+                          const ResolvedGemm& gemm, const std::uint8_t* a,
+                          const std::uint8_t* b, void* c, bool fp32_c,
+                          OperandForm form) {
+  const int planes = gemm.batch_count > 0 ? gemm.batch_count : 1;
+  const std::uint8_t* a_k = a;
+  const std::uint8_t* b_k = b;
+  // The transposed operands are dense row-major [m, k] and [n, k] after the
+  // move, so one workspace holds both planes when the weight gradient needs
+  // them.
+  const std::size_t a_plane =
+      static_cast<std::size_t>(gemm.m) * static_cast<std::size_t>(gemm.k);
+  const std::size_t b_plane =
+      static_cast<std::size_t>(gemm.n) * static_cast<std::size_t>(gemm.k);
+  std::uint8_t* workspace = nullptr;
+  if (form != OperandForm::kNt) {
+    const std::size_t want =
+        (form == OperandForm::kTn ? a_plane + b_plane : b_plane) * planes;
+    workspace = Fp8TransposeBuffer(want);
+    if (workspace == nullptr) return false;
+  }
+  if (form == OperandForm::kTn) {
+    std::uint8_t* a_t = workspace;
+    std::uint8_t* b_t = workspace + a_plane * planes;
+    // A is stored [k, m] with m contiguous; transpose it to [m, k].
+    LaunchTranspose(a, a_t, gemm.k, gemm.m, planes, gemm.stride_a,
+                    static_cast<long long>(a_plane));
+    // B is stored [k, n] with n contiguous; transpose it to [n, k].
+    LaunchTranspose(b, b_t, gemm.k, gemm.n, planes, gemm.stride_b,
+                    static_cast<long long>(b_plane));
+    a_k = a_t;
+    b_k = b_t;
+  } else if (form == OperandForm::kNn) {
+    std::uint8_t* b_t = workspace;
+    LaunchTranspose(b, b_t, gemm.k, gemm.n, planes, gemm.stride_b,
+                    static_cast<long long>(b_plane));
+    b_k = b_t;
+  }
+  ResolvedGemm dense;
+  dense.m = gemm.m;
+  dense.n = gemm.n;
+  dense.k = gemm.k;
+  dense.batch_count = planes;
+  dense.transpose_a = false;
+  dense.transpose_b = true;
+  dense.alpha = gemm.alpha;
+  dense.beta = gemm.beta;
+  dense.fp32_c = fp32_c;
+  dense.lda = gemm.k;
+  dense.ldb = gemm.k;
+  dense.ldc = gemm.n;
+  dense.stride_a = static_cast<long long>(a_plane);
+  dense.stride_b = static_cast<long long>(b_plane);
+  dense.stride_c = static_cast<long long>(gemm.m) * gemm.ldc;
+  return LaunchTyped<std::uint8_t, kFormatA, kFormatB>(
+      OperandForm::kNt, dense, a_k, b_k, c, fp32_c, params.scale_a,
+      params.scale_b);
+}
+
+bool LaunchGemmWgmmaFp8(const ScaledGemmParams& params, const std::uint8_t* a,
+                        const std::uint8_t* b, void* c, bool fp32_c) {
+  if constexpr (!kComputeIsBf16) return false;
+  const ResolvedGemm gemm = ResolveScaledGemm(params, fp32_c);
+  if (!JudgeFp8(gemm, a, b, c, fp32_c, DeviceCanRun())) {
+    std::fprintf(stderr,
+                 "fatal: the warpgroup fp8 GEMM cannot take "
+                 "m=%d n=%d k=%d batch=%d lda=%d ldb=%d ldc=%d%s%s%s "
+                 "formats=%d,%d.\n"
+                 "  it takes dense fp8 operands, k a multiple of 32, every "
+                 "leading dimension and pointer on 16 bytes, one of the three "
+                 "operand forms, and the E4M3/E4M3 or E5M2/E4M3 pair.\n",
+                 gemm.m, gemm.n, gemm.k, gemm.batch_count, gemm.lda, gemm.ldb,
+                 gemm.ldc, gemm.transpose_a ? " transpose_a" : "",
+                 gemm.transpose_b ? " transpose_b" : "",
+                 fp32_c ? " fp32_c" : "", static_cast<int>(params.format_a),
+                 static_cast<int>(params.format_b));
+    std::exit(1);
+  }
+  OperandForm form = OperandForm::kNt;
+  if (!FormOf(gemm, &form)) {
+    std::fprintf(stderr, "fatal: the fp8 GEMM form is not instantiated.\n");
+    std::exit(1);
+  }
+  if (params.format_a == Fp8Format::kE4M3 &&
+      params.format_b == Fp8Format::kE4M3) {
+    return LaunchFp8WithFormats<Fp8Format::kE4M3, Fp8Format::kE4M3>(
+        params, gemm, a, b, c, fp32_c, form);
+  }
+  if (params.format_a == Fp8Format::kE5M2 &&
+      params.format_b == Fp8Format::kE4M3) {
+    return LaunchFp8WithFormats<Fp8Format::kE5M2, Fp8Format::kE4M3>(
+        params, gemm, a, b, c, fp32_c, form);
+  }
+  std::fprintf(stderr,
+               "fatal: the fp8 GEMM format pair %d,%d is not instantiated; "
+               "use E4M3/E4M3 or E5M2/E4M3.\n",
+               static_cast<int>(params.format_a),
+               static_cast<int>(params.format_b));
+  std::exit(1);
+}
+
+#endif  // NANOCHAT_HOPPER_EMU_ARM
 
 }  // namespace kernels
 }  // namespace nanochat

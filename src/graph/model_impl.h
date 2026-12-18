@@ -253,7 +253,6 @@ class TrainModel final : public Model {
   ComputeType* dbackout_ = nullptr;
   ComputeType* g_a_ = nullptr;
   ComputeType* g_b_ = nullptr;
-  ComputeType* de_ = nullptr;
   ComputeType* demb_ = nullptr;
   ComputeType* x0_acc_ = nullptr;
   ComputeType* scratch_a_ = nullptr;
@@ -262,6 +261,11 @@ class TrainModel final : public Model {
   // The fp8 scratch for the classifier head. Null unless the build is fp8 and
   // the head matmul is eligible.
   Fp8Scratch head_fp8_;
+
+  // The shared fp8 scratch for every block forward. One layer uses it at a
+  // time, so one buffer serves all layers and the per-layer copies leave the
+  // workspace.
+  Fp8Scratch forward_fp8_;
 
   ops::BlockScratch block_scratch_;
 

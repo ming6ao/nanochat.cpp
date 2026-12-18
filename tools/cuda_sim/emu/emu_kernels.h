@@ -153,6 +153,14 @@ void EmuSmearBackward(const SmearParams& params, const ComputeType* emb_norm,
                       const ComputeType* d_x0, float* gate_w_grad,
                       float* lambda_grad, ComputeType* de);
 
+void EmuSmearNormBackward(const SmearNormBackwardParams& params,
+                          const ComputeType* emb_raw,
+                          const ComputeType* emb_norm,
+                          const ComputeType* gate_w, const float* sig,
+                          const float* rstd, const ComputeType* d_x0,
+                          float* gate_w_grad, float* lambda_grad,
+                          ComputeType* demb);
+
 // The fused Muon path: the one phase-parameterised device function behind both
 // drivers, so the harness that compares it with the CPU reference can reach the
 // path `MuonUpdate` selects. The header it comes from is not part of the frozen

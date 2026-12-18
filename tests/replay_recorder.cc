@@ -126,6 +126,8 @@ const char* EntryName(Entry entry) {
       return "SmearForward";
     case Entry::kSmearBackward:
       return "SmearBackward";
+    case Entry::kSmearNormBackward:
+      return "SmearNormBackward";
     case Entry::kCount:
       break;
   }
@@ -991,6 +993,35 @@ void SmearBackward(const SmearParams& params, const ComputeType* emb_norm,
   }
   CpuRefSmearBackward(params, emb_norm, gate_w, sig, d_x0, gate_w_grad,
                       lambda_grad, de);
+  R().End();
+}
+
+void SmearNormBackward(const SmearNormBackwardParams& params,
+                       const ComputeType* emb_raw, const ComputeType* emb_norm,
+                       const ComputeType* gate_w, const float* sig,
+                       const float* rstd, const ComputeType* d_x0,
+                       float* gate_w_grad, float* lambda_grad,
+                       ComputeType* demb) {
+  const SmearParams& smear = params.smear;
+  const std::int64_t rows = smear.rows();
+  R().Begin(Entry::kSmearNormBackward, &params, sizeof(params));
+  R().In(emb_raw, rows * smear.hidden * kC, Elem::kCompute);
+  R().In(emb_norm, rows * smear.hidden * kC, Elem::kCompute);
+  R().In(gate_w, static_cast<std::int64_t>(smear.channels) * kC,
+         Elem::kCompute);
+  R().In(sig, rows * 4, Elem::kFloat);
+  R().In(rstd, rows * 4, Elem::kFloat);
+  R().In(d_x0, rows * smear.hidden * kC, Elem::kCompute);
+  R().InOut(gate_w_grad, static_cast<std::int64_t>(smear.channels) * 4,
+            Elem::kFloat);
+  R().InOut(lambda_grad, 4, Elem::kFloat);
+  R().Out(demb, rows * smear.hidden * kC, Elem::kCompute);
+  if (smear.lambda.dev != nullptr) {
+    R().ParamIn(offsetof(SmearParams, lambda) + DevOffset(), smear.lambda.dev,
+                4, Elem::kFloat);
+  }
+  CpuRefSmearNormBackward(params, emb_raw, emb_norm, gate_w, sig, rstd, d_x0,
+                          gate_w_grad, lambda_grad, demb);
   R().End();
 }
 

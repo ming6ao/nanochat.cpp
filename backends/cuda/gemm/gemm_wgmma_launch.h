@@ -46,6 +46,11 @@ bool LaunchGemmWgmma(const GemmParams& params, const ComputeType* a,
 bool LaunchGemmWgmmaToFp32(const GemmParams& params, const ComputeType* a,
                            const ComputeType* b, float* c);
 
+// The scaled fp8 form of the same body. The output is the compute type for the
+// forward and the input gradient, and fp32 for the weight gradient.
+bool LaunchGemmWgmmaFp8(const ScaledGemmParams& params, const std::uint8_t* a,
+                        const std::uint8_t* b, void* c, bool fp32_c);
+
 }  // namespace kernels
 }  // namespace nanochat
 

@@ -703,15 +703,16 @@ void TrainModel::BuildTrainWorkspace(int batch, int seq) {
     c(&a.pre_act, rows * mlp_dim);
     c(&a.act, rows * mlp_dim);
     c(&a.x_out, rows * hidden);
-    if constexpr (kFp8Build) {
-      // The fp8 operands and their scales for this layer. One scratch pair is
-      // reused by every eligible matmul of the block: the activation can be as
-      // wide as the MLP input, and the weight as large as the MLP projection.
-      b(&a.fp8.a_bytes, rows * mlp_dim);
-      b(&a.fp8.b_bytes, static_cast<std::int64_t>(hidden) * mlp_dim);
-      f(&a.fp8.a_scale, 1);
-      f(&a.fp8.b_scale, 1);
-    }
+  }
+
+  if constexpr (kFp8Build) {
+    // One shared forward scratch for every layer. The layers run one at a
+    // time, so a per-layer copy would reserve twenty times this buffer for no
+    // concurrent use.
+    b(&forward_fp8_.a_bytes, rows * mlp_dim);
+    b(&forward_fp8_.b_bytes, static_cast<std::int64_t>(hidden) * mlp_dim);
+    f(&forward_fp8_.a_scale, 1);
+    f(&forward_fp8_.b_scale, 1);
   }
 
   c(&emb_raw_, rows * hidden);
@@ -723,8 +724,11 @@ void TrainModel::BuildTrainWorkspace(int batch, int seq) {
   c(&raw_logits_, rows * padded_vocab);
   if constexpr (kFp8Build) {
     // The classifier head, which is an eligible matmul at the production shape.
-    b(&head_fp8_.a_bytes, rows * padded_vocab);
-    b(&head_fp8_.b_bytes, static_cast<std::int64_t>(hidden) * padded_vocab);
+    b(&head_fp8_.a_bytes,
+      rows * static_cast<std::int64_t>(std::max(padded_vocab, hidden)));
+    b(&head_fp8_.b_bytes,
+      std::max(rows * static_cast<std::int64_t>(hidden),
+               static_cast<std::int64_t>(hidden) * padded_vocab));
     f(&head_fp8_.a_scale, 1);
     f(&head_fp8_.b_scale, 1);
   }
@@ -740,7 +744,6 @@ void TrainModel::BuildTrainWorkspace(int batch, int seq) {
   c(&dbackout_, rows * hidden);
   c(&g_a_, rows * hidden);
   c(&g_b_, rows * hidden);
-  c(&de_, rows * hidden);
   c(&demb_, rows * hidden);
   c(&x0_acc_, rows * hidden);
   c(&scratch_a_, rows * hidden);
@@ -1048,6 +1051,10 @@ void TrainModel::RunForward(const int* tokens, const int* targets, int batch,
     shape.window_left = BlockWindowLeft(i);
     ops::BlockActivations& acts =
         save_for_backward ? lacts_[static_cast<std::size_t>(i)] : eval_block_;
+    if constexpr (kFp8Build) {
+      if (save_for_backward) forward_fp8_.ResetCache();
+      acts.fp8 = save_for_backward ? forward_fp8_ : Fp8Scratch{};
+    }
     ops::BlockForward(shape, lweights_[static_cast<std::size_t>(i)], acts,
                       tokens, cos_table(), sin_table(), x, x0,
                       ops::DevScalar(resid_f32_ + i),
@@ -1086,6 +1093,7 @@ void TrainModel::RunForward(const int* tokens, const int* targets, int batch,
   classifier.stats = save_for_backward ? classifier_stats_ : nullptr;
   if (save_for_backward) {
     classifier.rows = static_cast<int>(rows);
+    if constexpr (kFp8Build) head_fp8_.ResetCache();
     ops::LinearForward(x_final_norm, lm_head_, raw_logits_, rows, hidden,
                        padded_vocab, false, &head_fp8_);
     ops::ClassifierForward(classifier, raw_logits_, targets, losses_);
@@ -1218,6 +1226,7 @@ void TrainModel::BackwardInternal(const float* row_weights, float scale,
        nullptr, dlogits_, scale / divisor);
   }
 
+  if constexpr (kFp8Build) head_fp8_.ResetCache();
   ops::LinearWgrad(x_final_norm_, dlogits_, lm_head_grad_, rows, hidden,
                    padded_vocab, &head_fp8_);
   ops::LinearDgrad(dlogits_, lm_head_, dx_final_norm_, rows, hidden,
@@ -1260,6 +1269,7 @@ void TrainModel::BackwardInternal(const float* row_weights, float scale,
     }
     shape.window_left = BlockWindowLeft(i);
     const ComputeType* x_in = (i == 0) ? x0_ : lacts_[i - 1].x_out;
+    if constexpr (kFp8Build) block_scratch_.fp8.ResetCache();
     ops::BlockBackward(shape, lweights_[i], lacts_[i], lgrads_[i],
                        block_scratch_, tokens_.data(), cos_table(), sin_table(),
                        ops::DevScalar(resid_f32_ + i),
@@ -1272,10 +1282,10 @@ void TrainModel::BackwardInternal(const float* row_weights, float scale,
   // x0_lambdas terms were accumulated separately in x0_acc_.
   Pw(PointwiseOp::kScaleAdd, static_cast<int>(rows * hidden), dcur, x0_acc_,
      dcur, 1.0f, 1.0f);
-  ops::SmearBackward(batch_, seq_, hidden, emb_norm_, smear_gate_, smear_sig_,
-                     ops::DevScalar(smear_lambda_f32_), dcur, smear_gate_grad_,
-                     smear_lambda_grad_, de_);
-  ops::RmsNormBackward(rows, hidden, kRmsEps, emb_raw_, de_, rstd_emb_, demb_);
+  ops::SmearNormBackward(batch_, seq_, hidden, kRmsEps, emb_raw_, emb_norm_,
+                         smear_gate_, smear_sig_, rstd_emb_,
+                         ops::DevScalar(smear_lambda_f32_), dcur,
+                         smear_gate_grad_, smear_lambda_grad_, demb_);
   kernels::EmbeddingBackward(static_cast<int>(rows), hidden, tokens_.data(),
                              demb_, wte_grad_);
 }

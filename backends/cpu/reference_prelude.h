@@ -63,5 +63,6 @@
 #define ValueGateBackward CpuRefValueGateBackward
 #define SmearForward CpuRefSmearForward
 #define SmearBackward CpuRefSmearBackward
+#define SmearNormBackward CpuRefSmearNormBackward
 
 #endif  // NANOCHAT_BACKENDS_CPU_REFERENCE_PRELUDE_H_

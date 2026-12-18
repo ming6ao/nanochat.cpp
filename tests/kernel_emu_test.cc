@@ -935,6 +935,54 @@ void CheckSmear(int batch, int seq, int hidden, int channels) {
   ExpectClose(ToFloat(de_emu), ToFloat(de_ref), what + " de");
 }
 
+void CheckSmearNorm(int batch, int seq, int hidden, int channels) {
+  SmearParams smear;
+  smear.batch = batch;
+  smear.seq = seq;
+  smear.hidden = hidden;
+  smear.channels = channels;
+  smear.lambda = nanochat::ScalarArg(0.25f);
+  RmsNormParams norm;
+  norm.rows = batch * seq;
+  norm.dim = hidden;
+  norm.eps = 1e-6f;
+  nanochat::kernels::SmearNormBackwardParams params;
+  params.smear = smear;
+  params.norm = norm;
+
+  const int rows = batch * seq;
+  const int count = rows * hidden;
+  const std::vector<ComputeType> emb_raw =
+      ToStorage(MakeInput(static_cast<std::size_t>(count), 1.0f, 71));
+  const std::vector<ComputeType> emb_norm =
+      ToStorage(MakeInput(static_cast<std::size_t>(count), 1.0f, 73));
+  const std::vector<ComputeType> gate_w =
+      ToStorage(MakeInput(static_cast<std::size_t>(channels), 1.0f, 79));
+  const std::vector<ComputeType> d_x0 =
+      ToStorage(MakeInput(static_cast<std::size_t>(count), 2.0f, 83));
+  std::vector<float> sig(static_cast<std::size_t>(rows), 0.3f);
+  std::vector<float> rstd(static_cast<std::size_t>(rows), 0.8f);
+  std::vector<float> wg_ref(static_cast<std::size_t>(channels), 0.1f);
+  std::vector<float> wg_emu(static_cast<std::size_t>(channels), 0.1f);
+  float lg_ref = 0.2f;
+  float lg_emu = 0.2f;
+  std::vector<ComputeType> demb_ref(static_cast<std::size_t>(count));
+  std::vector<ComputeType> demb_emu(static_cast<std::size_t>(count));
+
+  nanochat::kernels::SmearNormBackward(
+      params, emb_raw.data(), emb_norm.data(), gate_w.data(), sig.data(),
+      rstd.data(), d_x0.data(), wg_ref.data(), &lg_ref, demb_ref.data());
+  nanochat::kernels::EmuSmearNormBackward(
+      params, emb_raw.data(), emb_norm.data(), gate_w.data(), sig.data(),
+      rstd.data(), d_x0.data(), wg_emu.data(), &lg_emu, demb_emu.data());
+  const std::string what =
+      Format("smear norm batch=%d seq=%d hidden=%d channels=%d", batch, seq,
+             hidden, channels);
+  ExpectClose(ToFloat(demb_emu), ToFloat(demb_ref), what + " demb");
+  ExpectClose(wg_emu, wg_ref, what + " gate weight gradient");
+  ExpectClose({lg_emu}, {lg_ref}, what + " lambda gradient");
+}
+
 // --- QkPrep -----------------------------------------------------------------
 
 void CheckQkPrep(bool head_major) {
@@ -1149,6 +1197,8 @@ void RunCases() {
 
   CheckSmear(2, 3, 4, 2);
   CheckSmear(1, 2, 8, 5);
+  CheckSmearNorm(2, 3, 4, 2);
+  CheckSmearNorm(1, 2, 8, 5);
 
   CheckQkPrep(false);
   CheckQkPrep(true);

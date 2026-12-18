@@ -53,6 +53,7 @@
 #define SumFp32 EmuSumFp32
 #define SmearForward EmuSmearForward
 #define SmearBackward EmuSmearBackward
+#define SmearNormBackward EmuSmearNormBackward
 // The fused Muon path (`backends/cuda/kernels/muon_fused.cu`). Its entry is the
 // one the seam keeps, so it is renamed like the seam entries above: a
 // simulator suite can call `EmuMuonFusedUpdate` and compare it with the CPU

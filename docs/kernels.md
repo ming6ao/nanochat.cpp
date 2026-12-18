@@ -55,8 +55,8 @@ different units.
 
 ### The published partition
 
-Every entry of the seam, with its tier. The seam has 33 symbols, and this table
-classifies all 33. `caps.json` carries no utility or primitive inventory because
+Every entry of the seam, with its tier. The seam has 36 symbols, and this table
+classifies all 36. `caps.json` carries no utility or primitive inventory because
 the linker requires the complete seam. This table is the readable tier view.
 
 | Entry point | Tier | Note |
@@ -70,8 +70,8 @@ the linker requires the complete seam. This table is the readable tier view.
 | `PointwiseForward`, `PointwiseBackward` | primitive | one closed op-code table, grown additively |
 | `EmbeddingForward` | primitive | the gather |
 | `EmbeddingBackward` | primitive | the scatter-add |
-| `SmearForward`, `SmearBackward` | primitive | the bigram residual and its backward |
-| `QuantizeFp8`, `GemmScaledFp8` | primitive | optional and withdrawn in this revision: the entries stop at the host |
+| `SmearForward`, `SmearBackward`, `SmearNormBackward` | primitive | the bigram residual, its backward, and the fused smear plus RMSNorm backward |
+| `QuantizeFp8`, `GemmScaledFp8` | primitive | optional fp8 tier: the cuBLAS work is gone; the hand warpgroup body serves the three forms through transposed quantization and a dense wgrad |
 | `AdamWUpdate`, `MuonUpdate` | stateful | required for training |
 | `RmsNormForward`, `RmsNormBackward` | composition, plus fused override | sum of squares through a row reduction, then pointwise |
 | `QkPrepForward`, `QkPrepBackward` | composition, plus fused override | a row reduction on `head_dim`, the rotation, the scale |
@@ -364,13 +364,10 @@ arm is not in the tree, so the body is the one device path.
 
 1. **A refusal replaces the fallback everywhere.** No call reaches cuBLAS; a
    shape the body cannot take stops at the host instead.
-2. **The fp8 tier is refused and withdrawn** in
-   [the contract versions](contract.md#the-four-contracts), because its only arm
-   was the vendor fp8 path, which left the tree. The k-split is the change that serves the
-   rows which under-fill the GPU. A stream-K tail serves the same rows, and it
-   was measured and refused. A balanced range loses more in cache locality than
-   it wins in idle slots. [The GEMM imbalance](profiling.md#logs) states both
-   readings.
+2. **The fp8 tier is served by the hand body.** The fp8 seams keep the
+   E4M3/E4M3 forward and E5M2/E4M3 input-gradient operands. The weight-gradient
+   pair keeps the dense body because the two saved operands would need a
+   transpose and a full-size quantize for one product.
 3. **The device floor is `sm_90a`,** so the T4 leaves the supported list.
 4. **The closed shape list stops being a routing table.** It becomes the
    benchmark manifest, the seam reads no table, and the Muon rows move into the
@@ -497,14 +494,12 @@ step. They run on the same body now, and the benchmark's shape set still decides
 which side the model uses. The launch-bound 5 by 12 group shows why the split
 matters: three rows of the sample are 1.96 ms, all launch cost.
 
-**The fp8 tier is withdrawn.** `GemmScaledFp8` prints the withdrawal and stops;
-it reaches no library. Its callers are three sites in `src/graph/ops.cc`, and no
-shipped call reaches them because the tier's capability bits are absent. The
-tier's only device instantiation was the vendor fp8 arm, which left the tree, so
-the tier is refused on the host and withdrawn in
-[the contract versions](contract.md#the-four-contracts). Unparking one fp8
-forward instantiation stays possible at the cost of two kernels and a
-92-second target.
+**The fp8 tier is served by the hand warpgroup body.** `GemmScaledFp8` runs
+`wgmma.mma_async.m64n256k32` over eight-bit operands with an fp32 accumulator,
+and applies the two tensorwise scales in the epilogue. The quantizer runs two
+parallel passes without host traffic. The input-gradient operand that is not
+k-major moves through a tiled byte transpose. The weight-gradient pair stays on
+the dense body, where its saved bf16 operands already have the needed form.
 
 **The device floor is `sm_90a`.** The body compiles for that architecture and
 the host check refuses every other device. The T4 leaves the supported list,

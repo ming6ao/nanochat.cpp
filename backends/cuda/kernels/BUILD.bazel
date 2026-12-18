@@ -647,6 +647,7 @@ cc_test(
     copts = nanochat_copts(),
     defines = precision_defines(),
     deps = [
+        ":rms_norm",
         ":smear",
         "//backends/cuda:device",
         "//backends/cuda/kernels/testing:smear_test_utils",

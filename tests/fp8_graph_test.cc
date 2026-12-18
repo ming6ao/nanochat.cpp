@@ -220,22 +220,27 @@ TEST(Fp8GraphTest, BackwardFp8AgainstDense) {
     const std::vector<float> dw_got = DownloadFloat(dw_fp8, w_count);
     const std::vector<ComputeType> dx_ref = Download(dx_dense, x_count);
     const std::vector<ComputeType> dx_got = Download(dx_fp8, x_count);
-    double worst = 0.0;
+    double worst_wgrad = 0.0;
     for (std::size_t i = 0; i < w_count; ++i) {
       const double error =
           std::fabs(dw_ref[i] - dw_got[i]) / (std::fabs(dw_ref[i]) + 1.0);
-      if (error > worst) worst = error;
+      if (error > worst_wgrad) worst_wgrad = error;
     }
+    double worst_dgrad = 0.0;
     for (std::size_t i = 0; i < x_count; ++i) {
       const double a = nanochat::ComputeToFloat(dx_ref[i]);
       const double b = nanochat::ComputeToFloat(dx_got[i]);
       const double error = std::fabs(a - b) / (std::fabs(a) + 1.0);
-      if (error > worst) worst = error;
+      if (error > worst_dgrad) worst_dgrad = error;
     }
-    EXPECT_TRUE(worst <= 5e-2) << Format(
-        "the fp8 backward matches the dense path (worst %.3g)", worst);
-    EXPECT_TRUE(worst > 0.0)
-        << "the fp8 backward path ran (the result differs)";
+    EXPECT_TRUE(worst_wgrad <= 5e-2) << Format(
+        "the fp8 wgrad matches the dense path (worst %.3g)", worst_wgrad);
+    EXPECT_TRUE(worst_wgrad > 0.0)
+        << "the fp8 wgrad path ran on the CPU reference (the result differs)";
+    EXPECT_TRUE(worst_dgrad <= 5e-2) << Format(
+        "the fp8 dgrad matches the dense path (worst %.3g)", worst_dgrad);
+    EXPECT_TRUE(worst_dgrad > 0.0)
+        << "the fp8 dgrad path ran (the result differs)";
 
     nanochat::kernels::Free(x);
     nanochat::kernels::Free(w);
@@ -286,6 +291,72 @@ TEST(Fp8GraphTest, FixtureModelHasNoEligibleMultiply) {
   EXPECT_TRUE(first_eligible.empty())
       << "the fixture model converts '" + first_eligible +
              "', so an fp8 golden of it is a case and not a duplicate";
+}
+
+TEST(Fp8GraphTest, FusedSmearNormMatchesComposition) {
+  const int batch = 2, seq = 3, hidden = 32, channels = 24;
+  const int rows = batch * seq;
+  const int count = rows * hidden;
+  std::vector<ComputeType> raw_v = MakeInput(count, 11);
+  std::vector<ComputeType> gate_v = MakeInput(channels, 12);
+  std::vector<ComputeType> dx0_v = MakeInput(count, 13);
+  ComputeType* raw = Upload(raw_v);
+  ComputeType* gate = Upload(gate_v);
+  ComputeType* dx0 = Upload(dx0_v);
+  ComputeType* norm = static_cast<ComputeType*>(
+      nanochat::kernels::Alloc(count * sizeof(ComputeType)));
+  ComputeType* x0 = static_cast<ComputeType*>(
+      nanochat::kernels::Alloc(count * sizeof(ComputeType)));
+  float* rstd =
+      static_cast<float*>(nanochat::kernels::Alloc(rows * sizeof(float)));
+  float* sig =
+      static_cast<float*>(nanochat::kernels::Alloc(rows * sizeof(float)));
+  float* wg_old =
+      static_cast<float*>(nanochat::kernels::Alloc(channels * sizeof(float)));
+  float* lg_old = static_cast<float*>(nanochat::kernels::Alloc(sizeof(float)));
+  float* wg_new =
+      static_cast<float*>(nanochat::kernels::Alloc(channels * sizeof(float)));
+  float* lg_new = static_cast<float*>(nanochat::kernels::Alloc(sizeof(float)));
+  ComputeType* de = static_cast<ComputeType*>(
+      nanochat::kernels::Alloc(count * sizeof(ComputeType)));
+  ComputeType* demb_old = static_cast<ComputeType*>(
+      nanochat::kernels::Alloc(count * sizeof(ComputeType)));
+  ComputeType* demb_new = static_cast<ComputeType*>(
+      nanochat::kernels::Alloc(count * sizeof(ComputeType)));
+  ASSERT_TRUE(raw && gate && dx0 && norm && x0 && rstd && sig && wg_old &&
+              lg_old && wg_new && lg_new && de && demb_old && demb_new);
+  const float wseed = 0.25f, lseed = 0.5f;
+  for (int i = 0; i < channels; ++i) {
+    wg_old[i] = wseed;
+    wg_new[i] = wseed;
+  }
+  *lg_old = lseed;
+  *lg_new = lseed;
+  nanochat::ops::RmsNormForward(rows, hidden, 1e-6f, raw, norm, rstd);
+  nanochat::ops::SmearForward(batch, seq, hidden, norm, gate,
+                              nanochat::ScalarArg(0.7f), x0, sig);
+  nanochat::ops::SmearBackward(batch, seq, hidden, norm, gate, sig,
+                               nanochat::ScalarArg(0.7f), dx0, wg_old, lg_old,
+                               de);
+  nanochat::ops::RmsNormBackward(rows, hidden, 1e-6f, raw, de, rstd, demb_old);
+  nanochat::ops::SmearNormBackward(batch, seq, hidden, 1e-6f, raw, norm, gate,
+                                   sig, rstd, nanochat::ScalarArg(0.7f), dx0,
+                                   wg_new, lg_new, demb_new);
+  nanochat::kernels::Synchronize();
+  const std::vector<ComputeType> old_out = Download(demb_old, count);
+  const std::vector<ComputeType> new_out = Download(demb_new, count);
+  int diffs = 0;
+  for (int i = 0; i < count; ++i) {
+    if (old_out[i] != new_out[i]) ++diffs;
+  }
+  EXPECT_EQ(diffs, 0);
+  std::vector<float> wo(channels), wn(channels);
+  nanochat::kernels::Memcpy(wo.data(), wg_old, channels * sizeof(float),
+                            nanochat::CopyDir::kDeviceToHost);
+  nanochat::kernels::Memcpy(wn.data(), wg_new, channels * sizeof(float),
+                            nanochat::CopyDir::kDeviceToHost);
+  for (int i = 0; i < channels; ++i) EXPECT_FLOAT_EQ(wo[i], wn[i]);
+  EXPECT_FLOAT_EQ(*lg_old, *lg_new);
 }
 
 TEST(Fp8GraphTest, Harness) {

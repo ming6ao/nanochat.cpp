@@ -316,7 +316,7 @@ in the same binary.
 | Call | In the emulated build |
 |---|---|
 | `Gemm`, `GemmWgrad` | the CPU backend |
-| `GemmScaledFp8` | the CPU backend; the CUDA entry states the withdrawal and stops, so there is no device body |
+| `GemmScaledFp8` | the CPU backend; the CUDA hand body states the shape and runs on the H100 leg |
 | `Alloc`, `Free`, `Memcpy`, `Memset` | the host runtime of the engine |
 
 A kernel that calls the seam gets a real value, and no device source needs a
@@ -362,24 +362,20 @@ packs.
 
 ### The scaled GEMM
 
-`GemmScaledFp8` is withdrawn. The CUDA entry prints the withdrawal and stops; it
-reaches no library, and there is no device arm to name. The CPU backend computes
-the only numeric answer, while the interposer keeps the `cublasLtMatmul` call
-shape as a mock case. The fp8 layer set is the eligible matrix multiplies of
+`GemmScaledFp8` is the hand warpgroup fp8 body on CUDA and the CPU reference in
+the emulated build. The emulated backend delegates it to the CPU reference. The
+fp8 layer set is the eligible matrix multiplies of
 [precision.md](precision.md), and `src/graph/fp8_policy.h` states the rule.
 
 `backends/cuda/caps.json` records each device's dense rates and the features this
 backend promises on it. `//tests:device_profile_test` holds three rules over that
-declaration. A device that promises fp8 records its rate; a recorded rate does not
-imply the promise, because a rate is what the silicon can do and a feature is what
-the backend offers. An fp8 device reports compute capability 8.9 or higher. An
-fp8 build on a device is refused at startup by `BuildPrecisionRefusal`, which
-`src/harness/commands.cc` applies to every subcommand before the first step, so the run
-stops with a message instead of dying inside an eligible multiply. No arm can be
-named, because the vendor fp8 arm left the tree with the rest of the vendor
-mainloop. The `fp8_storage` and `fp8_gemm` pair is absent from every entry,
-because this revision withdrew the tier and a declaration may not promise what
-the tree does not serve.
+declaration. A device that promises fp8 records its rate; a recorded rate does
+not imply the promise, because a rate is what the silicon can do and a feature
+is what the backend offers. An fp8 device reports compute capability 8.9 or
+higher. An fp8 build on a device is refused at startup by
+`BuildPrecisionRefusal` when the device does not declare `fp8_gemm`, which
+`src/harness/commands.cc` applies to every subcommand before the first step.
+The H100 and H200 entries declare the `fp8_storage` and `fp8_gemm` pair.
 
 ### The numeric trace
 

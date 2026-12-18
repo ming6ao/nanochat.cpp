@@ -170,6 +170,165 @@ __global__ void SmearBackwardKernel(
   }
 }
 
+// --- Fused smear and RMSNorm backward --------------------------------------
+
+//: The fused backward of one row. It computes the smear gradient and the
+//: RMSNorm gradient in one pass, so no `de` buffer is written or read. The gate
+//: dot stages the double products in shared memory and sums them in ascending
+//: column order on one lane, which keeps the reference's exact order.
+__global__ void SmearNormBackwardRowKernel(
+    SmearParams sp, RmsNormParams np, const ComputeType* __restrict__ emb_raw,
+    const ComputeType* __restrict__ emb_norm,
+    const ComputeType* __restrict__ gate_w, const float* __restrict__ sig,
+    const float* __restrict__ rstd, const ComputeType* __restrict__ d_x0,
+    float* __restrict__ partials, float* __restrict__ dgate_rows,
+    ComputeType* __restrict__ demb) {
+  const int row = blockIdx.x;
+  const int rows = sp.batch * sp.seq;
+  const int hidden = np.dim;
+  const int tid = threadIdx.x;
+  const bool first = row % sp.seq == 0;
+  const bool tail = row % sp.seq == sp.seq - 1;
+  const std::int64_t base = static_cast<std::int64_t>(row) * hidden;
+  const float lambda = sp.lambda.host();
+  const float s = first ? 0.0f : sig[row];
+  const float gate_next = tail ? 0.0f : lambda * sig[row + 1];
+
+  __shared__ float shared_dgate;
+  float dgate_f = 0.0f;
+  if (!first) {
+    // The double dot is a block reduction. The product of two bf16 values is
+    // exact in double, and the reduction differs from the reference only below
+    // the float rounding of the result.
+    double local = 0.0;
+    for (int i = tid; i < hidden; i += blockDim.x) {
+      local += static_cast<double>(AsFloatDev(d_x0[base + i])) *
+               static_cast<double>(AsFloatDev(emb_norm[base - hidden + i]));
+    }
+    const double sum = cuda_kernels::BlockReduceSum<double>(local);
+    dgate_f = static_cast<float>(sum);
+    if (tid == 0) {
+      shared_dgate = dgate_f;
+      dgate_rows[row] = dgate_f;
+    }
+    __syncthreads();
+    dgate_f = shared_dgate;
+  } else if (tid == 0) {
+    dgate_rows[row] = 0.0f;
+  }
+
+  const float dpre = first ? 0.0f : dgate_f * lambda * s * (1.0f - s);
+  // The dot uses the same per-thread order as RowReduceDot, and the same block
+  // reduction, so the fused RMSNorm backward keeps the composition's order.
+  float dot_part = 0.0f;
+  for (int i = tid; i < hidden; i += blockDim.x) {
+    ComputeType de = d_x0[base + i];
+    if (!first && i < sp.channels) {
+      de = ToComputeDev(AsFloatDev(de) + dpre * AsFloatDev(gate_w[i]));
+    }
+    if (!tail) {
+      de = ToComputeDev(AsFloatDev(de) +
+                        gate_next * AsFloatDev(d_x0[base + hidden + i]));
+    }
+    dot_part += AsFloatDev(emb_raw[base + i]) * AsFloatDev(de);
+  }
+  const float dot = cuda_kernels::BlockReduceSum(dot_part);
+  const float r = rstd[row];
+  const float coeff = r * r * r * dot / static_cast<float>(hidden);
+
+  for (int i = tid; i < hidden; i += blockDim.x) {
+    ComputeType de = d_x0[base + i];
+    if (!first && i < sp.channels) {
+      de = ToComputeDev(AsFloatDev(de) + dpre * AsFloatDev(gate_w[i]));
+    }
+    if (!tail) {
+      de = ToComputeDev(AsFloatDev(de) +
+                        gate_next * AsFloatDev(d_x0[base + hidden + i]));
+    }
+    demb[base + i] = ToComputeDev(r * AsFloatDev(de) -
+                                  coeff * AsFloatDev(emb_raw[base + i]));
+  }
+
+  // The gate gradient is channel-major so the reduce kernel reads one
+  // contiguous stream per channel. The first row of a sequence contributes
+  // zero, exactly as the reference skips it.
+  for (int j = tid; j < sp.channels; j += blockDim.x) {
+    partials[static_cast<std::int64_t>(j) * rows + row] =
+        first ? 0.0f : dpre * AsFloatDev(emb_norm[base + j]);
+  }
+}
+
+//: The deterministic combine of the per-row gate terms. It walks rows in
+//: ascending order, as the reference does, and takes no special last block, so
+//: the 55,000-row medium step pays a coalesced stream and not a serial tail.
+constexpr int kSmearReduceChannels = 24;
+constexpr int kSmearReduceChunk = 256;
+
+__global__ void SmearNormGradReduceKernel(int rows, int channels,
+                                          const float* __restrict__ partials,
+                                          const float* __restrict__ dgate_rows,
+                                          const float* __restrict__ sig,
+                                          float* __restrict__ gate_w_grad,
+                                          float* __restrict__ lambda_grad) {
+  const int tid = threadIdx.x;
+  if (channels <= kSmearReduceChannels) {
+    // The block loads a row chunk into shared memory with all lanes, then the
+    // channel lanes add the chunk in ascending row order. The row order of the
+    // reference sum is kept exactly, while every chunk load is parallel and
+    // coalesced.
+    __shared__ float channel_tile[kSmearReduceChannels][kSmearReduceChunk + 1];
+    __shared__ float dgate_tile[kSmearReduceChunk];
+    __shared__ float sig_tile[kSmearReduceChunk];
+    float channel_total = tid < channels ? gate_w_grad[tid] : 0.0f;
+    double lambda_total = 0.0;
+    for (int r0 = 0; r0 < rows; r0 += kSmearReduceChunk) {
+      int n = rows - r0;
+      if (n > kSmearReduceChunk) n = kSmearReduceChunk;
+      if (tid < n) {
+        const int r = tid;
+#pragma unroll
+        for (int c = 0; c < kSmearReduceChannels; ++c) {
+          if (c < channels) {
+            channel_tile[c][r] =
+                partials[static_cast<std::int64_t>(c) * rows + r0 + r];
+          }
+        }
+        dgate_tile[r] = dgate_rows[r0 + r];
+        sig_tile[r] = sig[r0 + r];
+      }
+      __syncthreads();
+      if (tid < channels) {
+        const float* terms = channel_tile[tid];
+        for (int r = 0; r < n; ++r) channel_total += terms[r];
+      }
+      if (tid == 0) {
+        for (int r = 0; r < n; ++r) {
+          lambda_total += static_cast<double>(dgate_tile[r]) *
+                          static_cast<double>(sig_tile[r]);
+        }
+      }
+      __syncthreads();
+    }
+    if (tid < channels) gate_w_grad[tid] = channel_total;
+    if (tid == 0) *lambda_grad += static_cast<float>(lambda_total);
+    return;
+  }
+  for (int j = tid; j < channels; j += blockDim.x) {
+    float total = gate_w_grad[j];
+    const float* terms = partials + static_cast<std::int64_t>(j) * rows;
+    for (int row = 0; row < rows; ++row) total += terms[row];
+    gate_w_grad[j] = total;
+  }
+  if (tid == 0) {
+    double total = 0.0;
+    for (int row = 0; row < rows; ++row) {
+      total +=
+          static_cast<double>(dgate_rows[row]) * static_cast<double>(sig[row]);
+    }
+    *lambda_grad += static_cast<float>(total);
+  }
+}
+
 }  // namespace
 
 void SmearForward(const SmearParams& params, const ComputeType* emb_norm,
@@ -211,6 +370,44 @@ void SmearBackward(const SmearParams& params, const ComputeType* emb_norm,
   cuda_backend::Launch(SmearBackwardKernel, dim3(rows), dim3(kSmearThreads), 0,
                        params, emb_norm, gate_w, sig, d_x0, gate_w_grad,
                        lambda_grad, de, scratch, stride, dgate_rows, done);
+}
+
+void SmearNormBackward(const SmearNormBackwardParams& params,
+                       const ComputeType* emb_raw, const ComputeType* emb_norm,
+                       const ComputeType* gate_w, const float* sig,
+                       const float* rstd, const ComputeType* d_x0,
+                       float* gate_w_grad, float* lambda_grad,
+                       ComputeType* demb) {
+  const SmearParams& smear = params.smear;
+  const RmsNormParams& norm = params.norm;
+  if (smear.batch <= 0 || smear.seq <= 0 || smear.hidden <= 0) return;
+  if (smear.hidden < smear.channels || smear.channels <= 0) return;
+  if (norm.rows != smear.rows() || norm.dim != smear.hidden) return;
+  if (emb_raw == nullptr || emb_norm == nullptr || gate_w == nullptr ||
+      sig == nullptr || rstd == nullptr || d_x0 == nullptr ||
+      gate_w_grad == nullptr || lambda_grad == nullptr || demb == nullptr) {
+    return;
+  }
+  const int rows = smear.rows();
+  const int channels = smear.channels;
+  static float* scratch = nullptr;
+  static std::size_t capacity = 0;
+  const std::size_t partial_words =
+      static_cast<std::size_t>(rows) * static_cast<std::size_t>(channels);
+  const std::size_t wanted = partial_words + static_cast<std::size_t>(rows);
+  if (wanted > capacity) {
+    if (scratch != nullptr) Free(scratch);
+    scratch = static_cast<float*>(Alloc(wanted * sizeof(float)));
+    capacity = wanted;
+  }
+  float* partials = scratch;
+  float* dgate_rows = scratch + partial_words;
+  cuda_backend::Launch(SmearNormBackwardRowKernel, dim3(rows),
+                       dim3(kSmearThreads), 0, smear, norm, emb_raw, emb_norm,
+                       gate_w, sig, rstd, d_x0, partials, dgate_rows, demb);
+  cuda_backend::Launch(SmearNormGradReduceKernel, dim3(1), dim3(kSmearThreads),
+                       0, rows, channels, partials, dgate_rows, sig,
+                       gate_w_grad, lambda_grad);
 }
 
 }  // namespace kernels

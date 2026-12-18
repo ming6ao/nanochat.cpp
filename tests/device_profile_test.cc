@@ -647,36 +647,29 @@ TEST(DeviceProfileTest, Harness) {
   std::printf("device profile: all checks passed\n");
 }
 
-// The build-precision gate. The fp8 GEMM tier is withdrawn, so an fp8 build on
-// a device is refused before its first step; a CPU build and a named arm are
-// the two ways through. Only the branch of the running build is exercised, so
-// `//tests:precision_fp8` runs the refusing one.
+// The build-precision gate. An fp8 build needs the device's `fp8_gemm`
+// capability; a CPU build is never refused. A device without the bit is
+// refused before its first step.
 TEST(DeviceProfileTest, BuildPrecisionGate) {
-  // The gate reads two things: whether the build is a device build, and the
-  // device's name for its message.
   nanochat::Caps device;
   device.is_device = true;
   device.device_name = "h100";
-  const nanochat::Caps reference;  // a CPU build: not a device
+  device.feature_mask =
+      nanochat::kFeatureFp8Storage | nanochat::kFeatureFp8Gemm;
+  nanochat::Caps unsupported;
+  unsupported.is_device = true;
+  unsupported.device_name = "no-fp8";
+  const nanochat::Caps reference;
 
-  const char* arm = std::getenv("NANOCHAT_GEMM_FP8");
-  const bool armed = arm != nullptr && *arm != '\0';
-
-  // A CPU build is never refused: the reference backend serves the precision it
-  // was built with.
   EXPECT_TRUE(nanochat::BuildPrecisionRefusal(reference).empty());
-
-  // An fp8 build on a device is refused, unless an arm is named.
-  const std::string refusal = nanochat::BuildPrecisionRefusal(device);
-  const bool refuses = nanochat::kFp8Build && !armed;
-  EXPECT_EQ(!refusal.empty(), refuses)
-      << "the gate answers the build it was compiled for";
-  if (refuses) {
-    EXPECT_NE(refusal.find("withdrawn"), std::string::npos) << refusal;
-    EXPECT_NE(refusal.find("NANOCHAT_GEMM_FP8"), std::string::npos) << refusal;
+  if (nanochat::kFp8Build) {
+    EXPECT_TRUE(nanochat::BuildPrecisionRefusal(device).empty());
+    const std::string refusal = nanochat::BuildPrecisionRefusal(unsupported);
+    EXPECT_FALSE(refusal.empty());
+    EXPECT_NE(refusal.find("fp8_gemm"), std::string::npos) << refusal;
+  } else {
+    EXPECT_TRUE(nanochat::BuildPrecisionRefusal(unsupported).empty());
   }
-  std::printf("device_profile: build-precision gate: %s\n",
-              refusal.empty() ? "open" : refusal.c_str());
 }
 
 int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

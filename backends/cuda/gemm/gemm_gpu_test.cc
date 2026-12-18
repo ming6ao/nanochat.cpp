@@ -42,6 +42,7 @@ using nanochat::GemmParams;
 using nanochat::GradientType;
 using nanochat::kernels::Alloc;
 using nanochat::kernels::CpuRefGemm;
+using nanochat::kernels::CpuRefGemmScaledFp8;
 using nanochat::kernels::CpuRefGemmWgrad;
 using nanochat::kernels::Free;
 using nanochat::kernels::Gemm;
@@ -49,6 +50,7 @@ using nanochat::kernels::GemmWgrad;
 using nanochat::kernels::IsWgmmaCallable;
 using nanochat::kernels::JudgeWgmma;
 using nanochat::kernels::LaunchGemmWgmma;
+using nanochat::kernels::LaunchGemmWgmmaFp8;
 using nanochat::kernels::LaunchGemmWgmmaToFp32;
 using nanochat::kernels::Memcpy;
 using nanochat::kernels::ResolvedGemm;
@@ -238,6 +240,125 @@ void RunCases(const Case* cases, int count) {
   for (int i = 0; i < count; ++i) RunCase<COut, Runner>(cases[i]);
 }
 
+// One fp8 case: the host quantizer and the host reference product decide the
+// answer, and the hand fp8 body produces the device result.
+struct Fp8Case {
+  const char* name;
+  int m;
+  int n;
+  int k;
+  bool transpose_a;
+  bool transpose_b;
+  nanochat::Fp8Format format_a;
+  nanochat::Fp8Format format_b;
+  float beta;
+  bool fp32_out;
+};
+
+template <typename COut>
+void RunFp8Case(const Fp8Case& c) {
+  const int rows_a = c.transpose_a ? c.k : c.m;
+  const int rows_b = c.transpose_b ? c.n : c.k;
+  const int lda = c.transpose_a ? c.m : c.k;
+  const int ldb = c.transpose_b ? c.k : c.n;
+  const int ldc = c.n;
+  const int a_count = rows_a * lda;
+  const int b_count = rows_b * ldb;
+  const int c_count = c.m * ldc;
+  std::vector<ComputeType> host_a(static_cast<std::size_t>(a_count));
+  std::vector<ComputeType> host_b(static_cast<std::size_t>(b_count));
+  for (int i = 0; i < a_count; ++i) {
+    host_a[static_cast<std::size_t>(i)] =
+        nanochat::ComputeFromFloat(OperandValue(i, 9, 0) + 0.5f);
+  }
+  for (int i = 0; i < b_count; ++i) {
+    host_b[static_cast<std::size_t>(i)] =
+        nanochat::ComputeFromFloat(OperandValue(i, 7, 2) + 0.5f);
+  }
+  std::vector<std::uint8_t> host_qa(static_cast<std::size_t>(a_count));
+  std::vector<std::uint8_t> host_qb(static_cast<std::size_t>(b_count));
+  float scale_a = 0.0f;
+  float scale_b = 0.0f;
+  nanochat::QuantizeFp8Params qp;
+  qp.count = a_count;
+  qp.format = c.format_a;
+  nanochat::kernels::CpuRefQuantizeFp8(qp, host_a.data(), host_qa.data(),
+                                       &scale_a);
+  qp.count = b_count;
+  qp.format = c.format_b;
+  nanochat::kernels::CpuRefQuantizeFp8(qp, host_b.data(), host_qb.data(),
+                                       &scale_b);
+
+  std::vector<COut> host_init(static_cast<std::size_t>(c_count));
+  for (int i = 0; i < c_count; ++i) {
+    host_init[static_cast<std::size_t>(i)] =
+        static_cast<COut>(0.1f * static_cast<float>((i % 5) - 1));
+  }
+  std::vector<COut> want = host_init;
+  nanochat::ScaledGemmParams params;
+  params.m = c.m;
+  params.n = c.n;
+  params.k = c.k;
+  params.alpha = 1.0f;
+  params.beta = c.beta;
+  params.transpose_a = c.transpose_a;
+  params.transpose_b = c.transpose_b;
+  params.format_a = c.format_a;
+  params.format_b = c.format_b;
+  params.scale_a = &scale_a;
+  params.scale_b = &scale_b;
+  const GemmMode mode =
+      c.fp32_out ? GemmMode::kWgrad
+                 : (c.transpose_b ? GemmMode::kForward : GemmMode::kDgrad);
+  CpuRefGemmScaledFp8(mode, params, host_qa.data(), host_qb.data(),
+                      want.data());
+
+  void* dev_qa = Alloc(host_qa.size());
+  void* dev_qb = Alloc(host_qb.size());
+  void* dev_scale_a = Alloc(sizeof(float));
+  void* dev_scale_b = Alloc(sizeof(float));
+  void* dev_out = Alloc(host_init.size() * sizeof(COut));
+  Memcpy(dev_qa, host_qa.data(), host_qa.size(), CopyDir::kHostToDevice);
+  Memcpy(dev_qb, host_qb.data(), host_qb.size(), CopyDir::kHostToDevice);
+  Memcpy(dev_scale_a, &scale_a, sizeof(float), CopyDir::kHostToDevice);
+  Memcpy(dev_scale_b, &scale_b, sizeof(float), CopyDir::kHostToDevice);
+  Memcpy(dev_out, host_init.data(), host_init.size() * sizeof(COut),
+         CopyDir::kHostToDevice);
+  params.scale_a = static_cast<const float*>(dev_scale_a);
+  params.scale_b = static_cast<const float*>(dev_scale_b);
+  const bool took =
+      LaunchGemmWgmmaFp8(params, static_cast<const std::uint8_t*>(dev_qa),
+                         static_cast<const std::uint8_t*>(dev_qb), dev_out,
+                         std::is_same_v<COut, float>);
+  ASSERT_TRUE(took) << c.name << ": the fp8 body refused the case";
+  Synchronize();
+  std::vector<COut> got(host_init.size());
+  Memcpy(got.data(), dev_out, got.size() * sizeof(COut),
+         CopyDir::kDeviceToHost);
+  double worst = 0.0;
+  std::size_t worst_index = 0;
+  for (std::size_t i = 0; i < got.size(); ++i) {
+    const double expected = static_cast<double>(want[i]);
+    const double error = std::fabs(static_cast<double>(got[i]) - expected) /
+                         (0.05 * (1.0 + std::fabs(expected)));
+    if (error > worst) {
+      worst = error;
+      worst_index = i;
+    }
+  }
+  EXPECT_LE(worst, 1.0) << c.name << " at element " << worst_index
+                        << ": candidate "
+                        << static_cast<double>(got[worst_index])
+                        << ", reference "
+                        << static_cast<double>(want[worst_index]) << ", "
+                        << worst << " times the bound";
+  Free(dev_qa);
+  Free(dev_qb);
+  Free(dev_scale_a);
+  Free(dev_scale_b);
+  Free(dev_out);
+}
+
 }  // namespace
 
 TEST(GemmGpuTest, Harness) {
@@ -346,6 +467,40 @@ TEST(GemmGpuTest, Harness) {
         caps.compute_major, caps.compute_minor);
   }
   std::printf("gemm gpu test: ok\n");
+}
+
+TEST(GemmGpuTest, Fp8Harness) {
+  nanochat::RequireSandboxOrDie("test");
+  const nanochat::Caps caps = nanochat::kernels::GetCaps();
+  if (!caps.is_device) {
+    GTEST_SKIP() << "gemm gpu test: no device";
+  }
+  if (!caps.HasFeature(nanochat::kFeatureFp8Gemm)) {
+    GTEST_SKIP() << "gemm gpu test: this device has no fp8_gemm feature";
+  }
+  if (!(caps.compute_major == 9 && caps.compute_minor == 0)) {
+    GTEST_SKIP() << "gemm gpu test: the fp8 tile needs 9.0";
+  }
+  const Fp8Case kFp8[] = {
+      {"fp8 forward 128x256x128", 128, 256, 128, false, true,
+       nanochat::Fp8Format::kE4M3, nanochat::Fp8Format::kE4M3, 0.0f, false},
+      {"fp8 forward beta 128x256x128", 128, 256, 128, false, true,
+       nanochat::Fp8Format::kE4M3, nanochat::Fp8Format::kE4M3, 0.25f, false},
+      {"fp8 dgrad 128x256x128", 128, 256, 128, false, false,
+       nanochat::Fp8Format::kE5M2, nanochat::Fp8Format::kE4M3, 0.0f, false},
+      {"fp8 wgrad 128x256x128", 128, 256, 128, true, false,
+       nanochat::Fp8Format::kE5M2, nanochat::Fp8Format::kE4M3, 0.5f, true},
+      {"fp8 ragged k 128x192x160", 128, 192, 160, false, true,
+       nanochat::Fp8Format::kE4M3, nanochat::Fp8Format::kE4M3, 0.0f, false},
+  };
+  for (const Fp8Case& c : kFp8) {
+    if (c.fp32_out) {
+      RunFp8Case<float>(c);
+    } else {
+      RunFp8Case<ComputeType>(c);
+    }
+  }
+  std::printf("gemm gpu test: fp8 arm ran\n");
 }
 
 int main(int argc, char** argv) { return nanochat::TestMain(argc, argv); }

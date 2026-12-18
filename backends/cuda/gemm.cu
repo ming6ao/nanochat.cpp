@@ -140,21 +140,32 @@ void GemmWgrad(const GemmParams& params, const ComputeType* a,
 
 void GemmScaledFp8(GemmMode mode, const ScaledGemmParams& params,
                    const std::uint8_t* a, const std::uint8_t* b, void* c) {
-  (void)mode;
-  (void)a;
-  (void)b;
-  (void)c;
-  // **The fp8 tier is withdrawn** (docs/kernels.md Part 3 section 4 and
-  // docs/contract.md): its arm is parked, its one winning row is a small shape,
-  // and no shipped call reaches here. The tier's only instantiation was the
-  // vendor fp8 arm, and the tree carries no arm for it, so this stop is the
-  // whole of the entry point until a hand tier exists.
-  std::fprintf(stderr,
-               "fatal: the scaled fp8 tier is withdrawn in this revision "
-               "(m=%d n=%d k=%d batch=%d).\n"
-               "  docs/contract.md, the change log, records the withdrawal.\n",
-               params.m, params.n, params.k, params.batch_count);
-  std::exit(1);
+  if constexpr (!kComputeIsBf16) {
+    std::fprintf(stderr,
+                 "fatal: this build has no fp8 GEMM. The body is a bf16 "
+                 "warpgroup tile, so a build at another precision cannot serve "
+                 "the call.\n"
+                 "  build with --config=hopper for a device product.\n");
+    std::exit(1);
+  } else {
+    if (params.m <= 0 || params.n <= 0 || params.batch_count <= 0) return;
+    if (params.k < 0) return;
+    if (params.fast_accum) {
+      std::fprintf(stderr,
+                   "fatal: fast_accum is not supported on this fp8 body; it is "
+                   "an Ada attribute and this tile accumulates in fp32.\n");
+      std::exit(1);
+    }
+    const bool fp32_c = mode == GemmMode::kWgrad;
+    const bool launched = LaunchGemmWgmmaFp8(params, a, b, c, fp32_c);
+    if (!launched) {
+      std::fprintf(stderr,
+                   "fatal: the warpgroup fp8 GEMM is not available on this "
+                   "device (m=%d n=%d k=%d batch=%d).\n",
+                   params.m, params.n, params.k, params.batch_count);
+      std::exit(1);
+    }
+  }
 }
 
 }  // namespace kernels

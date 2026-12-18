@@ -253,6 +253,16 @@ void SmearBackward(const SmearParams& params, const ComputeType* emb_norm,
                    lambda_grad, de);
 }
 
+void SmearNormBackward(const SmearNormBackwardParams& params,
+                       const ComputeType* emb_raw, const ComputeType* emb_norm,
+                       const ComputeType* gate_w, const float* sig,
+                       const float* rstd, const ComputeType* d_x0,
+                       float* gate_w_grad, float* lambda_grad,
+                       ComputeType* demb) {
+  EmuSmearNormBackward(params, emb_raw, emb_norm, gate_w, sig, rstd, d_x0,
+                       gate_w_grad, lambda_grad, demb);
+}
+
 }  // namespace kernels
 
 // --- The device mesh -------------------------------------------------------
