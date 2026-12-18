@@ -93,6 +93,7 @@
 #include "nanochat/config.h"
 #include "nanochat/model.h"
 #include "nanochat/optim.h"
+#include "src/graph/generate.h"
 
 namespace nanochat {
 
@@ -160,7 +161,6 @@ class RlWorker {
 
  private:
   struct StreamRow {
-    std::unique_ptr<KvCache> cache;
     int next = 0;
     int emitted = 0;
     bool active = false;
@@ -177,6 +177,10 @@ class RlWorker {
     std::uint64_t seed = 42;
     int step = 0;
     std::vector<StreamRow> rows;
+    // Slot `s` of `cache` holds the row `active_rows[s]`, so the active rows
+    // stay compact at slots `0 .. active_rows.size()-1`.
+    std::unique_ptr<BatchedKvCache> cache;
+    std::vector<int> active_rows;
   };
 
   // The model configuration the worker was built with; kept so the model can

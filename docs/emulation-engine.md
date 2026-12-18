@@ -402,7 +402,7 @@ accumulation, and the loss is the quantity that a mean hides the rounding in.
 
 ## Coverage
 
-`tools/cuda_sim/coverage.json` holds one row for each of the 33 entry points of the
+`tools/cuda_sim/coverage.json` holds one row for each of the 35 entry points of the
 seam, and one row for each export of the engine. An export that is not a seam
 entry point gets its row in the ledger's auxiliary map, and the counts below
 cover both. `//tools/cuda_sim:coverage_test` fails on three cases. The seam gains
@@ -412,7 +412,7 @@ A row that is not a full comparison states no reason or no gate.
 | Status | Count | Meaning |
 |---|---|---|
 | `compared` | 34 | the emulated device code is compared with the CPU backend in full |
-| `delegated` | 7 | the library policy or the host runtime serves the entry point |
+| `delegated` | 8 | the library policy or the host runtime serves the entry point |
 
 Every comparison runs twice, in both schedule orders, so a missing barrier is a
 mismatch and not a coincidence. The ledger has no `partial` row: the Hopper

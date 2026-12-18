@@ -808,14 +808,19 @@ def measurement_report(document: Mapping, *, stage: str,
             step_ms = round(1000.0 * float(raw.get("stage_seconds") or 0.0)
                             / steps, 4)
             source = "stage_seconds"
-        runs.append({
+        entry = {
             "step_ms": step_ms,
             "stage_seconds": round(float(raw.get("stage_seconds") or 0.0), 3),
             "tokens_per_second": raw.get("tokens_per_second"),
             "samples_per_second": raw.get("samples_per_second"),
             "mfu": raw.get("mfu"),
             "source": source,
-        })
+        }
+        if raw.get("phase_ms") is not None:
+            entry["phase_ms"] = raw.get("phase_ms")
+        if raw.get("phase_ms_mean") is not None:
+            entry["phase_ms_mean"] = raw.get("phase_ms_mean")
+        runs.append(entry)
     if not runs:
         raise PgoError("the container reported no run")
     values = [run[metric] for run in runs if run.get(metric) is not None]

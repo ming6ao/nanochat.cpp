@@ -200,10 +200,11 @@ KIND_ALIASES: dict[str, tuple[str | None, str]] = {
 #: labels only; the linker enforces those symbols. Stateful and override bits
 #: are build claims checked against the seam and backend registration.
 SEAM_TIERS: dict[str, tuple[str, str]] = {
-    # The six device utilities of docs/kernels.md.
+    # The seven device utilities of docs/kernels.md.
     "Alloc": ("utilities", "device memory"),
     "Free": ("utilities", "device memory"),
     "Memcpy": ("utilities", "device memory"),
+    "CopyRows": ("utilities", "device memory"),
     "Memset": ("utilities", "device memory"),
     "Synchronize": ("utilities", "the stream barrier"),
     "GetCaps": ("utilities", "the capability report"),

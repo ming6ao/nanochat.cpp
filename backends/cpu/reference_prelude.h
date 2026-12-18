@@ -22,6 +22,7 @@
 #define Alloc CpuRefAlloc
 #define Free CpuRefFree
 #define Memcpy CpuRefMemcpy
+#define CopyRows CpuRefCopyRows
 #define Memset CpuRefMemset
 #define Synchronize CpuRefSynchronize
 #define GetCaps CpuRefGetCaps

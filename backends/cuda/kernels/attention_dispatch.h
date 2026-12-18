@@ -34,7 +34,7 @@ namespace kernels {
 // scalar FMA tile loses to the tensor-core cuBLAS path there.
 inline bool FusedAttentionFp32Covers(const AttentionParams& p) {
   return !kComputeIsBf16 && !p.q_head_major && p.window_left >= 0 &&
-         p.head_dim == 128;
+         p.head_dim == 128 && p.kv_pos_stride == 0 && p.kv_batch_stride == 0;
 }
 
 // Whether the Hopper tile covers this shape, for the forward and for the
@@ -50,7 +50,8 @@ inline bool FusedAttentionFp32Covers(const AttentionParams& p) {
 inline bool FusedAttentionHopperCovers(const AttentionParams& p,
                                        bool tensor_cores) {
   return kComputeIsBf16 && tensor_cores && p.head_dim == 128 &&
-         p.window_right == 0 && p.kv_len <= p.seq;
+         p.window_right == 0 && p.kv_len <= p.seq && p.kv_pos_stride == 0 &&
+         p.kv_batch_stride == 0;
 }
 
 }  // namespace kernels

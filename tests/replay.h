@@ -29,6 +29,7 @@ enum class Entry : std::uint8_t {
   kAlloc = 0,
   kFree,
   kMemcpy,
+  kCopyRows,
   kMemset,
   kSynchronize,
   kGetCaps,
@@ -65,9 +66,9 @@ enum class Entry : std::uint8_t {
 const char* EntryName(Entry entry);
 
 //: True when the emulation engine exports a device implementation of the entry,
-//: which is the condition for a replay verdict. The nine entries without one
+//: which is the condition for a replay verdict. The ten entries without one
 //: are the three matrix multiplies (delegated to the reference by the library
-//: policy), the five memory and device entries (served by the host runtime),
+//: policy), the six memory and device entries (served by the host runtime),
 //: and `GetCaps`.
 bool HasDeviceLeg(Entry entry);
 
@@ -192,6 +193,13 @@ struct Alloc {
 struct Memcpy {
   std::int64_t bytes = 0;
   int dir = 0;
+};
+
+struct CopyRows {
+  int rows = 0;
+  std::int64_t row_bytes = 0;
+  std::int64_t dst_stride_bytes = 0;
+  std::int64_t src_stride_bytes = 0;
 };
 
 struct Memset {

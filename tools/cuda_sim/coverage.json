@@ -85,6 +85,10 @@
       "status": "delegated",
       "reason": "the host runtime copies; the kind and the bounds are the interposer's check and not a value comparison"
     },
+    "CopyRows": {
+      "status": "delegated",
+      "reason": "the host runtime serves the row-strided copy; there is no arithmetic to compare"
+    },
     "Memset": {
       "status": "delegated",
       "reason": "the host runtime fills; there is no arithmetic to compare"

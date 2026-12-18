@@ -191,6 +191,17 @@ void Memcpy(void* dst, const void* src, std::size_t bytes, CopyDir dir) {
   std::memcpy(dst, src, bytes);
 }
 
+void CopyRows(void* dst, const void* src, int rows, std::size_t row_bytes,
+              std::int64_t dst_stride_bytes, std::int64_t src_stride_bytes) {
+  if (rows <= 0 || row_bytes == 0) return;
+  char* d = static_cast<char*>(dst);
+  const char* s = static_cast<const char*>(src);
+  for (int r = 0; r < rows; ++r) {
+    std::memcpy(d + static_cast<std::int64_t>(r) * dst_stride_bytes,
+                s + static_cast<std::int64_t>(r) * src_stride_bytes, row_bytes);
+  }
+}
+
 void Memset(void* ptr, int value, std::size_t bytes) {
   if (bytes == 0) return;
   std::memset(ptr, value, bytes);
@@ -870,6 +881,13 @@ void AttentionForward(const AttentionParams& params, const ComputeType* q,
   const float scale = params.scale > 0.0f
                           ? params.scale
                           : 1.0f / std::sqrt(static_cast<float>(dim));
+  // The key/value layout: one row per (position, batch) pair in the
+  // contiguous form, or a caller-stated stride when a cache stores its
+  // positions and rows in another order.
+  const std::int64_t kv_pos_stride =
+      params.kv_pos_stride > 0 ? params.kv_pos_stride : 1;
+  const std::int64_t kv_batch_stride =
+      params.kv_batch_stride > 0 ? params.kv_batch_stride : kv_len;
   const std::int64_t total_rows =
       static_cast<std::int64_t>(batch) * heads * seq;
 #pragma omp parallel
@@ -895,7 +913,10 @@ void AttentionForward(const AttentionParams& params, const ComputeType* q,
       for (std::int64_t j = 0; j < kv_len; ++j) {
         if (!KeyAllowed(params, qpos, j)) continue;
         const std::int64_t kbase =
-            ((static_cast<std::int64_t>(b) * kv_len + j) * kv_heads + kvh) *
+            ((static_cast<std::int64_t>(b) * kv_batch_stride +
+              j * kv_pos_stride) *
+                 kv_heads +
+             kvh) *
             dim;
         double dot = 0.0;
         for (int d = 0; d < dim; ++d) {
@@ -921,7 +942,10 @@ void AttentionForward(const AttentionParams& params, const ComputeType* q,
       for (std::int64_t j = 0; j < kv_len; ++j) {
         if (!KeyAllowed(params, qpos, j)) continue;
         const std::int64_t kbase =
-            ((static_cast<std::int64_t>(b) * kv_len + j) * kv_heads + kvh) *
+            ((static_cast<std::int64_t>(b) * kv_batch_stride +
+              j * kv_pos_stride) *
+                 kv_heads +
+             kvh) *
             dim;
         const std::int64_t vbase = kbase;
         const double weight =

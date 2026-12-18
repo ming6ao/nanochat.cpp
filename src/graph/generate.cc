@@ -14,6 +14,7 @@
 #include <cstring>
 #include <iterator>
 #include <limits>
+#include <memory>
 #include <vector>
 
 #include "nanochat/kernels.h"
@@ -83,6 +84,94 @@ struct InferenceWorkspace {
   Workspace arena;
 };
 
+// The activation workspace one inference pass of `rows` token rows needs.
+// Prefill uses the sequence capacity as its row count; batched decode uses the
+// slot capacity.
+void BuildInferenceWorkspace(const Config& config, std::int64_t rows,
+                             InferenceWorkspace* workspace) {
+  const int hidden = config.hidden_dim;
+  const int heads = config.num_heads;
+  const int kv_heads = config.num_kv_heads;
+  const int query_dim = config.query_dim();
+  const int kv_dim = config.kv_dim();
+  const int mlp_dim = config.mlp_dim();
+  const int padded = config.padded_vocab_size;
+
+  struct CSlot {
+    ComputeType** dest;
+    std::int64_t count;
+  };
+  struct FSlot {
+    float** dest;
+    std::int64_t count;
+  };
+  std::vector<CSlot> compute_slots;
+  std::vector<FSlot> float_slots;
+  auto c = [&](ComputeType** dest, std::int64_t count) {
+    compute_slots.push_back({dest, count});
+  };
+  auto f = [&](float** dest, std::int64_t count) {
+    float_slots.push_back({dest, count});
+  };
+
+  const std::int64_t stats = static_cast<std::int64_t>(heads) * rows * 2;
+  InferenceWorkspace& ws = *workspace;
+  c(&ws.emb_raw, rows * hidden);
+  c(&ws.emb_norm, rows * hidden);
+  c(&ws.x0, rows * hidden);
+  c(&ws.x, rows * hidden);
+  c(&ws.x_backout, rows * hidden);
+  c(&ws.x_final_pre, rows * hidden);
+  c(&ws.x_final_norm, rows * hidden);
+  f(&ws.rstd_emb, rows);
+  f(&ws.rstd_final, rows);
+  f(&ws.smear_sig, rows);
+  c(&ws.raw_logits, rows * padded);
+
+  ops::BlockActivations& a = ws.block;
+  c(&a.xr, rows * hidden);
+  c(&a.h, rows * hidden);
+  f(&a.rstd1, rows);
+  c(&a.q_final, rows * query_dim);
+  c(&a.k_final, rows * kv_dim);
+  c(&a.v_final, rows * kv_dim);
+  c(&a.ve_values, rows * kv_dim);
+  c(&a.ve_gate, rows * kv_heads);
+  f(&a.attn_stats, stats);
+  c(&a.attn_out, rows * hidden);
+  c(&a.x_mid, rows * hidden);
+  c(&a.h2, rows * hidden);
+  f(&a.rstd2, rows);
+  c(&a.pre_act, rows * mlp_dim);
+  c(&a.act, rows * mlp_dim);
+  c(&a.scratch_a, rows * hidden);
+  c(&a.scratch_b, rows * hidden);
+  a.q_pre = nullptr;
+  a.k_pre = nullptr;
+
+  std::size_t bytes = 0;
+  for (const CSlot& slot : compute_slots) {
+    bytes += static_cast<std::size_t>(slot.count) * sizeof(ComputeType);
+  }
+  for (const FSlot& slot : float_slots) {
+    bytes += static_cast<std::size_t>(slot.count) * sizeof(float);
+  }
+  bytes += 4096;  // alignment slack
+
+  ws.arena.Reserve(bytes);
+  ws.arena.Reset();
+  for (const CSlot& slot : compute_slots) {
+    *slot.dest =
+        ws.arena.Alloc<ComputeType>(static_cast<std::size_t>(slot.count));
+  }
+  for (const FSlot& slot : float_slots) {
+    *slot.dest = ws.arena.Alloc<float>(static_cast<std::size_t>(slot.count));
+  }
+
+  // The block writes its output back into the residual stream buffer.
+  a.x_out = ws.x;
+}
+
 // Host-side key/value cache: one contiguous [max_seq, kv_dim] block per layer
 // for keys and values, the smear previous-embedding slot, the current position,
 // and the reusable inference workspace.
@@ -109,7 +198,7 @@ class KvCacheImpl final : public KvCache {
         static_cast<std::size_t>(layers) * rows * sizeof(ComputeType));
     kernels::Memset(prev_, 0,
                     static_cast<std::size_t>(hidden) * sizeof(ComputeType));
-    BuildWorkspace();
+    BuildInferenceWorkspace(config_, max_seq_, &workspace_);
   }
 
   ~KvCacheImpl() override {
@@ -134,11 +223,6 @@ class KvCacheImpl final : public KvCache {
   void set_has_prev(bool value) { has_prev_ = value; }
   void set_pos(int value) { pos_ = value; }
 
-  // Copies the mutable cache state (keys, values, the previous-embedding slot,
-  // position, and the "has previous" flag) from a prefilled source with the
-  // same shape. The destination works on its own storage, so several clones can
-  // decode in lockstep without writing over each other. The scratch workspace
-  // is not copied; it is overwritten by the next forward pass.
   void CopyStateFrom(const KvCacheImpl& src) {
     const int kv_dim = config_.kv_dim();
     const std::size_t layer_bytes = static_cast<std::size_t>(src.max_seq_) *
@@ -160,94 +244,140 @@ class KvCacheImpl final : public KvCache {
   InferenceWorkspace& workspace() { return workspace_; }
 
  private:
-  void BuildWorkspace() {
-    const int hidden = config_.hidden_dim;
-    const int heads = config_.num_heads;
-    const int kv_heads = config_.num_kv_heads;
-    const int query_dim = config_.query_dim();
-    const int kv_dim = config_.kv_dim();
-    const int mlp_dim = config_.mlp_dim();
-    const int padded = config_.padded_vocab_size;
-
-    const std::int64_t rows = max_seq_;
-    const std::int64_t stats = static_cast<std::int64_t>(heads) * max_seq_ * 2;
-
-    struct CSlot {
-      ComputeType** dest;
-      std::int64_t count;
-    };
-    struct FSlot {
-      float** dest;
-      std::int64_t count;
-    };
-    std::vector<CSlot> compute_slots;
-    std::vector<FSlot> float_slots;
-    auto c = [&](ComputeType** dest, std::int64_t count) {
-      compute_slots.push_back({dest, count});
-    };
-    auto f = [&](float** dest, std::int64_t count) {
-      float_slots.push_back({dest, count});
-    };
-
-    InferenceWorkspace& ws = workspace_;
-    c(&ws.emb_raw, rows * hidden);
-    c(&ws.emb_norm, rows * hidden);
-    c(&ws.x0, rows * hidden);
-    c(&ws.x, rows * hidden);
-    c(&ws.x_backout, rows * hidden);
-    c(&ws.x_final_pre, rows * hidden);
-    c(&ws.x_final_norm, rows * hidden);
-    f(&ws.rstd_emb, rows);
-    f(&ws.rstd_final, rows);
-    f(&ws.smear_sig, rows);
-    c(&ws.raw_logits, rows * padded);
-
-    ops::BlockActivations& a = ws.block;
-    c(&a.xr, rows * hidden);
-    c(&a.h, rows * hidden);
-    f(&a.rstd1, rows);
-    c(&a.q_final, rows * query_dim);
-    c(&a.k_final, rows * kv_dim);
-    c(&a.v_final, rows * kv_dim);
-    c(&a.ve_values, rows * kv_dim);
-    c(&a.ve_gate, rows * kv_heads);
-    f(&a.attn_stats, stats);
-    c(&a.attn_out, rows * hidden);
-    c(&a.x_mid, rows * hidden);
-    c(&a.h2, rows * hidden);
-    f(&a.rstd2, rows);
-    c(&a.pre_act, rows * mlp_dim);
-    c(&a.act, rows * mlp_dim);
-    c(&a.scratch_a, rows * hidden);
-    c(&a.scratch_b, rows * hidden);
-    a.q_pre = nullptr;
-    a.k_pre = nullptr;
-
-    std::size_t bytes = 0;
-    for (const CSlot& slot : compute_slots) {
-      bytes += static_cast<std::size_t>(slot.count) * sizeof(ComputeType);
-    }
-    for (const FSlot& slot : float_slots) {
-      bytes += static_cast<std::size_t>(slot.count) * sizeof(float);
-    }
-    bytes += 4096;  // alignment slack
-
-    ws.arena.Reserve(bytes);
-    ws.arena.Reset();
-    for (const CSlot& slot : compute_slots) {
-      *slot.dest =
-          ws.arena.Alloc<ComputeType>(static_cast<std::size_t>(slot.count));
-    }
-    for (const FSlot& slot : float_slots) {
-      *slot.dest = ws.arena.Alloc<float>(static_cast<std::size_t>(slot.count));
-    }
-
-    // The block writes its output back into the residual stream buffer.
-    a.x_out = ws.x;
-  }
-
+  friend class BatchedKvCacheImpl;
   Config config_;
   int max_seq_ = 0;
+  int pos_ = 0;
+  bool has_prev_ = false;
+  ComputeType* keys_ = nullptr;
+  ComputeType* values_ = nullptr;
+  ComputeType* prev_ = nullptr;
+  InferenceWorkspace workspace_;
+};
+
+// A batched KV cache: one `[layer][position][slot][kv_dim]` array for keys and
+// one for values, and one previous-embedding row per slot. The layer is the
+// outer axis, so one layer's positions each hold `max_slots` rows next to each
+// other; the projections of the active rows write the first `rows` rows of the
+// current position directly. `kv_pos_stride = max_slots` and
+// `kv_batch_stride = 1` carry that layout to attention.
+class BatchedKvCacheImpl final : public BatchedKvCache {
+ public:
+  BatchedKvCacheImpl(const Config& config, int capacity, int max_slots)
+      : config_(config),
+        max_seq_(capacity < 1 ? 1 : capacity),
+        max_slots_(max_slots < 1 ? 1 : max_slots) {
+    const int layers = config_.num_layers;
+    const int hidden = config_.hidden_dim;
+    const int kv_dim = config_.kv_dim();
+    const std::int64_t per_layer = static_cast<std::int64_t>(max_seq_) *
+                                   static_cast<std::int64_t>(max_slots_) *
+                                   kv_dim;
+    const std::size_t bytes = static_cast<std::size_t>(layers) *
+                              static_cast<std::size_t>(per_layer) *
+                              sizeof(ComputeType);
+    keys_ = static_cast<ComputeType*>(kernels::Alloc(bytes));
+    values_ = static_cast<ComputeType*>(kernels::Alloc(bytes));
+    prev_ = static_cast<ComputeType*>(kernels::Alloc(
+        static_cast<std::size_t>(max_slots_) * hidden * sizeof(ComputeType)));
+    BuildInferenceWorkspace(config_, max_slots_, &workspace_);
+  }
+
+  ~BatchedKvCacheImpl() override {
+    if (keys_ != nullptr) kernels::Free(keys_);
+    if (values_ != nullptr) kernels::Free(values_);
+    if (prev_ != nullptr) kernels::Free(prev_);
+  }
+
+  int capacity() const override { return max_seq_; }
+  int max_slots() const override { return max_slots_; }
+  int pos() const override { return pos_; }
+  bool has_prev() const override { return has_prev_; }
+  void set_pos(int value) { pos_ = value; }
+  void set_has_prev(bool value) { has_prev_ = value; }
+
+  ComputeType* layer_keys(int layer) const {
+    const int kv_dim = config_.kv_dim();
+    const std::int64_t per_layer = static_cast<std::int64_t>(max_seq_) *
+                                   static_cast<std::int64_t>(max_slots_) *
+                                   kv_dim;
+    return keys_ + static_cast<std::int64_t>(layer) * per_layer;
+  }
+  ComputeType* layer_values(int layer) const {
+    const int kv_dim = config_.kv_dim();
+    const std::int64_t per_layer = static_cast<std::int64_t>(max_seq_) *
+                                   static_cast<std::int64_t>(max_slots_) *
+                                   kv_dim;
+    return values_ + static_cast<std::int64_t>(layer) * per_layer;
+  }
+  ComputeType* prev() const { return prev_; }
+  InferenceWorkspace& workspace() { return workspace_; }
+
+  void AppendSlot(int slot, const KvCache& prefilled) override {
+    const auto& src = static_cast<const KvCacheImpl&>(prefilled);
+    if (slot < 0 || slot >= max_slots_) return;
+    const int kv_dim = config_.kv_dim();
+    const int hidden = config_.hidden_dim;
+    const int used = src.pos();
+    if (used < 0 || used > max_seq_ || used > src.max_seq_) return;
+    const std::size_t row_bytes =
+        static_cast<std::size_t>(kv_dim) * sizeof(ComputeType);
+    const std::int64_t dst_stride =
+        static_cast<std::int64_t>(max_slots_) * kv_dim * sizeof(ComputeType);
+    const std::int64_t src_stride =
+        static_cast<std::int64_t>(kv_dim) * sizeof(ComputeType);
+    for (int layer = 0; layer < config_.num_layers; ++layer) {
+      kernels::CopyRows(
+          layer_keys(layer) + static_cast<std::int64_t>(slot) * kv_dim,
+          src.keys_ + static_cast<std::int64_t>(layer) * src.max_seq_ * kv_dim,
+          used, row_bytes, dst_stride, src_stride);
+      kernels::CopyRows(
+          layer_values(layer) + static_cast<std::int64_t>(slot) * kv_dim,
+          src.values_ +
+              static_cast<std::int64_t>(layer) * src.max_seq_ * kv_dim,
+          used, row_bytes, dst_stride, src_stride);
+    }
+    kernels::Memcpy(prev_ + static_cast<std::int64_t>(slot) * hidden, src.prev_,
+                    static_cast<std::size_t>(hidden) * sizeof(ComputeType),
+                    CopyDir::kDeviceToDevice);
+    pos_ = src.pos_;
+    has_prev_ = src.has_prev_;
+  }
+
+  void MoveSlot(int dst, int src) override {
+    if (dst < 0 || dst >= max_slots_ || src < 0 || src >= max_slots_ ||
+        dst == src) {
+      return;
+    }
+    const int kv_dim = config_.kv_dim();
+    const int hidden = config_.hidden_dim;
+    const int used = pos_;
+    const std::size_t row_bytes =
+        static_cast<std::size_t>(kv_dim) * sizeof(ComputeType);
+    const std::int64_t stride =
+        static_cast<std::int64_t>(max_slots_) * kv_dim * sizeof(ComputeType);
+    if (used > 0) {
+      for (int layer = 0; layer < config_.num_layers; ++layer) {
+        kernels::CopyRows(
+            layer_keys(layer) + static_cast<std::int64_t>(dst) * kv_dim,
+            layer_keys(layer) + static_cast<std::int64_t>(src) * kv_dim, used,
+            row_bytes, stride, stride);
+        kernels::CopyRows(
+            layer_values(layer) + static_cast<std::int64_t>(dst) * kv_dim,
+            layer_values(layer) + static_cast<std::int64_t>(src) * kv_dim, used,
+            row_bytes, stride, stride);
+      }
+    }
+    kernels::Memcpy(prev_ + static_cast<std::int64_t>(dst) * hidden,
+                    prev_ + static_cast<std::int64_t>(src) * hidden,
+                    static_cast<std::size_t>(hidden) * sizeof(ComputeType),
+                    CopyDir::kDeviceToDevice);
+  }
+
+ private:
+  Config config_;
+  int max_seq_ = 0;
+  int max_slots_ = 0;
   int pos_ = 0;
   bool has_prev_ = false;
   ComputeType* keys_ = nullptr;
@@ -414,10 +544,185 @@ void RunInference(const InferenceView& view, const int* tokens, int num_tokens,
   }
 }
 
+// The batched decode forward. It is `RunInference` with `batch` active rows at
+// one shared position: the projections, norms, value gate, and classifier see
+// a batch of rows, and attention reads the batched cache through its strides.
+// The key/value projections write the current position block of the cache
+// directly, so the cache needs no copy after the block.
+void RunDecodeBatch(const InferenceView& view, const int* tokens, int batch,
+                    BatchedKvCacheImpl* kv, std::vector<float>* logits) {
+  Model& model = *view.model;
+  const Config& config = *view.config;
+  const int hidden = config.hidden_dim;
+  const int heads = config.num_heads;
+  const int kv_heads = config.num_kv_heads;
+  const int head_dim = config.head_dim();
+  const int padded = config.padded_vocab_size;
+  const int layers = view.num_layers;
+  const int half = head_dim / 2;
+
+  const int t0 = kv->pos();
+  const int t = 1;
+  ops::PointwiseFloorExemption floor_exemption(t == 1);
+  if (t0 + t > kv->capacity()) {
+    std::fprintf(stderr,
+                 "nanochat: batched KV cache overflow: need %d positions, "
+                 "capacity %d\n",
+                 t0 + t, kv->capacity());
+    std::abort();
+  }
+  InferenceWorkspace& ws = kv->workspace();
+
+  kernels::EmbeddingForward(batch, hidden, tokens, view.wte, ws.emb_raw);
+  ops::RmsNormForward(batch, hidden, kRmsEps, ws.emb_raw, ws.emb_norm,
+                      ws.rstd_emb);
+
+  const ComputeType* emb_norm = ws.emb_norm;
+  if (kv->has_prev()) {
+    // The smear gate and mix have no device kernel; stage the small buffers
+    // once for the whole batch and compute every row with the single-row
+    // arithmetic.
+    std::vector<ComputeType> eh = StageToHost(emb_norm, batch * hidden);
+    std::vector<ComputeType> ph = StageToHost(kv->prev(), batch * hidden);
+    std::vector<ComputeType> wh = StageToHost(view.smear_gate, kSmearChannels);
+    std::vector<ComputeType> xh(static_cast<std::size_t>(batch) * hidden);
+    std::vector<float> sig(static_cast<std::size_t>(batch));
+    const float lambda = view.smear_lambda(model);
+    for (int b = 0; b < batch; ++b) {
+      const std::size_t base = static_cast<std::size_t>(b) * hidden;
+      float pre = 0.0f;
+      for (int j = 0; j < kSmearChannels; ++j) {
+        pre += AsF(eh[base + static_cast<std::size_t>(j)]) *
+               AsF(wh[static_cast<std::size_t>(j)]);
+      }
+      const float s = Sigmoid(pre);
+      sig[static_cast<std::size_t>(b)] = s;
+      const float gate = lambda * s;
+      for (int j = 0; j < hidden; ++j) {
+        xh[base + static_cast<std::size_t>(j)] =
+            ToC(AsF(eh[base + static_cast<std::size_t>(j)]) +
+                gate * AsF(ph[base + static_cast<std::size_t>(j)]));
+      }
+    }
+    kernels::Memcpy(
+        ws.x0, xh.data(),
+        static_cast<std::size_t>(batch) * hidden * sizeof(ComputeType),
+        CopyDir::kHostToDevice);
+    kernels::Memcpy(ws.smear_sig, sig.data(),
+                    static_cast<std::size_t>(batch) * sizeof(float),
+                    CopyDir::kHostToDevice);
+    kernels::Memcpy(
+        kv->prev(), eh.data(),
+        static_cast<std::size_t>(batch) * hidden * sizeof(ComputeType),
+        CopyDir::kHostToDevice);
+  } else {
+    kernels::Memcpy(
+        ws.x0, emb_norm,
+        static_cast<std::size_t>(batch) * hidden * sizeof(ComputeType),
+        CopyDir::kDeviceToDevice);
+    kernels::Memcpy(
+        kv->prev(), emb_norm,
+        static_cast<std::size_t>(batch) * hidden * sizeof(ComputeType),
+        CopyDir::kDeviceToDevice);
+  }
+  kv->set_has_prev(true);
+
+  view.ensure_rope_capacity(model, t0 + t);
+  ops::BlockShape shape;
+  shape.batch = batch;
+  shape.seq = t;
+  shape.hidden = hidden;
+  shape.num_heads = heads;
+  shape.num_kv_heads = kv_heads;
+  shape.head_dim = head_dim;
+  shape.rms_eps = kRmsEps;
+  shape.qk_scale = kQkScale;
+  shape.window_right = config.window_right();
+  shape.kv_len = t0 + t;
+  shape.attn_scale = 0.0f;
+  shape.causal = true;
+  shape.attn_kv_pos_stride = kv->max_slots();
+  shape.attn_kv_batch_stride = 1;
+
+  const float* cos =
+      view.cos_table(model) + static_cast<std::size_t>(t0) * half;
+  const float* sin =
+      view.sin_table(model) + static_cast<std::size_t>(t0) * half;
+
+  ops::BlockActivations& a = ws.block;
+  const ComputeType* x = ws.x0;
+  const int kv_dim = config.kv_dim();
+  for (int i = 0; i < layers; ++i) {
+    shape.window_left = config.window_left(i);
+    const std::int64_t position_offset =
+        static_cast<std::int64_t>(t0) * kv->max_slots() * kv_dim;
+    a.cache_k = nullptr;
+    a.cache_v = nullptr;
+    a.k_final = kv->layer_keys(i) + position_offset;
+    a.v_final = kv->layer_values(i) + position_offset;
+    a.attn_k = kv->layer_keys(i);
+    a.attn_v = kv->layer_values(i);
+    a.cache_offset = t0;
+    ops::BlockForward(shape, view.layer_weights[i], a, tokens, cos, sin, x,
+                      ws.x0, view.resid(model, i), view.x0_lambda(model, i));
+    if (i == layers / 2) {
+      kernels::Memcpy(
+          ws.x_backout, a.x_out,
+          static_cast<std::size_t>(batch * hidden) * sizeof(ComputeType),
+          CopyDir::kDeviceToDevice);
+    }
+    x = a.x_out;
+  }
+
+  ops::BackoutForward(x, ws.x_backout, -view.backout_lambda(model),
+                      ws.x_final_pre, batch * hidden);
+  ops::RmsNormForward(batch, hidden, kRmsEps, ws.x_final_pre, ws.x_final_norm,
+                      ws.rstd_final);
+  ops::LinearForward(ws.x_final_norm, view.lm_head, ws.raw_logits, batch,
+                     hidden, padded);
+  kv->set_pos(t0 + t);
+  if (logits == nullptr) return;
+
+  const int vocab = config.vocab_size;
+  std::vector<ComputeType> host =
+      StageToHost(ws.raw_logits, static_cast<std::int64_t>(batch) * padded);
+  logits->assign(static_cast<std::size_t>(batch) * vocab, 0.0f);
+  for (int b = 0; b < batch; ++b) {
+    for (int v = 0; v < vocab; ++v) {
+      const float z = AsF(host[static_cast<std::size_t>(b) * padded + v]);
+      (*logits)[static_cast<std::size_t>(b) * vocab + v] =
+          kLogitSoftcap * std::tanh(z / kLogitSoftcap);
+    }
+  }
+}
+
 }  // namespace
 
 std::unique_ptr<KvCache> CreateKvCache(const Config& config, int max_seq) {
   return std::make_unique<KvCacheImpl>(config, max_seq);
+}
+
+std::unique_ptr<BatchedKvCache> BatchedKvCache::Create(const Config& config,
+                                                       int capacity,
+                                                       int max_slots) {
+  return std::make_unique<BatchedKvCacheImpl>(config, capacity, max_slots);
+}
+
+void DecodeBatch(Model* model, BatchedKvCache* cache, const int* tokens,
+                 int rows, std::vector<float>* logits) {
+  if (model == nullptr || cache == nullptr || tokens == nullptr || rows <= 0 ||
+      logits == nullptr) {
+    return;
+  }
+  auto* impl = static_cast<BatchedKvCacheImpl*>(cache);
+  if (rows > impl->max_slots()) {
+    std::fprintf(stderr,
+                 "nanochat: batched decode has %d rows, cache holds %d slots\n",
+                 rows, impl->max_slots());
+    std::abort();
+  }
+  const InferenceView view = ViewForInference(*model);
+  RunDecodeBatch(view, tokens, rows, impl, logits);
 }
 
 void Prefill(Model* model, const int* tokens, int num_tokens, KvCache* kv) {
@@ -471,10 +776,11 @@ void GenerateBatchWithHook(Model* model, const int* prompt, int prompt_len,
 
   const InferenceView view = ViewForInference(*model);
   const Config& config = *view.config;
+  const int vocab = config.vocab_size;
 
   // The effective prompt is an optional prepended beginning-of-sequence id
-  // followed by the caller's ids. Every row shares it, so the whole batch can
-  // prefill once and then branch by cloning the cache.
+  // followed by the caller's ids. Every row shares it, so one prefill fills a
+  // base cache and each sample slot copies that prefix.
   std::vector<int> effective;
   effective.reserve(static_cast<std::size_t>(prompt_len) + 1);
   if (params.bos_id >= 0) effective.push_back(params.bos_id);
@@ -484,73 +790,68 @@ void GenerateBatchWithHook(Model* model, const int* prompt, int prompt_len,
   const int max_new = params.max_tokens > 0 ? params.max_tokens : 0;
   const int capacity = static_cast<int>(effective.size()) + max_new + 1;
 
-  // Prefill once. As in the single-row path, the last prompt token is held back
-  // and fed as the first decode input so it is not counted twice in the cache.
-  std::unique_ptr<KvCacheImpl> base =
-      std::make_unique<KvCacheImpl>(config, capacity);
+  std::unique_ptr<KvCache> base = CreateKvCache(config, capacity);
   const int prefill_len = static_cast<int>(effective.size()) - 1;
   if (prefill_len > 0) {
-    RunInference(view, effective.data(), prefill_len, base.get(), nullptr);
+    Prefill(model, effective.data(), prefill_len, base.get());
   }
 
-  // One independent cache per row; the clones inherit the prefilled state and
-  // then diverge as each row's own tokens are appended.
-  std::vector<std::unique_ptr<KvCacheImpl>> caches(
-      static_cast<std::size_t>(num_samples));
+  // One batched cache: slot `r` carries row `r`'s history, and compaction moves
+  // a remaining row into a slot when another row stops.
+  std::unique_ptr<BatchedKvCache> cache =
+      BatchedKvCache::Create(config, capacity, num_samples);
+  if (cache == nullptr) return;
   for (int r = 0; r < num_samples; ++r) {
-    auto cache = std::make_unique<KvCacheImpl>(config, capacity);
-    cache->CopyStateFrom(*base);
-    caches[static_cast<std::size_t>(r)] = std::move(cache);
-  }
-
-  // Each row starts as the effective prompt (masked as prompt ids) and feeds
-  // its own last token to the next step. `forced` is one tool-output queue per
-  // row: the hook fills it and the engine drains one id per step (item P1).
-  std::vector<int> next(static_cast<std::size_t>(num_samples),
-                        effective.back());
-  std::vector<char> active(static_cast<std::size_t>(num_samples), 1);
-  std::vector<std::vector<int>> forced(static_cast<std::size_t>(num_samples));
-  std::vector<std::size_t> forced_head(static_cast<std::size_t>(num_samples),
-                                       0);
-  for (int r = 0; r < num_samples; ++r) {
+    cache->AppendSlot(r, *base);
     GeneratedSequence& row = (*out)[static_cast<std::size_t>(r)];
     row.tokens = effective;
     row.mask.assign(effective.size(), 0);
   }
 
+  std::vector<int> next(static_cast<std::size_t>(num_samples),
+                        effective.back());
+  std::vector<char> active(static_cast<std::size_t>(num_samples), 1);
+  std::vector<int> active_rows(static_cast<std::size_t>(num_samples));
+  for (int r = 0; r < num_samples; ++r) active_rows[r] = r;
+  std::vector<std::vector<int>> forced(static_cast<std::size_t>(num_samples));
+  std::vector<std::size_t> forced_head(static_cast<std::size_t>(num_samples),
+                                       0);
+  std::vector<int> stops(static_cast<std::size_t>(num_samples));
+  for (int r = 0; r < num_samples; ++r) {
+    stops[static_cast<std::size_t>(r)] =
+        params.stop_ids != nullptr ? params.stop_ids[r] : params.stop_id;
+  }
+
   SampleParams sample;
   sample.temperature = params.temperature;
   sample.top_k = params.top_k;
-  sample.seed = params.seed;
+  std::vector<int> input_tokens(static_cast<std::size_t>(num_samples));
+  std::vector<float> logits;
 
-  // Decode the rows in lockstep. Each step first feeds the row's previous
-  // token through `Decode`, which advances the KV cache and samples a
-  // candidate. A pending forced token then overrides that candidate: the forced
-  // id is emitted with mask 0, the sampled candidate is discarded, and the
-  // forced id becomes the next input. This mirrors the reference engine, which
-  // runs a forward pass for every yielded column, forced or sampled, so a
-  // forced block is fed through the cache exactly like a sampled run. A row
-  // stops when it emits its terminal id, when sampling fails, when the hook
-  // ends it, or after `max_new` steps; the terminal id is not appended. With a
-  // null hook there are no forced tokens, so a batched run is exactly
-  // `num_samples` independent single-row runs: the row index and the step enter
-  // the seed below, so rows differ from each other and a row still reproduces
-  // on its own. The greedy path draws no random value, so it ignores the seed.
+  // Decode one token column per step. The hook's forced ids override the
+  // sampled candidate for their row, are emitted with mask 0, and feed the
+  // cache on the next step exactly as `Decode` does. A row stops on its
+  // terminal id, on a failed sample, on the hook, or after `max_new` steps;
+  // the terminal id is not appended. Rows that stop do not take a slot in the
+  // next column, and a remaining row moves into the freed slot.
   for (int step = 0; step < max_new; ++step) {
-    bool any_active = false;
-    for (int r = 0; r < num_samples; ++r) {
-      if (active[static_cast<std::size_t>(r)] == 0) continue;
-      any_active = true;
+    const int rows = static_cast<int>(active_rows.size());
+    if (rows <= 0) break;
+    for (int j = 0; j < rows; ++j) {
+      input_tokens[static_cast<std::size_t>(j)] = next[static_cast<std::size_t>(
+          active_rows[static_cast<std::size_t>(j)])];
+    }
+    DecodeBatch(model, cache.get(), input_tokens.data(), rows, &logits);
+    for (int j = 0; j < rows; ++j) {
+      const int r = active_rows[static_cast<std::size_t>(j)];
       GeneratedSequence& row = (*out)[static_cast<std::size_t>(r)];
       std::vector<int>& pending = forced[static_cast<std::size_t>(r)];
       const std::size_t head = forced_head[static_cast<std::size_t>(r)];
-      // Draw row `r` and step `step` from their own stream instead of the one
-      // quantile every row and step would otherwise share.
       sample.seed = MixSeed(params.seed, static_cast<std::uint64_t>(r),
                             static_cast<std::uint64_t>(step));
       const int candidate =
-          Decode(model, next[static_cast<std::size_t>(r)],
-                 caches[static_cast<std::size_t>(r)].get(), sample);
+          SampleToken(logits.data() + static_cast<std::size_t>(j) * vocab,
+                      vocab, sample, nullptr);
       if (candidate < 0) {
         active[static_cast<std::size_t>(r)] = 0;
         continue;
@@ -560,8 +861,7 @@ void GenerateBatchWithHook(Model* model, const int* prompt, int prompt_len,
       if (!sampled) {
         forced_head[static_cast<std::size_t>(r)] = head + 1;
       }
-      const int stop =
-          params.stop_ids != nullptr ? params.stop_ids[r] : params.stop_id;
+      const int stop = stops[static_cast<std::size_t>(r)];
       if (stop >= 0 && token == stop) {
         active[static_cast<std::size_t>(r)] = 0;
         continue;
@@ -573,7 +873,21 @@ void GenerateBatchWithHook(Model* model, const int* prompt, int prompt_len,
         active[static_cast<std::size_t>(r)] = 0;
       }
     }
-    if (!any_active) break;
+    int slot = 0;
+    while (slot < static_cast<int>(active_rows.size())) {
+      const int r = active_rows[static_cast<std::size_t>(slot)];
+      if (active[static_cast<std::size_t>(r)] != 0) {
+        ++slot;
+        continue;
+      }
+      const int last = static_cast<int>(active_rows.size()) - 1;
+      if (slot != last) {
+        cache->MoveSlot(slot, last);
+        active_rows[static_cast<std::size_t>(slot)] =
+            active_rows[static_cast<std::size_t>(last)];
+      }
+      active_rows.pop_back();
+    }
   }
 }
 

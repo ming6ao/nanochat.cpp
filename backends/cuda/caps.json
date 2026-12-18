@@ -8,7 +8,7 @@
     {
       "name": "h100",
       "is_device": true,
-      "seam": 5,
+      "seam": 6,
       "compute_major": 9,
       "compute_minor": 0,
       "total_memory_bytes": 85899345920,
@@ -69,7 +69,7 @@
     {
       "name": "h200",
       "is_device": true,
-      "seam": 5,
+      "seam": 6,
       "compute_major": 9,
       "compute_minor": 0,
       "total_memory_bytes": 151397597184,

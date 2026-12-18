@@ -503,7 +503,14 @@ absl::Status RlWorker::StreamBegin(const std::vector<int>& prompts,
   stream_.temperature = temperature;
   stream_.top_k = top_k;
   stream_.seed = seed;
-  stream_.rows.resize(static_cast<std::size_t>(num_prompts) * num_samples);
+  const int num_rows = num_prompts * num_samples;
+  const int capacity = prompt_len + (bos_id >= 0 ? 1 : 0) + max_tokens + 1;
+  stream_.rows.resize(static_cast<std::size_t>(num_rows));
+  stream_.active_rows.reserve(static_cast<std::size_t>(num_rows));
+  stream_.cache = BatchedKvCache::Create(config_, capacity, num_rows);
+  if (stream_.cache == nullptr) {
+    return absl::InternalError("cannot_create_cache");
+  }
   for (int p = 0; p < num_prompts; ++p) {
     std::vector<int> effective;
     if (bos_id >= 0) effective.push_back(bos_id);
@@ -514,18 +521,20 @@ absl::Status RlWorker::StreamBegin(const std::vector<int>& prompts,
     if (effective.empty()) {
       return absl::InvalidArgumentError("empty_prompt");
     }
-    const int capacity = static_cast<int>(effective.size()) + max_tokens + 1;
+    const int row_capacity =
+        static_cast<int>(effective.size()) + max_tokens + 1;
+    std::unique_ptr<KvCache> base = CreateKvCache(config_, row_capacity);
+    if (base == nullptr) {
+      return absl::InternalError("cannot_create_cache");
+    }
+    const int prefill_len = static_cast<int>(effective.size()) - 1;
+    if (prefill_len > 0) {
+      Prefill(model_.get(), effective.data(), prefill_len, base.get());
+    }
     for (int s = 0; s < num_samples; ++s) {
       const int r = p * num_samples + s;
       StreamRow& row = stream_.rows[static_cast<std::size_t>(r)];
-      row.cache = CreateKvCache(config_, capacity);
-      if (row.cache == nullptr) {
-        return absl::InternalError("cannot_create_cache");
-      }
-      const int prefill_len = static_cast<int>(effective.size()) - 1;
-      if (prefill_len > 0) {
-        Prefill(model_.get(), effective.data(), prefill_len, row.cache.get());
-      }
+      stream_.cache->AppendSlot(r, *base);
       row.next = effective.back();
       row.active = true;
       if (!stop_ids.empty()) {
@@ -534,6 +543,7 @@ absl::Status RlWorker::StreamBegin(const std::vector<int>& prompts,
       } else {
         row.stop = stop_id;
       }
+      stream_.active_rows.push_back(r);
     }
   }
   return absl::OkStatus();
@@ -550,9 +560,22 @@ absl::Status RlWorker::StreamStep(const std::vector<int>& forced,
   tokens->assign(static_cast<std::size_t>(rows), -1);
   masks->assign(static_cast<std::size_t>(rows), 0);
   int alive = 0;
-  for (int r = 0; r < rows; ++r) {
+  const int active_count = static_cast<int>(stream_.active_rows.size());
+  std::vector<int> input_tokens(static_cast<std::size_t>(active_count));
+  for (int j = 0; j < active_count; ++j) {
+    const int r = stream_.active_rows[static_cast<std::size_t>(j)];
+    input_tokens[static_cast<std::size_t>(j)] =
+        stream_.rows[static_cast<std::size_t>(r)].next;
+  }
+  std::vector<float> logits;
+  if (active_count > 0) {
+    DecodeBatch(model_.get(), stream_.cache.get(), input_tokens.data(),
+                active_count, &logits);
+  }
+  const int vocab = config_.vocab_size;
+  for (int j = 0; j < active_count; ++j) {
+    const int r = stream_.active_rows[static_cast<std::size_t>(j)];
     StreamRow& row = stream_.rows[static_cast<std::size_t>(r)];
-    if (!row.active) continue;
     SampleParams sample;
     sample.temperature = stream_.temperature;
     sample.top_k = stream_.top_k;
@@ -561,7 +584,8 @@ absl::Status RlWorker::StreamStep(const std::vector<int>& forced,
     sample.seed = StreamMixSeed(StreamMixSeed(stream_.seed, prompt, 0),
                                 sample_index, stream_.step);
     const int candidate =
-        Decode(model_.get(), row.next, row.cache.get(), sample);
+        SampleToken(logits.data() + static_cast<std::size_t>(j) * vocab, vocab,
+                    sample, nullptr);
     if (candidate < 0) {
       row.active = false;
       continue;
@@ -582,9 +606,23 @@ absl::Status RlWorker::StreamStep(const std::vector<int>& forced,
     ++row.emitted;
     if (row.emitted >= stream_.max_tokens) {
       row.active = false;
-    } else {
-      ++alive;
     }
+    if (row.active) ++alive;
+  }
+  int slot = 0;
+  while (slot < static_cast<int>(stream_.active_rows.size())) {
+    const int r = stream_.active_rows[static_cast<std::size_t>(slot)];
+    if (stream_.rows[static_cast<std::size_t>(r)].active) {
+      ++slot;
+      continue;
+    }
+    const int last = static_cast<int>(stream_.active_rows.size()) - 1;
+    if (slot != last) {
+      stream_.cache->MoveSlot(slot, last);
+      stream_.active_rows[static_cast<std::size_t>(slot)] =
+          stream_.active_rows[static_cast<std::size_t>(last)];
+    }
+    stream_.active_rows.pop_back();
   }
   ++stream_.step;
   if (active != nullptr) *active = alive;
@@ -594,6 +632,8 @@ absl::Status RlWorker::StreamStep(const std::vector<int>& forced,
 void RlWorker::StreamEnd() {
   stream_.active = false;
   stream_.rows.clear();
+  stream_.active_rows.clear();
+  stream_.cache.reset();
   stream_.step = 0;
 }
 

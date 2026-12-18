@@ -982,6 +982,8 @@ AttentionParams ToParams(const AttentionShape& shape) {
   params.kv_len = shape.kv_len;
   params.scale = shape.scale;
   params.q_head_major = shape.q_head_major;
+  params.kv_pos_stride = shape.kv_pos_stride;
+  params.kv_batch_stride = shape.kv_batch_stride;
   return params;
 }
 
@@ -1629,6 +1631,8 @@ void BlockForward(const BlockShape& shape, const BlockWeights& weights,
   attn.kv_len = shape.kv_len;
   attn.scale = shape.attn_scale;
   attn.q_head_major = q_heads;
+  attn.kv_pos_stride = shape.attn_kv_pos_stride;
+  attn.kv_batch_stride = shape.attn_kv_batch_stride;
   const ComputeType* attn_k =
       acts.attn_k != nullptr ? acts.attn_k : acts.k_final;
   const ComputeType* attn_v =

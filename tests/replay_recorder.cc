@@ -64,6 +64,8 @@ const char* EntryName(Entry entry) {
       return "Free";
     case Entry::kMemcpy:
       return "Memcpy";
+    case Entry::kCopyRows:
+      return "CopyRows";
     case Entry::kMemset:
       return "Memset";
     case Entry::kSynchronize:
@@ -135,6 +137,7 @@ bool HasDeviceLeg(Entry entry) {
     case Entry::kAlloc:
     case Entry::kFree:
     case Entry::kMemcpy:
+    case Entry::kCopyRows:
     case Entry::kMemset:
     case Entry::kSynchronize:
     case Entry::kGetCaps:
@@ -415,6 +418,28 @@ void Memcpy(void* dst, const void* src, std::size_t bytes, CopyDir dir) {
   R().Out(dst, params.bytes, Elem::kByte);
   R().In(src, params.bytes, Elem::kByte);
   CpuRefMemcpy(dst, src, bytes, dir);
+  R().End();
+}
+
+void CopyRows(void* dst, const void* src, int rows, std::size_t row_bytes,
+              std::int64_t dst_stride_bytes, std::int64_t src_stride_bytes) {
+  ::nanochat::test::replay::scalars::CopyRows params;
+  params.rows = rows;
+  params.row_bytes = static_cast<std::int64_t>(row_bytes);
+  params.dst_stride_bytes = dst_stride_bytes;
+  params.src_stride_bytes = src_stride_bytes;
+  R().Begin(Entry::kCopyRows, &params, sizeof(params));
+  if (rows > 0 && row_bytes > 0) {
+    const std::int64_t dst_span =
+        static_cast<std::int64_t>(rows - 1) * dst_stride_bytes +
+        static_cast<std::int64_t>(row_bytes);
+    const std::int64_t src_span =
+        static_cast<std::int64_t>(rows - 1) * src_stride_bytes +
+        static_cast<std::int64_t>(row_bytes);
+    R().Out(dst, dst_span, Elem::kByte);
+    R().In(src, src_span, Elem::kByte);
+  }
+  CpuRefCopyRows(dst, src, rows, row_bytes, dst_stride_bytes, src_stride_bytes);
   R().End();
 }
 

@@ -125,6 +125,10 @@ struct AttentionShape {
   // q and dq are `[batch, heads, seq, head_dim]`; the caller sets this only
   // when its QkPrep pass wrote that layout.
   bool q_head_major = false;
+  // The key/value layout strides in key/value rows; 0 keeps the contiguous
+  // `[batch, kv_len, kv_heads, head_dim]` layout.
+  int kv_pos_stride = 0;
+  int kv_batch_stride = 0;
 };
 
 void AttentionForward(const AttentionShape& shape, const ComputeType* q,
@@ -318,6 +322,9 @@ struct BlockShape {
   int kv_len = 0;           // 0 => self-attention over `seq`
   float attn_scale = 0.0f;  // <= 0 => 1/sqrt(head_dim)
   bool causal = true;
+  // The attention key/value strides, carried to `AttentionShape`.
+  int attn_kv_pos_stride = 0;
+  int attn_kv_batch_stride = 0;
 };
 
 // Parameter views for one block.

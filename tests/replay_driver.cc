@@ -508,6 +508,7 @@ bool IsMemoryEntry(Entry entry) {
     case Entry::kAlloc:
     case Entry::kFree:
     case Entry::kMemcpy:
+    case Entry::kCopyRows:
     case Entry::kMemset:
     case Entry::kSynchronize:
       return true;
@@ -531,6 +532,20 @@ void ServeMemory(const Record& record) {
       const char* src = Resolve(record, 1);
       if (dst != nullptr && src != nullptr) {
         std::memmove(dst, src, static_cast<std::size_t>(params->bytes));
+      }
+      return;
+    }
+    case Entry::kCopyRows: {
+      const auto* params = Params<scalars::CopyRows>(record.params);
+      char* dst = Resolve(record, 0);
+      const char* src = Resolve(record, 1);
+      if (dst != nullptr && src != nullptr && params->rows > 0) {
+        for (int r = 0; r < params->rows; ++r) {
+          std::memmove(
+              dst + static_cast<std::int64_t>(r) * params->dst_stride_bytes,
+              src + static_cast<std::int64_t>(r) * params->src_stride_bytes,
+              static_cast<std::size_t>(params->row_bytes));
+        }
       }
       return;
     }
@@ -607,6 +622,7 @@ Bound BoundFor(const Record& record) {
       return bound;
     }
     case Entry::kMemcpy:
+    case Entry::kCopyRows:
     case Entry::kMemset:
       bound.exact = true;
       return bound;

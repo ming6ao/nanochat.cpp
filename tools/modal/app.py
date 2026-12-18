@@ -2814,6 +2814,10 @@ PGO_DRIVER = (
     "    if stage == 'rl':\n"
     "        prompts = pl._conversations(corpus)[:int(job.num_prompts)]\n"
     "        marks = [time.monotonic()]\n"
+    "        phases = {}\n"
+    "\n"
+    "        def on_phase(name, seconds):\n"
+    "            phases[name] = phases.get(name, 0.0) + float(seconds)\n"
     "\n"
     "        def on_step(step, loss, grad_norm, rewards):\n"
     "            marks.append(time.monotonic())\n"
@@ -2823,9 +2827,14 @@ PGO_DRIVER = (
     "                        config=shape, max_tokens=int(job.max_tokens),\n"
     "                        temperature=float(job.temperature),\n"
     "                        top_k=int(job.top_k), seed=int(job.seed),\n"
-    "                        on_step=on_step, save_final=False)\n"
+    "                        on_step=on_step, on_phase=on_phase,\n"
+    "                        save_final=False)\n"
     "        answer['step_ms'] = deltas(marks)\n"
     "        answer['stage_seconds'] = sum(answer['step_ms']) / 1000.0\n"
+    "        answer['phase_ms'] = {key: 1000.0 * value\n"
+    "                              for key, value in sorted(phases.items())}\n"
+    "        answer['phase_ms_mean'] = {key: value / max(1, int(steps))\n"
+    "                                   for key, value in answer['phase_ms'].items()}\n"
     "        answer['mean_rewards'] = [float(value)\n"
     "                                  for value in report.mean_rewards]\n"
     "        return answer\n"
@@ -2919,6 +2928,11 @@ def _trace_on(leg: Leg, stage: str, job_json: str, run_id: str,
     trace_dir.mkdir(parents=True, exist_ok=True)
     report = trace_dir / f"{stage}.nsys-rep"
     env = worker_env(source)
+    # The PGO driver runs the stage directly inside the container, without
+    # `tools/nanochat` as a parent, so it states the deliberate unsandboxed
+    # sentinel the worker's entry point requires.
+    env.setdefault("NANOCHAT_SANDBOX_BACKEND", "none")
+    env.setdefault("NANOCHAT_SANDBOX", "off")
     log_path = run_dir / "profile.log"
     status = {}
     sums = list(NSYS_SUM_REPORTS)
@@ -2966,6 +2980,11 @@ def _measure_on(leg: Leg, stage: str, job_json: str, run_id: str,
     base_job = json.loads(job_json)
     _check_gpus(leg, json.dumps(base_job, sort_keys=True))
     env = worker_env(source)
+    # The PGO driver runs the stage directly inside the container, without
+    # `tools/nanochat` as a parent, so it states the deliberate unsandboxed
+    # sentinel the worker's entry point requires.
+    env.setdefault("NANOCHAT_SANDBOX_BACKEND", "none")
+    env.setdefault("NANOCHAT_SANDBOX", "off")
     run_dir = Path(REMOTE_ROOT) / str(run_id)
     run_dir.mkdir(parents=True, exist_ok=True)
     log_path = run_dir / "measure.log"

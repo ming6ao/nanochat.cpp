@@ -311,6 +311,32 @@ void Memcpy(void* dst, const void* src, std::size_t bytes, CopyDir dir) {
   cuda_backend::CheckCuda(cudaMemcpy(dst, src, bytes, kind), "cudaMemcpy");
 }
 
+namespace {
+
+__global__ void CopyRowsKernel(char* __restrict__ dst,
+                               const char* __restrict__ src, int rows,
+                               std::size_t row_bytes,
+                               std::int64_t dst_stride_bytes,
+                               std::int64_t src_stride_bytes) {
+  const int r = blockIdx.x;
+  if (r >= rows) return;
+  char* d = dst + static_cast<std::int64_t>(r) * dst_stride_bytes;
+  const char* s = src + static_cast<std::int64_t>(r) * src_stride_bytes;
+  for (std::size_t i = threadIdx.x; i < row_bytes; i += blockDim.x) {
+    d[i] = s[i];
+  }
+}
+
+}  // namespace
+
+void CopyRows(void* dst, const void* src, int rows, std::size_t row_bytes,
+              std::int64_t dst_stride_bytes, std::int64_t src_stride_bytes) {
+  if (rows <= 0 || row_bytes == 0) return;
+  cuda_backend::Launch(CopyRowsKernel, dim3(rows), dim3(256), 0,
+                       static_cast<char*>(dst), static_cast<const char*>(src),
+                       rows, row_bytes, dst_stride_bytes, src_stride_bytes);
+}
+
 void Memset(void* ptr, int value, std::size_t bytes) {
   if (bytes == 0) return;
   cuda_backend::CheckCuda(cudaMemset(ptr, value, bytes), "cudaMemset");
