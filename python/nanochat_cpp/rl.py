@@ -39,6 +39,7 @@ import collections
 import dataclasses
 import os
 import subprocess
+import time
 from typing import Callable, Sequence
 
 from . import _build, api, chat, data
@@ -434,7 +435,9 @@ def _advantage_batch(rows_tokens: list[list[int]], rows_masks: list[list[int]],
 
 def _stream_rollout(client: _Worker, tokenizer, prompt_rows: Sequence[Sequence[int]],
                     num_samples: int, max_tokens: int, temperature: float,
-                    top_k: int, seed: int, stop_ids: Sequence[int]) -> tuple[list[list[int]], list[list[int]]]:
+                    top_k: int, seed: int, stop_ids: Sequence[int],
+                    on_phase: Callable[[str, float], None] | None = None
+                    ) -> tuple[list[list[int]], list[list[int]]]:
     """Stream one RL rollout and apply the calculator hook on the bridge.
 
     The worker emits one token column per request; the bridge decodes a python
@@ -461,12 +464,18 @@ def _stream_rollout(client: _Worker, tokenizer, prompt_rows: Sequence[Sequence[i
     out_end = _special_id(tokenizer, "<|output_end|>")
     terminator = _special_id(tokenizer, "<|assistant_end|>")
     can_force = min(py_start, py_end, out_start, out_end) >= 0
+    started = time.monotonic()
     client.stream_begin(flat_prompts, prompt_len, num_prompts, num_samples,
                         max_tokens, temperature, top_k, seed, stop_ids, -1)
+    if on_phase is not None:
+        on_phase("rollout_prefill", time.monotonic() - started)
+    decode_seconds = 0.0
     try:
         for _ in range(max_tokens):
             column = [queue.popleft() if queue else -1 for queue in forced]
+            started = time.monotonic()
             reply = client.stream_step(column)
+            decode_seconds += time.monotonic() - started
             tokens = _parse_ints(reply.get("tokens", ""))
             masks = _parse_ints(reply.get("masks", ""))
             if len(tokens) != num_rows or len(masks) != num_rows:
@@ -503,6 +512,8 @@ def _stream_rollout(client: _Worker, tokenizer, prompt_rows: Sequence[Sequence[i
             client.stream_end()
         except RlError:
             pass
+        if on_phase is not None:
+            on_phase("rollout_decode", decode_seconds)
     return tokens_rows, masks_rows
 
 
@@ -544,6 +555,7 @@ def run(task, prompts: Sequence[dict], num_samples: int = DEFAULT_NUM_SAMPLES,
         num_passes: int = 1, examples_per_rank: int | None = None,
         save_final: bool = True,
         on_step: Callable[[int, float, float, list[float]], None] | None = None,
+        on_phase: Callable[[str, float], None] | None = None,
         ) -> RlReport:
     """Run RL for ``steps`` optimizer steps and report the loss trajectory.
 
@@ -644,14 +656,19 @@ def run(task, prompts: Sequence[dict], num_samples: int = DEFAULT_NUM_SAMPLES,
             if tool_forcing:
                 rows_tokens, rows_masks = _stream_rollout(
                     client, tokenizer, padded, num_samples, max_tokens,
-                    temperature, top_k, seed + step - 1, terminals)
+                    temperature, top_k, seed + step - 1, terminals,
+                    on_phase=on_phase)
             else:
+                started = time.monotonic()
                 reply = client.rollout(
                     flat_prompts, prompt_len, num_prompts, num_samples,
                     max_tokens, temperature, top_k, seed + step - 1, terminals,
                     -1, terminal_id)
+                if on_phase is not None:
+                    on_phase("rollout_total", time.monotonic() - started)
                 rows_tokens, rows_masks = _split_rows(
                     reply, num_prompts * num_samples)
+            started = time.monotonic()
             rewards: list[float] = []
             for index in range(num_prompts):
                 for sample in range(num_samples):
@@ -661,15 +678,23 @@ def run(task, prompts: Sequence[dict], num_samples: int = DEFAULT_NUM_SAMPLES,
                                                       rows_masks[row]) if keep])
                     rewards.append(_reward(task_object, prompt_list[index],
                                            completion))
+            if on_phase is not None:
+                on_phase("reward", time.monotonic() - started)
+            started = time.monotonic()
             row_advantages: list[float] = []
             for index in range(num_prompts):
                 group = rewards[index * num_samples:(index + 1) * num_samples]
                 row_advantages.extend(advantages(group))
             tokens, targets, weights, seq = _advantage_batch(
                 rows_tokens, rows_masks, row_advantages)
+            if on_phase is not None:
+                on_phase("advantage", time.monotonic() - started)
+            started = time.monotonic()
             result = client.advantage(tokens, targets, weights,
                                       len(rows_tokens), seq, int(num_passes),
                                       examples_per_rank)
+            if on_phase is not None:
+                on_phase("update", time.monotonic() - started)
             loss = float(result["loss"])
             grad_norm = float(result["grad_norm"])
             losses.append(loss)

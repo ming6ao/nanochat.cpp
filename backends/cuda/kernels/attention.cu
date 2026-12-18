@@ -82,11 +82,31 @@ __host__ __device__ __forceinline__ bool FitsSoftmaxRegisters(int kv_len) {
 }
 constexpr int kTransposeThreads = 256;
 
-// Base of head `h` in the `[batch, heads, seq, kv_len]` score scratch.
+// The context length, and the layout strides of the key/value rows and the
+// score scratch. 0 states the contiguous layout: positions step by one row,
+// batches by `kv_len` rows, and a score row is `kv_len` elements wide.
+__host__ __device__ inline int KvLenOf(const AttentionParams& p) {
+  return p.kv_len > 0 ? p.kv_len : p.seq;
+}
+
+__host__ __device__ inline std::int64_t KvPosStride(const AttentionParams& p) {
+  return p.kv_pos_stride > 0 ? p.kv_pos_stride : 1;
+}
+
+__host__ __device__ inline std::int64_t KvBatchStride(
+    const AttentionParams& p) {
+  return p.kv_batch_stride > 0 ? p.kv_batch_stride : KvLenOf(p);
+}
+
+__host__ __device__ inline int ScoreStrideOf(const AttentionParams& p) {
+  return p.score_stride > 0 ? p.score_stride : KvLenOf(p);
+}
+
+// Base of head `h` in the `[batch, heads, seq, score_stride]` score scratch.
 __host__ __device__ inline std::int64_t ScoreBase(const AttentionParams& p,
                                                   int b, int h) {
-  const int kv_len = p.kv_len > 0 ? p.kv_len : p.seq;
-  return (static_cast<std::int64_t>(b) * p.num_heads + h) * p.seq * kv_len;
+  return (static_cast<std::int64_t>(b) * p.num_heads + h) * p.seq *
+         ScoreStrideOf(p);
 }
 
 // One batched `C = alpha * op(A) * op(B) + beta * C` over contiguous
@@ -186,7 +206,8 @@ __global__ void AttentionSoftmaxForwardKernel(
   const int b = row / (params.seq * params.num_heads);
   const long long qpos = static_cast<long long>(kv_len) - params.seq + t;
   const std::int64_t base =
-      ScoreBase(params, b, h) + static_cast<std::int64_t>(t) * kv_len;
+      ScoreBase(params, b, h) +
+      static_cast<std::int64_t>(t) * ScoreStrideOf(params);
   const ComputeType* srow = scores + base;
   ComputeType* prow = probs + base;
   float* stat =
@@ -194,6 +215,7 @@ __global__ void AttentionSoftmaxForwardKernel(
       (static_cast<std::int64_t>(b) * params.num_heads + h) * params.seq * 2 +
       t * 2;
   const int tid = threadIdx.x;
+  const int score_stride = ScoreStrideOf(params);
 
   float local_max = -CUDART_INF_F;
   for (int j = tid; j < kv_len; j += blockDim.x) {
@@ -202,7 +224,9 @@ __global__ void AttentionSoftmaxForwardKernel(
   }
   const float row_max = BlockReduceMax(local_max);
   if (row_max == -CUDART_INF_F) {
-    for (int j = tid; j < kv_len; j += blockDim.x) prow[j] = ToComputeDev(0.0f);
+    for (int j = tid; j < score_stride; j += blockDim.x) {
+      prow[j] = ToComputeDev(0.0f);
+    }
     if (tid == 0) {
       stat[0] = 0.0f;
       stat[1] = 0.0f;
@@ -211,9 +235,9 @@ __global__ void AttentionSoftmaxForwardKernel(
   }
 
   float local_sum = 0.0f;
-  for (int j = tid; j < kv_len; j += blockDim.x) {
+  for (int j = tid; j < score_stride; j += blockDim.x) {
     float weight = 0.0f;
-    if (KeyAllowedDev(params, qpos, j)) {
+    if (j < kv_len && KeyAllowedDev(params, qpos, j)) {
       weight = expf(AsFloatDev(srow[j]) - row_max);
     }
     prow[j] = ToComputeDev(weight);
@@ -221,7 +245,7 @@ __global__ void AttentionSoftmaxForwardKernel(
   }
   const float sum_exp = BlockReduceSum(local_sum);
   const float inv = 1.0f / sum_exp;
-  for (int j = tid; j < kv_len; j += blockDim.x) {
+  for (int j = tid; j < score_stride; j += blockDim.x) {
     prow[j] = ToComputeDev(AsFloatDev(prow[j]) * inv);
   }
   if (tid == 0) {
@@ -249,7 +273,8 @@ __global__ void AttentionSoftmaxForwardFusedKernel(
   const int b = row / (params.seq * params.num_heads);
   const long long qpos = static_cast<long long>(kv_len) - params.seq + t;
   const std::int64_t base =
-      ScoreBase(params, b, h) + static_cast<std::int64_t>(t) * kv_len;
+      ScoreBase(params, b, h) +
+      static_cast<std::int64_t>(t) * ScoreStrideOf(params);
   const ComputeType* srow = scores + base;
   ComputeType* prow = probs + base;
   float* stat =
@@ -260,6 +285,7 @@ __global__ void AttentionSoftmaxForwardFusedKernel(
       t * 2;
   const int tid = threadIdx.x;
   const int stride = blockDim.x;
+  const int score_stride = ScoreStrideOf(params);
 
   float values[kSoftmaxRowRegisters];
   float local_max = -CUDART_INF_F;
@@ -267,9 +293,11 @@ __global__ void AttentionSoftmaxForwardFusedKernel(
   for (int k = 0; k < kSoftmaxRowRegisters; ++k) {
     const int j = tid + k * stride;
     float value = -CUDART_INF_F;
-    if (j < kv_len && KeyAllowedDev(params, qpos, j)) {
-      value = AsFloatDev(srow[j]);
-      local_max = fmaxf(local_max, value);
+    if (j < score_stride) {
+      if (j < kv_len && KeyAllowedDev(params, qpos, j)) {
+        value = AsFloatDev(srow[j]);
+        local_max = fmaxf(local_max, value);
+      }
     }
     values[k] = value;
   }
@@ -278,7 +306,7 @@ __global__ void AttentionSoftmaxForwardFusedKernel(
 #pragma unroll
     for (int k = 0; k < kSoftmaxRowRegisters; ++k) {
       const int j = tid + k * stride;
-      if (j < kv_len) prow[j] = ToComputeDev(0.0f);
+      if (j < score_stride) prow[j] = ToComputeDev(0.0f);
     }
     if (tid == 0) {
       stat[0] = 0.0f;
@@ -300,7 +328,7 @@ __global__ void AttentionSoftmaxForwardFusedKernel(
 #pragma unroll
   for (int k = 0; k < kSoftmaxRowRegisters; ++k) {
     const int j = tid + k * stride;
-    if (j < kv_len) prow[j] = ToComputeDev(weights[k] * inv);
+    if (j < score_stride) prow[j] = ToComputeDev(weights[k] * inv);
   }
   if (tid == 0) {
     stat[0] = row_max;
@@ -319,7 +347,8 @@ __global__ void AttentionSoftmaxBackwardKernel(
   const int b = row / (params.seq * params.num_heads);
   const long long qpos = static_cast<long long>(kv_len) - params.seq + t;
   const std::int64_t base =
-      ScoreBase(params, b, h) + static_cast<std::int64_t>(t) * kv_len;
+      ScoreBase(params, b, h) +
+      static_cast<std::int64_t>(t) * ScoreStrideOf(params);
   const ComputeType* srow = scores + base;
   ComputeType* prow = probs + base;
   ComputeType* drow = dprobs + base;
@@ -377,7 +406,8 @@ __global__ void AttentionSoftmaxBackwardFusedKernel(
   const int b = row / (params.seq * params.num_heads);
   const long long qpos = static_cast<long long>(kv_len) - params.seq + t;
   const std::int64_t base =
-      ScoreBase(params, b, h) + static_cast<std::int64_t>(t) * kv_len;
+      ScoreBase(params, b, h) +
+      static_cast<std::int64_t>(t) * ScoreStrideOf(params);
   const ComputeType* srow = scores + base;
   ComputeType* prow = probs + base;
   ComputeType* drow = dprobs + base;
@@ -441,7 +471,9 @@ void LaunchSoftmaxForward(const AttentionParams& params,
                           const ComputeType* scores, ComputeType* probs,
                           float* stats, int rows) {
   const int kv_len = params.kv_len > 0 ? params.kv_len : params.seq;
-  if (FitsSoftmaxRegisters(kv_len)) {
+  const int score_stride =
+      params.score_stride > 0 ? params.score_stride : kv_len;
+  if (FitsSoftmaxRegisters(score_stride)) {
     cuda_backend::Launch(AttentionSoftmaxForwardFusedKernel, dim3(rows),
                          dim3(kSoftmaxThreads), 0, params, scores, probs,
                          stats);
@@ -474,21 +506,28 @@ void LaunchSoftmaxBackward(const AttentionParams& params,
 // is the plain transpose when the two counts match. The widening is what lets a
 // batched GEMM cover every head: the seam infers one per-batch stride for the
 // whole call, and shared heads do not step at that stride.
-__global__ void TransposeToHeadsKernel(long long total, int rows, int heads,
-                                       int kv_heads, int dim,
+__global__ void TransposeToHeadsKernel(long long total, int rows, int out_rows,
+                                       int heads, int kv_heads, int dim,
+                                       long long batch_stride_rows,
+                                       long long pos_stride_rows,
                                        const ComputeType* __restrict__ in,
                                        ComputeType* __restrict__ out) {
   const long long i =
       static_cast<long long>(blockIdx.x) * blockDim.x + threadIdx.x;
   if (i >= total) return;
   const int d = i % dim;
-  const int r = (i / dim) % rows;
-  const int h = (i / (dim * rows)) % heads;
+  const int r = (i / dim) % out_rows;
+  const int h = (i / (dim * out_rows)) % heads;
   const int b =
-      static_cast<int>(i / (static_cast<long long>(dim) * rows * heads));
+      static_cast<int>(i / (static_cast<long long>(dim) * out_rows * heads));
+  if (r >= rows) {
+    out[i] = ToComputeDev(0.0f);
+    return;
+  }
   const int kvh = KvHeadDev(h, heads, kv_heads);
-  out[i] =
-      in[((static_cast<long long>(b) * rows + r) * kv_heads + kvh) * dim + d];
+  const long long source_row = static_cast<long long>(b) * batch_stride_rows +
+                               static_cast<long long>(r) * pos_stride_rows;
+  out[i] = in[(source_row * kv_heads + kvh) * dim + d];
 }
 
 // One 16-byte group of `ComputeType` values: four 32-bit words, aligned so the
@@ -524,21 +563,27 @@ bool VectorTranspose(int dim, const ComputeType* in, const ComputeType* out) {
 // a time. The output nests as head outside row, so the flat vector index
 // decodes to `(b, h, r, vector)` in that order.
 __global__ void TransposeToHeadsVectorKernel(
-    long long vectors_per_row, long long total_vectors, int rows, int heads,
-    int kv_heads, const ComputeVector* __restrict__ in,
+    long long vectors_per_row, long long total_vectors, int rows, int out_rows,
+    int heads, int kv_heads, long long batch_stride_rows,
+    long long pos_stride_rows, const ComputeVector* __restrict__ in,
     ComputeVector* __restrict__ out) {
   const long long v =
       static_cast<long long>(blockIdx.x) * blockDim.x + threadIdx.x;
   if (v >= total_vectors) return;
   const int vd = static_cast<int>(v % vectors_per_row);
   const long long row = v / vectors_per_row;
-  const int r = static_cast<int>(row % rows);
-  const long long bh = row / rows;
+  const int r = static_cast<int>(row % out_rows);
+  const long long bh = row / out_rows;
   const int h = static_cast<int>(bh % heads);
   const long long b = bh / heads;
+  if (r >= rows) {
+    out[v] = ComputeVector{};
+    return;
+  }
   const int kvh = KvHeadDev(h, heads, kv_heads);
-  const long long src =
-      ((b * rows + r) * kv_heads + kvh) * vectors_per_row + vd;
+  const long long source_row =
+      b * batch_stride_rows + static_cast<long long>(r) * pos_stride_rows;
+  const long long src = (source_row * kv_heads + kvh) * vectors_per_row + vd;
   out[v] = in[src];
 }
 
@@ -577,22 +622,29 @@ __global__ void TransposeFromHeadsVectorKernel(
 }
 
 void TransposeToHeads(int batch, int rows, int heads, int kv_heads, int dim,
-                      const ComputeType* in, ComputeType* out) {
-  const long long total = static_cast<long long>(batch) * heads * rows * dim;
+                      const ComputeType* in, ComputeType* out,
+                      long long batch_stride_rows = 0,
+                      long long pos_stride_rows = 0, long long out_rows = 0) {
+  const int out_row_count = out_rows > 0 ? static_cast<int>(out_rows) : rows;
+  const long long total =
+      static_cast<long long>(batch) * heads * out_row_count * dim;
   if (total <= 0) return;
+  const long long batch_stride =
+      batch_stride_rows > 0 ? batch_stride_rows : rows;
+  const long long pos_stride = pos_stride_rows > 0 ? pos_stride_rows : 1;
   if (VectorTranspose(dim, in, out)) {
     const long long per_row = dim / kVectorElems;
     const long long vectors = total / kVectorElems;
     cuda_backend::Launch(TransposeToHeadsVectorKernel, dim3(Grid(vectors)),
                          dim3(kTransposeThreads), 0, per_row, vectors, rows,
-                         heads, kv_heads,
-                         reinterpret_cast<const ComputeVector*>(in),
+                         out_row_count, heads, kv_heads, batch_stride,
+                         pos_stride, reinterpret_cast<const ComputeVector*>(in),
                          reinterpret_cast<ComputeVector*>(out));
     return;
   }
   cuda_backend::Launch(TransposeToHeadsKernel, dim3(Grid(total)),
-                       dim3(kTransposeThreads), 0, total, rows, heads, kv_heads,
-                       dim, in, out);
+                       dim3(kTransposeThreads), 0, total, rows, out_row_count,
+                       heads, kv_heads, dim, batch_stride, pos_stride, in, out);
 }
 
 // `[batch, heads, rows, dim]` -> `[batch, rows, kv_heads, dim]`, summing in
@@ -1018,11 +1070,22 @@ void AttentionForward(const AttentionParams& params, const ComputeType* q,
   const float scale = params.scale > 0.0f
                           ? params.scale
                           : 1.0f / sqrtf(static_cast<float>(dim));
-  const std::size_t matrix =
-      static_cast<std::size_t>(params.batch) * heads * params.seq * kv_len;
+  // The score row is padded to a multiple of sixteen elements: the warpgroup
+  // GEMM's contraction atom requires `k` a multiple of sixteen and its
+  // leading dimension a multiple of eight, so a decode step at any context
+  // length uses the one device GEMM path. The padded columns hold zero
+  // probabilities and zero key/value rows.
+  const int score_stride =
+      params.score_stride > 0 ? params.score_stride : ((kv_len + 15) / 16) * 16;
+  const std::size_t matrix = static_cast<std::size_t>(params.batch) * heads *
+                             params.seq * score_stride;
   ComputeType* scores = CachedBuffer(0, 3 * matrix);
   ComputeType* probs = scores + matrix;
   const int rows = params.batch * heads * params.seq;
+  const long long kv_pos_stride = KvPosStride(params);
+  const long long kv_batch_stride = KvBatchStride(params);
+  AttentionParams score_params = params;
+  score_params.score_stride = score_stride;
 
   // One batched call per GEMM, at every head count. Grouped-query attention
   // widens its key and value heads to the query head count first, so the
@@ -1032,7 +1095,7 @@ void AttentionForward(const AttentionParams& params, const ComputeType* q,
   const std::size_t q_elems =
       static_cast<std::size_t>(params.batch) * heads * params.seq * dim;
   const std::size_t k_elems =
-      static_cast<std::size_t>(params.batch) * heads * kv_len * dim;
+      static_cast<std::size_t>(params.batch) * heads * score_stride * dim;
   // The query takes no scratch when the caller passes it head-major: the
   // batched products read that layout already.
   const bool q_heads = params.q_head_major;
@@ -1046,15 +1109,26 @@ void AttentionForward(const AttentionParams& params, const ComputeType* q,
   if (!q_heads) {
     TransposeToHeads(params.batch, params.seq, heads, heads, dim, q, head);
   }
-  TransposeToHeads(params.batch, kv_len, heads, kv_heads, dim, k, kT);
-  TransposeToHeads(params.batch, kv_len, heads, kv_heads, dim, v, vT);
+  TransposeToHeads(params.batch, kv_len, heads, kv_heads, dim, k, kT,
+                   kv_batch_stride, kv_pos_stride, score_stride);
+  TransposeToHeads(params.batch, kv_len, heads, kv_heads, dim, v, vT,
+                   kv_batch_stride, kv_pos_stride, score_stride);
 
   const int batch_heads = params.batch * heads;
-  BatchedGemm(params.seq, kv_len, dim, batch_heads, scale, 0.0f,
-              /*transpose_a=*/false, /*transpose_b=*/true, qT, kT, scores);
-  LaunchSoftmaxForward(params, scores, probs, stats, rows);
-  BatchedGemm(params.seq, dim, kv_len, batch_heads, 1.0f, 0.0f,
-              /*transpose_a=*/false, /*transpose_b=*/false, probs, vT, outT);
+  BatchedGemmStrided(params.seq, kv_len, dim, batch_heads, scale, 0.0f,
+                     /*transpose_a=*/false, /*transpose_b=*/true, qT, kT,
+                     scores, /*lda=*/dim,
+                     static_cast<std::int64_t>(params.seq) * dim,
+                     /*ldb=*/dim, static_cast<std::int64_t>(score_stride) * dim,
+                     /*ldc=*/score_stride,
+                     static_cast<std::int64_t>(params.seq) * score_stride);
+  LaunchSoftmaxForward(score_params, scores, probs, stats, rows);
+  BatchedGemmStrided(params.seq, dim, score_stride, batch_heads, 1.0f, 0.0f,
+                     /*transpose_a=*/false, /*transpose_b=*/false, probs, vT,
+                     outT, /*lda=*/score_stride,
+                     static_cast<std::int64_t>(params.seq) * score_stride,
+                     /*ldb=*/dim, static_cast<std::int64_t>(score_stride) * dim,
+                     /*ldc=*/dim, static_cast<std::int64_t>(params.seq) * dim);
   TransposeFromHeads(params.batch, params.seq, heads, heads, dim, outT, out);
 }
 

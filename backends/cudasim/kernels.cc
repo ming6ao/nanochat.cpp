@@ -36,6 +36,13 @@ namespace kernels {
 // `tools/cuda_sim/emu/emu_caps.cc`: the declaration row that `NANOCHAT_PROFILE`
 // names, with device index 0 and no vendor library.
 
+// --- Device and memory copies ---------------------------------------------
+
+void CopyRows(void* dst, const void* src, int rows, std::size_t row_bytes,
+              std::int64_t dst_stride_bytes, std::int64_t src_stride_bytes) {
+  CpuRefCopyRows(dst, src, rows, row_bytes, dst_stride_bytes, src_stride_bytes);
+}
+
 // --- Library-backed GEMM ---------------------------------------------------
 
 #ifdef NANOCHAT_CUDASIM_REFERENCE_GEMM

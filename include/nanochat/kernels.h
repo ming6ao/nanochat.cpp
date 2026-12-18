@@ -11,7 +11,7 @@
 // never includes a CUDA/HIP header, pointers are always `ComputeType*`, and
 // device streams are opaque.
 //
-// Seam version: 4. The version lives in this header comment rather than in one
+// Seam version: 6. The version lives in this header comment rather than in one
 // symbol, because a backend
 // implements the header as one contract: it is bumped once per change set,
 // under the evolution rules in section 18 of the same document, and a bring-up
@@ -44,6 +44,13 @@
 //      stays `AdamWUpdate`'s and `MuonUpdate`'s. A caller with only a Muon half
 //      states no AdamW records, and one with only an AdamW half states no Muon
 //      group.
+//   6  adds `CopyRows`, the row-strided device copy a batched decode cache
+//      compacts with, and the `kv_pos_stride`, `kv_batch_stride`, and
+//      `score_stride` fields of `AttentionParams`. The two KV strides let a
+//      cache that stores positions and rows in its own order feed attention
+//      without a repack, and `score_stride` aligns the score scratch row for
+//      the warpgroup GEMM at every context length. No existing entry moves and
+//      no pointer changes type.
 // One bump covers one change set, however many symbols that set adds. A worker
 // who later wants a second header edit reports it instead of making it.
 //
@@ -62,7 +69,7 @@ namespace nanochat {
 // The seam version this header declares. One number covers the whole header;
 // backends do not pin versions per family. See the preamble for what each
 // version covers.
-inline constexpr int kKernelSeamVersion = 5;
+inline constexpr int kKernelSeamVersion = 6;
 
 enum class CopyDir {
   kHostToDevice = 0,
@@ -314,6 +321,16 @@ struct AttentionParams {
   // read, so the query transpose leaves the path. k, v, out, dk and dv keep
   // `[batch, seq, heads, head_dim]`.
   bool q_head_major = false;
+  // Additive fields (API freeze): the key/value layout strides in key/value
+  // rows (one row is `num_kv_heads * head_dim` elements), and the row stride
+  // of the score scratch when a backend pads it for the GEMM. 0 means the
+  // contiguous layout: position stride 1, batch stride `kv_len`, score stride
+  // `kv_len`. A cache that stores `[layer][position][row]` passes
+  // `kv_pos_stride = max_rows` and `kv_batch_stride = 1`; the forward reads
+  // them, and backward callers keep the contiguous layout.
+  int kv_pos_stride = 0;
+  int kv_batch_stride = 0;
+  int score_stride = 0;
 };
 
 // The pointwise block. It replaces the former scalar argument list
@@ -497,6 +514,13 @@ namespace kernels {
 void* Alloc(std::size_t bytes);
 void Free(void* ptr);
 void Memcpy(void* dst, const void* src, std::size_t bytes, CopyDir dir);
+// Copies `rows` rows of `row_bytes` bytes from `src` to `dst` on the current
+// stream. Row r starts at `src + r * src_stride_bytes` and
+// `dst + r * dst_stride_bytes`; a stride may exceed `row_bytes`. The copy is
+// ordered against the seam calls after it and is device-to-device in meaning;
+// the CPU and emulated backends execute it immediately.
+void CopyRows(void* dst, const void* src, int rows, std::size_t row_bytes,
+              std::int64_t dst_stride_bytes, std::int64_t src_stride_bytes);
 void Memset(void* ptr, int value, std::size_t bytes);
 void Synchronize();
 Caps GetCaps();

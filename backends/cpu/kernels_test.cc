@@ -659,6 +659,96 @@ TEST(KernelsTest, AttentionWindow) {
       IsOk());
 }
 
+TEST(KernelsTest, CopyRows) {
+  std::vector<char> src(4 * 8);
+  for (std::size_t i = 0; i < src.size(); ++i) {
+    src[i] = static_cast<char>(static_cast<int>(i) + 1);
+  }
+  std::vector<char> dst(4 * 12, 0);
+  kernels::CopyRows(dst.data() + 3, src.data() + 2, 3, 4, 12, 8);
+  kernels::Synchronize();
+  for (int r = 0; r < 4; ++r) {
+    for (int c = 0; c < 12; ++c) {
+      const int d = r * 12 + c;
+      const int expected = (r >= 0 && r < 3 && c >= 3 && c <= 6)
+                               ? static_cast<int>(src[2 + r * 8 + (c - 3)])
+                               : 0;
+      EXPECT_EQ(static_cast<int>(dst[static_cast<std::size_t>(d)]), expected)
+          << "row " << r << " column " << c;
+    }
+  }
+}
+
+// The score stride is padded to sixteen on the device, so a short context
+// exercises both the strided cache layout and the padded softmax row.
+TEST(KernelsTest, AttentionStridedCache) {
+  const int batch = 2;
+  const int seq = 1;
+  const int heads = 2;
+  const int kv_heads = 1;
+  const int dim = 4;
+  const int kv_len = 5;
+  const int max_slots = 3;
+  const int qn = batch * seq * heads * dim;
+  const int kn = batch * kv_len * kv_heads * dim;
+  Rng rng;
+  const std::vector<float> q0 = RandomVec(qn, &rng);
+  const std::vector<float> k0 = RandomVec(kn, &rng);
+  const std::vector<float> v0 = RandomVec(kn, &rng);
+
+  AttentionParams p;
+  p.batch = batch;
+  p.seq = seq;
+  p.num_heads = heads;
+  p.num_kv_heads = kv_heads;
+  p.head_dim = dim;
+  p.causal = true;
+  p.window_left = -1;
+  p.window_right = 0;
+  p.kv_len = kv_len;
+  p.scale = 0.0f;
+
+  std::vector<ComputeType> qs = ToStorage(q0);
+  std::vector<ComputeType> k_contig = ToStorage(k0);
+  std::vector<ComputeType> v_contig = ToStorage(v0);
+  std::vector<ComputeType> out_contig(qn);
+  std::vector<float> stats_contig(batch * heads * seq * 2);
+  kernels::AttentionForward(p, qs.data(), k_contig.data(), v_contig.data(),
+                            out_contig.data(), stats_contig.data());
+
+  const int kv_dim = kv_heads * dim;
+  std::vector<ComputeType> k_strided(static_cast<std::size_t>(kv_len) *
+                                     max_slots * kv_dim);
+  std::vector<ComputeType> v_strided(k_strided.size());
+  for (int b = 0; b < batch; ++b) {
+    for (int j = 0; j < kv_len; ++j) {
+      for (int d = 0; d < kv_dim; ++d) {
+        const int src = (b * kv_len + j) * kv_dim + d;
+        const int dst = (j * max_slots + b) * kv_dim + d;
+        k_strided[static_cast<std::size_t>(dst)] =
+            k_contig[static_cast<std::size_t>(src)];
+        v_strided[static_cast<std::size_t>(dst)] =
+            v_contig[static_cast<std::size_t>(src)];
+      }
+    }
+  }
+  AttentionParams sp = p;
+  sp.kv_pos_stride = max_slots;
+  sp.kv_batch_stride = 1;
+  std::vector<ComputeType> out_strided(qn);
+  std::vector<float> stats_strided(batch * heads * seq * 2);
+  kernels::AttentionForward(sp, qs.data(), k_strided.data(), v_strided.data(),
+                            out_strided.data(), stats_strided.data());
+  EXPECT_TRUE(WorstDiff(out_strided, out_contig) == 0.0f)
+      << "strided cache attention output";
+  float stats_worst = 0.0f;
+  for (std::size_t i = 0; i < stats_contig.size(); ++i) {
+    stats_worst =
+        std::max(stats_worst, std::fabs(stats_strided[i] - stats_contig[i]));
+  }
+  EXPECT_TRUE(stats_worst == 0.0f) << "strided cache attention stats";
+}
+
 TEST(KernelsTest, Pointwise) {
   Rng rng;
   const int n = 5;

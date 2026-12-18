@@ -1,6 +1,7 @@
 #ifndef NANOCHAT_SRC_GENERATE_H_
 #define NANOCHAT_SRC_GENERATE_H_
 
+#include <memory>
 #include <vector>
 
 #include "nanochat/model.h"
@@ -44,6 +45,38 @@ class GenerateHook {
 void GenerateBatchWithHook(Model* model, const int* prompt, int prompt_len,
                            const GenerateParams& params, GenerateHook* hook,
                            std::vector<GeneratedSequence>* out);
+
+// A batched KV cache for the decoding rows of one rollout. Every row owns one
+// slot; at each position the cache stores the slots of that position next to
+// each other, so a batched projection writes the active rows with no copy and
+// a finished row leaves its slot free for a swap with the last active slot.
+class BatchedKvCache {
+ public:
+  virtual ~BatchedKvCache() = default;
+  // `capacity` is the number of positions a sequence may occupy and
+  // `max_slots` is the largest active batch the cache can hold.
+  static std::unique_ptr<BatchedKvCache> Create(const Config& config,
+                                                int capacity, int max_slots);
+  virtual int capacity() const = 0;
+  virtual int max_slots() const = 0;
+  virtual int pos() const = 0;
+  virtual bool has_prev() const = 0;
+  // Copies the prefilled prefix of `prefilled` into `slot` and adopts its
+  // position and previous-embedding state. Every slot of one rollout shares
+  // the same prompt length.
+  virtual void AppendSlot(int slot, const KvCache& prefilled) = 0;
+  // Moves the history of `src` into `dst` across the positions already filled,
+  // so an active row can be moved into a compacted slot after another row
+  // stops.
+  virtual void MoveSlot(int dst, int src) = 0;
+};
+
+// Decodes one token column for the `rows` active slots `0 .. rows-1` and writes
+// the soft-capped logits to `*logits` as `rows * vocab` floats. `tokens` is a
+// host array of `rows` token ids; one token is fed to each slot. The cache
+// advances its shared position by one.
+void DecodeBatch(Model* model, BatchedKvCache* cache, const int* tokens,
+                 int rows, std::vector<float>* logits);
 
 }  // namespace nanochat
 

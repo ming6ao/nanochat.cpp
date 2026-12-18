@@ -30,6 +30,9 @@ namespace kernels {
 void* CpuRefAlloc(std::size_t bytes);
 void CpuRefFree(void* ptr);
 void CpuRefMemcpy(void* dst, const void* src, std::size_t bytes, CopyDir dir);
+void CpuRefCopyRows(void* dst, const void* src, int rows, std::size_t row_bytes,
+                    std::int64_t dst_stride_bytes,
+                    std::int64_t src_stride_bytes);
 void CpuRefMemset(void* ptr, int value, std::size_t bytes);
 void CpuRefSynchronize();
 Caps CpuRefGetCaps();
