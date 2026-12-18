@@ -147,7 +147,8 @@ class CacheTest(unittest.TestCase):
 
 
 class BuildOptionsTest(unittest.TestCase):
-    _NAMES = ("NANOCHAT_CPP_BACKEND", "NANOCHAT_PROFILE", "NANOCHAT_CACHE")
+    _NAMES = ("NANOCHAT_CPP_BACKEND", "NANOCHAT_PROFILE",
+              "NANOCHAT_BUILD_PRECISION", "NANOCHAT_CACHE")
 
     def setUp(self) -> None:
         self._previous = {name: os.environ.get(name) for name in self._NAMES}
@@ -169,6 +170,13 @@ class BuildOptionsTest(unittest.TestCase):
         self.assertEqual(options.precision, "bf16")
         self.assertEqual(options.arch, "sm_90")
         self.assertEqual(options.cache, _build.cache_dir())
+
+    def test_build_precision_overrides_the_profile_row(self) -> None:
+        os.environ["NANOCHAT_PROFILE"] = "h100"
+        os.environ["NANOCHAT_BUILD_PRECISION"] = "fp8"
+        options = _build.BuildOptions.from_env()
+        self.assertEqual(options.precision, "fp8")
+        self.assertEqual(options.arch, "sm_90")
 
     def test_key_changes_with_arch(self) -> None:
         sm75 = _build.BuildOptions.resolve(arch="sm_75")

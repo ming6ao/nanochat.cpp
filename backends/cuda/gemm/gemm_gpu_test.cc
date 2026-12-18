@@ -490,6 +490,8 @@ TEST(GemmGpuTest, Fp8Harness) {
        nanochat::Fp8Format::kE5M2, nanochat::Fp8Format::kE4M3, 0.0f, false},
       {"fp8 wgrad 128x256x128", 128, 256, 128, true, false,
        nanochat::Fp8Format::kE5M2, nanochat::Fp8Format::kE4M3, 0.5f, true},
+      {"fp8 wgrad pretransposed 128x256x128", 128, 256, 128, false, true,
+       nanochat::Fp8Format::kE5M2, nanochat::Fp8Format::kE4M3, 0.5f, true},
       {"fp8 ragged k 128x192x160", 128, 192, 160, false, true,
        nanochat::Fp8Format::kE4M3, nanochat::Fp8Format::kE4M3, 0.0f, false},
   };

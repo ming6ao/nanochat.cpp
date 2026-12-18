@@ -1408,6 +1408,9 @@ BENCHMARKS = {
         "//dev/kernels:qk_prep_bench", "dev/kernels/qk_prep_bench"),
     "step_passes_bench": Benchmark(
         "//dev/kernels:step_passes_bench", "dev/kernels/step_passes_bench"),
+    "fp8_bench": Benchmark(
+        "//dev/kernels:fp8_linear_bench", "dev/kernels/fp8_linear_bench",
+        precision="fp8", arch="sm_90", gpu="a GPU with fp8 tensor cores"),
     # The name is the app's job name; the binary keeps its own file name.
     # `//tools/modal:modal_app_test` refuses a name the app does not hold.
     "decode_bench": Benchmark(

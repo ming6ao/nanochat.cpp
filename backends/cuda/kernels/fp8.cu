@@ -155,6 +155,43 @@ __global__ void CastKernel(const ComputeType* __restrict__ src,
   }
 }
 
+// A 32-by-32 byte tile casts the source and writes it transposed, so the
+// fp8 GEMM operand lands in the k-major layout without a second pass over the
+// quantized bytes. Every source read and every destination write is coalesced.
+constexpr int kFp8TransposeTile = 32;
+__global__ void CastTransposeKernel(const ComputeType* __restrict__ src,
+                                    std::uint8_t* __restrict__ dst, int rows,
+                                    int cols, const float* __restrict__ dequant,
+                                    int e4m3) {
+  __shared__ std::uint8_t tile[kFp8TransposeTile][kFp8TransposeTile + 1];
+  const int r0 = static_cast<int>(blockIdx.y) * kFp8TransposeTile;
+  const int c0 = static_cast<int>(blockIdx.x) * kFp8TransposeTile;
+  const int tx = static_cast<int>(threadIdx.x);  // 0..31
+  const int ty = static_cast<int>(threadIdx.y);  // 0..7
+  const float scale = dequant != nullptr ? 1.0f / dequant[0] : 1.0f;
+  for (int lr = ty; lr < kFp8TransposeTile; lr += 8) {
+    const int r = r0 + lr;
+    if (r >= rows) continue;
+    const int c = c0 + tx;
+    if (c >= cols) continue;
+    const float scaled =
+        cuda_kernels::AsFloatDev(src[static_cast<long long>(r) * cols + c]) *
+        scale;
+    const __nv_fp8_storage_t bits =
+        e4m3 ? __nv_cvt_float_to_fp8(scaled, __NV_SATFINITE, __NV_E4M3)
+             : __nv_cvt_float_to_fp8(scaled, __NV_SATFINITE, __NV_E5M2);
+    tile[lr][tx] = static_cast<std::uint8_t>(bits);
+  }
+  __syncthreads();
+  for (int lc = ty; lc < kFp8TransposeTile; lc += 8) {
+    const int c = c0 + lc;
+    if (c >= cols) continue;
+    const int r = r0 + tx;
+    if (r >= rows) continue;
+    dst[static_cast<long long>(c) * rows + r] = tile[tx][lc];
+  }
+}
+
 __global__ void SetOneKernel(float* value) { value[0] = 1.0f; }
 
 }  // namespace
@@ -186,6 +223,20 @@ void QuantizeFp8(const QuantizeFp8Params& params, const ComputeType* src,
                          dequant);
   }
 
+  const bool transposed = params.layout == Fp8Layout::kTransposed &&
+                          params.rows > 0 && params.cols > 0 &&
+                          static_cast<long long>(params.rows) * params.cols ==
+                              static_cast<long long>(count);
+  if (transposed) {
+    const int blocks_x =
+        (params.cols + kFp8TransposeTile - 1) / kFp8TransposeTile;
+    const int blocks_y =
+        (params.rows + kFp8TransposeTile - 1) / kFp8TransposeTile;
+    cuda_backend::Launch(CastTransposeKernel, dim3(blocks_x, blocks_y),
+                         dim3(kFp8TransposeTile, 8), 0, src, dst, params.rows,
+                         params.cols, dequant, e4m3 ? 1 : 0);
+    return;
+  }
   const int blocks = (count + kFp8Block - 1) / kFp8Block;
   const int grid = blocks < kFp8MaxBlocks ? blocks : kFp8MaxBlocks;
   cuda_backend::Launch(CastKernel, dim3(grid), dim3(kFp8Block), 0, src, dst,

@@ -259,6 +259,8 @@ QK_PREP_BENCH_TARGET = "//dev/kernels:qk_prep_bench"
 QK_PREP_BENCH_BIN = _bazel_bin(QK_PREP_BENCH_TARGET)
 STEP_PASSES_BENCH_TARGET = "//dev/kernels:step_passes_bench"
 STEP_PASSES_BENCH_BIN = _bazel_bin(STEP_PASSES_BENCH_TARGET)
+FP8_BENCH_TARGET = "//dev/kernels:fp8_linear_bench"
+FP8_BENCH_BIN = _bazel_bin(FP8_BENCH_TARGET)
 DECODE_BENCH_TARGET = "//dev/kernels:decode_fused_bench"
 DECODE_BENCH_BIN = _bazel_bin(DECODE_BENCH_TARGET)
 
@@ -293,8 +295,8 @@ BUILD_TARGETS = ("//bindings:nanochat_shared", *STAGE_TARGETS,
                  ATTENTION_TEST_TARGET, GEMM_BENCH_TARGET, GEMM_TEST_TARGET,
                  POINTWISE_BENCH_TARGET, RMS_NORM_BENCH_TARGET,
                  GRAD_NORM_BENCH_TARGET, QK_PREP_BENCH_TARGET,
-                 STEP_PASSES_BENCH_TARGET, DECODE_BENCH_TARGET,
-                 AGREEMENT_TARGET)
+                 STEP_PASSES_BENCH_TARGET, FP8_BENCH_TARGET,
+                 DECODE_BENCH_TARGET, AGREEMENT_TARGET)
 
 #: The files the module graph reads before it needs a package of the tree. The
 #: fetch layer holds these and the tooling, and nothing else, so a source change
@@ -419,6 +421,10 @@ class Leg:
     arch: str
     precision: str
     build: tuple[str, ...]
+    #: The declaration row the container answers as, when it is not ``name``.
+    #: A benchmark-only leg can build at another precision while it answers as
+    #: the one GPU row the backend declares.
+    profile: str = ""
 
     @property
     def capability(self) -> str:
@@ -440,6 +446,11 @@ class Leg:
         """
         return self.gpu_type.lower()
 
+    @property
+    def runtime_profile(self) -> str:
+        """The declared device row the container answers as."""
+        return self.profile or self.name
+
 
 #: The one leg the chain runs. It links the native ring and adds no simulator
 #: define and no fp8 build.
@@ -460,6 +471,15 @@ H100X8 = Leg(name="h100x8", gpu_type="H100", count=8, arch="sm_90",
 #: of the H100 leg; only the declared device row and the Modal GPU type differ.
 H200 = Leg(name="h200", gpu_type="H200", count=1, arch="sm_90", precision="bf16",
            build=H100.build)
+
+#: The fp8 benchmark leg. It builds the fp8 tier and answers as the declared
+#: ``h100`` device row, so the runtime device facts and the fp8 build stay
+#: separate. It is outside :data:`LEGS` and :data:`LEG_ORDER`, so a training
+#: chain never picks it up.
+H100_FP8 = Leg(name="h100_fp8", gpu_type="H100", count=1, arch="sm_90",
+               precision="fp8", profile="h100",
+               build=("--config=cuda", "--define=precision=fp8",
+                      "--@rules_cuda//cuda:archs=sm_90"))
 
 #: The leg by name, and the one the chain runs. A leg outside
 #: :data:`LEG_ORDER` is an image one GPU job names, so a run never picks it up.
@@ -607,7 +627,8 @@ def image_env(leg: Leg) -> dict:
         "NANOCHAT_CPP_BACKEND": "cuda",
         "NANOCHAT_CPP_LIB": LIBRARY,
         **STAGE_ENV,
-        "NANOCHAT_PROFILE": leg.name,
+        "NANOCHAT_PROFILE": leg.runtime_profile,
+        "NANOCHAT_BUILD_PRECISION": leg.precision,
         "NANOCHAT_CACHE": f"{CACHE_ROOT}/{leg.name}",
         "NANOCHAT_SANDBOX_BACKEND": "none",
         "NANOCHAT_TARGET": "local",
@@ -1964,6 +1985,13 @@ def bench_step_passes_h100(argv_json: str = "[]") -> str:
     return _run_in_image(["tools/nanochat", "bench", "--", STEP_PASSES_BENCH_BIN],
                          argv_json, ("classifier:", "embedding:", "value_gate:",
                                      "smear:", "optimizer:"))
+
+
+@_job(H100_FP8, 1800)
+def bench_fp8_h100(argv_json: str = "[]") -> str:
+    """Time the fp8 linear casts, GEMMs, and graph operations on H100."""
+    return _run_in_image(["tools/nanochat", "bench", "--", FP8_BENCH_BIN],
+                         argv_json, ("fp8:",))
 
 
 def prototype_probe(target: str, binary: str, argv_json: str = "[]") -> str:
@@ -3441,6 +3469,9 @@ GPU_JOBS = {
                              "the three QkPrep arms", takes_argv=True),
     "step_passes_bench": GpuJob(bench_step_passes_h100,
                               "the pass families at the selected profile", takes_argv=True),
+    "fp8_bench": GpuJob(bench_fp8_h100,
+                        "the fp8 linear cast, GEMM, and graph benchmark",
+                        takes_argv=True),
     "decode_bench": GpuJob(bench_decode_h100,
                             "the two batch-1 decode paths", takes_argv=True),
     "decode_sanitize": GpuJob(sanitize_decode_h100,

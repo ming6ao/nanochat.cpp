@@ -95,6 +95,24 @@ cuda_binary(
     ],
 )
 
+# The fp8 linear operand, cast, and GEMM benchmark at the production shapes.
+# It requires the fp8 build; a dense build prints a refusal.
+cuda_binary(
+    name = "fp8_linear_bench",
+    srcs = ["fp8_linear_bench.cc"],
+    copts = nanochat_cuda_copts(),
+    host_copts = nanochat_copts(),
+    defines = precision_defines(),
+    host_defines = precision_defines(),
+    deps = [
+        "//backends/cuda:all_kernels",
+        "//backends/cuda/kernels/testing:bench_utils",
+        "//backends/cuda/kernels/testing:row_test_utils",
+        "//include/nanochat:nanochat",
+        "//src/graph:ops",
+    ],
+)
+
 # QkPrep decomposition vs fusion micro-benchmark: one row per arm, timed
 # through the shared protocol, at the prototype shapes and at the model shapes,
 # so a row here joins a row of a per-family benchmark.

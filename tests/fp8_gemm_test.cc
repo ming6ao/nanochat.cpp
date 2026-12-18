@@ -121,6 +121,43 @@ TEST(Fp8GemmTest, Quantize) {
   }
 }
 
+TEST(Fp8GemmTest, QuantizeTransposed) {
+  const int rows = 6;
+  const int cols = 10;
+  const int count = rows * cols;
+  std::vector<ComputeType> source(static_cast<std::size_t>(count));
+  for (int i = 0; i < count; ++i) {
+    source[static_cast<std::size_t>(i)] =
+        nanochat::ComputeFromFloat(NextFloat());
+  }
+  for (Fp8Format format : {Fp8Format::kE4M3, Fp8Format::kE5M2}) {
+    std::vector<std::uint8_t> flat(static_cast<std::size_t>(count));
+    std::vector<std::uint8_t> transposed(static_cast<std::size_t>(count));
+    float flat_dequant = 0.0f;
+    float transposed_dequant = 0.0f;
+    QuantizeFp8Params params;
+    params.count = count;
+    params.format = format;
+    nanochat::kernels::QuantizeFp8(params, source.data(), flat.data(),
+                                   &flat_dequant);
+    params.rows = rows;
+    params.cols = cols;
+    params.layout = nanochat::Fp8Layout::kTransposed;
+    nanochat::kernels::QuantizeFp8(params, source.data(), transposed.data(),
+                                   &transposed_dequant);
+    ExpectNear(transposed_dequant, flat_dequant, flat_dequant * 1e-6,
+               "transposed dequantization matches flat");
+    for (int r = 0; r < rows; ++r) {
+      for (int c = 0; c < cols; ++c) {
+        const std::size_t from = static_cast<std::size_t>(r * cols + c);
+        const std::size_t to = static_cast<std::size_t>(c * rows + r);
+        EXPECT_TRUE(transposed[to] == flat[from])
+            << Format("transposed byte r=%d c=%d matches the flat cast", r, c);
+      }
+    }
+  }
+}
+
 // One scaled GEMM case, checked against a direct triple loop. The output type
 // follows the mode: fp32 for the weight gradient, the compute type otherwise.
 void CheckGemm(const std::string& name, GemmMode mode, int m, int n, int k,

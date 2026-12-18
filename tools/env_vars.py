@@ -42,6 +42,8 @@ ENV_VARS = (
             "the output base the prune tool walks"),
     EnvVar("NANOCHAT_BUILD_LOCK", "cache", "harness", '',
             "the one build lock of the entry point"),
+    EnvVar("NANOCHAT_BUILD_PRECISION", "build", "harness", '',
+            "the build precision a container image declares beside its device row"),
     EnvVar("NANOCHAT_CACHE", "cache", "setting", '~/.cache/nanochat_cpp',
             "the cache root: `<root>/lib` for the library, `<root>/bazel` for Bazel"),
     EnvVar("NANOCHAT_CLONE_URL", "provenance", "setting", 'https://github.com/<repo>',

@@ -221,8 +221,9 @@ class AppTest(unittest.TestCase):
                          ["agreement_h100", "agreement_h200",
                           "attention_bench", "attention_check", "base_bench",
                           "base_bench_multi", "decode_bench",
-                          "decode_sanitize", "eval_bench", "gemm_bench",
-                          "gemm_check", "gemm_profile", "grad_norm_bench",
+                          "decode_sanitize", "eval_bench", "fp8_bench",
+                          "gemm_bench", "gemm_check", "gemm_profile",
+                          "grad_norm_bench",
                           "muon_bench", "muon_check", "muon_profile",
                           "pointwise_bench", "qk_prep_bench",
                           "rms_norm_bench", "step_bench", "step_bench_suite",
@@ -239,6 +240,8 @@ class AppTest(unittest.TestCase):
                          "check_gemm_h100")
         self.assertEqual(module.GPU_JOBS["gemm_bench"].job.__name__,
                          "bench_gemm_h100")
+        self.assertEqual(module.GPU_JOBS["fp8_bench"].job.__name__,
+                         "bench_fp8_h100")
         self.assertEqual(module.GPU_JOBS["muon_bench"].job.__name__,
                          "bench_h100")
         self.assertEqual(module.GPU_JOBS["attention_check"].job.__name__,
@@ -252,7 +255,8 @@ class AppTest(unittest.TestCase):
         for name in ("gemm_bench", "attention_bench", "pointwise_bench",
                      "gemm_profile", "muon_bench",
                      "rms_norm_bench", "grad_norm_bench", "qk_prep_bench",
-                     "step_passes_bench", "decode_bench", "attention_check"):
+                     "step_passes_bench", "fp8_bench", "decode_bench",
+                     "attention_check"):
             self.assertTrue(module.GPU_JOBS[name].takes_argv)
         self.assertFalse(module.GPU_JOBS["gemm_check"].takes_argv)
 
@@ -273,6 +277,12 @@ class AppTest(unittest.TestCase):
         calls = {call["name"]: call for call in sdk.function_calls}
         self.assertIs(calls["bench_gemm_h100"]["image"],
                       module.image_for(module.H100))
+
+    def test_the_fp8_benchmark_runs_on_the_fp8_image(self) -> None:
+        module, sdk = _load_app(with_sdk=True)
+        calls = {call["name"]: call for call in sdk.function_calls}
+        self.assertIs(calls["bench_fp8_h100"]["image"],
+                      module.image_for(module.H100_FP8))
 
     def test_the_gpu_job_lists_its_names_and_refuses_an_unknown_one(self) -> None:
         module, _sdk = _load_app(with_sdk=True)
@@ -341,6 +351,18 @@ class LegTest(unittest.TestCase):
         self.assertEqual((leg.arch, leg.precision), ("sm_90", "bf16"))
         self.assertEqual(leg.capability, "9.0")
 
+    def test_the_fp8_leg_builds_fp8_and_answers_as_h100(self) -> None:
+        leg = self.app.H100_FP8
+        self.assertEqual((leg.name, leg.gpu, leg.count), ("h100_fp8", "H100", 1))
+        self.assertEqual((leg.arch, leg.precision), ("sm_90", "fp8"))
+        self.assertEqual(leg.runtime_profile, "h100")
+        self.assertNotIn(leg, self.app.LEG_ORDER)
+        env = self.app.image_env(leg)
+        self.assertEqual(env["NANOCHAT_PROFILE"], "h100")
+        self.assertEqual(env["NANOCHAT_BUILD_PRECISION"], "fp8")
+        self.assertEqual(env["NANOCHAT_CACHE"],
+                         f"{self.app.CACHE_ROOT}/{leg.name}")
+
     def test_the_h100_flags_are_the_table_of_section_7(self) -> None:
         self.assertEqual(self.app.H100.build,
                          ("--config=cuda", "--define=precision=bf16",
@@ -391,7 +413,8 @@ class ImageTest(unittest.TestCase):
         self.app.image_for(self.app.H100)
         self.assertIs(self.app.image_for(self.app.H100),
                       self.app.image_for(self.app.H100))
-        self.assertEqual(sorted(self.app._IMAGES), ["h100", "h200"])
+        self.assertEqual(sorted(self.app._IMAGES),
+                         ["h100", "h100_fp8", "h200"])
 
     def test_the_h100_image_names_its_row(self) -> None:
         env = self.app.image_env(self.app.H100)
@@ -557,7 +580,7 @@ class ImageTest(unittest.TestCase):
         # Muon device gates are one Function, because one job runs both binaries.
         # The Muon stage's profile is one Function of its own, because a kernel
         # time question asks for sums and not for a rate report.
-        self.assertEqual(len(sdk.function_calls), 31)
+        self.assertEqual(len(sdk.function_calls), 32)
         for keywords in sdk.function_calls:
             volumes = keywords.get("volumes") or {}
             self.assertIn(self.app.CACHE_ROOT, volumes, keywords["name"])
@@ -966,6 +989,7 @@ class PipelineTest(_RemoteFixture):
                                          "bench_base_multi_h100",
                                          "bench_decode_h100",
                                          "bench_eval_h100",
+                                         "bench_fp8_h100",
                                          "bench_gemm_h100",
                                          "bench_grad_norm_h100",
                                          "bench_h100",
@@ -1578,9 +1602,9 @@ class WeightsTest(unittest.TestCase):
         # and `train` adds the stage cache.
         mounted = {call["name"]: call["volumes"]
                    for call in self.sdk.function_calls if "volumes" in call}
-        # 31, the count of Functions: the two WGMMA row sets share one job, and
+        # 32, the count of Functions: the two WGMMA row sets share one job, and
         # the two Muon device gates share one.
-        self.assertEqual(len(mounted), 31)
+        self.assertEqual(len(mounted), 32)
         for name, volumes in mounted.items():
             self.assertIn(self.app.CACHE_ROOT, volumes, name)
         with_runs = sorted(name for name, volumes in mounted.items()

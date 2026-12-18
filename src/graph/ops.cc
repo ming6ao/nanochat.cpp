@@ -629,14 +629,23 @@ void LinearForward(const ComputeType* x, const ComputeType* w, ComputeType* y,
       QuantizeFp8Params quantize;
       quantize.format = Fp8Format::kE4M3;
       quantize.count = static_cast<int>(rows * in);
-      if (!fp8->CachedA(x, quantize.count, static_cast<int>(quantize.format))) {
+      quantize.rows = static_cast<int>(rows);
+      quantize.cols = static_cast<int>(in);
+      quantize.layout = Fp8Layout::kRowMajor;
+      if (!fp8->CachedA(x, quantize.count, static_cast<int>(quantize.format),
+                        static_cast<int>(quantize.layout))) {
         kernels::QuantizeFp8(quantize, x, fp8->a_bytes, fp8->a_scale);
-        fp8->RememberA(x, quantize.count, static_cast<int>(quantize.format));
+        fp8->RememberA(x, quantize.count, static_cast<int>(quantize.format),
+                       static_cast<int>(quantize.layout));
       }
       quantize.count = static_cast<int>(out * in);
-      if (!fp8->CachedB(w, quantize.count, static_cast<int>(quantize.format))) {
+      quantize.rows = static_cast<int>(out);
+      quantize.cols = static_cast<int>(in);
+      if (!fp8->CachedB(w, quantize.count, static_cast<int>(quantize.format),
+                        static_cast<int>(quantize.layout))) {
         kernels::QuantizeFp8(quantize, w, fp8->b_bytes, fp8->b_scale);
-        fp8->RememberB(w, quantize.count, static_cast<int>(quantize.format));
+        fp8->RememberB(w, quantize.count, static_cast<int>(quantize.format),
+                       static_cast<int>(quantize.layout));
       }
       ScaledGemmParams scaled;
       scaled.m = static_cast<int>(rows);
@@ -696,16 +705,24 @@ void LinearWgrad(const ComputeType* x, const ComputeType* dy, float* dw,
       QuantizeFp8Params quantize;
       quantize.format = Fp8Format::kE5M2;
       quantize.count = static_cast<int>(rows * out);
-      if (!fp8->CachedA(dy, quantize.count,
-                        static_cast<int>(quantize.format))) {
+      quantize.rows = static_cast<int>(rows);
+      quantize.cols = static_cast<int>(out);
+      quantize.layout = Fp8Layout::kTransposed;
+      if (!fp8->CachedA(dy, quantize.count, static_cast<int>(quantize.format),
+                        static_cast<int>(quantize.layout))) {
         kernels::QuantizeFp8(quantize, dy, fp8->a_bytes, fp8->a_scale);
-        fp8->RememberA(dy, quantize.count, static_cast<int>(quantize.format));
+        fp8->RememberA(dy, quantize.count, static_cast<int>(quantize.format),
+                       static_cast<int>(quantize.layout));
       }
       quantize.format = Fp8Format::kE4M3;
       quantize.count = static_cast<int>(rows * in);
-      if (!fp8->CachedB(x, quantize.count, static_cast<int>(quantize.format))) {
+      quantize.rows = static_cast<int>(rows);
+      quantize.cols = static_cast<int>(in);
+      if (!fp8->CachedB(x, quantize.count, static_cast<int>(quantize.format),
+                        static_cast<int>(quantize.layout))) {
         kernels::QuantizeFp8(quantize, x, fp8->b_bytes, fp8->b_scale);
-        fp8->RememberB(x, quantize.count, static_cast<int>(quantize.format));
+        fp8->RememberB(x, quantize.count, static_cast<int>(quantize.format),
+                       static_cast<int>(quantize.layout));
       }
       ScaledGemmParams scaled;
       scaled.m = static_cast<int>(out);
@@ -713,7 +730,9 @@ void LinearWgrad(const ComputeType* x, const ComputeType* dy, float* dw,
       scaled.k = static_cast<int>(rows);
       scaled.alpha = 1.0f;
       scaled.beta = 1.0f;
-      scaled.transpose_a = true;
+      // Both transposed operands are already k-major [m, k] and [n, k].
+      scaled.transpose_a = false;
+      scaled.transpose_b = true;
       scaled.fast_accum = false;
       scaled.format_a = Fp8Format::kE5M2;
       scaled.format_b = Fp8Format::kE4M3;
@@ -750,16 +769,28 @@ void LinearDgrad(const ComputeType* dy, const ComputeType* w, ComputeType* dx,
       QuantizeFp8Params quantize;
       quantize.format = Fp8Format::kE5M2;
       quantize.count = static_cast<int>(rows * out);
-      if (!fp8->CachedA(dy, quantize.count,
-                        static_cast<int>(quantize.format))) {
+      quantize.rows = static_cast<int>(rows);
+      quantize.cols = static_cast<int>(out);
+      quantize.layout = Fp8Layout::kRowMajor;
+      if (!fp8->CachedA(dy, quantize.count, static_cast<int>(quantize.format),
+                        static_cast<int>(quantize.layout))) {
         kernels::QuantizeFp8(quantize, dy, fp8->a_bytes, fp8->a_scale);
-        fp8->RememberA(dy, quantize.count, static_cast<int>(quantize.format));
+        fp8->RememberA(dy, quantize.count, static_cast<int>(quantize.format),
+                       static_cast<int>(quantize.layout));
       }
       quantize.format = Fp8Format::kE4M3;
       quantize.count = static_cast<int>(out * in);
-      if (!fp8->CachedB(w, quantize.count, static_cast<int>(quantize.format))) {
+      quantize.rows = static_cast<int>(out);
+      quantize.cols = static_cast<int>(in);
+      // The weight is stored [out, in]. The cast writes its [in, out]
+      // transpose directly, so the GEMM reads a k-major operand and runs no
+      // staging transpose.
+      quantize.layout = Fp8Layout::kTransposed;
+      if (!fp8->CachedB(w, quantize.count, static_cast<int>(quantize.format),
+                        static_cast<int>(quantize.layout))) {
         kernels::QuantizeFp8(quantize, w, fp8->b_bytes, fp8->b_scale);
-        fp8->RememberB(w, quantize.count, static_cast<int>(quantize.format));
+        fp8->RememberB(w, quantize.count, static_cast<int>(quantize.format),
+                       static_cast<int>(quantize.layout));
       }
       ScaledGemmParams scaled;
       scaled.m = static_cast<int>(rows);
@@ -768,7 +799,7 @@ void LinearDgrad(const ComputeType* dy, const ComputeType* w, ComputeType* dx,
       scaled.alpha = 1.0f;
       scaled.beta = accumulate ? 1.0f : 0.0f;
       scaled.transpose_a = false;
-      scaled.transpose_b = false;
+      scaled.transpose_b = true;
       scaled.fast_accum = false;
       scaled.format_a = Fp8Format::kE5M2;
       scaled.format_b = Fp8Format::kE4M3;
