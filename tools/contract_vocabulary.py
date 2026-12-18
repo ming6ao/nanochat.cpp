@@ -223,6 +223,7 @@ SEAM_TIERS: dict[str, tuple[str, str]] = {
     "EmbeddingBackward": ("primitives", "the scatter-add"),
     "SmearForward": ("primitives", "the bigram residual"),
     "SmearBackward": ("primitives", "its backward"),
+    "SmearNormBackward": ("primitives", "fused smear and RMSNorm backward"),
     # The two build-owned training update features.
     "AdamWUpdate": ("stateful", "the `stateful_adamw` bit"),
     "MuonUpdate": ("stateful", "the `stateful_muon` bit"),

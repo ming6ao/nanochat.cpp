@@ -60,6 +60,7 @@ enum class Entry : std::uint8_t {
   kValueGateBackward,
   kSmearForward,
   kSmearBackward,
+  kSmearNormBackward,
   kCount,
 };
 

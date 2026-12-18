@@ -252,17 +252,13 @@ and keep every persistent value in fp32. The parity target is the reference
 
 ### What the tree holds
 
-`backends/cuda/kernels/fp8.cu` holds the quantize side and the shared rounding
-function. `GemmScaledFp8` runs through `cublasLt` in `backends/cuda/gemm.cu`.
-`src/graph/fp8_policy.h` decides which operation is eligible. The CPU backend rounds
-fp8 values without a GPU
-([emulation-engine.md](emulation-engine.md#bf16-and-fp8)).
-
-That GEMM tier is withdrawn in this revision, and its call states the
-withdrawal. No device promises it, and an fp8 build on a device is refused at
-startup, before its first step ([emulation-engine.md](emulation-engine.md), the
-device axis rules). So the fp8 verdict of this tree is the CPU reference's, which
-the numeric trace carries, and it is not a device claim.
+`backends/cuda/kernels/fp8.cu` holds the parallel quantize passes and the shared
+rounding rule. `GemmScaledFp8` runs through the hand warpgroup body in
+`backends/cuda/gemm.cu`, with the 128-byte swizzle and the three dense operand
+forms. `src/graph/fp8_policy.h` decides which operation is eligible and the
+cache of the last quantized operand. The CPU backend rounds fp8 values without
+a GPU, and the H100 and H200 declarations promise the `fp8_storage` and
+`fp8_gemm` pair.
 
 ### The precision tier
 

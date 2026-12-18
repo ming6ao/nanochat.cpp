@@ -154,6 +154,14 @@ void CpuRefSmearBackward(const SmearParams& params, const ComputeType* emb_norm,
                          const ComputeType* d_x0, float* gate_w_grad,
                          float* lambda_grad, ComputeType* de);
 
+void CpuRefSmearNormBackward(const SmearNormBackwardParams& params,
+                             const ComputeType* emb_raw,
+                             const ComputeType* emb_norm,
+                             const ComputeType* gate_w, const float* sig,
+                             const float* rstd, const ComputeType* d_x0,
+                             float* gate_w_grad, float* lambda_grad,
+                             ComputeType* demb);
+
 }  // namespace kernels
 
 // --- The device mesh -------------------------------------------------------

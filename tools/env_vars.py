@@ -56,8 +56,6 @@ ENV_VARS = (
             "the compute type the fixture generator asks the reference for"),
     EnvVar("NANOCHAT_EXPECT_PRECISION", "harness", "harness", '',
             "the precision a test compares its section under"),
-    EnvVar("NANOCHAT_GEMM_FP8", "knob", "knob", '',
-            "the scaled fp8 arm"),
     EnvVar("NANOCHAT_GEMM_LIB", "knob", "knob", '',
             "the GEMM library arm"),
     EnvVar("NANOCHAT_GEMM_THREADS", "knob", "knob", '',

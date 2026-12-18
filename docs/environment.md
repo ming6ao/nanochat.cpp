@@ -57,7 +57,6 @@ the path, or the run has no such record at all.
 | `NANOCHAT_DEST` | `paths` | `setting` | `/kaggle/working/nanochat.cpp` | the clone destination on a free host |
 | `NANOCHAT_DTYPE` | `harness` | `harness` | — | the compute type the fixture generator asks the reference for |
 | `NANOCHAT_EXPECT_PRECISION` | `harness` | `harness` | — | the precision a test compares its section under |
-| `NANOCHAT_GEMM_FP8` | `knob` | `knob` | — | the scaled fp8 arm |
 | `NANOCHAT_GEMM_LIB` | `knob` | `knob` | — | the GEMM library arm |
 | `NANOCHAT_GEMM_THREADS` | `knob` | `knob` | — | the thread count of the GEMM gate |
 | `NANOCHAT_GPU_DEVICES` | `device` | `setting` | `1` | the device count the session sees |

@@ -58,8 +58,10 @@ void TestForwardBackward() {
     std::vector<float> ref_x0(rows * hidden, 0.0f);
     std::vector<float> ref_sig(rows, 0.0f);
     SmearForwardRef(params, emb, gate_w, ref_x0.data(), ref_sig.data());
-    CheckVectorClose(FromStorage(d_x0.Download()), ref_x0, 1e-4, "fwd x0");
-    CheckVectorClose(d_sig.Download(), ref_sig, 1e-4, "fwd sig");
+    CheckVectorClose(FromStorage(d_x0.Download()), ref_x0,
+                     nanochat::kComputeIsBf16 ? 1e-2 : 1e-4, "fwd x0");
+    CheckVectorClose(d_sig.Download(), ref_sig,
+                     nanochat::kComputeIsBf16 ? 1e-2 : 1e-4, "fwd sig");
 
     // The backward accumulates the two parameter gradients, so seed them with a
     // value the kernel has to add to, exactly as the chain does.
@@ -81,9 +83,12 @@ void TestForwardBackward() {
     std::vector<float> ref_lgrad = l_seed;
     SmearBackwardRef(params, emb, gate_w, ref_sig.data(), dy, ref_wgrad.data(),
                      ref_lgrad.data(), ref_de.data());
-    CheckVectorClose(FromStorage(d_de.Download()), ref_de, 1e-4, "bwd de");
-    CheckVectorClose(d_wgrad.Download(), ref_wgrad, 1e-4, "bwd gate_w_grad");
-    CheckVectorClose(d_lgrad.Download(), ref_lgrad, 1e-4, "bwd lambda_grad");
+    CheckVectorClose(FromStorage(d_de.Download()), ref_de,
+                     nanochat::kComputeIsBf16 ? 1e-2 : 1e-4, "bwd de");
+    CheckVectorClose(d_wgrad.Download(), ref_wgrad,
+                     nanochat::kComputeIsBf16 ? 1e-2 : 1e-4, "bwd gate_w_grad");
+    CheckVectorClose(d_lgrad.Download(), ref_lgrad,
+                     nanochat::kComputeIsBf16 ? 1e-2 : 1e-4, "bwd lambda_grad");
 
     // Central differences of the reference forward, against the reference
     // backward: the definition has to be its own gradient before the kernel is
@@ -99,12 +104,81 @@ void TestForwardBackward() {
   }
 }
 
+void TestFusedNormBackward() {
+  Rng rng;
+  for (const SmearParams& shape : kShapes) {
+    const int rows = shape.rows();
+    const int hidden = shape.hidden;
+    SmearParams params = shape;
+    params.lambda = 0.7f;
+    nanochat::RmsNormParams norm;
+    norm.rows = rows;
+    norm.dim = hidden;
+    norm.eps = 1e-6f;
+
+    const std::vector<float> x = RandomVec(rows * hidden, &rng);
+    const std::vector<float> gate_w = RandomVec(shape.channels, &rng);
+    const std::vector<float> d_x0_host = RandomVec(rows * hidden, &rng);
+
+    // Compute the reference forward on the device to obtain the same saved
+    // sigmoid and normalization statistic the fused backward reads.
+    DevBuf<ComputeType> d_raw(ToStorage(x));
+    DevBuf<ComputeType> d_norm(rows * hidden);
+    DevBuf<float> d_rstd(rows);
+    nanochat::kernels::RmsNormForward(norm, d_raw.ptr, d_norm.ptr, d_rstd.ptr);
+    DevBuf<ComputeType> d_x0(rows * hidden);
+    DevBuf<float> d_sig(rows);
+    DevBuf<ComputeType> d_gate_w(ToStorage(gate_w));
+    nanochat::kernels::SmearForward(params, d_norm.ptr, d_gate_w.ptr, d_x0.ptr,
+                                    d_sig.ptr);
+    nanochat::kernels::Synchronize();
+
+    const std::vector<float> w_seed = RandomVec(shape.channels, &rng);
+    const std::vector<float> l_seed = RandomVec(1, &rng);
+    DevBuf<float> old_wgrad(shape.channels);
+    DevBuf<float> old_lgrad(1);
+    DevBuf<float> new_wgrad(shape.channels);
+    DevBuf<float> new_lgrad(1);
+    old_wgrad.Upload(w_seed);
+    old_lgrad.Upload(l_seed);
+    new_wgrad.Upload(w_seed);
+    new_lgrad.Upload(l_seed);
+    DevBuf<ComputeType> d_dx0(ToStorage(d_x0_host));
+
+    DevBuf<ComputeType> old_de(rows * hidden);
+    DevBuf<ComputeType> old_demb(rows * hidden);
+    nanochat::kernels::SmearBackward(params, d_norm.ptr, d_gate_w.ptr,
+                                     d_sig.ptr, d_dx0.ptr, old_wgrad.ptr,
+                                     old_lgrad.ptr, old_de.ptr);
+    nanochat::kernels::RmsNormBackward(norm, d_raw.ptr, old_de.ptr, d_rstd.ptr,
+                                       old_demb.ptr);
+
+    DevBuf<ComputeType> new_demb(rows * hidden);
+    nanochat::kernels::SmearNormBackwardParams fused;
+    fused.smear = params;
+    fused.norm = norm;
+    nanochat::kernels::SmearNormBackward(
+        fused, d_raw.ptr, d_norm.ptr, d_gate_w.ptr, d_sig.ptr, d_rstd.ptr,
+        d_dx0.ptr, new_wgrad.ptr, new_lgrad.ptr, new_demb.ptr);
+    nanochat::kernels::Synchronize();
+
+    CheckVectorClose(FromStorage(new_demb.Download()),
+                     FromStorage(old_demb.Download()), 2e-4,
+                     "fused demb against composition");
+    CheckVectorClose(new_wgrad.Download(), old_wgrad.Download(), 2e-4,
+                     "fused gate_w_grad");
+    CheckVectorClose(new_lgrad.Download(), old_lgrad.Download(), 2e-4,
+                     "fused lambda_grad");
+  }
+}
+
 }  // namespace
 
 int main() {
   nanochat::RequireSandboxOrDie("test");
   std::printf("smear gpu test\n");
   TestForwardBackward();
+  TestFusedNormBackward();
   if (Failures() != 0) {
     std::printf("smear: %d check(s) failed\n", Failures());
     return 1;

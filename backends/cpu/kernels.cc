@@ -2130,6 +2130,92 @@ void SmearBackward(const SmearParams& params, const ComputeType* emb_norm,
   *lambda_grad += static_cast<float>(dlambda);
 }
 
+void SmearNormBackward(const SmearNormBackwardParams& params,
+                       const ComputeType* emb_raw, const ComputeType* emb_norm,
+                       const ComputeType* gate_w, const float* sig,
+                       const float* rstd, const ComputeType* d_x0,
+                       float* gate_w_grad, float* lambda_grad,
+                       ComputeType* demb) {
+  const SmearParams& smear = params.smear;
+  const RmsNormParams& norm = params.norm;
+  if (smear.batch <= 0 || smear.seq <= 0 || smear.hidden <= 0) return;
+  if (smear.hidden < smear.channels || smear.channels <= 0) return;
+  if (norm.rows != smear.rows() || norm.dim != smear.hidden) return;
+  if (emb_raw == nullptr || emb_norm == nullptr || gate_w == nullptr ||
+      sig == nullptr || rstd == nullptr || d_x0 == nullptr ||
+      gate_w_grad == nullptr || lambda_grad == nullptr || demb == nullptr) {
+    return;
+  }
+  const std::int64_t rows = smear.rows();
+  const int row_count = static_cast<int>(rows);
+  const int dim = norm.dim;
+  const int count = row_count * dim;
+  std::vector<ComputeType> de(static_cast<std::size_t>(count));
+  SmearBackward(smear, emb_norm, gate_w, sig, d_x0, gate_w_grad, lambda_grad,
+                de.data());
+  // The CPU backend serves the composition path of the RMSNorm backward,
+  // because it declares no `override_rms_norm` bit. The same primitive steps
+  // and the same roundings keep the fused entry bit-identical to the two
+  // separate calls the model made before the fusion.
+  std::vector<ComputeType> product(static_cast<std::size_t>(count));
+  for (int i = 0; i < count; ++i) {
+    product[static_cast<std::size_t>(i)] = ToCompute(
+        AsFloat(emb_raw[i]) * AsFloat(de[static_cast<std::size_t>(i)]));
+  }
+  std::vector<float> dot(static_cast<std::size_t>(row_count), 0.0f);
+  for (int r = 0; r < row_count; ++r) {
+    const std::int64_t base = static_cast<std::int64_t>(r) * dim;
+    double sum = 0.0;
+    for (int c = 0; c < dim; ++c) {
+      sum += static_cast<double>(
+          AsFloat(product[static_cast<std::size_t>(base + c)]));
+    }
+    dot[static_cast<std::size_t>(r)] = static_cast<float>(sum);
+  }
+  std::vector<ComputeType> rcomp(static_cast<std::size_t>(row_count));
+  std::vector<ComputeType> dotc(static_cast<std::size_t>(row_count));
+  std::vector<ComputeType> c2(static_cast<std::size_t>(row_count));
+  for (int r = 0; r < row_count; ++r) {
+    rcomp[static_cast<std::size_t>(r)] =
+        ToCompute(rstd[static_cast<std::size_t>(r)]);
+    dotc[static_cast<std::size_t>(r)] =
+        ToCompute(dot[static_cast<std::size_t>(r)]);
+    c2[static_cast<std::size_t>(r)] = rcomp[static_cast<std::size_t>(r)];
+  }
+  for (int r = 0; r < row_count; ++r) {
+    const std::size_t idx = static_cast<std::size_t>(r);
+    c2[idx] = ToCompute(AsFloat(c2[idx]) * AsFloat(rcomp[idx]));
+  }
+  for (int r = 0; r < row_count; ++r) {
+    const std::size_t idx = static_cast<std::size_t>(r);
+    c2[idx] = ToCompute(AsFloat(c2[idx]) * AsFloat(dotc[idx]));
+  }
+  for (int r = 0; r < row_count; ++r) {
+    const std::size_t idx = static_cast<std::size_t>(r);
+    c2[idx] = ToCompute((1.0f / static_cast<float>(dim)) * AsFloat(c2[idx]));
+  }
+  for (int r = 0; r < row_count; ++r) {
+    const std::int64_t base = static_cast<std::int64_t>(r) * dim;
+    const float scalar = AsFloat(c2[static_cast<std::size_t>(r)]);
+    for (int c = 0; c < dim; ++c) {
+      const std::int64_t i = base + c;
+      demb[i] = ToCompute(scalar * AsFloat(emb_raw[i]));
+    }
+  }
+  for (int i = 0; i < count; ++i) {
+    demb[i] = ToCompute(-1.0f * AsFloat(demb[i]) +
+                        1.0f * AsFloat(de[static_cast<std::size_t>(i)]));
+  }
+  for (int r = 0; r < row_count; ++r) {
+    const std::int64_t base = static_cast<std::int64_t>(r) * dim;
+    const float rr = AsFloat(rcomp[static_cast<std::size_t>(r)]);
+    for (int c = 0; c < dim; ++c) {
+      const std::int64_t i = base + c;
+      demb[i] = ToCompute(rr * AsFloat(demb[i]));
+    }
+  }
+}
+
 }  // namespace kernels
 
 std::vector<DeviceInfo> EnumerateDevices() {

@@ -476,11 +476,11 @@ std::uint64_t DeclaredFeatureMask(const std::string& device_name) {
 std::string BuildPrecisionRefusal(const Caps& caps) {
   if (!caps.is_device) return std::string();
   if (kBuildPrecision != BuildPrecision::kFp8) return std::string();
+  if (caps.HasFeature(kFeatureFp8Gemm)) return std::string();
   return "this is an fp8 build on device '" + std::string(caps.device_name) +
-         "'. The fp8 GEMM tier is withdrawn in this revision (docs/contract.md)"
-         ", so the run stops here instead of inside its first eligible "
-         "multiply. Its arithmetic had one instantiation, a vendor arm this "
-         "tree no longer carries, so no arm can be named.";
+         "', which does not declare the fp8_gemm capability. Build with "
+         "--config=bf16 for a bf16 device or choose a device that supports "
+         "the fp8 tensor core.";
 }
 
 Caps CapsFromProfile(const DeviceProfile& profile) {

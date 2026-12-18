@@ -219,6 +219,14 @@ void SmearBackward(std::int64_t batch, std::int64_t seq, std::int64_t hidden,
                    const float* sig, ScalarArg lambda, const ComputeType* d_x0,
                    float* gate_w_grad, float* lambda_grad, ComputeType* de);
 
+void SmearNormBackward(std::int64_t batch, std::int64_t seq,
+                       std::int64_t hidden, float eps,
+                       const ComputeType* emb_raw, const ComputeType* emb_norm,
+                       const ComputeType* gate_w, const float* sig,
+                       const float* rstd, ScalarArg lambda,
+                       const ComputeType* d_x0, float* gate_w_grad,
+                       float* lambda_grad, ComputeType* demb);
+
 // ---------------------------------------------------------------------------
 // Backout: subtract a scaled mid-layer residual before the final norm.
 // ---------------------------------------------------------------------------

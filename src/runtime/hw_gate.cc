@@ -39,10 +39,8 @@ absl::Status g_first_failure;
 // Cases run by the last call, so the result counts itself.
 int g_cases = 0;
 
-// The scaled fp8 GEMM cases this gate used to run. The tier is withdrawn and
-// its only instantiation was a vendor arm the tree no longer carries, so the
-// cases are skipped and the count stays, because a reader compares this gate's
-// report with the one before the removal.
+// The scaled fp8 GEMM cases this gate runs when the device reports the
+// `fp8_gemm` bit.
 constexpr int kScaledGemmCases = 6;
 
 void Fail(absl::Status status) {
@@ -96,6 +94,11 @@ float DownloadScalar(const float* device) {
   float value = 0.0f;
   kernels::Memcpy(&value, device, sizeof(float), CopyDir::kDeviceToHost);
   return value;
+}
+
+double DecodeFp8(std::uint8_t bits, Fp8Format format) {
+  return format == Fp8Format::kE4M3 ? static_cast<double>(Fp8E4M3Decode(bits))
+                                    : static_cast<double>(Fp8E5M2Decode(bits));
 }
 
 // Case 1: the fp8 conversion. The device cast must match the shared rounding
@@ -165,6 +168,165 @@ void CheckConversion() {
 
 // One scaled GEMM case against a host triple loop. `fp32_output` selects the
 // weight-gradient output type.
+// One scaled GEMM case against a host triple loop. `fp32_output` selects the
+// weight-gradient output type.
+void CheckScaledGemm(const std::string& name, int m, int n, int k,
+                     bool transpose_a, bool transpose_b, Fp8Format format_a,
+                     Fp8Format format_b, float beta, bool fp32_output) {
+  ++g_cases;
+  const int a_count = m * k;
+  const int b_count = k * n;
+  const int c_count = m * n;
+
+  std::vector<float> a_values(a_count), b_values(b_count);
+  std::uint32_t state = 11u;
+  for (int i = 0; i < a_count; ++i) a_values[i] = NextValue(&state);
+  for (int i = 0; i < b_count; ++i) b_values[i] = NextValue(&state);
+
+  ComputeType* a_source = Upload(a_values);
+  ComputeType* b_source = Upload(b_values);
+  std::uint8_t* a_bytes = static_cast<std::uint8_t*>(
+      kernels::Alloc(static_cast<std::size_t>(a_count)));
+  std::uint8_t* b_bytes = static_cast<std::uint8_t*>(
+      kernels::Alloc(static_cast<std::size_t>(b_count)));
+  float* a_scale = static_cast<float*>(kernels::Alloc(sizeof(float)));
+  float* b_scale = static_cast<float*>(kernels::Alloc(sizeof(float)));
+  if (a_source == nullptr || b_source == nullptr || a_bytes == nullptr ||
+      b_bytes == nullptr || a_scale == nullptr || b_scale == nullptr) {
+    Fail(absl::InternalError(name + ": the buffers allocate"));
+    return;
+  }
+
+  QuantizeFp8Params quantize;
+  quantize.count = a_count;
+  quantize.format = format_a;
+  kernels::QuantizeFp8(quantize, a_source, a_bytes, a_scale);
+  quantize.count = b_count;
+  quantize.format = format_b;
+  kernels::QuantizeFp8(quantize, b_source, b_bytes, b_scale);
+
+  std::vector<std::uint8_t> host_a(static_cast<std::size_t>(a_count));
+  std::vector<std::uint8_t> host_b(static_cast<std::size_t>(b_count));
+  kernels::Memcpy(host_a.data(), a_bytes, static_cast<std::size_t>(a_count),
+                  CopyDir::kDeviceToHost);
+  kernels::Memcpy(host_b.data(), b_bytes, static_cast<std::size_t>(b_count),
+                  CopyDir::kDeviceToHost);
+  const float scale_a = DownloadScalar(a_scale);
+  const float scale_b = DownloadScalar(b_scale);
+
+  const std::size_t element_bytes =
+      fp32_output ? sizeof(float) : sizeof(ComputeType);
+  void* output =
+      kernels::Alloc(static_cast<std::size_t>(c_count) * element_bytes);
+  if (output == nullptr) {
+    Fail(absl::InternalError(name + ": the output buffer allocates"));
+    return;
+  }
+  if (fp32_output) {
+    std::vector<float> initial(static_cast<std::size_t>(c_count), 0.1f);
+    kernels::Memcpy(output, initial.data(),
+                    static_cast<std::size_t>(c_count) * sizeof(float),
+                    CopyDir::kHostToDevice);
+  } else {
+    std::vector<ComputeType> initial(static_cast<std::size_t>(c_count),
+                                     ComputeFromFloat(0.1f));
+    kernels::Memcpy(output, initial.data(),
+                    static_cast<std::size_t>(c_count) * sizeof(ComputeType),
+                    CopyDir::kHostToDevice);
+  }
+
+  ScaledGemmParams params;
+  params.m = m;
+  params.n = n;
+  params.k = k;
+  params.alpha = 1.0f;
+  params.beta = beta;
+  params.transpose_a = transpose_a;
+  params.transpose_b = transpose_b;
+  params.fast_accum = false;
+  params.format_a = format_a;
+  params.format_b = format_b;
+  params.scale_a = a_scale;
+  params.scale_b = b_scale;
+  const GemmMode mode = fp32_output
+                            ? GemmMode::kWgrad
+                            : (transpose_a ? GemmMode::kDgrad
+                                           : (transpose_b ? GemmMode::kForward
+                                                          : GemmMode::kDgrad));
+  kernels::GemmScaledFp8(mode, params, a_bytes, b_bytes, output);
+  kernels::Synchronize();
+
+  std::vector<double> got(static_cast<std::size_t>(c_count));
+  if (fp32_output) {
+    std::vector<float> host(static_cast<std::size_t>(c_count));
+    kernels::Memcpy(host.data(), output,
+                    static_cast<std::size_t>(c_count) * sizeof(float),
+                    CopyDir::kDeviceToHost);
+    for (int i = 0; i < c_count; ++i) {
+      got[static_cast<std::size_t>(i)] = host[static_cast<std::size_t>(i)];
+    }
+  } else {
+    const std::vector<ComputeType> host =
+        DownloadCompute(static_cast<const ComputeType*>(output),
+                        static_cast<std::size_t>(c_count));
+    for (int i = 0; i < c_count; ++i) {
+      got[static_cast<std::size_t>(i)] =
+          ComputeToFloat(host[static_cast<std::size_t>(i)]);
+    }
+  }
+
+  double worst = 0.0;
+  for (int i = 0; i < m; ++i) {
+    for (int j = 0; j < n; ++j) {
+      double acc = 0.0;
+      for (int p = 0; p < k; ++p) {
+        const double av =
+            DecodeFp8(transpose_a ? host_a[static_cast<std::size_t>(p) * m + i]
+                                  : host_a[static_cast<std::size_t>(i) * k + p],
+                      format_a);
+        const double bv =
+            DecodeFp8(transpose_b ? host_b[static_cast<std::size_t>(j) * k + p]
+                                  : host_b[static_cast<std::size_t>(p) * n + j],
+                      format_b);
+        acc += av * bv;
+      }
+      const std::size_t index = static_cast<std::size_t>(i) * n + j;
+      const double expected = acc * scale_a * scale_b + beta * 0.1;
+      const double error = std::fabs(got[index] - expected);
+      const double relative = error / (std::fabs(expected) + 1.0);
+      if (relative > worst) worst = relative;
+    }
+  }
+  if (worst > 5e-2) {
+    Fail(absl::InternalError(Format(
+        "%s: worst relative error %.3g is above 5e-2", name.c_str(), worst)));
+  }
+
+  kernels::Free(a_source);
+  kernels::Free(b_source);
+  kernels::Free(a_bytes);
+  kernels::Free(b_bytes);
+  kernels::Free(a_scale);
+  kernels::Free(b_scale);
+  kernels::Free(output);
+}
+
+void CheckScaledGemmCases() {
+  CheckScaledGemm("forward E4M3", 32, 32, 32, /*transpose_a=*/false,
+                  /*transpose_b=*/true, Fp8Format::kE4M3, Fp8Format::kE4M3,
+                  /*beta=*/0.0f, /*fp32_output=*/false);
+  CheckScaledGemm("dgrad E5M2/E4M3", 32, 32, 32, false, false, Fp8Format::kE5M2,
+                  Fp8Format::kE4M3, 0.0f, false);
+  CheckScaledGemm("wgrad E5M2/E4M3", 32, 32, 32, /*transpose_a=*/true, false,
+                  Fp8Format::kE5M2, Fp8Format::kE4M3, /*beta=*/0.5f, true);
+  CheckScaledGemm("layout non-square", 16, 48, 32, false, true,
+                  Fp8Format::kE4M3, Fp8Format::kE4M3, 0.0f, false);
+  CheckScaledGemm("forward beta", 16, 64, 64, false, true, Fp8Format::kE4M3,
+                  Fp8Format::kE4M3, 0.5f, false);
+  CheckScaledGemm("wgrad non-square", 48, 32, 64, true, false, Fp8Format::kE5M2,
+                  Fp8Format::kE4M3, 0.0f, true);
+}
+
 // Case 7: the attention forward at one small causal shape, against a naive
 // host softmax.
 void CheckAttention() {
@@ -266,20 +428,20 @@ HardwareGateResult RunHardwareCorrectnessGate() {
   g_cases = 0;
 
   CheckConversion();
-  // The scaled fp8 GEMM cases are skipped, and the reason is the tree and not
-  // the device: the tier is withdrawn (docs/kernels.md Part 3 section 4 and
-  // docs/contract.md), its only instantiation was a vendor arm, and
-  // `GemmScaledFp8` states that withdrawal instead of computing. The quantizer
-  // the tier kept is still checked, by `CheckConversion`.
   const Caps caps = kernels::GetCaps();
-  const int skipped = kScaledGemmCases;
-  const std::string skipped_reason = Format(
-      "the scaled fp8 tier is withdrawn in this revision, and its arithmetic "
-      "had one instantiation: a vendor arm the tree no longer carries (this "
-      "device reports %d.%d)",
-      caps.compute_major, caps.compute_minor);
-  std::fprintf(stderr, "hw gate: skipped %d fp8 cases: %s\n", skipped,
-               skipped_reason.c_str());
+  int skipped = 0;
+  std::string skipped_reason;
+  if (caps.HasFeature(kFeatureFp8Gemm)) {
+    CheckScaledGemmCases();
+  } else {
+    skipped = kScaledGemmCases;
+    skipped_reason = Format(
+        "the fp8 scaled GEMM needs the fp8_gemm capability, and this device "
+        "reports %d.%d",
+        caps.compute_major, caps.compute_minor);
+    std::fprintf(stderr, "hw gate: skipped %d fp8 cases: %s\n", skipped,
+                 skipped_reason.c_str());
+  }
   CheckAttention();
 
   HardwareGateResult result;

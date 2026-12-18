@@ -64,7 +64,7 @@
     },
     "GemmScaledFp8": {
       "status": "delegated",
-      "reason": "the library policy hands it to the CPU backend, which sits in the same binary: its one device body is `gemm.cu`'s `cublasLtMatmul` call, and a vendor library call is not device code, so there is nothing for the host compiler to build and nothing for a value comparison to judge. The call shape is the interposer's, and the fp8 tier is withdrawn"
+      "reason": "the emulated backend forwards the scaled fp8 GEMM to the CPU reference. The CUDA body is the hand warpgroup fp8 tile, and a device value comparison is the H100 hardware gate and gemm_gpu_test"
     },
     "GemmWgrad": {
       "status": "compared",
@@ -145,6 +145,10 @@
     "SmearBackward": {
       "status": "compared",
       "emulated": "EmuSmearBackward"
+    },
+    "SmearNormBackward": {
+      "status": "compared",
+      "emulated": "EmuSmearNormBackward"
     },
     "SmearForward": {
       "status": "compared",

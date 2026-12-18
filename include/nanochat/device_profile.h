@@ -134,11 +134,9 @@ std::string DeviceNameError(const std::string& device_name);
 
 // The build-precision gate that a stage binary applies once at startup.
 //
-// An fp8 build on a device is refused here, because this revision withdrew the
-// fp8 GEMM tier (`docs/contract.md`): the run would otherwise pass a capability
-// check and stop inside its first eligible multiply. A run that names its arm
-// through `NANOCHAT_GEMM_FP8` is the one exception, because naming the arm is
-// how a measurement reaches the tier. A CPU build is never refused.
+// An fp8 build needs the device's `fp8_gemm` capability; a device that does
+// not declare it is refused before its first step. A CPU build is never
+// refused.
 //
 // Answers an empty string when the build may run, and the reason when it may
 // not.

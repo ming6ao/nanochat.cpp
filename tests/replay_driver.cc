@@ -48,6 +48,7 @@ using ::nanochat::kernels::EmuRowReduce;
 using ::nanochat::kernels::EmuScalarDot;
 using ::nanochat::kernels::EmuSmearBackward;
 using ::nanochat::kernels::EmuSmearForward;
+using ::nanochat::kernels::EmuSmearNormBackward;
 using ::nanochat::kernels::EmuSpanReduce;
 using ::nanochat::kernels::EmuSumFp32;
 using ::nanochat::kernels::EmuValueGateBackward;
@@ -485,6 +486,15 @@ void Dispatch(const Record& record) {
                        As<const float>(record, 2),
                        As<const ComputeType>(record, 3), As<float>(record, 4),
                        As<float>(record, 5), As<ComputeType>(record, 6));
+      return;
+    case Entry::kSmearNormBackward:
+      EmuSmearNormBackward(
+          *Params<kernels::SmearNormBackwardParams>(storage),
+          As<const ComputeType>(record, 0), As<const ComputeType>(record, 1),
+          As<const ComputeType>(record, 2), As<const float>(record, 3),
+          As<const float>(record, 4), As<const ComputeType>(record, 5),
+          As<float>(record, 6), As<float>(record, 7),
+          As<ComputeType>(record, 8));
       return;
     case Entry::kQuantizeFp8:
       EmuQuantizeFp8(*Params<QuantizeFp8Params>(storage),
