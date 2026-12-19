@@ -51,6 +51,11 @@ constexpr cudaError_t kCudaErrorInvalidResourceHandle = 33;
 // fused Muon driver acts on instead of reporting.
 constexpr cudaError_t kCudaErrorCooperativeLaunchTooLarge = 720;
 
+// The stream and event flags the backend's overlap lane passes. The values are
+// the vendor ABI's in CUDA 12.
+constexpr unsigned int kCudaStreamNonBlocking = 0x01;
+constexpr unsigned int kCudaEventDisableTiming = 0x02;
+
 // The device attributes the fused driver asks about, at CUDA 12's values: the
 // multiprocessor count sizes the persistent grid, and
 // `cudaDevAttrCooperativeLaunch` decides whether a cooperative launch is
@@ -194,6 +199,13 @@ void __cudaRegisterFunction(void** handle, const void* host_function,
                             const char* device_name, int thread_limit,
                             void* tid, void* bid, void* block_dim,
                             void* grid_dim, int* warp_size);
+// The overlap lane's stream and event surface.
+cudaError_t cudaStreamCreateWithFlags(cudaStream_t* stream, unsigned int flags);
+cudaError_t cudaStreamDestroy(cudaStream_t stream);
+cudaError_t cudaEventCreateWithFlags(cudaEvent_t* event, unsigned int flags);
+cudaError_t cudaEventDestroy(cudaEvent_t event);
+cudaError_t cudaStreamWaitEvent(cudaStream_t stream, cudaEvent_t event,
+                                unsigned int flags);
 
 // The cuBLAS entry points the backend uses.
 cublasStatus_t cublasCreate_v2(cublasHandle_t* handle);

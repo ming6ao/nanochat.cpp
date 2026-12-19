@@ -730,16 +730,23 @@ void RmsNormBackward(const RmsNormParams& params, const ComputeType* x,
   for (int r = 0; r < rows; ++r) {
     const std::int64_t base = static_cast<std::int64_t>(r) * dim;
     const float r_row = rstd[r];
+    // Mirror the composition's primitive steps and roundings: the product is
+    // rounded to the compute type before the double sum, and the row
+    // coefficient is formed in the same float multiplication order. This keeps
+    // the fused entry bit-identical to the composition.
     double dot = 0.0;
     for (int d = 0; d < dim; ++d) {
-      dot += static_cast<double>(AsFloat(x[base + d])) *
-             static_cast<double>(AsFloat(dy[base + d]));
+      const ComputeType product =
+          ToCompute(AsFloat(x[base + d]) * AsFloat(dy[base + d]));
+      dot += static_cast<double>(AsFloat(product));
     }
-    const float coeff =
-        r_row * r_row * r_row * static_cast<float>(dot) * inv_dim;
+    const float dot_f = static_cast<float>(dot);
+    const float c2 = inv_dim * (r_row * r_row * dot_f);
     for (int d = 0; d < dim; ++d) {
       const float xv = AsFloat(x[base + d]);
-      dx[base + d] = ToCompute(r_row * AsFloat(dy[base + d]) - coeff * xv);
+      const float dyv = AsFloat(dy[base + d]);
+      const float term = -1.0f * (c2 * xv) + 1.0f * dyv;
+      dx[base + d] = ToCompute(r_row * term);
     }
   }
 }

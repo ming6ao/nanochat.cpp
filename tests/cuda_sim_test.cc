@@ -27,6 +27,9 @@
 // refusal a grid above the mock's residency earns, which is the one launch
 // failure the fused driver answers with its phase fallback.
 //
+// And the overlap lane's runtime surface: the flags stream and event
+// constructors and the stream wait are exported and recorded.
+//
 // This is not a binding test: nothing here links the CUDA backend or exercises
 // `LD_PRELOAD`. That path is `//tests:cuda_sim_preload_test`, which
 // `//tests:sim_api` runs, and it is what derives the tensor-core compute-type
@@ -331,6 +334,36 @@ TEST(CudaSimTest, FusedRuntimeNames) {
       << "the refusal is not recorded as an accepted launch";
 }
 
+TEST(CudaSimTest, LaneRuntimeSurface) {
+  cudaStream_t stream = nullptr;
+  cudaEvent_t event = nullptr;
+  EXPECT_TRUE(cudaStreamCreateWithFlags(&stream, kCudaStreamNonBlocking) ==
+              kCudaSuccess)
+      << "cudaStreamCreateWithFlags succeeds";
+  EXPECT_TRUE(stream != nullptr) << "the stream handle is non-null";
+  EXPECT_TRUE(cudaEventCreateWithFlags(&event, kCudaEventDisableTiming) ==
+              kCudaSuccess)
+      << "cudaEventCreateWithFlags succeeds";
+  EXPECT_TRUE(event != nullptr) << "the event handle is non-null";
+  EXPECT_TRUE(cudaStreamWaitEvent(stream, event, 0) == kCudaSuccess)
+      << "cudaStreamWaitEvent succeeds";
+  const std::string stream_line = FindRecord(
+      nanochat_sim_log(), "cudaStreamCreateWithFlags", {"\"flags\":1"});
+  EXPECT_TRUE(!stream_line.empty()) << "the stream creation records its flags";
+  const std::string event_line = FindRecord(
+      nanochat_sim_log(), "cudaEventCreateWithFlags", {"\"flags\":2"});
+  EXPECT_TRUE(!event_line.empty()) << "the event creation records its flags";
+  const std::string wait_line = FindRecord(
+      nanochat_sim_log(), "cudaStreamWaitEvent", {"\"verdict\":\"ok\""});
+  EXPECT_TRUE(!wait_line.empty()) << "the stream wait is recorded";
+  EXPECT_TRUE(cudaStreamCreateWithFlags(nullptr, 0) != kCudaSuccess)
+      << "a null stream out-pointer is rejected";
+  EXPECT_TRUE(cudaEventCreateWithFlags(nullptr, 0) != kCudaSuccess)
+      << "a null event out-pointer is rejected";
+  EXPECT_TRUE(cudaEventDestroy(event) == kCudaSuccess);
+  EXPECT_TRUE(cudaStreamDestroy(stream) == kCudaSuccess);
+}
+
 TEST(CudaSimTest, AllocationBounds) {
   // Freeing an untracked pointer is an error, not a crash.
   int on_the_stack = 0;
@@ -516,26 +549,163 @@ TEST(CudaSimTest, LeadingDimensionRule) {
   EXPECT_TRUE(cublasDestroy(handle) == kCublasStatusSuccess);
 }
 
-// The fp8 capability rule, as a negative case: the scaled fp8 tier is withdrawn
-// in this revision, so no declaration row promises it, and the interposer must
-// refuse an fp8 call rather than record it as accepted. The later fp8 rules --
-// the compute type, the fp32 accumulator, the two scale pointers, and their
-// finiteness -- sit behind this one, and each of them is the case a device that
-// does declare fp8 would reach.
-TEST(CudaSimTest, Fp8CallIsRefusedWhileNoDeviceDeclaresIt) {
+// The fp8 operand rules on a device that declares fp8. A valid call is
+// accepted, and each rule rejects one malformed call. The old capability
+// refusal is its own test below.
+TEST(CudaSimTest, Fp8MatmulRules) {
+  cublasLtHandle_t light_handle = nullptr;
+  ASSERT_TRUE(cublasLtCreate(&light_handle) == kCublasStatusSuccess)
+      << "cublasLtCreate succeeds";
+  cublasLtMatrixLayout_t a_desc = nullptr;
+  cublasLtMatrixLayout_t b_desc = nullptr;
+  cublasLtMatrixLayout_t c_desc = nullptr;
+  cublasLtMatrixLayout_t c16_desc = nullptr;
+  ASSERT_TRUE(cublasLtMatrixLayoutCreate(&a_desc, kCudaR8FE4M3, 16, 64, 64) ==
+              kCublasStatusSuccess);
+  ASSERT_TRUE(cublasLtMatrixLayoutCreate(&b_desc, kCudaR8FE4M3, 64, 32, 32) ==
+              kCublasStatusSuccess);
+  ASSERT_TRUE(cublasLtMatrixLayoutCreate(&c_desc, kCudaR32F, 16, 32, 32) ==
+              kCublasStatusSuccess);
+  ASSERT_TRUE(cublasLtMatrixLayoutCreate(&c16_desc, kCudaR16F, 16, 32, 32) ==
+              kCublasStatusSuccess);
+  std::vector<std::uint8_t> a_bytes(16 * 64, 0);
+  std::vector<std::uint8_t> b_bytes(64 * 32, 0);
+  std::vector<float> c_values(16 * 32, 0.0f);
+  const float alpha = 1.0f;
+  const float beta = 0.0f;
+  const float scale = 448.0f;
+  const float* a_scale = &scale;
+  const float* b_scale = &scale;
+
+  cublasLtMatmulDesc_t desc = nullptr;
+  ASSERT_TRUE(cublasLtMatmulDescCreate(&desc, kCublasCompute32F, kCudaR32F) ==
+              kCublasStatusSuccess)
+      << "the fp32 accumulate and scale type is accepted";
+  ASSERT_TRUE(cublasLtMatmulDescSetAttribute(desc, kCublasLtDescAScalePointer,
+                                             &a_scale, sizeof(a_scale)) ==
+              kCublasStatusSuccess);
+  ASSERT_TRUE(cublasLtMatmulDescSetAttribute(desc, kCublasLtDescBScalePointer,
+                                             &b_scale, sizeof(b_scale)) ==
+              kCublasStatusSuccess);
+
+  const int before = nanochat_sim_record_count();
+  EXPECT_TRUE(cublasLtMatmul(light_handle, desc, &alpha, a_bytes.data(), a_desc,
+                             b_bytes.data(), b_desc, &beta, c_values.data(),
+                             c_desc, c_values.data(), c_desc, nullptr, nullptr,
+                             0, nullptr) == kCublasStatusSuccess)
+      << "a valid fp8 call is accepted on an fp8 device";
+  EXPECT_TRUE(nanochat_sim_record_count() > before);
+  std::string line = FindRecord(nanochat_sim_log(), "cublasLtMatmul",
+                                {"\"fp8\":true", "\"verdict\":\"ok\""});
+  EXPECT_TRUE(!line.empty()) << nanochat_sim_log();
+
+  // A non-fp32 compute type.
+  cublasLtMatmulDesc_t desc16 = nullptr;
+  ASSERT_TRUE(cublasLtMatmulDescCreate(&desc16, kCublasCompute16F, kCudaR32F) ==
+              kCublasStatusSuccess);
+  ASSERT_TRUE(cublasLtMatmulDescSetAttribute(desc16, kCublasLtDescAScalePointer,
+                                             &a_scale, sizeof(a_scale)) ==
+              kCublasStatusSuccess);
+  ASSERT_TRUE(cublasLtMatmulDescSetAttribute(desc16, kCublasLtDescBScalePointer,
+                                             &b_scale, sizeof(b_scale)) ==
+              kCublasStatusSuccess);
+  EXPECT_TRUE(cublasLtMatmul(light_handle, desc16, &alpha, a_bytes.data(),
+                             a_desc, b_bytes.data(), b_desc, &beta,
+                             c_values.data(), c_desc, c_values.data(), c_desc,
+                             nullptr, nullptr, 0,
+                             nullptr) != kCublasStatusSuccess)
+      << "an fp8 call must accumulate in fp32";
+  line = FindRecord(
+      nanochat_sim_log(), "cublasLtMatmul",
+      {"\"fp8\":true", "fp8 call must accumulate with CUBLAS_COMPUTE_32F"});
+  EXPECT_TRUE(!line.empty()) << nanochat_sim_log();
+
+  // A non-fp32 output layout.
+  EXPECT_TRUE(cublasLtMatmul(light_handle, desc, &alpha, a_bytes.data(), a_desc,
+                             b_bytes.data(), b_desc, &beta, c_values.data(),
+                             c16_desc, c_values.data(), c16_desc, nullptr,
+                             nullptr, 0, nullptr) != kCublasStatusSuccess)
+      << "an fp8 call must write an fp32 accumulator";
+  line =
+      FindRecord(nanochat_sim_log(), "cublasLtMatmul",
+                 {"\"fp8\":true", "fp8 call must write an fp32 accumulator"});
+  EXPECT_TRUE(!line.empty()) << nanochat_sim_log();
+
+  // Missing scale pointers.
+  cublasLtMatmulDesc_t desc_missing = nullptr;
+  ASSERT_TRUE(cublasLtMatmulDescCreate(&desc_missing, kCublasCompute32F,
+                                       kCudaR32F) == kCublasStatusSuccess);
+  EXPECT_TRUE(cublasLtMatmul(light_handle, desc_missing, &alpha, a_bytes.data(),
+                             a_desc, b_bytes.data(), b_desc, &beta,
+                             c_values.data(), c_desc, c_values.data(), c_desc,
+                             nullptr, nullptr, 0,
+                             nullptr) != kCublasStatusSuccess)
+      << "an fp8 call needs both scale pointers";
+  line = FindRecord(nanochat_sim_log(), "cublasLtMatmul",
+                    {"\"fp8\":true", "fp8 call is missing a scale pointer"});
+  EXPECT_TRUE(!line.empty()) << nanochat_sim_log();
+
+  // A non-positive scale.
+  const float zero_scale = 0.0f;
+  const float* zero_scale_ptr = &zero_scale;
+  cublasLtMatmulDesc_t desc_bad_scale = nullptr;
+  ASSERT_TRUE(cublasLtMatmulDescCreate(&desc_bad_scale, kCublasCompute32F,
+                                       kCudaR32F) == kCublasStatusSuccess);
+  ASSERT_TRUE(cublasLtMatmulDescSetAttribute(
+                  desc_bad_scale, kCublasLtDescAScalePointer, &zero_scale_ptr,
+                  sizeof(zero_scale_ptr)) == kCublasStatusSuccess);
+  ASSERT_TRUE(cublasLtMatmulDescSetAttribute(
+                  desc_bad_scale, kCublasLtDescBScalePointer, &b_scale,
+                  sizeof(b_scale)) == kCublasStatusSuccess);
+  EXPECT_TRUE(cublasLtMatmul(light_handle, desc_bad_scale, &alpha,
+                             a_bytes.data(), a_desc, b_bytes.data(), b_desc,
+                             &beta, c_values.data(), c_desc, c_values.data(),
+                             c_desc, nullptr, nullptr, 0,
+                             nullptr) != kCublasStatusSuccess)
+      << "an fp8 scale must be finite and positive";
+  line = FindRecord(nanochat_sim_log(), "cublasLtMatmul",
+                    {"\"fp8\":true", "fp8 scale is not finite and positive"});
+  EXPECT_TRUE(!line.empty()) << nanochat_sim_log();
+
+  // The scale pointer attribute stores a pointer value, not a float value.
+  EXPECT_TRUE(cublasLtMatmulDescSetAttribute(desc, kCublasLtDescAScalePointer,
+                                             &scale, sizeof(scale)) !=
+              kCublasStatusSuccess)
+      << "a float-sized scale attribute is rejected";
+  line = FindRecord(nanochat_sim_log(), "cublasLtMatmulDescSetAttribute",
+                    {"fp8 scale pointer attribute needs pointer size"});
+  EXPECT_TRUE(!line.empty()) << nanochat_sim_log();
+
+  EXPECT_TRUE(cublasLtMatmulDescDestroy(desc) == kCublasStatusSuccess);
+  EXPECT_TRUE(cublasLtMatmulDescDestroy(desc16) == kCublasStatusSuccess);
+  EXPECT_TRUE(cublasLtMatmulDescDestroy(desc_missing) == kCublasStatusSuccess);
+  EXPECT_TRUE(cublasLtMatmulDescDestroy(desc_bad_scale) ==
+              kCublasStatusSuccess);
+  EXPECT_TRUE(cublasLtMatrixLayoutDestroy(a_desc) == kCublasStatusSuccess);
+  EXPECT_TRUE(cublasLtMatrixLayoutDestroy(b_desc) == kCublasStatusSuccess);
+  EXPECT_TRUE(cublasLtMatrixLayoutDestroy(c_desc) == kCublasStatusSuccess);
+  EXPECT_TRUE(cublasLtMatrixLayoutDestroy(c16_desc) == kCublasStatusSuccess);
+  EXPECT_TRUE(cublasLtDestroy(light_handle) == kCublasStatusSuccess);
+}
+
+// The fp8 capability rule, as a negative case: a profile that declares no fp8
+// path refuses the call and records the refusal. `cpu` is the declared device
+// without the fp8 bits.
+TEST(CudaSimTest, Fp8CallIsRefusedOnProfileWithoutFp8) {
   cublasLtHandle_t light_handle = nullptr;
   ASSERT_TRUE(cublasLtCreate(&light_handle) == kCublasStatusSuccess)
       << "cublasLtCreate succeeds";
   cublasLtMatmulDesc_t desc = nullptr;
   ASSERT_TRUE(cublasLtMatmulDescCreate(&desc, kCublasCompute32F, kCudaR32F) ==
-              kCublasStatusSuccess)
-      << "the fp32 accumulate and scale type is accepted";
+              kCublasStatusSuccess);
   const float scale = 448.0f;
+  const float* a_scale = &scale;
+  const float* b_scale = &scale;
   ASSERT_TRUE(cublasLtMatmulDescSetAttribute(desc, kCublasLtDescAScalePointer,
-                                             &scale, sizeof(scale)) ==
+                                             &a_scale, sizeof(a_scale)) ==
               kCublasStatusSuccess);
   ASSERT_TRUE(cublasLtMatmulDescSetAttribute(desc, kCublasLtDescBScalePointer,
-                                             &scale, sizeof(scale)) ==
+                                             &b_scale, sizeof(b_scale)) ==
               kCublasStatusSuccess);
   cublasLtMatrixLayout_t a_desc = nullptr;
   cublasLtMatrixLayout_t b_desc = nullptr;
@@ -551,15 +721,14 @@ TEST(CudaSimTest, Fp8CallIsRefusedWhileNoDeviceDeclaresIt) {
   std::vector<float> c_values(16 * 32, 0.0f);
   const float alpha = 1.0f;
   const float beta = 0.0f;
-  const int before = nanochat_sim_record_count();
+  setenv("NANOCHAT_PROFILE", "cpu", 1);
   const cublasStatus_t status =
       cublasLtMatmul(light_handle, desc, &alpha, a_bytes.data(), a_desc,
                      b_bytes.data(), b_desc, &beta, c_values.data(), c_desc,
                      c_values.data(), c_desc, nullptr, nullptr, 0, nullptr);
+  setenv("NANOCHAT_PROFILE", "h100", 1);
   EXPECT_TRUE(status != kCublasStatusSuccess)
       << "an fp8 call on a device that declares no fp8 path is refused";
-  EXPECT_TRUE(nanochat_sim_record_count() > before)
-      << "the refusal is recorded";
   const std::string line =
       FindRecord(nanochat_sim_log(), "cublasLtMatmul",
                  {"\"fp8\":true", "fp8 call on a profile without fp8 support"});
