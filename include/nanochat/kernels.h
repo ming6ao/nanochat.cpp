@@ -11,7 +11,7 @@
 // never includes a CUDA/HIP header, pointers are always `ComputeType*`, and
 // device streams are opaque.
 //
-// Seam version: 8. The version lives in this header comment rather than in one
+// Seam version: 9. The version lives in this header comment rather than in one
 // symbol, because a backend
 // implements the header as one contract: it is bumped once per change set,
 // under the evolution rules in section 18 of the same document, and a bring-up
@@ -60,6 +60,9 @@
 //      weight gradient and input gradient need, so no staging transpose pass
 //      follows the cast. A call that leaves the fields at zero keeps the flat
 //      row-major behavior of seam 7.
+//   9  adds `QuantizeFp8Both`, which derives one scale and writes the row-major
+//      and transposed k-major operands in one cast pass. The old `QuantizeFp8`
+//      stays, so one-layout callers keep their behavior.
 // One bump covers one change set, however many symbols that set adds. A worker
 // who later wants a second header edit reports it instead of making it.
 //
@@ -78,7 +81,7 @@ namespace nanochat {
 // The seam version this header declares. One number covers the whole header;
 // backends do not pin versions per family. See the preamble for what each
 // version covers.
-inline constexpr int kKernelSeamVersion = 8;
+inline constexpr int kKernelSeamVersion = 9;
 
 enum class CopyDir {
   kHostToDevice = 0,
@@ -568,6 +571,15 @@ void GemmWgrad(const GemmParams& params, const ComputeType* a,
 // transpose pass over the quantized bytes.
 void QuantizeFp8(const QuantizeFp8Params& params, const ComputeType* src,
                  std::uint8_t* dst, float* dequant);
+
+// Quantizes `src` once into both the row-major `[rows, cols]` destination and
+// the transposed `[cols, rows]` destination. The two layouts share one amax
+// pass, one scale, and one cast pass. `params.rows` and `params.cols` must be
+// positive and their product must equal `params.count`; `params.layout` is
+// ignored because both layouts are written.
+void QuantizeFp8Both(const QuantizeFp8Params& params, const ComputeType* src,
+                     std::uint8_t* dst_row, std::uint8_t* dst_transposed,
+                     float* dequant);
 
 void GemmScaledFp8(GemmMode mode, const ScaledGemmParams& params,
                    const std::uint8_t* a, const std::uint8_t* b, void* c);

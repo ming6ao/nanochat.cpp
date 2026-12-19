@@ -219,6 +219,40 @@ TEST(BenchTest, ControlReaderRejectsAValue) {
       << "a control with no value is rejected";
 }
 
+// The protocol controls record the warmup floor, the flush policy, and the
+// minimum roofline traffic beside the measured traffic.
+TEST(BenchTest, ProtocolKeysAreWritten) {
+  nanochat::BenchRow row;
+  row.name = "fp8:linear:pair:fc";
+  row.shape = "16384x5120x1280";
+  row.ms = 1.0;
+  row.bytes = 1000.0;
+  row.min_bytes = 600.0;
+  row.flush_policy = "per-call";
+  nanochat::BenchReport report;
+  report.SetPeakBandwidth(1.0e12);
+  report.Add(row);
+  const std::string text = report.Json();
+  EXPECT_TRUE(HasKey(text, "min_bytes")) << "the minimum traffic is written";
+  EXPECT_TRUE(HasKey(text, "flush_policy")) << "the flush policy is written";
+  EXPECT_TRUE(text.find("\"flush_policy\":\"per-call\"") != std::string::npos)
+      << "the policy is the one the row used";
+}
+
+TEST(BenchTest, ControlReaderReadsWarmupMs) {
+  char program[] = "bench";
+  char warmup_ms[] = "--warmup-ms";
+  char value[] = "50";
+  char* argv[] = {program, warmup_ms, value};
+  int argc = 3;
+  nanochat::BenchOptions options;
+  int index = 1;
+  EXPECT_TRUE(nanochat::ConsumeBenchOption(argc, argv, &index, &options) ==
+              nanochat::BenchParse::kConsumed)
+      << "the warmup floor is consumed";
+  EXPECT_TRUE(options.warmup_ms == 50) << "the warmup floor is read";
+}
+
 TEST(BenchTest, StrictParser) {
   char program[] = "bench";
   char json[] = "--json";

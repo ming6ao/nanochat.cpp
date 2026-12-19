@@ -30,6 +30,7 @@
 #define Gemm CpuRefGemm
 #define GemmWgrad CpuRefGemmWgrad
 #define QuantizeFp8 CpuRefQuantizeFp8
+#define QuantizeFp8Both CpuRefQuantizeFp8Both
 #define GemmScaledFp8 CpuRefGemmScaledFp8
 
 // The two device entry points the reference states outside the seam's

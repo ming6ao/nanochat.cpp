@@ -123,6 +123,10 @@
       "status": "compared",
       "emulated": "EmuQuantizeFp8"
     },
+    "QuantizeFp8Both": {
+      "status": "compared",
+      "emulated": "EmuQuantizeFp8Both"
+    },
     "RmsNormBackward": {
       "status": "compared",
       "emulated": "EmuRmsNormBackward"

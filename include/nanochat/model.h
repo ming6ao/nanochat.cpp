@@ -135,6 +135,10 @@ class Model {
   // master after a checkpoint load restores the master directly.
   virtual void SyncCompute() {}
 
+  // Called after an optimizer updates a parameter. A model with a cache keyed
+  // by parameter contents drops that cache here. The default is a no-op.
+  virtual void NotifyWeightsUpdated() {}
+
  protected:
   explicit Model(Config config) : config_(std::move(config)) {}
 

@@ -60,7 +60,7 @@ void LinearForward(const ComputeType* x, const ComputeType* w, ComputeType* y,
 
 void LinearWgrad(const ComputeType* x, const ComputeType* dy, float* dw,
                  std::int64_t rows, std::int64_t in, std::int64_t out,
-                 const Fp8Scratch* fp8 = nullptr);
+                 const Fp8Scratch* fp8 = nullptr, bool accumulate = true);
 
 void LinearDgrad(const ComputeType* dy, const ComputeType* w, ComputeType* dx,
                  std::int64_t rows, std::int64_t in, std::int64_t out,
@@ -192,7 +192,8 @@ void MlpForward(const ComputeType* h, const ComputeType* c_fc,
                 std::int64_t hidden, std::int64_t mlp_dim, ComputeType* pre_act,
                 ComputeType* act, ComputeType* scratch,
                 const ComputeType* x_mid, ComputeType* out,
-                const Fp8Scratch* fp8 = nullptr);
+                const Fp8Scratch* fp8_fc = nullptr,
+                const Fp8Scratch* fp8_cproj = nullptr);
 
 void MlpBackward(const ComputeType* h, const ComputeType* c_fc,
                  const ComputeType* c_proj, const ComputeType* pre_act,
@@ -200,7 +201,8 @@ void MlpBackward(const ComputeType* h, const ComputeType* c_fc,
                  std::int64_t rows, std::int64_t hidden, std::int64_t mlp_dim,
                  float* c_fc_grad, float* c_proj_grad, ComputeType* dh,
                  ComputeType* dact, ComputeType* dpre,
-                 const Fp8Scratch* fp8 = nullptr);
+                 const Fp8Scratch* fp8_fc = nullptr,
+                 const Fp8Scratch* fp8_cproj = nullptr, bool accumulate = true);
 
 // ---------------------------------------------------------------------------
 // Smear: mix the previous token's normalized embedding into the current one
@@ -371,9 +373,9 @@ struct BlockActivations {
   ComputeType* x_out = nullptr;
   ComputeType* scratch_a = nullptr;
   ComputeType* scratch_b = nullptr;
-  // The fp8 scratch for the eligible forward matmuls. Null in a dense build or
-  // on the evaluation path, so the same block forward serves both.
-  Fp8Scratch fp8;
+  // The fp8 operands for the eligible matmuls. Empty in a dense build or on
+  // the evaluation path, so the same block forward serves both.
+  mutable Fp8Block fp8;
   // When set, attention reads these key/value rows instead of `k_final`/
   // `v_final` (the inference graphs read the KV cache).
   const ComputeType* attn_k = nullptr;
@@ -411,8 +413,6 @@ struct BlockScratch {
   ComputeType* dact = nullptr;
   ComputeType* dpre = nullptr;
   ComputeType* dve = nullptr;
-  // The fp8 scratch for the eligible backward matmuls. Null in a dense build.
-  Fp8Scratch fp8;
 };
 
 // Runs one block forward: `x` and `x0` are the current residual stream and the
@@ -431,7 +431,7 @@ void BlockBackward(const BlockShape& shape, const BlockWeights& weights,
                    ScalarArg x0_lambda, const ComputeType* x_in,
                    const ComputeType* x0, const ComputeType* dout,
                    ComputeType* dx_in, ComputeType* x0_acc, float* resid_grad,
-                   float* x0_lambda_grad);
+                   float* x0_lambda_grad, bool accumulate = true);
 
 // Single-token decode runs one token through the inference graph. Its
 // pointwise passes cannot grow to the traffic floor because the decode shape

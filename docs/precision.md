@@ -252,12 +252,18 @@ and keep every persistent value in fp32. The parity target is the reference
 
 ### What the tree holds
 
-`backends/cuda/kernels/fp8.cu` holds the parallel quantize passes and the shared
-rounding rule. `GemmScaledFp8` runs through the hand warpgroup body in
-`backends/cuda/gemm.cu`, with the 128-byte swizzle and the three dense operand
-forms. `src/graph/fp8_policy.h` decides which operation is eligible and the
-cache of the last quantized operand. The CPU backend rounds fp8 values without
-a GPU, and the H100 and H200 declarations promise the `fp8_storage` and
+`backends/cuda/kernels/fp8.cu` holds the parallel quantize passes, the
+dual-layout cast, and the shared rounding rule. `GemmScaledFp8` runs through the
+hand warpgroup body in `backends/cuda/gemm.cu`, with the 128-byte swizzle and
+the three dense operand forms. `src/graph/fp8_policy.h` decides which operation
+is eligible, which weight gradients take the fp8 path, and holds the saved
+operand caches. The linear forward calls `QuantizeFp8Both`, and the backward
+reuses the saved row-major and transposed operands and the weight cache. A
+near-square linear keeps the dense weight gradient and casts only one layout of
+its activation and output gradient. The vectorized dual cast owns a 64 by 64
+tile and reads the source once per tile. The CPU reference keeps the full fp8
+policy of its committed numeric trace. The CPU backend rounds fp8 values
+without a GPU, and the H100 and H200 declarations promise the `fp8_storage` and
 `fp8_gemm` pair.
 
 ### The precision tier
@@ -349,8 +355,10 @@ one read of the operand and needs its own parity record.
 
 Store the fp8 operand and its scale in the workspace beside the tensor they
 describe. The slot list stays static, with one byte slot per quantized tensor
-and one fp32 slot per scale. The checkpoint stores no scale state, because the
-scale is derived within the step.
+and one fp32 slot per scale. Each block saves the transposed activation and the
+two weight layouts across forward and backward. The weight cache is invalidated
+when an optimizer updates a parameter or a checkpoint reloads one. The
+checkpoint stores no scale state, because the scale is derived within the step.
 
 ### The GEMM seam
 
@@ -472,12 +480,22 @@ per step. Do not build a separate bf16 copy of an eligible weight.
 #### The two costs that come with fp8
 
 1. **The cast.** One kernel per operand measures the amax, computes the scale,
-   and writes the fp8 value. A fused kernel moves about five bytes per element.
-   An unfused sequence of calls moves six times that, and it makes fp8 slower
-   than bf16. Fuse the amax, the scale, and the cast.
+   and writes the fp8 value. A fused single-layout kernel moves about five
+   bytes per element. The dual-layout `QuantizeFp8Both` kernel moves about six
+   bytes per element and writes both layouts from one amax pass and one cast
+   pass. The amax pass reduces each block with one warp-shuffle maximum and
+   one barrier, and caps the grid at 1024 blocks. The vectorized fast path
+   reads two aligned sixteen-byte source vectors per thread, converts sixteen
+   values once, and writes a sixteen-byte vector to each layout. A shape
+   outside the 64-byte tile or alignment rule takes the scalar fallback. An
+   unfused sequence of calls moves six times that, and it makes fp8 slower than
+   bf16. Fuse the amax, the scale, and the cast.
 2. **The layout.** The fp8 GEMM engine requires operand A row-major and operand
-   B column-major. Store each weight in the layout the GEMM wants, once at load
-   time, and never copy it every step.
+   B column-major. The forward cast writes both layouts of each weight and, for
+   a shape whose weight gradient uses fp8, both layouts of the activation. The
+   backward reuses them, so one cast serves all three GEMM forms and no step
+   runs a separate staging transpose. A near-square shape casts only the
+   requested layout of its activation and output gradient.
 
 #### The evaluation precision
 
@@ -505,8 +523,8 @@ persistent parameter gradient, so it stays fp32.
 
 Four hazards follow:
 
-1. **The layout.** `cublasLtMatmul` accepts a limited set of fp8 layouts, and the
-   three GEMMs disagree.
+1. **The layout.** The hand fp8 body accepts only k-major operands, and the
+   three GEMMs need the layouts below.
 
    | GEMM | Operand A | Operand B |
    |---|---|---|
@@ -514,11 +532,11 @@ Four hazards follow:
    | Input gradient | the output gradient, row-major | the weight, column-major |
    | Weight gradient | the output gradient transpose, row-major | the activation, column-major |
 
-   A weight stored `[N, K]` row-major gives its `[K, N]` column-major transpose
-   as operand B with no copy, so one buffer serves the forward and the input
-   gradient. A shaped fp8 cast writes the transposed k-major layout directly,
-   so the input-gradient and weight-gradient operands need no staging transpose
-   pass over the quantized bytes.
+   `QuantizeFp8Both` writes the row-major and transposed k-major layouts from
+   one cast pass. The forward uses the row layout, the input gradient uses the
+   transposed weight, and the weight gradient uses the transposed activation.
+   The backward reuses the saved forward operands and casts only the output
+   gradient, once, into both layouts.
 2. **The scale direction.** The wgrad operand is an activation that the forward
    pass already quantized. Reuse its scale, and do not compute a second scale
    for the same tensor in one step.
@@ -531,7 +549,28 @@ Four hazards follow:
 Set fast accumulation off in both backward GEMMs. Keep the parameter gradient
 in fp32 from the moment the fp32 accumulator writes it, and never quantize it.
 
-#### A staged choice
+#### The weight-gradient shape rule
+
+The fp8 weight gradient casts the saved activation and the output gradient into
+transposed layouts. Those casts cost more than the dense bf16 weight gradient
+saves on a near-square matrix. `Fp8WgradEnabled` in `src/graph/fp8_policy.h`
+therefore takes fp8 only when the long axis is at least four times the short
+axis. On the production shapes `q+proj` (1280 by 1280) and `kv` (1280 by 640)
+keep the dense weight gradient; `fc` (1280 by 5120), `cproj` (5120 by 1280),
+and `cls` (1280 by 32768) take fp8. The forward and input gradient remain fp8
+on all five shapes. A dense-weight-gradient shape casts only the row layout of
+its activation and output gradient. The CPU reference keeps the full fp8 policy
+so the committed numeric trace stays valid.
+
+#### Accumulation modes
+
+The weight-gradient GEMM writes the parameter gradient. After `ZeroGrad` the
+caller knows the gradient is zero, so `LinearWgrad` uses `beta = 0` and writes
+the gradient without reading it. A later micro-batch in the same step uses
+`beta = 1` and adds to the stored gradient. The direct-mode epilogue of the
+hand warpgroup body stages the existing output tile through a TMA load into the
+store region before it adds the `beta` term. Do not read the existing tile one
+lane and one scalar at a time.
 
 A safe first implementation uses fp8 in the forward only and bf16 in the
 backward, because the backward carries the smaller arithmetic share and the

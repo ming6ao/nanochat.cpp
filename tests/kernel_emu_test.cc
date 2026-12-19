@@ -455,6 +455,71 @@ void CheckQuantizeFp8() {
       ASSERT_EQ(emulated[index], reference[index])
           << Format("fp8 transposed byte %d differs", i);
     }
+    // The dual-layout cast writes both layouts from one scale and one pass.
+    std::vector<std::uint8_t> ref_row(static_cast<std::size_t>(kCount), 0);
+    std::vector<std::uint8_t> ref_transposed(static_cast<std::size_t>(kCount),
+                                             0);
+    std::vector<std::uint8_t> emu_row(static_cast<std::size_t>(kCount), 0);
+    std::vector<std::uint8_t> emu_transposed(static_cast<std::size_t>(kCount),
+                                             0);
+    nanochat::QuantizeFp8Params both = params;
+    both.rows = 4;
+    both.cols = 16;
+    nanochat::kernels::QuantizeFp8Both(both, input.data(), ref_row.data(),
+                                       ref_transposed.data(),
+                                       &reference_dequant);
+    nanochat::kernels::EmuQuantizeFp8Both(both, input.data(), emu_row.data(),
+                                          emu_transposed.data(),
+                                          &emulated_dequant);
+    ExpectClose({reference_dequant}, {emulated_dequant},
+                "fp8 dual dequantization");
+    for (int i = 0; i < kCount; ++i) {
+      const std::size_t index = static_cast<std::size_t>(i);
+      ASSERT_EQ(emu_row[index], ref_row[index])
+          << Format("fp8 dual row byte %d differs", i);
+      ASSERT_EQ(emu_transposed[index], ref_transposed[index])
+          << Format("fp8 dual transposed byte %d differs", i);
+    }
+  }
+  // A tile-aligned shape exercises the vectorized dual-layout cast.
+  constexpr int kBothRows = 64;
+  constexpr int kBothCols = 64;
+  constexpr int kBothCount = kBothRows * kBothCols;
+  const std::vector<float> both_source =
+      MakeInput(static_cast<std::size_t>(kBothCount), 2.0f, 9);
+  std::vector<ComputeType> both_input(static_cast<std::size_t>(kBothCount));
+  for (int i = 0; i < kBothCount; ++i) {
+    both_input[static_cast<std::size_t>(i)] =
+        nanochat::ComputeFromFloat(both_source[static_cast<std::size_t>(i)]);
+  }
+  for (nanochat::Fp8Format format :
+       {nanochat::Fp8Format::kE4M3, nanochat::Fp8Format::kE5M2}) {
+    std::vector<std::uint8_t> ref_row(kBothCount, 0);
+    std::vector<std::uint8_t> ref_transposed(kBothCount, 0);
+    std::vector<std::uint8_t> emu_row(kBothCount, 0);
+    std::vector<std::uint8_t> emu_transposed(kBothCount, 0);
+    float reference_dequant = 0.0f;
+    float emulated_dequant = 0.0f;
+    nanochat::QuantizeFp8Params both;
+    both.count = kBothCount;
+    both.rows = kBothRows;
+    both.cols = kBothCols;
+    both.format = format;
+    nanochat::kernels::QuantizeFp8Both(both, both_input.data(), ref_row.data(),
+                                       ref_transposed.data(),
+                                       &reference_dequant);
+    nanochat::kernels::EmuQuantizeFp8Both(both, both_input.data(),
+                                          emu_row.data(), emu_transposed.data(),
+                                          &emulated_dequant);
+    ExpectClose({reference_dequant}, {emulated_dequant},
+                "fp8 tiled dual dequantization");
+    for (int i = 0; i < kBothCount; ++i) {
+      const std::size_t index = static_cast<std::size_t>(i);
+      ASSERT_EQ(emu_row[index], ref_row[index])
+          << Format("fp8 tiled dual row byte %d differs", i);
+      ASSERT_EQ(emu_transposed[index], ref_transposed[index])
+          << Format("fp8 tiled dual transposed byte %d differs", i);
+    }
   }
 }
 

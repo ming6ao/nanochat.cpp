@@ -36,6 +36,7 @@ enum class Entry : std::uint8_t {
   kGemm,
   kGemmWgrad,
   kQuantizeFp8,
+  kQuantizeFp8Both,
   kGemmScaledFp8,
   kRmsNormForward,
   kRmsNormBackward,

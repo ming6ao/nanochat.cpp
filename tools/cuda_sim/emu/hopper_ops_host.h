@@ -300,6 +300,19 @@ inline void DeclareSharedOperand(const void* base, std::size_t bytes) {
 //: orientation from the flags and not from the descriptor, so a body that
 //: states one without the other reads the wrong bytes here as well as on a
 //: GPU.
+//: The fp8 warpgroup product is a template instantiation of the same body.
+//: The emulated backend delegates the scaled fp8 GEMM to the CPU reference
+//: (`coverage.json`, `GemmScaledFp8`), so this arm states the symbol and stops
+//: if a future caller reaches it through the tile.
+template <Fp8Format kFormatA, Fp8Format kFormatB>
+inline void ScoreAtomFp8(MatrixDescriptor /*a*/, MatrixDescriptor /*b*/,
+                         float* /*d*/, bool /*accumulate*/) {
+  std::fprintf(
+      stderr,
+      "emu: the fp8 warpgroup tile is delegated to the CPU reference\n");
+  std::abort();
+}
+
 template <int KeyWidth, Major kMajorA = Major::kK, Major kMajorB = Major::kK>
 inline void ScoreAtom(MatrixDescriptor query, MatrixDescriptor key, float* d,
                       bool accumulate) {

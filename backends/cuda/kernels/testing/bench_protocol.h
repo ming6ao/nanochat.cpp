@@ -60,6 +60,35 @@ class WindowTimer {
   WindowTimer(const WindowTimer&) = delete;
   WindowTimer& operator=(const WindowTimer&) = delete;
 
+  // Runs the count warmup calls, then keeps running batches until the device
+  // time reaches `warmup_ms`. The flush runs before each warmup call so a row
+  // never starts from a warm cache.
+  template <typename Fn, typename FlushFn>
+  void Warmup(Fn&& call, int count, int warmup_ms, FlushFn&& flush) {
+    const int calls = std::max(0, count);
+    for (int i = 0; i < calls; ++i) {
+      flush();
+      call();
+    }
+    if (warmup_ms <= 0) return;
+    kernels::Synchronize();
+    cudaEventRecord(start_, nullptr);
+    int batches = 0;
+    for (;;) {
+      flush();
+      const int per_batch = std::max(1, calls);
+      for (int i = 0; i < per_batch; ++i) call();
+      kernels::Synchronize();
+      cudaEventRecord(end_, nullptr);
+      cudaEventSynchronize(end_);
+      float elapsed_ms = 0.0f;
+      cudaEventElapsedTime(&elapsed_ms, start_, end_);
+      if (elapsed_ms >= static_cast<float>(warmup_ms) || ++batches >= 100000) {
+        break;
+      }
+    }
+  }
+
   // One sample for each round: the device time of one call, in milliseconds.
   template <typename Fn>
   std::vector<double> Samples(Fn&& fn, int rounds, int iters) {
@@ -171,11 +200,11 @@ inline FlushPolicy RowFlushPolicy(double ideal_ms, double flush_ms,
 template <typename Fn>
 Timing TimeWithFlush(WindowTimer* timer, Fn&& call, int iters, int rounds,
                      int warmup, const Flusher* flusher, double flush_ms,
-                     FlushPolicy policy = FlushPolicy::kPerCall) {
-  for (int i = 0; i < warmup; ++i) {
+                     FlushPolicy policy = FlushPolicy::kPerCall,
+                     int warmup_ms = 0) {
+  timer->Warmup(call, warmup, warmup_ms, [flusher] {
     if (flusher != nullptr) flusher->Flush();
-    call();
-  }
+  });
   kernels::Synchronize();
   if (policy == FlushPolicy::kOnce) {
     if (flusher != nullptr) {
@@ -247,7 +276,8 @@ class Harness {
         std::max(1, iters_override > 0 ? iters_override : options_.iters);
     return TimeWithFlush(&timer_, call, iters, std::max(1, options_.rounds),
                          std::max(0, options_.warmup),
-                         flushing_ ? &flusher_ : nullptr, flush_ms_, policy);
+                         flushing_ ? &flusher_ : nullptr, flush_ms_, policy,
+                         std::max(0, options_.warmup_ms));
   }
 
   // True only after `Init` measured the cost of one flush, so a caller knows
@@ -309,11 +339,16 @@ inline void AddTiming(BenchReport* report, const BenchRow& base,
 // row's traffic then decides: a call that moves less than one flush is cheaper
 // than the flush, so the flush runs once before the window.
 inline FlushPolicy RowPolicy(const BenchReport& report, const Harness& harness,
-                             double bytes) {
-  double ideal_ms = 0.0;
-  if (report.peak_bandwidth() > 0.0) {
-    ideal_ms = bytes / report.peak_bandwidth() * 1e3;
+                             double bytes, double flops = 0.0) {
+  double memory_ms = 0.0;
+  if (report.peak_bandwidth() > 0.0 && bytes > 0.0) {
+    memory_ms = bytes / report.peak_bandwidth() * 1e3;
   }
+  double compute_ms = 0.0;
+  if (report.peak_flops() > 0.0 && flops > 0.0) {
+    compute_ms = flops / report.peak_flops() * 1e3;
+  }
+  const double ideal_ms = std::max(memory_ms, compute_ms);
   if (!(ideal_ms > 0.0) && harness.flushing() &&
       bytes < static_cast<double>(harness.flush_bytes())) {
     return FlushPolicy::kOnce;
@@ -329,7 +364,8 @@ inline FlushPolicy RowPolicy(const BenchReport& report, const Harness& harness,
 template <typename Fn>
 void MeasureRow(BenchReport* report, Harness* harness, BenchRow row,
                 double flops, int iters, Fn&& call) {
-  const FlushPolicy policy = RowPolicy(*report, *harness, row.bytes);
+  const FlushPolicy policy = RowPolicy(*report, *harness, row.bytes, flops);
+  row.flush_policy = FlushPolicyName(policy);
   const Timing timing = harness->Time(call, policy, iters);
   AddTiming(report, row, timing, flops);
 }

@@ -598,6 +598,7 @@ void TrainModel::InitWeights(std::uint64_t seed) {
     }
   }
   SyncCompute();
+  InvalidateFp8WeightCache();
 }
 
 // ---------------------------------------------------------------------------
@@ -683,6 +684,21 @@ void TrainModel::BuildTrainWorkspace(int batch, int seq) {
     byte_slots.push_back({dest, count});
   };
 
+  const bool fp8_shared_mlp =
+      kFp8Build && Fp8Eligible(hidden, mlp_dim) && Fp8Eligible(mlp_dim, hidden);
+  if (fp8_shared_mlp) {
+    c(&fp8_shared_mlp_, rows * mlp_dim);
+  }
+  if constexpr (kFp8Build) {
+    b(&fp8_row_, rows * mlp_dim);
+    const std::int64_t block_dy_count =
+        rows * static_cast<std::int64_t>(std::max(
+                   mlp_dim, std::max(query_dim, std::max(kv_dim, hidden))));
+    b(&block_dy_.row, block_dy_count);
+    b(&block_dy_.transposed, block_dy_count);
+    f(&block_dy_.scale, 1);
+  }
+
   for (int i = 0; i < layers; ++i) {
     ops::BlockActivations& a = lacts_[i];
     c(&a.xr, rows * hidden);
@@ -698,21 +714,49 @@ void TrainModel::BuildTrainWorkspace(int batch, int seq) {
     f(&a.attn_stats, stats);
     c(&a.attn_out, rows * hidden);
     c(&a.x_mid, rows * hidden);
-    c(&a.h2, rows * hidden);
+    if (!fp8_shared_mlp) {
+      c(&a.h2, rows * hidden);
+      c(&a.act, rows * mlp_dim);
+    }
     f(&a.rstd2, rows);
     c(&a.pre_act, rows * mlp_dim);
-    c(&a.act, rows * mlp_dim);
     c(&a.x_out, rows * hidden);
-  }
-
-  if constexpr (kFp8Build) {
-    // One shared forward scratch for every layer. The layers run one at a
-    // time, so a per-layer copy would reserve twenty times this buffer for no
-    // concurrent use.
-    b(&forward_fp8_.a_bytes, rows * mlp_dim);
-    b(&forward_fp8_.b_bytes, static_cast<std::int64_t>(hidden) * mlp_dim);
-    f(&forward_fp8_.a_scale, 1);
-    f(&forward_fp8_.b_scale, 1);
+    if constexpr (kFp8Build) {
+      Fp8Block& fp = a.fp8;
+      b(&fp.h.transposed, rows * hidden);
+      f(&fp.h.scale, 1);
+      b(&fp.attn_out.transposed, rows * hidden);
+      f(&fp.attn_out.scale, 1);
+      b(&fp.h2.transposed, rows * hidden);
+      f(&fp.h2.scale, 1);
+      b(&fp.act.transposed, rows * mlp_dim);
+      f(&fp.act.scale, 1);
+      const std::int64_t q_count =
+          static_cast<std::int64_t>(query_dim) * hidden;
+      const std::int64_t kv_count = static_cast<std::int64_t>(kv_dim) * hidden;
+      const std::int64_t proj_count =
+          static_cast<std::int64_t>(hidden) * hidden;
+      const std::int64_t mlp_w_count =
+          static_cast<std::int64_t>(hidden) * mlp_dim;
+      b(&fp.w_q.row, q_count);
+      b(&fp.w_q.transposed, q_count);
+      f(&fp.w_q.scale, 1);
+      b(&fp.w_k.row, kv_count);
+      b(&fp.w_k.transposed, kv_count);
+      f(&fp.w_k.scale, 1);
+      b(&fp.w_v.row, kv_count);
+      b(&fp.w_v.transposed, kv_count);
+      f(&fp.w_v.scale, 1);
+      b(&fp.w_proj.row, proj_count);
+      b(&fp.w_proj.transposed, proj_count);
+      f(&fp.w_proj.scale, 1);
+      b(&fp.w_fc.row, mlp_w_count);
+      b(&fp.w_fc.transposed, mlp_w_count);
+      f(&fp.w_fc.scale, 1);
+      b(&fp.w_proj_mlp.row, mlp_w_count);
+      b(&fp.w_proj_mlp.transposed, mlp_w_count);
+      f(&fp.w_proj_mlp.scale, 1);
+    }
   }
 
   c(&emb_raw_, rows * hidden);
@@ -724,13 +768,18 @@ void TrainModel::BuildTrainWorkspace(int batch, int seq) {
   c(&raw_logits_, rows * padded_vocab);
   if constexpr (kFp8Build) {
     // The classifier head, which is an eligible matmul at the production shape.
-    b(&head_fp8_.a_bytes,
-      rows * static_cast<std::int64_t>(std::max(padded_vocab, hidden)));
-    b(&head_fp8_.b_bytes,
-      std::max(rows * static_cast<std::int64_t>(hidden),
-               static_cast<std::int64_t>(hidden) * padded_vocab));
-    f(&head_fp8_.a_scale, 1);
-    f(&head_fp8_.b_scale, 1);
+    b(&head_x_.transposed, rows * hidden);
+    f(&head_x_.scale, 1);
+    const std::int64_t head_w_count =
+        static_cast<std::int64_t>(hidden) * padded_vocab;
+    b(&head_w_.row, head_w_count);
+    b(&head_w_.transposed, head_w_count);
+    f(&head_w_.scale, 1);
+    const std::int64_t head_dy_count =
+        rows * static_cast<std::int64_t>(padded_vocab);
+    b(&head_dy_.row, head_dy_count);
+    b(&head_dy_.transposed, head_dy_count);
+    f(&head_dy_.scale, 1);
   }
   c(&dlogits_, rows * padded_vocab);
   f(&losses_, rows);
@@ -764,17 +813,6 @@ void TrainModel::BuildTrainWorkspace(int batch, int seq) {
   c(&sc.dact, rows * mlp_dim);
   c(&sc.dpre, rows * mlp_dim);
   c(&sc.dve, rows * kv_dim);
-  if constexpr (kFp8Build) {
-    // The backward fp8 scratch. The operands are the output gradient, the saved
-    // activation, and the weight. Size for the largest of each across the
-    // block.
-    b(&sc.fp8.a_bytes, rows * static_cast<std::int64_t>(std::max(
-                                  mlp_dim, std::max(query_dim, kv_dim))));
-    b(&sc.fp8.b_bytes,
-      std::max(rows * mlp_dim, static_cast<std::int64_t>(hidden) * mlp_dim));
-    f(&sc.fp8.a_scale, 1);
-    f(&sc.fp8.b_scale, 1);
-  }
 
   std::size_t bytes = 0;
   for (const CSlot& slot : compute_slots) {
@@ -809,6 +847,29 @@ void TrainModel::BuildTrainWorkspace(int batch, int seq) {
     lacts_[i].scratch_b = scratch_b_;
     lacts_[i].attn_k = nullptr;
     lacts_[i].attn_v = nullptr;
+    if (fp8_shared_mlp) {
+      lacts_[i].h2 = fp8_shared_mlp_;
+      lacts_[i].act = fp8_shared_mlp_;
+    }
+    if constexpr (kFp8Build) {
+      Fp8Block& fp = lacts_[i].fp8;
+      fp.h.row = fp8_row_;
+      fp.attn_out.row = fp8_row_;
+      fp.h2.row = fp8_row_;
+      fp.act.row = fp8_row_;
+      fp.dy = &block_dy_;
+      fp.ResetCache();
+    }
+  }
+  if constexpr (kFp8Build) {
+    head_x_.row = fp8_row_;
+    head_fp8_.a = &head_x_;
+    head_fp8_.b = &head_w_;
+    head_fp8_.dy = &head_dy_;
+    head_x_.ResetCache();
+    head_w_.ResetCache();
+    head_dy_.ResetCache();
+    block_dy_.ResetCache();
   }
 
   BuildRope(seq);
@@ -1051,10 +1112,6 @@ void TrainModel::RunForward(const int* tokens, const int* targets, int batch,
     shape.window_left = BlockWindowLeft(i);
     ops::BlockActivations& acts =
         save_for_backward ? lacts_[static_cast<std::size_t>(i)] : eval_block_;
-    if constexpr (kFp8Build) {
-      if (save_for_backward) forward_fp8_.ResetCache();
-      acts.fp8 = save_for_backward ? forward_fp8_ : Fp8Scratch{};
-    }
     ops::BlockForward(shape, lweights_[static_cast<std::size_t>(i)], acts,
                       tokens, cos_table(), sin_table(), x, x0,
                       ops::DevScalar(resid_f32_ + i),
@@ -1093,7 +1150,7 @@ void TrainModel::RunForward(const int* tokens, const int* targets, int batch,
   classifier.stats = save_for_backward ? classifier_stats_ : nullptr;
   if (save_for_backward) {
     classifier.rows = static_cast<int>(rows);
-    if constexpr (kFp8Build) head_fp8_.ResetCache();
+    if constexpr (kFp8Build) head_x_.ResetCache();
     ops::LinearForward(x_final_norm, lm_head_, raw_logits_, rows, hidden,
                        padded_vocab, false, &head_fp8_);
     ops::ClassifierForward(classifier, raw_logits_, targets, losses_);
@@ -1136,6 +1193,7 @@ void TrainModel::ZeroGrad() {
     kernels::Memset(p.grad, 0,
                     static_cast<std::size_t>(p.count) * sizeof(GradientType));
   }
+  grads_zero_ = true;
 }
 
 void TrainModel::Backward() {
@@ -1226,9 +1284,10 @@ void TrainModel::BackwardInternal(const float* row_weights, float scale,
        nullptr, dlogits_, scale / divisor);
   }
 
-  if constexpr (kFp8Build) head_fp8_.ResetCache();
+  if constexpr (kFp8Build) head_dy_.ResetCache();
+  const bool accumulate = !grads_zero_;
   ops::LinearWgrad(x_final_norm_, dlogits_, lm_head_grad_, rows, hidden,
-                   padded_vocab, &head_fp8_);
+                   padded_vocab, &head_fp8_, accumulate);
   ops::LinearDgrad(dlogits_, lm_head_, dx_final_norm_, rows, hidden,
                    padded_vocab, false, &head_fp8_);
   ops::RmsNormBackward(rows, hidden, kRmsEps, x_final_pre_, dx_final_norm_,
@@ -1269,12 +1328,12 @@ void TrainModel::BackwardInternal(const float* row_weights, float scale,
     }
     shape.window_left = BlockWindowLeft(i);
     const ComputeType* x_in = (i == 0) ? x0_ : lacts_[i - 1].x_out;
-    if constexpr (kFp8Build) block_scratch_.fp8.ResetCache();
     ops::BlockBackward(shape, lweights_[i], lacts_[i], lgrads_[i],
                        block_scratch_, tokens_.data(), cos_table(), sin_table(),
                        ops::DevScalar(resid_f32_ + i),
                        ops::DevScalar(x0_lambda_f32_ + i), x_in, x0_, dcur,
-                       dnext, x0_acc_, resid_grad_ + i, x0_lambda_grad_ + i);
+                       dnext, x0_acc_, resid_grad_ + i, x0_lambda_grad_ + i,
+                       accumulate);
     std::swap(dcur, dnext);
   }
 
@@ -1288,6 +1347,7 @@ void TrainModel::BackwardInternal(const float* row_weights, float scale,
                          smear_gate_grad_, smear_lambda_grad_, demb_);
   kernels::EmbeddingBackward(static_cast<int>(rows), hidden, tokens_.data(),
                              demb_, wte_grad_);
+  grads_zero_ = false;
 }
 
 // ---------------------------------------------------------------------------
@@ -1305,6 +1365,7 @@ float TrainModel::TrainStep(const int* tokens, const int* targets, int batch,
   Backward();
   if (optimizer != nullptr) {
     optimizer->Step(++optimizer_step_);
+    InvalidateFp8WeightCache();
   }
   return loss;
 }
@@ -1338,6 +1399,7 @@ void TrainModel::SyncMaster() {
       });
     }
   }
+  InvalidateFp8WeightCache();
 }
 
 void TrainModel::SyncCompute() {
@@ -1346,6 +1408,16 @@ void TrainModel::SyncCompute() {
       ConvertDeviceBuffer(p.master, p.value, p.count,
                           [](float value) { return ComputeFromFloat(value); });
     }
+  }
+  InvalidateFp8WeightCache();
+}
+
+void TrainModel::InvalidateFp8WeightCache() {
+  if constexpr (kFp8Build) {
+    for (ops::BlockActivations& a : lacts_) {
+      a.fp8.ResetWeights();
+    }
+    head_w_.ResetCache();
   }
 }
 
