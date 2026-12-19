@@ -26,7 +26,7 @@ tools/nanochat bench -- <benchmark>       # T3-style micro-benchmark under the b
 | `decode_kernels.h`, `decode_kernels.cu` | Capture-safe (stream-taking) mirrors of the decode-path seam ops. |
 | `decode_fused_bench.cc` | Batch-1 decode baseline: eager seam path vs `cuBLAS + CUDA Graphs`, as two rows. |
 | `step_passes_bench.cc` | The reference step's pass families: classifier, embedding, value gate, smear, and AdamW, forward and backward, plus the fused smear and RMSNorm backward. |
-| `fp8_linear_bench.cc` | The fp8 linear benchmark at the production shapes: flat and transposed casts, the three direct fp8 GEMM forms, and the three graph operations with `Fp8Scratch`. Needs `--config=fp8`. |
+| `fp8_linear_bench.cc` | The fp8 linear benchmark at the production shapes: single-layout and dual-layout casts, the three direct fp8 GEMM forms, the graph operations with saved operands, and a forward-backward pair with a warm weight cache. Needs `--config=fp8`. |
 | `build_config_test.cc` | CPU smoke test for the precision config and the sandbox guard. |
 | `muon_fused_gemm.h`, `muon_fused_gemm.cuh`, `muon_fused_gemm.cu` | Muon fusion prototype (Phase 1): the device-side batched fp32 GEMM of one Polar Express iteration, all five operand forms. |
 | `muon_fused_gemm_test.cc` | Five-form correctness of the prototype against the seam GEMM (cuBLAS), including the wide-branch side selector. |

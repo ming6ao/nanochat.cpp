@@ -71,7 +71,7 @@ the linker requires the complete seam. This table is the readable tier view.
 | `EmbeddingForward` | primitive | the gather |
 | `EmbeddingBackward` | primitive | the scatter-add |
 | `SmearForward`, `SmearBackward`, `SmearNormBackward` | primitive | the bigram residual, its backward, and the fused smear plus RMSNorm backward |
-| `QuantizeFp8`, `GemmScaledFp8` | primitive | optional fp8 tier: the cuBLAS work is gone; the hand warpgroup body serves the three forms through transposed quantization and a dense wgrad |
+| `QuantizeFp8`, `QuantizeFp8Both`, `GemmScaledFp8` | primitive | optional fp8 tier: the hand warpgroup body serves the three forms; the dual cast writes both operand layouts and the backward reuses them, including the fp8 weight gradient |
 | `AdamWUpdate`, `MuonUpdate` | stateful | required for training |
 | `RmsNormForward`, `RmsNormBackward` | composition, plus fused override | sum of squares through a row reduction, then pointwise |
 | `QkPrepForward`, `QkPrepBackward` | composition, plus fused override | a row reduction on `head_dim`, the rotation, the scale |
@@ -497,11 +497,11 @@ matters: three rows of the sample are 1.96 ms, all launch cost.
 **The fp8 tier is served by the hand warpgroup body.** `GemmScaledFp8` runs
 `wgmma.mma_async.m64n256k32` over eight-bit operands with an fp32 accumulator,
 and applies the two tensorwise scales in the epilogue. The quantizer runs two
-parallel passes without host traffic. A shaped `QuantizeFp8` call writes the
-transposed k-major operand directly, so the linear input-gradient and
-weight-gradient casts need no separate transpose pass over the quantized bytes.
-The weight-gradient pair stays on the dense body on the device, where its saved
-bf16 operands already have the needed form.
+parallel passes without host traffic. `QuantizeFp8Both` writes the row-major
+and transposed k-major operands from one amax pass and one cast pass. The
+forward saves both layouts, and the input-gradient and weight-gradient GEMMs
+reuse them with one shared output-gradient cast. No graph path runs a staging
+transpose over the quantized bytes.
 
 **The device floor is `sm_90a`.** The body compiles for that architecture and
 the host check refuses every other device. The T4 leaves the supported list,

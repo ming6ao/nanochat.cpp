@@ -256,6 +256,7 @@ class NanochatOptimizer final : public Optimizer {
         adamw_args_.data(), static_cast<int>(adamw_args_.size()),
         muon_args_.data(), static_cast<int>(muon_args_.size()));
     for (MuonGroup& group : muon_groups_) ScatterStacked(group);
+    if (model_ != nullptr) model_->NotifyWeightsUpdated();
 
     // The pre-clip norm stays on the device; the accessor copies it back. A
     // caller that does not read it therefore pays neither a copy nor a drain.

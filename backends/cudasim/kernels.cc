@@ -88,6 +88,12 @@ void QuantizeFp8(const QuantizeFp8Params& params, const ComputeType* src,
   EmuQuantizeFp8(params, src, dst, dequant);
 }
 
+void QuantizeFp8Both(const QuantizeFp8Params& params, const ComputeType* src,
+                     std::uint8_t* dst_row, std::uint8_t* dst_transposed,
+                     float* dequant) {
+  EmuQuantizeFp8Both(params, src, dst_row, dst_transposed, dequant);
+}
+
 // --- Norms -----------------------------------------------------------------
 
 void RmsNormForward(const RmsNormParams& params, const ComputeType* x,

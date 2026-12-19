@@ -68,6 +68,10 @@ void EmuPointwiseBackward(const PointwiseParams& params, const ComputeType* a,
 void EmuQuantizeFp8(const QuantizeFp8Params& params, const ComputeType* src,
                     std::uint8_t* dst, float* dequant);
 
+void EmuQuantizeFp8Both(const QuantizeFp8Params& params, const ComputeType* src,
+                        std::uint8_t* dst_row, std::uint8_t* dst_transposed,
+                        float* dequant);
+
 void EmuValueGateForward(int rows, int hidden, int num_kv_heads, int head_dim,
                          const ComputeType* h, const ComputeType* ve,
                          const ComputeType* gate_w, ComputeType* v,

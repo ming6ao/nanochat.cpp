@@ -121,6 +121,72 @@ TEST(Fp8GemmTest, Quantize) {
   }
 }
 
+TEST(Fp8GemmTest, QuantizeBoth) {
+  const int rows = 6;
+  const int cols = 10;
+  const int count = rows * cols;
+  std::vector<ComputeType> source(static_cast<std::size_t>(count));
+  for (int i = 0; i < count; ++i) {
+    source[static_cast<std::size_t>(i)] =
+        nanochat::ComputeFromFloat(NextFloat());
+  }
+  for (Fp8Format format : {Fp8Format::kE4M3, Fp8Format::kE5M2}) {
+    std::vector<std::uint8_t> row(static_cast<std::size_t>(count), 0);
+    std::vector<std::uint8_t> transposed(static_cast<std::size_t>(count), 0);
+    std::vector<std::uint8_t> reference_row(static_cast<std::size_t>(count), 0);
+    std::vector<std::uint8_t> reference_transposed(
+        static_cast<std::size_t>(count), 0);
+    float both_dequant = 0.0f;
+    float reference_dequant = 0.0f;
+    QuantizeFp8Params params;
+    params.count = count;
+    params.rows = rows;
+    params.cols = cols;
+    params.format = format;
+    nanochat::kernels::QuantizeFp8Both(params, source.data(), row.data(),
+                                       transposed.data(), &both_dequant);
+    nanochat::kernels::QuantizeFp8(params, source.data(), reference_row.data(),
+                                   &reference_dequant);
+    params.layout = nanochat::Fp8Layout::kTransposed;
+    nanochat::kernels::QuantizeFp8(
+        params, source.data(), reference_transposed.data(), &reference_dequant);
+    ExpectNear(both_dequant, reference_dequant, reference_dequant * 1e-6,
+               "dual cast shares one dequantization value");
+    for (int i = 0; i < count; ++i) {
+      EXPECT_TRUE(row[static_cast<std::size_t>(i)] ==
+                  reference_row[static_cast<std::size_t>(i)])
+          << Format("dual row byte %d matches the single cast", i);
+      EXPECT_TRUE(transposed[static_cast<std::size_t>(i)] ==
+                  reference_transposed[static_cast<std::size_t>(i)])
+          << Format("dual transposed byte %d matches the single cast", i);
+    }
+  }
+}
+
+TEST(Fp8GemmTest, QuantizeBothZeros) {
+  const int rows = 4;
+  const int cols = 16;
+  const int count = rows * cols;
+  std::vector<ComputeType> zeros(static_cast<std::size_t>(count),
+                                 nanochat::ComputeFromFloat(0.0f));
+  std::vector<std::uint8_t> row(static_cast<std::size_t>(count), 0x7f);
+  std::vector<std::uint8_t> transposed(static_cast<std::size_t>(count), 0x7f);
+  float dequant = 0.0f;
+  QuantizeFp8Params params;
+  params.count = count;
+  params.rows = rows;
+  params.cols = cols;
+  params.format = Fp8Format::kE4M3;
+  nanochat::kernels::QuantizeFp8Both(params, zeros.data(), row.data(),
+                                     transposed.data(), &dequant);
+  ExpectNear(dequant, 1e-12 / 448.0, 1e-12 / 448.0 * 1e-6,
+             "dual all-zero dequantization");
+  for (int i = 0; i < count; ++i) {
+    EXPECT_TRUE(row[static_cast<std::size_t>(i)] == 0);
+    EXPECT_TRUE(transposed[static_cast<std::size_t>(i)] == 0);
+  }
+}
+
 TEST(Fp8GemmTest, QuantizeTransposed) {
   const int rows = 6;
   const int cols = 10;

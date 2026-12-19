@@ -78,6 +78,8 @@ const char* EntryName(Entry entry) {
       return "GemmWgrad";
     case Entry::kQuantizeFp8:
       return "QuantizeFp8";
+    case Entry::kQuantizeFp8Both:
+      return "QuantizeFp8Both";
     case Entry::kGemmScaledFp8:
       return "GemmScaledFp8";
     case Entry::kRmsNormForward:
@@ -526,6 +528,19 @@ void QuantizeFp8(const QuantizeFp8Params& params, const ComputeType* src,
   R().Out(dst, count, Elem::kByte);
   R().Out(dequant, 4, Elem::kFloat);
   CpuRefQuantizeFp8(params, src, dst, dequant);
+  R().End();
+}
+
+void QuantizeFp8Both(const QuantizeFp8Params& params, const ComputeType* src,
+                     std::uint8_t* dst_row, std::uint8_t* dst_transposed,
+                     float* dequant) {
+  const std::int64_t count = params.count;
+  R().Begin(Entry::kQuantizeFp8Both, &params, sizeof(params));
+  R().In(src, count * kC, Elem::kCompute);
+  R().Out(dst_row, count, Elem::kByte);
+  R().Out(dst_transposed, count, Elem::kByte);
+  R().Out(dequant, 4, Elem::kFloat);
+  CpuRefQuantizeFp8Both(params, src, dst_row, dst_transposed, dequant);
   R().End();
 }
 

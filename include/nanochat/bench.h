@@ -83,6 +83,7 @@ inline const char* BenchStatisticName(BenchStatistic statistic) {
 // calls, because each call is expensive and event resolution is already fine.
 struct BenchOptions {
   int warmup = 2;
+  int warmup_ms = 0;
   int iters = 3;
   int rounds = 3;
   bool json = false;
@@ -95,8 +96,8 @@ struct BenchOptions {
 // synopsis, and `ParseBenchOptions` prints it with a rejected argument, so the
 // accepted set of a control has one spelling.
 inline constexpr char kBenchControlsUsage[] =
-    "  [--json] [--out PATH] [--warmup N] [--iters N] [--rounds N] "
-    "[--statistic min|median|both]";
+    "  [--json] [--out PATH] [--warmup N] [--warmup-ms N] [--iters N] "
+    "[--rounds N] [--statistic min|median|both]";
 
 // The outcome of reading one argument as a shared control.
 enum class BenchParse {
@@ -152,6 +153,8 @@ inline BenchParse ConsumeBenchOption(int argc, char** argv, int* index,
   int* target = nullptr;
   if (arg == "--warmup") {
     target = &options->warmup;
+  } else if (arg == "--warmup-ms") {
+    target = &options->warmup_ms;
   } else if (arg == "--iters") {
     target = &options->iters;
   } else if (arg == "--rounds") {
@@ -297,6 +300,12 @@ struct BenchRow {
   // the declared peak bandwidth. Zero means the benchmark does not state its
   // traffic, and both keys are omitted.
   double bytes = 0.0;
+  // The minimum roofline traffic beside the measured traffic, when a benchmark
+  // distinguishes them. Zero means the row states one traffic number only.
+  double min_bytes = 0.0;
+  // The flush policy the row used: "per-call", "once", or empty when the
+  // benchmark does not state it.
+  std::string flush_policy;
   // The traffic over the report's peak bandwidth, clamped to [0, 1]. Zero means
   // the row states no traffic, or the report states no bandwidth.
   double memory_share = 0.0;
@@ -515,9 +524,15 @@ class BenchReport {
               ",\"mfu\":" + JsonDouble(row.mfu);
       if (row.bytes > 0.0) {
         text += ",\"bytes\":" + JsonDouble(row.bytes);
+        if (row.min_bytes > 0.0) {
+          text += ",\"min_bytes\":" + JsonDouble(row.min_bytes);
+        }
         if (row.memory_share > 0.0) {
           text += ",\"memory_share\":" + JsonDouble(row.memory_share);
         }
+      }
+      if (!row.flush_policy.empty()) {
+        text += ",\"flush_policy\":" + JsonString(row.flush_policy);
       }
       if (row.repeats > 0) {
         text += ",\"ms_min\":" + JsonDouble(row.ms_min) +

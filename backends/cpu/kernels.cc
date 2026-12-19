@@ -598,6 +598,49 @@ void QuantizeFp8(const QuantizeFp8Params& params, const ComputeType* src,
   if (dequant != nullptr) *dequant = magnitude / fp8_max;
 }
 
+void QuantizeFp8Both(const QuantizeFp8Params& params, const ComputeType* src,
+                     std::uint8_t* dst_row, std::uint8_t* dst_transposed,
+                     float* dequant) {
+  const int count = params.count;
+  if (count <= 0 || src == nullptr || dst_row == nullptr ||
+      dst_transposed == nullptr) {
+    if (dequant != nullptr) *dequant = 1.0f;
+    return;
+  }
+  float amax = 0.0f;
+  for (int i = 0; i < count; ++i) {
+    const float magnitude = std::fabs(ComputeToFloat(src[i]));
+    if (magnitude > amax) amax = magnitude;
+  }
+  const float magnitude = amax > params.amax_floor ? amax : params.amax_floor;
+  const float fp8_max = Fp8Max(params.format);
+  const float scale = fp8_max / magnitude;
+  const bool shaped = params.rows > 0 && params.cols > 0 &&
+                      static_cast<std::int64_t>(params.rows) * params.cols ==
+                          static_cast<std::int64_t>(count);
+  if (!shaped) {
+    for (int i = 0; i < count; ++i) {
+      const std::uint8_t bits =
+          EncodeFp8(ComputeToFloat(src[i]) * scale, params.format);
+      dst_row[i] = bits;
+      dst_transposed[i] = bits;
+    }
+  } else {
+    for (int r = 0; r < params.rows; ++r) {
+      for (int c = 0; c < params.cols; ++c) {
+        const std::int64_t from =
+            static_cast<std::int64_t>(r) * params.cols + c;
+        const std::int64_t to = static_cast<std::int64_t>(c) * params.rows + r;
+        const std::uint8_t bits =
+            EncodeFp8(ComputeToFloat(src[from]) * scale, params.format);
+        dst_row[from] = bits;
+        dst_transposed[to] = bits;
+      }
+    }
+  }
+  if (dequant != nullptr) *dequant = magnitude / fp8_max;
+}
+
 void GemmScaledFp8(GemmMode mode, const ScaledGemmParams& params,
                    const std::uint8_t* a, const std::uint8_t* b, void* c) {
   const int m = params.m;

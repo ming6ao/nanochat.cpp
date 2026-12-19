@@ -53,11 +53,21 @@ measured cost of that flush, and the three statistics of one measurement. A
 row states one of them, and the default is the minimum. A row of one benchmark
 is therefore comparable with a row of another.
 
-The same header decides whether a row is measured cold. `RowFlushPolicy` reads
-the row's own roofline time. A call shorter than one quarter of a flush is
-measured with the flush once before the window. A subtraction of two large
-numbers would otherwise be the measurement. Every benchmark takes that
-decision here, so one rule covers every row of the tree.
+The header warms up with `--warmup` calls and, when `--warmup-ms` is positive,
+continues until the device time reaches that floor. The report records the
+warmup count, the time floor, the iteration count, the round count, and the
+statistic.
+
+The same header decides whether a row is measured cold. `RowPolicy` computes
+the roofline time as the larger of the traffic time and the compute time. A row
+whose roofline time is less than one quarter of a flush is measured with the
+flush once before the window. The row writes its `flush_policy`. A benchmark
+that measures a traffic-bound operation writes the moved bytes in `bytes` and
+the minimum roofline traffic in `min_bytes` when the two differ.
+
+Report a device benchmark from repeated runs. Each run carries the clock and
+power range, and the merge reports the median and range across runs beside the
+per-row minimum.
 
 **One row, one number.** `AddTiming` writes the statistic the report carries.
 The default is the minimum, which is the number a rate gate reads, and a run
@@ -127,6 +137,41 @@ percent gate. The one group that met the gate met it because cuBLAS is weak
 there, not because the hand kernel is fast. A rate gate against cuBLAS is
 therefore a poor selector on its own. The end-to-end `muon_fused:` row against
 the `muon:` row is the measurement that decides.
+
+## The fp8 linear benchmark
+
+`tools/nanochat bench fp8_bench` runs `dev/kernels/fp8_linear_bench.cc` at the
+five production shapes: `q+proj`, `kv`, `fc`, `cproj`, and `cls`, each at
+16,384 rows. The job passes the protocol controls `--warmup 20`, `--warmup-ms
+50`, `--iters 20`, `--rounds 10`, and `--statistic both`, and repeats the
+measured run five times. The merge reports the minimum, median, and maximum of
+each row across the five runs.
+
+The rows are one component each:
+
+- `cast:row`, `cast:transpose`, `cast:both:act`, `cast:both:weight`, and
+  `cast:both:dy` measure the single-layout and dual-layout casts. State the
+  byte rate as the moved bytes over the time; a dual cast moves six bytes per
+  element because the amax pass reads the source before the cast reads it
+  again and writes two layout bytes. A dual cast of 16,384 by 1,280 elements
+  must reach 2.2 TB/s.
+- `gemm:fwd`, `gemm:dgrad`, `gemm:wgrad`, and `gemm:wgrad:accumulate` measure
+  the direct scaled GEMMs. The last two differ only in `beta`: `gemm:wgrad`
+  uses `beta = 0`, and `gemm:wgrad:accumulate` uses `beta = 1`. Their time
+  difference is the cost of the output read in the epilogue; it must stay
+  below 10 percent of the weight-gradient GEMM time.
+- `linear:fwd`, `linear:dgrad`, `linear:wgrad`, `linear:pair`, and
+  `linear:pair:warm` measure the graph operations with their operand caches.
+  `linear:pair` resets the weight cache; `linear:pair:warm` keeps it, as a
+  second micro-batch does. The phase rows `linear:pair:fwd`,
+  `linear:pair:wgrad`, and `linear:pair:dgrad` run with the caches of the warm
+  pair. Their sum explains the warm pair time, and the cold pair adds the
+  weight cast.
+
+Record the measured rows in the `fp8_linear_bench_h100` entry of
+[baselines.json](baselines.json). Do not compare a row across shapes: the
+weight-gradient rule selects the dense body on `q+proj` and `kv`, and the fp8
+body on `fc`, `cproj`, and `cls`.
 
 ## The base-training benchmark record
 

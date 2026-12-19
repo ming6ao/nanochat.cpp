@@ -55,6 +55,7 @@ class TrainModel final : public Model {
   std::vector<ParamView> params() const override;
   void SyncMaster() override;
   void SyncCompute() override;
+  void NotifyWeightsUpdated() override { InvalidateFp8WeightCache(); }
 
   // --- test/debug accessors (not part of the public Model API) ---
   const ComputeType* raw_logits() const { return raw_logits_; }
@@ -73,6 +74,15 @@ class TrainModel final : public Model {
   std::size_t workspace_bytes() const {
     return grad_enabled_ ? workspace_.bytes_reserved()
                          : eval_workspace_.bytes_reserved();
+  }
+  // Test accessor: the number of saved fp8 block operands with a cache. The
+  // weight cache invalidation test reads it after a weight update.
+  int fp8_saved_operand_count() const {
+    int count = 0;
+    for (const ops::BlockActivations& a : lacts_) {
+      if (a.fp8.h.ready()) ++count;
+    }
+    return count;
   }
   // Test accessor: shrink the eval classifier chunk to exercise the tiling
   // path. The production budget is 512 MiB.
@@ -158,6 +168,7 @@ class TrainModel final : public Model {
   int BlockWindowLeft(int layer) const;
   void BuildTrainWorkspace(int batch, int seq);
   void BuildEvalWorkspace(int batch, int seq);
+  void InvalidateFp8WeightCache();
   // The shared forward topology for both grad modes. When `save_for_backward`
   // is true, it writes every layer's activations to `lacts_[i]` and the full
   // classifier logits to `raw_logits_`. When false, it reuses one block set and
@@ -192,6 +203,10 @@ class TrainModel final : public Model {
   std::map<std::pair<int, int>, ShapeSlab> slabs_;
   std::map<std::pair<int, int>, std::int64_t> shape_counts_;
   bool allocating_ = false;
+  // True between ZeroGrad and the first backward pass. The fp8 weight-gradient
+  // gemms and the dense ones use beta = 0 for that first pass, so they write
+  // the zeroed gradient instead of reading it.
+  bool grads_zero_ = true;
   // A non-null view for the counting pass, whose pointer assignments are
   // thrown away. `Param` is default-constructed here and never written.
   Param counting_view_;
@@ -258,14 +273,24 @@ class TrainModel final : public Model {
   ComputeType* scratch_a_ = nullptr;
   ComputeType* scratch_b_ = nullptr;
 
-  // The fp8 scratch for the classifier head. Null unless the build is fp8 and
-  // the head matmul is eligible.
+  // The fp8 operands and shared scratch of the classifier head. The head
+  // activation operand is reset for each forward; the weight operand persists
+  // until the optimizer updates the parameters.
+  Fp8Operand head_x_;
+  Fp8Operand head_w_;
+  Fp8Operand head_dy_;
   Fp8Scratch head_fp8_;
 
-  // The shared fp8 scratch for every block forward. One layer uses it at a
-  // time, so one buffer serves all layers and the per-layer copies leave the
-  // workspace.
-  Fp8Scratch forward_fp8_;
+  // The shared fp8 row buffer and the shared backward output-gradient operand.
+  // The row buffer holds the current linear's row-major layout because one
+  // forward uses one activation at a time; each saved transposed layout stays
+  // in the layer's own operand.
+  std::uint8_t* fp8_row_ = nullptr;
+  Fp8Operand block_dy_;
+
+  // The shared bf16 MLP forward scratch, used when both MLP matrices are fp8
+  // eligible. The saved fp8 transposed operands carry the backward values.
+  ComputeType* fp8_shared_mlp_ = nullptr;
 
   ops::BlockScratch block_scratch_;
 

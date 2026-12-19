@@ -50,6 +50,10 @@ void CpuRefGemmWgrad(const GemmParams& params, const ComputeType* a,
 void CpuRefQuantizeFp8(const QuantizeFp8Params& params, const ComputeType* src,
                        std::uint8_t* dst, float* dequant);
 
+void CpuRefQuantizeFp8Both(const QuantizeFp8Params& params,
+                           const ComputeType* src, std::uint8_t* dst_row,
+                           std::uint8_t* dst_transposed, float* dequant);
+
 void CpuRefGemmScaledFp8(GemmMode mode, const ScaledGemmParams& params,
                          const std::uint8_t* a, const std::uint8_t* b, void* c);
 

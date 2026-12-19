@@ -35,6 +35,7 @@
 #define PointwiseForward EmuPointwiseForward
 #define PointwiseBackward EmuPointwiseBackward
 #define QuantizeFp8 EmuQuantizeFp8
+#define QuantizeFp8Both EmuQuantizeFp8Both
 #define ValueGateForward EmuValueGateForward
 #define ValueGateBackward EmuValueGateBackward
 #define AttentionForward EmuAttentionForward

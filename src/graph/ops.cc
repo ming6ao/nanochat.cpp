@@ -613,6 +613,61 @@ void QkPrepApplyBackward(int count, int segments, int head_dim, int heads,
 // Linear
 // ---------------------------------------------------------------------------
 
+namespace {
+
+// The layout a cast request needs: 0 is row-major, 1 is transposed. A dual
+// operand writes both and records layout 2.
+constexpr int kFp8Row = 0;
+constexpr int kFp8Transposed = 1;
+
+// The CPU reference keeps the full fp8 policy its committed numeric trace
+// records. A device applies the shape selection of `fp8_policy.h`.
+bool Fp8WgradForBackend(std::int64_t in, std::int64_t out) {
+  return Fp8WgradEnabled(in, out) || !DeviceCaps().is_device;
+}
+
+std::uint8_t* Fp8RowBytes(const Fp8Operand& operand) { return operand.row; }
+
+std::uint8_t* Fp8TransposedBytes(const Fp8Operand& operand) {
+  return operand.transposed != nullptr ? operand.transposed : operand.row;
+}
+
+// Quantizes one source into an operand slot. `both` asks for the two layouts
+// from one dual cast. Otherwise only the requested layout is written into its
+// own buffer, so a dense weight-gradient shape does not pay the transposed
+// cast it never reads.
+void QuantizeOperand(const Fp8Operand& operand, const ComputeType* src,
+                     int rows, int cols, Fp8Format format, int layout,
+                     bool both) {
+  if (!operand.ready() || src == nullptr || rows <= 0 || cols <= 0) return;
+  const int format_id = static_cast<int>(format);
+  const bool dual = both && operand.dual();
+  const int target = dual ? 2 : layout;
+  if (operand.Cached(src, rows, cols, format_id, target)) return;
+  QuantizeFp8Params params;
+  params.count = rows * cols;
+  params.rows = rows;
+  params.cols = cols;
+  params.format = format;
+  if (dual) {
+    kernels::QuantizeFp8Both(params, src, operand.row, operand.transposed,
+                             operand.scale);
+    operand.Remember(src, rows, cols, format_id, 2);
+    return;
+  }
+  if (layout == kFp8Transposed) {
+    std::uint8_t* dst = Fp8TransposedBytes(operand);
+    params.layout = Fp8Layout::kTransposed;
+    kernels::QuantizeFp8(params, src, dst, operand.scale);
+  } else {
+    params.layout = Fp8Layout::kRowMajor;
+    kernels::QuantizeFp8(params, src, operand.row, operand.scale);
+  }
+  operand.Remember(src, rows, cols, format_id, layout);
+}
+
+}  // namespace
+
 void LinearForward(const ComputeType* x, const ComputeType* w, ComputeType* y,
                    std::int64_t rows, std::int64_t in, std::int64_t out,
                    bool accumulate, const Fp8Scratch* fp8) {
@@ -622,35 +677,21 @@ void LinearForward(const ComputeType* x, const ComputeType* w, ComputeType* y,
                                x != nullptr && w != nullptr && y != nullptr);
   (void)fp8;  // unused in a dense build
   if constexpr (kFp8Build) {
-    // The eligible matmuls take fp8 operands with an fp32 accumulator. Quantize
-    // both operands for this call. The reuse of an operand the same step
-    // already quantized is a later optimization.
+    // The eligible matmuls take fp8 operands with an fp32 accumulator. The
+    // forward cast writes both layouts when the workspace holds both, so the
+    // backward pass reuses them without another cast.
     if (fp8 != nullptr && fp8->ready() && Fp8Eligible(out, in)) {
-      QuantizeFp8Params quantize;
-      quantize.format = Fp8Format::kE4M3;
-      quantize.count = static_cast<int>(rows * in);
-      quantize.rows = static_cast<int>(rows);
-      quantize.cols = static_cast<int>(in);
-      quantize.layout = Fp8Layout::kRowMajor;
-      if (!fp8->CachedA(x, quantize.count, static_cast<int>(quantize.format),
-                        static_cast<int>(quantize.layout))) {
-        kernels::QuantizeFp8(quantize, x, fp8->a_bytes, fp8->a_scale);
-        fp8->RememberA(x, quantize.count, static_cast<int>(quantize.format),
-                       static_cast<int>(quantize.layout));
-      }
-      quantize.count = static_cast<int>(out * in);
-      quantize.rows = static_cast<int>(out);
-      quantize.cols = static_cast<int>(in);
-      if (!fp8->CachedB(w, quantize.count, static_cast<int>(quantize.format),
-                        static_cast<int>(quantize.layout))) {
-        kernels::QuantizeFp8(quantize, w, fp8->b_bytes, fp8->b_scale);
-        fp8->RememberB(w, quantize.count, static_cast<int>(quantize.format),
-                       static_cast<int>(quantize.layout));
-      }
+      const int rows_i = static_cast<int>(rows);
+      const int in_i = static_cast<int>(in);
+      const int out_i = static_cast<int>(out);
+      QuantizeOperand(*fp8->a, x, rows_i, in_i, Fp8Format::kE4M3, kFp8Row,
+                      Fp8WgradForBackend(in, out));
+      QuantizeOperand(*fp8->b, w, out_i, in_i, Fp8Format::kE4M3, kFp8Row,
+                      /*both=*/true);
       ScaledGemmParams scaled;
-      scaled.m = static_cast<int>(rows);
-      scaled.n = static_cast<int>(out);
-      scaled.k = static_cast<int>(in);
+      scaled.m = rows_i;
+      scaled.n = out_i;
+      scaled.k = in_i;
       scaled.alpha = 1.0f;
       scaled.beta = accumulate ? 1.0f : 0.0f;
       // The weight is stored [out, in] (PyTorch's Linear convention).
@@ -666,10 +707,10 @@ void LinearForward(const ComputeType* x, const ComputeType* w, ComputeType* y,
       scaled.fast_accum = kFastAccum;
       scaled.format_a = Fp8Format::kE4M3;
       scaled.format_b = Fp8Format::kE4M3;
-      scaled.scale_a = fp8->a_scale;
-      scaled.scale_b = fp8->b_scale;
-      kernels::GemmScaledFp8(GemmMode::kForward, scaled, fp8->a_bytes,
-                             fp8->b_bytes, y);
+      scaled.scale_a = fp8->a->scale;
+      scaled.scale_b = fp8->b->scale;
+      kernels::GemmScaledFp8(GemmMode::kForward, scaled, Fp8RowBytes(*fp8->a),
+                             Fp8RowBytes(*fp8->b), y);
       return;
     }
   }
@@ -687,59 +728,43 @@ void LinearForward(const ComputeType* x, const ComputeType* w, ComputeType* y,
 
 void LinearWgrad(const ComputeType* x, const ComputeType* dy, float* dw,
                  std::int64_t rows, std::int64_t in, std::int64_t out,
-                 const Fp8Scratch* fp8) {
+                 const Fp8Scratch* fp8, bool accumulate) {
   NANOCHAT_CHECK_KERNEL_PARAMS("gemm", rows >= 0 && in >= 0 && out >= 0);
   if (rows <= 0 || in <= 0 || out <= 0) return;
   NANOCHAT_CHECK_KERNEL_PARAMS("gemm",
                                x != nullptr && dy != nullptr && dw != nullptr);
   (void)fp8;  // unused in a dense build
-  // The wgrad pair keeps the dense body on a device: its fp8 path would
-  // quantize and transpose two large saved activations for one product, and
-  // the saved bf16 operands already sit in the form the dense body reads. The
-  // CPU reference keeps the full fp8 policy for the committed numeric trace.
+  // The fp8 path reuses the forward's transposed activation and casts the
+  // shared output gradient into both layouts. A near-square shape takes the
+  // dense body because the two transposed casts cost more than it saves.
   if constexpr (kFp8Build) {
-    // A = the output gradient (E5M2), B = the saved activation (E4M3). The
-    // output is the fp32 parameter gradient.
-    if (!DeviceCaps().is_device && fp8 != nullptr && fp8->ready() &&
-        Fp8Eligible(out, in)) {
-      QuantizeFp8Params quantize;
-      quantize.format = Fp8Format::kE5M2;
-      quantize.count = static_cast<int>(rows * out);
-      quantize.rows = static_cast<int>(rows);
-      quantize.cols = static_cast<int>(out);
-      quantize.layout = Fp8Layout::kTransposed;
-      if (!fp8->CachedA(dy, quantize.count, static_cast<int>(quantize.format),
-                        static_cast<int>(quantize.layout))) {
-        kernels::QuantizeFp8(quantize, dy, fp8->a_bytes, fp8->a_scale);
-        fp8->RememberA(dy, quantize.count, static_cast<int>(quantize.format),
-                       static_cast<int>(quantize.layout));
-      }
-      quantize.format = Fp8Format::kE4M3;
-      quantize.count = static_cast<int>(rows * in);
-      quantize.rows = static_cast<int>(rows);
-      quantize.cols = static_cast<int>(in);
-      if (!fp8->CachedB(x, quantize.count, static_cast<int>(quantize.format),
-                        static_cast<int>(quantize.layout))) {
-        kernels::QuantizeFp8(quantize, x, fp8->b_bytes, fp8->b_scale);
-        fp8->RememberB(x, quantize.count, static_cast<int>(quantize.format),
-                       static_cast<int>(quantize.layout));
-      }
+    if (fp8 != nullptr && fp8->ready() && fp8->backward_ready() &&
+        fp8->a != nullptr && fp8->dy != nullptr && fp8->a->ready() &&
+        fp8->dy->ready() && Fp8WgradForBackend(in, out)) {
+      const int rows_i = static_cast<int>(rows);
+      const int in_i = static_cast<int>(in);
+      const int out_i = static_cast<int>(out);
+      QuantizeOperand(*fp8->dy, dy, rows_i, out_i, Fp8Format::kE5M2,
+                      kFp8Transposed, /*both=*/true);
+      QuantizeOperand(*fp8->a, x, rows_i, in_i, Fp8Format::kE4M3,
+                      kFp8Transposed, /*both=*/true);
       ScaledGemmParams scaled;
-      scaled.m = static_cast<int>(out);
-      scaled.n = static_cast<int>(in);
-      scaled.k = static_cast<int>(rows);
+      scaled.m = out_i;
+      scaled.n = in_i;
+      scaled.k = rows_i;
       scaled.alpha = 1.0f;
-      scaled.beta = 1.0f;
+      scaled.beta = accumulate ? 1.0f : 0.0f;
       // Both transposed operands are already k-major [m, k] and [n, k].
       scaled.transpose_a = false;
       scaled.transpose_b = true;
       scaled.fast_accum = false;
       scaled.format_a = Fp8Format::kE5M2;
       scaled.format_b = Fp8Format::kE4M3;
-      scaled.scale_a = fp8->a_scale;
-      scaled.scale_b = fp8->b_scale;
-      kernels::GemmScaledFp8(GemmMode::kWgrad, scaled, fp8->a_bytes,
-                             fp8->b_bytes, dw);
+      scaled.scale_a = fp8->dy->scale;
+      scaled.scale_b = fp8->a->scale;
+      kernels::GemmScaledFp8(GemmMode::kWgrad, scaled,
+                             Fp8TransposedBytes(*fp8->dy),
+                             Fp8TransposedBytes(*fp8->a), dw);
       return;
     }
   }
@@ -749,7 +774,7 @@ void LinearWgrad(const ComputeType* x, const ComputeType* dy, float* dw,
   params.n = static_cast<int>(in);
   params.k = static_cast<int>(rows);
   params.alpha = 1.0f;
-  params.beta = 1.0f;
+  params.beta = accumulate ? 1.0f : 0.0f;
   params.transpose_a = true;
   kernels::GemmWgrad(params, dy, x, dw);
 }
@@ -765,37 +790,20 @@ void LinearDgrad(const ComputeType* dy, const ComputeType* w, ComputeType* dx,
   if constexpr (kFp8Build) {
     // A = the output gradient (E5M2), B = the weight (E4M3). The output is an
     // activation, so it stores the compute type.
-    if (fp8 != nullptr && fp8->ready() && Fp8Eligible(out, in)) {
-      QuantizeFp8Params quantize;
-      quantize.format = Fp8Format::kE5M2;
-      quantize.count = static_cast<int>(rows * out);
-      quantize.rows = static_cast<int>(rows);
-      quantize.cols = static_cast<int>(out);
-      quantize.layout = Fp8Layout::kRowMajor;
-      if (!fp8->CachedA(dy, quantize.count, static_cast<int>(quantize.format),
-                        static_cast<int>(quantize.layout))) {
-        kernels::QuantizeFp8(quantize, dy, fp8->a_bytes, fp8->a_scale);
-        fp8->RememberA(dy, quantize.count, static_cast<int>(quantize.format),
-                       static_cast<int>(quantize.layout));
-      }
-      quantize.format = Fp8Format::kE4M3;
-      quantize.count = static_cast<int>(out * in);
-      quantize.rows = static_cast<int>(out);
-      quantize.cols = static_cast<int>(in);
-      // The weight is stored [out, in]. The cast writes its [in, out]
-      // transpose directly, so the GEMM reads a k-major operand and runs no
-      // staging transpose.
-      quantize.layout = Fp8Layout::kTransposed;
-      if (!fp8->CachedB(w, quantize.count, static_cast<int>(quantize.format),
-                        static_cast<int>(quantize.layout))) {
-        kernels::QuantizeFp8(quantize, w, fp8->b_bytes, fp8->b_scale);
-        fp8->RememberB(w, quantize.count, static_cast<int>(quantize.format),
-                       static_cast<int>(quantize.layout));
-      }
+    if (fp8 != nullptr && fp8->ready() && fp8->backward_ready() &&
+        fp8->dy != nullptr && fp8->dy->ready() && fp8->b != nullptr &&
+        fp8->b->ready() && Fp8Eligible(out, in)) {
+      const int rows_i = static_cast<int>(rows);
+      const int in_i = static_cast<int>(in);
+      const int out_i = static_cast<int>(out);
+      QuantizeOperand(*fp8->dy, dy, rows_i, out_i, Fp8Format::kE5M2, kFp8Row,
+                      /*both=*/false);
+      QuantizeOperand(*fp8->b, w, out_i, in_i, Fp8Format::kE4M3, kFp8Transposed,
+                      /*both=*/false);
       ScaledGemmParams scaled;
-      scaled.m = static_cast<int>(rows);
-      scaled.n = static_cast<int>(in);
-      scaled.k = static_cast<int>(out);
+      scaled.m = rows_i;
+      scaled.n = in_i;
+      scaled.k = out_i;
       scaled.alpha = 1.0f;
       scaled.beta = accumulate ? 1.0f : 0.0f;
       scaled.transpose_a = false;
@@ -803,10 +811,10 @@ void LinearDgrad(const ComputeType* dy, const ComputeType* w, ComputeType* dx,
       scaled.fast_accum = false;
       scaled.format_a = Fp8Format::kE5M2;
       scaled.format_b = Fp8Format::kE4M3;
-      scaled.scale_a = fp8->a_scale;
-      scaled.scale_b = fp8->b_scale;
-      kernels::GemmScaledFp8(GemmMode::kDgrad, scaled, fp8->a_bytes,
-                             fp8->b_bytes, dx);
+      scaled.scale_a = fp8->dy->scale;
+      scaled.scale_b = fp8->b->scale;
+      kernels::GemmScaledFp8(GemmMode::kDgrad, scaled, Fp8RowBytes(*fp8->dy),
+                             Fp8TransposedBytes(*fp8->b), dx);
       return;
     }
   }
@@ -1239,12 +1247,12 @@ void MlpForward(const ComputeType* h, const ComputeType* c_fc,
                 std::int64_t hidden, std::int64_t mlp_dim, ComputeType* pre_act,
                 ComputeType* act, ComputeType* scratch,
                 const ComputeType* x_mid, ComputeType* out,
-                const Fp8Scratch* fp8) {
+                const Fp8Scratch* fp8_fc, const Fp8Scratch* fp8_cproj) {
   if (rows <= 0 || hidden <= 0 || mlp_dim <= 0) return;
-  LinearForward(h, c_fc, pre_act, rows, hidden, mlp_dim, false, fp8);
+  LinearForward(h, c_fc, pre_act, rows, hidden, mlp_dim, false, fp8_fc);
   Pw(PointwiseOp::kReluSquare, static_cast<int>(rows * mlp_dim), pre_act,
      nullptr, act);
-  LinearForward(act, c_proj, scratch, rows, mlp_dim, hidden, false, fp8);
+  LinearForward(act, c_proj, scratch, rows, mlp_dim, hidden, false, fp8_cproj);
   Pw(PointwiseOp::kScaleAdd, static_cast<int>(rows * hidden), scratch, x_mid,
      out, 1.0f, 1.0f);
 }
@@ -1254,17 +1262,25 @@ void MlpBackward(const ComputeType* h, const ComputeType* c_fc,
                  const ComputeType* act, const ComputeType* dout,
                  std::int64_t rows, std::int64_t hidden, std::int64_t mlp_dim,
                  float* c_fc_grad, float* c_proj_grad, ComputeType* dh,
-                 ComputeType* dact, ComputeType* dpre, const Fp8Scratch* fp8) {
+                 ComputeType* dact, ComputeType* dpre, const Fp8Scratch* fp8_fc,
+                 const Fp8Scratch* fp8_cproj, bool accumulate) {
   if (rows <= 0 || hidden <= 0 || mlp_dim <= 0) return;
-  LinearWgrad(act, dout, c_proj_grad, rows, mlp_dim, hidden, fp8);
-  LinearDgrad(dout, c_proj, dact, rows, mlp_dim, hidden, false, fp8);
+  if (fp8_cproj != nullptr && fp8_cproj->dy != nullptr) {
+    fp8_cproj->dy->ResetCache();
+  }
+  LinearWgrad(act, dout, c_proj_grad, rows, mlp_dim, hidden, fp8_cproj,
+              accumulate);
+  LinearDgrad(dout, c_proj, dact, rows, mlp_dim, hidden, false, fp8_cproj);
   // `relu^2`'s backward needs the sign and the value of the pre-activation, so
   // `act` is derivable from the declared `pre_act` slot and is not declared
   // (`docs/contract.md`, the kinds table).
   PwBack(PointwiseOp::kReluSquare, static_cast<int>(rows * mlp_dim), pre_act,
          nullptr, dact, dpre, nullptr);
-  LinearWgrad(h, dpre, c_fc_grad, rows, hidden, mlp_dim, fp8);
-  LinearDgrad(dpre, c_fc, dh, rows, hidden, mlp_dim, false, fp8);
+  if (fp8_fc != nullptr && fp8_fc->dy != nullptr) {
+    fp8_fc->dy->ResetCache();
+  }
+  LinearWgrad(h, dpre, c_fc_grad, rows, hidden, mlp_dim, fp8_fc, accumulate);
+  LinearDgrad(dpre, c_fc, dh, rows, hidden, mlp_dim, false, fp8_fc);
 }
 
 // ---------------------------------------------------------------------------
@@ -1611,6 +1627,16 @@ void BlockForward(const BlockShape& shape, const BlockWeights& weights,
   const int mlp_dim = 4 * hidden;
   if (rows <= 0 || hidden <= 0 || heads <= 0 || head_dim <= 0) return;
 
+  // Each forward casts fresh activations; the weight caches persist until the
+  // optimizer changes a parameter.
+  acts.fp8.ResetActivations();
+  Fp8Scratch fp8_q = acts.fp8.Pair(&acts.fp8.h, &acts.fp8.w_q);
+  Fp8Scratch fp8_k = acts.fp8.Pair(&acts.fp8.h, &acts.fp8.w_k);
+  Fp8Scratch fp8_v = acts.fp8.Pair(&acts.fp8.h, &acts.fp8.w_v);
+  Fp8Scratch fp8_cproj = acts.fp8.Pair(&acts.fp8.attn_out, &acts.fp8.w_proj);
+  Fp8Scratch fp8_fc = acts.fp8.Pair(&acts.fp8.h2, &acts.fp8.w_fc);
+  Fp8Scratch fp8_cproj_mlp = acts.fp8.Pair(&acts.fp8.act, &acts.fp8.w_proj_mlp);
+
   // Residual blend, pre-attention norm, then q/k/v projections.
   PwScalars(PointwiseOp::kScaleAdd, static_cast<int>(rows * hidden), x, x0,
             acts.xr, resid, x0_lambda);
@@ -1623,7 +1649,7 @@ void BlockForward(const BlockShape& shape, const BlockWeights& weights,
   // in `q_final`, the saved slot takes a copy, and both stay row-major.
   const bool q_heads = QueryIsHeadMajor(acts);
   LinearForward(acts.h, weights.c_q, q_heads ? acts.q_pre : acts.q_final, rows,
-                hidden, query_dim, false, &acts.fp8);
+                hidden, query_dim, false, &fp8_q);
   if (!q_heads && acts.q_pre != nullptr && acts.q_pre != acts.q_final) {
     kernels::Memcpy(
         acts.q_pre, acts.q_final,
@@ -1631,7 +1657,7 @@ void BlockForward(const BlockShape& shape, const BlockWeights& weights,
         CopyDir::kDeviceToDevice);
   }
   LinearForward(acts.h, weights.c_k, acts.k_final, rows, hidden, kv_dim, false,
-                &acts.fp8);
+                &fp8_k);
   if (acts.k_pre != nullptr && acts.k_pre != acts.k_final) {
     kernels::Memcpy(
         acts.k_pre, acts.k_final,
@@ -1666,10 +1692,10 @@ void BlockForward(const BlockShape& shape, const BlockWeights& weights,
                      acts.v_final);
     }
     LinearForward(acts.h, weights.c_v, acts.v_final, rows, hidden, kv_dim, true,
-                  &acts.fp8);
+                  &fp8_v);
   } else {
     LinearForward(acts.h, weights.c_v, acts.v_final, rows, hidden, kv_dim,
-                  false, &acts.fp8);
+                  false, &fp8_v);
   }
 
   QkPrepForward(shape.batch, shape.seq, heads, kv_heads, head_dim,
@@ -1716,14 +1742,14 @@ void BlockForward(const BlockShape& shape, const BlockWeights& weights,
                    acts.attn_stats);
 
   LinearForward(acts.attn_out, weights.c_proj_attn, acts.scratch_a, rows,
-                hidden, hidden, false, &acts.fp8);
+                hidden, hidden, false, &fp8_cproj);
   Pw(PointwiseOp::kScaleAdd, static_cast<int>(rows * hidden), acts.scratch_a,
      acts.xr, acts.x_mid, 1.0f, 1.0f);
 
   RmsNormForward(rows, hidden, shape.rms_eps, acts.x_mid, acts.h2, acts.rstd2);
   MlpForward(acts.h2, weights.c_fc, weights.c_proj_mlp, rows, hidden, mlp_dim,
              acts.pre_act, acts.act, acts.scratch_b, acts.x_mid, acts.x_out,
-             &acts.fp8);
+             &fp8_fc, &fp8_cproj_mlp);
 }
 
 void BlockBackward(const BlockShape& shape, const BlockWeights& weights,
@@ -1733,7 +1759,7 @@ void BlockBackward(const BlockShape& shape, const BlockWeights& weights,
                    ScalarArg x0_lambda, const ComputeType* x_in,
                    const ComputeType* x0, const ComputeType* dout,
                    ComputeType* dx_in, ComputeType* x0_acc, float* resid_grad,
-                   float* x0_lambda_grad) {
+                   float* x0_lambda_grad, bool accumulate) {
   const std::int64_t rows = static_cast<std::int64_t>(shape.batch) * shape.seq;
   const int hidden = shape.hidden;
   const int heads = shape.num_heads;
@@ -1744,21 +1770,26 @@ void BlockBackward(const BlockShape& shape, const BlockWeights& weights,
   const int mlp_dim = 4 * hidden;
   if (rows <= 0 || hidden <= 0 || heads <= 0 || head_dim <= 0) return;
 
+  Fp8Scratch fp8_fc = acts.fp8.Pair(&acts.fp8.h2, &acts.fp8.w_fc);
+  Fp8Scratch fp8_cproj_mlp = acts.fp8.Pair(&acts.fp8.act, &acts.fp8.w_proj_mlp);
+
   // --- MLP: x_out = x_mid + c_proj(relu^2(c_fc(h2))). ---
   MlpBackward(acts.h2, weights.c_fc, weights.c_proj_mlp, acts.pre_act, acts.act,
               dout, rows, hidden, mlp_dim, grads.c_fc_grad,
               grads.c_proj_mlp_grad, scratch.dh2, scratch.dact, scratch.dpre,
-              &scratch.fp8);
+              &fp8_fc, &fp8_cproj_mlp, accumulate);
   RmsNormBackward(rows, hidden, shape.rms_eps, acts.x_mid, scratch.dh2,
                   acts.rstd2, scratch.dx_mid);
   Pw(PointwiseOp::kScaleAdd, static_cast<int>(rows * hidden), dout,
      scratch.dx_mid, scratch.dx_mid, 1.0f, 1.0f);
 
   // --- Attention: x_mid = xr + c_proj(attention(q, k, v)). ---
+  Fp8Scratch fp8_cproj = acts.fp8.Pair(&acts.fp8.attn_out, &acts.fp8.w_proj);
+  if (fp8_cproj.dy != nullptr) fp8_cproj.dy->ResetCache();
   LinearWgrad(acts.attn_out, scratch.dx_mid, grads.c_proj_attn_grad, rows,
-              hidden, hidden, &scratch.fp8);
+              hidden, hidden, &fp8_cproj, accumulate);
   LinearDgrad(scratch.dx_mid, weights.c_proj_attn, scratch.dy_attn, rows,
-              hidden, hidden, false, &scratch.fp8);
+              hidden, hidden, false, &fp8_cproj);
 
   AttentionShape attn;
   attn.batch = shape.batch;
@@ -1781,10 +1812,12 @@ void BlockBackward(const BlockShape& shape, const BlockWeights& weights,
                     scratch.dk, scratch.dv);
 
   // Value projection and the ResFormer gate.
-  LinearWgrad(acts.h, scratch.dv, grads.c_v_grad, rows, hidden, kv_dim,
-              &scratch.fp8);
+  Fp8Scratch fp8_v = acts.fp8.Pair(&acts.fp8.h, &acts.fp8.w_v);
+  if (fp8_v.dy != nullptr) fp8_v.dy->ResetCache();
+  LinearWgrad(acts.h, scratch.dv, grads.c_v_grad, rows, hidden, kv_dim, &fp8_v,
+              accumulate);
   LinearDgrad(scratch.dv, weights.c_v, scratch.dh, rows, hidden, kv_dim, false,
-              &scratch.fp8);
+              &fp8_v);
   if (weights.has_ve) {
     ValueGateBackward(rows, hidden, kv_heads, head_dim, acts.h, acts.ve_values,
                       weights.ve_gate, acts.ve_gate, scratch.dv,
@@ -1797,14 +1830,18 @@ void BlockBackward(const BlockShape& shape, const BlockWeights& weights,
   QkPrepBackward(shape.batch, shape.seq, heads, kv_heads, head_dim,
                  shape.rms_eps, shape.qk_scale, cos, sin, scratch.dq,
                  scratch.dk, acts.q_pre, acts.k_pre, q_heads);
+  Fp8Scratch fp8_q = acts.fp8.Pair(&acts.fp8.h, &acts.fp8.w_q);
+  Fp8Scratch fp8_k = acts.fp8.Pair(&acts.fp8.h, &acts.fp8.w_k);
+  if (fp8_q.dy != nullptr) fp8_q.dy->ResetCache();
   LinearWgrad(acts.h, acts.q_pre, grads.c_q_grad, rows, hidden, query_dim,
-              &scratch.fp8);
+              &fp8_q, accumulate);
   LinearDgrad(acts.q_pre, weights.c_q, scratch.dh, rows, hidden, query_dim,
-              true, &scratch.fp8);
-  LinearWgrad(acts.h, acts.k_pre, grads.c_k_grad, rows, hidden, kv_dim,
-              &scratch.fp8);
+              true, &fp8_q);
+  if (fp8_k.dy != nullptr) fp8_k.dy->ResetCache();
+  LinearWgrad(acts.h, acts.k_pre, grads.c_k_grad, rows, hidden, kv_dim, &fp8_k,
+              accumulate);
   LinearDgrad(acts.k_pre, weights.c_k, scratch.dh, rows, hidden, kv_dim, true,
-              &scratch.fp8);
+              &fp8_k);
 
   // Pre-attention norm, then the residual blend xr = resid*x + x0_lambda*x0.
   RmsNormBackward(rows, hidden, shape.rms_eps, acts.xr, scratch.dh, acts.rstd1,

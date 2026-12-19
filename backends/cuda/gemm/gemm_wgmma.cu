@@ -470,7 +470,10 @@ __global__ void __launch_bounds__(kThreads, 1)
   //: accumulator path reads C with a plain pointer, so it adds the same stride
   //: itself.
   const int batch = static_cast<int>(blockIdx.z);
-  const long long plane_c = static_cast<long long>(batch) * stride_c;
+  (void)c;
+  (void)n;
+  (void)ldc;
+  (void)stride_c;
 
   // The walk: every position of the padded grid this block owns, in the grouped
   // order the launch states.
@@ -494,6 +497,13 @@ __global__ void __launch_bounds__(kThreads, 1)
     for (int stage = 0; stage < kStages; ++stage) {
       hop::BarrierInit(&ready[stage], 1);
       hop::BarrierInit(&free[stage], kConsumers);
+    }
+    if constexpr (!kPartial) {
+      std::uint64_t* barriers = reinterpret_cast<std::uint64_t*>(
+          window + wt::TotalSharedBytes(ScheduleFor<kPartial>(), kPartial));
+      for (int which = 0; which < kConsumers; ++which) {
+        hop::BarrierInit(&barriers[which], 1);
+      }
     }
   }
   __syncthreads();
@@ -576,6 +586,8 @@ __global__ void __launch_bounds__(kThreads, 1)
   //: of that tile covers it: the drain is a store's visibility latency and it
   //: does not belong on the critical path of a block that owns several tiles.
   bool store_pending = false;
+  //: The parity of the next barrier wait the output-gradient load uses.
+  int beta_phase = 0;
 
   // The slice counter runs over the whole walk, because a stage's phase must
   // continue across a tile boundary. `pending` is the one slice whose products
@@ -669,6 +681,29 @@ __global__ void __launch_bounds__(kThreads, 1)
 #pragma unroll
     for (int pass = 0; pass < kPasses; ++pass) {
       const int pass_row = pass * kRows;
+      // The beta term reads the output tile through a TMA load into the store
+      // region, once a pass, and adds it in shared memory. The direct pointer
+      // read of the previous form serialized a load per lane per pair and
+      // cost several times the GEMM's own store traffic.
+      // The guard is a runtime test on the template constant rather than
+      // `if constexpr`: nvcc keeps the `if constexpr` branch in the split
+      // instantiation's register plan and ptxas then serializes its wgmma
+      // pipeline. The constant test folds to the same branch.
+      if (!kPartial && beta != 0.0f) {
+        std::uint64_t* barriers = reinterpret_cast<std::uint64_t*>(
+            window + wt::TotalSharedBytes(ScheduleFor<kPartial>(), kPartial));
+        if (lane == 0) {
+          hop::BarrierExpectTx(&barriers[consumer], kStoreRegionBytes);
+          for (int panel = 0; panel < kPanels; ++panel) {
+            const int coordinates[3] = {store_column_base + panel * kColumns,
+                                        region_row + pass_row, batch};
+            hop::TmaLoad<3>(region + panel * kRows * kSwizzleBytes, map_c,
+                            coordinates, &barriers[consumer]);
+          }
+        }
+        hop::BarrierWait(&barriers[consumer], beta_phase);
+        beta_phase ^= 1;
+      }
 #pragma unroll
       for (int slot = 0; slot < kAccumulators; slot += 2) {
         const int row = hop::SlotRow(lane, slot);
@@ -678,19 +713,22 @@ __global__ void __launch_bounds__(kThreads, 1)
         const float scale = kPartial ? 1.0f : effective_alpha;
         float low = scale * acc[slot];
         float high = scale * acc[slot + 1];
-        // The read of the output is a plain pointer and not a map, so it takes
-        // the row bound itself: a partial tile computes rows past the output
-        // and the map drops their store, and a read there would leave the
-        // buffer.
-        const int out_row = region_row + row;
-        if (!kPartial && beta != 0.0f && out_row < m) {
-          const int out_column = store_column_base + column;
-          const std::size_t index_out = static_cast<std::size_t>(out_row) *
-                                            static_cast<std::size_t>(ldc) +
-                                        static_cast<std::size_t>(out_column);
-          low += beta * static_cast<float>(c[plane_c + index_out]);
-          if (out_column + 1 < n) {
-            high += beta * static_cast<float>(c[plane_c + index_out + 1]);
+        if constexpr (!kPartial) {
+          if (beta != 0.0f) {
+            char* prior_target =
+                region + StoreOffset<StoreType>(within, column);
+            if constexpr (sizeof(StoreType) == 4) {
+              const ColumnPair prior =
+                  *reinterpret_cast<const ColumnPair*>(prior_target);
+              low += beta * prior.low;
+              high += beta * prior.high;
+            } else {
+              const std::uint32_t packed =
+                  *reinterpret_cast<const std::uint32_t*>(prior_target);
+              low += beta * Bf16BitsToFloat(static_cast<std::uint16_t>(packed));
+              high += beta *
+                      Bf16BitsToFloat(static_cast<std::uint16_t>(packed >> 16));
+            }
           }
         }
         char* target = region + StoreOffset<StoreType>(within, column);

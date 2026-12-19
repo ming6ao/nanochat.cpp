@@ -212,6 +212,7 @@ SEAM_TIERS: dict[str, tuple[str, str]] = {
     "Gemm": ("primitives", "the forward GEMM"),
     "GemmWgrad": ("primitives", "the weight-gradient GEMM"),
     "QuantizeFp8": ("primitives", "optional: the `fp8_storage` bit"),
+    "QuantizeFp8Both": ("primitives", "optional: the dual-layout `fp8_storage` bit"),
     "GemmScaledFp8": ("primitives", "optional: the `fp8_gemm` bit"),
     "RowReduce": ("primitives", "the per-segment reduction"),
     "SpanReduce": ("primitives", "the ragged reduction"),

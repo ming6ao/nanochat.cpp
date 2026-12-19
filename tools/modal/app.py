@@ -1989,9 +1989,56 @@ def bench_step_passes_h100(argv_json: str = "[]") -> str:
 
 @_job(H100_FP8, 1800)
 def bench_fp8_h100(argv_json: str = "[]") -> str:
-    """Time the fp8 linear casts, GEMMs, and graph operations on H100."""
-    return _run_in_image(["tools/nanochat", "bench", "--", FP8_BENCH_BIN],
-                         argv_json, ("fp8:",))
+    """Time the fp8 linear casts, GEMMs, and graph operations on H100.
+
+    The job takes the recommended protocol controls by default and repeats the
+    measured run five times. Each run carries the GPU hardware snapshot, so the
+    result states the clock and power range beside the per-row minimum.
+    """
+    argv = [str(item) for item in json.loads(argv_json or "[]")]
+    defaults = (("--warmup", "20"), ("--warmup-ms", "50"),
+                ("--iters", "20"), ("--rounds", "10"),
+                ("--statistic", "both"))
+    for flag, value in defaults:
+        if flag not in argv:
+            argv.extend((flag, value))
+    if "--json" not in argv:
+        argv.append("--json")
+    command = ["tools/nanochat", "bench", "--", FP8_BENCH_BIN]
+    runs = []
+    for _ in range(5):
+        answer = json.loads(_run_json_report(command, json.dumps(argv)))
+        runs.append(answer)
+    samples = {}
+    for answer in runs:
+        report = answer.get("report") or {}
+        if not isinstance(report, Mapping):
+            continue
+        for row in report.get("rows") or ():
+            if not isinstance(row, Mapping):
+                continue
+            name = str(row.get("name") or "")
+            ms = row.get("ms")
+            if name and isinstance(ms, (int, float)):
+                samples.setdefault(name, []).append(float(ms))
+    merged = {}
+    for name in sorted(samples):
+        values = sorted(samples[name])
+        merged[name] = {
+            "ms_min": values[0],
+            "ms_median": values[len(values) // 2],
+            "ms_max": values[-1],
+            "runs": len(values),
+        }
+    status = max((int(a.get("status", 1)) for a in runs), default=1)
+    return json.dumps({
+        "command": command,
+        "argv": argv,
+        "runs": len(runs),
+        "status": status,
+        "merged_ms": merged,
+        "reports": runs,
+    }, sort_keys=True)
 
 
 def prototype_probe(target: str, binary: str, argv_json: str = "[]") -> str:

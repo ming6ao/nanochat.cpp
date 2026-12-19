@@ -42,6 +42,7 @@ using ::nanochat::kernels::EmuPointwiseForward;
 using ::nanochat::kernels::EmuQkPrepBackward;
 using ::nanochat::kernels::EmuQkPrepForward;
 using ::nanochat::kernels::EmuQuantizeFp8;
+using ::nanochat::kernels::EmuQuantizeFp8Both;
 using ::nanochat::kernels::EmuRmsNormBackward;
 using ::nanochat::kernels::EmuRmsNormForward;
 using ::nanochat::kernels::EmuRowReduce;
@@ -500,6 +501,12 @@ void Dispatch(const Record& record) {
       EmuQuantizeFp8(*Params<QuantizeFp8Params>(storage),
                      As<const ComputeType>(record, 0),
                      As<std::uint8_t>(record, 1), As<float>(record, 2));
+      return;
+    case Entry::kQuantizeFp8Both:
+      EmuQuantizeFp8Both(*Params<QuantizeFp8Params>(storage),
+                         As<const ComputeType>(record, 0),
+                         As<std::uint8_t>(record, 1),
+                         As<std::uint8_t>(record, 2), As<float>(record, 3));
       return;
     default:
       return;
