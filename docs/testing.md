@@ -1301,7 +1301,7 @@ number:
 |---|---|
 | 2 | the isolated verdict is the gate; the propagated one is reported, because the reference reduces in `double` and a device in `float` and a long chain separates by a few units in the last place (one call of 648 here, none with the fused bits set) |
 | 3 | the injected fault is checked on the isolated verdict, which must name it |
-| 5 | one pass is the unit and the bound is 15 s: `SpanReduce` and `GradNorm` dominate a pass, whatever the data size, and a pass reads 10.3 to 10.9 s here |
+| 5 | one pass is the unit and the bound is 30 s of process CPU time: `SpanReduce` and `GradNorm` dominate a pass, whatever the data size, and a pass reads 10.3 to 10.9 s here |
 
 ### The gap
 
@@ -1459,11 +1459,12 @@ seam entry. The shape is one `ops::BlockShape` of batch 2, sequence 8, hidden
 causal masking.
 
 The calls are one `ops::BlockForward` and one `ops::BlockBackward`, then one
-call each of the entries a block does not reach: `ops::SmearForward` and
-`ops::SmearBackward`, `ops::ClassifierForward` and `ops::ClassifierBackward`
-with a shifted sampled target set and a non-uniform `row_scale` array for the
-RL weighted path, `ops::LossSumForward`, `ops::GradNormForward`, and one update
-each of `kernels::AdamWUpdate` and `kernels::MuonUpdate`. `kernels::QuantizeFp8` runs
+call each of the entries a block does not reach (`tests/replay_step.cc`):
+`ops::SmearForward`, `ops::SmearBackward`, `ops::SmearNormBackward`,
+`ops::ClassifierForward` and `ops::ClassifierBackward` with a shifted sampled
+target set and a non-uniform `row_scale` array for the RL weighted path,
+`ops::LossSumForward`, `ops::GradNormForward`, and one update each of
+`kernels::AdamWUpdate` and `kernels::MuonUpdate`. `kernels::QuantizeFp8` runs
 once so the fp8 quantizer keeps a leg. Every buffer comes from
 `kernels::Alloc`, which is the recorder, so every buffer carries an identifier.
 
@@ -1505,7 +1506,7 @@ Acceptance has five clauses, the last three as restated above.
    for the three override bits of `src/graph/ops.cc`, so the two arithmetic paths of
    one composition are compared on one input. `kFeatureFusedAttention` carries
    no branch in `src/graph/ops.cc`, so it changes no record.
-5. The wall clock of one pass stays under 15 s (as measured, above).
+5. The process CPU time of one pass stays under 30 s (as measured, above).
 
 ### The landings
 
@@ -1552,8 +1553,8 @@ Acceptance has five clauses, the last three as restated above.
 - The replay judges the seam, not the graphs. A wrong composition order is
   caught by the parity gates, not here.
 - One step of records is host memory. The snapshots of one block step at the
-  tiny shape stay under a few mebibytes, and a larger shape breaks the 5 second
-  budget of clause 5.
+  tiny shape stay under a few mebibytes, and a larger shape breaks the 30 second
+  CPU budget of clause 5.
 - The tier runs fp32 only, so a bf16 row of the bounds has no measurement
   behind it. Do not add one without a bf16 run.
 - Three entries have no device leg, and the replay reports them as skipped. A

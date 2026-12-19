@@ -47,15 +47,18 @@ libcudart.so.12 {
     __cudaRegisterFatBinaryEnd;
     __cudaUnregisterFatBinary;
     __cudaRegisterFunction;
-    # Reserved: streams, events, graphs, and the cuBLAS stream selector. The
-    # production backend uses none of them; the prototypes and the test
-    # scaffold do.
+    # Streams, events, graphs, and the cuBLAS stream selector. The overlap lane
+    # uses the flags forms and the stream wait; the rest are reserved for the
+    # test scaffold.
     cudaStreamCreate;
+    cudaStreamCreateWithFlags;
     cudaStreamDestroy;
     cudaStreamSynchronize;
+    cudaStreamWaitEvent;
     cudaStreamBeginCapture;
     cudaStreamEndCapture;
     cudaEventCreate;
+    cudaEventCreateWithFlags;
     cudaEventDestroy;
     cudaEventRecord;
     cudaEventSynchronize;
@@ -77,8 +80,7 @@ libcublas.so.12 {
     cublasSetStream;
 };
 
-# The scaled fp8 path calls cublasLt, not cublasGemmEx The scaled fp8 path calls
-# cublasLt, not cublasGemmEx.
+# The scaled fp8 path calls cublasLt, not cublasGemmEx.
 libcublasLt.so.12 {
   global:
     cublasLtCreate;

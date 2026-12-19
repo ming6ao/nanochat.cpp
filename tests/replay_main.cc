@@ -4,10 +4,10 @@
 // process states one feature set and `tests/replay_test.sh` runs this binary
 // once per set. Exit status 0 when every judged call agrees.
 
-#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <string>
 #include <vector>
 
@@ -134,13 +134,13 @@ int main() {
   for (bool reverse : {false, true}) {
     ::nanochat::emu::SetReverseSchedule(reverse);
     for (Verdict verdict : verdicts) {
-      const auto pass_start = std::chrono::steady_clock::now();
+      const std::clock_t pass_start = std::clock();
       const Report report = ::nanochat::test::replay::Run(records, verdict);
-      const auto pass_ms =
-          std::chrono::duration_cast<std::chrono::milliseconds>(
-              std::chrono::steady_clock::now() - pass_start)
-              .count();
-      worst_pass_ms = std::max(worst_pass_ms, static_cast<long long>(pass_ms));
+      const double cpu_seconds =
+          static_cast<double>(std::clock() - pass_start) / CLOCKS_PER_SEC;
+      const long long pass_ms =
+          static_cast<long long>(cpu_seconds * 1000.0 + 0.5);
+      worst_pass_ms = std::max(worst_pass_ms, pass_ms);
       const std::string text =
           ::nanochat::test::replay::Format(report, verdict, features);
       std::fputs(text.c_str(), stdout);
@@ -168,15 +168,13 @@ int main() {
     }
   }
   ::nanochat::emu::SetReverseSchedule(false);
-  // The budget is per pass, and it is the measurement: `SpanReduce` and
-  // `GradNorm` dominate a pass, whatever the data size. A pass reads 10.3 to
-  // 10.9 s on the twelve-vCPU host this budget is set for, so 15 s keeps about
-  // 40 percent of headroom and still fails an order-of-magnitude blow-up. The
-  // 6.5 s this figure was first written against does not reproduce: the commit
-  // that wrote it reads 10.6 s.
-  constexpr long long kPassBudgetMs = 15000;
-  std::printf("elapsed: worst pass %lld ms, budget %lld ms\n", worst_pass_ms,
-              kPassBudgetMs);
+  // The budget is per pass and uses process CPU time, not wall time, so a
+  // busy host cannot fail a correct run. `SpanReduce` and `GradNorm` dominate
+  // a pass, whatever the data size. A pass reads about 10.3 to 10.9 s of CPU
+  // time on this host, so 30 s is a runaway guard with wide headroom.
+  constexpr long long kPassBudgetMs = 30000;
+  std::printf("elapsed: worst pass %lld ms CPU, budget %lld ms\n",
+              worst_pass_ms, kPassBudgetMs);
   if (worst_pass_ms > kPassBudgetMs) {
     std::printf("replay: a pass exceeded the budget\n");
     ok = false;

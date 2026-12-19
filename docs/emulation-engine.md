@@ -572,7 +572,7 @@ tools/nanochat test //tools/cuda_sim/emu:mutation_test //tests:cuda_sim_test
 | `//backends/cudasim:seam_test` | the seam the emulated backend serves, against the reference's identities |
 | `mma_emu_test` | the reduction scratch inside the poison fill, and the four `wmma` layouts |
 | `mutation_test` | that the comparison, its bound, and the launcher reject a one-token defect in a production kernel |
-| `cuda_sim_test` | the interposer's rules, as positive and as negative cases: a bad leading dimension and an fp8 call on a device that declares no fp8 path are refused, not recorded as accepted |
+| `cuda_sim_test` | the interposer's rules, as positive and as negative cases: a bad leading dimension and an fp8 call on a device that declares no fp8 path are refused, and an fp8 call on a declaring device is checked against the compute-type, accumulator, scale-pointer, and scale-value rules |
 | `replay_test` | the step's own shapes and order, one seam entry per verdict, the weighted RL classifier path, and the two arithmetic paths of one composition compared on one input ([testing.md](testing.md#the-per-composition-replay)) |
 | `rl_trace_test` | the compact RL/SFT trace, its shifted target layout, and the bounded-mean comparison on the CPU and emulated backends |
 | `numerics_emulator_test` | the compact numeric trace over training, evaluation, generation, SFT, and RL on the CPU and emulated backends |

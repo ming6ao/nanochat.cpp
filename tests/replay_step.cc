@@ -232,6 +232,26 @@ void RunStep() {
                      ScalarArg(0.25f), x0, smear_gate_grad, smear_lambda_grad,
                      de);
 
+  // The fused smear and RMSNorm backward entry, which the model calls in its
+  // embedding backward and the block does not reach.
+  ComputeType* emb_raw = AllocOf<ComputeType>(kRows * kHidden);
+  ComputeType* emb_norm_fused = AllocOf<ComputeType>(kRows * kHidden);
+  float* emb_rstd = AllocOf<float>(kRows);
+  Fill(emb_raw, kRows * kHidden, 33);
+  ops::RmsNormForward(kRows, kHidden, 1e-6f, emb_raw, emb_norm_fused, emb_rstd);
+  ComputeType* fused_x0 = AllocOf<ComputeType>(kRows * kHidden);
+  float* fused_sig = AllocOf<float>(kRows);
+  ops::SmearForward(kBatch, kSeq, kHidden, emb_norm_fused, smear_gate,
+                    ScalarArg(0.25f), fused_x0, fused_sig);
+  float* fused_gate_grad = AllocOf<float>(kSmearChannels);
+  float* fused_lambda_grad = AllocOf<float>(1);
+  ComputeType* fused_demb = AllocOf<ComputeType>(kRows * kHidden);
+  for (int i = 0; i < kSmearChannels; ++i) fused_gate_grad[i] = 0.0f;
+  *fused_lambda_grad = 0.0f;
+  ops::SmearNormBackward(kBatch, kSeq, kHidden, 1e-6f, emb_raw, emb_norm_fused,
+                         smear_gate, fused_sig, emb_rstd, ScalarArg(0.25f), x0,
+                         fused_gate_grad, fused_lambda_grad, fused_demb);
+
   // The classifier: the composition, or the fused family when the runner names
   // its override bit.
   ComputeType* logits = AllocOf<ComputeType>(kRows * kVocab);

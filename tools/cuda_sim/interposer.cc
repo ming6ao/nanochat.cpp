@@ -93,11 +93,31 @@ std::string EnvOr(const char* name) {
 std::string ProfileName() { return EnvOr("NANOCHAT_PROFILE"); }
 
 const nanochat::DeviceProfile* Profile() {
-  static const std::string name = ProfileName();
+  const std::string name = ProfileName();
   if (name.empty()) return nullptr;
-  static const nanochat::DeviceProfile* profile =
-      nanochat::FindDeviceProfile(name);
-  return profile;
+  static std::mutex cache_mutex;
+  static std::string cached_name;
+  static const nanochat::DeviceProfile* cached_profile = nullptr;
+  std::lock_guard<std::mutex> lock(cache_mutex);
+  if (cached_name != name) {
+    cached_name = name;
+    cached_profile = nanochat::FindDeviceProfile(name);
+  }
+  return cached_profile;
+}
+
+// True when the named profile declares both fp8 bits. A non-device declaration
+// such as `cpu` has a mask and no fp8 bits, so the capability rule applies to
+// it too. An empty name keeps the old default answer.
+bool SupportsFp8() {
+  if (ProfileName().empty()) return true;
+  if (const nanochat::DeviceProfile* profile = Profile(); profile != nullptr) {
+    return profile->supports_fp8;
+  }
+  const std::uint64_t mask = nanochat::DeclaredFeatureMask(ProfileName());
+  const std::uint64_t fp8 =
+      nanochat::kFeatureFp8Storage | nanochat::kFeatureFp8Gemm;
+  return (mask & fp8) == fp8;
 }
 
 std::string JsonEscape(const std::string& value) {
@@ -720,15 +740,25 @@ void __cudaRegisterFunction(void** handle, const void* host_function,
 }
 
 // ---------------------------------------------------------------------------
-// The reserved stream, event, and graph calls
+// The stream, event, and graph calls
 // ---------------------------------------------------------------------------
 //
-// Recorded and accepted. The production backend uses none of them today; they
-// are here so the symbol gate can prove the mock covers the family.
+// The overlap lane uses the flags forms and the stream wait. The rest are
+// recorded and accepted for the test scaffold. No call records a pointer
+// value.
 
 cudaError_t cudaStreamCreate(cudaStream_t* stream) {
   if (stream != nullptr) *stream = reinterpret_cast<cudaStream_t>(1);
   Record("cudaStreamCreate", "\"reserved\":true", "ok");
+  return kCudaSuccess;
+}
+
+cudaError_t cudaStreamCreateWithFlags(cudaStream_t* stream,
+                                      unsigned int flags) {
+  if (stream == nullptr) return kCudaErrorInvalidValue;
+  *stream = reinterpret_cast<cudaStream_t>(1);
+  Record("cudaStreamCreateWithFlags", "\"flags\":" + std::to_string(flags),
+         "ok");
   return kCudaSuccess;
 }
 
@@ -739,6 +769,12 @@ cudaError_t cudaStreamDestroy(cudaStream_t /*stream*/) {
 
 cudaError_t cudaStreamSynchronize(cudaStream_t /*stream*/) {
   Record("cudaStreamSynchronize", "\"reserved\":true", "ok");
+  return kCudaSuccess;
+}
+
+cudaError_t cudaStreamWaitEvent(cudaStream_t /*stream*/, cudaEvent_t /*event*/,
+                                unsigned int flags) {
+  Record("cudaStreamWaitEvent", "\"flags\":" + std::to_string(flags), "ok");
   return kCudaSuccess;
 }
 
@@ -756,6 +792,14 @@ cudaError_t cudaStreamEndCapture(cudaStream_t /*stream*/, cudaGraph_t* graph) {
 cudaError_t cudaEventCreate(cudaEvent_t* event) {
   if (event != nullptr) *event = reinterpret_cast<cudaEvent_t>(1);
   Record("cudaEventCreate", "\"reserved\":true", "ok");
+  return kCudaSuccess;
+}
+
+cudaError_t cudaEventCreateWithFlags(cudaEvent_t* event, unsigned int flags) {
+  if (event == nullptr) return kCudaErrorInvalidValue;
+  *event = reinterpret_cast<cudaEvent_t>(1);
+  Record("cudaEventCreateWithFlags", "\"flags\":" + std::to_string(flags),
+         "ok");
   return kCudaSuccess;
 }
 
@@ -1098,9 +1142,17 @@ cublasStatus_t cublasLtMatmulDescSetAttribute(
     } else if (attribute == kCublasLtDescTransB) {
       std::memcpy(&desc.trans_b, buffer, sizeof(desc.trans_b));
     } else if (attribute == kCublasLtDescAScalePointer) {
-      std::memcpy(&desc.a_scale, buffer, sizeof(desc.a_scale));
+      if (size_in_bytes != sizeof(desc.a_scale)) {
+        verdict = "error: fp8 scale pointer attribute needs pointer size";
+      } else {
+        std::memcpy(&desc.a_scale, buffer, sizeof(desc.a_scale));
+      }
     } else if (attribute == kCublasLtDescBScalePointer) {
-      std::memcpy(&desc.b_scale, buffer, sizeof(desc.b_scale));
+      if (size_in_bytes != sizeof(desc.b_scale)) {
+        verdict = "error: fp8 scale pointer attribute needs pointer size";
+      } else {
+        std::memcpy(&desc.b_scale, buffer, sizeof(desc.b_scale));
+      }
     } else if (attribute == kCublasLtDescFastAccum) {
       std::int32_t fast = 0;
       std::memcpy(&fast, buffer, sizeof(fast));
@@ -1317,8 +1369,7 @@ cublasStatus_t cublasLtMatmul(cublasLtHandle_t light_handle,
   }
   const bool fp8 = IsFp8Type(a_layout.type) || IsFp8Type(b_layout.type);
   if (ok && fp8) {
-    const nanochat::DeviceProfile* profile = Profile();
-    if (profile != nullptr && !profile->supports_fp8) {
+    if (!SupportsFp8()) {
       ok = false;
       verdict = "error: fp8 call on a profile without fp8 support";
     } else if (desc.compute_type != kCublasCompute32F) {
