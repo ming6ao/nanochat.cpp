@@ -7,14 +7,19 @@
 // cache, hand it to Prefill/Decode, and read its position.
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <condition_variable>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <iterator>
 #include <limits>
 #include <memory>
+#include <mutex>
+#include <thread>
 #include <vector>
 
 #include "nanochat/kernels.h"
@@ -40,6 +45,110 @@ std::vector<ComputeType> StageToHost(const ComputeType* src,
   }
   return host;
 }
+
+// A small persistent thread pool for the independent rows of a decode column.
+// One worker serves the host logits pass and the per-row sampler. The pool is
+// sized once, so a column pays no thread creation cost.
+class RowPool {
+ public:
+  static RowPool& Instance() {
+    static RowPool pool;
+    return pool;
+  }
+
+  void ForEach(int count, const std::function<void(int)>& body) {
+    if (count <= 0) return;
+    if (count == 1 || workers_.empty()) {
+      for (int i = 0; i < count; ++i) body(i);
+      return;
+    }
+    std::lock_guard<std::mutex> call_lock(call_mu_);
+    {
+      std::lock_guard<std::mutex> lock(mu_);
+      body_ = &body;
+      count_ = count;
+      next_.store(0, std::memory_order_relaxed);
+      finished_.store(0, std::memory_order_relaxed);
+      ++generation_;
+    }
+    start_cv_.notify_all();
+    Drain();
+    std::unique_lock<std::mutex> lock(mu_);
+    done_cv_.wait(lock, [this] {
+      return finished_.load(std::memory_order_relaxed) == worker_count_;
+    });
+    body_ = nullptr;
+  }
+
+ private:
+  RowPool() {
+    const unsigned hw = std::thread::hardware_concurrency();
+    const int threads = hw > 1 ? std::min<int>(static_cast<int>(hw), 8) : 1;
+    worker_count_ = threads - 1;
+    workers_.reserve(static_cast<std::size_t>(worker_count_));
+    for (int i = 0; i < worker_count_; ++i) {
+      workers_.emplace_back([this] { Loop(); });
+    }
+  }
+
+  ~RowPool() {
+    {
+      std::lock_guard<std::mutex> lock(mu_);
+      stop_ = true;
+      ++generation_;
+    }
+    start_cv_.notify_all();
+    for (std::thread& worker : workers_) {
+      if (worker.joinable()) worker.join();
+    }
+  }
+
+  void Drain() {
+    const std::function<void(int)>* body = nullptr;
+    int count = 0;
+    {
+      std::lock_guard<std::mutex> lock(mu_);
+      body = body_;
+      count = count_;
+    }
+    while (true) {
+      const int i = next_.fetch_add(1, std::memory_order_relaxed);
+      if (i >= count) break;
+      (*body)(i);
+    }
+  }
+
+  void Loop() {
+    int seen = 0;
+    while (true) {
+      std::unique_lock<std::mutex> lock(mu_);
+      start_cv_.wait(lock,
+                     [this, seen] { return stop_ || generation_ != seen; });
+      if (stop_) return;
+      seen = generation_;
+      lock.unlock();
+      Drain();
+      lock.lock();
+      if (finished_.fetch_add(1, std::memory_order_relaxed) + 1 ==
+          worker_count_) {
+        done_cv_.notify_one();
+      }
+    }
+  }
+
+  std::mutex call_mu_;
+  std::mutex mu_;
+  std::condition_variable start_cv_;
+  std::condition_variable done_cv_;
+  std::vector<std::thread> workers_;
+  int worker_count_ = 0;
+  const std::function<void(int)>* body_ = nullptr;
+  int count_ = 0;
+  std::atomic<int> next_{0};
+  std::atomic<int> finished_{0};
+  int generation_ = 0;
+  bool stop_ = false;
+};
 
 // Mixes the row index, the prompt index, and the decode step into the sampler
 // seed. `SampleToken` builds a fresh generator from `params.seed` on every
@@ -312,6 +421,7 @@ class BatchedKvCacheImpl final : public BatchedKvCache {
   }
   ComputeType* prev() const { return prev_; }
   InferenceWorkspace& workspace() { return workspace_; }
+  std::vector<ComputeType>& host_logits() { return host_logits_; }
 
   void AppendSlot(int slot, const KvCache& prefilled) override {
     const auto& src = static_cast<const KvCacheImpl&>(prefilled);
@@ -383,6 +493,7 @@ class BatchedKvCacheImpl final : public BatchedKvCache {
   ComputeType* keys_ = nullptr;
   ComputeType* values_ = nullptr;
   ComputeType* prev_ = nullptr;
+  std::vector<ComputeType> host_logits_;
   InferenceWorkspace workspace_;
 };
 
@@ -549,8 +660,8 @@ void RunInference(const InferenceView& view, const int* tokens, int num_tokens,
 // a batch of rows, and attention reads the batched cache through its strides.
 // The key/value projections write the current position block of the cache
 // directly, so the cache needs no copy after the block.
-void RunDecodeBatch(const InferenceView& view, const int* tokens, int batch,
-                    BatchedKvCacheImpl* kv, std::vector<float>* logits) {
+void RunDecodeBatchBody(const InferenceView& view, const int* tokens, int batch,
+                        BatchedKvCacheImpl* kv) {
   Model& model = *view.model;
   const Config& config = *view.config;
   const int hidden = config.hidden_dim;
@@ -681,19 +792,39 @@ void RunDecodeBatch(const InferenceView& view, const int* tokens, int batch,
   ops::LinearForward(ws.x_final_norm, view.lm_head, ws.raw_logits, batch,
                      hidden, padded);
   kv->set_pos(t0 + t);
-  if (logits == nullptr) return;
+}
 
+// Host soft-capped logits, kept for callers that read the logits rather than
+// sample them. The rollout path calls `RunDecodeBatchSample` instead.
+void RunDecodeBatch(const InferenceView& view, const int* tokens, int batch,
+                    BatchedKvCacheImpl* kv, std::vector<float>* logits) {
+  RunDecodeBatchBody(view, tokens, batch, kv);
+  if (logits == nullptr) return;
+  const Config& config = *view.config;
+  const int padded = config.padded_vocab_size;
   const int vocab = config.vocab_size;
-  std::vector<ComputeType> host =
-      StageToHost(ws.raw_logits, static_cast<std::int64_t>(batch) * padded);
-  logits->assign(static_cast<std::size_t>(batch) * vocab, 0.0f);
-  for (int b = 0; b < batch; ++b) {
+  std::vector<ComputeType>& host = kv->host_logits();
+  host.resize(static_cast<std::size_t>(batch) * padded);
+  kernels::Memcpy(host.data(), kv->workspace().raw_logits,
+                  host.size() * sizeof(ComputeType), CopyDir::kDeviceToHost);
+  logits->resize(static_cast<std::size_t>(batch) * vocab);
+  RowPool::Instance().ForEach(batch, [&](int b) {
+    const ComputeType* src = host.data() + static_cast<std::size_t>(b) * padded;
+    float* dst = logits->data() + static_cast<std::size_t>(b) * vocab;
     for (int v = 0; v < vocab; ++v) {
-      const float z = AsF(host[static_cast<std::size_t>(b) * padded + v]);
-      (*logits)[static_cast<std::size_t>(b) * vocab + v] =
-          kLogitSoftcap * std::tanh(z / kLogitSoftcap);
+      const float z = AsF(src[v]);
+      dst[v] = kLogitSoftcap * std::tanh(z / kLogitSoftcap);
     }
-  }
+  });
+}
+
+void RunDecodeBatchSample(const InferenceView& view, const int* tokens,
+                          int batch, BatchedKvCacheImpl* kv,
+                          const SampleTokensParams& params,
+                          const float* quantiles, int* token_ids) {
+  RunDecodeBatchBody(view, tokens, batch, kv);
+  kernels::SampleTokens(params, kv->workspace().raw_logits, quantiles,
+                        token_ids);
 }
 
 }  // namespace
@@ -725,6 +856,24 @@ void DecodeBatch(Model* model, BatchedKvCache* cache, const int* tokens,
   RunDecodeBatch(view, tokens, rows, impl, logits);
 }
 
+void DecodeBatchSample(Model* model, BatchedKvCache* cache, const int* tokens,
+                       int rows, const SampleTokensParams& params,
+                       const float* quantiles, int* token_ids) {
+  if (model == nullptr || cache == nullptr || tokens == nullptr || rows <= 0 ||
+      token_ids == nullptr || params.rows != rows) {
+    return;
+  }
+  auto* impl = static_cast<BatchedKvCacheImpl*>(cache);
+  if (rows > impl->max_slots()) {
+    std::fprintf(stderr,
+                 "nanochat: batched decode has %d rows, cache holds %d slots\n",
+                 rows, impl->max_slots());
+    std::abort();
+  }
+  const InferenceView view = ViewForInference(*model);
+  RunDecodeBatchSample(view, tokens, rows, impl, params, quantiles, token_ids);
+}
+
 void Prefill(Model* model, const int* tokens, int num_tokens, KvCache* kv) {
   if (model == nullptr || kv == nullptr || tokens == nullptr) return;
   RunInference(ViewForInference(*model), tokens, num_tokens,
@@ -735,10 +884,19 @@ int Decode(Model* model, int token, KvCache* kv, const SampleParams& params) {
   if (model == nullptr || kv == nullptr) return -1;
   const InferenceView view = ViewForInference(*model);
   auto* cache = static_cast<KvCacheImpl*>(kv);
-  const int vocab = view.config->vocab_size;
-  std::vector<float> logits(static_cast<std::size_t>(vocab));
-  RunInference(view, &token, 1, cache, logits.data());
-  return SampleToken(logits.data(), vocab, params, nullptr);
+  RunInference(view, &token, 1, cache, nullptr);
+  const Config& config = *view.config;
+  SampleTokensParams sample;
+  sample.rows = 1;
+  sample.vocab_size = config.vocab_size;
+  sample.padded_vocab_size = config.padded_vocab_size;
+  sample.softcap = kLogitSoftcap;
+  sample.temperature = params.temperature;
+  sample.top_k = params.top_k;
+  const float quantile = Rand(params.seed).NextFloat();
+  int id = -1;
+  kernels::SampleTokens(sample, cache->workspace().raw_logits, &quantile, &id);
+  return id;
 }
 
 void PrefillLogits(Model* model, const int* tokens, int num_tokens, KvCache* kv,
@@ -822,11 +980,15 @@ void GenerateBatchWithHook(Model* model, const int* prompt, int prompt_len,
         params.stop_ids != nullptr ? params.stop_ids[r] : params.stop_id;
   }
 
-  SampleParams sample;
+  SampleTokensParams sample;
+  sample.vocab_size = vocab;
+  sample.padded_vocab_size = config.padded_vocab_size;
+  sample.softcap = kLogitSoftcap;
   sample.temperature = params.temperature;
   sample.top_k = params.top_k;
   std::vector<int> input_tokens(static_cast<std::size_t>(num_samples));
-  std::vector<float> logits;
+  std::vector<float> quantiles(static_cast<std::size_t>(num_samples));
+  std::vector<int> candidates(static_cast<std::size_t>(num_samples));
 
   // Decode one token column per step. The hook's forced ids override the
   // sampled candidate for their row, are emitted with mask 0, and feed the
@@ -841,17 +1003,22 @@ void GenerateBatchWithHook(Model* model, const int* prompt, int prompt_len,
       input_tokens[static_cast<std::size_t>(j)] = next[static_cast<std::size_t>(
           active_rows[static_cast<std::size_t>(j)])];
     }
-    DecodeBatch(model, cache.get(), input_tokens.data(), rows, &logits);
+    sample.rows = rows;
+    for (int j = 0; j < rows; ++j) {
+      const int r = active_rows[static_cast<std::size_t>(j)];
+      const std::uint64_t seed =
+          MixSeed(params.seed, static_cast<std::uint64_t>(r),
+                  static_cast<std::uint64_t>(step));
+      quantiles[static_cast<std::size_t>(j)] = Rand(seed).NextFloat();
+    }
+    DecodeBatchSample(model, cache.get(), input_tokens.data(), rows, sample,
+                      quantiles.data(), candidates.data());
     for (int j = 0; j < rows; ++j) {
       const int r = active_rows[static_cast<std::size_t>(j)];
       GeneratedSequence& row = (*out)[static_cast<std::size_t>(r)];
       std::vector<int>& pending = forced[static_cast<std::size_t>(r)];
       const std::size_t head = forced_head[static_cast<std::size_t>(r)];
-      sample.seed = MixSeed(params.seed, static_cast<std::uint64_t>(r),
-                            static_cast<std::uint64_t>(step));
-      const int candidate =
-          SampleToken(logits.data() + static_cast<std::size_t>(j) * vocab,
-                      vocab, sample, nullptr);
+      const int candidate = candidates[static_cast<std::size_t>(j)];
       if (candidate < 0) {
         active[static_cast<std::size_t>(r)] = 0;
         continue;
@@ -927,8 +1094,12 @@ void GenerateMultiPrompt(Model* model, const int* prompts, int num_prompts,
   }
 }
 
-int SampleToken(const float* logits, int vocab, const SampleParams& params,
-                Rand* rng) {
+namespace {
+
+// One row of sampling over fp32 logits. The arithmetic and its order are the
+// sampler the tree shipped, so the CPU reference keeps its exact token stream.
+int SampleRow(const float* logits, int vocab, const SampleParams& params,
+              Rand* rng) {
   if (logits == nullptr || vocab <= 0) return -1;
 
   // Temperature <= 0 selects the argmax (greedy) token.
@@ -944,12 +1115,14 @@ int SampleToken(const float* logits, int vocab, const SampleParams& params,
     return best;
   }
 
-  std::vector<float> scores(logits, logits + vocab);
+  thread_local std::vector<float> scores;
+  thread_local std::vector<float> sorted;
+  scores.assign(logits, logits + vocab);
 
   // Keep only the `top_k` highest logits.
   const int top_k = params.top_k;
   if (top_k > 0 && top_k < vocab) {
-    std::vector<float> sorted(scores);
+    sorted.assign(scores.begin(), scores.end());
     std::nth_element(sorted.begin(), sorted.begin() + (top_k - 1), sorted.end(),
                      std::greater<float>());
     const float threshold = sorted[top_k - 1];
@@ -982,6 +1155,13 @@ int SampleToken(const float* logits, int vocab, const SampleParams& params,
     if (r <= cumulative) return i;
   }
   return vocab - 1;
+}
+
+}  // namespace
+
+int SampleToken(const float* logits, int vocab, const SampleParams& params,
+                Rand* rng) {
+  return SampleRow(logits, vocab, params, rng);
 }
 
 }  // namespace nanochat

@@ -119,6 +119,113 @@ TEST(DeviceSeamTest, HopperAttentionForwardAndBackward) {
   ExpectClose(Floats(dv), ref_dv, 5e-2, "attention backward dv");
 }
 
+// The single-query cache path, with the key/value history in the batched
+// layout the rollout cache uses: `[position][slot][kv_head][dim]`. The CPU
+// reference reads the same strides, so this is the one check that the decode
+// kernel consumes the cache layout rather than the contiguous model layout.
+TEST(DeviceSeamTest, DecodeAttentionReadsBatchedCache) {
+  nanochat::RequireSandboxOrDie("test");
+  AttentionParams p;
+  p.batch = 2;
+  p.seq = 1;
+  p.num_heads = 4;
+  p.num_kv_heads = 2;
+  p.head_dim = 128;
+  p.causal = true;
+  p.window_left = 5;
+  p.window_right = 0;
+  p.kv_len = 24;
+  p.kv_pos_stride = p.batch;
+  p.kv_batch_stride = 1;
+  p.scale = 0.0f;
+
+  const int dim = p.head_dim;
+  const int heads = p.num_heads;
+  const int kv_heads = p.num_kv_heads;
+  const int kv_len = p.kv_len;
+  const int slots = p.batch;
+  const std::size_t qn = slots * heads * dim;
+  const std::size_t kvn =
+      static_cast<std::size_t>(kv_len) * slots * kv_heads * dim;
+  std::vector<float> q0 = Pattern(qn, 1.5f, 41);
+  std::vector<float> k_cache(kvn, 0.0f);
+  std::vector<float> v_cache(kvn, 0.0f);
+  const std::vector<float> k_src = Pattern(kvn, 1.5f, 42);
+  const std::vector<float> v_src = Pattern(kvn, 0.5f, 43);
+  for (int b = 0; b < slots; ++b) {
+    for (int j = 0; j < kv_len; ++j) {
+      for (int h = 0; h < kv_heads; ++h) {
+        for (int d = 0; d < dim; ++d) {
+          const std::size_t cache_index =
+              ((static_cast<std::size_t>(j) * slots + b) * kv_heads + h) * dim +
+              d;
+          const std::size_t packed_index =
+              ((static_cast<std::size_t>(b) * kv_len + j) * kv_heads + h) *
+                  dim +
+              d;
+          k_cache[cache_index] = k_src[packed_index];
+          v_cache[cache_index] = v_src[packed_index];
+        }
+      }
+    }
+  }
+  const std::vector<ComputeType> qs = Storage(q0);
+  const std::vector<ComputeType> ks = Storage(k_cache);
+  const std::vector<ComputeType> vs = Storage(v_cache);
+  std::vector<ComputeType> out(qn);
+  std::vector<float> stats(slots * heads * 2);
+  nanochat::kernels::AttentionForward(p, qs.data(), ks.data(), vs.data(),
+                                      out.data(), stats.data());
+
+  // The packed reference has the contiguous layout, so compare against the
+  // same numbers with the stride fields cleared.
+  AttentionParams contiguous = p;
+  contiguous.kv_pos_stride = 0;
+  contiguous.kv_batch_stride = 0;
+  std::vector<float> ref_stats;
+  const std::vector<float> ref_out = nanochat::dev::seqref::AttentionForward(
+      contiguous, q0, k_src, v_src, &ref_stats);
+  ExpectClose(Floats(out), ref_out, 5e-2, "decode attention out");
+  ExpectClose(stats, ref_stats, 5e-2, "decode attention stats");
+}
+
+TEST(DeviceSeamTest, SampleTokensGreedyAndDeviceDraw) {
+  nanochat::RequireSandboxOrDie("test");
+  nanochat::SampleTokensParams p;
+  p.rows = 2;
+  p.vocab_size = 32;
+  p.padded_vocab_size = 32;
+  p.softcap = 15.0f;
+  p.temperature = 0.0f;
+  p.top_k = 0;
+  std::vector<ComputeType> logits(2 * 32, ComputeFromFloat(0.0f));
+  logits[7] = ComputeFromFloat(5.0f);
+  logits[32 + 19] = ComputeFromFloat(4.0f);
+  const float quantiles[2] = {0.3f, 0.7f};
+  int got[2] = {-1, -1};
+  int want[2] = {-1, -1};
+  nanochat::kernels::SampleTokens(p, logits.data(), quantiles, got);
+  nanochat::kernels::CpuRefSampleTokens(p, logits.data(), quantiles, want);
+  EXPECT_EQ(got[0], want[0]) << "greedy row 0";
+  EXPECT_EQ(got[1], want[1]) << "greedy row 1";
+  EXPECT_EQ(got[0], 7);
+  EXPECT_EQ(got[1], 19);
+
+  p.temperature = 1.0f;
+  p.top_k = 4;
+  std::vector<ComputeType> flat(2 * 32, ComputeFromFloat(0.0f));
+  const float draws[2] = {0.2f, 0.8f};
+  int first[2] = {-1, -1};
+  int second[2] = {-1, -1};
+  nanochat::kernels::SampleTokens(p, flat.data(), draws, first);
+  nanochat::kernels::SampleTokens(p, flat.data(), draws, second);
+  for (int r = 0; r < 2; ++r) {
+    EXPECT_EQ(first[r], second[r]) << "device draw is reproducible";
+    EXPECT_GE(first[r], 0);
+    EXPECT_LT(first[r], p.vocab_size);
+  }
+}
+
 TEST(DeviceSeamTest, TileThenHandGemmComposes) {
   nanochat::RequireSandboxOrDie("test");
   const int seq = 4;

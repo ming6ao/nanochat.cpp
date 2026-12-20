@@ -50,6 +50,7 @@
 #define PointwiseBackward CpuRefPointwiseBackward
 #define ClassifierForward CpuRefClassifierForward
 #define ClassifierBackward CpuRefClassifierBackward
+#define SampleTokens CpuRefSampleTokens
 #define EmbeddingForward CpuRefEmbeddingForward
 #define EmbeddingBackward CpuRefEmbeddingBackward
 #define AdamWUpdate CpuRefAdamWUpdate

@@ -37,6 +37,17 @@ inline bool FusedAttentionFp32Covers(const AttentionParams& p) {
          p.head_dim == 128 && p.kv_pos_stride == 0 && p.kv_batch_stride == 0;
 }
 
+// Whether the single-query cache path covers this shape. A decode step has
+// one query row and a key/value history longer than that row, so a tile that
+// reads the key and value cache in place avoids the full-history head
+// transpose the batched decomposition runs on every token. The score row is
+// held in dynamic shared memory, so the history stays inside the 48 KiB cap a
+// launch takes without an opt-in attribute.
+inline bool DecodeAttentionCovers(const AttentionParams& p, int kv_len) {
+  return p.seq == 1 && kv_len > 1 && p.head_dim > 0 && p.head_dim <= 256 &&
+         kv_len <= 8192;
+}
+
 // Whether the Hopper tile covers this shape, for the forward and for the
 // backward. It holds for a bf16 build on a device with tensor cores. It reads
 // the head-major query the fused `qk_prep` writes and the model stream beside

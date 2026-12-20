@@ -16,6 +16,7 @@
 #include <utility>
 #include <vector>
 
+#include "nanochat/rand.h"
 #include "nanochat/sampler.h"
 #include "nanochat/scheduler.h"
 #include "src/harness/cli.h"
@@ -507,6 +508,9 @@ absl::Status RlWorker::StreamBegin(const std::vector<int>& prompts,
   const int capacity = prompt_len + (bos_id >= 0 ? 1 : 0) + max_tokens + 1;
   stream_.rows.resize(static_cast<std::size_t>(num_rows));
   stream_.active_rows.reserve(static_cast<std::size_t>(num_rows));
+  stream_.input_tokens.resize(static_cast<std::size_t>(num_rows));
+  stream_.quantiles.resize(static_cast<std::size_t>(num_rows));
+  stream_.candidates.resize(static_cast<std::size_t>(num_rows));
   stream_.cache = BatchedKvCache::Create(config_, capacity, num_rows);
   if (stream_.cache == nullptr) {
     return absl::InternalError("cannot_create_cache");
@@ -561,31 +565,38 @@ absl::Status RlWorker::StreamStep(const std::vector<int>& forced,
   masks->assign(static_cast<std::size_t>(rows), 0);
   int alive = 0;
   const int active_count = static_cast<int>(stream_.active_rows.size());
-  std::vector<int> input_tokens(static_cast<std::size_t>(active_count));
+  stream_.input_tokens.resize(static_cast<std::size_t>(active_count));
   for (int j = 0; j < active_count; ++j) {
     const int r = stream_.active_rows[static_cast<std::size_t>(j)];
-    input_tokens[static_cast<std::size_t>(j)] =
+    stream_.input_tokens[static_cast<std::size_t>(j)] =
         stream_.rows[static_cast<std::size_t>(r)].next;
   }
-  std::vector<float> logits;
-  if (active_count > 0) {
-    DecodeBatch(model_.get(), stream_.cache.get(), input_tokens.data(),
-                active_count, &logits);
+  SampleTokensParams sample;
+  sample.rows = active_count;
+  sample.vocab_size = config_.vocab_size;
+  sample.padded_vocab_size = config_.padded_vocab_size;
+  sample.softcap = kDefaultLogitSoftcap;
+  sample.temperature = stream_.temperature;
+  sample.top_k = stream_.top_k;
+  stream_.quantiles.resize(static_cast<std::size_t>(active_count));
+  stream_.candidates.resize(static_cast<std::size_t>(active_count));
+  for (int j = 0; j < active_count; ++j) {
+    const int r = stream_.active_rows[static_cast<std::size_t>(j)];
+    const int prompt = r / stream_.num_samples;
+    const int sample_index = r % stream_.num_samples;
+    const std::uint64_t seed = StreamMixSeed(
+        StreamMixSeed(stream_.seed, prompt, 0), sample_index, stream_.step);
+    stream_.quantiles[static_cast<std::size_t>(j)] = Rand(seed).NextFloat();
   }
-  const int vocab = config_.vocab_size;
+  if (active_count > 0) {
+    DecodeBatchSample(model_.get(), stream_.cache.get(),
+                      stream_.input_tokens.data(), active_count, sample,
+                      stream_.quantiles.data(), stream_.candidates.data());
+  }
   for (int j = 0; j < active_count; ++j) {
     const int r = stream_.active_rows[static_cast<std::size_t>(j)];
     StreamRow& row = stream_.rows[static_cast<std::size_t>(r)];
-    SampleParams sample;
-    sample.temperature = stream_.temperature;
-    sample.top_k = stream_.top_k;
-    const int prompt = r / stream_.num_samples;
-    const int sample_index = r % stream_.num_samples;
-    sample.seed = StreamMixSeed(StreamMixSeed(stream_.seed, prompt, 0),
-                                sample_index, stream_.step);
-    const int candidate =
-        SampleToken(logits.data() + static_cast<std::size_t>(j) * vocab, vocab,
-                    sample, nullptr);
+    const int candidate = stream_.candidates[static_cast<std::size_t>(j)];
     if (candidate < 0) {
       row.active = false;
       continue;

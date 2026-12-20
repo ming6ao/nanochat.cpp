@@ -46,6 +46,7 @@ using ::nanochat::kernels::EmuQuantizeFp8Both;
 using ::nanochat::kernels::EmuRmsNormBackward;
 using ::nanochat::kernels::EmuRmsNormForward;
 using ::nanochat::kernels::EmuRowReduce;
+using ::nanochat::kernels::EmuSampleTokens;
 using ::nanochat::kernels::EmuScalarDot;
 using ::nanochat::kernels::EmuSmearBackward;
 using ::nanochat::kernels::EmuSmearForward;
@@ -497,6 +498,11 @@ void Dispatch(const Record& record) {
           As<float>(record, 6), As<float>(record, 7),
           As<ComputeType>(record, 8));
       return;
+    case Entry::kSampleTokens:
+      EmuSampleTokens(*Params<SampleTokensParams>(storage),
+                      As<const ComputeType>(record, 0),
+                      As<const float>(record, 1), As<int>(record, 2));
+      return;
     case Entry::kQuantizeFp8:
       EmuQuantizeFp8(*Params<QuantizeFp8Params>(storage),
                      As<const ComputeType>(record, 0),
@@ -641,6 +647,7 @@ Bound BoundFor(const Record& record) {
     case Entry::kMemcpy:
     case Entry::kCopyRows:
     case Entry::kMemset:
+    case Entry::kSampleTokens:
       bound.exact = true;
       return bound;
     default:

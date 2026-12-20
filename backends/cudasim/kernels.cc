@@ -166,6 +166,11 @@ void ClassifierBackward(const ClassifierParams& params,
 
 // --- Embedding -------------------------------------------------------------
 
+void SampleTokens(const SampleTokensParams& params, const ComputeType* logits,
+                  const float* quantiles, int* token_ids) {
+  EmuSampleTokens(params, logits, quantiles, token_ids);
+}
+
 void EmbeddingForward(int tokens, int dim, const int* ids,
                       const ComputeType* table, ComputeType* out) {
   EmuEmbeddingForward(tokens, dim, ids, table, out);

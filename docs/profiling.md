@@ -1260,6 +1260,27 @@ A dated record of a real run, newest first. An entry states the command and
 what happened. This is a record and not a reference: it holds the measurements
 that no other file holds.
 
+### 2026-12-20 — the deep rollout decode path on the H100
+
+`nanochat-d20-rl-h100-batched` ran the `anchor_medium` RL job at four steps.
+The job holds four prompts, four samples, and 256 maximum tokens with tool
+forcing. The before point read 3,799.86 ms per step and 3,911.32 ms mean
+`rollout_decode`. The after point read 3,205.19 ms per step and 3,221.06 ms
+mean `rollout_decode`. The gain is 594.67 ms, or 15.7 percent of the step.
+
+The change has two parts. `SampleTokens` (seam 10) moves the logit softcap and
+the sampling draw to one device block per row, so a token column copies one
+token id per row instead of the full vocabulary. The single-query attention
+path in `backends/cuda/kernels/attention.cu` reads the batched key/value cache
+in place through its strides, so the decode column runs no full-cache head
+transpose and visits only the visible sliding window.
+
+```text
+tools/nanochat pgo measure --root .nanochat/profiles/pgo \
+  --name nanochat-d20-rl-h100-batched --stage rl --device h100 --point after \
+  --steps 4 --runs 1
+```
+
 ### 2026-12-17 — the maximum-batch evaluation point on the H100
 
 `nanochat_cli eval_bench` ran at the default throughput shape through the H100

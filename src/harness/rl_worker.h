@@ -93,6 +93,7 @@
 #include "nanochat/config.h"
 #include "nanochat/model.h"
 #include "nanochat/optim.h"
+#include "nanochat/sampler.h"
 #include "src/graph/generate.h"
 
 namespace nanochat {
@@ -181,6 +182,11 @@ class RlWorker {
     // stay compact at slots `0 .. active_rows.size()-1`.
     std::unique_ptr<BatchedKvCache> cache;
     std::vector<int> active_rows;
+    // Scratch reused across token columns: the input ids, the per-row
+    // quantiles, and the sampled candidates.
+    std::vector<int> input_tokens;
+    std::vector<float> quantiles;
+    std::vector<int> candidates;
   };
 
   // The model configuration the worker was built with; kept so the model can

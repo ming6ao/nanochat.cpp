@@ -335,6 +335,14 @@ void RunDispatchCase() {
          "a decode step keeps the batched path");
 
   other = p;
+  other.seq = 1;
+  other.kv_len = 16;
+  Expect(nanochat::kernels::DecodeAttentionCovers(other, 16),
+         "the single-query cache path covers a decode step");
+  Expect(!nanochat::kernels::DecodeAttentionCovers(p, 16),
+         "the single-query cache path refuses more than one query row");
+
+  other = p;
   other.causal = false;
   other.window_right = -1;
   Expect(!nanochat::kernels::FusedAttentionHopperCovers(other, true),
@@ -458,6 +466,18 @@ int main() {
   wide_decode.kv_len = 32;
   wide_decode.window_left = 5;
   RunForwardCase(wide_decode, "kv-cache-window-d128", fused_tol);
+
+  // A single-query cache decode, full and sliding-window, in both query
+  // layouts. This is the path a rollout token column takes.
+  AttentionParams decode_single = wide;
+  decode_single.seq = 1;
+  decode_single.kv_len = 32;
+  decode_single.window_left = -1;
+  RunForwardCase(decode_single, "decode-single-d128", fused_tol);
+  RunForwardCase(decode_single, "decode-single-d128-head-major", fused_tol,
+                 /*q_head_major=*/true);
+  decode_single.window_left = 5;
+  RunForwardCase(decode_single, "decode-single-window-d128", fused_tol);
 
   // A bidirectional window: no causal bound, so only the two window bounds
   // decide which key tiles are visible.

@@ -737,6 +737,131 @@ __device__ __forceinline__ float WarpSum(float value) {
   return value;
 }
 
+// --- Single-query cache decode forward ------------------------------------
+
+// One block owns one `(batch, head)` pair for a decode step. The query row is
+// one token, and the key/value history is read in place through the cache
+// strides, so no full-history transpose or grouped-query widening runs. The
+// score row lives in dynamic shared memory; one warp computes one key's dot
+// product across the head width, so the global reads stay coalesced. The
+// visible window bounds the key walk, which turns a sliding layer into saved
+// traffic.
+__global__ void AttentionDecodeForwardKernel(const AttentionParams params,
+                                             const ComputeType* __restrict__ q,
+                                             const ComputeType* __restrict__ k,
+                                             const ComputeType* __restrict__ v,
+                                             ComputeType* __restrict__ out,
+                                             float* __restrict__ stats) {
+  extern __shared__ float scores[];
+  const int row_index = blockIdx.x;
+  const int heads = params.num_heads;
+  const int b = row_index / heads;
+  const int h = row_index % heads;
+  const int kv_heads = KvHeadCountDev(params);
+  const int kvh = KvHeadDev(h, heads, kv_heads);
+  const int dim = params.head_dim;
+  const int kv_len = KvLenOf(params);
+  const long long qpos = static_cast<long long>(kv_len) - 1;
+  const float scale = params.scale > 0.0f
+                          ? params.scale
+                          : 1.0f / sqrtf(static_cast<float>(dim));
+  const int tid = threadIdx.x;
+  const int lane = tid & 31;
+  const int warp = tid >> 5;
+  const int warps = blockDim.x >> 5;
+  const std::int64_t qbase = (static_cast<std::int64_t>(b) * heads + h) * dim;
+  const ComputeType* qrow = q + qbase;
+  const std::int64_t pos_stride = KvPosStride(params);
+  const std::int64_t batch_stride = KvBatchStride(params);
+
+  int j_begin = 0;
+  int j_end = kv_len;
+  if (params.window_left >= 0) {
+    const long long first = qpos - static_cast<long long>(params.window_left);
+    if (first > j_begin) j_begin = static_cast<int>(first);
+  }
+  if (params.causal && qpos + 1 < j_end) {
+    j_end = static_cast<int>(qpos + 1);
+  }
+  if (params.window_right >= 0) {
+    const long long last =
+        qpos + static_cast<long long>(params.window_right) + 1;
+    if (last < j_end) j_end = static_cast<int>(last);
+  }
+
+  for (int j = j_begin + warp; j < j_end; j += warps) {
+    const ComputeType* krow =
+        k + ((static_cast<std::int64_t>(b) * batch_stride +
+              static_cast<std::int64_t>(j) * pos_stride) *
+                 kv_heads +
+             kvh) *
+                dim;
+    float dot = 0.0f;
+    for (int d = lane; d < dim; d += 32) {
+      dot += AsFloatDev(qrow[d]) * AsFloatDev(krow[d]);
+    }
+    dot = WarpSum(dot);
+    if (lane == 0) scores[j] = scale * dot;
+  }
+  __syncthreads();
+
+  float local_max = -CUDART_INF_F;
+  for (int j = j_begin + tid; j < j_end; j += blockDim.x) {
+    local_max = fmaxf(local_max, scores[j]);
+  }
+  const float row_max = BlockReduceMax(local_max);
+  const std::int64_t stat = static_cast<std::int64_t>(row_index) * 2;
+  if (row_max == -CUDART_INF_F) {
+    for (int d = tid; d < dim; d += blockDim.x) {
+      out[qbase + d] = ToComputeDev(0.0f);
+    }
+    if (tid == 0) {
+      stats[stat] = 0.0f;
+      stats[stat + 1] = 0.0f;
+    }
+    return;
+  }
+
+  float local_sum = 0.0f;
+  for (int j = j_begin + tid; j < j_end; j += blockDim.x) {
+    const float weight = expf(scores[j] - row_max);
+    scores[j] = weight;
+    local_sum += weight;
+  }
+  const float sum_exp = BlockReduceSum(local_sum);
+  const float inv = sum_exp > 0.0f ? 1.0f / sum_exp : 0.0f;
+  if (tid == 0) {
+    stats[stat] = row_max;
+    stats[stat + 1] = sum_exp;
+  }
+  for (int d = tid; d < dim; d += blockDim.x) {
+    float acc = 0.0f;
+    for (int j = j_begin; j < j_end; ++j) {
+      const ComputeType* vrow =
+          v + ((static_cast<std::int64_t>(b) * batch_stride +
+                static_cast<std::int64_t>(j) * pos_stride) *
+                   kv_heads +
+               kvh) *
+                  dim;
+      acc += scores[j] * AsFloatDev(vrow[d]);
+    }
+    out[qbase + d] = ToComputeDev(acc * inv);
+  }
+}
+
+void LaunchDecodeAttention(const AttentionParams& params, const ComputeType* q,
+                           const ComputeType* k, const ComputeType* v,
+                           ComputeType* out, float* stats) {
+  const int kv_len = KvLenOf(params);
+  const int dim = params.head_dim;
+  int threads = 32;
+  while (threads < dim && threads < 256) threads <<= 1;
+  const std::size_t shared = static_cast<std::size_t>(kv_len) * sizeof(float);
+  const dim3 grid(static_cast<unsigned int>(params.batch * params.num_heads));
+  cuda_backend::Launch(AttentionDecodeForwardKernel, grid, dim3(threads),
+                       shared, params, q, k, v, out, stats);
+}
+
 // One thread block owns `kFusedBr` query rows for one `(batch, head)` pair. The
 // warp `w` owns rows `t0 + w * kRowsPerWarp ..`; within a warp, lane `l` scores
 // the key `j0 + sub*32 + l` for each 32-key sub-tile `sub` and owns output
@@ -1059,6 +1184,10 @@ void AttentionForward(const AttentionParams& params, const ComputeType* q,
   const AttentionArm arm = NamedAttentionArm();
   if (UseHopperAttention(params)) {
     LaunchHopperAttention(params, q, k, v, out, stats);
+    return;
+  }
+  if (arm != AttentionArm::kCublas && DecodeAttentionCovers(params, kv_len)) {
+    LaunchDecodeAttention(params, q, k, v, out, stats);
     return;
   }
   if (arm == AttentionArm::kAuto && FusedAttentionFp32Covers(params)) {

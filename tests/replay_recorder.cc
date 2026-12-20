@@ -102,6 +102,8 @@ const char* EntryName(Entry entry) {
       return "ClassifierForward";
     case Entry::kClassifierBackward:
       return "ClassifierBackward";
+    case Entry::kSampleTokens:
+      return "SampleTokens";
     case Entry::kEmbeddingForward:
       return "EmbeddingForward";
     case Entry::kEmbeddingBackward:
@@ -761,6 +763,20 @@ void ClassifierBackward(const ClassifierParams& params,
   }
   CpuRefClassifierBackward(params, logits, targets, dlogits, stats,
                            dlogit_scale);
+  R().End();
+}
+
+void SampleTokens(const SampleTokensParams& params, const ComputeType* logits,
+                  const float* quantiles, int* token_ids) {
+  const std::int64_t rows = params.rows;
+  const std::int64_t padded = params.padded_vocab_size > 0
+                                  ? params.padded_vocab_size
+                                  : params.vocab_size;
+  R().Begin(Entry::kSampleTokens, &params, sizeof(params));
+  R().In(logits, rows * padded * kC, Elem::kCompute);
+  R().In(quantiles, rows * 4, Elem::kFloat);
+  R().Out(token_ids, rows * 4, Elem::kInt);
+  CpuRefSampleTokens(params, logits, quantiles, token_ids);
   R().End();
 }
 

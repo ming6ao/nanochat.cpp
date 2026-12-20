@@ -197,6 +197,13 @@ sampled paths are:
 HumanEval pass rates and sample outputs are not run-for-run comparable. The
 deterministic metrics (bpb, CORE, categorical chat) stay unaffected.
 
+Rollout decode now draws a token on the device through `SampleTokens`
+(`include/nanochat/kernels.h`, seam 10). The host computes one uniform quantile
+per row from the same seed mix, so a seed reproduces the same tokens on one
+backend. The device reduction order differs from the host sampler, so the same
+seed can select a different token on the CPU reference and on CUDA. Greedy
+decoding remains exact, and no committed fixture pins a sampled token stream.
+
 The sampled stream is derived per row, per prompt, and per step:
 `GenerateBatch` mixes the row index and the decode step into the seed before
 each decode call, and `GenerateMultiPrompt` mixes the prompt index, so row `r`

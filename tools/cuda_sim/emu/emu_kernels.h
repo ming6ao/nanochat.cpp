@@ -109,6 +109,10 @@ void EmuClassifierBackward(const ClassifierParams& params,
                            ComputeType* dlogits, const float* stats = nullptr,
                            float dlogit_scale = 1.0f);
 
+void EmuSampleTokens(const SampleTokensParams& params,
+                     const ComputeType* logits, const float* quantiles,
+                     int* token_ids);
+
 void EmuEmbeddingForward(int tokens, int dim, const int* ids,
                          const ComputeType* table, ComputeType* out);
 

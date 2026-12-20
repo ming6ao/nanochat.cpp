@@ -68,6 +68,7 @@ the linker requires the complete seam. This table is the readable tier view.
 | `SpanReduce` | primitive | a ragged list in device memory to one scalar |
 | `AttentionForward`, `AttentionBackward` | primitive | causal, group-query, full and sliding window |
 | `PointwiseForward`, `PointwiseBackward` | primitive | one closed op-code table, grown additively |
+| `SampleTokens` | primitive | logit softcap and one device token draw per row from a host quantile |
 | `EmbeddingForward` | primitive | the gather |
 | `EmbeddingBackward` | primitive | the scatter-add |
 | `SmearForward`, `SmearBackward`, `SmearNormBackward` | primitive | the bigram residual, its backward, and the fused smear plus RMSNorm backward |
