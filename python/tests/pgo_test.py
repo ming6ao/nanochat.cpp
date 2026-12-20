@@ -410,7 +410,9 @@ class LoopTest(unittest.TestCase):
         self.assertEqual(pgo.next_action(self._state(), self.folder)["action"],
                          "trace")
         (current / "before" / "trace").mkdir()
-        (current / "before" / "trace" / "base.nsys-rep").write_bytes(b"x")
+        (current / "before" / "trace" /
+         "timeline_cuda_gpu_trace.csv").write_text("Start (ns)\n",
+                                                   encoding="utf-8")
         self.assertEqual(pgo.next_action(self._state(), self.folder)["action"],
                          "analyze")
         (current / "before" / "analysis.json").write_text("{}")
@@ -493,7 +495,7 @@ class CommandTest(unittest.TestCase):
                                      destination=Path("/tmp/trace"))
         names = [command[-1].rsplit("/", 1)[-1] for command in commands]
         self.assertEqual(len(names), len(set(names)))
-        self.assertIn("base.nsys-rep", names)
+        self.assertIn("base_cuda_gpu_kern_sum.csv", names)
         self.assertIn("timeline_cuda_gpu_trace.csv", names)
 
     def test_the_fetch_commands_take_the_reported_file_names(self) -> None:

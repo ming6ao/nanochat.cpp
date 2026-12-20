@@ -771,13 +771,6 @@ def _manifest_layer(image, leg: Leg):
 #: fetches Bazelisk, and ``git`` lets a run name the revision it ran.
 APT_PACKAGES = ("build-essential", "curl", "git")
 
-#: The profiler package of the two profile images. It sits beside
-#: :data:`APT_PACKAGES` and below the tree, because a layer above the tree copy
-#: is rebuilt by every source change: one file cost 215 and 63 seconds of apt on
-#: 2026-11-10, for a profiler that a GPU job never runs.
-NSYS_PACKAGE = "nsight-systems-2023.4.4"
-
-
 def _apt_command(packages: Sequence[str]) -> str:
     """The apt line of an image, with three attempts.
 
@@ -798,20 +791,13 @@ def _apt_command(packages: Sequence[str]) -> str:
         "done; exit 1")
 
 
-def _toolkit_image(leg: Leg, profile: bool = False):
-    """The base of one leg's image: the toolkit, the apt packages, and Bazelisk.
-
-    ``profile`` adds Nsight Systems here, below the tree, and not above it. The
-    order is the cost: a layer above the tree copy is rebuilt by every source
-    change, and the profiler is a 335 MB apt install that a GPU job never uses.
-    """
+def _toolkit_image(leg: Leg):
+    """The base of one leg's image: the toolkit, the apt packages, and Bazelisk."""
     image = (
         modal.Image.from_registry(
             "nvidia/cuda:12.4.1-devel-ubuntu22.04", add_python="3.11")
         .run_commands(_apt_command(APT_PACKAGES))
     )
-    if profile:
-        image = image.run_commands(_apt_command((NSYS_PACKAGE,)))
     return image.run_commands(
         "curl -fsSL --retry 3 --retry-all-errors "
         "-o /usr/local/bin/bazelisk "
@@ -821,7 +807,7 @@ def _toolkit_image(leg: Leg, profile: bool = False):
     )
 
 
-def _build_image(leg: Leg, profile: bool = False):
+def _build_image(leg: Leg):
     """The image of one leg, before :func:`image_for` caches it.
 
     The image holds the toolkit, the tree, the installed package, and the
@@ -829,7 +815,7 @@ def _build_image(leg: Leg, profile: bool = False):
     reach an image build, so a cache in the image would be cold on every
     rebuild, and :func:`_ensure_build` builds in the container instead.
     """
-    image = _toolkit_image(leg, profile=profile)
+    image = _toolkit_image(leg)
     # The manifest, the tooling, and the fetch come before the tree, so a source
     # change rebuilds one layer and not three (docs/build.md, the Python distribution).
     image = _manifest_layer(image, leg)
@@ -2601,93 +2587,26 @@ def step_split(job_json: str, corpus_json: str, steps: int = 6) -> str:
 
 
 # ---------------------------------------------------------------------------
-# The H100 profile image and Nsight Systems trace helpers
+# The H100 trace image and CUPTI trace helpers
 # ---------------------------------------------------------------------------
 
 #: The directory of the trace inside one run directory.
 PROFILE_DIRNAME = "profile"
 
-#: The report names the trace is cut into. The two sums are small and the two
-#: traces are the timeline: the GPU kernels and the CPU driver API calls. The
-#: cuBLAS sum is asked for only when the trace collected that domain, because
-#: the library call is where a small GEMM's host time hides.
-NSYS_SUM_REPORTS = ("cuda_gpu_kern_sum", "cuda_api_sum", "osrt_sum",
-                    "cuda_gpu_mem_time_sum")
-NSYS_TRACE_REPORTS = ("cuda_gpu_trace", "cuda_api_trace")
-
-#: The default trace domains and the default sampling mode. The CUDA activity
-#: and the OS runtime calls answer a device question. A host question takes the
-#: ``cublas`` domain, because a cuBLAS call is not a CUDA runtime call and the
-#: time inside it is invisible to every other domain.
-NSYS_TRACE_DOMAINS = "cuda,osrt"
-NSYS_SAMPLE = "none"
-
-#: The images of the legs with Nsight Systems on top, keyed by leg name. The
-#: cache is separate from :data:`_IMAGES`, so a trace costs one layer and the
-#: training functions keep the image they already build.
-_PROFILE_IMAGES: dict = {}
+#: The trace options accepted by the loop command. CUPTI records the device
+#: activity and the runtime calls together, so these options are kept for
+#: compatibility and do not change the collector.
+TRACE_DOMAINS = "cuda,osrt"
+TRACE_SAMPLE = "none"
 
 
 def profile_image_for(leg: Leg):
-    """The image of one leg with Nsight Systems installed.
+    """The image of one leg for trace collection.
 
-    The profiler is an apt layer of the toolkit, below the tree copy, so a
-    source change does not reinstall it. The trace is still a measurement of the
-    library the chain ran, because the container builds that library itself.
+    CUPTI is part of the CUDA devel image, so the trace uses the leg's ordinary
+    image and needs no profiler layer.
     """
-    built = _PROFILE_IMAGES.get(leg.name)
-    if built is None:
-        built = _PROFILE_IMAGES[leg.name] = _build_image(leg, profile=True)
-    return built
-
-
-def nsys_argv(stem, driver: Sequence[str],
-              domains: str = NSYS_TRACE_DOMAINS,
-              sample: str = NSYS_SAMPLE) -> list:
-    """The ``nsys profile`` line that traces one driver command.
-
-    ``domains`` selects the activity collected: the CUDA activity and the OS
-    runtime calls by default, and ``cublas`` as well when the question is the
-    host time inside a library call. ``sample`` is ``none`` for a device trace
-    and ``cpu`` for a host trace; a CPU sample adds the stack of the thread, so
-    a host cost inside the trainer's own code is attributed to a function.
-
-    ``--force-overwrite`` lets a second trace of the same run replace the first
-    instead of stopping for a question. The application follows the options
-    with no ``--`` separator: version 2023.4.4 reads a bare ``--`` as an empty
-    long option and rejects the whole line as ambiguous.
-    """
-    argv = ["nsys", "profile", "--force-overwrite=true",
-            f"--output={stem}",
-            f"--trace={domains}",
-            f"--sample={sample}",
-            "--cpuctxsw=none",
-            "--cuda-memory-usage=false", "--stats=false"]
-    if str(sample).lower() != "none":
-        # A stack is what turns a host sample into an attribution. The frame
-        # pointer is the cheap method, and a release build keeps enough of it
-        # to name the trainer's own function.
-        argv.append("--backtrace=fp")
-    return [*argv, *driver]
-
-
-def nsys_export_argv(report, stem) -> list:
-    """The ``nsys export`` line that writes the SQLite copy of one trace."""
-    return ["nsys", "export", "--force-overwrite=true", "--type=sqlite",
-            f"--output={stem}.sqlite", str(report)]
-
-
-def nsys_stats_argv(report, stem, reports) -> list:
-    """The ``nsys stats`` line that writes the CSV reports of one trace.
-
-    ``--force-export`` lets a second report read the same SQLite export the
-    first one wrote. Without it, a call that asks for two reports from one
-    trace writes the first and refuses the second, because the export is now
-    older than the report it came from.
-    """
-    return ["nsys", "stats", "--force-overwrite=true", "--force-export=true",
-            "--format=csv", f"--report={','.join(reports)}",
-            f"--output={stem}", str(report)]
+    return image_for(leg)
 
 
 def _run_step(argv, env, log) -> int:
@@ -2710,7 +2629,7 @@ def _run_step(argv, env, log) -> int:
 
 
 def _csv_rows(path, limit: int = 25) -> list:
-    """The rows of one ``nsys stats`` CSV file, the longest first.
+    """The rows of one trace summary CSV file, the longest first.
 
     The two sum reports are sorted by their total time column, so a reader sees
     the cost a kernel or a call owns before the row that is a hundredth of it.
@@ -2735,17 +2654,26 @@ def _csv_rows(path, limit: int = 25) -> list:
     return rows[:limit]
 
 
-#: The reports a kernel-time question reads. The sum report totals each kernel,
-#: and the byte-rate report states the traffic of each one beside its launch
-#: shape. The copy report keeps the timed copies out of the kernel rows.
-NSYS_KERNEL_REPORTS = ("cuda_gpu_kern_sum", "cuda_gpu_kern_gb_sum",
-                       "cuda_gpu_mem_time_sum")
+#: The reports a kernel-time question reads. The kernel report totals each
+#: kernel, and the memory report keeps the timed copies out of the kernel rows.
+CUPTI_KERNEL_REPORTS = ("cuda_gpu_kern_sum", "cuda_gpu_kern_gb_sum",
+                        "cuda_gpu_mem_time_sum")
 
 
-def _profile_in_image(command: list, argv_json: str, stem: str,
-                      domains: str = NSYS_TRACE_DOMAINS,
-                      sample: str = NSYS_SAMPLE) -> str:
-    """Trace one in-image command and return the rows of its reports.
+def _cupti_env(env: dict, prefix: Path) -> dict:
+    """Return a copy of ``env`` that loads the CUPTI preload library."""
+    library = _cupti_preload_library()
+    cupti_env = dict(env)
+    preload = str(library)
+    if env.get("LD_PRELOAD"):
+        preload = preload + ":" + str(env["LD_PRELOAD"])
+    cupti_env["LD_PRELOAD"] = preload
+    cupti_env["CUPTI_TRACE_OUT"] = str(prefix)
+    return cupti_env
+
+
+def _profile_in_image(command: list, argv_json: str, stem: str) -> str:
+    """Trace one in-image command with CUPTI and return the report rows.
 
     The trace stays in the container, because a kernel-time question needs the
     sums and not the timeline: a benchmark's trace is hundreds of megabytes.
@@ -2754,26 +2682,33 @@ def _profile_in_image(command: list, argv_json: str, stem: str,
     """
     argv = [str(item) for item in json.loads(argv_json or "[]")]
     full = [*command, *argv]
-    trace = Path("/tmp") / stem
-    trace.parent.mkdir(parents=True, exist_ok=True)
-    report = trace.with_suffix(".nsys-rep")
-    log_path = trace.with_suffix(".log")
+    trace_dir = Path("/tmp") / f"{stem}_trace"
+    trace_dir.mkdir(parents=True, exist_ok=True)
+    prefix = Path("/tmp") / f"{stem}.cupti.part"
+    log_path = Path("/tmp") / f"{stem}.log"
     env = worker_env(package_source())
     status = {}
     with log_path.open("w", encoding="utf-8") as log:
-        status["profile"] = _run_step(nsys_argv(trace, full, domains, sample),
-                                       env, log)
-        if report.is_file():
-            for name in NSYS_KERNEL_REPORTS:
-                status[name] = _run_step(
-                    nsys_stats_argv(report, trace, (name,)), env, log)
+        cupti_env = _cupti_env(env, prefix)
+        status["profile"] = _run_step(full, cupti_env, log)
+        try:
+            converted = _cupti_convert(trace_dir, stem, prefix)
+        except Exception as error:  # noqa: BLE001 - report the fault
+            log.write(f"modal: CUPTI conversion failed: {error}\n")
+            status["cupti"] = 1
+        else:
+            status["cupti"] = 0
+            log.write("modal: CUPTI activity " +
+                      json.dumps(converted, sort_keys=True) + "\n")
     answer = {
         "command": full,
         "status": int(status.get("profile", 1)),
-        "report_bytes": report.stat().st_size if report.is_file() else 0,
-        "reports": {name: _csv_rows(trace.parent / f"{trace.name}_{name}.csv",
+        "report_bytes": sum(path.stat().st_size
+                            for path in trace_dir.iterdir()
+                            if path.is_file()),
+        "reports": {name: _csv_rows(trace_dir / f"{stem}_{name}.csv",
                                     limit=40)
-                    for name in NSYS_KERNEL_REPORTS},
+                    for name in CUPTI_KERNEL_REPORTS},
         "log_tail": "\n".join(
             log_path.read_text(encoding="utf-8").splitlines()[-30:]),
     }
@@ -2782,7 +2717,7 @@ def _profile_in_image(command: list, argv_json: str, stem: str,
 
 @_job(H100, 1800, image=profile_image_for(H100))
 def profile_muon_h100(argv_json: str = "[]") -> str:
-    """Profile the Muon benchmark with Nsight Systems on the H100 leg.
+    """Profile the Muon benchmark with CUPTI on the H100 leg.
 
     The kernel sums are the one attribution the benchmark's own rows cannot
     give: a stage row states a whole group or a whole stage, and a pass of it is
@@ -2797,7 +2732,7 @@ def profile_muon_h100(argv_json: str = "[]") -> str:
 
 @_job(H100, 1800, image=profile_image_for(H100))
 def profile_gemm_h100(argv_json: str = "[]") -> str:
-    """Profile the hand GEMM benchmark with Nsight Systems on the H100 leg.
+    """Profile the hand GEMM benchmark with CUPTI on the H100 leg.
 
     The binary is the one the gates read, so the sums belong to the body the seam
     serves. ``--row`` selects one row of the benchmark's set:
@@ -2944,10 +2879,10 @@ def pgo_driver_argv(driver_path, stage, job_path, steps) -> list:
 def _timeout_run(argv, env, log, seconds: int) -> int:
     """Run one command with a wall-clock cap, and stop it politely.
 
-    Nsight Systems writes its report when the application exits, so the cap
-    sends ``SIGINT`` to the process group first. That is the signal the driver
-    already handles: it saves its checkpoint and returns. A process still alive
-    after the grace period is killed, and the answer says which happened.
+    CUPTI writes its records when the process exits, so the cap sends
+    ``SIGINT`` to the process group first. That is the signal the driver already
+    handles: it saves its checkpoint and returns. A process still alive after
+    the grace period is killed, and the answer says which happened.
     """
     log.write(f"$ {' '.join(str(item) for item in argv)}\n")
     log.flush()
@@ -3187,8 +3122,8 @@ def _cupti_convert(trace_dir: Path, stage: str, prefix: Path) -> dict:
 
 
 def _trace_on(leg: Leg, stage: str, job_json: str, run_id: str,
-              steps: int, seconds: int, domains: str = NSYS_TRACE_DOMAINS,
-              sample: str = NSYS_SAMPLE) -> str:
+              steps: int, seconds: int, domains: str = TRACE_DOMAINS,
+              sample: str = TRACE_SAMPLE) -> str:
     """Trace one stage of one job file on one leg and return the artifacts.
 
     The driver is the chain's own stage function, so the trace belongs to the
@@ -3203,7 +3138,6 @@ def _trace_on(leg: Leg, stage: str, job_json: str, run_id: str,
     run_dir, job_path, driver_path = _pgo_paths(job, run_id)
     trace_dir = run_dir / PROFILE_DIRNAME
     trace_dir.mkdir(parents=True, exist_ok=True)
-    report = trace_dir / f"{stage}.nsys-rep"
     env = worker_env(source)
     # The PGO driver runs the stage directly inside the container, without
     # `tools/nanochat` as a parent, so it states the deliberate unsandboxed
@@ -3212,56 +3146,29 @@ def _trace_on(leg: Leg, stage: str, job_json: str, run_id: str,
     env.setdefault("NANOCHAT_SANDBOX", "off")
     log_path = run_dir / "profile.log"
     status = {}
-    sums = list(NSYS_SUM_REPORTS)
-    if "cublas" in str(domains):
-        sums.append("cublas_api_sum")
     with _committed(runs):
         with log_path.open("w", encoding="utf-8") as log:
-            nsys_code = _timeout_run(
-                nsys_argv(trace_dir / stage,
-                          pgo_driver_argv(driver_path, stage, job_path, steps),
-                          domains, sample), env, log, seconds)
-            status["profile"] = nsys_code
-            if report.is_file():
-                status["sqlite"] = _run_step(
-                    nsys_export_argv(report, trace_dir / stage), env, log)
-                status["sums"] = _run_step(
-                    nsys_stats_argv(report, trace_dir / stage, sums), env, log)
-                status["traces"] = _run_step(
-                    nsys_stats_argv(report, trace_dir / "timeline",
-                                    NSYS_TRACE_REPORTS), env, log)
+            prefix = Path("/tmp") / f"{stage}.cupti.part"
+            cupti_env = _cupti_env(env, prefix)
+            status["profile"] = _timeout_run(
+                pgo_driver_argv(driver_path, stage, job_path, steps),
+                cupti_env, log, seconds)
+            try:
+                converted = _cupti_convert(trace_dir, stage, prefix)
+            except Exception as error:  # noqa: BLE001 - report the fault
+                log.write(f"modal: CUPTI conversion failed: {error}\n")
+                status["cupti"] = 1
             else:
-                log.write(
-                    f"modal: nsys wrote no report (exit {nsys_code}); "
-                    "collecting a CUPTI activity trace\n")
-                log.flush()
-                library = _cupti_preload_library()
-                cupti_env = dict(env)
-                preload = str(library)
-                if env.get("LD_PRELOAD"):
-                    preload = preload + ":" + str(env["LD_PRELOAD"])
-                cupti_env["LD_PRELOAD"] = preload
-                prefix = Path("/tmp") / f"{stage}.cupti.part"
-                cupti_env["CUPTI_TRACE_OUT"] = str(prefix)
-                status["profile"] = _timeout_run(
-                    pgo_driver_argv(driver_path, stage, job_path, steps),
-                    cupti_env, log, seconds)
-                try:
-                    converted = _cupti_convert(trace_dir, stage, prefix)
-                except Exception as error:  # noqa: BLE001 - report the fault
-                    log.write(f"modal: CUPTI conversion failed: {error}\n")
-                    status["cupti"] = 1
-                else:
-                    status["cupti"] = 0
-                    log.write("modal: CUPTI activity " +
-                              json.dumps(converted, sort_keys=True) + "\n")
+                status["cupti"] = 0
+                log.write("modal: CUPTI activity " +
+                          json.dumps(converted, sort_keys=True) + "\n")
     files = [{"name": path.name, "bytes": path.stat().st_size}
              for path in sorted(trace_dir.iterdir())]
     answer = {"leg": leg.name, "stage": stage, "steps": int(steps),
               "seconds": int(seconds), "domains": str(domains),
               "sample": str(sample), "source": source,
               "run_dir": str(run_dir), "trace_dir": str(trace_dir),
-              "report": str(report), "status": status, "files": files,
+              "tracer": "cupti", "status": status, "files": files,
               "kernel_sum": _csv_rows(trace_dir / f"{stage}_cuda_gpu_kern_sum.csv"),
               "api_sum": _csv_rows(trace_dir / f"{stage}_cuda_api_sum.csv"),
               "log_tail": "\n".join(
@@ -3357,9 +3264,9 @@ def _last_json_block(text: str):
 @_job(H100, TIMEOUT_SECONDS, image=profile_image_for(H100),
       volumes=RUN_VOLUMES, secrets=True)
 def trace_stage_h100(stage: str, job_json: str, run_id: str, steps: int = 50,
-                     seconds: int = 180, domains: str = NSYS_TRACE_DOMAINS,
-                     sample: str = NSYS_SAMPLE) -> str:
-    """Trace one stage of one job file on the H100 leg."""
+                     seconds: int = 180, domains: str = TRACE_DOMAINS,
+                     sample: str = TRACE_SAMPLE) -> str:
+    """Trace one stage of one job file on the H100 leg with CUPTI."""
     return _trace_on(H100, stage, job_json, run_id, steps, seconds, domains,
                      sample)
 
@@ -3863,18 +3770,18 @@ def warm_cache(legs: str = "both") -> None:
 @app.local_entrypoint()
 def trace_stage(stage: str = "base", device: str = "h100",
                 run_id: str = "", job: str = "", steps: int = 50,
-                seconds: int = 180, domains: str = NSYS_TRACE_DOMAINS,
-                sample: str = NSYS_SAMPLE, corpus_urls: str = "") -> None:
+                seconds: int = 180, domains: str = TRACE_DOMAINS,
+                sample: str = TRACE_SAMPLE, corpus_urls: str = "") -> None:
     """Trace one stage of one job file on one device and print the answer.
 
         modal run tools/modal/app.py::trace_stage --stage base \\
             --device h100 --job job.json --steps 50 --seconds 180
 
-    One Nsight Systems container writes the report, its SQLite copy, the sum
-    CSVs, and the two timeline CSVs to ``/runs/<run_id>/profile``. Copy them
-    with ``modal volume get nanochat-runs <run_id>/profile ./trace``, or let
-    ``python -m nanochat_cpp.pgo trace`` do it. A named ``corpus_urls`` calls
-    :func:`corpus` first and rewrites the job to that corpus.
+    One CUPTI container writes the sum CSVs and the two timeline CSVs to
+    ``/runs/<run_id>/profile``. Copy them with ``modal volume get nanochat-runs
+    <run_id>/profile ./trace``, or let ``python -m nanochat_cpp.pgo trace`` do
+    it. A named ``corpus_urls`` calls :func:`corpus` first and rewrites the job
+    to that corpus.
     """
     payload = _load_corpus(_load_job(job), corpus_urls)
     tag = str(run_id or f"pgo-{stage}-{device}")

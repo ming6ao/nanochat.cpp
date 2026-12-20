@@ -781,12 +781,11 @@ the stage is `base`, `sft`, `rl`, or `eval`, and the device is `h100` or `t4`.
 One run uses one GPU on Modal.
 
 The loop does five things. It runs the stage for 50 steps or 3 minutes,
-whichever ends first, and it collects a Nsight Systems trace of that run. On a
-Modal host whose driver rejects Nsight Systems, the trace step falls back to a
-CUPTI activity collector in `tools/modal/cupti_trace.cc`; it writes the same
-timeline CSVs for the analyzer. It exports the trace to Chrome trace JSON and
-analyzes it. It names the two optimizations with the largest measured ceiling,
-implements both, and measures the pair. It repeats.
+whichever ends first, and it collects a CUPTI activity trace of that run with
+`tools/modal/cupti_trace.cc`. The collector writes the timeline and summary CSVs
+for the analyzer. It exports the trace to Chrome trace JSON and analyzes it. It
+names the two optimizations with the largest measured ceiling, implements both,
+and measures the pair. It repeats.
 
 The pair must account for at least 5 percent of the step time, or 5 percent of
 the throughput, together. One idea of the pair may be smaller than the bar.
@@ -914,7 +913,7 @@ The `--name` option sets it, and `<stage>-<device>` is the default.
                                 the command, and the longest kernels
   iter-01/
     before/measurement.json     two untraced runs
-    before/trace/               Nsight Systems or CUPTI timelines and sums
+    before/trace/               CUPTI timelines and sums
     before/analysis.json        the signature table with ceilings
     before/chrome.json          the Chrome trace, for Perfetto
     ideas.json                  the pair, with files and ceilings
@@ -1262,7 +1261,7 @@ A dated record of a real run, newest first. An entry states the command and
 what happened. This is a record and not a reference: it holds the measurements
 that no other file holds.
 
-### 2026-12-20 — the Modal profiler fault and the CUPTI trace fallback
+### 2026-12-20 — the Modal profiler fault and the CUPTI trace
 
 The Modal H100 container runs driver `620.70.10`. Nsight Systems 2023.4.4 stops
 with `No GPU associated to the given UUID` in `GpuTicksConverter`. Nsight Systems
@@ -1272,12 +1271,12 @@ library. A one-block CUDA program reproduces every fault, so the fault belongs
 to the host driver and not to a kernel. `nsys profile --trace=osrt` alone still
 writes a host report.
 
-The trace step now tries Nsight Systems and falls back to a CUPTI activity
-preload library when no `.nsys-rep` is written. The library records kernels,
-copies, memsets, and runtime calls in one CSV per process, and the container
-merges them into the two timeline CSVs and the summary CSVs. The RL target
-trace has 354,246 kernels, 50,003 copies, 8,775 memsets, and 769,485 runtime
-calls over three steps. A steady step is 3.25 s and 85.7 percent device busy.
+The trace step now uses the CUPTI activity preload library by default. The
+library records kernels, copies, memsets, and runtime calls in one CSV per
+process, and the container merges them into the two timeline CSVs and the
+summary CSVs. The RL target trace has 354,246 kernels, 50,003 copies, 8,775
+memsets, and 769,485 runtime calls over three steps. A steady step is 3.25 s
+and 85.7 percent device busy.
 `AttentionDecodeForwardKernel` holds 1.867 s of that step, or 57.5 percent. The
 small decode GEMMs and their reduce kernels hold 0.457 s, or 14 percent. Each
 token column also makes 46 device-to-host copies, most of them two-byte

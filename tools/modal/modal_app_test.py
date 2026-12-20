@@ -504,17 +504,12 @@ class ImageTest(unittest.TestCase):
         self.assertFalse([part for part in argv
                           if part.startswith("--local_resources")], argv)
 
-    def test_the_profiler_layer_sits_below_the_tree(self) -> None:
-        # A layer above the tree copy is rebuilt by every source change, and the
-        # profiler is a 335 MB apt install: one file cost 215 and 63 seconds on
-        # 2026-11-10, for a profiler a GPU job never runs.
+    def test_the_trace_uses_cupti_and_needs_no_profiler_layer(self) -> None:
         text = _source()
-        self.assertNotIn("image_for(leg).run_commands", text)
-        self.assertIn("_build_image(leg, profile=True)", text)
-        # The package is defined before the toolkit that installs it.
-        self.assertLess(text.index("NSYS_PACKAGE = "),
-                        text.index("def _toolkit_image"))
-        self.assertEqual(text.count("NSYS_PACKAGE = "), 1)
+        self.assertNotIn("NSYS_PACKAGE", text)
+        self.assertNotIn("nsys", text.lower())
+        self.assertIs(self.app.profile_image_for(self.app.H100),
+                      self.app.image_for(self.app.H100))
 
     def test_the_image_retries_its_apt_layer(self) -> None:
         # `Image.apt_install` emits a bare `apt-get update`, and a builder whose

@@ -91,8 +91,8 @@ void CUPTIAPI BufferCompleted(CUcontext context, std::uint32_t stream_id,
         std::fprintf(
             g_out, "K,%llu,%llu,%u,%llu,%llu,%llu,%llu,%u,%u,%s\n",
             static_cast<unsigned long long>(kernel->start),
-            static_cast<unsigned long long>(kernel->end),
-            kernel->correlationId, grid, block,
+            static_cast<unsigned long long>(kernel->end), kernel->correlationId,
+            grid, block,
             static_cast<unsigned long long>(kernel->registersPerThread),
             static_cast<unsigned long long>(kernel->sharedMemoryExecuted),
             kernel->streamId, kernel->deviceId, name);
@@ -102,13 +102,13 @@ void CUPTIAPI BufferCompleted(CUcontext context, std::uint32_t stream_id,
       auto* copy = reinterpret_cast<CUpti_ActivityMemcpy5*>(record);
       ++g_copies;
       if (g_out != nullptr) {
-        std::fprintf(
-            g_out, "M,%llu,%llu,%u,%llu,%u,%s\n",
-            static_cast<unsigned long long>(copy->start),
-            static_cast<unsigned long long>(copy->end), copy->correlationId,
-            static_cast<unsigned long long>(copy->bytes),
-            static_cast<unsigned>(copy->copyKind),
-            CopyName(static_cast<unsigned int>(copy->copyKind)));
+        std::fprintf(g_out, "M,%llu,%llu,%u,%llu,%u,%s\n",
+                     static_cast<unsigned long long>(copy->start),
+                     static_cast<unsigned long long>(copy->end),
+                     copy->correlationId,
+                     static_cast<unsigned long long>(copy->bytes),
+                     static_cast<unsigned>(copy->copyKind),
+                     CopyName(static_cast<unsigned int>(copy->copyKind)));
       }
     } else if (record->kind == CUPTI_ACTIVITY_KIND_MEMSET) {
       auto* set = reinterpret_cast<CUpti_ActivityMemset*>(record);
