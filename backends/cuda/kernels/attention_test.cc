@@ -479,6 +479,19 @@ int main() {
   decode_single.window_left = 5;
   RunForwardCase(decode_single, "decode-single-window-d128", fused_tol);
 
+  AttentionParams decode_gqa = decode_single;
+  decode_gqa.num_heads = 4;
+  decode_gqa.num_kv_heads = 2;
+  RunForwardCase(decode_gqa, "decode-single-gqa-d128", fused_tol);
+
+  AttentionParams decode_d64 = decode_single;
+  decode_d64.head_dim = 64;
+  RunForwardCase(decode_d64, "decode-single-d64", fused_tol);
+
+  AttentionParams decode_d256 = decode_single;
+  decode_d256.head_dim = 256;
+  RunForwardCase(decode_d256, "decode-single-d256", fused_tol);
+
   // A bidirectional window: no causal bound, so only the two window bounds
   // decide which key tiles are visible.
   AttentionParams wide_bidir = wide;

@@ -742,17 +742,24 @@ __device__ __forceinline__ float WarpSum(float value) {
 // One block owns one `(batch, head)` pair for a decode step. The query row is
 // one token, and the key/value history is read in place through the cache
 // strides, so no full-history transpose or grouped-query widening runs. The
-// score row lives in dynamic shared memory; one warp computes one key's dot
-// product across the head width, so the global reads stay coalesced. The
-// visible window bounds the key walk, which turns a sliding layer into saved
-// traffic.
+// score row and the partial output live in dynamic shared memory. All warps
+// compute the key dot products, and the visible key range is split across
+// groups of threads for the value product, which keeps the block resident and
+// hides the long serial key loop.
+__host__ __device__ __forceinline__ int DecodeDimThreads(int dim) {
+  int threads = 32;
+  while (threads < dim && threads < 256) threads <<= 1;
+  return threads;
+}
+
 __global__ void AttentionDecodeForwardKernel(const AttentionParams params,
                                              const ComputeType* __restrict__ q,
                                              const ComputeType* __restrict__ k,
                                              const ComputeType* __restrict__ v,
                                              ComputeType* __restrict__ out,
                                              float* __restrict__ stats) {
-  extern __shared__ float scores[];
+  extern __shared__ float shared[];
+  float* scores = shared;
   const int row_index = blockIdx.x;
   const int heads = params.num_heads;
   const int b = row_index / heads;
@@ -769,6 +776,8 @@ __global__ void AttentionDecodeForwardKernel(const AttentionParams params,
   const int lane = tid & 31;
   const int warp = tid >> 5;
   const int warps = blockDim.x >> 5;
+  const int dim_threads = DecodeDimThreads(dim);
+  const int groups = blockDim.x / dim_threads;
   const std::int64_t qbase = (static_cast<std::int64_t>(b) * heads + h) * dim;
   const ComputeType* qrow = q + qbase;
   const std::int64_t pos_stride = KvPosStride(params);
@@ -834,18 +843,32 @@ __global__ void AttentionDecodeForwardKernel(const AttentionParams params,
     stats[stat] = row_max;
     stats[stat + 1] = sum_exp;
   }
-  for (int d = tid; d < dim; d += blockDim.x) {
+
+  float* partial = scores + kv_len;
+  const int group = tid / dim_threads;
+  const int owned = tid - group * dim_threads;
+  if (owned < dim && group < groups) {
+    const int visible = j_end - j_begin;
+    const int chunk = (visible + groups - 1) / groups;
+    const int start = j_begin + group * chunk;
+    const int stop = start + chunk < j_end ? start + chunk : j_end;
     float acc = 0.0f;
-    for (int j = j_begin; j < j_end; ++j) {
+    for (int j = start; j < stop; ++j) {
       const ComputeType* vrow =
           v + ((static_cast<std::int64_t>(b) * batch_stride +
                 static_cast<std::int64_t>(j) * pos_stride) *
                    kv_heads +
                kvh) *
                   dim;
-      acc += scores[j] * AsFloatDev(vrow[d]);
+      acc += scores[j] * AsFloatDev(vrow[owned]);
     }
-    out[qbase + d] = ToComputeDev(acc * inv);
+    partial[group * dim + owned] = acc;
+  }
+  __syncthreads();
+  if (tid < dim) {
+    float acc = 0.0f;
+    for (int g = 0; g < groups; ++g) acc += partial[g * dim + tid];
+    out[qbase + tid] = ToComputeDev(acc * inv);
   }
 }
 
@@ -854,9 +877,15 @@ void LaunchDecodeAttention(const AttentionParams& params, const ComputeType* q,
                            ComputeType* out, float* stats) {
   const int kv_len = KvLenOf(params);
   const int dim = params.head_dim;
-  int threads = 32;
-  while (threads < dim && threads < 256) threads <<= 1;
-  const std::size_t shared = static_cast<std::size_t>(kv_len) * sizeof(float);
+  const int dim_threads = DecodeDimThreads(dim);
+  int groups = 512 / dim_threads;
+  if (groups > 8) groups = 8;
+  if (groups < 1) groups = 1;
+  const int threads = dim_threads * groups;
+  const std::size_t shared =
+      (static_cast<std::size_t>(kv_len) +
+       static_cast<std::size_t>(groups) * static_cast<std::size_t>(dim)) *
+      sizeof(float);
   const dim3 grid(static_cast<unsigned int>(params.batch * params.num_heads));
   cuda_backend::Launch(AttentionDecodeForwardKernel, grid, dim3(threads),
                        shared, params, q, k, v, out, stats);

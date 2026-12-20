@@ -1261,6 +1261,26 @@ A dated record of a real run, newest first. An entry states the command and
 what happened. This is a record and not a reference: it holds the measurements
 that no other file holds.
 
+### 2026-12-20 — the parallel decode attention kernel on the H100
+
+`AttentionDecodeForwardKernel` split the visible key range across groups of
+threads in one block and raised the block from 128 to 512 threads. The key dot
+product uses all warps, and the value product reduces the group partials in
+shared memory. Correctness passed in `attention gpu test`, including the new
+head-width 64, 128, and 256 and grouped-query decode cases.
+
+The RL target `nanochat-d20-rl-h100-attn-rewrite` ran the same `anchor_medium`
+job with four steps and two runs. The best step fell from 3,205.19 ms to
+1,728.17 ms, a gain of 1,477.02 ms or 46.1 percent. The CUPTI trace showed the
+attention kernel at 1,867 ms per step before and 409 ms per step after. The
+average call fell from 365 us to 80 us.
+
+```text
+tools/nanochat pgo measure --root .nanochat/profiles/pgo \
+  --name nanochat-d20-rl-h100-attn-rewrite --stage rl --device h100 \
+  --point before --steps 4 --runs 2
+```
+
 ### 2026-12-20 — the Modal profiler fault and the CUPTI trace
 
 The Modal H100 container runs driver `620.70.10`. Nsight Systems 2023.4.4 stops
