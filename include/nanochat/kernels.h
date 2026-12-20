@@ -11,7 +11,7 @@
 // never includes a CUDA/HIP header, pointers are always `ComputeType*`, and
 // device streams are opaque.
 //
-// Seam version: 9. The version lives in this header comment rather than in one
+// Seam version: 10. The version lives in this header comment rather than in one
 // symbol, because a backend
 // implements the header as one contract: it is bumped once per change set,
 // under the evolution rules in section 18 of the same document, and a bring-up
@@ -63,6 +63,10 @@
 //   9  adds `QuantizeFp8Both`, which derives one scale and writes the row-major
 //      and transposed k-major operands in one cast pass. The old `QuantizeFp8`
 //      stays, so one-layout callers keep their behavior.
+//   10 adds `SampleTokens`, which applies the logit softcap and samples one
+//      token per row from device logits, so the batched decode path does not
+//      copy a full vocabulary row to the host for every token column. The
+//      caller states one host uniform quantile per row; greedy rows ignore it.
 // One bump covers one change set, however many symbols that set adds. A worker
 // who later wants a second header edit reports it instead of making it.
 //
@@ -81,7 +85,7 @@ namespace nanochat {
 // The seam version this header declares. One number covers the whole header;
 // backends do not pin versions per family. See the preamble for what each
 // version covers.
-inline constexpr int kKernelSeamVersion = 9;
+inline constexpr int kKernelSeamVersion = 10;
 
 enum class CopyDir {
   kHostToDevice = 0,
@@ -471,6 +475,24 @@ struct ClassifierParams {
   const float* row_scale = nullptr;
 };
 
+// Token sampling from device logits. `logits` is `rows x padded_vocab_size`
+// in the build compute type; only the first `vocab_size` columns are read. One
+// block owns one row. `temperature <= 0` selects the argmax and ignores the
+// quantile. A positive temperature applies the softcap, the optional top-k
+// filter, the temperature, and a softmax, then draws one token from the
+// quantile. `quantiles` is a host array of `rows` uniform values in [0, 1).
+// `token_ids` is a host output array of `rows` ints. The host device wrapper
+// stages the small arrays; the per-row arithmetic is deterministic for a fixed
+// quantile.
+struct SampleTokensParams {
+  int rows = 0;
+  int vocab_size = 0;
+  int padded_vocab_size = 0;  // 0 => vocab_size
+  float softcap = kDefaultLogitSoftcap;
+  float temperature = 1.0f;
+  int top_k = 0;  // 0 disables the filter
+};
+
 struct AdamWParams {
   float lr = 0.0f;
   float beta1 = 0.9f;
@@ -647,6 +669,12 @@ void ClassifierBackward(const ClassifierParams& params,
                         const ComputeType* logits, const int* targets,
                         ComputeType* dlogits, const float* stats = nullptr,
                         float dlogit_scale = 1.0f);
+
+// Applies the logit softcap and samples one token per row from device logits.
+// `quantiles` and `token_ids` are host arrays of `params.rows` entries. A
+// temperature of zero or less selects the argmax and draws no quantile.
+void SampleTokens(const SampleTokensParams& params, const ComputeType* logits,
+                  const float* quantiles, int* token_ids);
 
 void EmbeddingForward(int tokens, int dim, const int* ids,
                       const ComputeType* table, ComputeType* out);

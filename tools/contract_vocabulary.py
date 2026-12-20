@@ -220,6 +220,7 @@ SEAM_TIERS: dict[str, tuple[str, str]] = {
     "AttentionBackward": ("primitives", "its backward"),
     "PointwiseForward": ("primitives", "the nine op codes"),
     "PointwiseBackward": ("primitives", "their backward"),
+    "SampleTokens": ("primitives", "the device token sampler"),
     "EmbeddingForward": ("primitives", "the gather"),
     "EmbeddingBackward": ("primitives", "the scatter-add"),
     "SmearForward": ("primitives", "the bigram residual"),

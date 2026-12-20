@@ -1879,6 +1879,43 @@ TEST(KernelsTest, ClassifierStatsHandoff) {
   }
 }
 
+TEST(KernelsTest, SampleTokens) {
+  nanochat::SampleTokensParams p;
+  p.rows = 2;
+  p.vocab_size = 6;
+  p.padded_vocab_size = 8;
+  p.softcap = 15.0f;
+  p.temperature = 0.0f;
+  p.top_k = 0;
+  std::vector<ComputeType> logits(2 * p.padded_vocab_size, C(0.0f));
+  logits[0 * 8 + 2] = C(4.0f);
+  logits[1 * 8 + 5] = C(3.0f);
+  const float quantiles[2] = {0.25f, 0.5f};
+  int tokens[2] = {-1, -1};
+  kernels::SampleTokens(p, logits.data(), quantiles, tokens);
+  EXPECT_EQ(tokens[0], 2) << "greedy row 0";
+  EXPECT_EQ(tokens[1], 5) << "greedy row 1";
+
+  p.temperature = 1.0f;
+  p.top_k = 2;
+  for (int i = 0; i < p.vocab_size; ++i) {
+    logits[i] = C(static_cast<float>(i % 3));
+    logits[p.padded_vocab_size + i] = C(static_cast<float>(i % 3));
+  }
+  logits[4] = C(10.0f);
+  logits[p.padded_vocab_size + 1] = C(10.0f);
+  logits[p.padded_vocab_size + 3] = C(9.0f);
+  const float draws[2] = {0.5f, 0.5f};
+  int sampled[2] = {-1, -1};
+  kernels::SampleTokens(p, logits.data(), draws, sampled);
+  ASSERT_GE(sampled[0], 0);
+  ASSERT_LT(sampled[0], p.vocab_size);
+  ASSERT_TRUE(sampled[0] == 2 || sampled[0] == 4 || sampled[0] == 5)
+      << "top-k row 0 chose a masked token: " << sampled[0];
+  ASSERT_TRUE(sampled[1] == 1 || sampled[1] == 3)
+      << "top-k row 1 chose a masked token: " << sampled[1];
+}
+
 TEST(KernelsTest, Embedding) {
   Rng rng;
   const int tokens = 4;

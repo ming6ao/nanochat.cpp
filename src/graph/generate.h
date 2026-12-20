@@ -4,6 +4,7 @@
 #include <memory>
 #include <vector>
 
+#include "nanochat/kernels.h"
 #include "nanochat/model.h"
 
 // Tool forcing in the generation loop (item P1). The batched engine in
@@ -77,6 +78,16 @@ class BatchedKvCache {
 // advances its shared position by one.
 void DecodeBatch(Model* model, BatchedKvCache* cache, const int* tokens,
                  int rows, std::vector<float>* logits);
+
+// Decodes one token column and samples one token per row on the backend. The
+// logits stay on the device; `params` names the row count, the softcap, the
+// temperature, and the top-k filter, and `quantiles` is a host array of one
+// uniform draw per row. `token_ids` is the host output array. This is the
+// rollout path: it removes the full-vocabulary device-to-host copy and the
+// host softmax from every column.
+void DecodeBatchSample(Model* model, BatchedKvCache* cache, const int* tokens,
+                       int rows, const SampleTokensParams& params,
+                       const float* quantiles, int* token_ids);
 
 }  // namespace nanochat
 

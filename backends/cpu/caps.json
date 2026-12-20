@@ -8,7 +8,7 @@
     {
       "name": "cpu",
       "is_device": false,
-      "seam": 9,
+      "seam": 10,
       "compute_major": 0,
       "compute_minor": 0,
       "total_memory_bytes": 0,

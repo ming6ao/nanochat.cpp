@@ -102,6 +102,10 @@ void CpuRefClassifierBackward(const ClassifierParams& params,
                               const float* stats = nullptr,
                               float dlogit_scale = 1.0f);
 
+void CpuRefSampleTokens(const SampleTokensParams& params,
+                        const ComputeType* logits, const float* quantiles,
+                        int* token_ids);
+
 void CpuRefEmbeddingForward(int tokens, int dim, const int* ids,
                             const ComputeType* table, ComputeType* out);
 

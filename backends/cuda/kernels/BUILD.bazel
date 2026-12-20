@@ -167,6 +167,20 @@ cuda_library(
     alwayslink = True,
 )
 
+# Sampling: logit softcap and one token draw per row on the device.
+cuda_library(
+    name = "sampling",
+    srcs = ["sampling.cu"],
+    copts = nanochat_cuda_copts(),
+    defines = precision_defines(),
+    deps = [
+        ":device_utils",
+        "//backends/cuda:device",
+        "//include/nanochat:nanochat",
+    ],
+    alwayslink = True,
+)
+
 # Attention: causal / sliding-window / grouped-query, forward and backward.
 # The promoted fused windowed forward (`window_left >= 0`, `head_dim == 128`)
 # compiles into this translation unit. It reuses device_utils, the device
@@ -569,6 +583,7 @@ cc_library(
         ":attention",
         ":classifier",
         ":embedding",
+        ":sampling",
         ":smear",
         ":value_gate",
     ],

@@ -44,6 +44,7 @@
 #define QkPrepBackward EmuQkPrepBackward
 #define ClassifierForward EmuClassifierForward
 #define ClassifierBackward EmuClassifierBackward
+#define SampleTokens EmuSampleTokens
 #define EmbeddingForward EmuEmbeddingForward
 #define EmbeddingBackward EmuEmbeddingBackward
 #define AdamWUpdate EmuAdamWUpdate

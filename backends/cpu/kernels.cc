@@ -1579,6 +1579,78 @@ void ClassifierBackward(const ClassifierParams& params,
 // Embedding
 // ---------------------------------------------------------------------------
 
+void SampleTokens(const SampleTokensParams& params, const ComputeType* logits,
+                  const float* quantiles, int* token_ids) {
+  const int rows = params.rows;
+  const int vocab = params.vocab_size;
+  const int padded =
+      params.padded_vocab_size > 0 ? params.padded_vocab_size : vocab;
+  if (rows <= 0 || vocab <= 0 || logits == nullptr || token_ids == nullptr) {
+    return;
+  }
+  const float cap = params.softcap;
+  for (int row = 0; row < rows; ++row) {
+    const ComputeType* lrow = logits + static_cast<std::int64_t>(row) * padded;
+    if (!(params.temperature > 0.0f)) {
+      int best = 0;
+      float best_value = cap * std::tanh(AsFloat(lrow[0]) / cap);
+      for (int i = 1; i < vocab; ++i) {
+        const float value = cap * std::tanh(AsFloat(lrow[i]) / cap);
+        if (value > best_value) {
+          best_value = value;
+          best = i;
+        }
+      }
+      token_ids[row] = best;
+      continue;
+    }
+    std::vector<float> scores(static_cast<std::size_t>(vocab));
+    for (int i = 0; i < vocab; ++i) {
+      scores[static_cast<std::size_t>(i)] =
+          cap * std::tanh(AsFloat(lrow[i]) / cap);
+    }
+    const int top_k = params.top_k;
+    if (top_k > 0 && top_k < vocab) {
+      std::vector<float> sorted = scores;
+      std::nth_element(sorted.begin(), sorted.begin() + (top_k - 1),
+                       sorted.end(), std::greater<float>());
+      const float threshold = sorted[top_k - 1];
+      for (int i = 0; i < vocab; ++i) {
+        if (scores[static_cast<std::size_t>(i)] < threshold) {
+          scores[static_cast<std::size_t>(i)] =
+              -std::numeric_limits<float>::infinity();
+        }
+      }
+    }
+    const float inv_temp = 1.0f / params.temperature;
+    float max_score = -std::numeric_limits<float>::infinity();
+    for (int i = 0; i < vocab; ++i) {
+      scores[static_cast<std::size_t>(i)] *= inv_temp;
+      if (scores[static_cast<std::size_t>(i)] > max_score) {
+        max_score = scores[static_cast<std::size_t>(i)];
+      }
+    }
+    double sum = 0.0;
+    for (int i = 0; i < vocab; ++i) {
+      scores[static_cast<std::size_t>(i)] =
+          std::exp(scores[static_cast<std::size_t>(i)] - max_score);
+      sum += scores[static_cast<std::size_t>(i)];
+    }
+    const float quantile = quantiles != nullptr ? quantiles[row] : 0.0f;
+    const float r = quantile * static_cast<float>(sum);
+    float cumulative = 0.0f;
+    int chosen = vocab - 1;
+    for (int i = 0; i < vocab; ++i) {
+      cumulative += scores[static_cast<std::size_t>(i)];
+      if (r <= cumulative) {
+        chosen = i;
+        break;
+      }
+    }
+    token_ids[row] = chosen;
+  }
+}
+
 void EmbeddingForward(int tokens, int dim, const int* ids,
                       const ComputeType* table, ComputeType* out) {
   if (tokens <= 0 || dim <= 0) return;

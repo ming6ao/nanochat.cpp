@@ -127,6 +127,11 @@
       "status": "compared",
       "emulated": "EmuQuantizeFp8Both"
     },
+    "SampleTokens": {
+      "status": "compared",
+      "emulated": "EmuSampleTokens",
+      "note": "the device sampler applies the softcap, the optional top-k threshold, the temperature softmax, and one quantile draw per row; the CPU reference uses the same algorithm with the host sampler's token order"
+    },
     "RmsNormBackward": {
       "status": "compared",
       "emulated": "EmuRmsNormBackward"

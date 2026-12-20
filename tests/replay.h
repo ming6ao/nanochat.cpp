@@ -48,6 +48,7 @@ enum class Entry : std::uint8_t {
   kPointwiseBackward,
   kClassifierForward,
   kClassifierBackward,
+  kSampleTokens,
   kEmbeddingForward,
   kEmbeddingBackward,
   kAdamWUpdate,
