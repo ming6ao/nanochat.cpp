@@ -496,6 +496,29 @@ class CommandTest(unittest.TestCase):
         self.assertIn("base.nsys-rep", names)
         self.assertIn("timeline_cuda_gpu_trace.csv", names)
 
+    def test_the_fetch_commands_take_the_reported_file_names(self) -> None:
+        commands = pgo.fetch_commands(
+            stage="base", run_id="r1", destination=Path("/tmp/trace"),
+            names=["timeline_cuda_gpu_trace.csv", "base.cupti.csv"])
+        names = [command[-1].rsplit("/", 1)[-1] for command in commands]
+        self.assertEqual(names,
+                         ["timeline_cuda_gpu_trace.csv", "base.cupti.csv"])
+
+    def test_a_timeline_trace_makes_the_trace_step_complete(self) -> None:
+        self.root = Path(tempfile.mkdtemp(prefix="pgo-cupti-"))
+        folder = pgo.run_root(self.root, "base", "h100")
+        loop = pgo.new_loop("base", "h100")
+        pgo.save_loop(loop, folder / "loop.json")
+        current = pgo.iteration_dir(folder, 1)
+        (current / "before").mkdir(parents=True)
+        (current / "before" / "measurement.json").write_text("{}",
+                                                             encoding="utf-8")
+        (current / "before" / "trace").mkdir()
+        (current / "before" / "trace" /
+         "timeline_cuda_gpu_trace.csv").write_text("Start (ns)\n",
+                                                   encoding="utf-8")
+        self.assertEqual(pgo.next_action(loop, folder)["action"], "analyze")
+
     def test_the_last_json_document_wins(self) -> None:
         text = ("container chatter\n{\n \"early\": true\n}\nmore chatter\n"
                 "{\n \"files\": [], \"steps\": 50\n}\n")

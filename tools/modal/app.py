@@ -91,6 +91,7 @@ starts.
 from __future__ import annotations
 
 import contextlib
+import csv
 import functools
 import hashlib
 import json
@@ -2984,6 +2985,207 @@ def _pgo_paths(job: dict, run_id: str):
     return run_dir, job_path, driver_path
 
 
+#: The names of the CUDA runtime callbacks a CUPTI activity trace records.
+CUPTI_API_NAMES = {
+    10: "cudaGetLastError",
+    17: "cudaGetDevice",
+    20: "cudaMalloc",
+    22: "cudaFree",
+    31: "cudaMemcpy",
+    49: "cudaMemset",
+    53: "cudaGetSymbolAddress",
+    134: "cudaEventCreateWithFlags",
+    135: "cudaEventRecord",
+    147: "cudaStreamWaitEvent",
+    198: "cudaStreamCreateWithFlags",
+    200: "cudaDeviceGetAttribute",
+    211: "cudaLaunchKernel",
+    251: "cudaOccupancyMaxActiveBlocksPerMultiprocessorWithFlags",
+    273: "cudaFuncSetAttribute",
+    329: "cudaOccupancyAvailableDynamicSMemPerBlock",
+    406: "cudaGetDriverEntryPoint",
+    433: "cudaOccupancyMaxActiveClusters",
+    440: "cudaGetDeviceProperties",
+}
+
+#: The CUPTI preload source, beside this file in the tree.
+CUPTI_TRACE_SOURCE = "tools/modal/cupti_trace.cc"
+
+
+def _cupti_preload_library() -> Path:
+    """Compile the CUPTI activity preload library in the container."""
+    source = REPO / CUPTI_TRACE_SOURCE
+    if not source.is_file():
+        raise RuntimeError(f"CUPTI preload source is missing: {source}")
+    target = Path("/tmp/libnanochat_cupti_trace.so")
+    cuda = Path("/usr/local/cuda")
+    result = subprocess.run(
+        ["g++", "-O2", "-shared", "-fPIC",
+         f"-I{cuda / 'include'}", str(source),
+         f"-L{cuda / 'targets' / 'x86_64-linux' / 'lib'}", "-lcupti",
+         "-o", str(target)],
+        capture_output=True, text=True, check=False)
+    if result.returncode != 0:
+        raise RuntimeError(
+            "the CUPTI preload library failed to compile: "
+            + "\n".join((result.stdout + result.stderr).splitlines()[-12:]))
+    return target
+
+
+def _cupti_has_device_records(path: Path) -> bool:
+    """True when one CUPTI part file holds a kernel, copy, or memset record."""
+    try:
+        with path.open(encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                if line[:1] in ("K", "M", "S"):
+                    return True
+    except OSError:
+        return False
+    return False
+
+
+def _cupti_write_summary(path: Path, header: Sequence[str], rows) -> None:
+    """Write one summary CSV in the shape the report helpers read."""
+    with path.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(header)
+        writer.writerows(rows)
+
+
+def _cupti_convert(trace_dir: Path, stage: str, prefix: Path) -> dict:
+    """Merge the CUPTI part files into the CSV reports the loop reads.
+
+    The preload library writes one part file per process. The process that
+    uses CUDA is the only one with device records, so a part with no kernel,
+    copy, or memset record is skipped. The output has the two timeline CSVs the
+    analyzer reads and the summary CSVs the report lists.
+    """
+    trace_dir = Path(trace_dir)
+    parts = sorted(prefix.parent.glob(f"{prefix.name}.*.csv"))
+    selected = [path for path in parts if _cupti_has_device_records(path)]
+    if not selected:
+        raise RuntimeError(
+            f"CUPTI wrote no device activity records under {prefix}")
+    gpu_path = trace_dir / "timeline_cuda_gpu_trace.csv"
+    api_path = trace_dir / "timeline_cuda_api_trace.csv"
+    kernels: dict = {}
+    copies: dict = {}
+    apis: dict = {}
+    counts = {"kernels": 0, "copies": 0, "memsets": 0, "apis": 0}
+    with gpu_path.open("w", newline="", encoding="utf-8") as gpu_file, \
+            api_path.open("w", newline="", encoding="utf-8") as api_file:
+        gpu_writer = csv.writer(gpu_file)
+        api_writer = csv.writer(api_file)
+        gpu_writer.writerow(["Start (ns)", "Duration (ns)", "Name",
+                             "Bytes (MB)"])
+        api_writer.writerow(["Start (ns)", "Duration (ns)", "Name"])
+        for part in selected:
+            with part.open(encoding="utf-8", errors="replace") as handle:
+                for line in handle:
+                    line = line.rstrip("\n")
+                    if not line:
+                        continue
+                    kind = line[0]
+                    if kind == "K":
+                        fields = line.split(",", 10)
+                        if len(fields) < 11:
+                            continue
+                        name = fields[10]
+                        start = int(fields[1])
+                        end = int(fields[2])
+                        gpu_writer.writerow([start, end - start, name, 0])
+                        entry = kernels.setdefault(
+                            name, [0, 0, end - start, end - start])
+                        entry[0] += 1
+                        entry[1] += end - start
+                        entry[2] = min(entry[2], end - start)
+                        entry[3] = max(entry[3], end - start)
+                        counts["kernels"] += 1
+                    elif kind == "M":
+                        fields = line.split(",", 6)
+                        if len(fields) < 7:
+                            continue
+                        name = fields[6]
+                        start = int(fields[1])
+                        end = int(fields[2])
+                        payload = int(fields[4])
+                        gpu_writer.writerow(
+                            [start, end - start, name, payload / 1e6])
+                        entry = copies.setdefault(name, [0, 0, 0])
+                        entry[0] += 1
+                        entry[1] += end - start
+                        entry[2] += payload
+                        counts["copies"] += 1
+                    elif kind == "S":
+                        fields = line.split(",", 4)
+                        if len(fields) < 5:
+                            continue
+                        start = int(fields[1])
+                        end = int(fields[2])
+                        payload = int(fields[4])
+                        name = "[CUDA memset]"
+                        gpu_writer.writerow(
+                            [start, end - start, name, payload / 1e6])
+                        entry = copies.setdefault(name, [0, 0, 0])
+                        entry[0] += 1
+                        entry[1] += end - start
+                        entry[2] += payload
+                        counts["memsets"] += 1
+                    elif kind == "A":
+                        fields = line.split(",", 3)
+                        if len(fields) < 4:
+                            continue
+                        cbid = int(fields[3])
+                        start = int(fields[1])
+                        end = int(fields[2])
+                        name = CUPTI_API_NAMES.get(
+                            cbid, f"runtime:{cbid}")
+                        api_writer.writerow([start, end - start, name])
+                        entry = apis.setdefault(name, [0, 0])
+                        entry[0] += 1
+                        entry[1] += end - start
+                        counts["apis"] += 1
+    total_kernel = sum(entry[1] for entry in kernels.values())
+    kernel_rows = [
+        [round(100.0 * entry[1] / total_kernel, 1) if total_kernel else 0.0,
+         entry[1], entry[0], round(entry[1] / entry[0], 1),
+         round(entry[1] / entry[0], 1), entry[2], entry[3], 0, name]
+        for name, entry in sorted(
+            kernels.items(), key=lambda item: -item[1][1])]
+    _cupti_write_summary(
+        trace_dir / f"{stage}_cuda_gpu_kern_sum.csv",
+        ["Time (%)", "Total Time (ns)", "Instances", "Avg (ns)", "Med (ns)",
+         "Min (ns)", "Max (ns)", "StdDev (ns)", "Name"], kernel_rows)
+    total_api = sum(entry[1] for entry in apis.values())
+    api_rows = [
+        [round(100.0 * entry[1] / total_api, 1) if total_api else 0.0,
+         entry[1], entry[0], round(entry[1] / entry[0], 1), name]
+        for name, entry in sorted(
+            apis.items(), key=lambda item: -item[1][1])]
+    _cupti_write_summary(
+        trace_dir / f"{stage}_cuda_api_sum.csv",
+        ["Time (%)", "Total Time (ns)", "Num Calls", "Avg (ns)", "Name"],
+        api_rows)
+    total_mem = sum(entry[1] for entry in copies.values())
+    mem_rows = [
+        [round(100.0 * entry[1] / total_mem, 1) if total_mem else 0.0,
+         entry[1], entry[0], round(entry[1] / entry[0], 1),
+         round(entry[2] / 1e6, 3), name]
+        for name, entry in sorted(
+            copies.items(), key=lambda item: -item[1][1])]
+    _cupti_write_summary(
+        trace_dir / f"{stage}_cuda_gpu_mem_time_sum.csv",
+        ["Time (%)", "Total Time (ns)", "Num Calls", "Avg (ns)",
+         "Total (MB)", "Name"], mem_rows)
+    _cupti_write_summary(trace_dir / f"{stage}_osrt_sum.csv", ["Name"], [])
+    for path in parts:
+        try:
+            path.unlink()
+        except OSError:
+            pass
+    return counts
+
+
 def _trace_on(leg: Leg, stage: str, job_json: str, run_id: str,
               steps: int, seconds: int, domains: str = NSYS_TRACE_DOMAINS,
               sample: str = NSYS_SAMPLE) -> str:
@@ -3015,10 +3217,11 @@ def _trace_on(leg: Leg, stage: str, job_json: str, run_id: str,
         sums.append("cublas_api_sum")
     with _committed(runs):
         with log_path.open("w", encoding="utf-8") as log:
-            status["profile"] = _timeout_run(
+            nsys_code = _timeout_run(
                 nsys_argv(trace_dir / stage,
                           pgo_driver_argv(driver_path, stage, job_path, steps),
                           domains, sample), env, log, seconds)
+            status["profile"] = nsys_code
             if report.is_file():
                 status["sqlite"] = _run_step(
                     nsys_export_argv(report, trace_dir / stage), env, log)
@@ -3027,6 +3230,31 @@ def _trace_on(leg: Leg, stage: str, job_json: str, run_id: str,
                 status["traces"] = _run_step(
                     nsys_stats_argv(report, trace_dir / "timeline",
                                     NSYS_TRACE_REPORTS), env, log)
+            else:
+                log.write(
+                    f"modal: nsys wrote no report (exit {nsys_code}); "
+                    "collecting a CUPTI activity trace\n")
+                log.flush()
+                library = _cupti_preload_library()
+                cupti_env = dict(env)
+                preload = str(library)
+                if env.get("LD_PRELOAD"):
+                    preload = preload + ":" + str(env["LD_PRELOAD"])
+                cupti_env["LD_PRELOAD"] = preload
+                prefix = Path("/tmp") / f"{stage}.cupti.part"
+                cupti_env["CUPTI_TRACE_OUT"] = str(prefix)
+                status["profile"] = _timeout_run(
+                    pgo_driver_argv(driver_path, stage, job_path, steps),
+                    cupti_env, log, seconds)
+                try:
+                    converted = _cupti_convert(trace_dir, stage, prefix)
+                except Exception as error:  # noqa: BLE001 - report the fault
+                    log.write(f"modal: CUPTI conversion failed: {error}\n")
+                    status["cupti"] = 1
+                else:
+                    status["cupti"] = 0
+                    log.write("modal: CUPTI activity " +
+                              json.dumps(converted, sort_keys=True) + "\n")
     files = [{"name": path.name, "bytes": path.stat().st_size}
              for path in sorted(trace_dir.iterdir())]
     answer = {"leg": leg.name, "stage": stage, "steps": int(steps),

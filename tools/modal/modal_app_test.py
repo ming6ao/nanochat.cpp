@@ -458,6 +458,36 @@ class ImageTest(unittest.TestCase):
         self.assertNotIn(self.app.ATTENTION_BENCH_TARGET,
                          self.app.BUILD_TARGETS)
 
+    def test_cupti_convert_writes_the_timeline_reports(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            trace = root / "trace"
+            trace.mkdir()
+            prefix = root / "base.cupti.part"
+            part = root / "base.cupti.part.123.csv"
+            part.write_text(
+                "A,100,200,211\n"
+                "K,1000,1500,1,160,128,40,0,7,0,"
+                "nanochat::kernels::MuonUpdate\n"
+                "S,2000,2003,2,4096\n"
+                "M,3000,3100,3,1048576,2,Memcpy Device-to-Host\n",
+                encoding="utf-8")
+            counts = self.app._cupti_convert(trace, "base", prefix)
+            self.assertEqual(counts, {"kernels": 1, "copies": 1,
+                                      "memsets": 1, "apis": 1})
+            self.assertFalse(part.exists())
+            gpu = (trace / "timeline_cuda_gpu_trace.csv").read_text(
+                encoding="utf-8").splitlines()
+            self.assertEqual(gpu[0], "Start (ns),Duration (ns),Name,Bytes (MB)")
+            self.assertIn("nanochat::kernels::MuonUpdate", gpu[1])
+            self.assertIn("Memcpy Device-to-Host", gpu[3])
+            api = (trace / "timeline_cuda_api_trace.csv").read_text(
+                encoding="utf-8").splitlines()
+            self.assertEqual(api[0], "Start (ns),Duration (ns),Name")
+            self.assertEqual(api[1], "100,100,cudaLaunchKernel")
+            self.assertTrue((trace / "base_cuda_gpu_kern_sum.csv").is_file())
+            self.assertTrue((trace / "base_cuda_api_sum.csv").is_file())
+
     def test_the_build_names_the_library_and_the_stage_executables(self) -> None:
         self.assertEqual(self.app.BUILD_TARGETS[0], "//bindings:nanochat_shared")
         for target in self.app.STAGE_TARGETS:
