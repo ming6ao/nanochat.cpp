@@ -14,8 +14,9 @@ Four facts come out of one trace directory:
   that the signature owns;
 * the two ideas with the largest ceilings, ranked by that ceiling.
 
-The module reads the CSV reports ``nsys stats`` writes, the ``metrics.jsonl``
-the driver writes, and the JSON documents the Modal functions return. It uses
+The module reads the CSV reports the CUPTI converter writes, the
+``metrics.jsonl`` the driver writes, and the JSON documents the Modal functions
+return. It uses
 the standard library only, so ``gate_stdlib_imports_test`` keeps passing and the
 Bazel test needs no network, no GPU, and no Modal account.
 
@@ -24,7 +25,7 @@ Typical use, one iteration::
     python -m nanochat_cpp.pgo init --name nanochat-d20-base-h100 \
         --stage base --device h100 --job job.json
     python -m nanochat_cpp.pgo measure --before      # two untraced runs
-    python -m nanochat_cpp.pgo trace                 # Nsight Systems on Modal
+    python -m nanochat_cpp.pgo trace                 # CUPTI on Modal
     python -m nanochat_cpp.pgo analyze               # signatures and ceilings
     #   the analyst writes ideas.json, the implementers write patch.diff
     python -m nanochat_cpp.pgo measure --after
@@ -146,8 +147,6 @@ CONTAINS = {
 #: trace the loop reads is ``timeline_cuda_gpu_trace.csv``; the sums name the
 #: temperature of the run without a second query.
 TRACE_FILES = (
-    "{stage}.nsys-rep",
-    "{stage}.sqlite",
     "{stage}_cuda_gpu_kern_sum.csv",
     "{stage}_cuda_api_sum.csv",
     "{stage}_cuda_gpu_mem_time_sum.csv",
@@ -158,7 +157,7 @@ TRACE_FILES = (
 
 
 # ---------------------------------------------------------------------------
-# CSV reports from Nsight Systems
+# CSV reports from the trace step
 # ---------------------------------------------------------------------------
 
 
@@ -1060,10 +1059,9 @@ def record(loop: dict, verdict: Mapping, *, iteration: int | None = None,
 
 
 def _trace_present(folder) -> bool:
-    """True when a trace directory holds a report or the analyzer timelines."""
+    """True when a trace directory holds the analyzer timeline."""
     folder = Path(folder)
-    return bool(sorted(folder.glob("*.nsys-rep"))
-                or (folder / "timeline_cuda_gpu_trace.csv").is_file())
+    return (folder / "timeline_cuda_gpu_trace.csv").is_file()
 
 
 def next_action(loop: Mapping, folder) -> dict:
@@ -1367,7 +1365,7 @@ def fetch_commands(*, stage: str, run_id: str, destination,
     """The ``modal volume get`` lines that bring one trace home.
 
     ``names`` is the file list the trace function reported; without it the
-    command list names the Nsight Systems report and its reports.
+    command list names the CUPTI reports and timelines.
     """
     destination = Path(destination)
     if names is None:
