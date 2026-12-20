@@ -1059,6 +1059,13 @@ def record(loop: dict, verdict: Mapping, *, iteration: int | None = None,
     return loop
 
 
+def _trace_present(folder) -> bool:
+    """True when a trace directory holds a report or the analyzer timelines."""
+    folder = Path(folder)
+    return bool(sorted(folder.glob("*.nsys-rep"))
+                or (folder / "timeline_cuda_gpu_trace.csv").is_file())
+
+
 def next_action(loop: Mapping, folder) -> dict:
     """What the loop needs next, from the files on disk.
 
@@ -1075,7 +1082,7 @@ def next_action(loop: Mapping, folder) -> dict:
     if not (current / "before" / "measurement.json").is_file():
         return {"action": "measure", "point": "before", "iteration":
                 int(loop["iteration"])}
-    if not sorted((current / "before" / "trace").glob("*.nsys-rep")):
+    if not _trace_present(current / "before" / "trace"):
         return {"action": "trace", "iteration": int(loop["iteration"])}
     if not (current / "before" / "analysis.json").is_file():
         return {"action": "analyze", "iteration": int(loop["iteration"])}
@@ -1355,13 +1362,21 @@ def measure_command(*, stage: str, device: str, run_id: str, job_path,
                           extra=("--runs", str(int(runs))))
 
 
-def fetch_commands(*, stage: str, run_id: str, destination) -> list[list[str]]:
-    """The ``modal volume get`` lines that bring one trace home."""
+def fetch_commands(*, stage: str, run_id: str, destination,
+                   names: Sequence[str] | None = None) -> list[list[str]]:
+    """The ``modal volume get`` lines that bring one trace home.
+
+    ``names`` is the file list the trace function reported; without it the
+    command list names the Nsight Systems report and its reports.
+    """
     destination = Path(destination)
+    if names is None:
+        selected = [name.format(stage=stage) for name in TRACE_FILES]
+    else:
+        selected = [str(name) for name in names]
     return [[MODAL, "volume", "get", "--force", "nanochat-runs",
-             f"{run_id}/profile/{name.format(stage=stage)}",
-             str(destination / name.format(stage=stage))]
-            for name in TRACE_FILES]
+             f"{run_id}/profile/{name}", str(destination / name)]
+            for name in selected]
 
 
 def _run(argv: Sequence[str], *, dry_run: bool = False) -> str:
@@ -1458,13 +1473,22 @@ def _cmd_trace(options) -> int:
                          steps=int(loop["budget"]["trace_steps"]),
                          seconds=int(loop["budget"]["seconds"]),
                          domains=options.domains, sample=options.sample)
-    _run(argv, dry_run=options.dry_run)
+    output = _run(argv, dry_run=options.dry_run)
     if options.dry_run:
         return 0
     destination = current / "before" / "trace"
     destination.mkdir(parents=True, exist_ok=True)
+    names = None
+    try:
+        answer = last_json(output)
+    except PgoError:
+        answer = {}
+    listed = [str(entry.get("name")) for entry in answer.get("files") or ()
+              if isinstance(entry, Mapping) and entry.get("name")]
+    if listed:
+        names = listed
     for fetch in fetch_commands(stage=loop["target"]["stage"], run_id=run_id,
-                                destination=destination):
+                                destination=destination, names=names):
         _run(fetch)
     loop["last_trace"] = {"run_id": run_id, "dir": str(destination)}
     save_loop(loop, folder / "loop.json")
