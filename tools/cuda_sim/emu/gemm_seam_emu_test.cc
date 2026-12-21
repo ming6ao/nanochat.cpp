@@ -187,6 +187,11 @@ TEST(GemmSeamEmuTest, ForwardDgradAndWgrad) {
   RunCase({"wgrad_tn_fp32", 128, 128, 128, 1, true, false, true, 1.0f, 0.5f});
   RunCase({"batch_nt", 128, 128, 128, 2, false, true, false, 1.0f, 0.0f});
   RunCase({"ragged_nt", 129, 192, 128, 1, false, true, false, 1.0f, 0.0f});
+  RunCase({"decode_nt_1", 1, 96, 64, 1, false, true, false, 1.0f, 0.0f});
+  RunCase(
+      {"decode_nt_16_beta", 16, 96, 64, 1, false, true, false, 1.0f, 0.25f});
+  RunCase(
+      {"decode_nt_32_ragged", 32, 70, 48, 1, false, true, false, 1.0f, 0.0f});
 }
 
 }  // namespace

@@ -343,6 +343,39 @@ void RunDispatchCase() {
          "the single-query cache path refuses more than one query row");
 
   other = p;
+  other.seq = 1;
+  other.kv_len = 16;
+  other.head_dim = 128;
+  other.num_heads = 4;
+  other.num_kv_heads = 2;
+  other.batch = 70;
+  Expect(nanochat::kernels::DecodeGroupedAttentionCovers(other, 16, 132),
+         "the grouped decode path covers enough blocks");
+  Expect(nanochat::kernels::DecodeGroupedAttentionSplits(other, 16, 132) == 1,
+         "enough blocks keep one key range");
+  other.batch = 16;
+  Expect(nanochat::kernels::DecodeGroupedAttentionSplits(other, 16, 132) > 1,
+         "a smaller block count splits the visible keys");
+  other.batch = 1;
+  Expect(!nanochat::kernels::DecodeGroupedAttentionCovers(other, 16, 132),
+         "a very low block count keeps the per-head decode path");
+  other.batch = 70;
+  other.num_heads = 3;
+  other.num_kv_heads = 2;
+  Expect(!nanochat::kernels::DecodeGroupedAttentionCovers(other, 16, 132),
+         "a non-divisible head group keeps the per-head decode path");
+  other = p;
+  other.seq = 1;
+  other.kv_len = 5000;
+  other.window_left = -1;
+  other.head_dim = 128;
+  other.num_heads = 4;
+  other.num_kv_heads = 2;
+  other.batch = 70;
+  Expect(nanochat::kernels::DecodeGroupedAttentionSplits(other, 5000, 132) == 2,
+         "a shared-memory window above the cap adds a key range");
+
+  other = p;
   other.causal = false;
   other.window_right = -1;
   Expect(!nanochat::kernels::FusedAttentionHopperCovers(other, true),
@@ -483,6 +516,18 @@ int main() {
   decode_gqa.num_heads = 4;
   decode_gqa.num_kv_heads = 2;
   RunForwardCase(decode_gqa, "decode-single-gqa-d128", fused_tol);
+
+  // A block count that selects the grouped decode path: every key/value row
+  // is read once for the two query heads that share it.
+  AttentionParams decode_grouped = decode_gqa;
+  decode_grouped.batch = 70;
+  RunForwardCase(decode_grouped, "decode-grouped-gqa-d128", fused_tol);
+  AttentionParams decode_split = decode_grouped;
+  decode_split.batch = 16;
+  RunForwardCase(decode_split, "decode-grouped-split-d128", fused_tol);
+  AttentionParams decode_grouped_four = decode_grouped;
+  decode_grouped_four.num_heads = 8;
+  RunForwardCase(decode_grouped_four, "decode-grouped-four-d128", fused_tol);
 
   AttentionParams decode_d64 = decode_single;
   decode_d64.head_dim = 64;

@@ -103,10 +103,11 @@ class TrainModel final : public Model {
   const ops::BlockWeights& layer_weights(int layer) const {
     return lweights_[static_cast<std::size_t>(layer)];
   }
-  float resid(int layer) const;
-  float x0_lambda(int layer) const;
-  float smear_lambda() const;
-  float backout_lambda() const;
+  // Device views of the mix scalars. The kernels read these directly.
+  const float* resid_dev() const { return resid_f32_; }
+  const float* x0_lambda_dev() const { return x0_lambda_f32_; }
+  const float* smear_lambda_dev() const { return smear_lambda_f32_; }
+  const float* backout_lambda_dev() const { return backout_lambda_f32_; }
   const float* cos_table() const { return cos_table_dev_; }
   const float* sin_table() const { return sin_table_dev_; }
   // Inference may run past the last training sequence length, so grow the

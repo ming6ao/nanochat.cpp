@@ -1313,6 +1313,21 @@ void SmearForward(std::int64_t batch, std::int64_t seq, std::int64_t hidden,
                         gate_w, x0, sig);
 }
 
+void SmearDecodeForward(std::int64_t rows, std::int64_t hidden,
+                        const ComputeType* emb_norm, const ComputeType* prev,
+                        const ComputeType* gate_w, ScalarArg lambda,
+                        ComputeType* x0, ComputeType* prev_out, float* sig) {
+  if (rows <= 0 || hidden <= 0) return;
+  NANOCHAT_CHECK_KERNEL_PARAMS("smear", hidden >= kSmearChannels);
+  kernels::SmearDecodeParams params;
+  params.rows = static_cast<int>(rows);
+  params.hidden = static_cast<int>(hidden);
+  params.channels = kSmearChannels;
+  params.lambda = lambda;
+  kernels::SmearDecodeForward(params, emb_norm, prev, gate_w, x0, prev_out,
+                              sig);
+}
+
 void SmearBackward(std::int64_t batch, std::int64_t seq, std::int64_t hidden,
                    const ComputeType* emb_norm, const ComputeType* gate_w,
                    const float* sig, ScalarArg lambda, const ComputeType* d_x0,

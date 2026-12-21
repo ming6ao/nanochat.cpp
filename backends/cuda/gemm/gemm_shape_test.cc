@@ -27,6 +27,7 @@
 namespace {
 
 using nanochat::GemmParams;
+using nanochat::kernels::IsSmallDecodeGemm;
 using nanochat::kernels::JudgeWgmma;
 using nanochat::kernels::ResolvedGemm;
 using nanochat::kernels::ResolveGemm;
@@ -292,6 +293,55 @@ TEST(GemmShapeTest, TheOrderOfTheConditions) {
 }
 
 }  // namespace
+
+// The small-batch decode predicate: a dense forward product at most thirty-two
+// rows takes the dedicated kernel, and every other form keeps the tile.
+TEST(GemmShapeTest, TheSmallDecodePredicate) {
+  const char* kCase = "the small decode predicate";
+  GemmParams decode = Forward();
+  decode.m = 16;
+  Expect(IsSmallDecodeGemm(ResolveGemm(decode, /*fp32_c=*/false)),
+         "sixteen rows take the decode kernel", kCase);
+  GemmParams one = decode;
+  one.m = 1;
+  Expect(IsSmallDecodeGemm(ResolveGemm(one, /*fp32_c=*/false)),
+         "one row takes the decode kernel", kCase);
+  GemmParams limit = decode;
+  limit.m = nanochat::kernels::kSmallDecodeMaxRows;
+  Expect(IsSmallDecodeGemm(ResolveGemm(limit, /*fp32_c=*/false)),
+         "the row limit takes the decode kernel", kCase);
+  GemmParams over = decode;
+  over.m = nanochat::kernels::kSmallDecodeMaxRows + 1;
+  Expect(!IsSmallDecodeGemm(ResolveGemm(over, /*fp32_c=*/false)),
+         "one row past the limit keeps the tile", kCase);
+  Expect(!IsSmallDecodeGemm(ResolveGemm(decode, /*fp32_c=*/true)),
+         "an fp32 store keeps the tile", kCase);
+  GemmParams batched = decode;
+  batched.batch_count = 2;
+  Expect(!IsSmallDecodeGemm(ResolveGemm(batched, /*fp32_c=*/false)),
+         "a batch keeps the tile", kCase);
+  GemmParams dgrad = decode;
+  dgrad.transpose_b = false;
+  Expect(!IsSmallDecodeGemm(ResolveGemm(dgrad, /*fp32_c=*/false)),
+         "the input-gradient form keeps the tile", kCase);
+  GemmParams wgrad = decode;
+  wgrad.transpose_a = true;
+  wgrad.transpose_b = false;
+  Expect(!IsSmallDecodeGemm(ResolveGemm(wgrad, /*fp32_c=*/true)),
+         "the weight-gradient form keeps the tile", kCase);
+  GemmParams narrow = decode;
+  narrow.lda = 7;
+  Expect(!IsSmallDecodeGemm(ResolveGemm(narrow, /*fp32_c=*/false)),
+         "a leading dimension below k keeps the tile", kCase);
+  GemmParams wide = decode;
+  wide.n = nanochat::kernels::kSmallDecodeMaxExtent + 1;
+  Expect(!IsSmallDecodeGemm(ResolveGemm(wide, /*fp32_c=*/false)),
+         "an output above the small width keeps the tile", kCase);
+  GemmParams deep = decode;
+  deep.k = nanochat::kernels::kSmallDecodeMaxExtent + 8;
+  Expect(!IsSmallDecodeGemm(ResolveGemm(deep, /*fp32_c=*/false)),
+         "a contraction above the small depth keeps the tile", kCase);
+}
 
 TEST(GemmShapeTest, Harness) { std::printf("gemm_shape: ok\n"); }
 

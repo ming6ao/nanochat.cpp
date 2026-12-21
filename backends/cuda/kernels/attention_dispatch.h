@@ -24,6 +24,8 @@
 // The fp32 tile reads the query in the model stream, so a head-major query
 // keeps the batched path. The Hopper tile reads either layout.
 
+#include <cstddef>
+
 #include "nanochat/kernels.h"
 #include "nanochat/tensor.h"
 
@@ -47,6 +49,108 @@ inline bool DecodeAttentionCovers(const AttentionParams& p, int kv_len) {
   return p.seq == 1 && kv_len > 1 && p.head_dim > 0 && p.head_dim <= 256 &&
          kv_len <= 8192;
 }
+
+#if defined(__CUDACC__)
+#define NANOCHAT_DECODE_HD __host__ __device__
+#else
+#define NANOCHAT_DECODE_HD
+#endif
+
+// The threads that cover one output dimension range.
+NANOCHAT_DECODE_HD inline int DecodeDimThreads(int dim) {
+  int threads = 32;
+  while (threads < dim && threads < 256) threads <<= 1;
+  return threads;
+}
+
+inline int DecodeThreadGroups(int dim) {
+  int groups = 512 / DecodeDimThreads(dim);
+  if (groups > 8) groups = 8;
+  if (groups < 1) groups = 1;
+  return groups;
+}
+
+// The visible cache range `[j_begin, j_end)` of one decode step.
+NANOCHAT_DECODE_HD inline void DecodeWindowRange(const AttentionParams& p,
+                                                 int kv_len, int* j_begin,
+                                                 int* j_end) {
+  const long long qpos = static_cast<long long>(kv_len) - 1;
+  int begin = 0;
+  if (p.window_left >= 0) {
+    const long long first = qpos - static_cast<long long>(p.window_left);
+    if (first > begin) begin = static_cast<int>(first);
+  }
+  int end = kv_len;
+  if (p.causal && qpos + 1 < end) end = static_cast<int>(qpos + 1);
+  if (p.window_right >= 0) {
+    const long long last = qpos + static_cast<long long>(p.window_right) + 1;
+    if (last < end) end = static_cast<int>(last);
+  }
+  *j_begin = begin;
+  *j_end = end;
+}
+
+inline constexpr int kDecodeGroupMax = 8;
+inline constexpr int kDecodeGroupMaxSplits = 8;
+inline constexpr std::size_t kDecodeDynamicSharedLimit = 40 * 1024;
+
+// The number of visible cache positions for a single-query decode step.
+inline int DecodeVisibleSpan(const AttentionParams& p, int kv_len) {
+  int begin = 0;
+  int end = 0;
+  DecodeWindowRange(p, kv_len, &begin, &end);
+  return end > begin ? end - begin : 0;
+}
+
+// The number of key-range blocks one grouped decode call uses, or zero when
+// the grouped path does not cover the shape. The count buys enough blocks to
+// fill the device and keeps the per-block score window below the shared-memory
+// cap; the combine pass joins the blocks' partial softmax states.
+inline int DecodeGroupedAttentionSplits(const AttentionParams& p, int kv_len,
+                                        int resident_blocks) {
+  if (!DecodeAttentionCovers(p, kv_len)) return 0;
+  const int kv_heads = p.num_kv_heads > 0 ? p.num_kv_heads : p.num_heads;
+  if (kv_heads <= 0 || kv_heads >= p.num_heads || p.num_heads % kv_heads != 0) {
+    return 0;
+  }
+  const int group = p.num_heads / kv_heads;
+  if (group < 2 || group > kDecodeGroupMax) return 0;
+  const int visible = DecodeVisibleSpan(p, kv_len);
+  if (visible <= 0) return 0;
+  const int dim = p.head_dim;
+  const int dim_threads = DecodeDimThreads(dim);
+  const int groups = DecodeThreadGroups(dim);
+  if (dim > dim_threads || dim_threads <= 0) return 0;
+  const int base_blocks = p.batch * kv_heads;
+  int splits = 1;
+  if (resident_blocks > 1 && base_blocks < resident_blocks) {
+    splits = (resident_blocks + base_blocks - 1) / base_blocks;
+  }
+  const auto shared_for = [&](int count) {
+    const int span = (visible + count - 1) / count;
+    return (static_cast<std::size_t>(group) * static_cast<std::size_t>(span) +
+            static_cast<std::size_t>(group) * static_cast<std::size_t>(groups) *
+                static_cast<std::size_t>(dim)) *
+           sizeof(float);
+  };
+  while (splits <= kDecodeGroupMaxSplits &&
+         shared_for(splits) > kDecodeDynamicSharedLimit) {
+    ++splits;
+  }
+  if (splits > kDecodeGroupMaxSplits) return 0;
+  if (splits > visible) return 0;
+  if (resident_blocks > 1 && base_blocks * splits < resident_blocks) return 0;
+  return splits;
+}
+
+// The grouped decode path combines the query heads that share one key/value
+// head in one block.
+inline bool DecodeGroupedAttentionCovers(const AttentionParams& p, int kv_len,
+                                         int resident_blocks) {
+  return DecodeGroupedAttentionSplits(p, kv_len, resident_blocks) > 0;
+}
+
+#undef NANOCHAT_DECODE_HD
 
 // Whether the Hopper tile covers this shape, for the forward and for the
 // backward. It holds for a bf16 build on a device with tensor cores. It reads

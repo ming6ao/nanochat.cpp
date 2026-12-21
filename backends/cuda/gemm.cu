@@ -98,6 +98,11 @@ void Serve(const GemmParams& params, const ComputeType* a, const ComputeType* b,
   } else {
     const ResolvedGemm gemm = ResolveGemm(params, fp32_c);
     if (!IsCallableGemm(gemm)) return;
+    if (!fp32_c && IsSmallDecodeGemm(gemm) && AlignedPointer(a) &&
+        AlignedPointer(b) && AlignedPointer(c)) {
+      LaunchSmallDecodeGemm(gemm, a, b, static_cast<ComputeType*>(c));
+      return;
+    }
     const WgmmaRefusal refusal =
         JudgeWgmma(gemm, a, b, c, GemmWgmmaAvailable());
     if (refusal != WgmmaRefusal::kNone) {

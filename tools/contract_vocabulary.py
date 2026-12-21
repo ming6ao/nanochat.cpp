@@ -224,6 +224,7 @@ SEAM_TIERS: dict[str, tuple[str, str]] = {
     "EmbeddingForward": ("primitives", "the gather"),
     "EmbeddingBackward": ("primitives", "the scatter-add"),
     "SmearForward": ("primitives", "the bigram residual"),
+    "SmearDecodeForward": ("primitives", "the cached-previous decode smear"),
     "SmearBackward": ("primitives", "its backward"),
     "SmearNormBackward": ("primitives", "fused smear and RMSNorm backward"),
     # The two build-owned training update features.

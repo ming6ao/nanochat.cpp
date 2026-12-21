@@ -1261,6 +1261,36 @@ A dated record of a real run, newest first. An entry states the command and
 what happened. This is a record and not a reference: it holds the measurements
 that no other file holds.
 
+### 2026-12-20 — the small decode GEMMs, scalar staging, and grouped attention on the H100
+
+The decode path now takes three changes. A dedicated small-batch GEMM kernel
+serves the query, key, value, and attention-output projections when the output
+width and contraction depth are at most 2048; it stages the activation and
+weight tiles with three asynchronous copy buffers and launches no reduction
+pass. The wider MLP projections and the classifier stay on the warpgroup tile.
+`SmearDecodeForward` (seam 11) moves the decode smear to one device launch, and
+the inference view passes the mix scalars as device pointers. The grouped
+decode attention path splits the visible key range across blocks and joins the
+partial softmax states in one combine kernel.
+
+The RL target `nanochat-d20-rl-h100-attn-rewrite` ran the same `anchor_medium`
+job with four steps and two runs. The best step fell from 1,728.17 ms to
+1,415.60 ms, a gain of 312.57 ms or 18.1 percent. The `rollout_decode` phase
+fell from 1,718.52 ms to 1,363.78 ms in the second run. The CUPTI trace shows
+4,212 copies per step of which 258 are device-to-host, one per token column
+against 46 before; the reduce kernel runs 40 times per column against 120. The
+small-batch GEMM averages 10.41 us a call, the grouped attention split kernel
+59.16 us plus 2.78 us for its combine pass, and the remaining warpgroup and
+reduce kernels 14.96 and 3.07 us. Correctness passed in the device
+`attention_gpu_test` and `gemm_gpu_test` runs, the emulated kernel test, the
+replay test, and the Python pipeline test.
+
+```text
+tools/nanochat pgo measure --root .nanochat/profiles/pgo \
+  --name nanochat-d20-rl-h100-attn-rewrite --stage rl --device h100 \
+  --point after --steps 4 --runs 2
+```
+
 ### 2026-12-20 — the parallel decode attention kernel on the H100
 
 `AttentionDecodeForwardKernel` split the visible key range across groups of

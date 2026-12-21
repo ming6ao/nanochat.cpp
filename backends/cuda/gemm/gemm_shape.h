@@ -79,6 +79,31 @@ inline bool IsCallableGemm(const ResolvedGemm& gemm) {
   return gemm.m > 0 && gemm.n > 0 && gemm.k > 0 && gemm.batch_count > 0;
 }
 
+// The row limit of the dedicated small-batch decode kernel. A decode column
+// holds a handful of rows, so the warpgroup tile wastes most of its row extent
+// and its contraction split pays an extra reduction pass. This kernel streams
+// one weight row once and needs no partial plane.
+inline constexpr int kSmallDecodeMaxRows = 32;
+
+// The width limit of the dedicated kernel. A wider output or a deeper
+// contraction has enough work for the warpgroup tile, whose tensor cores beat
+// the scalar decode kernel there.
+inline constexpr int kSmallDecodeMaxExtent = 2048;
+
+// True when the small-batch decode kernel serves this call. The kernel is a
+// dense forward product: A stored m by k, B stored n by k, bf16 output, one
+// plane, and at most `kSmallDecodeMaxRows` rows. Leading dimensions must cover
+// the logical extents the kernel indexes.
+inline bool IsSmallDecodeGemm(const ResolvedGemm& gemm) {
+  constexpr int kVector = 16 / static_cast<int>(sizeof(ComputeType));
+  return !gemm.fp32_c && !gemm.transpose_a && gemm.transpose_b &&
+         gemm.batch_count == 1 && gemm.m > 0 && gemm.m <= kSmallDecodeMaxRows &&
+         gemm.n > 0 && gemm.n <= kSmallDecodeMaxExtent && gemm.k > 0 &&
+         gemm.k <= kSmallDecodeMaxExtent && gemm.lda >= gemm.k &&
+         gemm.ldb >= gemm.k && gemm.ldc >= gemm.n && gemm.lda % kVector == 0 &&
+         gemm.ldb % kVector == 0;
+}
+
 // The sixteen-byte boundary the warpgroup body's copy engine states, in bytes.
 // The body stages both operands with the asynchronous copy and stores C with
 // it, so every address it takes must sit on this boundary. A call that breaks

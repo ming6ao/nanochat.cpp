@@ -64,6 +64,7 @@
 #define ValueGateForward CpuRefValueGateForward
 #define ValueGateBackward CpuRefValueGateBackward
 #define SmearForward CpuRefSmearForward
+#define SmearDecodeForward CpuRefSmearDecodeForward
 #define SmearBackward CpuRefSmearBackward
 #define SmearNormBackward CpuRefSmearNormBackward
 

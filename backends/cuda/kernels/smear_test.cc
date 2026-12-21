@@ -172,12 +172,61 @@ void TestFusedNormBackward() {
   }
 }
 
+void TestDecodeForward() {
+  Rng rng;
+  for (const int rows : {1, 3}) {
+    const int hidden = 16;
+    const int channels = 4;
+    SmearDecodeParams params;
+    params.rows = rows;
+    params.hidden = hidden;
+    params.channels = channels;
+    params.lambda = 0.7f;
+    const std::vector<float> emb = RandomVec(rows * hidden, &rng);
+    const std::vector<float> prev = RandomVec(rows * hidden, &rng);
+    const std::vector<float> gate_w = RandomVec(channels, &rng);
+
+    DevBuf<ComputeType> d_emb(ToStorage(emb));
+    DevBuf<ComputeType> d_prev(ToStorage(prev));
+    DevBuf<ComputeType> d_w(ToStorage(gate_w));
+    DevBuf<ComputeType> d_x0(rows * hidden);
+    DevBuf<float> d_sig(rows);
+    nanochat::kernels::SmearDecodeForward(params, d_emb.ptr, d_prev.ptr,
+                                          d_w.ptr, d_x0.ptr, d_prev.ptr,
+                                          d_sig.ptr);
+    nanochat::kernels::Synchronize();
+
+    std::vector<float> ref_x0(rows * hidden, 0.0f);
+    std::vector<float> ref_sig(rows, 0.0f);
+    for (int row = 0; row < rows; ++row) {
+      const int base = row * hidden;
+      float pre = 0.0f;
+      for (int j = 0; j < channels; ++j) {
+        pre += emb[base + j] * gate_w[j];
+      }
+      const float s = 1.0f / (1.0f + std::exp(-pre));
+      ref_sig[row] = s;
+      const float gate = 0.7f * s;
+      for (int j = 0; j < hidden; ++j) {
+        ref_x0[base + j] = emb[base + j] + gate * prev[base + j];
+      }
+    }
+    const double tol = nanochat::kComputeIsBf16 ? 1e-2 : 1e-4;
+    CheckVectorClose(FromStorage(d_x0.Download()), ref_x0, tol,
+                     "decode fwd x0");
+    CheckVectorClose(d_sig.Download(), ref_sig, tol, "decode fwd sig");
+    CheckVectorClose(FromStorage(d_prev.Download()), emb, tol,
+                     "decode fwd prev");
+  }
+}
+
 }  // namespace
 
 int main() {
   nanochat::RequireSandboxOrDie("test");
   std::printf("smear gpu test\n");
   TestForwardBackward();
+  TestDecodeForward();
   TestFusedNormBackward();
   if (Failures() != 0) {
     std::printf("smear: %d check(s) failed\n", Failures());

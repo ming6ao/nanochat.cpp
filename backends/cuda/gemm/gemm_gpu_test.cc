@@ -408,6 +408,15 @@ TEST(GemmGpuTest, Harness) {
         // and every block of a row reads one range of the contraction axis.
         {"wgmma two rows forward split 512x512x512", 512, 512, 512, 1, false,
          true, 0.5f, 0.25f, false, -1},
+        // The small-batch decode path: one row and a full template row, with
+        // beta zero and a nonzero accumulate. These take the dedicated decode
+        // kernel and launch no reduction pass.
+        {"decode forward 1x128x128", 1, 128, 128, 1, false, true, 1.0f, 0.0f,
+         false, -1},
+        {"decode forward beta 16x128x128", 16, 128, 128, 1, false, true, 1.0f,
+         0.25f, false, -1},
+        {"decode forward 32x192x128", 32, 192, 128, 1, false, true, 1.0f, 0.0f,
+         false, -1},
         // The mn-major pair at a bf16 store: the attention backward's `dK` and
         // `dV`, which accumulate over query blocks, so beta is one.
         {"wgmma attention gradient 128x256x128", 128, 256, 128, 1, true, false,

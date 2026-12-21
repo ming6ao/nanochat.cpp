@@ -30,10 +30,11 @@ iterations.
 ### The primitive tier
 
 Six utilities: `Alloc`, `Free`, `Memcpy`, `Memset`, `Synchronize`, and
-`GetCaps`. Twelve required arithmetic entries: `Gemm` and `GemmWgrad`;
+`GetCaps`. Thirteen required arithmetic entries: `Gemm` and `GemmWgrad`;
 `RowReduce` and `SpanReduce`; `PointwiseForward` and `PointwiseBackward`;
 `EmbeddingForward` and `EmbeddingBackward`; `AttentionForward` and
-`AttentionBackward`; `SmearForward` and `SmearBackward`. Two optional fp8
+`AttentionBackward`; `SmearForward`, `SmearDecodeForward`, and
+`SmearBackward`. Two optional fp8
 entries add `QuantizeFp8` and `GemmScaledFp8`.
 
 The tier boundary is what a backend supplies, not what it computes by hand. A
@@ -55,8 +56,8 @@ different units.
 
 ### The published partition
 
-Every entry of the seam, with its tier. The seam has 36 symbols, and this table
-classifies all 36. `caps.json` carries no utility or primitive inventory because
+Every entry of the seam, with its tier. The seam has 37 symbols, and this table
+classifies all 37. `caps.json` carries no utility or primitive inventory because
 the linker requires the complete seam. This table is the readable tier view.
 
 | Entry point | Tier | Note |
@@ -71,7 +72,7 @@ the linker requires the complete seam. This table is the readable tier view.
 | `SampleTokens` | primitive | logit softcap and one device token draw per row from a host quantile |
 | `EmbeddingForward` | primitive | the gather |
 | `EmbeddingBackward` | primitive | the scatter-add |
-| `SmearForward`, `SmearBackward`, `SmearNormBackward` | primitive | the bigram residual, its backward, and the fused smear plus RMSNorm backward |
+| `SmearForward`, `SmearDecodeForward`, `SmearBackward`, `SmearNormBackward` | primitive | the bigram residual, the cached-previous decode smear, its backward, and the fused smear plus RMSNorm backward |
 | `QuantizeFp8`, `QuantizeFp8Both`, `GemmScaledFp8` | primitive | optional fp8 tier: the hand warpgroup body serves the three forms; the dual cast writes both operand layouts and the backward reuses them, including the fp8 weight gradient |
 | `AdamWUpdate`, `MuonUpdate` | stateful | required for training |
 | `RmsNormForward`, `RmsNormBackward` | composition, plus fused override | sum of squares through a row reduction, then pointwise |

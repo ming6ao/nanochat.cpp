@@ -42,6 +42,7 @@ cuda_library(
     deps = [
         ":dispatch",
         "//backends/cuda:device",
+        "//backends/cuda/kernels:device_utils",
         "//backends/cuda/kernels:hopper_ops",
         "//include/nanochat:nanochat",
     ],

@@ -223,6 +223,16 @@ void RunStep() {
   ops::SmearForward(kBatch, kSeq, kHidden, emb_norm, smear_gate,
                     ScalarArg(0.25f), smear_x0, smear_sig);
 
+  // The decode smear: rows are independent slots with a cached previous
+  // embedding, and the same call refreshes that cached row.
+  ComputeType* smear_prev = AllocOf<ComputeType>(kRows * kHidden);
+  ComputeType* smear_decode_x0 = AllocOf<ComputeType>(kRows * kHidden);
+  float* smear_decode_sig = AllocOf<float>(kRows);
+  Fill(smear_prev, kRows * kHidden, 35);
+  ops::SmearDecodeForward(kRows, kHidden, emb_norm, smear_prev, smear_gate,
+                          ScalarArg(0.25f), smear_decode_x0, smear_prev,
+                          smear_decode_sig);
+
   float* smear_gate_grad = AllocOf<float>(kSmearChannels);
   float* smear_lambda_grad = AllocOf<float>(1);
   ComputeType* de = AllocOf<ComputeType>(kRows * kHidden);

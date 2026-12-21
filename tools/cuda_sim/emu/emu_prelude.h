@@ -54,6 +54,7 @@
 #define ScalarDot EmuScalarDot
 #define SumFp32 EmuSumFp32
 #define SmearForward EmuSmearForward
+#define SmearDecodeForward EmuSmearDecodeForward
 #define SmearBackward EmuSmearBackward
 #define SmearNormBackward EmuSmearNormBackward
 // The fused Muon path (`backends/cuda/kernels/muon_fused.cu`). Its entry is the
@@ -79,6 +80,7 @@
 // `EmuLaunchGemmWgmma` and compares it with a host reference in one binary.
 #define LaunchGemmWgmma EmuLaunchGemmWgmma
 #define LaunchGemmWgmmaToFp32 EmuLaunchGemmWgmmaToFp32
+#define LaunchSmallDecodeGemm EmuLaunchSmallDecodeGemm
 // The Hopper attention forward tile's launcher (`attention_hopper.cu`). The
 // seam keeps its one `AttentionForward` entry point, and the dispatch calls
 // this backend-internal launcher. So it is renamed like the GEMM tile's pair: a

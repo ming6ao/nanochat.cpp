@@ -157,6 +157,12 @@ void CpuRefValueGateBackward(int rows, int hidden, int num_kv_heads,
 void CpuRefSmearForward(const SmearParams& params, const ComputeType* emb_norm,
                         const ComputeType* gate_w, ComputeType* x0, float* sig);
 
+void CpuRefSmearDecodeForward(const SmearDecodeParams& params,
+                              const ComputeType* emb_norm,
+                              const ComputeType* prev,
+                              const ComputeType* gate_w, ComputeType* x0,
+                              ComputeType* prev_out, float* sig);
+
 void CpuRefSmearBackward(const SmearParams& params, const ComputeType* emb_norm,
                          const ComputeType* gate_w, const float* sig,
                          const ComputeType* d_x0, float* gate_w_grad,

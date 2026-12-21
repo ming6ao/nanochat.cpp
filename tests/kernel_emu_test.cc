@@ -1019,6 +1019,39 @@ void CheckSmear(int batch, int seq, int hidden, int channels) {
   ExpectClose(ToFloat(de_emu), ToFloat(de_ref), what + " de");
 }
 
+void CheckSmearDecode(int rows, int hidden, int channels) {
+  nanochat::kernels::SmearDecodeParams params;
+  params.rows = rows;
+  params.hidden = hidden;
+  params.channels = channels;
+  params.lambda = nanochat::ScalarArg(0.25f);
+  const std::vector<ComputeType> emb_norm =
+      ToStorage(MakeInput(static_cast<std::size_t>(rows) * hidden, 1.0f, 53));
+  const std::vector<ComputeType> prev =
+      ToStorage(MakeInput(static_cast<std::size_t>(rows) * hidden, 2.0f, 57));
+  const std::vector<ComputeType> gate_w =
+      ToStorage(MakeInput(static_cast<std::size_t>(channels), 1.0f, 59));
+  std::vector<ComputeType> x0_ref(static_cast<std::size_t>(rows) * hidden,
+                                  0.0f);
+  std::vector<ComputeType> x0_emu(static_cast<std::size_t>(rows) * hidden,
+                                  0.0f);
+  std::vector<ComputeType> prev_ref = prev;
+  std::vector<ComputeType> prev_emu = prev;
+  std::vector<float> sig_ref(static_cast<std::size_t>(rows), 0.0f);
+  std::vector<float> sig_emu(static_cast<std::size_t>(rows), 0.0f);
+  nanochat::kernels::SmearDecodeForward(params, emb_norm.data(), prev.data(),
+                                        gate_w.data(), x0_ref.data(),
+                                        prev_ref.data(), sig_ref.data());
+  nanochat::kernels::EmuSmearDecodeForward(params, emb_norm.data(), prev.data(),
+                                           gate_w.data(), x0_emu.data(),
+                                           prev_emu.data(), sig_emu.data());
+  const std::string what = Format("smear decode rows=%d hidden=%d channels=%d",
+                                  rows, hidden, channels);
+  ExpectClose(ToFloat(x0_emu), ToFloat(x0_ref), what + " x0");
+  ExpectClose(ToFloat(prev_emu), ToFloat(prev_ref), what + " prev");
+  ExpectClose(sig_emu, sig_ref, what + " sig");
+}
+
 void CheckSmearNorm(int batch, int seq, int hidden, int channels) {
   SmearParams smear;
   smear.batch = batch;
@@ -1228,6 +1261,23 @@ void RunCases() {
     CheckAttentionBackward(params);
   }
 
+  // The grouped-query decode path: one block per key/value head combines the
+  // query heads that share it, with both a full and a sliding window.
+  {
+    nanochat::AttentionParams params;
+    params.batch = 2;
+    params.seq = 1;
+    params.kv_len = 16;
+    params.num_heads = 4;
+    params.num_kv_heads = 2;
+    params.head_dim = 16;
+    params.causal = true;
+    params.window_left = -1;
+    CheckAttention(params);
+    params.window_left = 5;
+    CheckAttention(params);
+  }
+
   // The `extern __shared__` path ran: the dynamic shared buffer was sized.
   EXPECT_GT(nanochat::emu::Stats().max_dynamic_shared_bytes, 0u)
       << "the dynamic shared-memory path was exercised";
@@ -1281,6 +1331,8 @@ void RunCases() {
 
   CheckSmear(2, 3, 4, 2);
   CheckSmear(1, 2, 8, 5);
+  CheckSmearDecode(1, 8, 3);
+  CheckSmearDecode(3, 12, 5);
   CheckSmearNorm(2, 3, 4, 2);
   CheckSmearNorm(1, 2, 8, 5);
 
