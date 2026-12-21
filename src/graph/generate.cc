@@ -188,6 +188,7 @@ struct InferenceWorkspace {
   float* rstd_emb = nullptr;
   float* rstd_final = nullptr;
   float* smear_sig = nullptr;
+  float* neg_backout = nullptr;
   ComputeType* raw_logits = nullptr;
   ops::BlockActivations block;
   Workspace arena;
@@ -235,6 +236,7 @@ void BuildInferenceWorkspace(const Config& config, std::int64_t rows,
   f(&ws.rstd_emb, rows);
   f(&ws.rstd_final, rows);
   f(&ws.smear_sig, rows);
+  f(&ws.neg_backout, 1);
   c(&ws.raw_logits, rows * padded);
 
   ops::BlockActivations& a = ws.block;
@@ -546,37 +548,16 @@ void RunInference(const InferenceView& view, const int* tokens, int num_tokens,
   const ComputeType* emb_norm = ws.emb_norm;
   if (t > 1) {
     ops::SmearForward(1, t, hidden, emb_norm, view.smear_gate,
-                      view.smear_lambda(model), ws.x0, ws.smear_sig);
+                      ops::DevScalar(view.smear_lambda), ws.x0, ws.smear_sig);
     kernels::Memcpy(kv->prev(), emb_norm + (rows - 1) * hidden,
                     static_cast<std::size_t>(hidden) * sizeof(ComputeType),
                     CopyDir::kDeviceToDevice);
   } else if (kv->has_prev()) {
-    // Decode against the cached previous embedding. This per-row gate and mix
-    // has no device kernel; stage the small buffers through the host.
-    const ComputeType* prev = kv->prev();
-    std::vector<ComputeType> eh = StageToHost(emb_norm, hidden);
-    std::vector<ComputeType> ph = StageToHost(prev, hidden);
-    std::vector<ComputeType> wh = StageToHost(view.smear_gate, kSmearChannels);
-    std::vector<ComputeType> xh(static_cast<std::size_t>(hidden));
-    float pre = 0.0f;
-    for (int j = 0; j < kSmearChannels; ++j) {
-      pre += AsF(eh[static_cast<std::size_t>(j)]) *
-             AsF(wh[static_cast<std::size_t>(j)]);
-    }
-    const float s = Sigmoid(pre);
-    const float gate = view.smear_lambda(model) * s;
-    for (int j = 0; j < hidden; ++j) {
-      xh[static_cast<std::size_t>(j)] =
-          ToC(AsF(eh[static_cast<std::size_t>(j)]) +
-              gate * AsF(ph[static_cast<std::size_t>(j)]));
-    }
-    kernels::Memcpy(ws.x0, xh.data(),
-                    static_cast<std::size_t>(hidden) * sizeof(ComputeType),
-                    CopyDir::kHostToDevice);
-    kernels::Memcpy(ws.smear_sig, &s, sizeof(float), CopyDir::kHostToDevice);
-    kernels::Memcpy(kv->prev(), eh.data(),
-                    static_cast<std::size_t>(hidden) * sizeof(ComputeType),
-                    CopyDir::kHostToDevice);
+    // Decode against the cached previous embedding. One device call stages
+    // the mix, saves the sigmoid, and refreshes the cached row.
+    ops::SmearDecodeForward(1, hidden, emb_norm, kv->prev(), view.smear_gate,
+                            ops::DevScalar(view.smear_lambda), ws.x0,
+                            kv->prev(), ws.smear_sig);
   } else {
     kernels::Memcpy(
         ws.x0, emb_norm,
@@ -621,7 +602,8 @@ void RunInference(const InferenceView& view, const int* tokens, int num_tokens,
     a.attn_k = a.cache_k;
     a.attn_v = a.cache_v;
     ops::BlockForward(shape, view.layer_weights[i], a, tokens, cos, sin, x,
-                      ws.x0, view.resid(model, i), view.x0_lambda(model, i));
+                      ws.x0, ops::DevScalar(view.resid + i),
+                      ops::DevScalar(view.x0_lambda + i));
     if (i == layers / 2) {
       kernels::Memcpy(
           ws.x_backout, a.x_out,
@@ -631,10 +613,10 @@ void RunInference(const InferenceView& view, const int* tokens, int num_tokens,
     x = a.x_out;
   }
 
-  // Backout, final norm, classifier. The op takes the negated coefficient:
-  // the pointwise family has no negation code, so a caller that holds the host
-  // value negates it here.
-  ops::BackoutForward(x, ws.x_backout, -view.backout_lambda(model),
+  // Backout, final norm, classifier. The pointwise family has no negation
+  // code, so the device coefficient is negated into a device scalar.
+  kernels::SumFp32(view.backout_lambda, 1, ws.neg_backout, -1.0, false);
+  ops::BackoutForward(x, ws.x_backout, ops::DevScalar(ws.neg_backout),
                       ws.x_final_pre, rows * hidden);
   ops::RmsNormForward(rows, hidden, kRmsEps, ws.x_final_pre, ws.x_final_norm,
                       ws.rstd_final);
@@ -690,42 +672,9 @@ void RunDecodeBatchBody(const InferenceView& view, const int* tokens, int batch,
 
   const ComputeType* emb_norm = ws.emb_norm;
   if (kv->has_prev()) {
-    // The smear gate and mix have no device kernel; stage the small buffers
-    // once for the whole batch and compute every row with the single-row
-    // arithmetic.
-    std::vector<ComputeType> eh = StageToHost(emb_norm, batch * hidden);
-    std::vector<ComputeType> ph = StageToHost(kv->prev(), batch * hidden);
-    std::vector<ComputeType> wh = StageToHost(view.smear_gate, kSmearChannels);
-    std::vector<ComputeType> xh(static_cast<std::size_t>(batch) * hidden);
-    std::vector<float> sig(static_cast<std::size_t>(batch));
-    const float lambda = view.smear_lambda(model);
-    for (int b = 0; b < batch; ++b) {
-      const std::size_t base = static_cast<std::size_t>(b) * hidden;
-      float pre = 0.0f;
-      for (int j = 0; j < kSmearChannels; ++j) {
-        pre += AsF(eh[base + static_cast<std::size_t>(j)]) *
-               AsF(wh[static_cast<std::size_t>(j)]);
-      }
-      const float s = Sigmoid(pre);
-      sig[static_cast<std::size_t>(b)] = s;
-      const float gate = lambda * s;
-      for (int j = 0; j < hidden; ++j) {
-        xh[base + static_cast<std::size_t>(j)] =
-            ToC(AsF(eh[base + static_cast<std::size_t>(j)]) +
-                gate * AsF(ph[base + static_cast<std::size_t>(j)]));
-      }
-    }
-    kernels::Memcpy(
-        ws.x0, xh.data(),
-        static_cast<std::size_t>(batch) * hidden * sizeof(ComputeType),
-        CopyDir::kHostToDevice);
-    kernels::Memcpy(ws.smear_sig, sig.data(),
-                    static_cast<std::size_t>(batch) * sizeof(float),
-                    CopyDir::kHostToDevice);
-    kernels::Memcpy(
-        kv->prev(), eh.data(),
-        static_cast<std::size_t>(batch) * hidden * sizeof(ComputeType),
-        CopyDir::kHostToDevice);
+    ops::SmearDecodeForward(batch, hidden, emb_norm, kv->prev(),
+                            view.smear_gate, ops::DevScalar(view.smear_lambda),
+                            ws.x0, kv->prev(), ws.smear_sig);
   } else {
     kernels::Memcpy(
         ws.x0, emb_norm,
@@ -775,7 +724,8 @@ void RunDecodeBatchBody(const InferenceView& view, const int* tokens, int batch,
     a.attn_v = kv->layer_values(i);
     a.cache_offset = t0;
     ops::BlockForward(shape, view.layer_weights[i], a, tokens, cos, sin, x,
-                      ws.x0, view.resid(model, i), view.x0_lambda(model, i));
+                      ws.x0, ops::DevScalar(view.resid + i),
+                      ops::DevScalar(view.x0_lambda + i));
     if (i == layers / 2) {
       kernels::Memcpy(
           ws.x_backout, a.x_out,
@@ -785,7 +735,8 @@ void RunDecodeBatchBody(const InferenceView& view, const int* tokens, int batch,
     x = a.x_out;
   }
 
-  ops::BackoutForward(x, ws.x_backout, -view.backout_lambda(model),
+  kernels::SumFp32(view.backout_lambda, 1, ws.neg_backout, -1.0, false);
+  ops::BackoutForward(x, ws.x_backout, ops::DevScalar(ws.neg_backout),
                       ws.x_final_pre, batch * hidden);
   ops::RmsNormForward(batch, hidden, kRmsEps, ws.x_final_pre, ws.x_final_norm,
                       ws.rstd_final);

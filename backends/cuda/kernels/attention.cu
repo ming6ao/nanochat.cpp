@@ -737,6 +737,19 @@ __device__ __forceinline__ float WarpSum(float value) {
   return value;
 }
 
+// One key/value cache row for `(b, j, kvh)`.
+__device__ __forceinline__ const ComputeType* DecodeKvRow(
+    const AttentionParams& p, const ComputeType* base, int b, int j, int kvh,
+    int kv_heads, int dim) {
+  const std::int64_t pos_stride = KvPosStride(p);
+  const std::int64_t batch_stride = KvBatchStride(p);
+  return base + ((static_cast<std::int64_t>(b) * batch_stride +
+                  static_cast<std::int64_t>(j) * pos_stride) *
+                     kv_heads +
+                 kvh) *
+                    dim;
+}
+
 // --- Single-query cache decode forward ------------------------------------
 
 // One block owns one `(batch, head)` pair for a decode step. The query row is
@@ -746,12 +759,6 @@ __device__ __forceinline__ float WarpSum(float value) {
 // compute the key dot products, and the visible key range is split across
 // groups of threads for the value product, which keeps the block resident and
 // hides the long serial key loop.
-__host__ __device__ __forceinline__ int DecodeDimThreads(int dim) {
-  int threads = 32;
-  while (threads < dim && threads < 256) threads <<= 1;
-  return threads;
-}
-
 __global__ void AttentionDecodeForwardKernel(const AttentionParams params,
                                              const ComputeType* __restrict__ q,
                                              const ComputeType* __restrict__ k,
@@ -768,7 +775,6 @@ __global__ void AttentionDecodeForwardKernel(const AttentionParams params,
   const int kvh = KvHeadDev(h, heads, kv_heads);
   const int dim = params.head_dim;
   const int kv_len = KvLenOf(params);
-  const long long qpos = static_cast<long long>(kv_len) - 1;
   const float scale = params.scale > 0.0f
                           ? params.scale
                           : 1.0f / sqrtf(static_cast<float>(dim));
@@ -780,31 +786,12 @@ __global__ void AttentionDecodeForwardKernel(const AttentionParams params,
   const int groups = blockDim.x / dim_threads;
   const std::int64_t qbase = (static_cast<std::int64_t>(b) * heads + h) * dim;
   const ComputeType* qrow = q + qbase;
-  const std::int64_t pos_stride = KvPosStride(params);
-  const std::int64_t batch_stride = KvBatchStride(params);
-
   int j_begin = 0;
-  int j_end = kv_len;
-  if (params.window_left >= 0) {
-    const long long first = qpos - static_cast<long long>(params.window_left);
-    if (first > j_begin) j_begin = static_cast<int>(first);
-  }
-  if (params.causal && qpos + 1 < j_end) {
-    j_end = static_cast<int>(qpos + 1);
-  }
-  if (params.window_right >= 0) {
-    const long long last =
-        qpos + static_cast<long long>(params.window_right) + 1;
-    if (last < j_end) j_end = static_cast<int>(last);
-  }
+  int j_end = 0;
+  DecodeWindowRange(params, kv_len, &j_begin, &j_end);
 
   for (int j = j_begin + warp; j < j_end; j += warps) {
-    const ComputeType* krow =
-        k + ((static_cast<std::int64_t>(b) * batch_stride +
-              static_cast<std::int64_t>(j) * pos_stride) *
-                 kv_heads +
-             kvh) *
-                dim;
+    const ComputeType* krow = DecodeKvRow(params, k, b, j, kvh, kv_heads, dim);
     float dot = 0.0f;
     for (int d = lane; d < dim; d += 32) {
       dot += AsFloatDev(qrow[d]) * AsFloatDev(krow[d]);
@@ -855,11 +842,7 @@ __global__ void AttentionDecodeForwardKernel(const AttentionParams params,
     float acc = 0.0f;
     for (int j = start; j < stop; ++j) {
       const ComputeType* vrow =
-          v + ((static_cast<std::int64_t>(b) * batch_stride +
-                static_cast<std::int64_t>(j) * pos_stride) *
-                   kv_heads +
-               kvh) *
-                  dim;
+          DecodeKvRow(params, v, b, j, kvh, kv_heads, dim);
       acc += scores[j] * AsFloatDev(vrow[owned]);
     }
     partial[group * dim + owned] = acc;
@@ -878,9 +861,7 @@ void LaunchDecodeAttention(const AttentionParams& params, const ComputeType* q,
   const int kv_len = KvLenOf(params);
   const int dim = params.head_dim;
   const int dim_threads = DecodeDimThreads(dim);
-  int groups = 512 / dim_threads;
-  if (groups > 8) groups = 8;
-  if (groups < 1) groups = 1;
+  const int groups = DecodeThreadGroups(dim);
   const int threads = dim_threads * groups;
   const std::size_t shared =
       (static_cast<std::size_t>(kv_len) +
@@ -889,6 +870,460 @@ void LaunchDecodeAttention(const AttentionParams& params, const ComputeType* q,
   const dim3 grid(static_cast<unsigned int>(params.batch * params.num_heads));
   cuda_backend::Launch(AttentionDecodeForwardKernel, grid, dim3(threads),
                        shared, params, q, k, v, out, stats);
+}
+
+// One block owns one `(batch, kv_head)` pair and all query heads in its group.
+// Each key and value row is read once for the group. The score rows and value
+// partials share one dynamic window.
+template <int kMaxGroup>
+__global__ void AttentionDecodeGroupedKernel(const AttentionParams params,
+                                             const ComputeType* __restrict__ q,
+                                             const ComputeType* __restrict__ k,
+                                             const ComputeType* __restrict__ v,
+                                             ComputeType* __restrict__ out,
+                                             float* __restrict__ stats) {
+  extern __shared__ float shared[];
+  const int block = static_cast<int>(blockIdx.x);
+  const int heads = params.num_heads;
+  const int kv_heads = KvHeadCountDev(params);
+  const int b = block / kv_heads;
+  const int kvh = block % kv_heads;
+  const int group = heads / kv_heads;
+  const int first_h = kvh * group;
+  const int dim = params.head_dim;
+  const int kv_len = KvLenOf(params);
+  const float scale = params.scale > 0.0f
+                          ? params.scale
+                          : 1.0f / sqrtf(static_cast<float>(dim));
+  const int tid = static_cast<int>(threadIdx.x);
+  const int lane = tid & 31;
+  const int warp = tid >> 5;
+  const int warps = static_cast<int>(blockDim.x) >> 5;
+  const int dim_threads = DecodeDimThreads(dim);
+  const int thread_groups = static_cast<int>(blockDim.x) / dim_threads;
+  int j_begin = 0;
+  int j_end = 0;
+  DecodeWindowRange(params, kv_len, &j_begin, &j_end);
+  const int visible = j_end > j_begin ? j_end - j_begin : 0;
+  float* scores = shared;
+  float* partial = scores + group * visible;
+
+  // Key phase: one key row feeds every query head in the group.
+  for (int j = j_begin + warp; j < j_end; j += warps) {
+    const ComputeType* krow = DecodeKvRow(params, k, b, j, kvh, kv_heads, dim);
+    float dot[kMaxGroup];
+#pragma unroll
+    for (int g = 0; g < kMaxGroup; ++g) dot[g] = 0.0f;
+    for (int d = lane; d < dim; d += 32) {
+      const float kv = AsFloatDev(krow[d]);
+#pragma unroll
+      for (int g = 0; g < kMaxGroup; ++g) {
+        if (g < group) {
+          const std::int64_t qbase =
+              (static_cast<std::int64_t>(b) * heads + first_h + g) * dim;
+          dot[g] += AsFloatDev(q[qbase + d]) * kv;
+        }
+      }
+    }
+#pragma unroll
+    for (int g = 0; g < kMaxGroup; ++g) {
+      if (g < group) {
+        const float sum = WarpSum(dot[g]);
+        if (lane == 0) scores[g * visible + (j - j_begin)] = scale * sum;
+      }
+    }
+  }
+  __syncthreads();
+
+  // Softmax phase: one visible row per query head.
+  float inv[kMaxGroup];
+#pragma unroll
+  for (int g = 0; g < kMaxGroup; ++g) inv[g] = 0.0f;
+  for (int g = 0; g < group; ++g) {
+    float* srow = scores + g * visible;
+    float local_max = -CUDART_INF_F;
+    for (int idx = tid; idx < visible; idx += blockDim.x) {
+      local_max = fmaxf(local_max, srow[idx]);
+    }
+    const float row_max = BlockReduceMax(local_max);
+    const int h = first_h + g;
+    const std::int64_t stat = (static_cast<std::int64_t>(b) * heads + h) * 2;
+    const std::int64_t qbase = (static_cast<std::int64_t>(b) * heads + h) * dim;
+    if (row_max == -CUDART_INF_F) {
+      for (int idx = tid; idx < visible; idx += blockDim.x) srow[idx] = 0.0f;
+      for (int d = tid; d < dim; d += blockDim.x) {
+        out[qbase + d] = ToComputeDev(0.0f);
+      }
+      if (tid == 0) {
+        stats[stat] = 0.0f;
+        stats[stat + 1] = 0.0f;
+      }
+      continue;
+    }
+    float local_sum = 0.0f;
+    for (int idx = tid; idx < visible; idx += blockDim.x) {
+      const float weight = expf(srow[idx] - row_max);
+      srow[idx] = weight;
+      local_sum += weight;
+    }
+    const float sum_exp = BlockReduceSum(local_sum);
+    inv[g] = sum_exp > 0.0f ? 1.0f / sum_exp : 0.0f;
+    if (tid == 0) {
+      stats[stat] = row_max;
+      stats[stat + 1] = sum_exp;
+    }
+  }
+  __syncthreads();
+
+  // Value phase: one value row feeds every query head in the group.
+  const int vgroup = tid / dim_threads;
+  const int owned = tid - vgroup * dim_threads;
+  if (owned < dim && vgroup < thread_groups) {
+    const int chunk = (visible + thread_groups - 1) / thread_groups;
+    const int start = j_begin + vgroup * chunk;
+    const int stop = start + chunk < j_end ? start + chunk : j_end;
+    float acc[kMaxGroup];
+#pragma unroll
+    for (int g = 0; g < kMaxGroup; ++g) acc[g] = 0.0f;
+    for (int j = start; j < stop; ++j) {
+      const ComputeType* vrow =
+          DecodeKvRow(params, v, b, j, kvh, kv_heads, dim);
+      const float vv = AsFloatDev(vrow[owned]);
+#pragma unroll
+      for (int g = 0; g < kMaxGroup; ++g) {
+        if (g < group) {
+          acc[g] += scores[g * visible + (j - j_begin)] * vv;
+        }
+      }
+    }
+#pragma unroll
+    for (int g = 0; g < kMaxGroup; ++g) {
+      if (g < group) {
+        partial[g * thread_groups * dim + vgroup * dim + owned] = acc[g];
+      }
+    }
+  }
+  __syncthreads();
+  if (tid < dim) {
+#pragma unroll
+    for (int g = 0; g < kMaxGroup; ++g) {
+      if (g >= group) continue;
+      float acc = 0.0f;
+      for (int grp = 0; grp < thread_groups; ++grp) {
+        acc += partial[g * thread_groups * dim + grp * dim + tid];
+      }
+      const int h = first_h + g;
+      const std::int64_t qbase =
+          (static_cast<std::int64_t>(b) * heads + h) * dim;
+      out[qbase + tid] = ToComputeDev(acc * inv[g]);
+    }
+  }
+}
+
+float* DecodeScratchBuffer(std::size_t floats) {
+  thread_local float* buffer = nullptr;
+  thread_local std::size_t capacity = 0;
+  if (floats > capacity) {
+    if (buffer != nullptr) Free(buffer);
+    buffer = static_cast<float*>(Alloc(floats * sizeof(float)));
+    capacity = floats;
+  }
+  return buffer;
+}
+
+// One block owns one key range for one `(batch, kv_head)` pair. It writes the
+// local softmax state and unnormalized value sum; the combine kernel joins the
+// ranges.
+template <int kMaxGroup>
+__global__ void AttentionDecodeGroupedSplitKernel(
+    const AttentionParams params, int splits, const ComputeType* __restrict__ q,
+    const ComputeType* __restrict__ k, const ComputeType* __restrict__ v,
+    float* __restrict__ partial_stats, float* __restrict__ partial_out) {
+  extern __shared__ float shared[];
+  const int block = static_cast<int>(blockIdx.x);
+  const int split = static_cast<int>(blockIdx.y);
+  const int heads = params.num_heads;
+  const int kv_heads = KvHeadCountDev(params);
+  const int b = block / kv_heads;
+  const int kvh = block % kv_heads;
+  const int group = heads / kv_heads;
+  const int first_h = kvh * group;
+  const int dim = params.head_dim;
+  const int kv_len = KvLenOf(params);
+  const float scale = params.scale > 0.0f
+                          ? params.scale
+                          : 1.0f / sqrtf(static_cast<float>(dim));
+  const int tid = static_cast<int>(threadIdx.x);
+  const int lane = tid & 31;
+  const int warp = tid >> 5;
+  const int warps = static_cast<int>(blockDim.x) >> 5;
+  const int dim_threads = DecodeDimThreads(dim);
+  const int thread_groups = static_cast<int>(blockDim.x) / dim_threads;
+  int j_begin = 0;
+  int j_end = 0;
+  DecodeWindowRange(params, kv_len, &j_begin, &j_end);
+  const int visible = j_end > j_begin ? j_end - j_begin : 0;
+  const int span = (visible + splits - 1) / splits;
+  const int rel_begin = split * span;
+  int rel_end = rel_begin + span;
+  if (rel_end > visible) rel_end = visible;
+  const int block_visible = rel_end > rel_begin ? rel_end - rel_begin : 0;
+  const int seg_begin = j_begin + rel_begin;
+  const int seg_end = j_begin + rel_end;
+  const int slot_base = (block * splits + split) * group;
+  if (block_visible <= 0) {
+    if (tid < group) {
+      partial_stats[(slot_base + tid) * 2] = -CUDART_INF_F;
+      partial_stats[(slot_base + tid) * 2 + 1] = 0.0f;
+    }
+    for (int idx = tid; idx < group * dim; idx += blockDim.x) {
+      partial_out[slot_base * dim + idx] = 0.0f;
+    }
+    return;
+  }
+  float* scores = shared;
+  float* partial = scores + group * block_visible;
+
+  for (int j = seg_begin + warp; j < seg_end; j += warps) {
+    const ComputeType* krow = DecodeKvRow(params, k, b, j, kvh, kv_heads, dim);
+    float dot[kMaxGroup];
+#pragma unroll
+    for (int g = 0; g < kMaxGroup; ++g) dot[g] = 0.0f;
+    for (int d = lane; d < dim; d += 32) {
+      const float kv = AsFloatDev(krow[d]);
+#pragma unroll
+      for (int g = 0; g < kMaxGroup; ++g) {
+        if (g < group) {
+          const std::int64_t qbase =
+              (static_cast<std::int64_t>(b) * heads + first_h + g) * dim;
+          dot[g] += AsFloatDev(q[qbase + d]) * kv;
+        }
+      }
+    }
+#pragma unroll
+    for (int g = 0; g < kMaxGroup; ++g) {
+      if (g < group) {
+        const float sum = WarpSum(dot[g]);
+        if (lane == 0) {
+          scores[g * block_visible + (j - seg_begin)] = scale * sum;
+        }
+      }
+    }
+  }
+  __syncthreads();
+
+  for (int g = 0; g < group; ++g) {
+    float* srow = scores + g * block_visible;
+    float local_max = -CUDART_INF_F;
+    for (int idx = tid; idx < block_visible; idx += blockDim.x) {
+      local_max = fmaxf(local_max, srow[idx]);
+    }
+    const float row_max = BlockReduceMax(local_max);
+    if (row_max == -CUDART_INF_F) {
+      for (int idx = tid; idx < block_visible; idx += blockDim.x) {
+        srow[idx] = 0.0f;
+      }
+      if (tid == 0) {
+        partial_stats[(slot_base + g) * 2] = -CUDART_INF_F;
+        partial_stats[(slot_base + g) * 2 + 1] = 0.0f;
+      }
+      continue;
+    }
+    float local_sum = 0.0f;
+    for (int idx = tid; idx < block_visible; idx += blockDim.x) {
+      const float weight = expf(srow[idx] - row_max);
+      srow[idx] = weight;
+      local_sum += weight;
+    }
+    const float sum_exp = BlockReduceSum(local_sum);
+    if (tid == 0) {
+      partial_stats[(slot_base + g) * 2] = row_max;
+      partial_stats[(slot_base + g) * 2 + 1] = sum_exp;
+    }
+  }
+  __syncthreads();
+
+  const int vgroup = tid / dim_threads;
+  const int owned = tid - vgroup * dim_threads;
+  if (owned < dim && vgroup < thread_groups) {
+    const int chunk = (block_visible + thread_groups - 1) / thread_groups;
+    const int start = seg_begin + vgroup * chunk;
+    const int stop = start + chunk < seg_end ? start + chunk : seg_end;
+    float acc[kMaxGroup];
+#pragma unroll
+    for (int g = 0; g < kMaxGroup; ++g) acc[g] = 0.0f;
+    for (int j = start; j < stop; ++j) {
+      const ComputeType* vrow =
+          DecodeKvRow(params, v, b, j, kvh, kv_heads, dim);
+      const float vv = AsFloatDev(vrow[owned]);
+#pragma unroll
+      for (int g = 0; g < kMaxGroup; ++g) {
+        if (g < group) {
+          acc[g] += scores[g * block_visible + (j - seg_begin)] * vv;
+        }
+      }
+    }
+#pragma unroll
+    for (int g = 0; g < kMaxGroup; ++g) {
+      if (g < group) {
+        partial[g * thread_groups * dim + vgroup * dim + owned] = acc[g];
+      }
+    }
+  }
+  __syncthreads();
+  if (tid < dim) {
+#pragma unroll
+    for (int g = 0; g < kMaxGroup; ++g) {
+      if (g >= group) continue;
+      float acc = 0.0f;
+      for (int grp = 0; grp < thread_groups; ++grp) {
+        acc += partial[g * thread_groups * dim + grp * dim + tid];
+      }
+      partial_out[(slot_base + g) * dim + tid] = acc;
+    }
+  }
+}
+
+__global__ void AttentionDecodeGroupedCombineKernel(
+    const AttentionParams params, int splits,
+    const float* __restrict__ partial_stats,
+    const float* __restrict__ partial_out, ComputeType* __restrict__ out,
+    float* __restrict__ stats) {
+  const int row = static_cast<int>(blockIdx.x);
+  const int heads = params.num_heads;
+  const int kv_heads = KvHeadCountDev(params);
+  const int group = heads / kv_heads;
+  const int b = row / heads;
+  const int h = row % heads;
+  const int kvh = h / group;
+  const int g = h - kvh * group;
+  const int dim = params.head_dim;
+  const int block_flat = b * kv_heads + kvh;
+  const int tid = static_cast<int>(threadIdx.x);
+  const std::int64_t stat = static_cast<std::int64_t>(row) * 2;
+  const std::int64_t qbase = static_cast<std::int64_t>(row) * dim;
+  float global_max = -CUDART_INF_F;
+  for (int s = 0; s < splits; ++s) {
+    const int slot = (block_flat * splits + s) * group + g;
+    global_max = fmaxf(global_max, partial_stats[slot * 2]);
+  }
+  if (global_max == -CUDART_INF_F) {
+    for (int d = tid; d < dim; d += blockDim.x) {
+      out[qbase + d] = ToComputeDev(0.0f);
+    }
+    if (tid == 0) {
+      stats[stat] = 0.0f;
+      stats[stat + 1] = 0.0f;
+    }
+    return;
+  }
+  float global_sum = 0.0f;
+  for (int s = 0; s < splits; ++s) {
+    const int slot = (block_flat * splits + s) * group + g;
+    const float local_max = partial_stats[slot * 2];
+    const float local_sum = partial_stats[slot * 2 + 1];
+    if (local_sum > 0.0f && local_max != -CUDART_INF_F) {
+      global_sum += local_sum * expf(local_max - global_max);
+    }
+  }
+  if (global_sum <= 0.0f) {
+    for (int d = tid; d < dim; d += blockDim.x) {
+      out[qbase + d] = ToComputeDev(0.0f);
+    }
+    if (tid == 0) {
+      stats[stat] = 0.0f;
+      stats[stat + 1] = 0.0f;
+    }
+    return;
+  }
+  if (tid == 0) {
+    stats[stat] = global_max;
+    stats[stat + 1] = global_sum;
+  }
+  const float inv = 1.0f / global_sum;
+  for (int d = tid; d < dim; d += blockDim.x) {
+    float acc = 0.0f;
+    for (int s = 0; s < splits; ++s) {
+      const int slot = (block_flat * splits + s) * group + g;
+      const float local_max = partial_stats[slot * 2];
+      if (local_max == -CUDART_INF_F) continue;
+      acc += partial_out[slot * dim + d] * expf(local_max - global_max);
+    }
+    out[qbase + d] = ToComputeDev(acc * inv);
+  }
+}
+
+template <int kMaxGroup>
+void LaunchDecodeGroupedTyped(const AttentionParams& params, int splits,
+                              const ComputeType* q, const ComputeType* k,
+                              const ComputeType* v, ComputeType* out,
+                              float* stats, int grid_blocks, int threads,
+                              std::size_t shared, float* partial_stats,
+                              float* partial_out) {
+  if (splits <= 1) {
+    cuda_backend::Launch(AttentionDecodeGroupedKernel<kMaxGroup>,
+                         dim3(static_cast<unsigned int>(grid_blocks)),
+                         dim3(threads), shared, params, q, k, v, out, stats);
+    return;
+  }
+  cuda_backend::Launch(AttentionDecodeGroupedSplitKernel<kMaxGroup>,
+                       dim3(static_cast<unsigned int>(grid_blocks),
+                            static_cast<unsigned int>(splits)),
+                       dim3(threads), shared, params, splits, q, k, v,
+                       partial_stats, partial_out);
+  cuda_backend::Launch(
+      AttentionDecodeGroupedCombineKernel,
+      dim3(static_cast<unsigned int>(params.batch * params.num_heads)),
+      dim3(DecodeDimThreads(params.head_dim)), 0, params, splits, partial_stats,
+      partial_out, out, stats);
+}
+
+void LaunchDecodeAttentionGrouped(const AttentionParams& params,
+                                  const ComputeType* q, const ComputeType* k,
+                                  const ComputeType* v, ComputeType* out,
+                                  float* stats, int group, int splits) {
+  const int kv_len = KvLenOf(params);
+  const int kv_heads = KvHeadCountDev(params);
+  const int dim = params.head_dim;
+  const int dim_threads = DecodeDimThreads(dim);
+  const int thread_groups = DecodeThreadGroups(dim);
+  const int threads = dim_threads * thread_groups;
+  const int visible = DecodeVisibleSpan(params, kv_len);
+  const int span = (visible + splits - 1) / splits;
+  const std::size_t shared =
+      (static_cast<std::size_t>(group) * static_cast<std::size_t>(span) +
+       static_cast<std::size_t>(group) *
+           static_cast<std::size_t>(thread_groups) *
+           static_cast<std::size_t>(dim)) *
+      sizeof(float);
+  const int grid_blocks = params.batch * kv_heads;
+  float* partial_stats = nullptr;
+  float* partial_out = nullptr;
+  if (splits > 1) {
+    const std::size_t total_blocks = static_cast<std::size_t>(grid_blocks) *
+                                     static_cast<std::size_t>(splits);
+    const std::size_t stats_count =
+        total_blocks * static_cast<std::size_t>(group) * 2;
+    const std::size_t out_count = total_blocks *
+                                  static_cast<std::size_t>(group) *
+                                  static_cast<std::size_t>(dim);
+    float* scratch = DecodeScratchBuffer(stats_count + out_count);
+    partial_stats = scratch;
+    partial_out = scratch + stats_count;
+  }
+  if (group <= 2) {
+    LaunchDecodeGroupedTyped<2>(params, splits, q, k, v, out, stats,
+                                grid_blocks, threads, shared, partial_stats,
+                                partial_out);
+  } else if (group <= 4) {
+    LaunchDecodeGroupedTyped<4>(params, splits, q, k, v, out, stats,
+                                grid_blocks, threads, shared, partial_stats,
+                                partial_out);
+  } else {
+    LaunchDecodeGroupedTyped<8>(params, splits, q, k, v, out, stats,
+                                grid_blocks, threads, shared, partial_stats,
+                                partial_out);
+  }
 }
 
 // One thread block owns `kFusedBr` query rows for one `(batch, head)` pair. The
@@ -1216,7 +1651,15 @@ void AttentionForward(const AttentionParams& params, const ComputeType* q,
     return;
   }
   if (arm != AttentionArm::kCublas && DecodeAttentionCovers(params, kv_len)) {
-    LaunchDecodeAttention(params, q, k, v, out, stats);
+    const int splits = DecodeGroupedAttentionSplits(
+        params, kv_len, cuda_backend::MultiprocessorCount());
+    if (splits > 0) {
+      const int kv_heads = KvHeadCountDev(params);
+      LaunchDecodeAttentionGrouped(params, q, k, v, out, stats,
+                                   params.num_heads / kv_heads, splits);
+    } else {
+      LaunchDecodeAttention(params, q, k, v, out, stats);
+    }
     return;
   }
   if (arm == AttentionArm::kAuto && FusedAttentionFp32Covers(params)) {

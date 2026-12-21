@@ -52,11 +52,13 @@
 #include <cstdlib>
 
 #include <cuda.h>
+#include <cuda_pipeline.h>
 #include <cuda_runtime.h>
 
 #include "backends/cuda/device.h"
 #include "backends/cuda/gemm/gemm_shape.h"
 #include "backends/cuda/gemm/wgmma_tile.h"
+#include "backends/cuda/kernels/device_utils.cuh"
 #include "backends/cuda/kernels/hopper_ops.cuh"
 #include "nanochat/kernels.h"
 #include "nanochat/tensor.h"
@@ -77,6 +79,186 @@ using wt::kDescriptorStrideBytes;
 using wt::kSwizzleBytes;
 using wt::kSwizzleColumns;
 using wt::kWarpgroupThreads;
+
+// --- The small-batch decode kernel -----------------------------------------
+
+// A small decode call has few rows, so the warpgroup tile wastes its row
+// extent and its contraction split adds a reduction pass. This kernel computes
+// eight output columns per block with three asynchronous copy stages and no
+// partial plane or second launch.
+constexpr int kDecodeStages = 3;
+constexpr int kDecodeCols = 8;
+constexpr int kDecodeWarpsPerCol = 2;
+constexpr int kDecodeThreads = kDecodeCols * kDecodeWarpsPerCol * 32;
+
+__device__ __forceinline__ float DecodeWarpSum(float value) {
+#pragma unroll
+  for (int offset = 16; offset > 0; offset >>= 1) {
+    value += __shfl_xor_sync(0xffffffffu, value, offset);
+  }
+  return value;
+}
+
+__device__ __forceinline__ void DecodeCopyAsync(void* dst, const void* src,
+                                                int bytes) {
+  if (bytes == 16) {
+    __pipeline_memcpy_async(dst, src, 16);
+  } else {
+    __pipeline_memcpy_async(dst, src, 16, 16 - static_cast<std::size_t>(bytes));
+  }
+}
+
+struct alignas(2 * sizeof(ComputeType)) DecodePair {
+  ComputeType first;
+  ComputeType second;
+};
+
+template <int kMaxRows>
+__global__ void GemmDecodeKernel(int m, int n, int k, float alpha, float beta,
+                                 int lda, int ldb, int ldc,
+                                 const ComputeType* __restrict__ a,
+                                 const ComputeType* __restrict__ b,
+                                 ComputeType* __restrict__ c) {
+  constexpr int kChunk = kMaxRows > 16 ? 128 : 256;
+  __shared__ __align__(16) ComputeType x_tile[kDecodeStages][kMaxRows][kChunk];
+  __shared__ __align__(16)
+      ComputeType w_tile[kDecodeStages][kDecodeCols][kChunk];
+  __shared__ float partial[kMaxRows][kDecodeCols][kDecodeWarpsPerCol];
+  constexpr int kPairsPerWarp = (kChunk / 2) / (32 * kDecodeWarpsPerCol);
+  constexpr int kVector = 16 / sizeof(ComputeType);
+  constexpr int kRowChunks = kChunk / kVector;
+  constexpr int kXChunks = kMaxRows * kRowChunks;
+  constexpr int kWChunks = kDecodeCols * kRowChunks;
+  const int tid = static_cast<int>(threadIdx.x);
+  const int lane = tid & 31;
+  const int warp = tid >> 5;
+  const int col = warp / kDecodeWarpsPerCol;
+  const int kpart = warp - col * kDecodeWarpsPerCol;
+  const int ncol = static_cast<int>(blockIdx.x) * kDecodeCols + col;
+  const bool live = ncol < n;
+  float acc[kMaxRows];
+#pragma unroll
+  for (int r = 0; r < kMaxRows; ++r) acc[r] = 0.0f;
+
+  auto stage_chunk = [&](int k_start, int stage) {
+    for (int idx = tid; idx < kXChunks; idx += kDecodeThreads) {
+      const int r = idx / kRowChunks;
+      const int chunk = idx - r * kRowChunks;
+      const int kk = chunk * kVector;
+      const int k_index = k_start + kk;
+      const int remaining = k - k_index;
+      const int valid =
+          remaining <= 0 ? 0 : (remaining < kVector ? remaining : kVector);
+      const int bytes =
+          r < m ? static_cast<int>(sizeof(ComputeType)) * valid : 0;
+      const ComputeType* src =
+          bytes > 0 ? a + static_cast<std::int64_t>(r) * lda + k_index : a;
+      DecodeCopyAsync(&x_tile[stage][r][kk], src, bytes);
+    }
+    for (int idx = tid; idx < kWChunks; idx += kDecodeThreads) {
+      const int c = idx / kRowChunks;
+      const int chunk = idx - c * kRowChunks;
+      const int kk = chunk * kVector;
+      const int k_index = k_start + kk;
+      const int remaining = k - k_index;
+      const int valid =
+          remaining <= 0 ? 0 : (remaining < kVector ? remaining : kVector);
+      const int col_index = static_cast<int>(blockIdx.x) * kDecodeCols + c;
+      const int bytes =
+          col_index < n ? static_cast<int>(sizeof(ComputeType)) * valid : 0;
+      const ComputeType* src =
+          bytes > 0 ? b + static_cast<std::int64_t>(col_index) * ldb + k_index
+                    : b;
+      DecodeCopyAsync(&w_tile[stage][c][kk], src, bytes);
+    }
+    __pipeline_commit();
+  };
+
+  int next_k = 0;
+  int pending = 0;
+  for (int s = 0; s < kDecodeStages && next_k < k; ++s) {
+    stage_chunk(next_k, s);
+    next_k += kChunk;
+    ++pending;
+  }
+  int stage = 0;
+  for (int k0 = 0; k0 < k; k0 += kChunk, stage = (stage + 1) % kDecodeStages) {
+    __pipeline_wait_prior(pending > 0 ? pending - 1 : 0);
+    __syncthreads();
+    if (live) {
+#pragma unroll
+      for (int j = 0; j < kPairsPerWarp; ++j) {
+        const int kk = 2 * (lane + 32 * (kpart * kPairsPerWarp + j));
+        const DecodePair weight =
+            *reinterpret_cast<const DecodePair*>(&w_tile[stage][col][kk]);
+        const float w0 = cuda_kernels::AsFloatDev(weight.first);
+        const float w1 = cuda_kernels::AsFloatDev(weight.second);
+#pragma unroll
+        for (int r = 0; r < kMaxRows; ++r) {
+          const DecodePair values =
+              *reinterpret_cast<const DecodePair*>(&x_tile[stage][r][kk]);
+          acc[r] += cuda_kernels::AsFloatDev(values.first) * w0 +
+                    cuda_kernels::AsFloatDev(values.second) * w1;
+        }
+      }
+    }
+    __syncthreads();
+    if (pending > 0) --pending;
+    if (next_k < k) {
+      stage_chunk(next_k, stage);
+      next_k += kChunk;
+      ++pending;
+    }
+  }
+#pragma unroll
+  for (int r = 0; r < kMaxRows; ++r) {
+    if (r >= m) continue;
+    const float sum = DecodeWarpSum(acc[r]);
+    if (lane == 0) partial[r][col][kpart] = sum;
+  }
+  __syncthreads();
+  if (tid < m * kDecodeCols) {
+    const int out_col = tid / m;
+    const int r = tid - out_col * m;
+    const int out_index_col =
+        static_cast<int>(blockIdx.x) * kDecodeCols + out_col;
+    if (out_index_col < n) {
+      float total = 0.0f;
+#pragma unroll
+      for (int part = 0; part < kDecodeWarpsPerCol; ++part) {
+        total += partial[r][out_col][part];
+      }
+      const std::int64_t out_index =
+          static_cast<std::int64_t>(r) * ldc + out_index_col;
+      float value = alpha * total;
+      if (beta != 0.0f) {
+        value += beta * cuda_kernels::AsFloatDev(c[out_index]);
+      }
+      c[out_index] = cuda_kernels::ToComputeDev(value);
+    }
+  }
+}
+
+template <int kMaxRows>
+void LaunchDecodeTyped(const ResolvedGemm& gemm, const ComputeType* a,
+                       const ComputeType* b, ComputeType* c) {
+  const int grid = (gemm.n + kDecodeCols - 1) / kDecodeCols;
+  cuda_backend::Launch(GemmDecodeKernel<kMaxRows>, dim3(grid),
+                       dim3(kDecodeThreads), 0, gemm.m, gemm.n, gemm.k,
+                       gemm.alpha, gemm.beta, gemm.lda, gemm.ldb, gemm.ldc, a,
+                       b, c);
+}
+
+void LaunchSmallDecodeGemmImpl(const ResolvedGemm& gemm, const ComputeType* a,
+                               const ComputeType* b, ComputeType* c) {
+  if (gemm.m <= 8) {
+    LaunchDecodeTyped<8>(gemm, a, b, c);
+  } else if (gemm.m <= 16) {
+    LaunchDecodeTyped<16>(gemm, a, b, c);
+  } else {
+    LaunchDecodeTyped<32>(gemm, a, b, c);
+  }
+}
 
 // --- The schedule -----------------------------------------------------------
 
@@ -1220,7 +1402,9 @@ bool LaunchTyped(OperandForm form, const ResolvedGemm& gemm, const void* a,
   const int weighed_tiles = batch_tiles > kMaxWeighedTiles
                                 ? kMaxWeighedTiles
                                 : static_cast<int>(batch_tiles);
-  int split = SplitCount(weighed_tiles, ResidentBlocks(), slices);
+  const bool small_decode = IsSmallDecodeGemm(gemm) && form == OperandForm::kNt;
+  int split =
+      small_decode ? 1 : SplitCount(weighed_tiles, ResidentBlocks(), slices);
   int slices_per_split = (slices + split - 1) / split;
   split = slices_per_split > 0
               ? (slices + slices_per_split - 1) / slices_per_split
@@ -1331,6 +1515,14 @@ bool DeviceCanRun() {
 
 }  // namespace
 
+bool LaunchSmallDecodeGemm(const ResolvedGemm& gemm, const ComputeType* a,
+                           const ComputeType* b, ComputeType* c) {
+  if constexpr (!kComputeIsBf16) return false;
+  if (!IsSmallDecodeGemm(gemm)) return false;
+  LaunchSmallDecodeGemmImpl(gemm, a, b, c);
+  return true;
+}
+
 int GemmWgmmaSharedBytes() { return kMaxRequestBytes; }
 
 bool GemmWgmmaAvailable() {
@@ -1342,6 +1534,10 @@ bool LaunchGemmWgmma(const GemmParams& params, const ComputeType* a,
                      const ComputeType* b, ComputeType* c) {
   if constexpr (!kComputeIsBf16) return false;
   const ResolvedGemm gemm = ResolveGemm(params, /*fp32_c=*/false);
+  if (IsSmallDecodeGemm(gemm)) {
+    LaunchSmallDecodeGemmImpl(gemm, a, b, c);
+    return true;
+  }
   // The judge runs before a map is built and before any launch, so a shape the
   // body cannot take costs no GPU time. The refusal is the stop: no other path
   // computes the product, and the seam has no status to return.

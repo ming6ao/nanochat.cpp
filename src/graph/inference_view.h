@@ -15,18 +15,12 @@
 // concrete model.
 //
 // The weights are plain pointers and counts, the way `src/graph/ops.h` spells
-// its operands. The mix scalars and the rotary tables stay behind a reader
-// instead of a snapshot: each one is a device read the graph performs where it
-// needs the value (the concrete model's `resid` and its neighbours copy one
-// value back per call, and a growth of the tables moves them), so copying them
-// here would move that round trip to the start of the pass.
+// its operands. The mix scalars are device pointers, so the kernels read them
+// in place and the graph never stages one through the host. The rotary tables
+// stay behind a reader because a growth moves them.
 
 namespace nanochat {
 
-// Reads one global mix scalar back from the model.
-using InferenceScalarReader = float (*)(const Model& model);
-// Reads one per-layer mix scalar back from the model.
-using InferenceLayerScalarReader = float (*)(const Model& model, int layer);
 // Reads one rotary table. The table may move when it grows, so a caller reads
 // it after `ensure_rope_capacity` rather than keeping the pointer.
 using InferenceTableReader = const float* (*)(const Model& model);
@@ -45,10 +39,11 @@ struct InferenceView {
 
   // The model the readers below apply to.
   Model* model = nullptr;
-  InferenceScalarReader smear_lambda = nullptr;
-  InferenceScalarReader backout_lambda = nullptr;
-  InferenceLayerScalarReader resid = nullptr;
-  InferenceLayerScalarReader x0_lambda = nullptr;
+  // Device fp32 views of the mix scalars, read by the kernels.
+  const float* smear_lambda = nullptr;
+  const float* backout_lambda = nullptr;
+  const float* resid = nullptr;
+  const float* x0_lambda = nullptr;
 
   // Grows the rotary tables to hold `seq` positions. The tables are read
   // through the accessors beside it, after it runs, because it may move them.

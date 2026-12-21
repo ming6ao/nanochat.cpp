@@ -67,6 +67,10 @@
 //      token per row from device logits, so the batched decode path does not
 //      copy a full vocabulary row to the host for every token column. The
 //      caller states one host uniform quantile per row; greedy rows ignore it.
+//   11 adds `SmearDecodeForward`, the cached-previous-embedding form of the
+//      smear. One launch reads the current and cached rows, writes the mixed
+//      embedding and the saved sigmoid, and updates the cached row, so a
+//      decode column stages no activation through the host.
 // One bump covers one change set, however many symbols that set adds. A worker
 // who later wants a second header edit reports it instead of making it.
 //
@@ -85,7 +89,7 @@ namespace nanochat {
 // The seam version this header declares. One number covers the whole header;
 // backends do not pin versions per family. See the preamble for what each
 // version covers.
-inline constexpr int kKernelSeamVersion = 10;
+inline constexpr int kKernelSeamVersion = 11;
 
 enum class CopyDir {
   kHostToDevice = 0,
@@ -808,6 +812,22 @@ struct SmearParams {
 
 void SmearForward(const SmearParams& params, const ComputeType* emb_norm,
                   const ComputeType* gate_w, ComputeType* x0, float* sig);
+
+// The decode form of the smear. Every row has a cached previous embedding in
+// `prev` instead of an in-batch previous row. The call reads `emb_norm` and
+// `prev`, writes `x0` and the saved sigmoid, and copies `emb_norm` into
+// `prev_out` for the next token. `prev_out` may alias `prev`.
+struct SmearDecodeParams {
+  int rows = 0;
+  int hidden = 0;
+  int channels = 0;
+  ScalarArg lambda{0.0f};
+};
+
+void SmearDecodeForward(const SmearDecodeParams& params,
+                        const ComputeType* emb_norm, const ComputeType* prev,
+                        const ComputeType* gate_w, ComputeType* x0,
+                        ComputeType* prev_out, float* sig);
 
 // `d_x0` is the gradient w.r.t. `x0` and `de` the gradient w.r.t. `emb_norm`.
 // `sig` is what SmearForward saved. `gate_w_grad` (`channels`) and

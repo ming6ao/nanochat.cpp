@@ -16,22 +16,6 @@ const TrainModel& Concrete(const Model& model) {
 
 TrainModel& Concrete(Model& model) { return static_cast<TrainModel&>(model); }
 
-float ReadSmearLambda(const Model& model) {
-  return Concrete(model).smear_lambda();
-}
-
-float ReadBackoutLambda(const Model& model) {
-  return Concrete(model).backout_lambda();
-}
-
-float ReadResid(const Model& model, int layer) {
-  return Concrete(model).resid(layer);
-}
-
-float ReadX0Lambda(const Model& model, int layer) {
-  return Concrete(model).x0_lambda(layer);
-}
-
 void GrowRope(Model& model, int seq) {
   Concrete(model).EnsureRopeCapacity(seq);
 }
@@ -56,10 +40,10 @@ InferenceView ViewForInference(Model& model) {
   view.layer_weights = train.layer_weights();
   view.num_layers = train.config().num_layers;
   view.model = &model;
-  view.smear_lambda = &ReadSmearLambda;
-  view.backout_lambda = &ReadBackoutLambda;
-  view.resid = &ReadResid;
-  view.x0_lambda = &ReadX0Lambda;
+  view.smear_lambda = train.smear_lambda_dev();
+  view.backout_lambda = train.backout_lambda_dev();
+  view.resid = train.resid_dev();
+  view.x0_lambda = train.x0_lambda_dev();
   view.ensure_rope_capacity = &GrowRope;
   view.cos_table = &ReadCosTable;
   view.sin_table = &ReadSinTable;

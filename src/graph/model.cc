@@ -96,15 +96,6 @@ void FillZero(ComputeType* data, std::int64_t count) {
                   static_cast<std::size_t>(count) * sizeof(ComputeType));
 }
 
-// Reads a single `ComputeType` that may live in device memory (CUDA backend)
-// or host memory (CPU backend). Used for the scalar parameters `resid_`,
-// `x0_lambda_`, `smear_lambda_`, and `backout_lambda_`.
-float ReadHost(const ComputeType* p) {
-  ComputeType raw = ToC(0.0f);
-  kernels::Memcpy(&raw, p, sizeof(ComputeType), CopyDir::kDeviceToHost);
-  return AsF(raw);
-}
-
 // The fp32 view of one scalar parameter, chosen by the build's compute type.
 //
 // One reason this exists: a scalar the optimizer owns belongs in device memory,
@@ -1420,19 +1411,5 @@ void TrainModel::InvalidateFp8WeightCache() {
     head_w_.ResetCache();
   }
 }
-
-// ---------------------------------------------------------------------------
-// Scalar accessors (device-aware)
-// ---------------------------------------------------------------------------
-
-float TrainModel::resid(int layer) const { return ReadHost(resid_ + layer); }
-
-float TrainModel::x0_lambda(int layer) const {
-  return ReadHost(x0_lambda_ + layer);
-}
-
-float TrainModel::smear_lambda() const { return ReadHost(smear_lambda_); }
-
-float TrainModel::backout_lambda() const { return ReadHost(backout_lambda_); }
 
 }  // namespace nanochat

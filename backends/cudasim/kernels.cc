@@ -256,6 +256,13 @@ void SmearForward(const SmearParams& params, const ComputeType* emb_norm,
   EmuSmearForward(params, emb_norm, gate_w, x0, sig);
 }
 
+void SmearDecodeForward(const SmearDecodeParams& params,
+                        const ComputeType* emb_norm, const ComputeType* prev,
+                        const ComputeType* gate_w, ComputeType* x0,
+                        ComputeType* prev_out, float* sig) {
+  EmuSmearDecodeForward(params, emb_norm, prev, gate_w, x0, prev_out, sig);
+}
+
 void SmearBackward(const SmearParams& params, const ComputeType* emb_norm,
                    const ComputeType* gate_w, const float* sig,
                    const ComputeType* d_x0, float* gate_w_grad,

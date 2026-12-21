@@ -216,6 +216,13 @@ void SmearForward(std::int64_t batch, std::int64_t seq, std::int64_t hidden,
                   const ComputeType* emb_norm, const ComputeType* gate_w,
                   ScalarArg lambda, ComputeType* x0, float* sig);
 
+// Decode smear: `rows` slots each read a cached previous embedding in `prev`,
+// write `x0` and `sig`, and store the current embedding into `prev_out`.
+void SmearDecodeForward(std::int64_t rows, std::int64_t hidden,
+                        const ComputeType* emb_norm, const ComputeType* prev,
+                        const ComputeType* gate_w, ScalarArg lambda,
+                        ComputeType* x0, ComputeType* prev_out, float* sig);
+
 void SmearBackward(std::int64_t batch, std::int64_t seq, std::int64_t hidden,
                    const ComputeType* emb_norm, const ComputeType* gate_w,
                    const float* sig, ScalarArg lambda, const ComputeType* d_x0,

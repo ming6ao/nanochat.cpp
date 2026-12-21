@@ -156,6 +156,11 @@ void EmuSumFp32(const float* src, int n, float* out, double scale,
 void EmuSmearForward(const SmearParams& params, const ComputeType* emb_norm,
                      const ComputeType* gate_w, ComputeType* x0, float* sig);
 
+void EmuSmearDecodeForward(const SmearDecodeParams& params,
+                           const ComputeType* emb_norm, const ComputeType* prev,
+                           const ComputeType* gate_w, ComputeType* x0,
+                           ComputeType* prev_out, float* sig);
+
 void EmuSmearBackward(const SmearParams& params, const ComputeType* emb_norm,
                       const ComputeType* gate_w, const float* sig,
                       const ComputeType* d_x0, float* gate_w_grad,

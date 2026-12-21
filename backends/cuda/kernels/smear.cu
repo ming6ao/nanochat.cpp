@@ -329,6 +329,39 @@ __global__ void SmearNormGradReduceKernel(int rows, int channels,
   }
 }
 
+__global__ void SmearDecodeForwardKernel(
+    SmearDecodeParams p, const ComputeType* __restrict__ emb_norm,
+    const ComputeType* __restrict__ prev,
+    const ComputeType* __restrict__ gate_w, ComputeType* __restrict__ x0,
+    ComputeType* __restrict__ prev_out, float* __restrict__ sig) {
+  const int row = blockIdx.x;
+  const std::int64_t base = static_cast<std::int64_t>(row) * p.hidden;
+  const ComputeType* cur = emb_norm + base;
+  const ComputeType* cached = prev != nullptr ? prev + base : nullptr;
+  const float lambda = p.lambda.host();
+
+  __shared__ float shared_gate;
+  if (threadIdx.x == 0) {
+    float pre = 0.0f;
+    for (int j = 0; j < p.channels; ++j) {
+      pre += AsFloatDev(cur[j]) * AsFloatDev(gate_w[j]);
+    }
+    const float s = 1.0f / (1.0f + expf(-pre));
+    if (sig != nullptr) sig[row] = s;
+    shared_gate = lambda * s;
+  }
+  __syncthreads();
+
+  const float gate = shared_gate;
+  ComputeType* dst = x0 + base;
+  ComputeType* next = prev_out != nullptr ? prev_out + base : nullptr;
+  for (int i = threadIdx.x; i < p.hidden; i += blockDim.x) {
+    const float previous = cached != nullptr ? AsFloatDev(cached[i]) : 0.0f;
+    dst[i] = ToComputeDev(AsFloatDev(cur[i]) + gate * previous);
+    if (next != nullptr) next[i] = cur[i];
+  }
+}
+
 }  // namespace
 
 void SmearForward(const SmearParams& params, const ComputeType* emb_norm,
@@ -338,6 +371,17 @@ void SmearForward(const SmearParams& params, const ComputeType* emb_norm,
   if (params.channels > params.hidden) return;
   cuda_backend::Launch(SmearForwardKernel, dim3(rows), dim3(kSmearThreads), 0,
                        params, emb_norm, gate_w, x0, sig);
+}
+
+void SmearDecodeForward(const SmearDecodeParams& params,
+                        const ComputeType* emb_norm, const ComputeType* prev,
+                        const ComputeType* gate_w, ComputeType* x0,
+                        ComputeType* prev_out, float* sig) {
+  if (params.rows <= 0 || params.hidden <= 0 || params.channels <= 0) return;
+  if (params.channels > params.hidden) return;
+  cuda_backend::Launch(SmearDecodeForwardKernel, dim3(params.rows),
+                       dim3(kSmearThreads), 0, params, emb_norm, prev, gate_w,
+                       x0, prev_out, sig);
 }
 
 void SmearBackward(const SmearParams& params, const ComputeType* emb_norm,

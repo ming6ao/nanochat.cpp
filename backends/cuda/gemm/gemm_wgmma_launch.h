@@ -37,6 +37,11 @@ int GemmWgmmaSharedBytes();
 //: a compute capability 9.0 part.
 bool GemmWgmmaAvailable();
 
+// The small-batch decode product. The caller has already resolved the call
+// and checked `IsSmallDecodeGemm`.
+bool LaunchSmallDecodeGemm(const ResolvedGemm& gemm, const ComputeType* a,
+                           const ComputeType* b, ComputeType* c);
+
 // `C = alpha * op(A) * op(B) + beta * C`, with C stored as `ComputeType`.
 bool LaunchGemmWgmma(const GemmParams& params, const ComputeType* a,
                      const ComputeType* b, ComputeType* c);

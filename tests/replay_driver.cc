@@ -49,6 +49,7 @@ using ::nanochat::kernels::EmuRowReduce;
 using ::nanochat::kernels::EmuSampleTokens;
 using ::nanochat::kernels::EmuScalarDot;
 using ::nanochat::kernels::EmuSmearBackward;
+using ::nanochat::kernels::EmuSmearDecodeForward;
 using ::nanochat::kernels::EmuSmearForward;
 using ::nanochat::kernels::EmuSmearNormBackward;
 using ::nanochat::kernels::EmuSpanReduce;
@@ -480,6 +481,13 @@ void Dispatch(const Record& record) {
                       As<const ComputeType>(record, 0),
                       As<const ComputeType>(record, 1),
                       As<ComputeType>(record, 2), As<float>(record, 3));
+      return;
+    case Entry::kSmearDecodeForward:
+      EmuSmearDecodeForward(
+          *Params<kernels::SmearDecodeParams>(storage),
+          As<const ComputeType>(record, 0), As<const ComputeType>(record, 1),
+          As<const ComputeType>(record, 2), As<ComputeType>(record, 3),
+          As<ComputeType>(record, 4), As<float>(record, 5));
       return;
     case Entry::kSmearBackward:
       EmuSmearBackward(*Params<kernels::SmearParams>(storage),

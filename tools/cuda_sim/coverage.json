@@ -155,6 +155,10 @@
       "status": "compared",
       "emulated": "EmuSmearBackward"
     },
+    "SmearDecodeForward": {
+      "status": "compared",
+      "emulated": "EmuSmearDecodeForward"
+    },
     "SmearNormBackward": {
       "status": "compared",
       "emulated": "EmuSmearNormBackward"

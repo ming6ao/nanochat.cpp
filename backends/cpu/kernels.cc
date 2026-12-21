@@ -2224,6 +2224,33 @@ void SmearForward(const SmearParams& params, const ComputeType* emb_norm,
   }
 }
 
+void SmearDecodeForward(const SmearDecodeParams& params,
+                        const ComputeType* emb_norm, const ComputeType* prev,
+                        const ComputeType* gate_w, ComputeType* x0,
+                        ComputeType* prev_out, float* sig) {
+  if (params.rows <= 0 || params.hidden <= 0 || params.channels <= 0) return;
+  if (params.hidden < params.channels) return;
+  const std::int64_t rows = params.rows;
+  const std::int64_t hidden = params.hidden;
+  const float lambda = params.lambda.host();
+  for (std::int64_t row = 0; row < rows; ++row) {
+    const std::int64_t base = row * hidden;
+    float pre = 0.0f;
+    for (int j = 0; j < params.channels; ++j) {
+      pre += AsFloat(emb_norm[base + j]) * AsFloat(gate_w[j]);
+    }
+    const float s = 1.0f / (1.0f + std::exp(-pre));
+    if (sig != nullptr) sig[row] = s;
+    const float gate = lambda * s;
+    for (std::int64_t j = 0; j < hidden; ++j) {
+      const float cur = AsFloat(emb_norm[base + j]);
+      const float previous = prev != nullptr ? AsFloat(prev[base + j]) : 0.0f;
+      x0[base + j] = ToCompute(cur + gate * previous);
+      if (prev_out != nullptr) prev_out[base + j] = emb_norm[base + j];
+    }
+  }
+}
+
 void SmearBackward(const SmearParams& params, const ComputeType* emb_norm,
                    const ComputeType* gate_w, const float* sig,
                    const ComputeType* d_x0, float* gate_w_grad,
