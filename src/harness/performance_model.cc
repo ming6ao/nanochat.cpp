@@ -578,31 +578,52 @@ PerformanceEstimate EstimatePerformance(const Config& config,
     }
   }
 
-  // The attention. `window` is the effective left extent of the layer.
+  // The attention. Only visible query-key pairs count as necessary work: a
+  // causal full layer sees a triangle and a windowed layer ramps up to its
+  // window. The fused backward recomputes the score and its gradient, so its
+  // count is five products: score, score gradient, query gradient, key
+  // gradient, and value gradient. Four products would assume the forward
+  // probability matrix were saved, which the memory count below does not
+  // carry.
   const double row_elem = PrecisionBytes(row_precision);
+  const long long sequence = config.seq_len;
+  const double sequences = tokens / static_cast<double>(sequence);
+  const double kv_heads =
+      config.num_kv_heads > 0 ? config.num_kv_heads : config.num_heads;
+  const double stats_bytes = 2.0 * 4.0 * config.num_heads;
   double attention_forward = 0.0;
   double attention_backward = 0.0;
+  double attention_forward_bytes = 0.0;
+  double attention_backward_bytes = 0.0;
   for (int layer = 0; layer < config.num_layers; ++layer) {
     const int left = config.window_left(layer);
-    const int window =
-        left < 0 ? config.seq_len : std::min(left, config.seq_len);
-    const double per_token =
-        static_cast<double>(config.num_heads) * config.head_dim() * window;
-    attention_forward += 4.0 * per_token * tokens;
-    attention_backward += 8.0 * per_token * tokens;
+    const long long width =
+        left < 0 ? sequence : std::min<long long>(left + 1, sequence);
+    const long long visible =
+        width * (width + 1) / 2 + (sequence - width) * width;
+    const double head_work = static_cast<double>(config.num_heads) *
+                             config.head_dim() * static_cast<double>(visible) *
+                             sequences;
+    attention_forward += 4.0 * head_work;
+    attention_backward += 10.0 * head_work;
+    const double forward_per_token =
+        row_elem * (2.0 * config.num_heads + 2.0 * kv_heads) *
+            config.head_dim() +
+        stats_bytes;
+    const double backward_per_token =
+        row_elem * (4.0 * config.num_heads + 4.0 * kv_heads) *
+            config.head_dim() +
+        stats_bytes;
+    attention_forward_bytes += forward_per_token * tokens;
+    attention_backward_bytes += backward_per_token * tokens;
   }
-  // Flash attention keeps the score and probability matrices in the tile, so
-  // only the query, key, value, and output operands touch HBM. Four head rows
-  // per token, once per layer.
-  const double attention_bytes = row_elem * tokens * 4.0 * config.num_heads *
-                                 config.head_dim() * config.num_layers;
   const int attention_launches = config.num_layers * accum;
   estimate.rows.push_back(MakeRow(
       "attention", StepPhase::kForward, row_precision, attention_forward,
-      attention_bytes, attention_launches, limits, world, false));
+      attention_forward_bytes, attention_launches, limits, world, false));
   estimate.rows.push_back(MakeRow(
       "attention", StepPhase::kBackward, row_precision, attention_backward,
-      2.0 * attention_bytes, 2 * attention_launches, limits, world, false));
+      attention_backward_bytes, 2 * attention_launches, limits, world, false));
 
   // The row kernels, the classifier, the embedding, and the optimizer. They
   // carry no counted arithmetic; their bound is the memory term. A row kernel

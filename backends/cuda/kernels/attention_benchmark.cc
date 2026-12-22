@@ -63,6 +63,9 @@ constexpr char kMediumShape[] = "B=27 T=2048 H=10 KV=5 D=128 wl=mixed L=20";
 constexpr int kMediumLayers = 20;
 constexpr int kMediumShortLayers = 13;
 constexpr int kMediumFullLayers = 7;
+// The model's short window for a sequence of 2048 tokens: a quarter of the
+// context rounded up to a 128-token tile, which is `Config::short_window()`.
+constexpr int kMediumShortWindow = 512;
 
 // The tile's source is selected on the build's precision, so a build that names
 // none of the two can reach neither the tile nor this report of it.
@@ -411,8 +414,9 @@ void RunProduction(BenchReport* report, Harness* harness, Rng* rng,
 
 // The medium anchor shape: twenty layers, hidden 1280, ten
 // query heads over five key/value heads, sequence 2048, SSL window. The short
-// layers have a window of 256 and the full layers have no left bound. The
-// window pattern tiled across twenty layers gives 13 short and 7 full layers.
+// layers have the model's 512-token window and the full layers have no left
+// bound. The window pattern tiled across twenty layers gives 13 short and 7
+// full layers.
 AttentionParams MediumShape() {
   AttentionParams p;
   p.batch = 27;
@@ -569,7 +573,7 @@ void MeasureTranspose(BenchReport* report, Harness* harness, Rng* rng,
 void RunMedium(BenchReport* report, Harness* harness, Rng* rng,
                const Paths& paths) {
   AttentionParams short_layer = MediumShape();
-  short_layer.window_left = 256;
+  short_layer.window_left = kMediumShortWindow;
   AttentionParams full_layer = MediumShape();
   full_layer.window_left = -1;
   BenchShape(report, harness, rng, short_layer, "medium_ssl_s_window", paths,

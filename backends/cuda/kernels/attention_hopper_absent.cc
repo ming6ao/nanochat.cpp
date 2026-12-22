@@ -31,7 +31,7 @@ void LaunchHopperAttentionBackward(const AttentionParams&, const ComputeType*,
                                    const ComputeType*, const ComputeType*,
                                    const float*, const ComputeType*,
                                    const float*, ComputeType*, ComputeType*,
-                                   ComputeType*) {}
+                                   ComputeType*, const ComputeType*) {}
 
 }  // namespace kernels
 }  // namespace nanochat

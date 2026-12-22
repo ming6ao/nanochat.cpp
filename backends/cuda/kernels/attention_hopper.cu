@@ -7,16 +7,14 @@
 // the one staged key tile of a step and the arithmetic of one staged byte is
 // doubled by the second warpgroup. The key tile is `kAtomN` keys, which is the
 // `n` extent of `wgmma.mma_async.m64n128k16`, and the head width is the `k`
-// extent. Two stages of both rings is what the shared window holds beside the
-// two query tiles: 224 of the 227 KiB a block may ask for.
+// extent. Three stages of both rings are what the shared window holds beside
+// the two query tiles: 224 of the 227 KiB a block may ask for.
 //
-// **The two rings.** The key ring is staged in the swizzled panel form the
-// copy engine fills, which is the form the score product reads with a layout
-// one descriptor. The value ring is staged in the same form and then
-// transposed in shared memory into the tile the value product reads, because a
-// press of 1,594 stagings, transpose bits, atom steps, and descriptor offsets
-// found exactly one form the instruction reads and it is the transposed
-// staging. So the copies carry both rings and the transposition stays a pass.
+// **The two rings.** The key ring and the value ring are staged in the
+// swizzled panel form the copy engine fills. The score product reads the key
+// ring as a k-major operand and the value product reads the value ring as an
+// mn-major operand, so both rings feed a product directly and no transposition
+// pass exists.
 //
 // **The roles.** A producer that issues the copies and no product and
 // consumers that issue every product and no copy hand a stage over through two
@@ -25,11 +23,9 @@
 // back what it does not need and the consumers take it.
 //
 // **The measured rate.** The probe of `dev/kernels/wgmma_bench.cu` states this
-// geometry at 395.6 TFLOP/s dense and 390.9 causal, against 71.9 for the
-// `mma.sync` family of `docs/attention.md` [The flash kernel] on the GPU, which
-// is the number this file exists to move. The probe's rows also state the two
-// levers that remain and are not here: the value transposition off the
-// producer's path, and the intensity of the grouped-query pair.
+// geometry as an upper bound. This file removes the value transposition from
+// the producer's path and stages the query, key, and value rings with the copy
+// engine.
 //
 // **What this file does not do.** It covers the forward of `head_dim` 128
 // only, because the tile's key width is the instruction's and the head width is
@@ -71,21 +67,16 @@ namespace nanochat {
 namespace kernels {
 namespace {
 
-using hopper_tile::AtomStep;
-using hopper_tile::InterleavedOffset;
+using hopper_tile::FloatWords;
 using hopper_tile::kElementsPerGroup;
-using hopper_tile::kLboBytes;
 using hopper_tile::kLn2;
 using hopper_tile::kLog2e;
 using hopper_tile::kNegInf;
-using hopper_tile::kSboBytes;
 using hopper_tile::kSwizzledAtomUnits;
 using hopper_tile::kSwizzledLeadingBytes;
 using hopper_tile::kSwizzledStrideBytes;
-using hopper_tile::MaskAllows;
 using hopper_tile::MaskBounds;
-using hopper_tile::StageResidentTile;
-using hopper_tile::TileFullyVisible;
+using hopper_tile::StoreUint4Streaming;
 using CudaBf16 = __nv_bfloat16;
 namespace hop = cuda_kernels::hopper;
 
@@ -111,7 +102,7 @@ constexpr int kKeyAtoms = kAtomN / kAtomK;
 //: consumers.
 constexpr int kConsumers = 2;
 constexpr int kBr = kConsumers * kAtomM;
-constexpr int kStages = 2;
+constexpr int kStages = 3;
 constexpr int kThreads = (1 + kConsumers) * hop::kWarpgroupThreads;
 
 //: The accumulator slots of one thread. The score tile is `kAtomM` rows by
@@ -123,14 +114,16 @@ static_assert(kScoreSlots == kOutputSlots,
               "one slot loop must cover the score and the output tile");
 
 //: The shared footprint of one tile of each ring, and of the whole block: the
-//: query tile of every consumer, the key ring, the value ring the step reads,
-//: and the raw ring the copy fills before the transposition.
+//: query tile of every consumer, the key ring, and the value ring. The value
+//: ring keeps the swizzled panel form the copy engine fills and the value
+//: product reads it as an mn-major operand, so no transposition pass and no
+//: raw ring exist.
 constexpr int kQueryBytes = kAtomM * kDim * sizeof(CudaBf16);
 constexpr int kKeyBytes = kAtomN * kDim * sizeof(CudaBf16);
 constexpr int kValueBytes = kAtomN * kDim * sizeof(CudaBf16);
 constexpr int kPanelBytes = kAtomN * 64 * sizeof(CudaBf16);
-constexpr int kSharedBytes = kConsumers * kQueryBytes +
-                             kStages * (kKeyBytes + kValueBytes + kValueBytes);
+constexpr int kSharedBytes =
+    kConsumers * kQueryBytes + kStages * (kKeyBytes + kValueBytes);
 
 //: The largest dynamic shared-memory request the GPU accepts, which this block
 //: must stay under. One block per multiprocessor is the schedule.
@@ -157,76 +150,31 @@ static_assert(kConsumers * kEpilogueBytes <= kStages * kKeyBytes,
 //: probability tile, and the online-softmax state. The total over a block of
 //: 384 threads stays inside the 65,536 registers of one multiprocessor:
 //: 128 by 32 and 256 by 224 is 61,440.
-constexpr int kProducerRegisters = 32;
-constexpr int kConsumerRegisters = 224;
+constexpr int kProducerRegisters = 24;
+constexpr int kConsumerRegisters = 240;
 
 //: The panel step of a staged copy box, in sixteen-byte units: four atoms fill
 //: one panel of sixty-four columns.
 constexpr int kPanelStepUnits = 1024;
+//: The mn-major value operand names the head width as its output axis, so the
+//: stride between the two staged panels is the bytes of one row of keys. Each
+//: sixteen-key atom advances sixteen hundred-and-twenty-eight-byte rows.
+constexpr int MnLeadingBytes(int rows) { return rows * 64 * sizeof(CudaBf16); }
+constexpr int kMnAtomUnits = kAtomK * 64 * sizeof(CudaBf16) / 16;
+//: One query tile is two swizzled panels of sixty-four head-width values and
+//: sixty-four query rows, the form the copy engine fills and the score product
+//: reads as its k-major first operand.
+constexpr int kQueryPanelBytes = kAtomM * 64 * sizeof(CudaBf16);
+constexpr int kQueryPanelStepUnits = kQueryPanelBytes / 16;
 
 // --- The staging ------------------------------------------------------------
 
-static_assert(kAtoms * AtomStep(kAtomM) * 16 == kQueryBytes,
-              "the query tile must fill its interleaved form");
-static_assert(kAtoms * AtomStep(kDim) * 16 == kValueBytes,
-              "the value tile must fill its interleaved form");
-
-//: Stages `kAtomM` query rows of one consumer warpgroup in the interleaved form
-//: the score product reads, one sixteen-byte group of a row a thread.
-//:
-// --- The staging ------------------------------------------------------------
-
-//: The transposition of one staged value tile: from the swizzled panel form the
-//: copy engine fills into the interleaved tile of `dim` rows by `kAtomN` keys
-//: that the value product reads.
-//:
-//: The swizzle permutes whole sixteen-byte chunks and is its own inverse, so
-//: one read of the source states where a core matrix sits: the panel of the
-//: head-width block, the row of the key, and the chunk exclusive-ored by the
-//: row of its atom. One thread reads eight keys of one head-width block, which
-//: is coalesced across the warp, and writes the eight sixteen-byte pieces the
-//: interleaved form keeps adjacent. The store order is the straight one: moving
-//: the piece each lane writes by the lane's own index spreads the banks, and it
-//: measured a third of the rate because the eight rows then leave the register
-//: file (the two rings of `docs/attention.md` [The forward tile]).
-__device__ __forceinline__ void StageTransposeValue(char* stage,
-                                                    const char* source,
-                                                    int thread) {
-  constexpr int kUnits = (kAtomN / 8) * (kDim / 16) * 2;
-  for (int unit = thread; unit < kUnits; unit += hop::kWarpgroupThreads) {
-    const int half = unit % 2;
-    const int block = (unit / 2) % (kDim / 16);
-    const int group = unit / (2 * (kDim / 16));
-    const int column = block * 16 + half * 8;
-    const int panel = column / 64;
-    const int chunk = ((column % 64) / 8);
-    char* to =
-        stage + InterleavedOffset((block * 2 + half) * 8, group * 8, kDim);
-    std::uint32_t rows[8][4];
-#pragma unroll
-    for (int row = 0; row < 8; ++row) {
-      const int key = group * 8 + row;
-      const int offset =
-          panel * kPanelBytes + key * 128 + ((chunk ^ (key & 7)) * 16);
-      const uint4 loaded = *reinterpret_cast<const uint4*>(source + offset);
-      rows[row][0] = loaded.x;
-      rows[row][1] = loaded.y;
-      rows[row][2] = loaded.z;
-      rows[row][3] = loaded.w;
-    }
-#pragma unroll
-    for (int column_out = 0; column_out < 8; ++column_out) {
-      const int word = column_out / 2;
-      const std::uint32_t selector = (column_out % 2) != 0 ? 0x7632u : 0x5410u;
-      uint4 out;
-      out.x = __byte_perm(rows[0][word], rows[1][word], selector);
-      out.y = __byte_perm(rows[2][word], rows[3][word], selector);
-      out.z = __byte_perm(rows[4][word], rows[5][word], selector);
-      out.w = __byte_perm(rows[6][word], rows[7][word], selector);
-      *reinterpret_cast<uint4*>(to + column_out * 16) = out;
-    }
-  }
-}
+static_assert(2 * kQueryPanelBytes == kQueryBytes,
+              "the two staged query panels must fill the query tile");
+static_assert(2 * MnLeadingBytes(kAtomN) == kValueBytes,
+              "the two staged panels must fill the value ring");
+static_assert(kKeyAtoms * kMnAtomUnits * 16 == kPanelBytes,
+              "the value atoms must span one staged panel");
 
 // --- One step of the tile ---------------------------------------------------
 
@@ -253,45 +201,65 @@ __device__ __forceinline__ void FlashStep(
     float (&running_sum)[2], float (&output)[kOutputSlots]) {
   // The score product. The first atom overwrites, so the accumulator carries no
   // score of the step before it.
-  float score[kScoreSlots];
+  FloatWords<kScoreSlots> score;
 #pragma unroll
-  for (int i = 0; i < kScoreSlots; ++i) score[i] = 0.0f;
-  hop::FenceAccumulator<kScoreSlots>(score);
+  for (int i = 0; i < kScoreSlots; ++i) score.f[i] = 0.0f;
+  hop::FenceAccumulator<kScoreSlots>(score.f);
   hop::Fence();
 #pragma unroll
   for (int atom = 0; atom < kAtoms; ++atom) {
-    // A swizzled key tile is two panels of sixty-four columns, so four atoms
-    // sit in one panel and the fifth jumps a panel.
+    // Both operands are swizzled panels of sixty-four columns: four atoms sit
+    // in one panel and the fifth jumps a panel. The query panel is sixty-four
+    // rows and the key panel is `kAtomN` rows, so their panel steps differ.
+    const int query_units =
+        (atom / 4) * kQueryPanelStepUnits + (atom % 4) * kSwizzledAtomUnits;
     const int key_units =
         (atom / 4) * kPanelStepUnits + (atom % 4) * kSwizzledAtomUnits;
-    hop::ScoreAtom<kAtomN>(
-        hop::MatrixDescriptor{query.bits + atom * AtomStep(kAtomM)},
-        hop::MatrixDescriptor{key.bits + key_units}, score, atom != 0);
+    hop::ScoreAtom<kAtomN>(hop::MatrixDescriptor{query.bits + query_units},
+                           hop::MatrixDescriptor{key.bits + key_units}, score.f,
+                           atom != 0);
   }
   hop::Commit();
   hop::Wait<0>();
-  hop::FenceAccumulator<kScoreSlots>(score);
+  hop::FenceAccumulator<kScoreSlots>(score.f);
 
   // The mask, and the row maximum in base-two units. The maximum is monotone
   // under a positive scale, so the raw score is reduced and the one reduced
   // value is scaled.
   float tile_max[2] = {kNegInf, kNegInf};
+  int row_lo[2] = {0, 0};
+  int row_len[2] = {0, 0};
+  if constexpr (kMask) {
+    const int row_base = hop::SlotRow(lane, 0);
+#pragma unroll
+    for (int s = 0; s < 2; ++s) {
+      const int qpos = qpos_base + row_base + 8 * s;
+      const int hi_limit =
+          mask.window_right >= 0 ? qpos + mask.window_right : mask.kv_len - 1;
+      const int row_hi =
+          hi_limit < mask.kv_len - 1 ? hi_limit : mask.kv_len - 1;
+      row_lo[s] = mask.window_left >= 0 && qpos - mask.window_left > 0
+                      ? qpos - mask.window_left
+                      : 0;
+      row_len[s] = row_hi >= row_lo[s] ? row_hi - row_lo[s] + 1 : 0;
+    }
+  }
 #pragma unroll
   for (int i = 0; i < kScoreSlots; ++i) {
-    if constexpr (kMask) {
-      const long long qpos = qpos_base + hop::SlotRow(lane, i);
-      const long long key_pos = key_base + hop::SlotColumn(lane, i);
-      // A key past the sequence is hidden whatever the mask says, because the
-      // copy of the last tile reads a box wider than the rows that exist. The
-      // engine fills the part of the box past the tensor with zeros, and the
-      // rows between the sequence and the next head are masked here.
-      if (!MaskAllows(mask, qpos, key_pos)) score[i] = kNegInf;
-    }
     const int slot = (i / 2) % 2;
-    tile_max[slot] = fmaxf(tile_max[slot], score[i]);
+    if constexpr (kMask) {
+      const int key_pos = key_base + hop::SlotColumn(lane, i);
+      // One unsigned compare answers "outside [row_lo, row_lo + row_len)".
+      // A key past the sequence or an empty row gives a length of zero, and
+      // every key is then outside.
+      if (static_cast<unsigned>(key_pos - row_lo[slot]) >=
+          static_cast<unsigned>(row_len[slot])) {
+        score.f[i] = kNegInf;
+      }
+    }
+    tile_max[slot] = fmaxf(tile_max[slot], score.f[i]);
   }
 
-  bool active[2] = {true, true};
   float new_max[2] = {running_max[0], running_max[1]};
   float rescale[2] = {1.0f, 1.0f};
 #pragma unroll
@@ -300,7 +268,6 @@ __device__ __forceinline__ void FlashStep(
         fmaxf(tile_max[slot], __shfl_xor_sync(0xFFFFFFFFu, tile_max[slot], 1));
     tile_max[slot] =
         fmaxf(tile_max[slot], __shfl_xor_sync(0xFFFFFFFFu, tile_max[slot], 2));
-    if constexpr (kMask) active[slot] = tile_max[slot] != kNegInf;
     tile_max[slot] *= log2_scale;
     new_max[slot] = fmaxf(running_max[slot], tile_max[slot]);
     // A row maximum that did not move gives a factor of exactly 1, which is
@@ -314,12 +281,9 @@ __device__ __forceinline__ void FlashStep(
 #pragma unroll
   for (int i = 0; i < kScoreSlots; ++i) {
     const int slot = (i / 2) % 2;
-    float probability =
-        cuda_kernels::FastExp2(fmaf(score[i], log2_scale, -new_max[slot]));
-    if constexpr (kMask) {
-      if (!active[slot]) probability = 0.0f;
-    }
-    score[i] = probability;
+    const float probability =
+        cuda_kernels::FastExp2(fmaf(score.f[i], log2_scale, -new_max[slot]));
+    score.f[i] = probability;
     tile_sum[slot] += probability;
   }
 #pragma unroll
@@ -341,44 +305,48 @@ __device__ __forceinline__ void FlashStep(
   // same lane, low half of the register first. One conversion a pair, which is
   // half what two scalar forms and an or cost. The map is a bijection, so no
   // probability leaves the lane that holds its score.
-  std::uint32_t probability[kKeyAtoms][4];
+  // The packed probabilities overwrite the lower half of the score register
+  // buffer, so the operand costs no second register array.
 #pragma unroll
-  for (int atom = 0; atom < kKeyAtoms; ++atom) {
-#pragma unroll
-    for (int reg = 0; reg < 4; ++reg) {
-      const int index = 8 * atom + 4 * (reg / 2) + 2 * (reg % 2);
-      const __nv_bfloat162 pair =
-          __floats2bfloat162_rn(score[index], score[index + 1]);
-      std::memcpy(&probability[atom][reg], &pair, sizeof(std::uint32_t));
-    }
+  for (int word = 0; word < kScoreSlots / 2; ++word) {
+    const __nv_bfloat162 pair =
+        __floats2bfloat162_rn(score.f[2 * word], score.f[2 * word + 1]);
+    std::memcpy(&score.u[word], &pair, sizeof(std::uint32_t));
   }
+  auto& probability =
+      *reinterpret_cast<std::uint32_t (*)[kKeyAtoms][4]>(score.u);
   hop::FencePacked<kKeyAtoms * 4>(&probability[0][0]);
   hop::Fence();
 #pragma unroll
   for (int atom = 0; atom < kKeyAtoms; ++atom) {
-    // The value tile is the transposed staging of `dim` rows by `kAtomN` keys,
-    // so one atom of the product steps it by one pass of the head width.
-    hop::ValueAtom(probability[atom],
-                   hop::MatrixDescriptor{value.bits + atom * AtomStep(kDim)},
-                   output);
+    // The value tile keeps the swizzled panel form the copy engine fills: the
+    // head width is contiguous, so it is an mn-major operand and one atom
+    // advances sixteen key rows of that panel.
+    hop::ValueAtom<hop::Major::kMN>(
+        probability[atom],
+        hop::MatrixDescriptor{value.bits + atom * kMnAtomUnits}, output);
   }
+  // The value product stays in flight across the step boundary. The next
+  // step's score product commits behind it and the wait there drains both, so
+  // the tensor pipe stays fed while the stage handoff runs.
   hop::Commit();
-  hop::Wait<0>();
 }
 
 // --- The tile ---------------------------------------------------------------
 
 // One block of `kBr` query rows of one `(batch, head)` pair. The producer
-// warpgroup issues four tiled copies a stage and runs the transposition of the
-// value tile; the two consumer warpgroups each own `kAtomM` query rows and run
-// one step a staged key tile.
+// warpgroup issues four tiled copies a stage into the swizzled panel form; the
+// two consumer warpgroups each own `kAtomM` query rows and run one step a
+// staged key tile. The value product reads its panel as an mn-major operand,
+// so no transposition pass stands between the copy and the product.
 //
 // The four maps are the two panels of the key tensor and the two of the value
 // tensor, each a rank-four map over `(head width, key, kv head, batch)` in the
 // swizzled form. They are built per call, as the warpgroup GEMM builds its own,
 // so a pointer that moves between layers needs no cache.
-__global__ __launch_bounds__(kThreads, 1) void HopperForwardKernel(
-    const AttentionParams params, const CudaBf16* __restrict__ q,
+__global__ __launch_bounds__(kThreads) void HopperForwardKernel(
+    const AttentionParams params, const __grid_constant__ CUtensorMap query_low,
+    const __grid_constant__ CUtensorMap query_high,
     const __grid_constant__ CUtensorMap key_low,
     const __grid_constant__ CUtensorMap key_high,
     const __grid_constant__ CUtensorMap value_low,
@@ -388,16 +356,19 @@ __global__ __launch_bounds__(kThreads, 1) void HopperForwardKernel(
   char* query = smem;
   char* keys = query + kConsumers * kQueryBytes;
   char* values = keys + kStages * kKeyBytes;
-  char* raw = values + kStages * kValueBytes;
 
+  __shared__ __align__(8) std::uint64_t query_filled;
   __shared__ __align__(8) std::uint64_t filled[kStages];
-  __shared__ __align__(8) std::uint64_t ready[kStages];
   __shared__ __align__(8) std::uint64_t released[kStages];
 
   const int seq = params.seq;
   const int heads = params.num_heads;
   const int kv_len = params.kv_len > 0 ? params.kv_len : seq;
-  const int t0 = static_cast<int>(blockIdx.x) * kBr;
+  // Schedule the long query blocks first within each group, so the group's
+  // key/value data stays hot in L2 and the last block of a group is short.
+  const int qblock =
+      static_cast<int>(gridDim.x) - 1 - static_cast<int>(blockIdx.x);
+  const int t0 = qblock * kBr;
   const int h = static_cast<int>(blockIdx.y);
   const int b = static_cast<int>(blockIdx.z);
   const int kvh = cuda_kernels::KvHeadDev(h, heads, params.num_kv_heads);
@@ -424,69 +395,54 @@ __global__ __launch_bounds__(kThreads, 1) void HopperForwardKernel(
   const int visible_tiles = last_tile - first_tile + 1;
 
   if (threadIdx.x == 0) {
+    hop::BarrierInit(&query_filled, 1);
     for (int stage = 0; stage < kStages; ++stage) {
-      // One arrival the copies complete, one the producer states when the stage
-      // reads, and one a consumer thread of the block.
+      // One arrival the transaction bytes complete, and one for every consumer
+      // thread when it releases the stage.
       hop::BarrierInit(&filled[stage], 1);
-      hop::BarrierInit(&ready[stage], 1);
       hop::BarrierInit(&released[stage], kConsumers * hop::kWarpgroupThreads);
     }
   }
 
-  // The query tile of every consumer warpgroup, staged by the threads of the
-  // producer warpgroup before the roles split. The stream layout of the model
-  // and the head-major layout of the fused preparation differ in one stride, so
-  // both are staged by the same pass.
-  if (warpgroup == 0) {
-    const int q_row_stride = params.q_head_major ? kDim : heads * kDim;
-    for (int tile = 0; tile < kConsumers; ++tile) {
-      const int first_row = t0 + tile * kAtomM;
-      const std::size_t base =
-          params.q_head_major
-              ? (static_cast<std::size_t>(b) * heads + h) * seq + first_row
-              : (static_cast<std::size_t>(b) * seq + first_row) * heads + h;
-      const int valid_rows =
-          first_row < seq
-              ? (seq - first_row < kAtomM ? seq - first_row : kAtomM)
-              : 0;
-      StageResidentTile<kAtomM>(query + tile * kQueryBytes, q + base * kDim,
-                                q_row_stride, valid_rows,
-                                static_cast<int>(threadIdx.x));
-    }
-  }
   __syncthreads();
 
   if (warpgroup == 0) {
-    // The producer: every copy, no product.
+    // The producer: every copy, no product, and no transposition. The copies
+    // fill the value ring directly in the swizzled panel form the mn-major
+    // value operand reads, so one thread issues the stages without waiting for
+    // their bytes; the consumer waits the stage's filled barrier itself.
     hop::RegistersGive<kProducerRegisters>();
-    for (int tile = 0; tile < visible_tiles; ++tile) {
-      const int stage = tile % kStages;
-      const unsigned phase = static_cast<unsigned>((tile / kStages) & 1);
-      if (threadIdx.x == 0) {
+    if (threadIdx.x == 0) {
+      // The copy engine fills the query tile of both consumer warpgroups in
+      // the swizzled panel form the score product reads. Its bytes overlap
+      // the first key and value copies.
+      hop::BarrierExpectTx(&query_filled, kConsumers * kQueryBytes);
+      for (int tile = 0; tile < kConsumers; ++tile) {
+        const int first_row = t0 + tile * kAtomM;
+        const int q_coordinates[4] = {0, params.q_head_major ? first_row : h,
+                                      params.q_head_major ? h : first_row, b};
+        char* q_stage = query + tile * kQueryBytes;
+        hop::TmaLoad<4>(q_stage, query_low, q_coordinates, &query_filled);
+        hop::TmaLoad<4>(q_stage + kQueryPanelBytes, query_high, q_coordinates,
+                        &query_filled);
+      }
+      for (int tile = 0; tile < visible_tiles; ++tile) {
+        const int stage = tile % kStages;
+        const unsigned phase = static_cast<unsigned>((tile / kStages) & 1);
         if (tile >= kStages) {
           hop::BarrierWait(&released[stage], static_cast<int>(phase ^ 1u));
         }
         hop::BarrierExpectTx(&filled[stage], kStageBytes);
         const int coordinates[4] = {0, kvh, (first_tile + tile) * kAtomN, b};
         char* key_stage = keys + stage * kKeyBytes;
-        char* value_stage = raw + stage * kValueBytes;
+        char* value_stage = values + stage * kValueBytes;
         hop::TmaLoad<4>(key_stage, key_low, coordinates, &filled[stage]);
         hop::TmaLoad<4>(key_stage + kPanelBytes, key_high, coordinates,
                         &filled[stage]);
         hop::TmaLoad<4>(value_stage, value_low, coordinates, &filled[stage]);
         hop::TmaLoad<4>(value_stage + kPanelBytes, value_high, coordinates,
                         &filled[stage]);
-        hop::BarrierWait(&filled[stage], static_cast<int>(phase));
       }
-      // The whole producer warpgroup waits the copies and runs the
-      // transposition, so the consumers issue no staging instruction and never
-      // wait on a global load.
-      hop::NamedBarrier<hop::kWarpgroupThreads>(1);
-      StageTransposeValue(values + stage * kValueBytes,
-                          raw + stage * kValueBytes,
-                          static_cast<int>(threadIdx.x));
-      hop::NamedBarrier<hop::kWarpgroupThreads>(1);
-      if (threadIdx.x == 0) hop::BarrierArrive(&ready[stage]);
     }
     return;
   }
@@ -499,8 +455,8 @@ __global__ __launch_bounds__(kThreads, 1) void HopperForwardKernel(
   const float log2_scale = scale * kLog2e;
   const int qpos_base = qpos_min + consumer * kAtomM;
   const long long stats_stride = seq;
-  const MaskBounds mask{static_cast<long long>(kv_len), params.causal ? 1 : 0,
-                        params.window_left, params.window_right};
+  const MaskBounds mask{kv_len, params.causal ? 1 : 0, params.window_left,
+                        params.window_right};
 
   float running_max[2] = {kNegInf, kNegInf};
   float running_sum[2] = {0.0f, 0.0f};
@@ -509,28 +465,37 @@ __global__ __launch_bounds__(kThreads, 1) void HopperForwardKernel(
   for (int i = 0; i < kOutputSlots; ++i) output[i] = 0.0f;
   hop::FenceAccumulator<kOutputSlots>(output);
 
-  const hop::MatrixDescriptor query_tile =
-      hop::MakeMatrixDescriptor(query + consumer * kQueryBytes, kLboBytes,
-                                kSboBytes, hop::OperandLayout::kInterleaved);
+  const hop::MatrixDescriptor query_tile = hop::MakeMatrixDescriptor(
+      query + consumer * kQueryBytes, kSwizzledLeadingBytes,
+      kSwizzledStrideBytes, hop::OperandLayout::kSwizzled128);
   hop::DeclareSharedOperand(query + consumer * kQueryBytes, kQueryBytes);
+  hop::BarrierWait(&query_filled, 0);
+  hop::FenceAsyncShared();
 
+  int pending_stage = -1;
   for (int tile = 0; tile < visible_tiles; ++tile) {
     const int stage = tile % kStages;
     const int key_base = (first_tile + tile) * kAtomN;
-    hop::BarrierWait(&ready[stage], (tile / kStages) & 1);
+    hop::BarrierWait(&filled[stage], (tile / kStages) & 1);
     hop::FenceAsyncShared();
     // The swizzled key tile is the copy engine's form and the descriptor states
     // it with a leading offset of sixteen bytes and a stride of one kilobyte.
     const hop::MatrixDescriptor key_tile = hop::MakeMatrixDescriptor(
         keys + stage * kKeyBytes, kSwizzledLeadingBytes, kSwizzledStrideBytes,
         hop::OperandLayout::kSwizzled128);
-    const hop::MatrixDescriptor value_tile =
-        hop::MakeMatrixDescriptor(values + stage * kValueBytes, kLboBytes,
-                                  kSboBytes, hop::OperandLayout::kInterleaved);
-    const bool full = TileFullyVisible(params, qpos_base, key_base,
-                                       key_base + kAtomN - 1, kv_len) &&
-                      TileFullyVisible(params, qpos_base + kAtomM - 1, key_base,
-                                       key_base + kAtomN - 1, kv_len);
+    const hop::MatrixDescriptor value_tile = hop::MakeMatrixDescriptor(
+        values + stage * kValueBytes, MnLeadingBytes(kAtomN),
+        kSwizzledStrideBytes, hop::OperandLayout::kSwizzled128, 0,
+        hop::Major::kMN);
+    const int key_end = key_base + kAtomN - 1;
+    bool full = key_end < kv_len;
+    if (params.causal || params.window_right >= 0) {
+      const int right = params.causal ? 0 : params.window_right;
+      full = full && key_end - qpos_base <= right;
+    }
+    if (params.window_left >= 0) {
+      full = full && qpos_base + kAtomM - 1 - key_base <= params.window_left;
+    }
     if (full) {
       FlashStep<false>(query_tile, key_tile, value_tile, log2_scale, lane,
                        qpos_base, key_base, mask, running_max, running_sum,
@@ -540,7 +505,17 @@ __global__ __launch_bounds__(kThreads, 1) void HopperForwardKernel(
                       qpos_base, key_base, mask, running_max, running_sum,
                       output);
     }
-    hop::BarrierArrive(&released[stage]);
+    // The score wait inside this step drained the previous step's value
+    // product, so its ring stage is free now. The current stage stays held
+    // until the next step's score wait drains this step's value product.
+    if (pending_stage >= 0) {
+      hop::BarrierArrive(&released[pending_stage]);
+    }
+    pending_stage = stage;
+  }
+  hop::Wait<0>();
+  if (pending_stage >= 0) {
+    hop::BarrierArrive(&released[pending_stage]);
   }
 
   // The epilogue: an output row is scaled by `1 / row_sum`, and the lane that
@@ -560,16 +535,24 @@ __global__ __launch_bounds__(kThreads, 1) void HopperForwardKernel(
   float inverse[2];
 #pragma unroll
   for (int slot = 0; slot < 2; ++slot) {
+#ifdef NANOCHAT_HOPPER_EMU_ARM
     inverse[slot] = running_sum[slot] > 0.0f ? 1.0f / running_sum[slot] : 0.0f;
+#else
+    float inv;
+    asm("rcp.approx.ftz.f32 %0, %1;" : "=f"(inv) : "f"(running_sum[slot]));
+    inverse[slot] = running_sum[slot] > 0.0f ? inv : 0.0f;
+#endif
   }
 #pragma unroll
   for (int group = 0; group < kOutputSlots / 4; ++group) {
     const int offset = 8 * group + quad_column;
 #pragma unroll
-    for (int half = 0; half < 4; ++half) {
-      const int slot = half / 2;
-      staged[(row_first + 8 * slot) * kEpilogueStride + offset + (half % 2)] =
-          cuda_kernels::ToComputeDev(output[4 * group + half] * inverse[slot]);
+    for (int slot = 0; slot < 2; ++slot) {
+      const __nv_bfloat162 pair = __floats2bfloat162_rn(
+          output[4 * group + 2 * slot] * inverse[slot],
+          output[4 * group + 2 * slot + 1] * inverse[slot]);
+      *reinterpret_cast<__nv_bfloat162*>(
+          &staged[(row_first + 8 * slot) * kEpilogueStride + offset]) = pair;
     }
   }
   // One consumer warpgroup at a time, on its own numbered barrier.
@@ -658,7 +641,7 @@ bool MakePanelMap(CUtensorMap* map, const void* source, int panel, int kv_len,
   const CUresult status = EncodeTiled()(
       map, CU_TENSOR_MAP_DATA_TYPE_BFLOAT16, 4, const_cast<void*>(base), dims,
       strides, box, element, CU_TENSOR_MAP_INTERLEAVE_NONE,
-      CU_TENSOR_MAP_SWIZZLE_128B, CU_TENSOR_MAP_L2_PROMOTION_NONE,
+      CU_TENSOR_MAP_SWIZZLE_128B, CU_TENSOR_MAP_L2_PROMOTION_L2_256B,
       CU_TENSOR_MAP_FLOAT_OOB_FILL_NONE);
   if (status != CUDA_SUCCESS) {
     std::fprintf(stderr,
@@ -718,6 +701,42 @@ void SelectAttentionArm(AttentionArm arm) { g_named_arm = arm; }
 
 namespace {
 
+//: Both panels of one query tensor, in either the model stream layout
+//: `[batch, seq, heads, dim]` or the head-major layout
+//: `[batch, heads, seq, dim]`. The box holds sixty-four query rows.
+void MakeQueryMaps(CUtensorMap* low, CUtensorMap* high, const void* source,
+                   int seq, int heads, int batch, bool head_major) {
+  const cuuint64_t dims[4] = {64,
+                              static_cast<cuuint64_t>(head_major ? seq : heads),
+                              static_cast<cuuint64_t>(head_major ? heads : seq),
+                              static_cast<cuuint64_t>(batch)};
+  const cuuint64_t strides[3] = {
+      static_cast<cuuint64_t>(kDim) * sizeof(CudaBf16),
+      static_cast<cuuint64_t>(head_major ? seq : heads) * kDim *
+          sizeof(CudaBf16),
+      static_cast<cuuint64_t>(seq) * heads * kDim * sizeof(CudaBf16)};
+  const cuuint32_t box[4] = {
+      64, static_cast<cuuint32_t>(head_major ? kAtomM : 1),
+      static_cast<cuuint32_t>(head_major ? 1 : kAtomM), 1};
+  const cuuint32_t element[4] = {1, 1, 1, 1};
+  const auto encode = [&](CUtensorMap* map, int panel) {
+    const void* base = static_cast<const char*>(source) +
+                       static_cast<std::size_t>(panel) * 128;
+    const CUresult status = EncodeTiled()(
+        map, CU_TENSOR_MAP_DATA_TYPE_BFLOAT16, 4, const_cast<void*>(base), dims,
+        strides, box, element, CU_TENSOR_MAP_INTERLEAVE_NONE,
+        CU_TENSOR_MAP_SWIZZLE_128B, CU_TENSOR_MAP_L2_PROMOTION_L2_256B,
+        CU_TENSOR_MAP_FLOAT_OOB_FILL_NONE);
+    if (status != CUDA_SUCCESS) {
+      std::fprintf(stderr, "fatal: a query tensor map was refused (%d)\n",
+                   static_cast<int>(status));
+      std::exit(1);
+    }
+  };
+  encode(low, /*panel=*/0);
+  encode(high, /*panel=*/1);
+}
+
 // Requests the opt-in shared-memory budget of the tile once, then launches it.
 void ConfigureHopperSharedMemory() {
   static const bool configured = [] {
@@ -772,10 +791,14 @@ void LaunchHopperAttention(const AttentionParams& params, const ComputeType* q,
   const CudaBf16* key = reinterpret_cast<const CudaBf16*>(k);
   const CudaBf16* value = reinterpret_cast<const CudaBf16*>(v);
 
+  CUtensorMap query_low{};
+  CUtensorMap query_high{};
   CUtensorMap key_low{};
   CUtensorMap key_high{};
   CUtensorMap value_low{};
   CUtensorMap value_high{};
+  MakeQueryMaps(&query_low, &query_high, q, params.seq, params.num_heads,
+                params.batch, params.q_head_major);
   MakePanelMap(&key_low, key, /*panel=*/0, kv_len, kv_heads, params.batch);
   MakePanelMap(&key_high, key, /*panel=*/1, kv_len, kv_heads, params.batch);
   MakePanelMap(&value_low, value, /*panel=*/0, kv_len, kv_heads, params.batch);
@@ -783,8 +806,8 @@ void LaunchHopperAttention(const AttentionParams& params, const ComputeType* q,
 
   const dim3 grid((params.seq + kBr - 1) / kBr, params.num_heads, params.batch);
   cuda_backend::Launch(HopperForwardKernel, grid, dim3(kThreads), kSharedBytes,
-                       params, reinterpret_cast<const CudaBf16*>(q), key_low,
-                       key_high, value_low, value_high, out, stats);
+                       params, query_low, query_high, key_low, key_high,
+                       value_low, value_high, out, stats);
 }
 
 }  // namespace kernels

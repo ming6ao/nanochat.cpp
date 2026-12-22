@@ -370,21 +370,17 @@ void RunCase(const Case& kase) {
     }
   }
   const std::int64_t window_reads = ::nanochat::emu::WindowReads();
-  EXPECT_GT(window_reads, 0)
+  // Every operand is a declared region now: the copy engine fills the query,
+  // key, and value rings directly in their staged forms, so no hand-staged
+  // value tile reaches the window. A window read would mean an operand lost its
+  // declaration; the element count states that the products actually read.
+  EXPECT_EQ(window_reads, 0)
       << "attention_hopper: " << kase.name << " (" << OrderName()
-      << "): the value ring resolved through no window read";
-  // A read the window answered is a read no declaration bounded. The tile
-  // declares its two query panels and its key ring registers the boxes a tiled
-  // copy fills, so the one operand the window answers for is the value tile it
-  // transposed itself: one of the three descriptor operands of an element step,
-  // and a third of the reads. A declared operand that took the window stops the
-  // run before this point, so a wrong number here is a read count that moved or
-  // an operand that lost its declaration.
-  EXPECT_EQ(element_reads, 3 * window_reads)
+      << "): " << window_reads
+      << " reads resolved through the window instead of a declaration";
+  EXPECT_GT(element_reads, 0)
       << "attention_hopper: " << kase.name << " (" << OrderName()
-      << "): " << element_reads << " element reads and " << window_reads
-      << " window reads, which is not the three-one split of the "
-         "tile's operands";
+      << "): the products read no elements";
   std::printf(
       "attention_hopper: %-29s %-10s %-5s (window reads %lld, element reads "
       "%lld)\n",

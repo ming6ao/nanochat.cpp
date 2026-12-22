@@ -118,7 +118,7 @@ Each row of the counter table also carries three non-arithmetic fields:
 | the layout copies | A copy | Not applicable | The operand size | One per copy |
 | the attention scores | `4 * h * d * w` forward over the window `w` | The attention precision | The score matrix | One per tile group |
 | the attention output | `4 * h * d * w` forward | The attention precision | The probability matrix | One per tile group |
-| the attention backward | `8 * h * d * w` | The attention precision | The score and probability matrices | One per tile group |
+| the attention backward | `10 * h * d * w` | The attention precision | The score and probability matrices | One per tile group |
 | the norms and the pointwise steps | A row pass | The compute precision | The row buffers | One per call |
 | the classifier | A row pass over the vocabulary | fp32 | The logits | One per call |
 | the embedding | A gather and a scatter | The compute precision | The table rows | One per call |
@@ -126,7 +126,13 @@ Each row of the counter table also carries three non-arithmetic fields:
 | the Muon orthogonalisation | Three GEMMs per Newton-Schulz iteration | The compute type | The gradient and the update | One per matrix |
 
 Here `p` is the matrix parameter count, `t` the token count, `h` the head
-count, `d` the head width, and `w` the effective window.
+count, `d` the head width, and `w` the effective window. The window is the
+number of visible pairs per row after the causal ramp, not the flat maximum:
+a full causal layer contributes a triangle and a windowed layer ramps up to
+its window. The backward count is five products of two operations each: the
+score recomputation, the output-gradient product, and the query, key, and
+value gradients. Four products would assume a saved probability matrix, which
+the attention operand bytes below do not carry.
 
 ## The precision assignment
 
@@ -350,16 +356,16 @@ billion tokens on eight H100 GPUs.
 | The matrix multiplies | 54 min | 28 min | 28 min |
 | The quantization cast, fused | — | 13 min | 13 min |
 | The fp8 layout copies | — | 1 min | About 0 |
-| The attention, bf16 | 5 min | 5 min | 5 min |
+| The attention, bf16 | 4 min | 4 min | 4 min |
 | The gradient sync | 1.5 min | 1.5 min | 1.5 min |
-| **Subtotal** | **61 min** | **48 min** | **47 min** |
+| **Subtotal** | **60 min** | **48 min** | **47 min** |
 | The row kernels: the norms, the pointwise steps, the classifier, the embedding | 6 min | 6 min | 6 min |
 | The optimizer state and the Muon orthogonalisation | 3 min | 3 min | 3 min |
-| **Step bound** | **70 min** | **57 min** | **56 min** |
+| **Step bound** | **69 min** | **56 min** | **56 min** |
 
 Every figure comes from `tools/nanochat roofline` with `--muon-ns-steps 5`,
 and the reference column adds `--reference-copies`. The three columns model
-one step of 757.1 ms, 612.1 ms, and 606.8 ms.
+one step of 748.4 ms, 603.4 ms, and 598.1 ms.
 
 Three results follow.
 
@@ -376,7 +382,7 @@ Three results follow.
    disappears. The row prices the weight only; the reference also copies
    activations, which the counter table does not carry.
 
-The fp32 fused attention tile would change the attention row from 5 minutes to
+The fp32 fused attention tile would change the attention row from 4 minutes to
 120 or 240 minutes. See
 [attention.md](attention.md).
 
@@ -443,23 +449,23 @@ The report at bf16:
 
 | Term | Bound (ms) | Share |
 |---|---:|---:|
-| The matrix multiplies | 136.18 | 72.5% |
-| The Muon orthogonalisation | 10.71 | 5.7% |
-| The norms and the pointwise steps | 15.28 | 8.1% |
-| The attention | 18.21 | 9.7% |
+| The matrix multiplies | 136.18 | 74.4% |
+| The Muon orthogonalisation | 10.71 | 5.9% |
+| The norms and the pointwise steps | 15.28 | 8.4% |
+| The attention | 13.21 | 7.2% |
 | The optimizer state traffic | 3.13 | 1.7% |
-| The classifier | 4.33 | 2.3% |
+| The classifier | 4.33 | 2.4% |
 | The embedding | 0.09 | 0.0% |
-| **Step bound** | **187.92** | 100% |
+| **Step bound** | **182.92** | 100% |
 
 The command is `tools/nanochat roofline --precision bf16`, and `harness_test`
-pins these numbers. The step is 55296 tokens, so the bound reads 294,255
-tokens per second. That is 81.4 percent of the model peak and 5.7 percent of
+pins these numbers. The step is 55296 tokens, so the bound reads 302,291
+tokens per second. That is 80.9 percent of the model peak and 5.7 percent of
 the optimizer peak, and the reference budget of 5.84 billion tokens is 105,614
 steps.
 
-`--muon-ns-steps 0` reports the model alone: 177.21 ms, 312,041 tokens per
-second, and 86.35 percent. The difference between the two rows is the whole of
+`--muon-ns-steps 0` reports the model alone: 172.21 ms, 321,093 tokens per
+second, and 85.95 percent. The difference between the two rows is the whole of
 the optimizer's arithmetic, and a throughput number quoted without stating
 which row it came from is ambiguous by 6 percent.
 
@@ -578,16 +584,16 @@ tools/nanochat roofline --devices 8 --device h100 --precision fp8 --layers 24 \
 
 | Number | At the bound |
 |---|---:|
-| The forward phase | 217.6 ms |
-| The backward phase | 340.1 ms |
+| The forward phase | 212.6 ms |
+| The backward phase | 336.4 ms |
 | The optimizer phase | 33.0 ms |
 | The gradient sync | 16.1 ms |
-| The step bound | 606.8 ms |
-| The run bound over 5,570 steps | 3,380 s (56.3 min) |
-| Tokens per second | 1,727,927 |
-| Model FLOP utilization | 56.4% |
-| Muon FLOP utilization | 4.3% |
-| The weighted peak | 1,827 TFLOP/s |
+| The step bound | 598.1 ms |
+| The run bound over 5,570 steps | 3,332 s (55.5 min) |
+| Tokens per second | 1,753,070 |
+| Model FLOP utilization | 55.8% |
+| Muon FLOP utilization | 4.4% |
+| The weighted peak | 1,849 TFLOP/s |
 
 The forward and the backward phase carry 92% of the step. A measured `fwd_ms`
 plus `bwd_ms` above 558 ms is the first thing to explain. The per-row `mfu`
@@ -732,9 +738,9 @@ The three benchmark anchors of
 
 | Revision | Device | Build | Precision | Configuration | Bound | Measured | Fraction | Validated on | Gap cause |
 |---|---|---|---|---|---|---|---|---|---|
-| `473108e` | 1 x H100 | bf16 | bf16 | small anchor: d8, hidden 512, sequence 2048, batch 116, grad-accum 1 | 100.77 ms | 294.35 ms | 0.342 | NVIDIA H100 80GB HBM3 | Three runs of twelve timed steps after three warm-up steps; run range 294.34 to 294.71 ms; model MFU 23.87 percent, 236.1 model TFLOP/s, 237,568 tokens per step; peak memory 72,689 MiB, 89.1 percent of the device total |
-| `473108e` | 1 x H100 | bf16 | bf16 | medium anchor: d20, hidden 1280, sequence 2048, batch 27, grad-accum 1 | 187.92 ms | 434.97 ms | 0.432 | NVIDIA H100 80GB HBM3 | Three runs; run range 434.74 to 435.32 ms; model MFU 35.19 percent, 348.0 model TFLOP/s, 55,296 tokens per step; peak memory 71,725 MiB, 87.9 percent |
-| `473108e` | 1 x H100 | bf16 | bf16 | large anchor: d24, hidden 1536, sequence 1024, batch 30, grad-accum 1 | 194.83 ms | 442.16 ms | 0.441 | NVIDIA H100 80GB HBM3 | Three runs; run range 441.96 to 442.41 ms; model MFU 32.35 percent, 319.9 model TFLOP/s, 30,720 tokens per step; peak memory 74,683 MiB, 91.6 percent |
+| `473108e` | 1 x H100 | bf16 | bf16 | small anchor: d8, hidden 512, sequence 2048, batch 116, grad-accum 1 | 95.15 ms | 294.35 ms | 0.323 | NVIDIA H100 80GB HBM3 | Three runs of twelve timed steps after three warm-up steps; run range 294.34 to 294.71 ms; model MFU 23.87 percent, 236.1 model TFLOP/s, 237,568 tokens per step; peak memory 72,689 MiB, 89.1 percent of the device total |
+| `473108e` | 1 x H100 | bf16 | bf16 | medium anchor: d20, hidden 1280, sequence 2048, batch 27, grad-accum 1 | 182.92 ms | 434.97 ms | 0.421 | NVIDIA H100 80GB HBM3 | Three runs; run range 434.74 to 435.32 ms; model MFU 35.19 percent, 348.0 model TFLOP/s, 55,296 tokens per step; peak memory 71,725 MiB, 87.9 percent |
+| `473108e` | 1 x H100 | bf16 | bf16 | large anchor: d24, hidden 1536, sequence 1024, batch 30, grad-accum 1 | 188.22 ms | 442.16 ms | 0.426 | NVIDIA H100 80GB HBM3 | Three runs; run range 441.96 to 442.41 ms; model MFU 32.35 percent, 319.9 model TFLOP/s, 30,720 tokens per step; peak memory 74,683 MiB, 91.6 percent |
 
 The small and large anchor rows come from the `step_bench_anchor_small` and
 `step_bench_anchor_large` entries of `docs/baselines.json`. The medium
@@ -755,16 +761,16 @@ family entries at the same shape bind the phases to measured kernels.
 
 | Phase | Measured (ms) | Bound (ms) | Fraction |
 |---|---:|---:|---:|
-| Forward | 133.81 | 61.31 | 0.458 |
-| Backward | 261.55 | 112.77 | 0.431 |
+| Forward | 133.81 | 59.02 | 0.441 |
+| Backward | 261.55 | 110.06 | 0.421 |
 | Optimizer | 31.96 | 13.84 | 0.433 |
-| **Step** | **428.67** | **187.92** | **0.438** |
+| **Step** | **428.67** | **182.92** | **0.427** |
 
 The family measurements at the medium anchor shape:
 
 | Family | Measured (ms) | Bound (ms) | Fraction |
 |---|---:|---:|---:|
-| Attention, mixed forward and backward | 55.54 | 18.21 | 0.328 |
+| Attention, mixed forward and backward | 40.27 | 13.21 | 0.328 |
 | Optimizer stage, Muon with AdamW beside it | 31.16 | 13.84 | 0.444 |
 | Classifier, forward and backward | 15.01 | 4.33 | 0.288 |
 | Embedding, forward and backward | 0.80 | 0.09 | 0.113 |
@@ -776,17 +782,17 @@ The family measurements at the medium anchor shape:
 Three results follow.
 
 1. **The GEMM and the optimizer hold most of the gap.** The model GEMM rows
-   are 72.5 percent of the bound, and the optimizer stage reads 27.60 ms
+   are 74.4 percent of the bound, and the optimizer stage reads 27.60 ms
    against 13.84 ms. The medium step reads 35.70 percent model MFU.
-2. **Attention is the furthest family from its bound.** The mixed forward and
-   backward pair reads 55.54 ms against 18.21 ms, which is 0.328 of the bound.
-   The classifier reads 15.01 ms against 4.33 ms, and the smear backward alone
-   reads 6.99 ms at 0.018 of the memory peak.
+2. **Attention remains the furthest large family from its bound.** The mixed
+   forward and backward pair reads 40.27 ms against 13.21 ms, which is 0.328 of
+   the bound. The classifier reads 15.01 ms against 4.33 ms, and the smear
+   backward alone reads 6.99 ms at 0.018 of the memory peak.
 3. **The step is device bound.** The data phase is 0.002 ms of the step. The
    forward and backward phases read 133.81 and 261.55 ms against bounds of
-   61.31 and 112.77 ms.
+   59.02 and 110.06 ms.
 
-At the current rates, the step reaches 0.438 of the bound. The measured
+At the current rates, the step reaches 0.427 of the bound. The measured
 families state where the gap is: the GEMM first, the optimizer stage next, and
 the attention and classifier passes beside them.
 
@@ -862,8 +868,8 @@ A dated record of a real run, newest first.
 
 `tools/nanochat roofline` now models the medium anchor shape: 20 layers,
 hidden 1280, 10 query heads, 5 key-value heads, sequence 2048, batch 27. The
-bf16 bound is 187.92 ms at 55296 tokens per step, 294,255 tokens per second,
-and 81.4 percent model MFU. The reference budget of 5.84 billion tokens is
+bf16 bound is 182.92 ms at 55296 tokens per step, 302,291 tokens per second,
+and 80.9 percent model MFU. The reference budget of 5.84 billion tokens is
 105,614 steps.
 
 The medium anchor step benchmark is 428.67 ms, 353.0 model TFLOP/s,

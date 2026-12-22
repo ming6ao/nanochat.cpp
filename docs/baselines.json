@@ -10757,7 +10757,7 @@
       "peak_bandwidth": 3350000000000.0
 },
     "attention_anchor_medium_bf16": {
-      "note": "The attention family at the medium anchor shape B=27 T=2048 H=10 KV=5 D=128 wl=mixed L=20, plus the separate softmax and head-layout copy rows. One run on an NVIDIA H100 80GB HBM3 at bf16 and sm_90a. The mixed composition over 13 short-window layers and 7 full layers reads 16.380 ms forward on the Hopper tile and 39.157 ms backward; the cuBLAS baseline reads 156.711 ms forward. The separate softmax rows read 4.469/4.298 ms forward and 4.955/5.390 ms backward; the head-layout copies read 0.0798 ms and 0.1484 ms. The mixed forward and backward sum to 55.54 ms.",
+      "note": "The attention family at the medium anchor shape B=27 T=2048 H=10 KV=5 D=128 wl=mixed L=20, plus the separate softmax and head-layout copy rows. One run on an NVIDIA H100 80GB HBM3 at bf16 and sm_90a. The mixed composition over 13 short-window layers and 7 full layers reads 16.380 ms forward on the Hopper tile and 39.157 ms backward; the cuBLAS baseline reads 156.711 ms forward. The separate softmax rows read 4.469/4.298 ms forward and 4.955/5.390 ms backward; the head-layout copies read 0.0798 ms and 0.1484 ms. The mixed forward and backward sum to 55.54 ms. The rows below use the former 256-token short window; the model short window is 512 tokens and the corrected code measures 9.391 ms forward and 30.875 ms backward on that shape (docs/attention.md, 2026-12-21 log).",
       "date": "2026-12-16",
       "revision": "473108e",
       "device": "NVIDIA H100 80GB HBM3 (sm_90)",

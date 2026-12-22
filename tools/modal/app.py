@@ -2731,6 +2731,34 @@ def profile_muon_h100(argv_json: str = "[]") -> str:
 
 
 @_job(H100, 1800, image=profile_image_for(H100))
+def profile_attention_h100(argv_json: str = "[]") -> str:
+    """Profile the attention benchmark with CUPTI on the H100 leg.
+
+    The benchmark states one document over its rows, so ``--shapes`` and
+    ``--paths`` select the kernels in the trace. The kernel sums name the
+    forward tile, the row-dot pass, the query-gradient kernel, and the
+    key-and-value-gradient kernel, and they state the share of a call each one
+    owns.
+
+        modal run tools/modal/app.py::gpu_job --name attention_profile \
+            --argv '["--shapes","medium","--paths","bwd","--iters","1",
+            "--rounds","1"]'
+    """
+    build = subprocess.run(
+        ["bash", "-c", probe_build_command(H100, ATTENTION_BENCH_TARGET)],
+        env=worker_env(package_source()), capture_output=True, text=True,
+        check=False)
+    if build.returncode != 0:
+        return json.dumps({"stage": "build",
+                           "status": int(build.returncode),
+                           "tail": process_tail(build, lines=20)},
+                          sort_keys=True)
+    return _profile_in_image(
+        ["tools/nanochat", "run", "t1-gpu", "--", ATTENTION_BENCH_BIN],
+        argv_json, "attention_profile")
+
+
+@_job(H100, 1800, image=profile_image_for(H100))
 def profile_gemm_h100(argv_json: str = "[]") -> str:
     """Profile the hand GEMM benchmark with CUPTI on the H100 leg.
 
@@ -3623,6 +3651,9 @@ GPU_JOBS = {
     "muon_profile": GpuJob(profile_muon_h100,
                             "the Muon stage's kernel-time profile",
                             takes_argv=True),
+    "attention_profile": GpuJob(profile_attention_h100,
+                                 "the attention kernels' CUPTI time profile",
+                                 takes_argv=True),
     "eval_bench": GpuJob(bench_eval_h100,
                           "the forward-only evaluation path at one batch",
                           takes_argv=True),

@@ -231,10 +231,11 @@ TEST(PerformanceModelTest, Depth24Bound) {
   const double cast_min =
       RowSeconds(estimate, "quantization_cast") * steps / 60.0;
   const double sync_min = estimate.sync_seconds * steps / 60.0;
-  // The table infp8 column.
+  // The table in the fp8 column, with the attention bound over visible causal
+  // pairs and the five products a fused backward recomputes.
   ExpectNear(matmul_min, 27.0, 1.5, "depth-24 fp8 matrix bound");
   ExpectNear(cast_min, 13.0, 1.5, "depth-24 cast bound");
-  ExpectNear(attention_min, 5.0, 0.8, "depth-24 attention bound");
+  ExpectNear(attention_min, 3.85, 0.4, "depth-24 attention bound");
   ExpectNear(sync_min, 1.5, 0.8, "depth-24 sync bound");
   ExpectNear(matmul_min + cast_min + attention_min + sync_min, 47.0, 3.0,
              "depth-24 fp8 subtotal");
@@ -278,11 +279,11 @@ TEST(PerformanceModelTest, ReportNumbers) {
   // 16 x 2048 x 4 micro-batches x 8 devices.
   EXPECT_TRUE(estimate.tokens_per_step == 1048576)
       << "the depth-24 step moves 1048576 tokens";
-  ExpectNear(estimate.tokens_per_second, 1727927.0, 5000.0,
+  ExpectNear(estimate.tokens_per_second, 1762610.0, 5000.0,
              "the tokens per second at the bound");
-  ExpectNear(estimate.weighted_peak_flops, 1827.2e12, 1.0e12,
+  ExpectNear(estimate.weighted_peak_flops, 1857.6e12, 1.0e12,
              "the precision-weighted peak");
-  ExpectNear(estimate.model_mfu, 0.5645, 0.002, "the model MFU at the bound");
+  ExpectNear(estimate.model_mfu, 0.5557, 0.002, "the model MFU at the bound");
 
   // The optimizer state is replicated, so it travels in full on every device.
   const nanochat::ParamBreakdown params = nanochat::CountParams(config);

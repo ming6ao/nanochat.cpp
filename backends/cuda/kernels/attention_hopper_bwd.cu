@@ -35,13 +35,13 @@
 // runs the same form, so the instruction is proven; what is new here is its use
 // on an attention ring.
 //
-// **The row dot.** `row_dot = sum over the head width of dO * O` is the one
-// value no single pass produces, and it is also the per-row error correction
-// the score gradient subtracts. The seam carries the forward output, so the
-// pass of `attention_row_dot.cu` states it once, in the caller, and both
-// kernels read it. That is why each kernel walks its ring once and not twice,
-// and it is also why this file takes the buffer and never computes it: an
-// emulated run states the same value from a double-precision reference.
+// **The row dot.** `row_dot = sum over the head width of dO * O` is the
+// per-row error correction the score gradient subtracts. When the seam gives
+// the forward output, the query-gradient kernel computes the dot while it
+// stages the output gradient and writes the prepared statistics for the
+// key-and-value kernel. A caller that states no output hands in a row-dot
+// buffer and both kernels read its row-dot plane; an emulated run states the
+// same value from a double-precision reference.
 //
 // **The numerics.** `dS` is exact in fp32 and rounds to bf16 as an operand, and
 // `P^T` rounds the same way for the value-gradient product. The device oracle
@@ -80,22 +80,17 @@ namespace nanochat {
 namespace kernels {
 namespace {
 
-using hopper_tile::AtomStep;
-using hopper_tile::InterleavedOffset;
+using hopper_tile::FloatWords;
 using hopper_tile::kElementsPerGroup;
 using hopper_tile::kHeadWidth;
-using hopper_tile::kLboBytes;
 using hopper_tile::kLn2;
 using hopper_tile::kLog2e;
 using hopper_tile::kNegInf;
-using hopper_tile::kSboBytes;
 using hopper_tile::kSwizzledAtomUnits;
 using hopper_tile::kSwizzledLeadingBytes;
 using hopper_tile::kSwizzledStrideBytes;
-using hopper_tile::MaskAllows;
 using hopper_tile::MaskBounds;
-using hopper_tile::StageResidentTile;
-using hopper_tile::TileFullyVisible;
+using hopper_tile::StoreUint4Streaming;
 using CudaBf16 = __nv_bfloat16;
 namespace hop = cuda_kernels::hopper;
 
@@ -135,35 +130,42 @@ constexpr int kEpilogueBytes = kAtomM * kEpilogueStride * sizeof(CudaBf16);
 //: 65,536 registers of one multiprocessor.
 constexpr int kProducerRegisters = 24;
 constexpr int kConsumerRegisters = 232;
+constexpr int kKvConsumerRegisters = 240;
 //: The largest dynamic shared-memory request the GPU accepts.
 constexpr int kSmemCeiling = 227 * 1024;
 
 // --- The query-gradient kernel ---------------------------------------------
 
-//: Keys of one ring stage, the ring depth, and the query rows of one block.
+//: Keys of one ring stage, keys of one score step, the ring depth, and the
+//: query rows of one block. One ring stage carries two score steps so the copy
+//: and barrier cost is paid once for the two halves.
 constexpr int kGradKeys = 64;
-constexpr int kGradStages = 3;
+constexpr int kGradTileKeys = 128;
+constexpr int kGradStages = 2;
 constexpr int kGradBr = kConsumers * kAtomM;
 //: The score accumulator of one step, which is 64 rows by `kGradKeys`.
 constexpr int kScoreSlots = kAtomM * kGradKeys / hop::kWarpgroupThreads;
 //: The score atom count over the key width, which is also the atom count of the
 //: `dS K` product.
 constexpr int kKeyAtoms = kGradKeys / kAtomK;
-//: One staged panel of a ring tile: sixty-four head-width values of `kGradKeys`
-//: rows, which is the box a tiled copy fills and the atom group the k-major
-//: descriptor's panel step walks.
-constexpr int kPanelBytes = kGradKeys * 64 * sizeof(CudaBf16);
+//: One staged panel of a ring tile: sixty-four head-width values of
+//: `kGradTileKeys` rows, which is the box a tiled copy fills and the atom group
+//: the k-major descriptor's panel step walks.
+constexpr int kPanelBytes = kGradTileKeys * 64 * sizeof(CudaBf16);
 constexpr int kPanelStepUnits = kPanelBytes / 16;
-//: One staged ring tile: `kGradKeys` rows of the head width.
-constexpr int kRingBytes = kGradKeys * kDim * sizeof(CudaBf16);
+//: One staged ring tile: `kGradTileKeys` rows of the head width.
+constexpr int kRingBytes = kGradTileKeys * kDim * sizeof(CudaBf16);
 //: One resident tile of a consumer warpgroup: `kAtomM` rows of the head width.
 constexpr int kResidentBytes = kAtomM * kDim * sizeof(CudaBf16);
-constexpr int kGradSharedBytes =
-    kConsumers * (2 * kResidentBytes) + kGradStages * (2 * kRingBytes);
+constexpr int kResidentPanelBytes = kAtomM * 64 * sizeof(CudaBf16);
+constexpr int kResidentPanelStepUnits = kResidentPanelBytes / 16;
+constexpr int kGradSharedBytes = kConsumers * (3 * kResidentBytes) +
+                                 kGradStages * (2 * kRingBytes) +
+                                 kConsumers * kAtomM * sizeof(float);
 static_assert(kGradSharedBytes <= kSmemCeiling,
               "one block of the query-gradient kernel must fit the window");
-static_assert(kDimAtoms * AtomStep(kAtomM) * 16 == kResidentBytes,
-              "the query tile must fill its interleaved form");
+static_assert(2 * kResidentPanelBytes == kResidentBytes,
+              "the two staged query panels must fill the resident tile");
 static_assert(kConsumers * kEpilogueBytes <= kGradStages * kRingBytes,
               "the epilogue stages into the key ring, which the last step "
               "frees");
@@ -174,10 +176,13 @@ constexpr int kGradStageBytes = 4 * kPanelBytes;
 
 // --- The key-and-value-gradient kernel -------------------------------------
 
-//: Query rows of one walk step, which is the `n` extent of the transposed score
-//: product and the `k` extent of the two gradient products.
+//: Query rows of one score step, which is the `n` extent of the transposed
+//: score product and the `k` extent of the two gradient products, and the query
+//: rows of one staged ring tile. One ring tile carries two score steps so the
+//: copy and stats barriers are paid once for the pair.
 constexpr int kKvStage = 64;
-constexpr int kKvStages = 3;
+constexpr int kKvTileStage = 128;
+constexpr int kKvStages = 2;
 //: Key rows of one block, which is `kAtomM` a consumer warpgroup.
 constexpr int kKvBr = kConsumers * kAtomM;
 //: The transposed score accumulator of one step, keys by queries.
@@ -190,12 +195,13 @@ constexpr int kKvResidentBytes = kKvBr * kDim * sizeof(CudaBf16);
 constexpr int kKvResidentPanelBytes = kKvBr * 64 * sizeof(CudaBf16);
 constexpr int kKvResidentPanelUnits = kKvResidentPanelBytes / 16;
 //: One query or output-gradient ring tile, and one panel of it.
-constexpr int kKvRingBytes = kKvStage * kDim * sizeof(CudaBf16);
-constexpr int kKvRingPanelBytes = kKvStage * 64 * sizeof(CudaBf16);
+constexpr int kKvRingBytes = kKvTileStage * kDim * sizeof(CudaBf16);
+constexpr int kKvRingPanelBytes = kKvTileStage * 64 * sizeof(CudaBf16);
 constexpr int kKvRingPanelUnits = kKvRingPanelBytes / 16;
-//: The per-query values one walk step reads: the saved row maximum, the
-//: inverse row sum, and the row dot of `attention_row_dot.cu`.
-constexpr int kKvStatFloats = 3 * kKvStage;
+//: The per-query values one ring tile reads, in two step-sized groups: the
+//: saved row maximum, the inverse row sum, and the row dot.
+constexpr int kKvStatStepFloats = 3 * kKvStage;
+constexpr int kKvStatFloats = 2 * kKvStatStepFloats;
 constexpr int kKvSharedBytes = 2 * kKvResidentBytes +
                                kKvStages * 2 * kKvRingBytes +
                                kConsumers * kKvStatFloats * sizeof(float);
@@ -213,15 +219,6 @@ constexpr int kKvStageBytes = 4 * kKvRingPanelBytes;
 constexpr int kKvResidentBytesTotal = 4 * kKvResidentPanelBytes;
 
 // --- The shared step helpers ------------------------------------------------
-
-//: Two fp32 values in one register of two bf16 elements, low half first, which
-//: is the order the register operand of a product states.
-__device__ __forceinline__ std::uint32_t PackBf16Pair(float lo, float hi) {
-  const __nv_bfloat162 pair = __floats2bfloat162_rn(lo, hi);
-  std::uint32_t bits = 0;
-  std::memcpy(&bits, &pair, sizeof(std::uint32_t));
-  return bits;
-}
 
 //: The k-major descriptor of a staged panel tile: the head width is the
 //: contraction axis, so one atom of sixteen values is thirty-two bytes of a
@@ -247,12 +244,36 @@ __host__ __device__ constexpr int MnLeadingBytes(int rows) {
 //: is stated in those units and not in bytes.
 constexpr int kMnAtomUnits = 2 * 8 * 128 / 16;
 
-//: The interleaved descriptor of a resident tile, which is the form the staging
-//: pass writes.
-__device__ __forceinline__ hop::MatrixDescriptor ResidentDescriptor(
-    const void* base) {
-  return hop::MakeMatrixDescriptor(base, kLboBytes, kSboBytes,
-                                   hop::OperandLayout::kInterleaved);
+//: The reciprocal of a positive row sum. One approximate reciprocal is far
+//: inside the bf16 tolerance and replaces the IEEE division sequence.
+__device__ __forceinline__ float FastReciprocal(float x) {
+#ifdef NANOCHAT_HOPPER_EMU_ARM
+  return 1.0f / x;
+#else
+  float result;
+  asm("rcp.approx.ftz.f32 %0, %1;" : "=f"(result) : "f"(x));
+  return result;
+#endif
+}
+
+//: The bf16 dot of one sixteen-byte word pair, for the fused row-dot pass.
+__device__ __forceinline__ float FusedBf16WordDot(std::uint32_t a,
+                                                  std::uint32_t b) {
+  const float al = __bfloat162float(
+      __ushort_as_bfloat16(static_cast<unsigned short>(a & 0xffffu)));
+  const float ah = __bfloat162float(
+      __ushort_as_bfloat16(static_cast<unsigned short>(a >> 16)));
+  const float bl = __bfloat162float(
+      __ushort_as_bfloat16(static_cast<unsigned short>(b & 0xffffu)));
+  const float bh = __bfloat162float(
+      __ushort_as_bfloat16(static_cast<unsigned short>(b >> 16)));
+  return al * bl + ah * bh;
+}
+
+__device__ __forceinline__ float FusedBf16Uint4Dot(const uint4& a,
+                                                   const uint4& b) {
+  return FusedBf16WordDot(a.x, b.x) + FusedBf16WordDot(a.y, b.y) +
+         FusedBf16WordDot(a.z, b.z) + FusedBf16WordDot(a.w, b.w);
 }
 
 //: The per-row values a consumer lane holds for its two accumulator rows: the
@@ -282,7 +303,7 @@ __device__ __forceinline__ RowState LoadRowState(const AttentionParams& params,
     const float maximum = stats[index * 2];
     const float sum = stats[index * 2 + 1];
     state.max_log2[slot] = maximum * kLog2e;
-    state.inverse[slot] = sum > 0.0f ? 1.0f / sum : 0.0f;
+    state.inverse[slot] = sum > 0.0f ? FastReciprocal(sum) : 0.0f;
     state.dot[slot] = row_dot != nullptr ? row_dot[index] : 0.0f;
   }
   return state;
@@ -296,8 +317,8 @@ __device__ __forceinline__ RowState LoadRowState(const AttentionParams& params,
 //: the destination of any row it owns, so a tail row and a row of another
 //: head are the caller's business.
 __device__ __forceinline__ void StoreTile(float (&accumulator)[kTileSlots],
-                                          float scale, int lane, int barrier,
-                                          char* scratch,
+                                          float scale0, float scale1, int lane,
+                                          int barrier, char* scratch,
                                           ComputeType* destination, int stride,
                                           int rows_valid) {
   hop::FenceAccumulator<kTileSlots>(accumulator);
@@ -308,10 +329,13 @@ __device__ __forceinline__ void StoreTile(float (&accumulator)[kTileSlots],
   for (int group = 0; group < kTileSlots / 4; ++group) {
     const int offset = 8 * group + quad_column;
 #pragma unroll
-    for (int half = 0; half < 4; ++half) {
-      const int slot = half / 2;
-      staged[(row_first + 8 * slot) * kEpilogueStride + offset + (half % 2)] =
-          cuda_kernels::ToComputeDev(accumulator[4 * group + half] * scale);
+    for (int slot = 0; slot < 2; ++slot) {
+      const float scale = slot == 0 ? scale0 : scale1;
+      const __nv_bfloat162 pair =
+          __floats2bfloat162_rn(accumulator[4 * group + 2 * slot] * scale,
+                                accumulator[4 * group + 2 * slot + 1] * scale);
+      *reinterpret_cast<__nv_bfloat162*>(
+          &staged[(row_first + 8 * slot) * kEpilogueStride + offset]) = pair;
     }
   }
   // The staging write of one lane is another lane's readback row, so the
@@ -320,14 +344,15 @@ __device__ __forceinline__ void StoreTile(float (&accumulator)[kTileSlots],
   hop::NamedBarrier<hop::kWarpgroupThreads>(barrier);
   constexpr int kGroups = kDim / kElementsPerGroup;
   constexpr int kUnits = kAtomM * kGroups;
+#pragma unroll
   for (int unit = lane; unit < kUnits; unit += hop::kWarpgroupThreads) {
     const int row = unit / kGroups;
     const int column = (unit - row * kGroups) * kElementsPerGroup;
     if (row >= rows_valid) continue;
     ComputeType* to =
         destination + static_cast<std::size_t>(row) * stride + column;
-    *reinterpret_cast<uint4*>(to) = *reinterpret_cast<const uint4*>(
-        staged + row * kEpilogueStride + column);
+    StoreUint4Streaming(to, *reinterpret_cast<const uint4*>(
+                                staged + row * kEpilogueStride + column));
   }
 }
 
@@ -350,63 +375,78 @@ __device__ __forceinline__ void QueryGradStep(
   // The two staged panels of a ring tile are two halves of the head width, so
   // four atoms sit in one panel and the fifth jumps a panel.
   constexpr int kPanelStep = kPanelStepUnits;
-  float score[kScoreSlots];
-  float dop[kTileSlots];
-#pragma unroll
-  for (int i = 0; i < kScoreSlots; ++i) score[i] = 0.0f;
-#pragma unroll
-  for (int i = 0; i < kTileSlots; ++i) dop[i] = 0.0f;
-  hop::FenceAccumulator<kScoreSlots>(score);
-  hop::FenceAccumulator<kTileSlots>(dop);
+  FloatWords<kScoreSlots> score;
+  FloatWords<kScoreSlots> dop;
   hop::Fence();
+  hop::ScoreAtomFirst<kGradKeys>(query, key_k, score.f);
+  hop::ScoreAtomFirst<kGradKeys>(dout_tile, value_k, dop.f);
 #pragma unroll
-  for (int atom = 0; atom < kDimAtoms; ++atom) {
+  for (int atom = 1; atom < kDimAtoms; ++atom) {
     const int units = (atom / 4) * kPanelStep + (atom % 4) * kSwizzledAtomUnits;
-    const hop::MatrixDescriptor query_atom{query.bits +
-                                           atom * AtomStep(kAtomM)};
+    const int resident_units =
+        (atom / 4) * kResidentPanelStepUnits + (atom % 4) * kSwizzledAtomUnits;
+    const hop::MatrixDescriptor query_atom{query.bits + resident_units};
     const hop::MatrixDescriptor key_atom{key_k.bits + units};
-    const hop::MatrixDescriptor dout_atom{dout_tile.bits +
-                                          atom * AtomStep(kAtomM)};
+    const hop::MatrixDescriptor dout_atom{dout_tile.bits + resident_units};
     const hop::MatrixDescriptor value_atom{value_k.bits + units};
-    hop::ScoreAtom<kGradKeys>(query_atom, key_atom, score, atom != 0);
-    hop::ScoreAtom<kGradKeys>(dout_atom, value_atom, dop, atom != 0);
+    hop::ScoreAtom<kGradKeys>(query_atom, key_atom, score.f, true);
+    hop::ScoreAtom<kGradKeys>(dout_atom, value_atom, dop.f, true);
   }
   hop::Commit();
   hop::Wait<0>();
-  hop::FenceAccumulator<kScoreSlots>(score);
-  hop::FenceAccumulator<kTileSlots>(dop);
+  hop::FenceAccumulator<kScoreSlots>(score.f);
+  hop::FenceAccumulator<kScoreSlots>(dop.f);
 
   // The mask, the probability, and the score gradient. The saved statistics
   // give the row maximum and the row sum, so no reduction across the lanes is
   // needed and one pass is exact.
+  int row_lo[2] = {0, 0};
+  int row_len[2] = {0, 0};
+  if constexpr (kMask) {
+    const int row_base = hop::SlotRow(lane, 0);
+#pragma unroll
+    for (int s = 0; s < 2; ++s) {
+      const int qpos = qpos_base + row_base + 8 * s;
+      const int hi_limit =
+          mask.window_right >= 0 ? qpos + mask.window_right : mask.kv_len - 1;
+      const int row_hi =
+          hi_limit < mask.kv_len - 1 ? hi_limit : mask.kv_len - 1;
+      row_lo[s] = mask.window_left >= 0 && qpos - mask.window_left > 0
+                      ? qpos - mask.window_left
+                      : 0;
+      row_len[s] = row_hi >= row_lo[s] ? row_hi - row_lo[s] + 1 : 0;
+    }
+  }
 #pragma unroll
   for (int i = 0; i < kScoreSlots; ++i) {
-    if constexpr (kMask) {
-      const long long qpos = qpos_base + hop::SlotRow(lane, i);
-      const long long key_pos = key_base + hop::SlotColumn(lane, i);
-      if (!MaskAllows(mask, qpos, key_pos)) score[i] = kNegInf;
-    }
     const int slot = (i / 2) % 2;
-    const float probability =
-        cuda_kernels::FastExp2(
-            fmaf(score[i], log2_scale, -state.max_log2[slot])) *
-        state.inverse[slot];
-    score[i] = probability;
-    dop[i] = probability * (dop[i] - state.dot[slot]);
+    if constexpr (kMask) {
+      const int key_pos = key_base + hop::SlotColumn(lane, i);
+      if (static_cast<unsigned>(key_pos - row_lo[slot]) >=
+          static_cast<unsigned>(row_len[slot])) {
+        score.f[i] = kNegInf;
+      }
+    }
+    // The inverse row sum is a query-row factor, so it stays out of the
+    // score-gradient product and is applied once to the finished dQ row in
+    // the epilogue. Every element here is unnormalised.
+    const float probability = cuda_kernels::FastExp2(
+        fmaf(score.f[i], log2_scale, -state.max_log2[slot]));
+    score.f[i] = probability;
+    dop.f[i] = probability * (dop.f[i] - state.dot[slot]);
   }
 
   // The score gradient as the register operand of the query product: two keys
   // a register, low half first, from the accumulator slots of this same lane.
   // The map is a bijection, so no element leaves the lane that holds it.
-  std::uint32_t di[kKeyAtoms][4];
+  // Pack the score gradient into the lower half of its own register buffer.
 #pragma unroll
-  for (int atom = 0; atom < kKeyAtoms; ++atom) {
-#pragma unroll
-    for (int reg = 0; reg < 4; ++reg) {
-      const int index = 8 * atom + 4 * (reg / 2) + 2 * (reg % 2);
-      di[atom][reg] = PackBf16Pair(dop[index], dop[index + 1]);
-    }
+  for (int word = 0; word < kScoreSlots / 2; ++word) {
+    const __nv_bfloat162 pair =
+        __floats2bfloat162_rn(dop.f[2 * word], dop.f[2 * word + 1]);
+    std::memcpy(&dop.u[word], &pair, sizeof(std::uint32_t));
   }
+  auto& di = *reinterpret_cast<std::uint32_t (*)[kKeyAtoms][4]>(dop.u);
   hop::FencePacked<kKeyAtoms * 4>(&di[0][0]);
   hop::Fence();
 #pragma unroll
@@ -431,70 +471,85 @@ __device__ __forceinline__ void KvGradStep(
     const float* stat_stage, float log2_scale, int lane, int key_base,
     int tq_base, int offset, int seq, const MaskBounds& mask,
     float (&dk)[kTileSlots], float (&dv)[kTileSlots]) {
-  float score[kKvScoreSlots];
-  float dop[kKvScoreSlots];
-#pragma unroll
-  for (int i = 0; i < kKvScoreSlots; ++i) score[i] = 0.0f;
-#pragma unroll
-  for (int i = 0; i < kKvScoreSlots; ++i) dop[i] = 0.0f;
-  hop::FenceAccumulator<kKvScoreSlots>(score);
-  hop::FenceAccumulator<kKvScoreSlots>(dop);
+  FloatWords<kKvScoreSlots> score;
+  FloatWords<kKvScoreSlots> dop;
   hop::Fence();
+  hop::ScoreAtomFirst<kKvStage>(key_a, query_k, score.f);
+  hop::ScoreAtomFirst<kKvStage>(value_a, dout_k, dop.f);
 #pragma unroll
-  for (int atom = 0; atom < kDimAtoms; ++atom) {
+  for (int atom = 1; atom < kDimAtoms; ++atom) {
     const int units =
         (atom / 4) * kKvResidentPanelUnits + (atom % 4) * kSwizzledAtomUnits;
     const int query_units =
         (atom / 4) * kKvRingPanelUnits + (atom % 4) * kSwizzledAtomUnits;
     hop::ScoreAtom<kKvStage>(hop::MatrixDescriptor{key_a.bits + units},
                              hop::MatrixDescriptor{query_k.bits + query_units},
-                             score, atom != 0);
+                             score.f, true);
     hop::ScoreAtom<kKvStage>(hop::MatrixDescriptor{value_a.bits + units},
                              hop::MatrixDescriptor{dout_k.bits + query_units},
-                             dop, atom != 0);
+                             dop.f, true);
   }
   hop::Commit();
   hop::Wait<0>();
-  hop::FenceAccumulator<kKvScoreSlots>(score);
-  hop::FenceAccumulator<kKvScoreSlots>(dop);
+  hop::FenceAccumulator<kKvScoreSlots>(score.f);
+  hop::FenceAccumulator<kKvScoreSlots>(dop.f);
 
   const float* maximum = stat_stage;
   const float* inverse = stat_stage + kKvStage;
   const float* dot = stat_stage + 2 * kKvStage;
+  int query_lo[2] = {0, 0};
+  int query_len[2] = {0, 0};
+  if constexpr (kMask) {
+    const int row_base = hop::SlotRow(lane, 0);
+    const int qpos_max = offset + seq - 1;
+#pragma unroll
+    for (int s = 0; s < 2; ++s) {
+      const int key_pos = key_base + row_base + 8 * s;
+      int query_hi =
+          mask.window_left >= 0 ? key_pos + mask.window_left : mask.kv_len - 1;
+      if (query_hi > qpos_max) query_hi = qpos_max;
+      query_lo[s] =
+          mask.causal
+              ? key_pos
+              : (mask.window_right >= 0 ? key_pos - mask.window_right : 0);
+      query_len[s] = key_pos < mask.kv_len && query_hi >= query_lo[s]
+                         ? query_hi - query_lo[s] + 1
+                         : 0;
+    }
+  }
 #pragma unroll
   for (int i = 0; i < kKvScoreSlots; ++i) {
     const int column = hop::SlotColumn(lane, i);
     if constexpr (kMask) {
-      const long long key_pos = key_base + hop::SlotRow(lane, i);
-      const long long qpos = offset + tq_base + column;
-      // A query row past the stream, a key past the stream, and the mask all
-      // hide the element. The staged query tile is zero-filled past the
-      // stream, so an unmasked column of it would score a zero and pass.
-      if (tq_base + column >= seq || !MaskAllows(mask, qpos, key_pos)) {
-        score[i] = kNegInf;
+      const int s = (i / 2) % 2;
+      const int qpos = offset + tq_base + column;
+      if (static_cast<unsigned>(qpos - query_lo[s]) >=
+          static_cast<unsigned>(query_len[s])) {
+        score.f[i] = kNegInf;
       }
     }
     const float probability =
-        cuda_kernels::FastExp2(fmaf(score[i], log2_scale, -maximum[column])) *
+        cuda_kernels::FastExp2(fmaf(score.f[i], log2_scale, -maximum[column])) *
         inverse[column];
-    score[i] = probability;
-    dop[i] = probability * (dop[i] - dot[column]);
+    score.f[i] = probability;
+    dop.f[i] = probability * (dop.f[i] - dot[column]);
   }
 
   // `P^T` and `dS^T` as the register operands of the two gradient products: the
   // contraction axis of those products is the query index, so one atom is
   // sixteen queries.
-  std::uint32_t pt[kKvQueryAtoms][4];
-  std::uint32_t dst[kKvQueryAtoms][4];
+  // Each operand overwrites the lower half of its own register buffer.
 #pragma unroll
-  for (int atom = 0; atom < kKvQueryAtoms; ++atom) {
-#pragma unroll
-    for (int reg = 0; reg < 4; ++reg) {
-      const int index = 8 * atom + 4 * (reg / 2) + 2 * (reg % 2);
-      pt[atom][reg] = PackBf16Pair(score[index], score[index + 1]);
-      dst[atom][reg] = PackBf16Pair(dop[index], dop[index + 1]);
-    }
+  for (int word = 0; word < kKvScoreSlots / 2; ++word) {
+    const __nv_bfloat162 p_pair =
+        __floats2bfloat162_rn(score.f[2 * word], score.f[2 * word + 1]);
+    const __nv_bfloat162 d_pair =
+        __floats2bfloat162_rn(dop.f[2 * word], dop.f[2 * word + 1]);
+    std::memcpy(&score.u[word], &p_pair, sizeof(std::uint32_t));
+    std::memcpy(&dop.u[word], &d_pair, sizeof(std::uint32_t));
   }
+  auto& pt = *reinterpret_cast<std::uint32_t (*)[kKvQueryAtoms][4]>(score.u);
+  auto& dst = *reinterpret_cast<std::uint32_t (*)[kKvQueryAtoms][4]>(dop.u);
   hop::FencePacked<kKvQueryAtoms * 4>(&pt[0][0]);
   hop::FencePacked<kKvQueryAtoms * 4>(&dst[0][0]);
   hop::Fence();
@@ -521,92 +576,116 @@ namespace {
 // warpgroup issues four tiled copies a stage and no product; the two consumer
 // warpgroups each own `kAtomM` query rows, stage one step of their own tiles,
 // and run one step a staged key tile.
-__global__ __launch_bounds__(kThreads, 1) void HopperQueryGradKernel(
-    const AttentionParams params, const CudaBf16* __restrict__ q,
-    const CudaBf16* __restrict__ dout,
+__global__ __launch_bounds__(kThreads) void HopperQueryGradKernel(
+    const AttentionParams params, const __grid_constant__ CUtensorMap query_low,
+    const __grid_constant__ CUtensorMap query_high,
+    const __grid_constant__ CUtensorMap dout_low,
+    const __grid_constant__ CUtensorMap dout_high,
+    const __grid_constant__ CUtensorMap out_low,
+    const __grid_constant__ CUtensorMap out_high,
     const __grid_constant__ CUtensorMap key_low,
     const __grid_constant__ CUtensorMap key_high,
     const __grid_constant__ CUtensorMap value_low,
     const __grid_constant__ CUtensorMap value_high,
-    const float* __restrict__ stats, const float* __restrict__ row_dot,
-    ComputeType* __restrict__ dq) {
+    const float* __restrict__ stats, float* __restrict__ row_dot,
+    ComputeType* __restrict__ dq, const int fuse_dot) {
   extern __shared__ __align__(1024) char smem[];
   char* query = smem;
   char* douts = query + kConsumers * kResidentBytes;
-  char* keys = douts + kConsumers * kResidentBytes;
+  char* outs = douts + kConsumers * kResidentBytes;
+  char* keys = outs + kConsumers * kResidentBytes;
   char* values = keys + kGradStages * kRingBytes;
+  float* dot_stage =
+      reinterpret_cast<float*>(values + kGradStages * kRingBytes);
 
+  __shared__ __align__(8) std::uint64_t resident_filled;
   __shared__ __align__(8) std::uint64_t filled[kGradStages];
   __shared__ __align__(8) std::uint64_t released[kGradStages];
 
   const int seq = params.seq;
   const int heads = params.num_heads;
+  const int kv_heads = cuda_kernels::KvHeadCountDev(params);
   const int kv_len = params.kv_len > 0 ? params.kv_len : seq;
   const int stats_stride =
       params.stats_row_stride > 0 ? params.stats_row_stride : seq;
-  const int t0 = static_cast<int>(blockIdx.x) * kGradBr;
-  const int h = static_cast<int>(blockIdx.y);
+  // When a key/value head serves an even group of query heads, one block pairs
+  // two of them at the same sixty-four query rows. Their key range is the one
+  // of sixty-four rows and not of a hundred and twenty-eight, so the boundary
+  // tiles are not paid twice and the key/value ring is shared by both heads.
+  const int group =
+      params.num_kv_heads > 0 && kv_heads > 0 ? heads / kv_heads : 1;
+  const bool paired = params.num_kv_heads > 0 && kv_heads > 0 &&
+                      heads % kv_heads == 0 && group % 2 == 0;
+  const int block_rows = paired ? kAtomM : kGradBr;
+  // Schedule the long query blocks first within each group, so the group's
+  // key/value data stays hot in L2 and the last block of a group is short.
+  const int qblock =
+      static_cast<int>(gridDim.x) - 1 - static_cast<int>(blockIdx.x);
+  const int t0 = qblock * block_rows;
+  const int h_base =
+      paired ? 2 * static_cast<int>(blockIdx.y) : static_cast<int>(blockIdx.y);
   const int b = static_cast<int>(blockIdx.z);
-  const int kvh = cuda_kernels::KvHeadDev(h, heads, params.num_kv_heads);
+  const int kvh = cuda_kernels::KvHeadDev(h_base, heads, params.num_kv_heads);
   const int warpgroup = static_cast<int>(threadIdx.x) / hop::kWarpgroupThreads;
   const int lane = static_cast<int>(threadIdx.x) % hop::kWarpgroupThreads;
 
   // The visible keys of the block are one contiguous range, exactly as the
   // forward states them over the same tile.
   const int qpos_min = kv_len - seq + t0;
-  const int qpos_max = qpos_min + kGradBr - 1;
+  const int qpos_max = qpos_min + block_rows - 1;
   int first_key = 0;
   if (params.window_left >= 0) first_key = qpos_min - params.window_left;
-  const int first_tile = first_key > 0 ? first_key / kGradKeys : 0;
+  const int first_tile = first_key > 0 ? first_key / kGradTileKeys : 0;
   int last_key = kv_len - 1;
   if (params.causal && qpos_max < last_key) last_key = qpos_max;
   if (params.window_right >= 0 && qpos_max + params.window_right < last_key) {
     last_key = qpos_max + params.window_right;
   }
-  const int key_tiles = (kv_len + kGradKeys - 1) / kGradKeys;
-  int last_tile = last_key < 0 ? -1 : last_key / kGradKeys;
+  const int key_tiles = (kv_len + kGradTileKeys - 1) / kGradTileKeys;
+  int last_tile = last_key < 0 ? -1 : last_key / kGradTileKeys;
   if (last_tile > key_tiles - 1) last_tile = key_tiles - 1;
   const int visible_tiles = last_tile - first_tile + 1;
 
   if (threadIdx.x == 0) {
+    hop::BarrierInit(&resident_filled, 1);
     for (int stage = 0; stage < kGradStages; ++stage) {
       hop::BarrierInit(&filled[stage], 1);
       hop::BarrierInit(&released[stage], kConsumers * hop::kWarpgroupThreads);
     }
   }
-
-  // The two resident tiles of every consumer warpgroup, staged by the producer
-  // warpgroup's threads before the roles split. The stream layout of the model
-  // and the head-major layout of the fused preparation differ in one stride, so
-  // one pass stages both.
-  if (warpgroup == 0) {
-    const int row_stride = params.q_head_major ? kDim : heads * kDim;
-    for (int tile = 0; tile < kConsumers; ++tile) {
-      const int first_row = t0 + tile * kAtomM;
-      const std::size_t base =
-          params.q_head_major
-              ? (static_cast<std::size_t>(b) * heads + h) * seq + first_row
-              : (static_cast<std::size_t>(b) * seq + first_row) * heads + h;
-      const std::size_t out_base =
-          ((static_cast<std::size_t>(b) * seq + first_row) * heads + h);
-      const int valid_rows =
-          first_row < seq
-              ? (seq - first_row < kAtomM ? seq - first_row : kAtomM)
-              : 0;
-      StageResidentTile<kAtomM>(query + tile * kResidentBytes, q + base * kDim,
-                                row_stride, valid_rows,
-                                static_cast<int>(threadIdx.x));
-      StageResidentTile<kAtomM>(douts + tile * kResidentBytes,
-                                dout + out_base * kDim, heads * kDim,
-                                valid_rows, static_cast<int>(threadIdx.x));
-    }
-  }
   __syncthreads();
 
   if (warpgroup == 0) {
-    // The producer: every copy, no product, and no staging pass.
+    // The producer: every copy, no product, and no staging pass. The query and
+    // output-gradient resident tiles are filled by the copy engine in the same
+    // swizzled panel form as the key and value rings.
     hop::RegistersGive<kProducerRegisters>();
     if (threadIdx.x == 0) {
+      hop::BarrierExpectTx(
+          &resident_filled,
+          kConsumers * (fuse_dot != 0 ? 3 : 2) * kResidentBytes);
+      for (int tile = 0; tile < kConsumers; ++tile) {
+        const int stage_head = paired ? h_base + tile : h_base;
+        const int first_row = paired ? t0 : t0 + tile * kAtomM;
+        const int q_coordinates[4] = {
+            0, params.q_head_major ? first_row : stage_head,
+            params.q_head_major ? stage_head : first_row, b};
+        const int d_coordinates[4] = {0, stage_head, first_row, b};
+        char* q_stage = query + tile * kResidentBytes;
+        char* d_stage = douts + tile * kResidentBytes;
+        hop::TmaLoad<4>(q_stage, query_low, q_coordinates, &resident_filled);
+        hop::TmaLoad<4>(q_stage + kResidentPanelBytes, query_high,
+                        q_coordinates, &resident_filled);
+        hop::TmaLoad<4>(d_stage, dout_low, d_coordinates, &resident_filled);
+        hop::TmaLoad<4>(d_stage + kResidentPanelBytes, dout_high, d_coordinates,
+                        &resident_filled);
+        if (fuse_dot != 0) {
+          char* o_stage = outs + tile * kResidentBytes;
+          hop::TmaLoad<4>(o_stage, out_low, d_coordinates, &resident_filled);
+          hop::TmaLoad<4>(o_stage + kResidentPanelBytes, out_high,
+                          d_coordinates, &resident_filled);
+        }
+      }
       for (int tile = 0; tile < visible_tiles; ++tile) {
         const int stage = tile % kGradStages;
         const unsigned phase = static_cast<unsigned>((tile / kGradStages) & 1);
@@ -614,7 +693,8 @@ __global__ __launch_bounds__(kThreads, 1) void HopperQueryGradKernel(
           hop::BarrierWait(&released[stage], static_cast<int>(phase ^ 1u));
         }
         hop::BarrierExpectTx(&filled[stage], kGradStageBytes);
-        const int coordinates[4] = {0, kvh, (first_tile + tile) * kGradKeys, b};
+        const int coordinates[4] = {0, kvh, (first_tile + tile) * kGradTileKeys,
+                                    b};
         char* key_stage = keys + stage * kRingBytes;
         char* value_stage = values + stage * kRingBytes;
         hop::TmaLoad<4>(key_stage, key_low, coordinates, &filled[stage]);
@@ -634,20 +714,93 @@ __global__ __launch_bounds__(kThreads, 1) void HopperQueryGradKernel(
   const float scale =
       params.scale > 0.0f ? params.scale : rsqrtf(static_cast<float>(kDim));
   const float log2_scale = scale * kLog2e;
-  const int qpos_base = qpos_min + consumer * kAtomM;
-  const MaskBounds mask{static_cast<long long>(kv_len), params.causal ? 1 : 0,
-                        params.window_left, params.window_right};
-  const int t_first = t0 + consumer * kAtomM;
+  const int h = paired ? h_base + consumer : h_base;
+  const int query_offset = paired ? 0 : consumer * kAtomM;
+  const int qpos_base = qpos_min + query_offset;
+  const MaskBounds mask{kv_len, params.causal ? 1 : 0, params.window_left,
+                        params.window_right};
+  const int t_first = t0 + query_offset;
   const int lane_row = 16 * (lane / 32) + (lane % 32) / 4;
-  const RowState state = LoadRowState(params, stats, row_dot, stats_stride, b,
-                                      h, t_first + lane_row, seq);
 
-  const hop::MatrixDescriptor query_tile =
-      ResidentDescriptor(query + consumer * kResidentBytes);
-  const hop::MatrixDescriptor dout_tile =
-      ResidentDescriptor(douts + consumer * kResidentBytes);
+  const hop::MatrixDescriptor query_tile = hop::MakeMatrixDescriptor(
+      query + consumer * kResidentBytes, kSwizzledLeadingBytes,
+      kSwizzledStrideBytes, hop::OperandLayout::kSwizzled128);
+  const hop::MatrixDescriptor dout_tile = hop::MakeMatrixDescriptor(
+      douts + consumer * kResidentBytes, kSwizzledLeadingBytes,
+      kSwizzledStrideBytes, hop::OperandLayout::kSwizzled128);
   hop::DeclareSharedOperand(query + consumer * kResidentBytes, kResidentBytes);
   hop::DeclareSharedOperand(douts + consumer * kResidentBytes, kResidentBytes);
+  hop::BarrierWait(&resident_filled, 0);
+  hop::FenceAsyncShared();
+
+  if (fuse_dot != 0) {
+    const int dot_row = lane / 2;
+    const int dot_part = lane & 1;
+    const int dot_tq = t_first + dot_row;
+    float acc = 0.0f;
+    if (dot_tq < seq) {
+      const char* out_base =
+          outs + consumer * kResidentBytes + dot_part * kResidentPanelBytes;
+      const char* grad_base =
+          douts + consumer * kResidentBytes + dot_part * kResidentPanelBytes;
+      const int row_offset = dot_row * 128;
+      const int swizzle = dot_row & 7;
+#pragma unroll
+      for (int chunk = 0; chunk < 8; ++chunk) {
+        const int offset = row_offset + ((chunk ^ swizzle) * 16);
+        const uint4 o_value =
+            *reinterpret_cast<const uint4*>(out_base + offset);
+        const uint4 d_value =
+            *reinterpret_cast<const uint4*>(grad_base + offset);
+        acc += FusedBf16Uint4Dot(o_value, d_value);
+      }
+    }
+    acc += __shfl_xor_sync(0xffffffffu, acc, 1);
+    if (dot_part == 0) {
+      dot_stage[consumer * kAtomM + dot_row] = acc;
+      if (dot_tq < seq) {
+        const std::size_t index = cuda_kernels::AttentionStatsSlot(
+            params, stats_stride, b, h, dot_tq);
+        row_dot[index] = acc;
+      }
+    }
+    hop::NamedBarrier<hop::kWarpgroupThreads>(kStatBarrier + consumer);
+  }
+  // The four lanes of a quad hold the same two query rows, so one of them
+  // loads the statistics and broadcasts them.
+  RowState state{};
+  const int row_lane = (lane & 31) & ~3;
+  if ((lane & 3) == 0) {
+    state = LoadRowState(params, stats, fuse_dot != 0 ? nullptr : row_dot,
+                         stats_stride, b, h, t_first + lane_row, seq);
+    if (fuse_dot != 0) {
+      state.dot[0] = dot_stage[consumer * kAtomM + lane_row];
+      state.dot[1] = dot_stage[consumer * kAtomM + lane_row + 8];
+    }
+  }
+#pragma unroll
+  for (int s = 0; s < 2; ++s) {
+    state.max_log2[s] = __shfl_sync(0xffffffffu, state.max_log2[s], row_lane);
+    state.inverse[s] = __shfl_sync(0xffffffffu, state.inverse[s], row_lane);
+    state.dot[s] = __shfl_sync(0xffffffffu, state.dot[s], row_lane);
+  }
+  if (fuse_dot != 0 && (lane & 3) == 0) {
+    const int stride =
+        params.stats_row_stride > 0 ? params.stats_row_stride : seq;
+    const std::size_t rows =
+        static_cast<std::size_t>(params.batch) * params.num_heads * stride;
+#pragma unroll
+    for (int s = 0; s < 2; ++s) {
+      const int tq = t_first + lane_row + 8 * s;
+      if (tq >= seq) continue;
+      const std::size_t index =
+          cuda_kernels::AttentionStatsSlot(params, stats_stride, b, h, tq);
+      float* saved = row_dot + rows + index * 3;
+      saved[0] = state.max_log2[s];
+      saved[1] = state.inverse[s];
+      saved[2] = state.dot[s];
+    }
+  }
 
   float dqacc[kTileSlots];
 #pragma unroll
@@ -656,31 +809,49 @@ __global__ __launch_bounds__(kThreads, 1) void HopperQueryGradKernel(
 
   for (int tile = 0; tile < visible_tiles; ++tile) {
     const int stage = tile % kGradStages;
-    const int key_base = (first_tile + tile) * kGradKeys;
     hop::BarrierWait(&filled[stage], (tile / kGradStages) & 1);
     hop::FenceAsyncShared();
-    const hop::MatrixDescriptor key_k =
-        PanelDescriptor(keys + stage * kRingBytes);
-    const hop::MatrixDescriptor value_k =
-        PanelDescriptor(values + stage * kRingBytes);
-    const hop::MatrixDescriptor key_mn = hop::MakeMatrixDescriptor(
-        keys + stage * kRingBytes, MnLeadingBytes(kGradKeys),
-        kSwizzledStrideBytes, hop::OperandLayout::kSwizzled128, 0,
-        hop::Major::kMN);
     hop::DeclareSharedOperand(keys + stage * kRingBytes, kRingBytes);
     hop::DeclareSharedOperand(values + stage * kRingBytes, kRingBytes);
-    const bool full = TileFullyVisible(params, qpos_base, key_base,
-                                       key_base + kGradKeys - 1, kv_len) &&
-                      TileFullyVisible(params, qpos_base + kAtomM - 1, key_base,
-                                       key_base + kGradKeys - 1, kv_len);
-    if (full) {
-      QueryGradStep<false>(query_tile, dout_tile, key_k, value_k, key_mn,
-                           log2_scale, lane, qpos_base, key_base, mask, state,
-                           dqacc);
-    } else {
-      QueryGradStep<true>(query_tile, dout_tile, key_k, value_k, key_mn,
-                          log2_scale, lane, qpos_base, key_base, mask, state,
-                          dqacc);
+    // One staged tile holds two score steps. Each half addresses its sixty-four
+    // key rows inside the panel, so the score and output-gradient operands
+    // stay in the sixty-four-key form the accumulator and register map state.
+    constexpr int kHalfPanelOffset =
+        kGradKeys * 64 * static_cast<int>(sizeof(CudaBf16));
+    for (int half = 0; half < 2; ++half) {
+      const int key_base =
+          (first_tile + tile) * kGradTileKeys + half * kGradKeys;
+      if (key_base >= kv_len) continue;
+      if (key_base + kGradKeys - 1 < first_key || key_base > last_key) {
+        continue;
+      }
+      const char* key_ring =
+          keys + stage * kRingBytes + half * kHalfPanelOffset;
+      const char* value_ring =
+          values + stage * kRingBytes + half * kHalfPanelOffset;
+      const hop::MatrixDescriptor key_k = PanelDescriptor(key_ring);
+      const hop::MatrixDescriptor value_k = PanelDescriptor(value_ring);
+      const hop::MatrixDescriptor key_mn = hop::MakeMatrixDescriptor(
+          key_ring, MnLeadingBytes(kGradTileKeys), kSwizzledStrideBytes,
+          hop::OperandLayout::kSwizzled128, 0, hop::Major::kMN);
+      const int key_end = key_base + kGradKeys - 1;
+      bool full = key_end < kv_len;
+      if (params.causal || params.window_right >= 0) {
+        const int right = params.causal ? 0 : params.window_right;
+        full = full && key_end - qpos_base <= right;
+      }
+      if (params.window_left >= 0) {
+        full = full && qpos_base + kAtomM - 1 - key_base <= params.window_left;
+      }
+      if (full) {
+        QueryGradStep<false>(query_tile, dout_tile, key_k, value_k, key_mn,
+                             log2_scale, lane, qpos_base, key_base, mask, state,
+                             dqacc);
+      } else {
+        QueryGradStep<true>(query_tile, dout_tile, key_k, value_k, key_mn,
+                            log2_scale, lane, qpos_base, key_base, mask, state,
+                            dqacc);
+      }
     }
     hop::BarrierArrive(&released[stage]);
   }
@@ -690,7 +861,7 @@ __global__ __launch_bounds__(kThreads, 1) void HopperQueryGradKernel(
   // warpgroups states the barrier first, because the ring tile one of them is
   // still reading is inside the region the other stages into.
   hop::NamedBarrier<kConsumers * hop::kWarpgroupThreads>(kEpilogueBarrier);
-  const int first_row = t0 + consumer * kAtomM;
+  const int first_row = t0 + query_offset;
   const int valid_rows =
       first_row < seq ? (seq - first_row < kAtomM ? seq - first_row : kAtomM)
                       : 0;
@@ -702,8 +873,9 @@ __global__ __launch_bounds__(kThreads, 1) void HopperQueryGradKernel(
           : dq + ((static_cast<std::size_t>(b) * seq + first_row) * heads + h) *
                      kDim;
   const int stride = params.q_head_major ? kDim : heads * kDim;
-  StoreTile(dqacc, scale, lane, kStoreBarrier + consumer,
-            keys + consumer * kEpilogueBytes, destination, stride, valid_rows);
+  StoreTile(dqacc, scale * state.inverse[0], scale * state.inverse[1], lane,
+            kStoreBarrier + consumer, keys + consumer * kEpilogueBytes,
+            destination, stride, valid_rows);
 }
 
 }  // namespace
@@ -715,7 +887,7 @@ namespace {
 // One block of `kKvBr` key rows of one `(batch, key/value head)` pair. It walks
 // every query block whose window meets its rows and every query head of the
 // group, and it keeps both gradient accumulators in registers across the walk.
-__global__ __launch_bounds__(kThreads, 1) void HopperKeyValueGradKernel(
+__global__ __launch_bounds__(kThreads) void HopperKeyValueGradKernel(
     const AttentionParams params, const __grid_constant__ CUtensorMap q_low,
     const __grid_constant__ CUtensorMap q_high,
     const __grid_constant__ CUtensorMap dout_low,
@@ -725,7 +897,8 @@ __global__ __launch_bounds__(kThreads, 1) void HopperKeyValueGradKernel(
     const __grid_constant__ CUtensorMap value_low,
     const __grid_constant__ CUtensorMap value_high,
     const float* __restrict__ stats, const float* __restrict__ row_dot,
-    ComputeType* __restrict__ dk, ComputeType* __restrict__ dv) {
+    ComputeType* __restrict__ dk, ComputeType* __restrict__ dv,
+    const int prepared_stats) {
   extern __shared__ __align__(1024) char smem[];
   char* keys = smem;
   char* values = keys + kKvResidentBytes;
@@ -768,9 +941,9 @@ __global__ __launch_bounds__(kThreads, 1) void HopperKeyValueGradKernel(
   if (row_lo < 0) row_lo = 0;
   if (row_hi > seq - 1) row_hi = seq - 1;
   if (row_hi < row_lo) row_hi = row_lo - 1;
-  const int first_block = (row_lo / kKvStage) * kKvStage;
+  const int first_block = (row_lo / kKvTileStage) * kKvTileStage;
   const int blocks =
-      row_hi < row_lo ? 0 : (row_hi - first_block) / kKvStage + 1;
+      row_hi < row_lo ? 0 : (row_hi - first_block) / kKvTileStage + 1;
 
   const int group = heads / kv_heads > 0 ? heads / kv_heads : 1;
   const int head_first = kvh * group;
@@ -800,7 +973,7 @@ __global__ __launch_bounds__(kThreads, 1) void HopperKeyValueGradKernel(
       hop::TmaLoad<4>(values + kKvResidentPanelBytes, value_high, coordinates,
                       &resident);
       for (int step = 0; step < steps; ++step) {
-        const int tq0 = first_block + (step / heads_in_group) * kKvStage;
+        const int tq0 = first_block + (step / heads_in_group) * kKvTileStage;
         const int h = head_first + step % heads_in_group;
         const int stage = step % kKvStages;
         const unsigned phase = static_cast<unsigned>((step / kKvStages) & 1);
@@ -829,12 +1002,12 @@ __global__ __launch_bounds__(kThreads, 1) void HopperKeyValueGradKernel(
   }
 
   const int consumer = warpgroup - 1;
-  hop::RegistersTake<kConsumerRegisters>();
+  hop::RegistersTake<kKvConsumerRegisters>();
   const float scale =
       params.scale > 0.0f ? params.scale : rsqrtf(static_cast<float>(kDim));
   const float log2_scale = scale * kLog2e;
-  const MaskBounds mask{static_cast<long long>(kv_len), params.causal ? 1 : 0,
-                        params.window_left, params.window_right};
+  const MaskBounds mask{kv_len, params.causal ? 1 : 0, params.window_left,
+                        params.window_right};
   const int key_base = k_lo + consumer * kAtomM;
 
   const hop::MatrixDescriptor key_a =
@@ -858,60 +1031,119 @@ __global__ __launch_bounds__(kThreads, 1) void HopperKeyValueGradKernel(
   float* own_stats = stat_stage + consumer * kKvStatFloats;
   // One warpgroup barrier before and after the per-step staging of the three
   // per-query values, which the accumulator columns read.
+  // The smallest and largest stream positions a query can occupy and still
+  // see any key of this consumer's sixty-four-key tile. A step outside that
+  // range is entirely hidden and skips its products.
+  const int consumer_key_lo = k_lo + consumer * kAtomM;
+  const int consumer_key_hi = consumer_key_lo + kAtomM - 1 < kv_len - 1
+                                  ? consumer_key_lo + kAtomM - 1
+                                  : kv_len - 1;
+  int query_lo_visible = consumer_key_lo;
+  if (!params.causal && params.window_right >= 0) {
+    query_lo_visible = consumer_key_lo - params.window_right;
+  } else if (!params.causal) {
+    query_lo_visible = 0;
+  }
+  int query_hi_visible = kv_len - 1;
+  if (params.window_left >= 0) {
+    query_hi_visible = consumer_key_hi + params.window_left;
+    if (query_hi_visible > kv_len - 1) query_hi_visible = kv_len - 1;
+  }
+  if (params.window_right >= 0 && params.causal) {
+    // Causal already bounds the high end for a key, and the right window
+    // bounds the low end when there is one.
+    if (query_lo_visible < consumer_key_lo - params.window_right) {
+      query_lo_visible = consumer_key_lo - params.window_right;
+    }
+  }
+
   for (int step = 0; step < steps; ++step) {
-    const int tq0 = first_block + (step / heads_in_group) * kKvStage;
+    const int tq0_tile = first_block + (step / heads_in_group) * kKvTileStage;
     const int h = head_first + step % heads_in_group;
     const int stage = step % kKvStages;
-    hop::BarrierWait(&filled[stage], (step / kKvStages) & 1);
+    // Stage the statistics before waiting for the ring, so the global loads
+    // overlap the copy engine's transfer of the query and output gradient.
     hop::NamedBarrier<hop::kWarpgroupThreads>(kStatBarrier + consumer);
-    for (int idx = lane; idx < kKvStage; idx += hop::kWarpgroupThreads) {
-      const int tq = tq0 + idx;
+    const int stat_stride_plane =
+        params.stats_row_stride > 0 ? params.stats_row_stride : seq;
+    const std::size_t stat_rows = static_cast<std::size_t>(params.batch) *
+                                  params.num_heads * stat_stride_plane;
+    for (int idx = lane; idx < kKvTileStage; idx += hop::kWarpgroupThreads) {
+      const int tq = tq0_tile + idx;
       float maximum = 0.0f;
       float inverse = 0.0f;
       float dot = 0.0f;
       if (tq < seq) {
         const std::size_t index =
             cuda_kernels::AttentionStatsSlot(params, stats_stride, b, h, tq);
-        const float saved = stats[index * 2];
-        const float sum = stats[index * 2 + 1];
-        maximum = saved * kLog2e;
-        inverse = sum > 0.0f ? 1.0f / sum : 0.0f;
-        dot = row_dot != nullptr ? row_dot[index] : 0.0f;
+        if (prepared_stats != 0) {
+          const float* saved = row_dot + stat_rows + index * 3;
+          maximum = saved[0];
+          inverse = saved[1];
+          dot = saved[2];
+        } else {
+          const float saved_value = stats[index * 2];
+          const float sum = stats[index * 2 + 1];
+          maximum = saved_value * kLog2e;
+          inverse = sum > 0.0f ? FastReciprocal(sum) : 0.0f;
+          dot = row_dot != nullptr ? row_dot[index] : 0.0f;
+        }
       }
-      own_stats[idx] = maximum;
-      own_stats[kKvStage + idx] = inverse;
-      own_stats[2 * kKvStage + idx] = dot;
+      const int half = idx / kKvStage;
+      const int offset_in_half = idx - half * kKvStage;
+      float* half_stats = own_stats + half * kKvStatStepFloats;
+      half_stats[offset_in_half] = maximum;
+      half_stats[kKvStage + offset_in_half] = inverse;
+      half_stats[2 * kKvStage + offset_in_half] = dot;
     }
     hop::NamedBarrier<hop::kWarpgroupThreads>(kStatBarrier + consumer);
+    hop::BarrierWait(&filled[stage], (step / kKvStages) & 1);
     hop::FenceAsyncShared();
 
     const char* query_stage = queries + stage * kKvRingBytes;
     const char* dout_stage = douts + stage * kKvRingBytes;
-    const hop::MatrixDescriptor query_k = PanelDescriptor(query_stage);
-    const hop::MatrixDescriptor dout_k = PanelDescriptor(dout_stage);
-    hop::DeclareSharedOperand(query_stage, kKvRingBytes);
-    hop::DeclareSharedOperand(dout_stage, kKvRingBytes);
-    const hop::MatrixDescriptor query_mn = hop::MakeMatrixDescriptor(
-        query_stage, MnLeadingBytes(kKvStage), kSwizzledStrideBytes,
-        hop::OperandLayout::kSwizzled128, 0, hop::Major::kMN);
-    const hop::MatrixDescriptor dout_mn = hop::MakeMatrixDescriptor(
-        dout_stage, MnLeadingBytes(kKvStage), kSwizzledStrideBytes,
-        hop::OperandLayout::kSwizzled128, 0, hop::Major::kMN);
+    constexpr int kHalfRingOffset =
+        kKvStage * 64 * static_cast<int>(sizeof(CudaBf16));
+    for (int half = 0; half < 2; ++half) {
+      const int tq0 = tq0_tile + half * kKvStage;
+      if (tq0 >= seq) continue;
+      const int q_first = offset + tq0;
+      const int q_last = q_first + kKvStage - 1;
+      if (q_last < query_lo_visible || q_first > query_hi_visible) continue;
+      const char* query_half = query_stage + half * kHalfRingOffset;
+      const char* dout_half = dout_stage + half * kHalfRingOffset;
+      const hop::MatrixDescriptor query_k = PanelDescriptor(query_half);
+      const hop::MatrixDescriptor dout_k = PanelDescriptor(dout_half);
+      hop::DeclareSharedOperand(query_stage, kKvRingBytes);
+      hop::DeclareSharedOperand(dout_stage, kKvRingBytes);
+      const hop::MatrixDescriptor query_mn = hop::MakeMatrixDescriptor(
+          query_half, MnLeadingBytes(kKvTileStage), kSwizzledStrideBytes,
+          hop::OperandLayout::kSwizzled128, 0, hop::Major::kMN);
+      const hop::MatrixDescriptor dout_mn = hop::MakeMatrixDescriptor(
+          dout_half, MnLeadingBytes(kKvTileStage), kSwizzledStrideBytes,
+          hop::OperandLayout::kSwizzled128, 0, hop::Major::kMN);
 
-    const bool full =
-        TileFullyVisible(params, offset + tq0, key_base, key_base + kAtomM - 1,
-                         kv_len) &&
-        TileFullyVisible(params, offset + tq0 + kKvStage - 1, key_base,
-                         key_base + kAtomM - 1, kv_len) &&
-        tq0 + kKvStage <= seq;
-    if (full) {
-      KvGradStep<false>(key_a, value_a, query_k, query_mn, dout_k, dout_mn,
-                        own_stats, log2_scale, lane, key_base, tq0, offset, seq,
-                        mask, dkacc, dvacc);
-    } else {
-      KvGradStep<true>(key_a, value_a, query_k, query_mn, dout_k, dout_mn,
-                       own_stats, log2_scale, lane, key_base, tq0, offset, seq,
-                       mask, dkacc, dvacc);
+      const float* half_stats = own_stats + half * kKvStatStepFloats;
+      const int query_first = offset + tq0;
+      const int query_last = query_first + kKvStage - 1;
+      const int key_end = key_base + kAtomM - 1;
+      bool full = tq0 + kKvStage <= seq && key_end < kv_len;
+      if (params.causal || params.window_right >= 0) {
+        const int right = params.causal ? 0 : params.window_right;
+        full = full && key_end - query_first <= right;
+      }
+      if (params.window_left >= 0) {
+        full = full && query_last - key_base <= params.window_left;
+      }
+      if (full) {
+        KvGradStep<false>(key_a, value_a, query_k, query_mn, dout_k, dout_mn,
+                          half_stats, log2_scale, lane, key_base, tq0, offset,
+                          seq, mask, dkacc, dvacc);
+      } else {
+        KvGradStep<true>(key_a, value_a, query_k, query_mn, dout_k, dout_mn,
+                         half_stats, log2_scale, lane, key_base, tq0, offset,
+                         seq, mask, dkacc, dvacc);
+      }
     }
     hop::BarrierArrive(&released[stage]);
   }
@@ -927,10 +1159,10 @@ __global__ __launch_bounds__(kThreads, 1) void HopperKeyValueGradKernel(
           kv_heads * kDim +
       static_cast<std::size_t>(kvh) * kDim;
   hop::NamedBarrier<kConsumers * hop::kWarpgroupThreads>(kEpilogueBarrier);
-  StoreTile(dkacc, scale, lane, kStoreBarrier + consumer,
+  StoreTile(dkacc, scale, scale, lane, kStoreBarrier + consumer,
             queries + consumer * kEpilogueBytes, dk + base, kv_heads * kDim,
             valid_rows);
-  StoreTile(dvacc, 1.0f, lane, kStoreBarrier + consumer,
+  StoreTile(dvacc, 1.0f, 1.0f, lane, kStoreBarrier + consumer,
             douts + consumer * kEpilogueBytes, dv + base, kv_heads * kDim,
             valid_rows);
 }
@@ -976,7 +1208,7 @@ bool MakeStagedMap(CUtensorMap* map, const void* source, int panel,
   const CUresult status = EncodeTiled()(
       map, CU_TENSOR_MAP_DATA_TYPE_BFLOAT16, 4, const_cast<void*>(base), dims,
       strides, box, element, CU_TENSOR_MAP_INTERLEAVE_NONE,
-      CU_TENSOR_MAP_SWIZZLE_128B, CU_TENSOR_MAP_L2_PROMOTION_NONE,
+      CU_TENSOR_MAP_SWIZZLE_128B, CU_TENSOR_MAP_L2_PROMOTION_L2_256B,
       CU_TENSOR_MAP_FLOAT_OOB_FILL_NONE);
   if (status != CUDA_SUCCESS) {
     std::fprintf(stderr, "fatal: a backward tensor map was refused (%d)\n",
@@ -1058,7 +1290,8 @@ void LaunchHopperAttentionBackward(const AttentionParams& params,
                                    const ComputeType* v, const float* stats,
                                    const ComputeType* dout,
                                    const float* row_dot, ComputeType* dq,
-                                   ComputeType* dk, ComputeType* dv) {
+                                   ComputeType* dk, ComputeType* dv,
+                                   const ComputeType* out) {
   ConfigureBackwardSharedMemory();
   const int kv_len = params.kv_len > 0 ? params.kv_len : params.seq;
   const int kv_heads = cuda_kernels::KvHeadCountDev(params);
@@ -1069,20 +1302,48 @@ void LaunchHopperAttentionBackward(const AttentionParams& params,
 
   // The query-gradient kernel reads the two rings the forward stages, at the
   // key tile of its own step.
+  CUtensorMap q_res_low{};
+  CUtensorMap q_res_high{};
+  CUtensorMap dout_res_low{};
+  CUtensorMap dout_res_high{};
+  MakeQueryMaps(&q_res_low, &q_res_high, query, params.seq, params.num_heads,
+                params.batch, kAtomM, params.q_head_major);
+  MakeQueryMaps(&dout_res_low, &dout_res_high, doutput, params.seq,
+                params.num_heads, params.batch, kAtomM, /*head_major=*/false);
+  CUtensorMap out_res_low{};
+  CUtensorMap out_res_high{};
+  const int fuse_dot = out != nullptr ? 1 : 0;
+  if (fuse_dot != 0) {
+    MakeQueryMaps(&out_res_low, &out_res_high, out, params.seq,
+                  params.num_heads, params.batch, kAtomM,
+                  /*head_major=*/false);
+  }
   CUtensorMap key_low{};
   CUtensorMap key_high{};
   CUtensorMap value_low{};
   CUtensorMap value_high{};
   MakeRowMaps(&key_low, &key_high, key, kv_len, kv_heads, params.batch,
-              kGradKeys);
+              kGradTileKeys);
   MakeRowMaps(&value_low, &value_high, value, kv_len, kv_heads, params.batch,
-              kGradKeys);
+              kGradTileKeys);
 
-  const dim3 query_grid((params.seq + kGradBr - 1) / kGradBr, params.num_heads,
-                        params.batch);
+  const int kv_heads_for_grid = cuda_kernels::KvHeadCountDev(params);
+  const int group_for_grid = params.num_kv_heads > 0 && kv_heads_for_grid > 0
+                                 ? params.num_heads / kv_heads_for_grid
+                                 : 1;
+  const bool paired_grid = params.num_kv_heads > 0 && kv_heads_for_grid > 0 &&
+                           params.num_heads % kv_heads_for_grid == 0 &&
+                           group_for_grid % 2 == 0;
+  const int rows_per_query_block = paired_grid ? kAtomM : kGradBr;
+  const int query_y = paired_grid ? params.num_heads / 2 : params.num_heads;
+  const dim3 query_grid(
+      (params.seq + rows_per_query_block - 1) / rows_per_query_block, query_y,
+      params.batch);
   cuda_backend::Launch(HopperQueryGradKernel, query_grid, dim3(kThreads),
-                       kGradSharedBytes, params, query, doutput, key_low,
-                       key_high, value_low, value_high, stats, row_dot, dq);
+                       kGradSharedBytes, params, q_res_low, q_res_high,
+                       dout_res_low, dout_res_high, out_res_low, out_res_high,
+                       key_low, key_high, value_low, value_high, stats,
+                       const_cast<float*>(row_dot), dq, fuse_dot);
 
   // The key and value gradient kernel stages the resident pair at the block's
   // own width and the query and output-gradient rings at the step's.
@@ -1099,15 +1360,15 @@ void LaunchHopperAttentionBackward(const AttentionParams& params,
   CUtensorMap dout_low{};
   CUtensorMap dout_high{};
   MakeQueryMaps(&q_low, &q_high, query, params.seq, params.num_heads,
-                params.batch, kKvStage, params.q_head_major);
+                params.batch, kKvTileStage, params.q_head_major);
   MakeQueryMaps(&dout_low, &dout_high, doutput, params.seq, params.num_heads,
-                params.batch, kKvStage, /*head_major=*/false);
+                params.batch, kKvTileStage, /*head_major=*/false);
 
   const dim3 key_grid((kv_len + kKvBr - 1) / kKvBr, kv_heads, params.batch);
   cuda_backend::Launch(HopperKeyValueGradKernel, key_grid, dim3(kThreads),
                        kKvSharedBytes, params, q_low, q_high, dout_low,
                        dout_high, kv_key_low, kv_key_high, kv_value_low,
-                       kv_value_high, stats, row_dot, dk, dv);
+                       kv_value_high, stats, row_dot, dk, dv, fuse_dot);
 }
 
 }  // namespace kernels

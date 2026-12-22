@@ -392,6 +392,70 @@ __device__ __forceinline__ void ScoreAtom(MatrixDescriptor query,
   }
 }
 
+template <int KeyWidth, Major kMajorA = Major::kK, Major kMajorB = Major::kK>
+__device__ __forceinline__ void ScoreAtomFirst(MatrixDescriptor query,
+                                               MatrixDescriptor key, float* d) {
+  static_assert(KeyWidth == 256 || KeyWidth == 128 || KeyWidth == 64,
+                "the instruction holds two hundred and fifty-six keys, a "
+                "hundred and twenty-eight, or sixty-four");
+  static_assert(KeyWidth == 128 || KeyWidth == 64,
+                "the first-atom form holds the two attention key widths");
+  const std::uint32_t scale = 0u;
+  if constexpr (KeyWidth == 128) {
+    asm volatile(
+        "{\n"
+        "  .reg .pred p;\n"
+        "  setp.ne.b32 p, %66, 0;\n"
+        "  wgmma.mma_async.sync.aligned.m64n128k16.f32.bf16.bf16 "
+        "  {%0,  %1,  %2,  %3,  %4,  %5,  %6,  %7,  "
+        "   %8,  %9,  %10, %11, %12, %13, %14, %15, "
+        "   %16, %17, %18, %19, %20, %21, %22, %23, "
+        "   %24, %25, %26, %27, %28, %29, %30, %31, "
+        "   %32, %33, %34, %35, %36, %37, %38, %39, "
+        "   %40, %41, %42, %43, %44, %45, %46, %47, "
+        "   %48, %49, %50, %51, %52, %53, %54, %55, "
+        "   %56, %57, %58, %59, %60, %61, %62, %63}, "
+        "  %64, %65, p, 1, 1, %67, %68;\n"
+        "}\n"
+        : "=f"(d[0]), "=f"(d[1]), "=f"(d[2]), "=f"(d[3]), "=f"(d[4]),
+          "=f"(d[5]), "=f"(d[6]), "=f"(d[7]), "=f"(d[8]), "=f"(d[9]),
+          "=f"(d[10]), "=f"(d[11]), "=f"(d[12]), "=f"(d[13]), "=f"(d[14]),
+          "=f"(d[15]), "=f"(d[16]), "=f"(d[17]), "=f"(d[18]), "=f"(d[19]),
+          "=f"(d[20]), "=f"(d[21]), "=f"(d[22]), "=f"(d[23]), "=f"(d[24]),
+          "=f"(d[25]), "=f"(d[26]), "=f"(d[27]), "=f"(d[28]), "=f"(d[29]),
+          "=f"(d[30]), "=f"(d[31]), "=f"(d[32]), "=f"(d[33]), "=f"(d[34]),
+          "=f"(d[35]), "=f"(d[36]), "=f"(d[37]), "=f"(d[38]), "=f"(d[39]),
+          "=f"(d[40]), "=f"(d[41]), "=f"(d[42]), "=f"(d[43]), "=f"(d[44]),
+          "=f"(d[45]), "=f"(d[46]), "=f"(d[47]), "=f"(d[48]), "=f"(d[49]),
+          "=f"(d[50]), "=f"(d[51]), "=f"(d[52]), "=f"(d[53]), "=f"(d[54]),
+          "=f"(d[55]), "=f"(d[56]), "=f"(d[57]), "=f"(d[58]), "=f"(d[59]),
+          "=f"(d[60]), "=f"(d[61]), "=f"(d[62]), "=f"(d[63])
+        : "l"(query.bits), "l"(key.bits), "r"(scale),
+          "n"(static_cast<int>(kMajorA)), "n"(static_cast<int>(kMajorB)));
+  } else {
+    asm volatile(
+        "{\n"
+        "  .reg .pred p;\n"
+        "  setp.ne.b32 p, %34, 0;\n"
+        "  wgmma.mma_async.sync.aligned.m64n64k16.f32.bf16.bf16 "
+        "  {%0,  %1,  %2,  %3,  %4,  %5,  %6,  %7,  "
+        "   %8,  %9,  %10, %11, %12, %13, %14, %15, "
+        "   %16, %17, %18, %19, %20, %21, %22, %23, "
+        "   %24, %25, %26, %27, %28, %29, %30, %31}, "
+        "  %32, %33, p, 1, 1, %35, %36;\n"
+        "}\n"
+        : "=f"(d[0]), "=f"(d[1]), "=f"(d[2]), "=f"(d[3]), "=f"(d[4]),
+          "=f"(d[5]), "=f"(d[6]), "=f"(d[7]), "=f"(d[8]), "=f"(d[9]),
+          "=f"(d[10]), "=f"(d[11]), "=f"(d[12]), "=f"(d[13]), "=f"(d[14]),
+          "=f"(d[15]), "=f"(d[16]), "=f"(d[17]), "=f"(d[18]), "=f"(d[19]),
+          "=f"(d[20]), "=f"(d[21]), "=f"(d[22]), "=f"(d[23]), "=f"(d[24]),
+          "=f"(d[25]), "=f"(d[26]), "=f"(d[27]), "=f"(d[28]), "=f"(d[29]),
+          "=f"(d[30]), "=f"(d[31])
+        : "l"(query.bits), "l"(key.bits), "r"(scale),
+          "n"(static_cast<int>(kMajorA)), "n"(static_cast<int>(kMajorB)));
+  }
+}
+
 //: The value product with the probability tile in registers: `d(row, dim) +=
 //: sum over the keys of P(row,.) * V(., dim)`, one sixteen-key atom of it.
 //:
@@ -523,6 +587,16 @@ __device__ __forceinline__ void NamedBarrier(int id) {
 
 // --- The tiled copy --------------------------------------------------------
 
+//: A cache policy that keeps the staged operand tiles in L2, because the next
+//: block of the same head reads the same keys, values, queries, or output
+//: gradient.
+__device__ __forceinline__ std::uint64_t EvictLastPolicy() {
+  std::uint64_t policy = 0;
+  asm volatile("createpolicy.fractional.L2::evict_last.b64 %0, 1.0;"
+               : "=l"(policy));
+  return policy;
+}
+
 //: One tiled copy from global memory into shared memory, and the barrier it
 //: lands on. The destination is the box in the map's own axis order, so the
 //: layout of the staged tile is the map's and not this function's.
@@ -535,35 +609,39 @@ __device__ __forceinline__ void TmaLoad(void* destination,
   const std::uint32_t target = SharedWord(destination);
   const std::uint32_t arrive = SharedWord(barrier);
   const std::uint64_t address = reinterpret_cast<std::uint64_t>(&map);
+  const std::uint64_t policy = EvictLastPolicy();
   if constexpr (Rank == 2) {
     asm volatile(
         "cp.async.bulk.tensor.2d.shared::cluster.global.tile.mbarrier::"
-        "complete_tx::bytes [%0], [%1, {%2, %3}], [%4];\n" ::"r"(target),
-        "l"(address), "r"(coordinates[0]), "r"(coordinates[1]), "r"(arrive)
+        "complete_tx::bytes.L2::cache_hint [%0], [%1, {%2, %3}], [%4], "
+        "%5;\n" ::"r"(target),
+        "l"(address), "r"(coordinates[0]), "r"(coordinates[1]), "r"(arrive),
+        "l"(policy)
         : "memory");
   } else if constexpr (Rank == 3) {
     asm volatile(
         "cp.async.bulk.tensor.3d.shared::cluster.global.tile.mbarrier::"
-        "complete_tx::bytes [%0], [%1, {%2, %3, %4}], [%5];\n" ::"r"(target),
+        "complete_tx::bytes.L2::cache_hint [%0], [%1, {%2, %3, %4}], [%5], "
+        "%6;\n" ::"r"(target),
         "l"(address), "r"(coordinates[0]), "r"(coordinates[1]),
-        "r"(coordinates[2]), "r"(arrive)
+        "r"(coordinates[2]), "r"(arrive), "l"(policy)
         : "memory");
   } else if constexpr (Rank == 4) {
     asm volatile(
         "cp.async.bulk.tensor.4d.shared::cluster.global.tile.mbarrier::"
-        "complete_tx::bytes [%0], [%1, {%2, %3, %4, %5}], [%6];\n" ::"r"(
-            target),
+        "complete_tx::bytes.L2::cache_hint [%0], [%1, {%2, %3, %4, %5}], "
+        "[%6], %7;\n" ::"r"(target),
         "l"(address), "r"(coordinates[0]), "r"(coordinates[1]),
-        "r"(coordinates[2]), "r"(coordinates[3]), "r"(arrive)
+        "r"(coordinates[2]), "r"(coordinates[3]), "r"(arrive), "l"(policy)
         : "memory");
   } else {
     asm volatile(
         "cp.async.bulk.tensor.5d.shared::cluster.global.tile.mbarrier::"
-        "complete_tx::bytes [%0], [%1, {%2, %3, %4, %5, %6}], [%7];\n" ::"r"(
-            target),
+        "complete_tx::bytes.L2::cache_hint [%0], [%1, {%2, %3, %4, %5, %6}], "
+        "[%7], %8;\n" ::"r"(target),
         "l"(address), "r"(coordinates[0]), "r"(coordinates[1]),
         "r"(coordinates[2]), "r"(coordinates[3]), "r"(coordinates[4]),
-        "r"(arrive)
+        "r"(arrive), "l"(policy)
         : "memory");
   }
 }
@@ -669,6 +747,9 @@ inline void DeclareSharedOperand(const void* /*base*/, std::size_t /*bytes*/) {}
 template <int KeyWidth, Major kMajorA = Major::kK, Major kMajorB = Major::kK>
 inline void ScoreAtom(MatrixDescriptor /*query*/, MatrixDescriptor /*key*/,
                       float* /*d*/, bool /*accumulate*/) {}
+template <int KeyWidth, Major kMajorA = Major::kK, Major kMajorB = Major::kK>
+inline void ScoreAtomFirst(MatrixDescriptor /*query*/, MatrixDescriptor /*key*/,
+                           float* /*d*/) {}
 template <Fp8Format kFormatA, Fp8Format kFormatB>
 inline void ScoreAtomFp8(MatrixDescriptor /*a*/, MatrixDescriptor /*b*/,
                          float* /*d*/, bool /*accumulate*/) {}
