@@ -442,6 +442,32 @@ cuda_library(
     alwayslink = True,
 )
 
+# The declaration of the batched Muon product, shared by the device path, the
+# emulated path, and the kernel tests.
+cc_library(
+    name = "muon_gemm_header",
+    hdrs = ["muon_gemm.h"],
+    deps = ["//include/nanochat:nanochat"],
+)
+
+# The small-matrix batched product of the Muon step: the layout-refused group
+# of the value gate, served with plain loops and no vendor library
+# (docs/kernels.md, the small-matrix product).
+cuda_library(
+    name = "muon_small_gemm",
+    srcs = ["muon_small_gemm.cu"],
+    hdrs = ["muon_small_gemm.h"],
+    copts = nanochat_cuda_copts(),
+    defines = precision_defines(),
+    deps = [
+        ":device_utils",
+        "//backends/cuda:device",
+        "//backends/cuda/gemm:dispatch",
+        "//include/nanochat:nanochat",
+    ],
+    alwayslink = True,
+)
+
 # The batched product of the Muon step (docs/kernels.md Part 3 section 4). The step
 # is batched by construction and the GEMM seam computes one problem, so the
 # family states its own entry and the seam carries the model's single-problem
@@ -449,17 +475,17 @@ cuda_library(
 cuda_library(
     name = "muon_gemm",
     srcs = ["muon_gemm.cu"],
-    hdrs = ["muon_gemm.h"],
     copts = nanochat_cuda_copts(),
     defines = precision_defines(),
     deps = [
         # The products are the seam's, which serves them from the hand body,
-        # and the vendor library serves a layout the body refuses
-        # (docs/kernels.md, the batched product).
+        # and the small product serves a layout the body refuses
+        # (docs/kernels.md, the small-matrix product).
+        ":muon_gemm_header",
+        ":muon_small_gemm",
         "//backends/cuda:device",
         "//backends/cuda:gemm",
         "//include/nanochat:nanochat",
-        "@cuda//:cublas",
     ],
     alwayslink = True,
 )
@@ -797,7 +823,11 @@ cc_test(
     copts = nanochat_copts(),
     defines = precision_defines(),
     deps = [
+        ":muon_gemm_header",
+        ":muon_gemm_shape",
         ":optimizer_kernels",
+        "//backends/cpu:reference",
+        "//backends/cuda/gemm:dispatch",
         "//backends/cuda/kernels/testing:optim_test_utils",
         "//include/nanochat:nanochat",
     ] + gtest_deps(),

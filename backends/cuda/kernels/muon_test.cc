@@ -20,6 +20,10 @@
 #include <memory>
 #include <vector>
 
+#include "backends/cpu/reference.h"
+#include "backends/cuda/gemm/gemm_shape.h"
+#include "backends/cuda/kernels/muon_gemm.h"
+#include "backends/cuda/kernels/muon_gemm_shape.h"
 #include "backends/cuda/kernels/testing/gpu_test_utils.h"
 #include "backends/cuda/kernels/testing/optim_ref.h"
 #include "nanochat/kernels.h"
@@ -30,6 +34,8 @@ namespace {
 using nanochat::AdamWGroupArgs;
 using nanochat::AdamWParams;
 using nanochat::ComputeType;
+using nanochat::GemmMode;
+using nanochat::GemmParams;
 using nanochat::MuonGroupArgs;
 using nanochat::MuonParams;
 using nanochat::dev::CheckVectorClose;
@@ -40,6 +46,10 @@ using nanochat::dev::RandomVec;
 using nanochat::dev::Rng;
 using nanochat::dev::ToStorage;
 using nanochat::dev::optimref::MuonUpdate;
+using nanochat::kernels::CpuRefGemm;
+using nanochat::kernels::MuonBatchedGemm;
+using nanochat::kernels::ResolvedGemm;
+using nanochat::kernels::ResolveGemm;
 
 //: True when the build's compute type can meet the reference's band. See the
 // header comment: the reference is fp32 and a bf16 store is not.
@@ -49,6 +59,44 @@ constexpr bool kCheckNumbers = !nanochat::kComputeIsBf16;
 int RedIndex(int rows, int cols, int red_dim) {
   const bool reduce_cols = red_dim == -1 || (red_dim != -2 && rows >= cols);
   return reduce_cols ? rows : cols;
+}
+
+// One batched product through the Muon entry, against the CPU reference's
+// `GemmImpl`. The value-gate shapes are the layout the warpgroup body refuses,
+// so this is the gate of the small-matrix product in both builds: the emulated
+// backend compiles the kernel body itself, and a device run takes the device
+// kernel. `accumulate` states a nonzero `beta`, which reads the old output.
+void RunProductCase(const GemmParams& input, bool accumulate,
+                    const char* name) {
+  GemmParams params = input;
+  params.beta = accumulate ? 1.0f : 0.0f;
+  const ResolvedGemm gemm = ResolveGemm(params, /*fp32_c=*/false);
+  const long long batch = gemm.batch_count > 0 ? gemm.batch_count : 1;
+  const int a_count = static_cast<int>(batch * gemm.stride_a);
+  const int b_count = static_cast<int>(batch * gemm.stride_b);
+  const int c_count = static_cast<int>(batch * gemm.stride_c);
+
+  Rng rng;
+  const std::vector<ComputeType> a_host = ToStorage(RandomVec(a_count, &rng));
+  const std::vector<ComputeType> b_host = ToStorage(RandomVec(b_count, &rng));
+  const std::vector<ComputeType> c_init = ToStorage(RandomVec(c_count, &rng));
+
+  DevBuf<ComputeType> a(a_host);
+  DevBuf<ComputeType> b(b_host);
+  DevBuf<ComputeType> c(c_init);
+  MuonBatchedGemm(params, a.ptr, b.ptr, c.ptr);
+  nanochat::kernels::Synchronize();
+
+  std::vector<ComputeType> c_ref = c_init;
+  CpuRefGemm(GemmMode::kForward, params, a_host.data(), b_host.data(),
+             c_ref.data());
+
+  // The reference accumulates in double and stores through the compute type,
+  // so a bf16 build rounds both sides and only the fp32 build meets 1e-5.
+  const double tol = nanochat::kComputeIsBf16 ? 2e-2 : 1e-5;
+  char label[160];
+  std::snprintf(label, sizeof(label), "product %s", name);
+  CheckVectorClose(FromStorage(c.Download()), FromStorage(c_ref), tol, label);
 }
 
 void RunCase(int num_params, int rows, int cols, int red_dim, bool nesterov,
@@ -421,6 +469,43 @@ int main() {
   // Nesterov off and a short iteration count.
   RunCase(2, 4, 3, -1, false, 5, "no-nesterov", 2);
   RunCase(2, 3, 6, -1, true, 3, "ns-steps=3", 2);
+
+  // The value-gate group: the one shape the warpgroup body refuses for a
+  // layout. Its three products take the small-matrix product, and the whole
+  // step that contains them is the two cases below.
+  {
+    namespace muon_shape = nanochat::kernels::muon_shape;
+    RunProductCase(muon_shape::SquareGemm(5, 12, 10), false,
+                   "value-gate A wide");
+    RunProductCase(muon_shape::SquareSquareGemm(5, 12, 10), false,
+                   "value-gate A2 wide");
+    RunProductCase(muon_shape::ApplyGemm(5, 12, 10), false,
+                   "value-gate prod wide");
+    RunProductCase(muon_shape::SquareSquareGemm(5, 12, 10), true,
+                   "value-gate A2 wide beta=1");
+    RunProductCase(muon_shape::SquareGemm(12, 5, 3), false,
+                   "value-gate A tall");
+    RunProductCase(muon_shape::SquareSquareGemm(12, 5, 3), false,
+                   "value-gate A2 tall");
+    RunProductCase(muon_shape::ApplyGemm(12, 5, 3), false,
+                   "value-gate prod tall");
+    // A padded leading dimension and plane stride, which the body also refuses
+    // and the small product must honor.
+    GemmParams padded;
+    padded.m = 5;
+    padded.n = 12;
+    padded.k = 5;
+    padded.batch_count = 3;
+    padded.lda = 8;
+    padded.ldb = 16;
+    padded.ldc = 16;
+    padded.stride_a = 5 * 8;
+    padded.stride_b = 5 * 16;
+    padded.stride_c = 5 * 16;
+    RunProductCase(padded, false, "value-gate padded");
+  }
+  RunCase(10, 5, 12, -1, true, 5, "value-gate red=-1", 2);
+  RunCase(10, 5, 12, -2, true, 5, "value-gate red=-2", 2);
 
   // rows/cols <= 0 is a no-op.
   {

@@ -190,12 +190,13 @@ mainloop](#the-hand-warpgroup-mainloop)). The seam has no second implementation
 and no library arm. A call the body cannot take stops at the host with its shape
 and its condition.
 
-**One family states a stand-in, and it is temporary.** The Muon batched product
-(`backends/cuda/kernels/muon_gemm.cu`) sends a call whose *layout* the body
-refuses to the vendor library, because one of its groups is degenerate. That
-stand-in is this family's and not the seam's, and
-[the section below](#the-library-stand-in-for-a-degenerate-group) states what it
-serves, what it costs, and the two ways to delete it.
+**One family states a small product for a degenerate group.** The Muon batched
+product (`backends/cuda/kernels/muon_gemm.cu`) sends a call whose *layout* the
+body refuses to the small-matrix product of
+`backends/cuda/kernels/muon_small_gemm.cu`, because one of its groups is
+degenerate. That product is this family's and not the seam's, and
+[the section below](#the-small-matrix-product-for-a-degenerate-group) states
+what it serves, how it computes, and what it costs.
 
 **The arithmetic, the plan, the tile loop, and the results of this section are
 removed.** They held the Hopper mainloop that the tree borrowed from NVIDIA
@@ -215,7 +216,7 @@ GEMM: the CUDA backend serves `Gemm` and `GemmWgrad` itself, and
 `NANOCHAT_GEMM_LIB` are gone with the library arm; the body is the only path
 that the seam answers.
 
-### The library stand-in for a degenerate group
+### The small-matrix product for a degenerate group
 
 **The refusal.** The body's rules describe its staging layout and not the
 arithmetic. It consumes whole sixteen-element contraction atoms, and it stages
@@ -234,42 +235,32 @@ two leading dimensions and on the plane stride. The gate is a Muon parameter
 because it is a `transformer_matrices` parameter of the reference's grouping
 (`docs/python.md`, the category table), so the grouping cannot simply move it.
 
-**The stand-in.** `MuonBatchedGemm` asks the judge before it asks the seam. A
-refusal of `tile`, `stride`, or `pointer` goes to
-`cublasGemmStridedBatchedEx`; a refusal of `form` or `device` keeps its stop,
-because the library is a stand-in for a layout and not a claim about a form the
-build does not instantiate. The library is column-major and the seam is
-row-major, so the call is the transposed product with the operands swapped:
-`m` and `n` exchange, `b` arrives with `ldb` and its own transpose flag, `a`
-with `lda` and its own, and the two plane strides swap with them. The arithmetic
-is unchanged: fp32 accumulation over the same operands in the same order per
-element, so an optimizer step keeps its values.
+**The small product.** `MuonBatchedGemm` asks the judge before it asks the seam.
+A refusal of `tile`, `stride`, or `pointer` goes to `MuonSmallProduct` in
+`muon_small_gemm.cu`; a refusal of `form` or `device` keeps its stop, because
+the small product is a stand-in for a layout and not a claim about a form the
+build does not instantiate. The small product walks the output with plain loops
+and one thread per element: a `double` sum over the contraction in increasing
+index order, the partial cast to `float`, then `alpha * partial + beta * old` in
+`float` and the cast to the compute type. That is the expression of `GemmImpl`
+and `GemmStore` in `backends/cpu/kernels.cc`, so the family's tolerance and the
+committed fixture stay the gates. It states no atom, no padding, and no vendor
+library, and it compiles at both build precisions.
 
-**What it costs.** One library dispatch for each refused product, which is
-fifteen dispatches a step for this group. The group is ten matrices of sixty
-elements, so the dispatch is the whole cost and the arithmetic is nothing. No
-rate row covers it and none should be cited: `docs/baselines.json` measures the
-body against the library on the closed list of the model's Linear shapes only.
+**What it costs.** The group's three products run as three batched launches per
+Polar Express iteration, which is fifteen plain launches a step. The group is
+ten matrices of sixty elements, so the launch is the whole cost and the
+arithmetic is nothing: `muon_stage_anchor_medium` records the group at 0.10 ms a
+step, and the three products at 0.04 ms of that. The value-gate Polar Express
+loop reads 0.0416 ms against 0.0779 ms in the run with the earlier vendor
+stand-in, and the whole group reads 0.0968 ms against 0.1278 ms. No rate row
+covers the group and none should be cited.
 
-**The two ways to delete it.** Either one removes the library from the tree
-again, and the check is a search for a library call under `backends/cuda/`.
-
-| Route | What it does | The constraint | Where it lives |
-|---|---|---|---|
-| Pad the operand to the atom | Stage `A`, `B`, and `C` into a sixteen-element contraction and sixteen-byte pitches, run the body, copy the result back | The pad must stay inside the product calls. NorMuon reduces the mean squares over the row and column counts and its global scale over them too, so a padded *group* changes the update even though a padded product does not | `backends/cuda/kernels/muon.cu`, beside the three product calls |
-| A small-matrix product | One kernel that walks a degenerate group with plain loops and fp32 accumulation, and states no atom | It must keep the element order the reference fixes, because the family's tolerance and the committed fixture are the gates | `backends/cuda/kernels/`, with a row in the family's benchmark |
-
-The pad is the smaller change and keeps one arithmetic path. The small-matrix
-product is the smaller *cost*, because this group's products are about ninety
-thousand operations a step, and it keeps a library out of the tree. Neither one
-is measured yet.
-
-**What this section does not decide.** `backends/cuda/gemm.cu` has no library
-fallback for any other caller, although `backends/cuda/gemm/README.md` still
-states that it keeps one for a call the body does not take. The two disagree,
-and this section fixes the disagreement for the Muon family only. Whether the
-seam restores a stand-in for every refusal is the GEMM workstream's question and
-stays open here.
+**What this section does not decide.** `backends/cuda/gemm.cu` has no fallback
+for any other caller, and that is intentional: the seam stays strict and the
+small product is the Muon family's own entry. Whether the seam restores a
+fallback for every refusal is the GEMM workstream's question and stays open
+here.
 
 ### The hand warpgroup mainloop
 
@@ -472,8 +463,9 @@ answer for a shape the model does not have to issue.
 
 **The Muon product reaches the same body.** A Muon polar product is a batched
 call of forty small matrices. `MuonBatchedGemm` forwards to the seam's `Gemm`,
-which serves the body because the maps are rank three. There is no library call
-and no second path.
+which serves the body because the maps are rank three. The one group the body
+refuses for a layout, the value gate, goes to the small-matrix product of
+`muon_small_gemm.cu`. There is no library call and no second arithmetic path.
 
 **The Muon product belongs to the benchmark.** A Muon call is not one of the
 15 Linear rows, though the same body serves it. The benchmark describes the
@@ -651,7 +643,7 @@ memory rate before the fix.
 3. **The Muon product.** The report names the smallest square product within the
    margin of the best rate, and the model change that follows is a separate step
    with its own measurement.
-4. **The library is gone.** No device source names cuBLAS or cublasLt, and one
+4. **The library is gone.** No device source calls cuBLAS or cublasLt, and one
    run of a shipped profile reaches no stop and issues no fp8 call.
 5. **Cost.** One body, three instantiations, and no vendor header. A clean build
    stays under two minutes on the development host.
@@ -760,11 +752,9 @@ The working set is per lane, because one lane writes its stack while the other
 lane works. It costs 1.31 GB at the widest group of the `anchor_medium` profile at bf16,
 and 2.6 GB at fp32.
 
-Two hazards remain. `cudaMalloc` synchronizes the device, so the working set
+One hazard remains. `cudaMalloc` synchronizes the device, so the working set
 grows on first use inside the pipeline and the first step of a run overlaps less
-than the ones after it. The batched product also binds its library handle to the
-lane's stream on every call (`muon_gemm.cu`), because one handle bound to one lane
-would order the other lane's product behind it.
+than the ones after it.
 
 **The emulated answer.** The engine runs one kernel at a time and completes it
 where it is written. So `LaneUsable` is false there, the joins have nothing to

@@ -73,9 +73,12 @@ cc_library(
         "//backends/cuda/kernels:muon_fused.h",
         "//backends/cuda/kernels:muon_gemm.h",
         "//backends/cuda/kernels:muon_gemm_shape.h",
+        # The small-matrix product of a layout-refused Muon group.
+        "//backends/cuda/kernels:muon_small_gemm.h",
         "//backends/cuda/kernels:rms_norm.h",
         # The GEMM shapes and the judges of the two device paths.
         "//backends/cuda/gemm:gemm_shape.h",
+        "//backends/cuda/gemm:wgmma_tile.h",
     ],
 )
 
@@ -128,6 +131,7 @@ genrule(
         ("muon", "//backends/cuda/kernels:muon.cu"),
         ("optimizer_stage", "//backends/cuda/kernels:optimizer_stage.cu"),
         ("muon_fused", "//backends/cuda/kernels:muon_fused.cu"),
+        ("muon_small_gemm", "//backends/cuda/kernels:muon_small_gemm.cu"),
         ("pointwise", "//backends/cuda/kernels:pointwise.cu"),
         ("qk_prep", "//backends/cuda/kernels:qk_prep.cu"),
         ("rms_norm", "//backends/cuda/kernels:rms_norm.cu"),
@@ -179,15 +183,40 @@ cc_library(
     ],
 )
 
+# The small-matrix product of a layout-refused Muon group, compiled like an
+# emulated kernel source. `muon_gemm_emu.cc` reaches it for the same refusals
+# the device file routes to it, so `//backends/cudasim:muon_test` runs this
+# kernel body rather than the reference loops.
+cc_library(
+    name = "muon_small_gemm_emu",
+    srcs = [":muon_small_gemm_emulated_source"],
+    hdrs = ["//backends/cuda/kernels:muon_small_gemm.h"],
+    copts = nanochat_copts() + [
+        "-I.",
+        "-Itools/cuda_sim/emu",
+        "-include",
+        "tools/cuda_sim/emu/emu_prelude.h",
+        "-Wno-unknown-pragmas",
+    ] + _EMU_LINKAGE_COPTS,
+    defines = precision_defines(),
+    deps = [
+        ":cuda_headers",
+        ":emu_runtime",
+        "//include/nanochat:nanochat",
+    ],
+)
+
 cc_library(
     name = "muon_gemm_emu",
     srcs = ["muon_gemm_emu.cc"],
     copts = nanochat_copts() + ["-I."],
     defines = precision_defines(),
     deps = [
-        # The declaration of `MuonBatchedGemm`, and nothing of the cuBLAS body:
-        # the device source is not compiled in this build.
+        # The declaration of `MuonBatchedGemm` and the judge it reads, and the
+        # small product a layout refusal reaches: the device source is not
+        # compiled in this build.
         ":cuda_headers",
+        ":muon_small_gemm_emu",
         "//include/nanochat:nanochat",
     ],
 )
@@ -251,9 +280,9 @@ cc_library(
         ":cuda_headers",
         # The scheduler and the runtime the launched kernel body runs on.
         ":emu_runtime",
-        # The Muon step's one seam call. `muon_gemm.cu` forwards to `Gemm` and
-        # holds no device code, so the engine supplies the same symbol in its
-        # place rather than compiling that file.
+        # The Muon step's one seam call. `muon_gemm.cu` forwards to `Gemm` or
+        # the small product and holds no library call, so the engine supplies
+        # the same symbol in its place rather than compiling that file.
         ":muon_gemm_emu",
         "//include/nanochat:nanochat",
     ] + select({

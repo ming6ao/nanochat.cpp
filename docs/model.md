@@ -380,10 +380,11 @@ entry points over one implementation
 - **Muon groups**: matrix parameters, grouped by shape and stacked.
 
 Schedules (LR multiplier, Muon momentum, weight decay) live in `Scheduler`.
-`AdamWUpdate` and `MuonUpdate` are the kernels; Muon's Polar Express uses
-batched cuBLAS GEMMs. A fused variant runs the whole stage as one
-phase-parameterised kernel behind the same entry point and is selected for no
-shape, so the batched cuBLAS path is what runs
+`AdamWUpdate` and `MuonUpdate` are the kernels; Muon's Polar Express uses the
+batched matrix product, which is the hand warpgroup body and, for a layout the
+body refuses, the small-matrix product of `muon_small_gemm.cu`. A fused variant
+runs the whole stage as one phase-parameterised kernel behind the same entry
+point and is selected for no shape, so the multi-launch path is what runs
 ([the seam and its tiers](kernels.md#the-seam-and-its-four-tiers)).
 
 The kernels themselves are declared in kernels.md.

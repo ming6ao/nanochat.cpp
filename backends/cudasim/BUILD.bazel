@@ -124,6 +124,10 @@ cc_test(
     defines = precision_defines(),
     deps = [
         ":cudasim",
+        "//backends/cpu:reference",
+        "//backends/cuda/gemm:dispatch",
+        "//backends/cuda/kernels:muon_gemm_header",
+        "//backends/cuda/kernels:muon_gemm_shape",
         "//backends/cuda/kernels/testing:optim_test_utils",
         "//include/nanochat:nanochat",
     ] + gtest_deps(),

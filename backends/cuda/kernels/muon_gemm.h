@@ -5,17 +5,13 @@
 //
 // **The seam owns the answer.** A Muon group is forty small matrices and the
 // step issues three products over them, so every Muon call is batched. The
-// body refused a batch while this file was written, and the seam stops a call
-// it cannot serve, so the family called the library itself. The body serves a
-// batch now, so the decision moved to the seam and this entry states the call.
-// The library is the seam's fallback and not a second path, and a shape leaves
-// it one measurement at a time.
+// body serves a batch now, so the decision moved to the seam and this entry
+// states the call. A product whose layout the body refuses goes to the
+// small-matrix product in `muon_small_gemm.cu`; no vendor library is named.
 //
 // The products are the shapes `muon_gemm_shape.h` states: bf16 operands with an
 // fp32 accumulator, `alpha` of one and `beta` of zero, and a batch stride in
-// elements. Nothing about the arithmetic changed with the move, and the seam
-// keeps the plain strided library call for these shapes, so the fallback is the
-// call this file issued itself.
+// elements.
 
 #include "nanochat/kernels.h"
 #include "nanochat/tensor.h"

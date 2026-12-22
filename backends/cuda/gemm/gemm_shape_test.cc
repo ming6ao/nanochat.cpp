@@ -20,6 +20,7 @@
 #include <string>
 
 #include "backends/cuda/gemm/gemm_shape.h"
+#include "backends/cuda/kernels/muon_gemm_shape.h"
 #include "gtest/gtest.h"
 #include "nanochat/kernels.h"
 #include "tests/test_main.h"
@@ -341,6 +342,43 @@ TEST(GemmShapeTest, TheSmallDecodePredicate) {
   deep.k = nanochat::kernels::kSmallDecodeMaxExtent + 8;
   Expect(!IsSmallDecodeGemm(ResolveGemm(deep, /*fp32_c=*/false)),
          "a contraction above the small depth keeps the tile", kCase);
+}
+
+TEST(GemmShapeTest, TheValueGateProductsAreLayoutRefusals) {
+  const char* kCase = "the value gate is a layout refusal";
+  const nanochat::GemmParams square =
+      nanochat::kernels::muon_shape::SquareGemm(5, 12, 10);
+  const nanochat::GemmParams square_square =
+      nanochat::kernels::muon_shape::SquareSquareGemm(5, 12, 10);
+  const nanochat::GemmParams apply =
+      nanochat::kernels::muon_shape::ApplyGemm(5, 12, 10);
+  for (const GemmParams& params : {square, square_square, apply}) {
+    const WgmmaRefusal refusal =
+        Judge(ResolveGemm(params, /*fp32_c=*/false), true);
+    Expect(refusal == WgmmaRefusal::kTile || refusal == WgmmaRefusal::kStride,
+           std::string("a layout refusal, not form or device: ") +
+               WgmmaRefusalName(refusal),
+           kCase);
+  }
+  // The value gate's square product fails the contraction atom first; its
+  // leading dimensions also fail the stride condition.
+  Expect(
+      Judge(ResolveGemm(square, /*fp32_c=*/false), true) == WgmmaRefusal::kTile,
+      "the value gate square fails the atom", kCase);
+
+  // A k that clears the atom but a leading dimension off the sixteen-byte
+  // boundary is the stride refusal, the other layout class the small product
+  // serves.
+  GemmParams unaligned = Forward();
+  unaligned.m = 5;
+  unaligned.n = 5;
+  unaligned.k = 16;
+  unaligned.lda = 12;
+  unaligned.ldb = 16;
+  unaligned.ldc = 8;
+  Expect(Judge(ResolveGemm(unaligned, /*fp32_c=*/false), true) ==
+             WgmmaRefusal::kStride,
+         "an unaligned leading dimension is a stride refusal", kCase);
 }
 
 TEST(GemmShapeTest, Harness) { std::printf("gemm_shape: ok\n"); }

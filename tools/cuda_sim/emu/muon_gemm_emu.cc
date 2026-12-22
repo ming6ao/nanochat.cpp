@@ -1,29 +1,24 @@
 // The Muon step's batched product, for the emulated build.
 //
 // `backends/cuda/kernels/muon_gemm.cu` asks the judge, runs the hand body for a
-// call it can state, and sends a layout it refuses to the vendor library. The
-// emulated build cannot link that translation unit, so this file answers the
-// same symbol, and it answers it the way the reference does: the seam's `Gemm`,
-// which is the reference loops in this build, computes every shape.
+// call it can state, and sends a layout it refuses to the small-matrix product.
+// The emulated build cannot compile the device seam's `Gemm` body, so this file
+// answers the same symbol and routes it the same way: a layout refusal goes to
+// `MuonSmallProduct` (the emulated device source beside this file), and a call
+// the judge accepts goes to the emulated seam's `Gemm`, which is the reference
+// loops in the fp32 build and the emulated body in the bf16 build.
 //
-// One difference follows from that and it is not a value. The device file sends
-// a refused layout to the library; here the reference loops compute it. Both
-// accumulate in fp32 over the same operands, so the emulated build proves the
-// arithmetic of a degenerate group against the reference and proves nothing
-// about the library call.
-//
-// The seam's `Gemm` already runs the same product. It takes the batch count,
-// the two transpose flags, the leading dimensions, and the batch strides, and
-// it accumulates in fp32 whatever the compute type is, which is the arithmetic
-// `muon_gemm.cu` states. So this forward is the whole mapping, and the two
-// paths now name one route and not two.
-//
-// The column-major swap of the device file does not appear here: it exists
-// because cuBLAS is column-major. The reference reads row-major operands, which
-// is the layout the caller holds.
+// The one difference is the device answer the judge receives. A device source
+// asks `GemmWgmmaAvailable`; the emulated build has no device floor to ask, so
+// it states the device is available, which is the answer the emulator stands
+// for. The arithmetic the two paths compute is the same: both accumulate in
+// double over the same operands, and the small product keeps the reference's
+// element order.
 
 #include "backends/cuda/kernels/muon_gemm.h"
 
+#include "backends/cuda/gemm/gemm_shape.h"
+#include "backends/cuda/kernels/muon_small_gemm.h"
 #include "nanochat/kernels.h"
 #include "nanochat/tensor.h"
 
@@ -32,6 +27,16 @@ namespace kernels {
 
 void MuonBatchedGemm(const GemmParams& params, const ComputeType* a,
                      const ComputeType* b, ComputeType* c) {
+  if (params.m <= 0 || params.n <= 0 || params.k <= 0) return;
+  if (params.batch_count <= 0) return;
+  const ResolvedGemm gemm = ResolveGemm(params, /*fp32_c=*/false);
+  if (!IsCallableGemm(gemm)) return;
+  const WgmmaRefusal refusal = JudgeWgmma(gemm, a, b, c, /*device_ok=*/true);
+  if (refusal == WgmmaRefusal::kTile || refusal == WgmmaRefusal::kStride ||
+      refusal == WgmmaRefusal::kPointer) {
+    MuonSmallProduct(gemm, a, b, c);
+    return;
+  }
   Gemm(GemmMode::kForward, params, a, b, c);
 }
 
