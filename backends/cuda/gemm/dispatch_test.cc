@@ -353,10 +353,158 @@ TEST(DispatchTest, TheJudgeServesTheMuonProduct) {
   Expect(covered > refused, "some Muon row is served", kCase);
 }
 
+// Every shipped seam caller shape is either served by the warpgroup body or
+// guarded before the seam. Linear and Muon rows are covered by the tests above.
+// The attention calls state their own forms and strides, so they are listed
+// here. The value-gate composition is a layout refusal, and the CUDA capability
+// table claims the override that keeps that composition off the seam.
+TEST(DispatchTest, ShippedSeamCallers) {
+  const char* kCase = "shipped seam callers";
+  alignas(64) static char storage[64];
+  const auto served = [&](const std::string& label, const GemmParams& params,
+                          bool fp32_c) {
+    const ResolvedGemm gemm = ResolveGemm(params, fp32_c);
+    const WgmmaRefusal refusal =
+        JudgeWgmma(gemm, storage, storage, storage, /*device_ok=*/true);
+    Expect(refusal == WgmmaRefusal::kNone,
+           label + " is served, refusal " + WgmmaRefusalName(refusal), kCase);
+  };
+
+  nanochat::Config config;
+  config.num_layers = 20;
+  config.num_heads = 10;
+  config.num_kv_heads = 5;
+  config.hidden_dim = 1280;
+  config.seq_len = 2048;
+  config.vocab_size = 32768;
+  config.padded_vocab_size = 32768;
+  config.window_pattern = "SSL";
+  const int seq = config.seq_len;
+  const int dim = config.head_dim();
+  const int kv_len = seq;
+  const int batch_heads = 27 * config.num_heads;
+  const int score_stride = ((kv_len + 15) / 16) * 16;
+
+  // The dense backward's five calls, which collapse to three distinct shapes.
+  GemmParams qk;
+  qk.m = seq;
+  qk.n = kv_len;
+  qk.k = dim;
+  qk.batch_count = batch_heads;
+  qk.transpose_b = true;
+  served("attention dense qk", qk, /*fp32_c=*/false);
+
+  GemmParams av;
+  av.m = seq;
+  av.n = dim;
+  av.k = kv_len;
+  av.batch_count = batch_heads;
+  served("attention dense av", av, /*fp32_c=*/false);
+
+  GemmParams dk;
+  dk.m = kv_len;
+  dk.n = dim;
+  dk.k = seq;
+  dk.batch_count = batch_heads;
+  dk.transpose_a = true;
+  served("attention dense dk", dk, /*fp32_c=*/false);
+
+  // The forward path's two strided calls.
+  GemmParams forward_qk;
+  forward_qk.m = seq;
+  forward_qk.n = kv_len;
+  forward_qk.k = dim;
+  forward_qk.batch_count = batch_heads;
+  forward_qk.transpose_b = true;
+  forward_qk.lda = dim;
+  forward_qk.stride_a = static_cast<std::int64_t>(seq) * dim;
+  forward_qk.ldb = dim;
+  forward_qk.stride_b = static_cast<std::int64_t>(score_stride) * dim;
+  forward_qk.ldc = score_stride;
+  forward_qk.stride_c = static_cast<std::int64_t>(seq) * score_stride;
+  served("attention forward qk", forward_qk, /*fp32_c=*/false);
+
+  GemmParams forward_av;
+  forward_av.m = seq;
+  forward_av.n = dim;
+  forward_av.k = score_stride;
+  forward_av.batch_count = batch_heads;
+  forward_av.lda = score_stride;
+  forward_av.stride_a = static_cast<std::int64_t>(seq) * score_stride;
+  forward_av.ldb = dim;
+  forward_av.stride_b = static_cast<std::int64_t>(score_stride) * dim;
+  forward_av.ldc = dim;
+  forward_av.stride_c = static_cast<std::int64_t>(seq) * dim;
+  served("attention forward av", forward_av, /*fp32_c=*/false);
+
+  // One block of the windowed backward at the short-window length. Every block
+  // follows the same shape with a smaller tail block at the sequence end.
+  const int window = config.short_window();
+  const int q_len = window;
+  const int k_len = window + window;
+  const std::int64_t head_stride = static_cast<std::int64_t>(seq) * dim;
+  const std::int64_t block_stride = static_cast<std::int64_t>(q_len) * k_len;
+
+  GemmParams window_qk;
+  window_qk.m = q_len;
+  window_qk.n = k_len;
+  window_qk.k = dim;
+  window_qk.batch_count = batch_heads;
+  window_qk.transpose_b = true;
+  window_qk.lda = dim;
+  window_qk.stride_a = head_stride;
+  window_qk.ldb = dim;
+  window_qk.stride_b = head_stride;
+  window_qk.ldc = k_len;
+  window_qk.stride_c = block_stride;
+  served("attention windowed qk", window_qk, /*fp32_c=*/false);
+
+  GemmParams window_dq;
+  window_dq.m = q_len;
+  window_dq.n = dim;
+  window_dq.k = k_len;
+  window_dq.batch_count = batch_heads;
+  window_dq.lda = k_len;
+  window_dq.stride_a = block_stride;
+  window_dq.ldb = dim;
+  window_dq.stride_b = head_stride;
+  window_dq.ldc = dim;
+  window_dq.stride_c = head_stride;
+  served("attention windowed dq", window_dq, /*fp32_c=*/false);
+
+  GemmParams window_dk;
+  window_dk.m = k_len;
+  window_dk.n = dim;
+  window_dk.k = q_len;
+  window_dk.batch_count = batch_heads;
+  window_dk.transpose_a = true;
+  window_dk.lda = k_len;
+  window_dk.stride_a = block_stride;
+  window_dk.ldb = dim;
+  window_dk.stride_b = head_stride;
+  window_dk.ldc = dim;
+  window_dk.stride_c = head_stride;
+  served("attention windowed dk", window_dk, /*fp32_c=*/false);
+
+  // The value-gate composition shape is a layout refusal. The CUDA build
+  // declares the value-gate override, so this composition is not a shipped
+  // seam caller there.
+  GemmParams gate;
+  gate.m = 2048;
+  gate.n = config.num_kv_heads;
+  gate.k = 12;
+  gate.lda = config.hidden_dim;
+  gate.transpose_b = true;
+  const WgmmaRefusal gate_refusal = JudgeWgmma(
+      ResolveGemm(gate, /*fp32_c=*/false), storage, storage, storage, true);
+  Expect(gate_refusal == WgmmaRefusal::kTile ||
+             gate_refusal == WgmmaRefusal::kStride,
+         "the value-gate composition stays guarded by its override", kCase);
+}
+
 // The batch rule names exactly the Muon products. A Linear row at a batch, and
 // a Muon product at one plane, are both outside it: the rule states one family
-// and not "any batched call", which is what keeps the attention backward's
-// products on the library.
+// and not "any batched call".
 TEST(DispatchTest, TheBatchRuleNamesTheMuonProducts) {
   const char* kCase = "the batch rule";
   int products = 0;
