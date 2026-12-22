@@ -143,7 +143,10 @@ cc_test(
     srcs = ["gemm_shape_test.cc"],
     copts = nanochat_copts(),
     defines = precision_defines(),
-    deps = [":dispatch"] + gtest_deps(),
+    deps = [
+        ":dispatch",
+        "//backends/cuda/kernels:muon_gemm_shape",
+    ] + gtest_deps(),
     size = "small",
 )
 

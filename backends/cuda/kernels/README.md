@@ -15,6 +15,7 @@ See [docs/kernels.md](../../../docs/kernels.md) for the kernel inventory and
 | `<family>_test.cc` | Tiny-shape correctness and finite differences against the host reference. |
 | `<family>_benchmark.cc` | Device-event timing of that one family. A benchmark, not a test. One file per family, so the file name states the subject. |
 | `muon_fused.h`, `muon_fused.cu` | The fused Muon update: one phase-parameterised device function, its 16 phases and three epilogue folds, and the two drivers over one device body. |
+| `muon_small_gemm.h`, `muon_small_gemm.cu` | The small-matrix batched product of a layout-refused Muon group: plain loops and a `double` accumulator, with no atom and no vendor library. |
 | `muon_fused_test.cc` | Three implementations of one Muon step on one input: the host reference, the shipped multi-launch `MuonUpdate`, and the fused path through both drivers, plus the workspace check and the forced cooperative refusal. |
 | `attention_hopper.h`, `attention_hopper.cu` | The Hopper forward tile of `docs/attention.md` [the Hopper path]: the warpgroup product over a key ring and a value ring the copy engine fills, one producer warpgroup, and two consumers. States `archs = ["sm_90a"]` on its own target, and every other build links `attention_hopper_absent.cc`. Also holds the arm vocabulary: `NamedAttentionArm`, and `SelectAttentionArm` for a measurement that states two arms in one process. |
 | `attention_hopper_test.cu` | The tile against `seqref::AttentionForward` over both query layouts, the four masks, the tail block, and the grouped-query heads. Also `sm_90a`, and `manual`. |
@@ -138,8 +139,10 @@ the row says otherwise.
 **Verdict: implemented, gated, and not promoted.** The fused path was slower for
 every large group of both profiles, so `MuonFusedSelected` -- the shape rule of
 section 4, whose one number is `kMuonFusedMaxElements` in `muon_fused.cu` --
-selects the multi-launch path (`kernels::Gemm`, i.e. cuBLAS) for every shape and
-the constant is 0. Two of the three costs are the ones section 3 predicted and
+selects the multi-launch path for every shape and the constant is 0. The
+multi-launch path uses `kernels::Gemm`, which is the hand warpgroup body, and
+the small-matrix product for the value-gate group the body's layout refuses.
+Two of the three costs are the ones section 3 predicted and
 `dev/kernels/README.md` measured at Phase 1: the hand GEMM falls short of the
 cuBLAS rate on the groups the fusion targets, and the elementwise passes the
 folds remove are worth less than that gap. The third is new here: even the
