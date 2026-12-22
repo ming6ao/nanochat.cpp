@@ -131,8 +131,8 @@ TEST(HarnessTest, Mfu) {
 //       --layers 20 --heads 10 --kv-heads 5 --hidden 1280 --seq 2048
 //       --vocab 32768 --padded-vocab 32768 --window-pattern SSL
 //
-// The rungs the report and quote are pinned here: 177.21 ms of model bound
-// at 86.35 percent, and 187.92 ms once the Muon orthogonalisation's arithmetic
+// The rungs the report and quote are pinned here: 172.21 ms of model bound
+// at 85.95 percent, and 182.92 ms once the Muon orthogonalisation's arithmetic
 // is counted at the compute-type peak. A model flag that stops reaching the
 // estimator, or a counter row that changes, breaks this test rather than a
 // document.
@@ -176,11 +176,11 @@ TEST(HarnessTest, DefaultThroughputRoofline) {
              "default shape Muon iterations");
   const nanochat::PerformanceEstimate estimate =
       nanochat::EstimatePerformance(config, plan);
-  ExpectNear(1000.0 * estimate.step_seconds, 187.92, 0.05,
+  ExpectNear(1000.0 * estimate.step_seconds, 182.92, 0.05,
              "default shape roofline with the Muon arithmetic, ms");
   ExpectNear(estimate.optimizer_flops, 10.59e12, 0.01e12,
              "default shape Muon FLOPs per step");
-  ExpectNear(estimate.model_mfu, 0.8143, 5e-4,
+  ExpectNear(estimate.model_mfu, 0.8092, 5e-4,
              "default shape MFU once the Muon arithmetic is counted");
   ExpectNear(static_cast<double>(estimate.tokens_per_step), 55296.0, 1e-9,
              "default shape tokens per step");
@@ -193,9 +193,9 @@ TEST(HarnessTest, DefaultThroughputRoofline) {
   plan.muon_ns_steps = 0;
   const nanochat::PerformanceEstimate without_muon =
       nanochat::EstimatePerformance(config, plan);
-  ExpectNear(1000.0 * without_muon.step_seconds, 177.21, 0.05,
+  ExpectNear(1000.0 * without_muon.step_seconds, 172.21, 0.05,
              "default shape roofline without the Muon arithmetic, ms");
-  ExpectNear(without_muon.model_mfu, 0.8635, 5e-4,
+  ExpectNear(without_muon.model_mfu, 0.8595, 5e-4,
              "default shape roofline MFU without the Muon arithmetic");
 }
 

@@ -57,14 +57,17 @@ void LaunchHopperAttention(const AttentionParams& params, const ComputeType* q,
 bool UseHopperAttentionBackward(const AttentionParams& p, bool have_out);
 
 // Launches the two backward kernels. `row_dot` is the per-row dot product of
-// the forward output and its gradient, which the caller states with
-// `LaunchAttentionRowDot`; the stand-in returns without launching anything.
+// the forward output and its gradient. When `out` is given, the query-gradient
+// kernel stages it with the output gradient and writes `row_dot` itself; when
+// `out` is null, the caller supplies `row_dot` as before. The stand-in returns
+// without launching anything.
 void LaunchHopperAttentionBackward(const AttentionParams& params,
                                    const ComputeType* q, const ComputeType* k,
                                    const ComputeType* v, const float* stats,
                                    const ComputeType* dout,
                                    const float* row_dot, ComputeType* dq,
-                                   ComputeType* dk, ComputeType* dv);
+                                   ComputeType* dk, ComputeType* dv,
+                                   const ComputeType* out = nullptr);
 
 }  // namespace kernels
 }  // namespace nanochat

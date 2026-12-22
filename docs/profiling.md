@@ -555,27 +555,27 @@ The container itself, its metadata block, and its version rules are
 The tables below decompose one training step of the medium anchor shape:
 20 layers, hidden 1280, heads 10 and 5, batch 27, sequence 2048, and the `SSL`
 window. The `step_bench_anchor_medium` entry states the phase split. It
-reads 428.67 ms a step against the 187.92 ms bound, which is 0.438 attainment
+reads 428.67 ms a step against the 182.92 ms bound, which is 0.427 attainment
 and 35.70 percent model MFU.
 
 | Phase | Measured (ms) | Bound (ms) | Fraction |
 |---|---:|---:|---:|
-| Forward | 133.81 | 61.31 | 0.458 |
-| Backward | 261.55 | 112.77 | 0.431 |
+| Forward | 133.81 | 59.02 | 0.441 |
+| Backward | 261.55 | 110.06 | 0.421 |
 | Optimizer | 31.96 | 13.84 | 0.433 |
-| **Step** | **428.67** | **187.92** | **0.438** |
+| **Step** | **428.67** | **182.92** | **0.427** |
 
 **The step is device bound.** The data phase is 0.002 ms of the step. The
 host path is not the limit, and the rest of the work is kernels.
 
 **The reached fraction of the bound ranks the work.** The
-[roofline](roofline.md) bound of the same shape is 187.92 ms a step, split as
-61.31 forward, 112.77 backward, and 13.84 optimizer. The family entries at the
+[roofline](roofline.md) bound of the same shape is 182.92 ms a step, split as
+59.02 forward, 110.06 backward, and 13.84 optimizer. The family entries at the
 same shape bind the phases to measured kernels:
 
 | Family | Measured (ms) | Bound (ms) | Fraction |
 |---|---:|---:|---:|
-| Attention, mixed forward and backward | 55.54 | 18.21 | 0.328 |
+| Attention, mixed forward and backward | 40.27 | 13.21 | 0.328 |
 | Optimizer stage, Muon | 27.60 | 13.84 | 0.501 |
 | Classifier, forward and backward | 15.01 | 4.33 | 0.288 |
 | Embedding, forward and backward | 0.80 | 0.09 | 0.113 |
@@ -587,8 +587,10 @@ same shape bind the phases to measured kernels:
 The measured entries are `attention_anchor_medium_bf16`,
 `muon_stage_anchor_medium`, `step_passes_anchor_medium_bf16`, `rms_norm_bf16`,
 `qk_prep_bf16`, and `pointwise_bf16` of `docs/baselines.json`. Attention is
-the family furthest from its bound, at 0.328 of it. The optimizer stage reads
-0.501 of its bound, and the classifier reads 0.288.
+the family with the largest gap, at 0.330 of its bound after the roofline was
+corrected to count visible causal pairs and the five products of a fused
+backward. The optimizer stage reads 0.501 of its bound, and the classifier
+reads 0.288.
 
 **A few kernels run under their own byte rate.** `SmearBackward` reads 0.018
 of the memory peak at 6.987 ms. The `GradNorm` span reads 0.801 of the peak
@@ -613,7 +615,7 @@ own bound. It is an upper bound and not a promise.
 | A fused classifier epilogue | 9.344 ms of classifier forward; the logits plane is 3.62 GB at 55296 rows | up to 10.7 ms | `linear:fwd:cls` keeps its tolerance, and the eval arena falls |
 | Norm fused with the residual and the smear | 0.43 ms of norm, 7.21 ms of smear, and `SmearBackward` at 0.018 of the peak | up to 5 ms | The family reaches 1 TB/s |
 | The pointwise chain | 3.15 ms across the forward and backward rows | up to 2 ms | The family reaches its memory bound |
-| Attention | 55.54 ms at 0.328 of its bound | up to 37 ms | The family's own gates of 200 forward and 150 backward TFLOP/s |
+| Attention | 40.27 ms at 0.328 of its bound | up to 13 ms | The family's own gates of 200 forward and 150 backward TFLOP/s |
 
 **What the order is.** Attention has the largest gap at 37.33 ms, the
 classifier next at 10.68 ms, and the optimizer elementwise passes next at

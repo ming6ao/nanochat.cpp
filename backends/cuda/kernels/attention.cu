@@ -1900,9 +1900,8 @@ void AttentionBackward(const AttentionParams& params, const ComputeType* q,
   // a batched path, which recovers the same value inside its own pass.
   if (UseHopperAttentionBackward(params, out != nullptr)) {
     float* row_dot = AttentionRowDotScratch(params);
-    LaunchAttentionRowDot(params, out, dout, row_dot);
     LaunchHopperAttentionBackward(params, q, k, v, stats, dout, row_dot, dq, dk,
-                                  dv);
+                                  dv, out);
     return;
   }
   if (UseWindowedBackward(params)) {

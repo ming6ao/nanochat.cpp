@@ -337,6 +337,12 @@ inline void ScoreAtom(MatrixDescriptor query, MatrixDescriptor key, float* d,
   }
 }
 
+template <int KeyWidth, Major kMajorA = Major::kK, Major kMajorB = Major::kK>
+inline void ScoreAtomFirst(MatrixDescriptor query, MatrixDescriptor key,
+                           float* d) {
+  ScoreAtom<KeyWidth, kMajorA, kMajorB>(query, key, d, false);
+}
+
 template <Major kMajorB = Major::kK>
 inline void ValueAtom(const std::uint32_t (&a)[4], MatrixDescriptor value,
                       float* d) {

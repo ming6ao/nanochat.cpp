@@ -1086,3 +1086,39 @@ factor of arithmetic it saves.
 The backward rows moved the other way, and by design. Both backwards ran the
 same banded cuBLAS loop, so the only difference is the query transpose that the
 head-major twin does not pay, and the dense twin was marginally faster.
+
+### 2026-12-21 — the gap against the corrected roofline
+
+The medium anchor benchmark now uses the model's short window of 512 tokens
+(a quarter of 2048 rounded up to 128), not the old 256. On the H100 leg the
+original tree at that shape measured 18.275 ms forward and 44.901 ms backward
+for the mixed twenty-layer step. The optimized tile measures 9.190 ms forward
+and 30.855 ms backward, 40.045 ms together.
+
+The old roofline counted every token against the full window instead of the
+visible causal pairs, and it counted four backward products although the fused
+two-kernel backward must recompute the score and its gradient. The corrected
+medium-shape attention bound is 3.783 ms forward and 9.429 ms backward,
+13.212 ms together. The gap falls from 49.96 ms to 26.83 ms, which closes 46
+percent of the original gap at this revision. The remaining gap is the two
+kernels' seven products against the five-product bound and the tile masking
+overhead on the short window.
+
+What changed on the path:
+
+- The value ring is read as an mn-major swizzled operand, so the forward has no
+  transpose pass and no raw ring.
+- Query and output-gradient tiles reach both backward kernels and the forward
+  query tile through the copy engine. The backward also stages the forward
+  output with them and computes the row dot once per query row, then writes one
+  prepared statistics triple for the key-and-value kernel.
+- The row and query range masks became one unsigned range compare, the
+  reciprocal is one approximate instruction, the first WGMMA atom is
+  output-only, and the epilogues store packed bf16 pairs with streaming global
+  stores.
+- The schedule puts long query and key blocks first within each group to keep
+  the copy-engine data hot in L2 and the last wave short.
+
+The results are the `attention:medium_ssl_mixed` rows of a run of
+`modal run tools/modal/app.py::gpu_job --name attention_bench --argv
+'["--shapes","medium","--paths","tile,bwd","--json"]'`.

@@ -49,7 +49,8 @@ void EmuLaunchHopperAttention(const AttentionParams& params,
 void EmuLaunchHopperAttentionBackward(
     const AttentionParams& params, const ComputeType* q, const ComputeType* k,
     const ComputeType* v, const float* stats, const ComputeType* dout,
-    const float* row_dot, ComputeType* dq, ComputeType* dk, ComputeType* dv);
+    const float* row_dot, ComputeType* dq, ComputeType* dk, ComputeType* dv,
+    const ComputeType* out = nullptr);
 
 void EmuRmsNormForward(const RmsNormParams& params, const ComputeType* x,
                        ComputeType* out, float* rstd);
