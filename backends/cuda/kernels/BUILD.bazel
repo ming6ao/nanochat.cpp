@@ -468,6 +468,22 @@ cuda_library(
     alwayslink = True,
 )
 
+# The small-group Polar Express loop: one block per matrix and every iteration
+# in one launch, for the value-gate group and the tiny shapes beside it.
+cuda_library(
+    name = "muon_small_loop",
+    srcs = ["muon_small_loop.cu"],
+    hdrs = ["muon_small_loop.h"],
+    copts = nanochat_cuda_copts(),
+    defines = precision_defines(),
+    deps = [
+        ":device_utils",
+        "//backends/cuda:device",
+        "//include/nanochat:nanochat",
+    ],
+    alwayslink = True,
+)
+
 # The batched product of the Muon step (docs/kernels.md Part 3 section 4). The step
 # is batched by construction and the GEMM seam computes one problem, so the
 # family states its own entry and the seam carries the model's single-problem
@@ -521,6 +537,7 @@ cuda_library(
         ":muon_fused",
         ":muon_gemm",
         ":muon_gemm_shape",
+        ":muon_small_loop",
         "//backends/cuda:device",
         "//include/nanochat:nanochat",
     ],

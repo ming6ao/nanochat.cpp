@@ -66,6 +66,7 @@
 #include "backends/cuda/kernels/muon_fused.h"
 #include "backends/cuda/kernels/muon_gemm.h"
 #include "backends/cuda/kernels/muon_gemm_shape.h"
+#include "backends/cuda/kernels/muon_small_loop.h"
 #include "nanochat/kernels.h"
 
 namespace nanochat {
@@ -857,11 +858,13 @@ void MuonUpdate(const MuonParams& params, const float* stacked_grads,
   const bool write_gives_partials =
       mat % kVectorElems == 0 && chunk % kVectorElems == 0;
   // The same question for the `min x min` combination of one iteration and for
-  // the final combination, which also states the Muon+ partials.
+  // the final combination, which also states the Muon+ partials. The small-loop
+  // kernel writes no partials, so the statistic pass reads `x` after it.
+  const bool small_loop = ns_steps > 0 && MuonSmallLoopSelected(rows, cols);
   const bool b_vectors =
       min_total % kVectorElems == 0 && VectorReady(min_total, {a, b});
   const bool axpby_states_renorm =
-      write_gives_partials && VectorReady(total, {x, prod});
+      !small_loop && write_gives_partials && VectorReady(total, {x, prod});
 
   // The statistic of every matrix, from partials a pass has already written.
   const auto matrix_finish = [&](MatrixStat mode, float target) {
@@ -937,78 +940,84 @@ void MuonUpdate(const MuonParams& params, const float* stacked_grads,
                          dim3(kThreads), 0, total, mat, true, stat, x);
   }
 
-  for (int it = 0; it < ns_steps; ++it) {
-    const float ca = kPolarCoeffs[it][0];
-    const float cb = kPolarCoeffs[it][1];
-    const float cc = kPolarCoeffs[it][2];
-    if (tall) {
-      // A = X^T X (cols x cols).
-      MuonBatchedGemm(muon_shape::SquareGemm(rows, cols, num_params), x, x, a);
+  if (small_loop) {
+    MuonSmallLoopUpdate(params, x);
+  } else {
+    for (int it = 0; it < ns_steps; ++it) {
+      const float ca = kPolarCoeffs[it][0];
+      const float cb = kPolarCoeffs[it][1];
+      const float cc = kPolarCoeffs[it][2];
+      if (tall) {
+        // A = X^T X (cols x cols).
+        MuonBatchedGemm(muon_shape::SquareGemm(rows, cols, num_params), x, x,
+                        a);
 
-      // A2 = A A, then b = cb * a + cc * A2 with the product landing in `b`
-      // itself: the combination is per index, so the destination is also its
-      // second operand and the separate `a2` buffer is gone.
-      MuonBatchedGemm(muon_shape::SquareSquareGemm(rows, cols, num_params), a,
-                      a, b);
+        // A2 = A A, then b = cb * a + cc * A2 with the product landing in `b`
+        // itself: the combination is per index, so the destination is also its
+        // second operand and the separate `a2` buffer is gone.
+        MuonBatchedGemm(muon_shape::SquareSquareGemm(rows, cols, num_params), a,
+                        a, b);
 
-      if (b_vectors) {
-        const int b_grid = VectorGrid(min_total / kVectorElems, kThreads);
-        cuda_backend::Launch(MuonBVectorKernel, dim3(b_grid), dim3(kThreads), 0,
-                             min_total / kVectorElems, cb, cc,
-                             reinterpret_cast<const ComputeVector*>(a),
-                             reinterpret_cast<const ComputeVector*>(b),
-                             reinterpret_cast<ComputeVector*>(b));
+        if (b_vectors) {
+          const int b_grid = VectorGrid(min_total / kVectorElems, kThreads);
+          cuda_backend::Launch(MuonBVectorKernel, dim3(b_grid), dim3(kThreads),
+                               0, min_total / kVectorElems, cb, cc,
+                               reinterpret_cast<const ComputeVector*>(a),
+                               reinterpret_cast<const ComputeVector*>(b),
+                               reinterpret_cast<ComputeVector*>(b));
+        } else {
+          cuda_backend::Launch(MuonBKernel, dim3(min_grid), dim3(kThreads), 0,
+                               min_total, cb, cc, a, b, b);
+        }
+
+        // prod = X B (rows x cols).
+        MuonBatchedGemm(muon_shape::ApplyGemm(rows, cols, num_params), x, b,
+                        prod);
       } else {
-        cuda_backend::Launch(MuonBKernel, dim3(min_grid), dim3(kThreads), 0,
-                             min_total, cb, cc, a, b, b);
+        // A = X X^T (rows x rows).
+        MuonBatchedGemm(muon_shape::SquareGemm(rows, cols, num_params), x, x,
+                        a);
+
+        // A2 = A A, then b = cb * a + cc * A2 with the product landing in `b`
+        // itself (see the tall branch).
+        MuonBatchedGemm(muon_shape::SquareSquareGemm(rows, cols, num_params), a,
+                        a, b);
+
+        if (b_vectors) {
+          const int b_grid = VectorGrid(min_total / kVectorElems, kThreads);
+          cuda_backend::Launch(MuonBVectorKernel, dim3(b_grid), dim3(kThreads),
+                               0, min_total / kVectorElems, cb, cc,
+                               reinterpret_cast<const ComputeVector*>(a),
+                               reinterpret_cast<const ComputeVector*>(b),
+                               reinterpret_cast<ComputeVector*>(b));
+        } else {
+          cuda_backend::Launch(MuonBKernel, dim3(min_grid), dim3(kThreads), 0,
+                               min_total, cb, cc, a, b, b);
+        }
+
+        // prod = B X (rows x cols).
+        MuonBatchedGemm(muon_shape::ApplyGemm(rows, cols, num_params), b, x,
+                        prod);
       }
 
-      // prod = X B (rows x cols).
-      MuonBatchedGemm(muon_shape::ApplyGemm(rows, cols, num_params), x, b,
-                      prod);
-    } else {
-      // A = X X^T (rows x rows).
-      MuonBatchedGemm(muon_shape::SquareGemm(rows, cols, num_params), x, x, a);
-
-      // A2 = A A, then b = cb * a + cc * A2 with the product landing in `b`
-      // itself (see the tall branch).
-      MuonBatchedGemm(muon_shape::SquareSquareGemm(rows, cols, num_params), a,
-                      a, b);
-
-      if (b_vectors) {
-        const int b_grid = VectorGrid(min_total / kVectorElems, kThreads);
-        cuda_backend::Launch(MuonBVectorKernel, dim3(b_grid), dim3(kThreads), 0,
-                             min_total / kVectorElems, cb, cc,
-                             reinterpret_cast<const ComputeVector*>(a),
-                             reinterpret_cast<const ComputeVector*>(b),
-                             reinterpret_cast<ComputeVector*>(b));
+      // The final combination can state the Muon+ partials of its own write, so
+      // the pass that read the stack back for them is not issued.
+      if (it + 1 == ns_steps && axpby_states_renorm) {
+        cuda_backend::Launch(MuonAxpbyPartialsVectorKernel, partial_grid,
+                             dim3(kThreads), 0, chunk_vectors, mat_vectors, ca,
+                             reinterpret_cast<ComputeVector*>(x),
+                             reinterpret_cast<const ComputeVector*>(prod),
+                             partial_blocks, partials_dev);
+      } else if (VectorReady(total, {x, prod})) {
+        const int vector_grid = VectorGrid(total / kVectorElems, kThreads);
+        cuda_backend::Launch(MuonAxpbyVectorKernel, dim3(vector_grid),
+                             dim3(kThreads), 0, total / kVectorElems, ca,
+                             reinterpret_cast<ComputeVector*>(x),
+                             reinterpret_cast<const ComputeVector*>(prod));
       } else {
-        cuda_backend::Launch(MuonBKernel, dim3(min_grid), dim3(kThreads), 0,
-                             min_total, cb, cc, a, b, b);
+        cuda_backend::Launch(MuonAxpbyKernel, dim3(elem_grid), dim3(kThreads),
+                             0, total, ca, x, prod);
       }
-
-      // prod = B X (rows x cols).
-      MuonBatchedGemm(muon_shape::ApplyGemm(rows, cols, num_params), b, x,
-                      prod);
-    }
-
-    // The final combination can state the Muon+ partials of its own write, so
-    // the pass that read the stack back for them is not issued.
-    if (it + 1 == ns_steps && axpby_states_renorm) {
-      cuda_backend::Launch(MuonAxpbyPartialsVectorKernel, partial_grid,
-                           dim3(kThreads), 0, chunk_vectors, mat_vectors, ca,
-                           reinterpret_cast<ComputeVector*>(x),
-                           reinterpret_cast<const ComputeVector*>(prod),
-                           partial_blocks, partials_dev);
-    } else if (VectorReady(total, {x, prod})) {
-      const int vector_grid = VectorGrid(total / kVectorElems, kThreads);
-      cuda_backend::Launch(MuonAxpbyVectorKernel, dim3(vector_grid),
-                           dim3(kThreads), 0, total / kVectorElems, ca,
-                           reinterpret_cast<ComputeVector*>(x),
-                           reinterpret_cast<const ComputeVector*>(prod));
-    } else {
-      cuda_backend::Launch(MuonAxpbyKernel, dim3(elem_grid), dim3(kThreads), 0,
-                           total, ca, x, prod);
     }
   }
 

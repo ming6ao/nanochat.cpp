@@ -247,20 +247,33 @@ and `GemmStore` in `backends/cpu/kernels.cc`, so the family's tolerance and the
 committed fixture stay the gates. It states no atom, no padding, and no vendor
 library, and it compiles at both build precisions.
 
-**What it costs.** The group's three products run as three batched launches per
-Polar Express iteration, which is fifteen plain launches a step. The group is
-ten matrices of sixty elements, so the launch is the whole cost and the
-arithmetic is nothing: `muon_stage_anchor_medium` records the group at 0.10 ms a
-step, and the three products at 0.04 ms of that. The value-gate Polar Express
-loop reads 0.0416 ms against 0.0779 ms in the run with the earlier vendor
-stand-in, and the whole group reads 0.0968 ms against 0.1278 ms. No rate row
-covers the group and none should be cited.
+**The small-group loop.** `muon_small_loop.cu` runs the whole Polar Express loop
+of a small group in one launch. Each block owns one matrix, copies it into
+shared memory, and runs every iteration there. The kernel keeps the arithmetic
+of the small-matrix product and the separate elementwise passes. It serves one
+matrix of at most sixty elements, which is the value-gate group and the tiny
+test shapes. The loop leaves the renormalisation statistic to the pass that
+follows it.
 
-**What this section does not decide.** `backends/cuda/gemm.cu` has no fallback
-for any other caller, and that is intentional: the seam stays strict and the
-small product is the Muon family's own entry. Whether the seam restores a
-fallback for every refusal is the GEMM workstream's question and stays open
-here.
+**What it costs.** The small-matrix product runs the group's three products as
+three batched launches per Polar Express iteration, which is fifteen launches a
+step. The group is ten matrices of sixty elements, so the launch is the whole
+cost and the arithmetic is nothing. `muon_stage_anchor_medium` records the
+group at 0.0436 ms a step through the small-group loop, against 0.1175 ms before
+that loop. The `polar:` row still reads 0.0396 ms because it measures the
+products alone. No rate row covers the group and none should be cited.
+
+**The seam stays strict.** `backends/cuda/gemm.cu` has no fallback for any
+other caller. The seam keeps one path and stops the host on a refusal it cannot
+serve. The small product stays the Muon family's own entry for its degenerate
+group. A family that needs a layout fallback owns it.
+
+A general seam fallback would add a second path. It could serve a large shape
+slowly, and the seam returns void, so the caller could not observe the choice.
+`backends/cuda/gemm:dispatch_test` states that every shipped seam caller shape is
+served by the body or guarded before the seam. A new shipped shape that passes
+the performance class and hits a layout refusal opens its own change. Prefer a
+form of the body over a fallback.
 
 ### The hand warpgroup mainloop
 
@@ -717,7 +730,9 @@ hand warpgroup mainloop](#the-hand-warpgroup-mainloop), a measured row goes in
 thirty-eight launches (`backends/cuda/kernels/muon_fused.h` counts them). The
 first seven prepare the momentum, the equilibration, and the divisor. Each Polar
 Express iteration then runs three batched products and two elementwise passes.
-The last six renormalise, reduce the variance, and write the update. The passes
+A small group runs that loop in one launch through `muon_small_loop.cu`, which
+makes its stage fourteen launches. The last six renormalise, reduce the
+variance, and write the update. The passes
 depend on each other, so the memory system and the tensor pipes take turns. A
 group's products move almost no traffic, and its elementwise passes move almost
 no arithmetic. A step runs thirteen groups, and no group's product waits on
@@ -766,7 +781,7 @@ produce the same bytes, in both backends that compile it.
 medium-anchor step baseline (`docs/baselines.json`,
 `step_bench_anchor_medium`) reads the optimizer phase at 31.958 ms against
 13.838 ms. `muon_stage_anchor_medium` reads part of it: the Muon stage is
-27.597 ms, with 16.41 ms of products and 11.19 ms of elementwise passes.
+27.49 ms, with 16.29 ms of products and 11.20 ms of elementwise passes.
 
 **Why the ceiling is here.** The benchmark's five groups sum to 16.41 ms of
 products, and a perfect two-lane packing of them would finish faster than the

@@ -471,8 +471,9 @@ int main() {
   RunCase(2, 3, 6, -1, true, 3, "ns-steps=3", 2);
 
   // The value-gate group: the one shape the warpgroup body refuses for a
-  // layout. Its three products take the small-matrix product, and the whole
-  // step that contains them is the two cases below.
+  // layout. Its Polar Express loop takes the small-group loop kernel, whose
+  // products use the same double accumulator and float store expression as the
+  // small-matrix product.
   {
     namespace muon_shape = nanochat::kernels::muon_shape;
     RunProductCase(muon_shape::SquareGemm(5, 12, 10), false,

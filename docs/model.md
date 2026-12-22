@@ -382,10 +382,11 @@ entry points over one implementation
 Schedules (LR multiplier, Muon momentum, weight decay) live in `Scheduler`.
 `AdamWUpdate` and `MuonUpdate` are the kernels; Muon's Polar Express uses the
 batched matrix product, which is the hand warpgroup body and, for a layout the
-body refuses, the small-matrix product of `muon_small_gemm.cu`. A fused variant
-runs the whole stage as one phase-parameterised kernel behind the same entry
-point and is selected for no shape, so the multi-launch path is what runs
-([the seam and its tiers](kernels.md#the-seam-and-its-four-tiers)).
+body refuses, the small-matrix product of `muon_small_gemm.cu`. A small group
+runs the whole Polar Express loop in one launch through `muon_small_loop.cu`.
+A fused variant runs the whole stage as one phase-parameterised kernel behind
+the same entry point and is selected for no shape, so the multi-launch path is
+what runs ([the seam and its tiers](kernels.md#the-seam-and-its-four-tiers)).
 
 The kernels themselves are declared in kernels.md.
 
@@ -425,46 +426,23 @@ The tensor workspace is `2·total + 2·min_total` elements, and
 `EnsureMuonWorkspace` in `backends/cuda/kernels/muon.cu` sizes it once per
 device thread. A steady-state step allocates nothing.
 
-### The cuBLAS seam
+### The GEMM seam
 
 `kernels::Gemm` and `kernels::GemmWgrad` in `backends/cuda/gemm.cu` are the
 only GEMM entry points. Both run one universal call, `C = alpha*op(A)*op(B) +
 beta*C`, with `op(X) = Xᵀ` when the transpose flag is set.
 
-| Case | Call |
-|---|---|
-| Batch 1, fp32 | `cublasSgemm` |
-| Batch 1, any type | `cublasGemmEx` with `CUBLAS_COMPUTE_32F` |
-| Batch above 1 | `cublasLtMatmul` with a cached plan |
-| No plan for the shape | `cublasGemmStridedBatchedEx` |
+The `bf16` hand warpgroup body serves every call whose layout and form hold
+([the GEMM body](kernels.md#the-gemm-the-warpgroup-body)). A call the body cannot
+take stops at the host with its shape and its condition. The tree names no
+vendor library and keeps no fallback arm.
 
-One call goes before all four rows. A `bf16` build asks the warpgroup body of
-kernels.md [The GEMM: the warpgroup body](kernels.md#the-gemm-the-warpgroup-body)
-[Two kernel
-designs, and what landed](kernels.md#two-kernel-designs)
-first. A call of the body's class runs on the body or stops at the host, and
-every other call falls through to the four rows above. The candidate arm of
-the vendor mainloop runs only when a measurement names it.
-
-Every Muon product takes the third row, because a group is a batched call. The
-plan is the part that matters:
-
-- `PlanKey` holds the three extents, the batch count, three leading dimensions,
-  three batch strides, two transpose flags, and the output-type flag. One plan
-  serves one shape for the life of the thread.
-- `LtPlan` holds one matmul descriptor, three matrix layouts, one algorithm, and
-  one workspace.
-- The batch rides on the layouts, through
-  `CUBLASLT_MATRIX_LAYOUT_BATCH_COUNT` and
-  `CUBLASLT_MATRIX_LAYOUT_STRIDED_BATCH_OFFSET`.
-- The workspace request is 32 MiB. The heuristic returns 8 candidates. The first
-  call of a shape times all of them and keeps the fastest.
-- Row-major becomes column-major by swapping the operands. The matmul's A is the
-  stored B, so `CUBLASLT_MATMUL_DESC_TRANSA` receives `transpose_b`.
-
-The operand type is `CUDA_R_16BF` when the build is bf16, else `CUDA_R_32F`.
-The handle and the plan cache are per device thread, so two device threads
-never share one plan.
+Every Muon product reaches the same body in its batched form. One group is
+below the body's contraction atom and alignment floor: the value gate is
+`[kv_heads, 12]`. `MuonBatchedGemm` sends that layout refusal to the
+small-matrix product of `muon_small_gemm.cu` ([the small-matrix
+product](kernels.md#the-small-matrix-product-for-a-degenerate-group)). The small
+product belongs to the Muon family and not to the seam.
 
 ### The cost on the H100
 
@@ -512,18 +490,12 @@ Polar Express iteration adds 4.26 ms, of which 3.28 ms is its products and
 
 | Decision | Rule | Reason |
 |---|---|---|
-| D2 | Keep `kernels::Gemm`, on every device and in every build | The seam already reaches a tuned batched plan, and the measured hand GEMM reached 0.68 to 0.72 of the cuBLAS rate ([the seam and its tiers](kernels.md#the-seam-and-its-four-tiers)) |
+| D2 | Keep one GEMM entry and the hand warpgroup body | The seam names no vendor library, and a call outside the body stops at the host ([the GEMM body](kernels.md#the-gemm-the-warpgroup-body)) |
 | D3 | Keep `kMuonFusedMaxElements` at 0 | The fused schedule is fp32 and loads `float4` quads, so it cannot run on the bf16 leg |
-| D4 | Remove the launch gaps with one CUDA Graph per `(group, ns_steps)` | It keeps cuBLAS and removes 0.70 ms of launch cost with no arithmetic change |
+| D4 | Keep the seam strict and keep a layout fallback inside its family | The seam returns void, and a general fallback would hide a slow path; the Muon small product serves the one degenerate group |
 | D5 | Merge stages inside one kernel, never across a whole-matrix statistic | One block size for sixteen phases costs 6 to 10 percent |
 | D6 | Move bytes, not arithmetic: every merge stays bit exact | The seam tolerance is 1e-5 against `testing/optim_ref.h` |
 | D9 | fp32 master and fp32 momentum, with `ComputeType` parameters | A merge never changes a stored value |
-
-The graph of D4 is capturable because no host read sits inside the step: the
-first call of a shape builds the plan, queries its 8 candidates, times them,
-and allocates the workspace, so `MuonUpdate` warms the group once and then
-captures. A later caller that allocates inside a captured region fails the
-capture, and the fallback is the multi-launch path with one log line.
 
 ```bash
 tools/nanochat bench -- ./bazel-bin/src/nanochat_cli train --profile anchor_medium --muon
